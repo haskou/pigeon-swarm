@@ -7,7 +7,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-pigeon-sdk = { path = "../sdk" }
+pigeon-node = { path = "../node" }
 
 [features]
-with-controls = ["pigeon-sdk/lint-negative-controls"]
+with-controls = ["pigeon-node/lint-negative-controls"]

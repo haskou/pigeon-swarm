@@ -88,10 +88,9 @@ fn a_fetch_request_names_the_temporary_account_and_survives_the_wire() {
     let fetch = Request::FetchLinkingBundle(FetchLinkingBundle {
         account_id: *identity.temporary_id().as_bytes(),
     });
-    assert_eq!(
-        Request::decode(&fetch.encode().expect("encodes")),
-        Ok(fetch)
-    );
+    // `Request` has no `PartialEq`: the decoded request encodes to the same bytes.
+    let decoded = Request::decode(&fetch.encode().expect("encodes")).expect("decodes");
+    assert_eq!(decoded.encode(), fetch.encode());
 }
 
 #[test]
@@ -146,10 +145,8 @@ fn the_linking_close_challenge_is_bound_to_the_queue_of_device_one() {
         "another device id names another queue"
     );
     let request = Request::Challenge(ChallengeRequest::LinkingClose(queue));
-    assert_eq!(
-        Request::decode(&request.encode().expect("encodes")),
-        Ok(request)
-    );
+    let decoded = Request::decode(&request.encode().expect("encodes")).expect("decodes");
+    assert_eq!(decoded.encode(), request.encode());
 }
 
 #[test]

@@ -7,9 +7,9 @@
 //! [`forget_key_store_attempts`] lets the unanswered ones go after the user
 //! confirmed. It is the only product caller of `KeyFiles::remove_anyway`,
 //! `KeyFiles::remove_anyway_preview` and the confirmation constructor; the bans
-//! of `crates/sdk/clippy.toml` hold every other site out, and `pigeon-store` is
-//! a dependency of this crate and of `pigeon-sdk` only. Order: count under the lock, release it; a
-//! count of 0 ends the call; `confirm` runs with no lock held, so a question
+//! of the dependent and of the members above it hold their sites out; the other
+//! members that can name them carry none yet. Order: count under the lock,
+//! release it; a count of 0 ends the call; `confirm` runs with no lock held, so a question
 //! that waits for a person blocks no process; only `Ok(true)` takes the lock
 //! again, makes the value and lets `KeyFiles::remove_anyway` judge the list
 //! again. The caller makes the one promise this module cannot check: that
@@ -17,10 +17,7 @@
 
 use std::path::Path;
 
-use pigeon_platform::{
-    keystore::{FactorSource, os_keychain_source},
-    profile_lock::ProfileLock,
-};
+use pigeon_platform::{keystore::FactorSource, profile_lock::ProfileLock};
 use pigeon_store::{
     error::StoreError,
     key_files::{
@@ -28,7 +25,8 @@ use pigeon_store::{
     },
 };
 
-use crate::{error::KeyProtectionError, held_lock::HeldLock};
+use crate::{error::KeyProtectionError, held_lock::take_profile_lock, t1_store::T1Store};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// What a confirmed call did with each entry of the attempt list. Counts only:
 /// no name and no path. Every entry is counted once.
@@ -151,14 +149,14 @@ pub fn forget_key_store_attempts<E: std::error::Error + 'static>(
     forget_through(
         database_path,
         &PlatformFiles,
-        &os_keychain_source(),
+        T1Store::of_this_target().source(),
         confirm,
     )
 }
 
 /// [`forget_key_store_attempts`] through a file-system port and a factor source,
 /// so a test can watch the store calls. The product passes `PlatformFiles` and
-/// `os_keychain_source()` inline, in the one function above.
+/// the T1 store of this target inline, in the one function above.
 pub(crate) fn forget_through<E: std::error::Error + 'static>(
     database_path: &Path,
     files: &dyn FileSystem,
@@ -197,16 +195,14 @@ impl<E: std::error::Error + 'static> From<Fault> for ForgetFailure<E> {
 
 /// Takes the profile lock of `database_path`.
 fn lock_of(database_path: &Path) -> Result<ProfileLock, Fault> {
-    HeldLock::take(database_path)
-        .and_then(HeldLock::into_profile_lock)
-        .map_err(Fault::Lock)
+    take_profile_lock(database_path).map_err(Fault::Lock)
 }
 
 /// Step 1: how many entries a call could forget now, under the lock, which is
 /// released when this returns.
 fn count_candidates(key_files: &KeyFiles<'_>, database_path: &Path) -> Result<usize, Fault> {
     let mut lock = lock_of(database_path)?;
-    let count = key_files.remove_anyway_preview(&mut lock);
+    let count = key_files.remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint());
     count.map_err(Fault::Attempts)
 }
 
@@ -218,8 +214,14 @@ fn forget_confirmed(
     source: &dyn FactorSource,
 ) -> Result<RemoveAnywayReport, Fault> {
     let mut lock = lock_of(database_path)?;
-    let confirmation = RemoveAnywayConfirmation::confirmed_by_the_user();
-    let report = key_files.remove_anyway(&mut lock, source, confirmation);
+    let confirmation =
+        RemoveAnywayConfirmation::confirmed_by_the_user(&KeyProtectionCharter::mint());
+    let report = key_files.remove_anyway(
+        &mut lock,
+        source,
+        confirmation,
+        &KeyProtectionCharter::mint(),
+    );
     report.map_err(Fault::Attempts)
 }
 

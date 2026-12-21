@@ -13,9 +13,8 @@ use prost::Message as _;
 use super::{
     ChallengePurpose, ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro,
     ConfirmMailbox, FetchLinkingBundle, Get, IntroBlobNames, IntroQueueKey, IntroTicket,
-    LinkingBundleBytes, MailboxField, MailboxV1Error, Put, PutIntro, ReadIntro, RegistrationRecord,
-    Request, ReserveIntro, WriteProof, check_blob, check_len, decode_canonical,
-    device_id_from_wire, exact,
+    LinkingBundleBytes, MailboxField, MailboxV1Error, Put, PutIntro, ReadIntro, Register, Request,
+    ReserveIntro, WriteProof, check_blob, check_len, decode_canonical, device_id_from_wire, exact,
     limits::{
         MAX_CHALLENGE_REQUEST_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES,
         MAX_CONFIRM_INTRO_REQUEST_BYTES, MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
@@ -113,9 +112,7 @@ impl Request {
                 purpose: challenge.purpose().to_wire() as i32,
                 subject: challenge.subject().to_vec(),
             }),
-            Self::Register(record) => Body::Register(wire::RegisterRequest {
-                record: Some(record.to_wire()),
-            }),
+            Self::Register(register) => Body::Register(register.to_wire()),
             Self::ReserveIntro(reserve) => Body::ReserveIntro(wire::ReserveIntroRequest {
                 account_id: reserve.account_id.to_vec(),
                 device_id: u32::from(reserve.device_id),
@@ -219,12 +216,7 @@ impl Request {
                 challenge_nonce: nonce(&get.challenge_nonce)?,
             }),
             Body::Challenge(challenge) => Self::Challenge(challenge_request(&challenge)?),
-            Body::Register(register) => {
-                let record = register
-                    .record
-                    .ok_or(MailboxV1Error::Missing(MailboxField::Record))?;
-                Self::Register(RegistrationRecord::from_wire(&record)?)
-            }
+            Body::Register(register) => Self::Register(Register::from_wire(&register)?),
             Body::ReserveIntro(reserve) => Self::ReserveIntro(ReserveIntro {
                 account_id: exact(&reserve.account_id, MailboxField::AccountId)?,
                 device_id: device_id_from_wire(reserve.device_id)?,

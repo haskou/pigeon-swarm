@@ -18,7 +18,7 @@ use pigeon_core::{
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameError},
     inbox::{Inbox, ReceivingDevice},
     outbound::SendingDevice,
-    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
+    own_list::{GrantedChange, PasswordListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding::{
         self, BUCKET_BYTES, MAX_SESSION_START_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
         SESSION_START_HEADER_BYTES,
@@ -90,13 +90,16 @@ fn measured_sender() -> Measured {
         &account,
         &join,
         &[],
-        OwnListChange::ListLinked(second.public_key().unwrap()),
-        ListingGrant::for_tests(&account.identity().unwrap().public_key().unwrap())
-            .take()
-            .unwrap(),
+        GrantedChange::Password(
+            PasswordListChange::ListLinked(second.public_key().unwrap()),
+            ListingGrant::for_tests(&account.identity().unwrap().public_key().unwrap())
+                .take()
+                .unwrap(),
+        ),
     )
     .unwrap()
     .into_intended()
+    .without_exemption()
     .into_bytes();
     let identity_doc = first.identity_doc;
     let own_list = VerifiedDeviceList::verify(&device_list, doc.keys(), None).unwrap();

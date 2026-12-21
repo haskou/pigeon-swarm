@@ -15,6 +15,12 @@
 //! account baseline needs none, and activation builds its own
 //! (`ObservedTransition::activation`). The table of operations: ADR 0027
 //! section 10.2, `observation/intended.rs`.
+//!
+//! A signed list leaves only as a [`KeptDeviceList`]: the intended list has no
+//! byte exit, by value or by reference, and the two ways to a kept list consume
+//! it, the observation that applies its exemption once
+//! (`ObservedTransition::observe_kept`) and
+//! [`IntendedDeviceList::without_exemption`], which drops the exemption.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +30,7 @@ use crate::account::AccountId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 use crate::identity_records::RecordSigner;
-use crate::identity_records::listing_grant::ListingUnit;
+use crate::identity_records::listing_grant::{ListingAct, ListingUnit};
 
 /// The keys a gated operation lists and the keys it revokes (module
 /// documentation). Public data, private to this crate: it is minted only with
@@ -94,9 +100,11 @@ pub struct ListIntent<'keys> {
 ///
 /// Only [`RecordSigner::own_device_list`] makes one (private fields,
 /// no other constructor, not `Clone`): the intended change cannot be taken
-/// out, built by hand or moved to another list. The keep stores and publishes
-/// [`Self::bytes`] and observes the list with
-/// [`ObservedTransition::observe_kept`](super::transition::ObservedTransition::observe_kept).
+/// out, built by hand or moved to another list. It has no byte accessor: the
+/// keep turns the list into the [`KeptDeviceList`] that it stores and
+/// publishes, with
+/// [`ObservedTransition::observe_kept`](super::transition::ObservedTransition::observe_kept)
+/// or [`Self::without_exemption`].
 #[derive(Debug)]
 pub struct IntendedDeviceList {
     bytes: Vec<u8>,
@@ -107,16 +115,21 @@ pub struct IntendedDeviceList {
 }
 
 impl IntendedDeviceList {
-    /// The signed record: exactly the bytes to keep and to publish.
+    /// The kept list of a keep that applies no exemption: the intended change
+    /// is dropped, so every change of the list raises its notice wherever it
+    /// is observed. For a keep before the profile has a baseline, and for the
+    /// keeps that observe the list as a verified one.
     #[must_use]
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+    pub fn without_exemption(self) -> KeptDeviceList {
+        self.into_kept()
     }
 
-    /// The signed record, by value, for the request that publishes it.
-    #[must_use]
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+    /// The kept form of this list: the bytes and the version, no exemption.
+    pub(super) fn into_kept(self) -> KeptDeviceList {
+        KeptDeviceList {
+            bytes: self.bytes,
+            version: self.version,
+        }
     }
 
     /// The version of the signed list.
@@ -155,6 +168,35 @@ impl IntendedDeviceList {
     }
 }
 
+/// An own `DeviceList` that its keep turned out of an [`IntendedDeviceList`]:
+/// the only form whose bytes leave by value, for the request that publishes
+/// them. Public data; no constructor outside this module, not `Clone`.
+#[derive(Debug)]
+pub struct KeptDeviceList {
+    bytes: Vec<u8>,
+    version: u64,
+}
+
+impl KeptDeviceList {
+    /// The signed record, as it was kept.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The signed record, by value, for the request that publishes it.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// The version of the signed list.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+}
+
 impl RecordSigner<'_> {
     /// Signs an own `DeviceList` of `version` with `devices` and the extras
     /// carried from `replaces`, and records `intent` as the change of the gated
@@ -162,17 +204,18 @@ impl RecordSigner<'_> {
     /// signature of a [`ListingGrant`](crate::identity_records::listing_grant::ListingGrant),
     /// so only the act of a person that minted the grant signs, and at most
     /// [`MAX_LISTING_ATTEMPTS`](crate::identity_records::listing_grant::MAX_LISTING_ATTEMPTS)
-    /// lists per act (ADR 0025 LV15). The only signer of own lists outside this
-    /// crate.
+    /// lists per act (ADR 0025 LV15). The unit keeps the act that minted it,
+    /// which `pigeon-core` pairs with the changes that act may sign. The only
+    /// signer of own lists outside this crate.
     ///
     /// # Errors
     ///
     /// [`RecordError::WrongAccount`] when `unit` is of another account, before
     /// any signature is made; the errors of the signing of the list, as
     /// `RecordSigner::device_list_with_intent`.
-    pub fn own_device_list(
+    pub fn own_device_list<A: ListingAct>(
         &self,
-        unit: ListingUnit,
+        unit: ListingUnit<A>,
         version: u64,
         devices: &DeviceSet,
         intent: &ListIntent<'_>,

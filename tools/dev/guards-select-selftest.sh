@@ -241,12 +241,17 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then
         fail "pigeon_net:: named in a member clippy.toml without an owner row was accepted"
-    elif ! grep -q 'pigeon_net' <<<"$out"; then
-        fail "the owner-list refusal does not name pigeon_net: $out"
+    elif ! grep -qx '> net' <<<"$out"; then
+        fail "the owner-list refusal does not name net: $out"
     fi
     printf 'disallowed-methods = [{ path = "pigeon_store::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     rm -f "$tree/crates/core/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then fail "an owner row that no clippy.toml names was accepted"; fi
+    # A row is a folder name: the underscore spelling of the path would never match `gs_families_for_path`.
+    printf 'disallowed-methods = [{ path = "pigeon_key_protection::a" }]\n' >"$tree/crates/crypto/clippy.toml"
+    rm -f "$tree/crates/platform/clippy.toml"
+    if GS_OWNER_CRATES=key_protection gs_check_owner_list "$tree" >/dev/null; then fail "an owner row with an underscore was accepted"; fi
+    GS_OWNER_CRATES=key-protection gs_check_owner_list "$tree" || fail "an owner row with the folder name was refused"
     # Members: a planted Cargo.toml with one member more, and one fewer.
     local members=$work/members
     mkdir -p "$members"
@@ -1334,8 +1339,6 @@ run_fake_recipe() {
     OUT=$(PATH="$tree/bin:$PATH" FAKE_CARGO_LOG=$tree/cargo.log CARGO_TARGET_DIR=$tree/target \
         just --justfile "$tree/justfile" --working-directory "$tree" "$@" 2>&1) || RC=$?
 }
-# cargo_calls <tree> <first argument>: the logged calls that start with that argument, one per line.
-cargo_calls() { grep "^$2"$'\x1f' "$1/cargo.log" || true; }
 # expect_rows_listed_then_run <label> <tree> <rows> <flags> <run expression> [<run flags>]: one list per row under the flags, in the
 # order of the rows, then exactly one run whose expression is the given one, and exit 0. The run flags are the list flags unless
 # the sixth word says otherwise (the card-tier test run adds `--test-threads <n>` before `--workspace`).
@@ -1383,7 +1386,7 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     run_fake_recipe "$tree" card-doc-readers
     expect_rows_listed_then_run "n7 control: card-doc-readers" "$tree" "$doc_rows" "$flags" "${doc_rows//;/ | }"
     grep -q -- '--workspace' "$tree/cargo.log" && fail "n7: card-doc-readers called cargo with --workspace"
-    [[ -z $(cargo_calls "$tree" build) ]] || fail "n7: card-doc-readers built the node"
+    grep -q "^build"$'\x1f' "$tree/cargo.log" && fail "n7: card-doc-readers built the node"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-doc-readers
         expect_red_before_the_run "n7: card-doc-readers with the row $row empty" "$tree"
@@ -1837,10 +1840,9 @@ PY
 
 # The per-card lines of a gate run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
 # cv_ledger <file> <stage:code>...: a ledger of gate stages. cv_log <file> <summary failed count> <log line>...: a nextest log whose lines are
-# the ones given, with the Summary line last. cv_closures <file>: the closures of three cards (a card with no package holds `*`).
+# the ones given, with the Summary line last.
 cv_ledger() { local file=$1 row; shift; : >"$file"; for row in "$@"; do printf 'gate\t%s\t%s\t1\n' "${row%%:*}" "${row##*:}" >>"$file"; done; }
 cv_log() { local file=$1 failed=$2; shift 2; { printf '%s\n' "$@"; printf '     Summary [ 276.378s] 3320 tests run: %d passed, %d failed, 2486 skipped\n' $((3320 - failed)) "$failed"; } >"$file"; }
-cv_closures() { printf 'PS-1541\t pigeon-cli \nPS-1542\t pigeon-sdk pigeon-cli \nPS-1543\t pigeon-store \n' >"$1"; }
 cv_fail='        FAIL [   0.009s] ( 661/3321) '
 case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -1882,7 +1884,7 @@ case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local log=$work/cv4.log always=$work/cv4.always closures=$work/cv4.tsv got
-    cv_closures "$closures"
+    printf 'PS-1541\t pigeon-cli \nPS-1542\t pigeon-sdk pigeon-cli \nPS-1543\t pigeon-store \n' >"$closures"
     printf 'pigeon-sdk always::on_test\n' >"$always"
     cv4_want() { # <label> <want> <summary failed count> <log line>...
         local label=$1 want=$2 count=$3
@@ -1924,15 +1926,16 @@ case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_w
 }
 # A host-check wiring of ci-job.sh on a fake script (<function> <script array> <mode 1> <mode 2>): no trigger runs nothing, a due error is red, a trigger or no base runs both modes in order, a red mode is red and stops the next.
 cv6_wiring() {
-    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3 b=$4; eval "$(sed -n "/^run_host_check() {/,/^}/p;/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"
-    printf "#!/usr/bin/env bash\necho \"\$1\" >>%q\n[ \"\$1\" = due ] && exit \"\${FAKE_DUE:-0}\"\n[ \"\$1\" != \"\${FAKE_RED:-}\" ]\n" "$calls" >"$fake"
+    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3 b=$4 vol=${5:-} vol_var=${6:-}; eval "$(sed -n "/^run_host_check() {/,/^}/p;/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"; : >"$calls.vol"
+    printf "#!/usr/bin/env bash\necho \"\$1\" >>%q\n[ \"\$1\" = due ] && exit \"\${FAKE_DUE:-0}\"\necho \"\${%s-}\" >>%q.vol\n[ \"\$1\" != \"\${FAKE_RED:-}\" ]\n" "$calls" "$vol_var" "$calls" >"$fake"
     # shellcheck disable=SC2034,SC2329 # read by the eval'd function
     while IFS='|' read -r env base want; do
         got=$( : >"$calls"; declare -x "$env"; host_env=(); declare -n wired=$arr; wired=(bash "$fake"); say() { :; }; "$fn" "$base" ps "$work/cv6" vol; echo "$? $(paste -sd' ' "$calls")"); [[ $got == "$want" ]] || fail "cv6 $fn: $env, base $base: '$got'"
     done < <(printf '%s\n' "FAKE_DUE=1|base|0 due" "FAKE_DUE=2|base|1 due" "X=|base|0 due $a $b" "X=|-|0 $a $b" "FAKE_RED=$4|base|1 due $a $b" "FAKE_RED=$3|base|1 due $a")
+    [[ $(sort -u "$calls.vol") == "$vol" ]] || fail "cv6 $fn: the check runs on the volume '$(sort -u "$calls.vol")', not '$vol'"
 }
-case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode() { cv6_wiring run_census census run selftest; }
-case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode() { cv6_wiring run_public_api_keys public_api_keys rows plants; }
+case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode() { cv6_wiring run_census census run selftest pigeon-target-ps-census CENSUS_VOL_TARGET; }
+case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode() { cv6_wiring run_public_api_keys public_api_keys rows plants pigeon-target-ps-public-api-keys REFACTOR_VOL_TARGET; }
 # The recipe calls the per-card functions: a function that no line calls verifies nothing.
 case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines() {
     local recipe=$work/go6.recipe
@@ -2270,25 +2273,6 @@ done
 
 # --- planted-bug control: the cases can fail ----------------------------------------------------------------
 # One planted copy of the selector at a time; the named case must fail for it.
-# plant_selector <label> <old text> <new text>: a copy of the selector (selector_files: the entry and its parts) in
-# $work/planted/<label>/, with the old text replaced in the one file that holds it (exactly once over all the files).
-plant_selector() {
-    mkdir -p "$work/planted/$1"
-    python3 -I - "$here" "$work/planted/$1" "$2" "$3" "$(selector_files "$here/guards-select.sh")" <<'PY'
-import os, sys
-source, target, old, new, listing = sys.argv[1:6]
-new = new.replace("@NUL@", "\0")  # a NUL cannot travel in an argument
-names = listing.split("\n")
-texts = {name: open(os.path.join(source, name), encoding="utf-8", newline="").read() for name in names}
-counts = {name: texts[name].count(old) for name in names}
-if sum(counts.values()) != 1:
-    sys.exit("planted bug %r: the text to replace occurs %r times" % (old, counts))
-for name in names:
-    path = os.path.join(target, name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w", encoding="utf-8", newline="").write(texts[name].replace(old, new))
-PY
-}
 plant_copy() { # <source> <target> <old text> <new text>: the copy, with the old text (which occurs once) replaced
     mkdir -p "$work/planted"
     python3 -I - "$@" <<'PY'
@@ -2302,7 +2286,22 @@ PY
 }
 planted() { # <label> <case> <old text> <new text>
     local label=$1 case_name=$2 old=$3 new=$4 before
-    plant_selector "$label" "$old" "$new"
+    # A copy of the selector (selector_files: the entry and its parts) in $work/planted/<label>/, with the old text replaced in the one file that holds it (exactly once over all the files).
+    mkdir -p "$work/planted/$label"
+    python3 -I - "$here" "$work/planted/$label" "$old" "$new" "$(selector_files "$here/guards-select.sh")" <<'PY'
+import os, sys
+source, target, old, new, listing = sys.argv[1:6]
+new = new.replace("@NUL@", "\0")  # a NUL cannot travel in an argument
+names = listing.split("\n")
+texts = {name: open(os.path.join(source, name), encoding="utf-8", newline="").read() for name in names}
+counts = {name: texts[name].count(old) for name in names}
+if sum(counts.values()) != 1:
+    sys.exit("planted bug %r: the text to replace occurs %r times" % (old, counts))
+for name in names:
+    path = os.path.join(target, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w", encoding="utf-8", newline="").write(texts[name].replace(old, new))
+PY
     SELECTOR=$work/planted/$label/guards-select.sh
     before=$failures
     "$case_name" >/dev/null 2>&1
@@ -2451,13 +2450,13 @@ planted_group_run_controls() {
     planted fuzz-trigger-path-dropped "$n9" $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
-    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-keys-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-crypto-base-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-crypto-primitives-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-keys-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crypto-base-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crypto-primitives-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/node-charter crates/store-charter crates/key-protection-charter crates/directory-charter crates/fsio crates/secret-bus"'
     planted crypto-ui-vectors-row-dropped "$n10" $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread "$n10" $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped "$n10" $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
@@ -2629,9 +2628,11 @@ planted_go_controls() {
     planted_cijob ci-card-grep-matches-nothing case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without $'(GREEN|RED)' $'(NOPE)'
     planted_cijob census-red-mode-is-green case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode 'last line: $(tail -n 1 "$log")"; return 1; }' 'last line: $(tail -n 1 "$log")"; }'
     planted_cijob census-due-error-is-skip case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode '$label: the due check exited $due, which is no answer"; return 1 ;;' '$label: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob census-volume-dropped case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode ' ${vol:+"$vol_var=$vol"}' ''
     planted_cijob census-trigger-ignored case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode '"${check[@]}" due "$base" || due=$?' 'true || due=$?'
     planted_cijob keys-red-mode-is-green case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode 'last line: $(tail -n 1 "$log")"; return 1; }' 'last line: $(tail -n 1 "$log")"; }'
     planted_cijob keys-due-error-is-skip case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode '$label: the due check exited $due, which is no answer"; return 1 ;;' '$label: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob keys-volume-dropped case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode '"$3" REFACTOR_VOL_TARGET rows plants' '"$3" "" rows plants'
     planted_cijob keys-trigger-ignored case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode '"${check[@]}" due "$base" || due=$?' 'true || due=$?'
     local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     planted_justfile reuse-lane-dropped "$go5" 'lane reuse -- "${just_cmd[@]}" reuse' ':'

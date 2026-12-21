@@ -538,8 +538,8 @@ mutants-diff package:
 # `--package` is the mutated package and no `--test-package` is passed (the cargo-mutants default): a mutant is tested by the tests of the mutated package only, never by
 # those of its dependents, with no nextest filter, and a MISSED or TIMEOUT row is red (exit 2 or 3), with `--fail-fast`: a row stops at its first killing test.
 # A row that only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry. The tests of the modules of the mutated files
-# run first, then the rest of the mutated package, and the tests that drive the node run after every other test (nextest priority overrides, the node
-# set from tools/dev/mutants-node-tests.txt, `ms_node_priority`, `ms_mutated_modules`), so a kill by a fast test of the mutated module comes before
+# run first, then the integration tests that the diff changes, the rest of the package, the heavy tests, and the tests that drive the node last (nextest priority
+# overrides, the node set from tools/dev/mutants-node-tests.txt, `ms_node_priority`, `ms_mutated_modules`, `ms_changed_tests`), so a kill by a fast test of the mutated module comes before
 # a test that aborts, or a slow or hanging one, starts.
 # The one unmutated baseline is the one of cargo-mutants, in its copy of the tree: it runs the same tests with the same arguments (after the `--`: `--no-tests=fail`, the
 # node-set filter, the priority file) as every mutant, so a copy that does not build, a test that fails only in the copy or no selected test is exit 4 before a mutant runs.
@@ -643,14 +643,15 @@ mutants package mode option='':
         1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
         *) exit "$decision" ;;
     esac
-    # The tests of the modules of the mutated files run first, then those of the mutated package, and the node-driving tests last in every mutant
-    # pass, never excluded by this: overrides, as a tool configuration file. The modules come from the changed files of the diff in the package's src.
+    # The tests of the modules of the mutated files run first, then the changed integration tests, then those of the mutated package, and the node-driving tests last in
+    # every mutant pass, never excluded by this: overrides, as a tool configuration file. Both sets come from the changed files of the diff (the package's src and tests).
     workspace_tree=$(cargo tree --locked --offline --workspace --depth 0 --prefix none --format '{p}') || fail "cargo tree failed"
     package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") || fail "cannot find the directory of $package"
     mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") || fail "cannot read the modules of the changed files of /target/mut/$package.diff"
+    changed_tests=$(ms_changed_tests "/target/mut/$package.diff" "$package_dir") || fail "cannot read the changed tests of /target/mut/$package.diff"
     mkdir -p "/target/mut/$package/$mode"
     priority_file=/target/mut/$package/$mode/priority.toml
-    ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" || fail "cannot write the node-test priority of tools/dev/mutants-node-tests.txt"
+    ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" "$changed_tests" >"$priority_file" || fail "cannot write the node-test priority of tools/dev/mutants-node-tests.txt"
     order_args=(--tool-config-file "pigeon-mutants:$priority_file")
     # The node is removed: no test that drives it can run (against an unmutated node it would fail on a version skew and count as a false kill),
     # so the baseline and the mutant run of this pass leave them out, through the one set of tools/dev/mutants-node-tests.txt.
@@ -779,7 +780,7 @@ _group-body +cards:
     # The scope of the mutants (packages of the diff, the config check, the daemon filter, the join of the passes, the skip count) is tools/dev/mutants-scope.sh.
     # shellcheck source=tools/dev/mutants-scope.sh
     source tools/dev/mutants-scope.sh || refuse "cannot read tools/dev/mutants-scope.sh"
-    for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
+    for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
         declare -F "$function" >/dev/null || refuse "tools/dev/mutants-scope.sh does not define $function"
     done
     ms_config_check tools/dev/mutants.toml || refuse "tools/dev/mutants.toml is refused"

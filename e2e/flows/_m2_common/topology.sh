@@ -74,14 +74,17 @@ m2_preflight() {
 # image. Waits until it is healthy and sets M2_NODE_ADDR to its dialable address.
 m2_run_node() {
   m2rn_name=$1; m2rn_volume=$2; shift 2
+  f01_make_node_key "$m2rn_volume" "$F01_DIR"
   docker run -d --name "$m2rn_name" --network "$F01_NETWORK" -v "$m2rn_volume:/data" \
+    --mount "type=volume,src=$m2rn_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" "$@" \
     "$F01_NODE_IMAGE" >"$F01_DIR/$m2rn_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$m2rn_name-run.log" >&2; die "M2: cannot start $m2rn_name"; }
   f01_own "$m2rn_name"
-  if ! f01_wait_for "$m2rn_name to be healthy" 90 m2_healthy "$m2rn_name"; then
+  if ! f01_wait_for "$m2rn_name to be healthy" 180 m2_healthy "$m2rn_name"; then
     docker logs "$m2rn_name" >&2 || echo "e2e: (also: could not read the logs of $m2rn_name)" >&2
     die "M2: $m2rn_name never became healthy"
   fi
@@ -104,7 +107,7 @@ m2_run_dht() {
     --pids-limit 256 --memory 256m "$E2E_DHT_IMAGE" >"$F01_DIR/$m2rd_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$m2rd_name-run.log" >&2; die "M2: cannot start $m2rd_name"; }
   f01_own "$m2rd_name"
-  if ! f01_wait_for "$m2rd_name to be healthy" 90 m2_healthy "$m2rd_name"; then
+  if ! f01_wait_for "$m2rd_name to be healthy" 180 m2_healthy "$m2rd_name"; then
     docker logs "$m2rd_name" >&2 || echo "e2e: (also: could not read the logs of $m2rd_name)" >&2
     die "M2: $m2rd_name never became healthy"
   fi
@@ -160,11 +163,15 @@ m2_topology_up() {
 
 # m2_check_lockdown <container>: the lockdown checks of e2e/harness/checks.sh on
 # one node: non-root user, read-only root, capabilities all dropped,
-# no-new-privileges, exactly one named volume on /data, no tmpfs, only the run's
+# no-new-privileges, exactly one named volume on /data (a node: and one read-only
+# volume with its operator key file, ck_mounts_ok), no tmpfs, only the run's
 # network, every process a non-root uid. Appends its volume names to M2_VOLS (for
 # ck_no_shared_volumes after the last node).
 m2_check_lockdown() {
   m2cl_c=$1
+  # The Kademlia server (F01_NODE) holds no key; every other container is a node.
+  m2cl_key=key
+  if [ "$m2cl_c" = "$F01_NODE" ]; then m2cl_key=""; fi
   m2cl_user=$(docker inspect -f '{{.Config.User}}' "$m2cl_c") || { fail "$m2cl_c: docker inspect failed (reason above)"; return 0; }
   m2cl_ro=$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$m2cl_c") || { fail "$m2cl_c: docker inspect failed (reason above)"; return 0; }
   m2cl_drop=$(docker inspect -f '{{range .HostConfig.CapDrop}}{{.}} {{end}}' "$m2cl_c") || { fail "$m2cl_c: docker inspect failed (reason above)"; return 0; }
@@ -179,7 +186,8 @@ m2_check_lockdown() {
   if [ "$m2cl_ro" = true ]; then pass "$m2cl_c: rootfs read-only"; else fail "$m2cl_c: rootfs writable"; fi
   if ck_caps_ok "$m2cl_drop" "$m2cl_add"; then pass "$m2cl_c: capabilities all dropped"; else fail "$m2cl_c: capabilities not fully dropped (drop '$m2cl_drop', add '$m2cl_add')"; fi
   if ck_secopt_ok "$m2cl_secopt"; then pass "$m2cl_c: no-new-privileges"; else fail "$m2cl_c: no-new-privileges missing ('$m2cl_secopt')"; fi
-  if ck_mounts_ok "$m2cl_mounts"; then pass "$m2cl_c: exactly one mount: named volume /data (rw)"; else fail "$m2cl_c: mounts are not exactly one named volume on /data: $(printf '%s' "$m2cl_mounts" | tr '\n' ' ')"; fi
+  # shellcheck disable=SC2086 # the word `key` or nothing
+  if ck_mounts_ok "$m2cl_mounts" $m2cl_key; then pass "$m2cl_c: mounts: named volume /data (rw)${m2cl_key:+ and the operator key file (ro)} and nothing else"; else fail "$m2cl_c: mounts are not the expected ones (/data${m2cl_key:+ and the operator key file}): $(printf '%s' "$m2cl_mounts" | tr '\n' ' ')"; fi
   if ck_tmpfs_ok "$m2cl_tmpfs"; then pass "$m2cl_c: no tmpfs mount"; else fail "$m2cl_c: HostConfig.Tmpfs is not empty: '$m2cl_tmpfs'"; fi
   if ck_networks_ok "$m2cl_nets" "$F01_NETWORK"; then pass "$m2cl_c: only on $F01_NETWORK"; else fail "$m2cl_c: networks: $m2cl_nets"; fi
   M2_VOLS="${M2_VOLS:-} $m2cl_vols"

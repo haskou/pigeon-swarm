@@ -13,6 +13,7 @@ use super::support::{
     profile_directory, tried_until,
 };
 use crate::key_files::{key_file, key_file_path, locator, wrap_of_kind};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The order of a root-key replacement: the key file, replaced in one atomic
 /// write; the locator is never touched.
@@ -27,7 +28,11 @@ fn replace_with_crash(database: &Path, crash: Crash) -> (Result<(), StoreError>,
     let mut lock = ProfileLock::acquire(database).unwrap();
     let result = KeyFiles::new(database, &crashing)
         .unwrap()
-        .replace_root_key(&mut lock, &another_wrap_of_kind(0x01));
+        .replace_root_key(
+            &mut lock,
+            &another_wrap_of_kind(0x01),
+            &KeyProtectionCharter::mint(),
+        );
     (result, crashing.attempted())
 }
 
@@ -97,7 +102,11 @@ fn a_crash_before_a_root_key_replacement_keeps_the_key_file_bytes() {
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let result = KeyFiles::new(&database, &crashing)
         .unwrap()
-        .replace_root_key(&mut lock, &another_wrap_of_kind(0x01));
+        .replace_root_key(
+            &mut lock,
+            &another_wrap_of_kind(0x01),
+            &KeyProtectionCharter::mint(),
+        );
     assert_eq!(result, Err(CRASH_ERROR));
     assert_eq!(std::fs::read(key_file_path(&database)).unwrap(), before);
 }

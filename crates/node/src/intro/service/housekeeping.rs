@@ -61,6 +61,10 @@ impl IntroService {
         device_id: u8,
     ) -> Result<usize, IntroStoreError> {
         let queue = self.queue_keys.queue_key(account_id, device_id);
+        // The key that held the queue is no longer the holder of its id: its
+        // stream ends with its authorisation (ADR 0036 rule 8), whether or not
+        // the delete below succeeds.
+        self.close_notice(*account_id, device_id);
         let mut state = lock(&self.state);
         let removed = state.store.delete_queue(&queue)?;
         Ok(Self::release(&mut state, &removed))

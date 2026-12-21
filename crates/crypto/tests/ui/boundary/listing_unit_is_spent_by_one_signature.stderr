@@ -1,8 +1,8 @@
 error[E0382]: use of moved value: `unit`
   --> tests/ui/boundary/listing_unit_is_spent_by_one_signature.rs:12:36
    |
-10 | fn twice(signer: &RecordSigner<'_>, unit: ListingUnit, devices: &DeviceSet) {
-   |                                     ---- move occurs because `unit` has type `ListingUnit`, which does not implement the `Copy` trait
+10 | fn twice(signer: &RecordSigner<'_>, unit: ListingUnit<TypedSeedAct>, devices: &DeviceSet) {
+   |                                     ---- move occurs because `unit` has type `ListingUnit<TypedSeedAct>`, which does not implement the `Copy` trait
 11 |     let _ = signer.own_device_list(unit, 2, devices, &ListIntent::default(), &[]);
    |                                    ---- value moved here
 12 |     let _ = signer.own_device_list(unit, 3, devices, &ListIntent::default(), &[]);

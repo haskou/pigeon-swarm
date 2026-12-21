@@ -14,7 +14,6 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::local_protection::MonotonicClock;
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_sdk::LinkingError;
@@ -186,7 +185,7 @@ impl World {
 
     /// What the existing device's mailbox holds on the reply node.
     pub(super) async fn reply_mailbox(&self) -> Vec<Vec<u8>> {
-        Libp2pNode::<ClassU>::connect(&self.addresses[1])
+        crate::support::connect_own(&self.addresses[1])
             .await
             .unwrap()
             .fetch(self.mailbox.mailbox_key())
@@ -217,10 +216,15 @@ pub(super) async fn published_everywhere(
 /// device of the account with no profile under test does.
 pub(super) async fn publish(address: &str, kind: RecordKind, bytes: Vec<u8>) {
     let sender = support::TestSender::new();
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-        .publish_record(kind, bytes, sender.permit())
-        .await
-        .unwrap();
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
+    .publish_record(kind, bytes, sender.permit())
+    .await
+    .unwrap();
 }
 
 /// One linking in progress: both devices, both clocks, and the probes.
@@ -248,7 +252,7 @@ impl Scene {
         let existing_monotonic = Arc::clone(&world.existing_monotonic);
         let existing_device = Arc::clone(&world.existing);
         let mut linking = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::support::connector(),
             &world.addresses[..1],
             Arc::clone(&clock),
             Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
@@ -259,7 +263,7 @@ impl Scene {
         let offer = existing_device
             .lock()
             .await
-            .offer(&Libp2pConnector, &code)
+            .offer(&crate::support::connector(), &code)
             .await
             .expect("E1 to E7");
         let confirmed = offer.confirm_displayed_match();
@@ -289,7 +293,11 @@ impl Scene {
 
     pub(super) async fn reply(&mut self) -> Result<ReplyOutcome, LinkingError> {
         self.linking
-            .send_reply(&Libp2pConnector, &self.drafter, &self.world.nodes())
+            .send_reply(
+                &crate::support::connector(),
+                &self.drafter,
+                &self.world.nodes(),
+            )
             .await
     }
 
@@ -312,7 +320,11 @@ impl Scene {
             Arc::clone(&self.clock),
             Arc::clone(&self.existing_monotonic) as Arc<dyn MonotonicClock>,
         );
-        let refused = other.lock().await.offer(&Libp2pConnector, &self.code).await;
+        let refused = other
+            .lock()
+            .await
+            .offer(&crate::support::connector(), &self.code)
+            .await;
         matches!(
             refused.err(),
             Some(LinkingError::CodeUnknownOrExpired | LinkingError::AlreadyProvisioned)

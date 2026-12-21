@@ -220,7 +220,7 @@ pub enum DataDirError {
 pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        linux::prepare_as(path, true, linux::effective_user())
+        linux::prepare_as(path, true, crate::place_check::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -239,7 +239,7 @@ pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
 pub fn check(path: &Path) -> Result<DataDir, DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        linux::prepare_as(path, false, linux::effective_user())
+        linux::prepare_as(path, false, crate::place_check::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {

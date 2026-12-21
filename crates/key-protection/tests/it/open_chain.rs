@@ -6,6 +6,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use pigeon_crypto::password::Password;
+use pigeon_key_protection::test_support::shared_lock::SharedLock;
 use pigeon_key_protection::{
     error::KeyProtectionError,
     held_lock::HeldLock,
@@ -187,7 +188,7 @@ fn a_handle_without_the_lock_clears_nothing_and_creates_nothing() {
     let (directory, path) = leave_an_incomplete_creation(support::create(Tier::PasswordOnly));
     let before = files_of(directory.path());
     let ports = TestPorts::default();
-    let mut shared = HeldLock::shared_for_tests();
+    let mut shared = SharedLock;
     let records = |_: &Database, _: &pigeon_key_protection::handle::RootKeyHandle| Ok(());
 
     let refused = unlock_or_create(
@@ -265,12 +266,7 @@ fn the_last_step_removes_a_locator_of_another_kind_only_with_a_token_under_the_h
 
     clean_up_after_open(&files, &mut profile.lock, None, &profile.ports.ports());
     assert!(stray.exists(), "no token proves no unlock");
-    clean_up_after_open(
-        &files,
-        &mut HeldLock::shared_for_tests(),
-        token,
-        &profile.ports.ports(),
-    );
+    clean_up_after_open(&files, &mut SharedLock, token, &profile.ports.ports());
     assert!(stray.exists(), "a handle without the lock removes nothing");
     clean_up_after_open(&files, &mut profile.lock, token, &profile.ports.ports());
     assert!(!stray.exists());
@@ -321,7 +317,7 @@ fn a_handle_without_the_lock_removes_no_locator_at_an_open() {
 
     let opened = open_at(
         &profile.path,
-        &mut HeldLock::shared_for_tests(),
+        &mut SharedLock,
         &profile.ports,
         OpenIntent::OpenExisting,
         PASSWORD,
@@ -329,7 +325,7 @@ fn a_handle_without_the_lock_removes_no_locator_at_an_open() {
     .unwrap();
     clean_up_after_open(
         &key_files(&profile.path, &profile.ports),
-        &mut HeldLock::shared_for_tests(),
+        &mut SharedLock,
         opened.token,
         &profile.ports.ports(),
     );
@@ -354,7 +350,7 @@ fn the_clean_up_after_an_open_removes_an_item_an_earlier_attempt_left_and_only_u
     let created = support::reopen_or_create(&path, &store);
     store.set_script(Script::present());
 
-    support::open_and_clean_up(&path, &store, HeldLock::shared_for_tests()).unwrap();
+    support::open_and_clean_up(&path, &store, SharedLock).unwrap();
     assert_eq!(
         store.item_names(),
         vec![name],

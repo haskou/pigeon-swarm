@@ -108,15 +108,28 @@ impl DeviceAuthKey {
 
     /// Signs `message` with `XEdDSA`. Signatures are randomized, so two
     /// signatures over the same message differ; verify them, never compare.
+    /// Crate-private: the typed signers of this crate are the only ways to sign
+    /// with the device key (ADR 0028 section 2.5.5).
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    pub fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
+    pub(crate) fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
         self.0
             .sign(message, &mut AbortingRng)
             .map(DeviceAuthSignature)
             .map_err(keys_error)
+    }
+
+    /// [`Self::sign`] for the tests of other crates, which sign raw bytes to
+    /// forge or check a record. Test-only.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::sign`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sign_for_tests(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
+        self.sign(message)
     }
 
     /// Opens a key sealed by [`Self::wrap`] with the root key just unlocked,

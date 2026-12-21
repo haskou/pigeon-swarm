@@ -9,6 +9,7 @@ use clap::Parser as _;
 
 use super::*;
 use crate::config::Config;
+use crate::connection_gate::{SourcePrefix, native_source};
 
 fn rate(per_second: u32, burst: u32) -> RequestRate {
     RequestRate {
@@ -30,8 +31,8 @@ fn limiter(per_second: u32, burst: u32) -> RequestLimiter {
     RequestLimiter::new(rate(per_second, burst), PARKING)
 }
 
-fn prefix(n: u32) -> SourcePrefix {
-    SourcePrefix::V4(n)
+fn prefix(n: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(n))
 }
 
 /// A limiter at the default request rate (10 a second, burst 20: a bucket is
@@ -58,7 +59,7 @@ fn served_at(limiter: &mut RequestLimiter, connection: usize, at: Instant) -> u3
 fn open_and_spend_all(
     limiter: &mut RequestLimiter,
     connection: usize,
-    source: SourcePrefix,
+    source: SourceKeys,
     at: Instant,
 ) -> u32 {
     limiter.open(id(connection), Some(source), at);
@@ -69,7 +70,7 @@ fn open_and_spend_all(
 fn drain(
     limiter: &mut RequestLimiter,
     connection: usize,
-    source: SourcePrefix,
+    source: SourceKeys,
     spend: u32,
     at: Instant,
 ) {
@@ -842,4 +843,244 @@ fn no_prefix_is_served_past_slots_times_burst_plus_rate_under_random_churn() {
             }
         }
     }
+}
+
+// ---- The levels of a native IPv6 source (ADR 0021 section 2.0, "IPv6 levels") ----
+
+/// Opens a connection from `source`, spends every request it is given and closes it, all at
+/// `at`: the whole life of one connection of a source that rotates its prefixes. Returns how
+/// many requests it was served.
+fn cycle(limiter: &mut RequestLimiter, connection: usize, source: SourceKeys, at: Instant) -> u32 {
+    let served = open_and_spend_all(limiter, connection, source, at);
+    limiter.close(id(connection), at);
+    served
+}
+
+/// A limiter at the defaults of the node: 16 buckets per prefix, 65 536 in all, so a `/48`
+/// keeps 16 and a `/32` 64.
+fn node_default_limiter() -> RequestLimiter {
+    default_rate_limiter(16, 65_536)
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_keep_one_site_share_of_buckets_and_serve_17_bursts() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    let served: u32 = (0..40_u16)
+        .map(|subnet| {
+            let source = native_source(1, 1, 1, subnet);
+            cycle(&mut limiter, usize::from(subnet), source, start)
+        })
+        .sum();
+    // Sixteen buckets are kept; the 17th close drops one and withholds the burst, so the 18th
+    // prefix and every later one opens empty. Without the /48 share all 40 would be served 20.
+    assert_eq!(limiter.parked_buckets(), 16);
+    assert_eq!(served, 17 * 20);
+}
+
+#[test]
+fn a_site_that_is_not_the_drained_one_is_served_in_full_and_the_drained_one_opens_empty() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    for subnet in 0..40_u16 {
+        cycle(
+            &mut limiter,
+            usize::from(subnet),
+            native_source(1, 1, 1, subnet),
+            start,
+        );
+    }
+    // The drop at the cap of the drained /48 withholds the burst from that /48 alone: another
+    // /48 and another /32 are served the whole burst, the drained one opens empty and earns at
+    // the rate, and has its full burst once the dropped bucket would have been full again.
+    assert_eq!(
+        open_and_spend_all(&mut limiter, 100, native_source(1, 1, 2, 0), start),
+        20
+    );
+    assert_eq!(
+        open_and_spend_all(&mut limiter, 101, native_source(1, 2, 1, 0), start),
+        20
+    );
+    limiter.open(id(102), Some(native_source(1, 1, 1, 200)), start);
+    assert!(!limiter.allow(id(102), start));
+    assert!(limiter.allow(id(102), start + Duration::from_millis(100)));
+    assert_eq!(
+        open_and_spend_all(
+            &mut limiter,
+            103,
+            native_source(1, 1, 1, 201),
+            start + TWO_SECONDS
+        ),
+        20
+    );
+}
+
+#[test]
+fn a_drop_at_the_allocation_cap_withholds_the_burst_from_that_allocation_alone() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    for site in 0..100_u16 {
+        cycle(
+            &mut limiter,
+            usize::from(site),
+            native_source(1, 1, site, 0),
+            start,
+        );
+    }
+    limiter.open(id(200), Some(native_source(1, 1, 500, 0)), start);
+    assert!(
+        !limiter.allow(id(200), start),
+        "the drained /32 opens empty"
+    );
+    assert_eq!(
+        open_and_spend_all(&mut limiter, 201, native_source(1, 2, 1, 0), start),
+        20,
+        "another /32 is served in full"
+    );
+}
+
+#[test]
+fn a_drop_at_a_group_cap_does_not_shorten_or_lengthen_another_groups_wait() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    for subnet in 0..40_u16 {
+        cycle(
+            &mut limiter,
+            usize::from(subnet),
+            native_source(1, 1, 1, subnet),
+            start + Duration::from_millis(u64::from(subnet)),
+        );
+    }
+    // The wait ends 2 s after the last drop, per group, then the entry is gone.
+    let after = start + TWO_SECONDS + Duration::from_millis(100);
+    assert_eq!(
+        open_and_spend_all(&mut limiter, 300, native_source(1, 1, 1, 250), after),
+        20
+    );
+    assert_eq!(
+        limiter.parked.withheld_groups(),
+        0,
+        "an elapsed wait is dropped"
+    );
+}
+
+#[test]
+fn a_hundred_sites_of_one_allocation_keep_64_buckets_and_serve_65_bursts() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    let served: u32 = (0..100_u16)
+        .map(|site| {
+            cycle(
+                &mut limiter,
+                usize::from(site),
+                native_source(1, 1, site, 0),
+                start,
+            )
+        })
+        .sum();
+    // The /32 keeps min(4 x 16, 65 536 / 2) = 64; no /48 has more than one.
+    assert_eq!(limiter.parked_buckets(), 64);
+    assert_eq!(served, 65 * 20);
+    assert_eq!(limiter.parked.level_keys(), [64, 64, 64]);
+}
+
+#[test]
+fn the_allocation_cap_is_at_most_half_of_the_total_and_never_below_the_site_cap() {
+    let start = Instant::now();
+    // Total 40: the /32 keeps min(64, 20) = 20; with a total of 20 it keeps the 16 of the /48.
+    for (total, kept) in [(40, 20), (20, 16)] {
+        let mut limiter = default_rate_limiter(16, total);
+        for site in 0..30_u16 {
+            cycle(
+                &mut limiter,
+                usize::from(site),
+                native_source(1, 1, site, 0),
+                start,
+            );
+        }
+        assert_eq!(limiter.parked_buckets(), kept, "total {total}");
+    }
+}
+
+#[test]
+fn a_single_level_source_keeps_the_prefix_share_alone() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    for n in 0..40_u32 {
+        let source = SourceKeys::single_level(SourcePrefix::V4(n));
+        assert_eq!(cycle(&mut limiter, n as usize, source, start), 20);
+    }
+    assert_eq!(
+        limiter.parked_buckets(),
+        40,
+        "an IPv4 prefix has no /48 or /32 to share"
+    );
+    assert_eq!(limiter.parked.level_keys(), [40, 0, 0]);
+}
+
+/// The source of the `n`th connection of a drain.
+type SourceOf = fn(usize) -> SourceKeys;
+
+#[test]
+fn every_level_starts_a_restart_empty_with_full_buckets() {
+    let start = Instant::now();
+    // Drain the base prefix (17 connections of one prefix), the /48 and the /32.
+    let drains: [(&str, SourceOf); 3] = [
+        ("base", |_| native_source(1, 1, 1, 0)),
+        ("site", |n| {
+            native_source(1, 1, 1, u16::try_from(n).unwrap())
+        }),
+        ("allocation", |n| {
+            native_source(1, 1, u16::try_from(n).unwrap(), 0)
+        }),
+    ];
+    for (level, source_of) in drains {
+        let mut limiter = node_default_limiter();
+        for n in 0..70_usize {
+            cycle(&mut limiter, n, source_of(n), start);
+        }
+        assert!(limiter.parked_buckets() > 0, "{level}");
+        let mut restarted = node_default_limiter();
+        assert_eq!(restarted.parked_buckets(), 0, "{level}");
+        assert_eq!(restarted.parked.level_keys(), [0, 0, 0], "{level}");
+        assert_eq!(
+            open_and_spend_all(&mut restarted, 1000, source_of(0), start),
+            20,
+            "{level}"
+        );
+    }
+}
+
+#[test]
+fn a_parked_bucket_that_is_full_again_leaves_every_level() {
+    let start = Instant::now();
+    let mut limiter = node_default_limiter();
+    cycle(&mut limiter, 1, native_source(1, 1, 1, 0), start);
+    assert_eq!(limiter.parked.level_keys(), [1, 1, 1]);
+    // The next open purges what is full again, at every level.
+    limiter.open(id(2), Some(native_source(1, 2, 9, 0)), start + TWO_SECONDS);
+    assert_eq!(limiter.parked.level_keys(), [0, 0, 0]);
+}
+
+#[test]
+fn no_level_holds_more_than_the_total_and_a_new_site_at_the_total_is_handled_like_a_new_prefix() {
+    let start = Instant::now();
+    let mut limiter = default_rate_limiter(2, 4);
+    for site in 0..6_u16 {
+        cycle(
+            &mut limiter,
+            usize::from(site),
+            native_source(1, 1, site, 0),
+            start,
+        );
+        assert!(limiter.parked.level_keys().iter().all(|keys| *keys <= 4));
+    }
+    assert_eq!(
+        limiter.parked_buckets(),
+        2,
+        "the /32 keeps min(8, 2), never below the share 2"
+    );
+    // A new /48 finds no bucket and, with a drop withheld, opens empty: a drop is not a reset.
+    limiter.open(id(100), Some(native_source(1, 1, 50, 0)), start);
+    assert!(!limiter.allow(id(100), start));
 }

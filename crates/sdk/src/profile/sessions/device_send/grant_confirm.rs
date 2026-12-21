@@ -29,7 +29,7 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     port::DirectoryNode,
     profile::{
-        AckQueuer, Profile, ReceiverDirectory,
+        AckQueuer, ContactListLearner, Profile, ReceiverDirectory,
         devices::grants::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
             receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep},
@@ -52,6 +52,10 @@ impl<N: DirectoryNode> ReceiverDirectory for DirectoryClient<N> {
     }
 
     fn acks(&mut self) -> Option<&mut dyn AckQueuer> {
+        Some(self)
+    }
+
+    fn contacts(&mut self) -> Option<&mut dyn ContactListLearner> {
         Some(self)
     }
 }

@@ -11,7 +11,10 @@
 
 use std::{future::Future, time::Duration};
 
-use pigeon_crypto::clock::{Clock, MaybeSend};
+use pigeon_crypto::{
+    clock::{Clock, MaybeSend},
+    identity_records::fetched::FetchedAnswers,
+};
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
@@ -152,19 +155,22 @@ pub trait ReplyConnector<P: ?Sized>: Send + Sync {
 
 /// Where the new device reads the `DeviceList` of its account.
 pub trait DeviceListSource<P: ?Sized>: Send + Sync {
-    /// The bytes of the `DeviceList` of the account of `provisioning` at the
-    /// node at `address`, unverified, within `limit`. The caller verifies them
-    /// against the keys of the account.
+    /// Every answer of one rotation, for the R3 of the reply (ADR 0025 section
+    /// 9.7) and for each fetch of the wait (section 9.10): asks each node of
+    /// `addresses` once, in order, for the `DeviceList` of the account of
+    /// `provisioning`, each within `limit`, and returns all the answers whole,
+    /// unverified. A node that fails gives no answer. The
+    /// rotation ends early when `stop` says so, asked before each node.
     ///
     /// # Errors
     ///
-    /// [`LinkingError::Transport`] when the node does not answer in time or
-    /// refuses; [`LinkingError::DeviceListUnavailable`] for a list served for
-    /// another account than the provisioning's.
-    fn fetch_device_list(
+    /// [`LinkingError::DeviceListUnavailable`] when the answers cannot be made
+    /// into one set.
+    fn fetch_every_answer(
         &self,
         provisioning: &P,
-        address: &str,
+        addresses: &[String],
         limit: Duration,
-    ) -> impl Future<Output = Result<Vec<u8>, LinkingError>> + MaybeSend;
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> impl Future<Output = Result<FetchedAnswers, LinkingError>> + MaybeSend;
 }

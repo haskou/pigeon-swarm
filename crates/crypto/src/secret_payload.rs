@@ -5,7 +5,7 @@
 //! inside a payload a libsignal session encrypts.
 //!
 //! [`SecretPayload`] is that payload: a zeroizing buffer of fixed capacity,
-//! with no way to read the bytes back and exactly two exits, both encrypting
+//! with no public way to read the bytes back and exactly two exits, both encrypting
 //! and only on a send-ready session: [`SecretPayload::encrypt`] and
 //! [`SecretPayload::seal_first_message`]. No `Debug`, `Display`, `Clone`,
 //! `Serialize`, `Deref`, `AsRef` or bytes getter (compile-fail tests
@@ -155,6 +155,14 @@ impl SecretPayload {
     pub fn seal_first_message(&self, pending: PendingBinding<'_>) -> Result<Vec<u8>, BindingError> {
         pending.refuse_unless_send_ready()?;
         pending.seal(&self.bytes)
+    }
+
+    /// The bytes, for the one content check of this crate: the seal of the
+    /// refused linking reply reads its padded plaintext to refuse anything but
+    /// the fixed body (`session::linking`, ADR 0025 section 9.7). The bytes
+    /// never leave the crate.
+    pub(crate) fn bytes_for_content_check(&self) -> &[u8] {
+        &self.bytes
     }
 
     /// The bytes, for the tests of this crate only.

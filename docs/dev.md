@@ -365,7 +365,7 @@ set from standard-tool output; the source text is read for one question only (se
   for the whole workspace, which can only be wider than the features of one target. A windows or macOS release
   row adds its target and its members to `run_graphs`, and a member built for a new target is added to the
   list of its target there; nothing is built for them before that row, so nothing ships unchecked.
-- **Limits.** Only the product workspace is judged (the guard and key-lint graphs are tooling that no product
+- **Limits.** Only the product workspace is judged (the guard graph is tooling that no product
   links). A package with no library target, a re-export of a crate that is in no package of the graph, a
   `cargo rustdoc` that fails and a JSON of another crate are red, never skipped. A re-export that rustdoc
   cannot resolve is followed to the dependency that its path names; a path that names no dependency is a
@@ -376,9 +376,14 @@ set from standard-tool output; the source text is read for one question only (se
   one. A macro that a reviewed macro invokes
   inside its expansion is judged only by the text of the row.
 - **Cost.** About 70 s with a warm target volume and about 160 s with an empty one (a run of `just census run`, host and
-  wasm32 together); the target volume (`pigeon-target-census`, nightly artifacts of the
-  documented packages) holds about 2.9 GB. The rule runs on the census triggers only (`census.sh due`), never on
-  a card tier.
+  wasm32 together); the target volume (nightly artifacts of the
+  documented packages) holds about 2.9 GB. A manual `just census` uses `pigeon-target-census`; a run of the gate uses
+  `pigeon-target-<run>-census` (the run's own volume prefix) and a milestone gate
+  `pigeon-target-<milestone>-gate-census`, so one tree never reads the build output of another; they are removed
+  with the run's other volumes. The census rule runs on the census triggers only (`census.sh due`), never on
+  a card tier. The public-API rows of the key adapter (`just public-api-keys`) follow the same volume rule with
+  `pigeon-target-<run>-public-api-keys` and `pigeon-target-<milestone>-gate-public-api-keys`, never the shared
+  `pigeon-target-refactor`.
 - **Controls.** `just census selftest` runs the planted workspace of `tools/guards/fixtures/census/reach` (two
   members, their dependencies under `deps/`): a dependency that exports a `macro_rules!` and has no row or a
   listed-only row, one that re-exports a derive with no row or a listed-only row, an identifier joiner and a
@@ -752,10 +757,18 @@ review run rebuild it and turn red, once, when the clean was built; no kept test
 in review mode: an old-mtime edit can leave them stale on a reused volume, and the gate from a new
 volume holds them, failing loud (ADR 0029, row 5). Two reviewer duties no script holds:
 name every crate the diff changes, and look for a new nested `cargo` whose target directory is
-outside the target root (none today: the crypto `clippy_disallowed` test, the sdk
-`tests/support/clippy_run.rs` helper and the `pigeon-cli` build in the libp2p-client
-`f06_link_device` test use the outer target, and every trybuild test is swept, because
+outside the target root (none today: the crypto `clippy_disallowed` test and the `pigeon-cli`
+build in the libp2p-client `f06_link_device` test use the outer target, and every trybuild
+test is swept, because
 `ci-crate-clean-only` also clears the build that trybuild keeps under `<target>/tests/trybuild`).
+The compiler holds the key protection, device key, root key and seed calls, and no member carries a
+`clippy.toml` list for them. The callees that only `pigeon-key-protection` may call take a
+`KeyProtectionCharter` that only that crate makes (ADR 0004 section 13.3). `DeviceAuthKey::sign` is
+`pub(crate)` in `pigeon-crypto`. A member can provision only a seed it can hold, because the seed
+constructors are the only way to make one (ADR 0001 section 2.5.1). The trybuild compile-fail cases of
+`pigeon-crypto`, `pigeon-store`, `pigeon-key-protection`, `pigeon-platform`, `pigeon-sdk`,
+`pigeon-libp2p-client` and `pigeon-node` prove the charter and `sign` rules, and the dependency edges of
+`tools/guards/metadata_check.py` keep the charter out of every other crate.
 
 **The same hole in the other targets.** The guard tool writes into a
 reused target folder too, and cleans first:
@@ -1062,7 +1075,7 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
 1. Refuses (`CI-VERDICT REFUSED`, exit 2, before any build) a title or a head branch that does not match (the branch is exactly
    `gate/<milestone>` of the title), a head from another repository, a head that has not exactly one parent equal to the base, a head
    tree that is not the base tree, a CI tree that holds anything but the files of the commit (`git status --porcelain=v1 --ignored=matching --untracked-files=all`
-   prints nothing) or whose `./dev @where` prints a `studio_mount` line (the mount of the private, untracked files of the maintainer's checkout), and a target volume `pigeon-target-<name>-gate` or an e2e volume
+   prints nothing) or whose `./dev @where` prints a `studio_mount` line (the mount of the private, untracked files of the maintainer's checkout), and a target volume `pigeon-target-<name>-gate`, a census volume `pigeon-target-<name>-gate-census`, a public-API volume `pigeon-target-<name>-gate-public-api-keys` or an e2e volume
    `pigeon-<name>-gate-e2e-other` that exists, where `<name>` is the stage name lower-cased with every character but letters and digits
    dropped (`M1.5` gives `m15`). It takes the lock `scratch/ci-<name>-gate.lock` before it fetches or looks at a volume, so two runs of one stage never overlap.
 2. Creates the volume itself (label `pigeon.gate.head=<head sha>`), checks inside the container that none of `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`,
@@ -1077,7 +1090,7 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
    taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
    the six exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
-   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the maintainer removes
+   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The four volumes (target, census, public-API, e2e-other) are kept: the maintainer removes
    them when the gate closes, and a rerun for the same stage is refused until then.
 
 What this mode holds: each refusal and each red above is proved by a planted edit on a probe pull request, run before each stage gate (an unclean
@@ -2007,13 +2020,14 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   unviable counts were identical (23 and 1, 63 and 23, 22 and 15). The container peaked at 4.3 GB of memory (`memory.peak`, page cache included) and the volume lost 4.3 GB at most; the three seeds took 1 s each once the volume was warm.
   The pass of the longest scope is slower beside the others (878 s against 754 s alone), so a long scope sets the wall time of the phase.
 - OOM kills. The container is one cgroup. The recipe reads the `oom_kill` line of `/sys/fs/cgroup/memory.events` (`ms_oom_kills`: anchored, exactly one such line) before a pass (not for `list`, which stops earlier and reads no counter) and again after cargo-mutants, the node check and the test-file check above. A counter that cannot be read is exit 28, before the pass (no cargo-mutants call is made) as after it (fail closed, never skipped). Any change of the counter over the pass is exit 28 `OOM-KILL` whatever the cargo-mutants status: a test process that the OOM killer ended fails like a killer and no mutant caused it, so the pass has no verdict; run again. Without a cgroup namespace of its own (or without cgroup v2) the file cannot be read, so every pass is exit 28 by design.
-- Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the rest of the mutated package; the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
+- Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the integration tests that the diff changes, then the rest of the mutated package, then the heavy tests (production-cost Argon2, nested cargo); the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
   `ms_mutated_modules <diff> <package dir>` reads the changed `.rs` files of `/target/mut/<package>.diff` under `<package dir>/src/` and prints
-  `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs` (no term for `lib.rs` and `main.rs`). `ms_node_priority <set file> <package> [<modules>]` writes
+  `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs` (no term for `lib.rs` and `main.rs`). `ms_changed_tests <diff> <package dir>` does the same for `<package dir>/tests/`:
+  `binary(=x)` for `x.rs`, and `binary(=b) & test(/^a::/)` for `b/a.rs` when `b/main.rs` exists (no term for a folder without `main.rs`). `ms_node_priority <set file> <package> [<modules> [<tests>]]` writes
   `/target/mut/<package>/<mode>/priority.toml` (the output folder of the pass, so the tar of the pass holds it), overrides of the default profile in this order (nextest applies, per setting, the first override
   that matches): the node set with `priority = -100`; `package(=<package>) & (<modules>)` with `priority = 100`, only when there are modules;
-  `package(=<package>)` with `priority = 50` (nextest 0.9.149: a higher priority starts first, so a node-driving test of the mutated package or
-  module stays last). The recipe passes the file to nextest as `--tool-config-file pigeon-mutants:<file>` after the `--`, so the baseline of cargo-mutants and every mutant run order the tests alike
+  the `argon2-heavy` and `nested-cargo` filters of `.config/nextest.toml` with `priority = -50`; `package(=<package>) & (<tests>)` with `priority = 90`, only when there
+  are changed tests (nextest 0.9.149: a higher priority starts first and the default is 0, so a node-driving test stays last and a changed heavy test stays late). The recipe passes the file to nextest as `--tool-config-file pigeon-mutants:<file>` after the `--`, so the baseline of cargo-mutants and every mutant run order the tests alike
   (lower than `.config/nextest.toml`, so the groups and the time bounds of that file still apply). With this order the killer of a mutant of the `pigeon-store` probe started among the first 17 of 831 tests in every one of 19 caught rows. The tests are only ordered, never excluded (the exclusion of a removed node is the other use
   of the set, above). Under `--fail-fast` (nextest waits for the tests already running, so a `FAIL` that runs beside a `SIGABRT` is logged) a `FAIL`
   of a test of the mutated module ends the mutant before a test that aborts in-process (a `SIGABRT` line is no kill) or hangs (a `TIMEOUT` line)

@@ -30,7 +30,7 @@ const BEYOND_THE_WINDOW: u64 = 2_001;
 /// the publication stays kept. The plan logs the bundles that went through.
 fn losing_the_batch_answer() -> (Faulty<Libp2pConnector>, FaultPlan) {
     let plan = FaultPlan::new([Rule::on(Op::PublishPrekeys).every().lose()]);
-    (Faulty::new(Libp2pConnector, plan.clone()), plan)
+    (Faulty::new(crate::support::connector(), plan.clone()), plan)
 }
 
 /// The bundles that reached the node, in order.
@@ -47,8 +47,12 @@ fn bundles_sent(plan: &FaultPlan) -> Vec<DeviceBundle> {
 /// The `DeviceList` the node serves for the account, verified.
 async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
     let account_id = account.account_id().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    );
     let doc = directory
         .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
         .await
@@ -86,7 +90,7 @@ async fn found_candidate(
     seed_text: &str,
 ) -> pigeon_sdk::recovery::RecoveryCandidate {
     begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed_text,
         support::test_cost_environment(),
@@ -102,8 +106,13 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
         super::memory_draft::replied_in_a_task(Scene::confirmed().await, &drafter).await;
     let linked_key = drafter.device_key();
     super::memory_draft::the_existing_device_lists_the_new_key(&mut scene, &linked_key).await;
-    let WaitEnd::Linked(linked) = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap())
-    else {
+    let WaitEnd::Linked(linked) = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    ) else {
         panic!("the verified listing lists the device");
     };
     let directory = tempfile::tempdir().unwrap();
@@ -132,7 +141,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
 
     let exit = candidate
         .give_up_stuck_publication(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &database,
             super::memory_draft::PASSWORD.as_bytes(),
             GateResult::PasswordVerified,
@@ -160,7 +169,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
     let recovered = found_candidate(&address, seed_text)
         .await
         .activate(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &database,
             super::memory_draft::PASSWORD.as_bytes(),
             2,

@@ -26,6 +26,9 @@ pigeon-directory-charter = { workspace = true }
 # package whose graph reaches `pigeon-crypto` (ADR 0004 section 9). Never under
 # `[dependencies]` (`tools/guards` rule `crypto-test-support`).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The error-code rule of the compile-fail harness (`tests/directory_charter_ui.rs`): a
+# dev-only edge with no feature (ADR 0004 section 9).
+pigeon-test-support = { workspace = true }
 # Compile-fail probes of the directory charter (`tests/directory_charter_ui.rs`, a
 # nested-cargo test in `.config/nextest.toml`).
 trybuild = { workspace = true }

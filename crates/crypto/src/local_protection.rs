@@ -50,6 +50,7 @@ mod wrap_writer;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::memory::MemoryProbe;
 use zeroize::ZeroizeOnDrop;
 
@@ -214,7 +215,13 @@ pub struct Unlocked {
 impl Unlocked {
     /// The root key and the raised wrap, if any.
     #[must_use]
-    pub fn into_parts(self) -> (RootKey, Option<WrappedRootKey>) {
+    pub fn into_parts(self, _charter: &KeyProtectionCharter) -> (RootKey, Option<WrappedRootKey>) {
+        self.into_parts_ungated()
+    }
+
+    /// [`Self::into_parts`] without the charter, for the code of this crate and its unit tests.
+    #[must_use]
+    pub(crate) fn into_parts_ungated(self) -> (RootKey, Option<WrappedRootKey>) {
         (self.root_key, self.raised)
     }
 
@@ -281,6 +288,15 @@ impl UnlockedKind {
 pub fn create_password_only(
     password: &Password,
     environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    create_password_only_ungated(password, environment)
+}
+
+/// [`create_password_only`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn create_password_only_ungated(
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
     engine::create_with(
         &Secrets::PasswordOnly { password },
@@ -308,6 +324,17 @@ pub fn create_password_only(
 /// As [`create_password_only`]; a clock that reads before 1970 on the first
 /// hedged value of the process gives [`LocalProtectionError::Internal`].
 pub fn create_password_only_with_seed(
+    password: &Password,
+    seed: &Seed,
+    clock: &dyn Clock,
+    environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> {
+    create_password_only_with_seed_ungated(password, seed, clock, environment)
+}
+
+/// [`create_password_only_with_seed`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn create_password_only_with_seed_ungated(
     password: &Password,
     seed: &Seed,
     clock: &dyn Clock,
@@ -344,6 +371,17 @@ pub fn unlock_password_only(
     password: &Password,
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_password_only_ungated(wrapped, password, ram, environment)
+}
+
+/// [`unlock_password_only`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn unlock_password_only_ungated(
+    wrapped: &WrappedRootKey,
+    password: &Password,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
     engine::unlock(
         wrapped,
@@ -367,7 +405,22 @@ pub fn unlock_password_only_for_tests(
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
-    unlock_password_only(wrapped, password, ram, environment)
+    unlock_password_only_ungated(wrapped, password, ram, environment)
+}
+
+/// [`create_password_only`] for the tests of other crates, which need a root
+/// key and cannot make the key protection charter that the product function
+/// takes (ADR 0004 section 13.3). Test-only.
+///
+/// # Errors
+///
+/// As [`create_password_only`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn create_password_only_for_tests(
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    create_password_only_ungated(password, environment)
 }
 
 /// Changes the password of a password-only wrap: opens `current` with
@@ -387,6 +440,17 @@ pub fn unlock_password_only_for_tests(
 /// the inputs are compared, ADR 0008 section 2.9 rule 1), and
 /// [`LocalProtectionError::Kdf`].
 pub fn change_password(
+    current: &WrappedRootKey,
+    old_password: &Password,
+    new_password: &Password,
+    environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    change_password_ungated(current, old_password, new_password, environment)
+}
+
+/// [`change_password`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn change_password_ungated(
     current: &WrappedRootKey,
     old_password: &Password,
     new_password: &Password,
@@ -557,7 +621,7 @@ mod tests {
 
         let unlocked = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &environment)
             .expect("both right");
-        assert!(unlocked.into_parts().0.same_as(&root_key));
+        assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
 
         let wrong_factor = Secrets::PasswordAndFactor {
             password: &password,
@@ -604,19 +668,19 @@ mod tests {
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
         let (root_key, wrapped) =
-            create_password_only(&password("only me"), &environment).expect("create");
+            create_password_only_ungated(&password("only me"), &environment).expect("create");
         let reread = WrappedRootKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
 
-        let unlocked = unlock_password_only(
+        let unlocked = unlock_password_only_ungated(
             &reread,
             &password_for_unlock("only me"),
             RamPolicy::Checked,
             &environment,
         )
         .expect("right password");
-        assert!(unlocked.into_parts().0.same_as(&root_key));
+        assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
         assert_eq!(
-            unlock_password_only(
+            unlock_password_only_ungated(
                 &reread,
                 &password_for_unlock("only you"),
                 RamPolicy::Checked,
@@ -637,7 +701,8 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (_, wrapped) = create_password_only(&password("floor"), &environment).expect("create");
+        let (_, wrapped) =
+            create_password_only_ungated(&password("floor"), &environment).expect("create");
         let bytes = wrapped.to_bytes();
         assert_eq!(bytes[4], 1, "alg Argon2id over NFKC");
         assert_eq!(bytes[5], 0x13, "Argon2 version");
@@ -661,14 +726,14 @@ mod tests {
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let (root_key, wrapped) = frozen_password_only();
 
-        let (unlocked_key, raised) = unlock_password_only(
+        let (unlocked_key, raised) = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
         .expect("unlock")
-        .into_parts();
+        .into_parts_ungated();
         assert!(unlocked_key.same_as(&root_key));
         let raised = raised.expect("the machine allows 320 MiB");
         assert_eq!(memory_kib(&raised), 320 * 1024);
@@ -679,14 +744,14 @@ mod tests {
         );
 
         // The raised wrap opens to the same key; the gate is taken, so no second raise.
-        let (again, second_raise) = unlock_password_only(
+        let (again, second_raise) = unlock_password_only_ungated(
             &raised,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
         .expect("the raised wrap opens")
-        .into_parts();
+        .into_parts_ungated();
         assert!(again.same_as(&root_key));
         assert!(second_raise.is_none(), "one attempt per process");
     }
@@ -701,14 +766,14 @@ mod tests {
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let (root_key, wrapped) = frozen_password_only();
-        let (key, raised) = unlock_password_only(
+        let (key, raised) = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
         .expect("unlock")
-        .into_parts();
+        .into_parts_ungated();
         assert!(key.same_as(&root_key));
         assert!(
             raised.is_none(),
@@ -722,14 +787,14 @@ mod tests {
             memory: &probe,
             ..environment
         };
-        let (key, raised) = unlock_password_only(
+        let (key, raised) = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
         .expect("still unlocks")
-        .into_parts();
+        .into_parts_ungated();
         assert!(key.same_as(&root_key));
         assert!(raised.is_none());
         assert!(gate.is_taken(), "the one attempt was used");
@@ -759,20 +824,20 @@ mod tests {
             upgrade_gate: &fresh_gate,
             ..environment
         };
-        let (key, raise) = unlock_password_only(
+        let (key, raise) = unlock_password_only_ungated(
             &floor,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
         .expect("unlock")
-        .into_parts();
+        .into_parts_ungated();
         assert!(key.same_as(&root_key));
         assert!(raise.is_none(), "a pinned wrap is never raised");
         assert!(!fresh_gate.is_taken());
 
         // A password change keeps the pin.
-        let changed = change_password(
+        let changed = change_password_ungated(
             &floor,
             &password_for_unlock(FROZEN_PASSWORD),
             &password("new pin"),
@@ -800,7 +865,7 @@ mod tests {
         let (root_key, old) = frozen_password_only();
         let old_bytes = old.to_bytes();
 
-        let new = change_password(
+        let new = change_password_ungated(
             &old,
             &password_for_unlock(FROZEN_PASSWORD),
             &password("new password"),
@@ -818,7 +883,7 @@ mod tests {
         assert_ne!(new_bytes[34..46], old_bytes[34..46], "a fresh nonce");
         assert_eq!(old.to_bytes(), old_bytes, "the old wrap is unchanged");
         assert_eq!(
-            change_password(
+            change_password_ungated(
                 &old,
                 &password_for_unlock("not the old one"),
                 &password("new password"),
@@ -829,17 +894,17 @@ mod tests {
             "a re-wrap first proves the old password"
         );
 
-        let (key, _) = unlock_password_only(
+        let (key, _) = unlock_password_only_ungated(
             &new,
             &password_for_unlock("new password"),
             RamPolicy::Checked,
             &environment,
         )
         .expect("the new password opens the new wrap")
-        .into_parts();
+        .into_parts_ungated();
         assert!(key.same_as(&root_key), "the root key did not change");
         assert_eq!(
-            unlock_password_only(
+            unlock_password_only_ungated(
                 &new,
                 &password_for_unlock(FROZEN_PASSWORD),
                 RamPolicy::Checked,
@@ -870,7 +935,7 @@ mod tests {
             memory: &low,
             ..environment
         };
-        let refused = unlock_password_only(
+        let refused = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
@@ -883,18 +948,18 @@ mod tests {
         };
         assert!(matches!(kdf, KdfError::NotEnoughMemory { .. }));
         assert!(kdf.is_retryable());
-        let (key, _) = unlock_password_only(
+        let (key, _) = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Proceed,
             &environment,
         )
         .expect("try anyway")
-        .into_parts();
+        .into_parts_ungated();
         assert!(key.same_as(&root_key));
         // A write never proceeds on its own.
         assert!(matches!(
-            create_password_only(&password("low memory"), &environment).err(),
+            create_password_only_ungated(&password("low memory"), &environment).err(),
             Some(LocalProtectionError::Kdf(KdfError::NotEnoughMemory { .. }))
         ));
     }
@@ -973,9 +1038,9 @@ mod tests {
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let (_, opened) = frozen_password_only();
         let (_, other_file) =
-            create_password_only(&password(FROZEN_PASSWORD), &environment).expect("create");
+            create_password_only_ungated(&password(FROZEN_PASSWORD), &environment).expect("create");
 
-        let unlocked = unlock_password_only(
+        let unlocked = unlock_password_only_ungated(
             &opened,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
@@ -983,7 +1048,10 @@ mod tests {
         )
         .expect("unlock");
         let token = unlocked.kind();
-        let raised = unlocked.into_parts().1.expect("the machine allows 320 MiB");
+        let raised = unlocked
+            .into_parts_ungated()
+            .1
+            .expect("the machine allows 320 MiB");
 
         assert!(token.names(&opened), "the wrap that opened");
         assert!(token.names(&raised), "the raised wrap");
@@ -1011,7 +1079,7 @@ mod tests {
             engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
         let (key, raised) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
             .expect("the factor alone opens it")
-            .into_parts();
+            .into_parts_ungated();
         assert!(key.same_as(&root_key));
         assert!(raised.is_none(), "nothing to raise without Argon2");
 
@@ -1085,11 +1153,12 @@ mod tests {
         // A password carries no "presence enforced" report, so the gate refuses the no-password
         // wrap before the inputs are compared (ADR 0008 section 2.9 rule 1).
         assert_eq!(
-            unlock_password_only(&wrapped, &some_password, RamPolicy::Checked, &desktop).err(),
+            unlock_password_only_ungated(&wrapped, &some_password, RamPolicy::Checked, &desktop)
+                .err(),
             Some(LocalProtectionError::ModeNotAllowed)
         );
         assert_eq!(
-            change_password(&wrapped, &some_password, &some_password, &desktop).err(),
+            change_password_ungated(&wrapped, &some_password, &some_password, &desktop).err(),
             Some(LocalProtectionError::ModeNotAllowed)
         );
     }
@@ -1129,7 +1198,7 @@ mod tests {
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let unchecked = password_for_unlock("pass\u{0378}word");
         assert_eq!(
-            create_password_only(&unchecked, &environment).err(),
+            create_password_only_ungated(&unchecked, &environment).err(),
             Some(LocalProtectionError::PasswordNotForSet)
         );
         let factor = factor(0x12);
@@ -1149,7 +1218,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 16 + 12 + 48]);
         let current = WrappedRootKey::from_bytes(&bytes).expect("well-formed");
         assert_eq!(
-            change_password(
+            change_password_ungated(
                 &current,
                 &password_for_unlock("old"),
                 &unchecked,
@@ -1201,7 +1270,7 @@ mod tests {
         // The wrap still opens: the hedged values are the ones sealed under.
         let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
             .expect("unlock")
-            .into_parts();
+            .into_parts_ungated();
         assert!(opened.same_as(&root_key));
     }
 
@@ -1269,7 +1338,7 @@ mod tests {
         for (root_key, wrapped) in [first, second] {
             let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
                 .expect("unlock")
-                .into_parts();
+                .into_parts_ungated();
             assert!(opened.same_as(&root_key));
         }
     }
@@ -1317,7 +1386,7 @@ mod tests {
         assert!(root_key.same_as(&RootKey::from_test_bytes(expected)));
         let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
             .expect("unlock")
-            .into_parts();
+            .into_parts_ungated();
         assert!(opened.same_as(&root_key));
 
         // Without a seed the root key is the OS draw, not the derivation.
@@ -1379,7 +1448,12 @@ mod tests {
         let wall_clock = clock_at_millis(1_792_800_000_123);
         let r = counting::<32>(0xa0);
         let (root_key, wrapped, created) = with_planted_r(r, || {
-            create_password_only_with_seed(&password("seeded"), &seed, &wall_clock, &environment)
+            create_password_only_with_seed_ungated(
+                &password("seeded"),
+                &seed,
+                &wall_clock,
+                &environment,
+            )
         })
         .expect("create");
         let zero_context = root_key_with(&r, KAT_SEED, &[0; 16]);
@@ -1387,7 +1461,7 @@ mod tests {
             !root_key.same_as(&RootKey::from_test_bytes(zero_context)),
             "the root key is no longer the value of an all-zero context (AUD-CRY L5)"
         );
-        let unlocked = unlock_password_only(
+        let unlocked = unlock_password_only_ungated(
             &wrapped,
             &password_for_unlock("seeded"),
             RamPolicy::Checked,
@@ -1397,7 +1471,7 @@ mod tests {
         assert_eq!(created, unlocked.kind().protection());
         assert_eq!(created.level(), protection::ProtectionLevel::PasswordOnly);
         assert_eq!(created.mode(), protection::UnlockMode::Password);
-        let (opened, _) = unlocked.into_parts();
+        let (opened, _) = unlocked.into_parts_ungated();
         assert!(opened.same_as(&root_key));
     }
 
@@ -1419,8 +1493,10 @@ mod tests {
     /// `T1TestStore`: it stands in for the OS credential store, not for
     /// cryptography.
     mod os_keychain {
-        use factor_modes::os_keychain::create_with_os_keychain;
-        use factor_modes::{FactorAccess, change_password_with_factor, unlock_with_factor};
+        use factor_modes::os_keychain::create_with_os_keychain_ungated;
+        use factor_modes::{
+            FactorAccess, change_password_with_factor_ungated, unlock_with_factor_ungated,
+        };
         use pigeon_platform::keystore::KeyLocator;
 
         use super::*;
@@ -1442,7 +1518,7 @@ mod tests {
                 &mut lock,
                 T1TestStore::recorded_name(),
             );
-            let (root_key, wrapped, created, returned) = create_with_os_keychain(
+            let (root_key, wrapped, created, returned) = create_with_os_keychain_ungated(
                 &password(typed),
                 store,
                 attempt,
@@ -1505,7 +1581,7 @@ mod tests {
             assert_eq!(wrapped.factor_kind_id(), 0x10);
             assert_eq!(locator.bytes(), T1TestStore::ITEM_NAME);
 
-            let unlocked = unlock_with_factor(
+            let unlocked = unlock_with_factor_ungated(
                 &wrapped,
                 Some(&password_for_unlock("a t1 set-up password")),
                 FactorAccess::new(&store, &locator),
@@ -1519,7 +1595,7 @@ mod tests {
                 protection::ProtectionLevel::SystemLogin
             );
             assert_eq!(opened_protection.mode(), protection::UnlockMode::Password);
-            let (opened, _) = unlocked.into_parts();
+            let (opened, _) = unlocked.into_parts_ungated();
             assert!(opened.same_as(&root_key));
         }
 
@@ -1540,7 +1616,7 @@ mod tests {
             let access = FactorAccess::new(&store, &locator);
             let typed = password_for_unlock("with a factor");
 
-            let changed = change_password_with_factor(
+            let changed = change_password_with_factor_ungated(
                 &wrapped,
                 &typed,
                 &password("a changed password"),
@@ -1548,7 +1624,7 @@ mod tests {
                 &environment,
             )
             .expect("change");
-            let (reopened, _) = unlock_with_factor(
+            let (reopened, _) = unlock_with_factor_ungated(
                 &changed,
                 Some(&password_for_unlock("a changed password")),
                 access,
@@ -1556,10 +1632,10 @@ mod tests {
                 &environment,
             )
             .expect("the new password opens")
-            .into_parts();
+            .into_parts_ungated();
             assert!(reopened.same_as(&root_key));
             assert_eq!(
-                unlock_with_factor(
+                unlock_with_factor_ungated(
                     &changed,
                     Some(&typed),
                     access,
@@ -1571,7 +1647,7 @@ mod tests {
             );
             let other = keychain(0x81);
             assert_eq!(
-                unlock_with_factor(
+                unlock_with_factor_ungated(
                     &wrapped,
                     Some(&typed),
                     FactorAccess::new(&other, &locator),
@@ -1588,7 +1664,9 @@ mod tests {
     /// without asking the adapter anything.
     #[test]
     fn the_factor_entry_points_refuse_a_password_only_wrap_without_asking_the_adapter() {
-        use factor_modes::{FactorAccess, change_password_with_factor, unlock_with_factor};
+        use factor_modes::{
+            FactorAccess, change_password_with_factor_ungated, unlock_with_factor_ungated,
+        };
         use pigeon_platform::keystore::KeyLocator;
 
         let _lock = exclusive_memory_lock();
@@ -1603,7 +1681,7 @@ mod tests {
         let access = FactorAccess::new(&source, &locator);
         let typed = password_for_unlock(FROZEN_PASSWORD);
         assert_eq!(
-            unlock_with_factor(
+            unlock_with_factor_ungated(
                 &wrapped,
                 Some(&typed),
                 access,
@@ -1614,7 +1692,7 @@ mod tests {
             Some(LocalProtectionError::InputsDoNotMatchMode)
         );
         assert_eq!(
-            change_password_with_factor(
+            change_password_with_factor_ungated(
                 &wrapped,
                 &typed,
                 &password("next one please"),

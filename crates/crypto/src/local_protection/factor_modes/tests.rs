@@ -63,7 +63,7 @@ fn seed() -> Seed {
 fn no_password_wrap(gate: &UpgradeGate) -> (RootKey, WrappedRootKey) {
     let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
     let locator = locator();
-    create_with_factor(
+    create_with_factor_ungated(
         None,
         FactorAccess::new(&source, &locator),
         &seed(),
@@ -83,7 +83,7 @@ fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
     let locator = locator();
     let access = FactorAccess::new(&source, &locator);
-    let (root_key, wrapped) = create_with_factor(
+    let (root_key, wrapped) = create_with_factor_ungated(
         None,
         access,
         &seed(),
@@ -93,9 +93,10 @@ fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     .expect("create");
     assert_eq!(source.call_order(), "prr");
     assert_eq!(wrapped.factor_kind_id(), 0x01);
-    let (opened, raised) = unlock_with_factor(&wrapped, None, access, RamPolicy::Checked, &desktop)
-        .expect("unlock")
-        .into_parts();
+    let (opened, raised) =
+        unlock_with_factor_ungated(&wrapped, None, access, RamPolicy::Checked, &desktop)
+            .expect("unlock")
+            .into_parts_ungated();
     assert!(opened.same_as(&root_key));
     assert!(raised.is_none(), "no password, nothing to raise");
     assert_eq!(source.call_order(), "prrpr");
@@ -137,7 +138,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
         let gate = UpgradeGate::new();
         let source = ecdh(kind, presence);
         let locator = locator();
-        let result = create_with_factor(
+        let result = create_with_factor_ungated(
             None,
             FactorAccess::new(&source, &locator),
             &seed(),
@@ -171,7 +172,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
     let source = ecdh(FactorKind::MacosSe, Presence::NotEnforced);
     let locator = locator();
     let desktop = environment(PasswordRule::Optional, &gate);
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         None,
         FactorAccess::new(&source, &locator),
@@ -182,7 +183,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
     assert_eq!(source.call_order(), "p");
     let mandatory = environment(PasswordRule::Mandatory, &gate);
     let enforced = ecdh(FactorKind::MacosSe, Presence::Enforced);
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         None,
         FactorAccess::new(&enforced, &locator),
@@ -201,7 +202,7 @@ fn an_adapter_of_another_kind_cannot_open_the_wrap_and_is_not_asked() {
     let (_, wrapped) = no_password_wrap(&gate);
     let other = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         None,
         FactorAccess::new(&other, &locator),
@@ -226,7 +227,7 @@ fn a_password_for_a_no_password_wrap_is_refused_before_the_factor_call() {
     let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
     let locator = locator();
     let password = Password::for_unlock("not needed here").expect("password");
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         Some(&password),
         FactorAccess::new(&source, &locator),
@@ -248,7 +249,7 @@ fn a_new_password_not_checked_for_set_is_refused_before_the_adapter_is_asked() {
     let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
     let locator = locator();
     let password = Password::for_unlock("an unchecked password").expect("password");
-    let result = create_with_factor(
+    let result = create_with_factor_ungated(
         Some(&password),
         FactorAccess::new(&source, &locator),
         &seed(),
@@ -267,7 +268,7 @@ fn a_faulty_adapter_makes_no_wrap() {
         let gate = UpgradeGate::new();
         let source = TestSource::new(FactorKind::MacosSe, Presence::Enforced, behaviour);
         let locator = locator();
-        let result = create_with_factor(
+        let result = create_with_factor_ungated(
             None,
             FactorAccess::new(&source, &locator),
             &seed(),
@@ -295,7 +296,7 @@ fn key_loss_reported_by_the_adapter_reaches_the_caller() {
         Behaviour::Fail(FactorSourceError::KeyLost(KeyLossReason::KeyRejected)),
     );
     let locator = locator();
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         None,
         FactorAccess::new(&lost, &locator),
@@ -324,7 +325,7 @@ fn another_device_key_does_not_open_the_wrap() {
         Behaviour::SoftwareEcdh(other_scalar),
     );
     let locator = locator();
-    let result = unlock_with_factor(
+    let result = unlock_with_factor_ungated(
         &wrapped,
         None,
         FactorAccess::new(&other, &locator),
@@ -347,7 +348,7 @@ fn change_password_refuses_a_no_password_wrap_before_the_factor_call() {
     let locator = locator();
     let old = Password::for_unlock("old").expect("password");
     let new = Password::for_set("a new long password").expect("password");
-    let result = change_password_with_factor(
+    let result = change_password_with_factor_ungated(
         &wrapped,
         &old,
         &new,

@@ -1,0 +1,5 @@
+error[E0277]: the trait bound `pigeon_key_protection_charter::KeyProtectionCharter: Default` is not satisfied
+ --> tests/ui/fail/key_protection_charter_is_not_made_by_inference.rs:8:25
+  |
+8 |     os_keychain_source(&Default::default())
+  |                         ^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `pigeon_key_protection_charter::KeyProtectionCharter`

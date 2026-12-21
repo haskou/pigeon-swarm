@@ -15,8 +15,8 @@ use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES};
 use pigeon_proto::mailbox_v1::{
-    ErrorCode, FetchLinkingBundle, Get, Put, RegistrationRecord, Request, ReserveIntro, Response,
-    WriteProof,
+    ErrorCode, FetchLinkingBundle, Get, Put, Register, RegistrationRecord, Request, ReserveIntro,
+    Response, WriteProof,
 };
 use pigeon_proto::one_body::{check_one_body_field, one_body_contents};
 
@@ -215,7 +215,7 @@ fn requests() -> Vec<Request> {
             account_id: [0x66; 32],
             device_id: 1,
         }),
-        Request::Register(registration_record()),
+        Request::Register(Register::without_token(registration_record())),
         Request::FetchLinkingBundle(FetchLinkingBundle {
             account_id: [0x67; 32],
         }),

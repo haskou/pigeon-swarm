@@ -7,7 +7,8 @@
 //!
 //! The text format is tiny and strict (no `serde`): the header `pigeon-node-status
 //! v1`, then `updated_unix_secs`, `listen_addresses`, `store_writable`, `admission`,
-//! `registered_mailboxes` and `max_mailboxes`, one `key=value` line each.
+//! `registered_mailboxes`, `max_mailboxes` and `authenticated_peers`, one `key=value`
+//! line each.
 //! `admission` is `open` or `closed` (spec §4.5) and `max_mailboxes` is `0` exactly
 //! when it is closed. Every key appears once; an unknown key, a duplicate, a blank
 //! line or a wrong header is an error, so a stale or foreign file never reads as
@@ -15,7 +16,7 @@
 
 use pigeon_crypto::clock::Clock;
 
-use crate::millis::unix_secs;
+use crate::{config::MailboxAdmissionMode, millis::unix_secs};
 
 /// Name of the status file inside the data directory.
 pub const STATUS_FILE: &str = "node-status.txt";
@@ -31,8 +32,7 @@ const KEY_STORE: &str = "store_writable";
 const KEY_ADMISSION: &str = "admission";
 const KEY_REGISTERED: &str = "registered_mailboxes";
 const KEY_MAX_MAILBOXES: &str = "max_mailboxes";
-const ADMISSION_OPEN: &str = "open";
-const ADMISSION_CLOSED: &str = "closed";
+const KEY_AUTHENTICATED: &str = "authenticated_peers";
 
 /// What the node reports about itself at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,13 +43,17 @@ pub struct NodeStatus {
     pub listen_addresses: u32,
     /// Whether the last write probe against the store succeeded.
     pub store_writable: bool,
-    /// Whether the node accepts new mailboxes (`--allow-new-mailboxes` with a
-    /// quota). A closed node still serves the mailboxes it has.
-    pub admission_open: bool,
+    /// How the node admits new mailboxes (`--mailbox-admission`). A closed
+    /// node still serves the mailboxes it has.
+    pub admission: MailboxAdmissionMode,
     /// How many mailboxes are registered on this node right now.
     pub registered_mailboxes: u64,
     /// The most mailboxes the node keeps; `0` exactly when admission is closed.
     pub max_mailboxes: u64,
+    /// How many distinct peers hold a connection whose handshake authenticated
+    /// the `PeerId`, whose node proof verified and whose Identify signed peer
+    /// record verified. The count holds no identity.
+    pub authenticated_peers: u32,
 }
 
 /// Why a status text could not be read. Never quotes the text, which is
@@ -83,8 +87,8 @@ pub enum StatusParseError {
         /// One-based line number.
         line: usize,
     },
-    /// `admission` and `max_mailboxes` contradict each other (open needs a
-    /// quota above zero, closed needs zero).
+    /// `admission` and `max_mailboxes` contradict each other (token and open
+    /// need a quota above zero, closed needs zero).
     #[error("status admission and max_mailboxes contradict each other")]
     InconsistentAdmission,
     /// A required key is absent.
@@ -101,17 +105,15 @@ impl NodeStatus {
     pub fn render(&self) -> String {
         format!(
             "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n\
-             {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n",
+             {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n\
+             {KEY_AUTHENTICATED}={}\n",
             self.updated_unix_secs,
             self.listen_addresses,
             self.store_writable,
-            if self.admission_open {
-                ADMISSION_OPEN
-            } else {
-                ADMISSION_CLOSED
-            },
+            self.admission.word(),
             self.registered_mailboxes,
             self.max_mailboxes,
+            self.authenticated_peers,
         )
     }
 
@@ -119,10 +121,12 @@ impl NodeStatus {
     /// registered/max mailboxes. Holds counts only.
     #[must_use]
     pub fn admission_summary(&self) -> String {
-        if self.admission_open {
+        if self.admission.admits() {
             format!(
-                "admission=open mailboxes={}/{}",
-                self.registered_mailboxes, self.max_mailboxes
+                "admission={} mailboxes={}/{}",
+                self.admission.word(),
+                self.registered_mailboxes,
+                self.max_mailboxes
             )
         } else {
             format!("admission=closed mailboxes={}", self.registered_mailboxes)
@@ -145,6 +149,7 @@ impl NodeStatus {
         let mut admission = None;
         let mut registered = None;
         let mut max_mailboxes = None;
+        let mut authenticated = None;
         for (index, text_line) in lines.enumerate() {
             let line = index + 2;
             let (key, value) = text_line
@@ -157,7 +162,12 @@ impl NodeStatus {
                 KEY_LISTEN => set_once(&mut listen, parse_number(value), invalid, duplicate)?,
                 KEY_STORE => set_once(&mut store, parse_flag(value), invalid, duplicate)?,
                 KEY_ADMISSION => {
-                    set_once(&mut admission, parse_admission(value), invalid, duplicate)?;
+                    set_once(
+                        &mut admission,
+                        MailboxAdmissionMode::parse(value).ok(),
+                        invalid,
+                        duplicate,
+                    )?;
                 }
                 KEY_REGISTERED => {
                     set_once(&mut registered, parse_number(value), invalid, duplicate)?;
@@ -165,30 +175,36 @@ impl NodeStatus {
                 KEY_MAX_MAILBOXES => {
                     set_once(&mut max_mailboxes, parse_number(value), invalid, duplicate)?;
                 }
+                KEY_AUTHENTICATED => {
+                    set_once(&mut authenticated, parse_number(value), invalid, duplicate)?;
+                }
                 _ => return Err(StatusParseError::UnknownKey { line }),
             }
         }
         let updated_unix_secs = updated.ok_or(StatusParseError::MissingKey { key: KEY_UPDATED })?;
         let listen_addresses = listen.ok_or(StatusParseError::MissingKey { key: KEY_LISTEN })?;
         let store_writable = store.ok_or(StatusParseError::MissingKey { key: KEY_STORE })?;
-        let admission_open =
-            admission.ok_or(StatusParseError::MissingKey { key: KEY_ADMISSION })?;
+        let admission = admission.ok_or(StatusParseError::MissingKey { key: KEY_ADMISSION })?;
         let registered_mailboxes = registered.ok_or(StatusParseError::MissingKey {
             key: KEY_REGISTERED,
         })?;
         let max_mailboxes: u64 = max_mailboxes.ok_or(StatusParseError::MissingKey {
             key: KEY_MAX_MAILBOXES,
         })?;
-        if admission_open != (max_mailboxes > 0) {
+        let authenticated_peers = authenticated.ok_or(StatusParseError::MissingKey {
+            key: KEY_AUTHENTICATED,
+        })?;
+        if admission.admits() != (max_mailboxes > 0) {
             return Err(StatusParseError::InconsistentAdmission);
         }
         Ok(Self {
             updated_unix_secs,
             listen_addresses,
             store_writable,
-            admission_open,
+            admission,
             registered_mailboxes,
             max_mailboxes,
+            authenticated_peers,
         })
     }
 }
@@ -225,14 +241,6 @@ fn parse_flag(value: &str) -> Option<bool> {
     }
 }
 
-fn parse_admission(value: &str) -> Option<bool> {
-    match value {
-        ADMISSION_OPEN => Some(true),
-        ADMISSION_CLOSED => Some(false),
-        _ => None,
-    }
-}
-
 /// Seconds since the Unix epoch according to `clock`. A clock set before 1970
 /// reads as 0, which makes every status look like it comes from the future, so
 /// the node is reported unhealthy rather than healthy (fail closed).
@@ -250,9 +258,10 @@ mod tests {
         updated_unix_secs: 1_761_140_000,
         listen_addresses: 2,
         store_writable: true,
-        admission_open: true,
+        admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 2,
     };
 
     #[test]
@@ -281,9 +290,10 @@ mod tests {
             updated_unix_secs: 0,
             listen_addresses: 0,
             store_writable: false,
-            admission_open: false,
+            admission: MailboxAdmissionMode::Closed,
             registered_mailboxes: 0,
             max_mailboxes: 0,
+            authenticated_peers: 0,
         };
         assert_eq!(NodeStatus::parse(&down.render()), Ok(down));
     }
@@ -294,9 +304,10 @@ mod tests {
             updated_unix_secs: u64::MAX,
             listen_addresses: u32::MAX,
             store_writable: false,
-            admission_open: true,
+            admission: MailboxAdmissionMode::Open,
             registered_mailboxes: u64::MAX,
             max_mailboxes: u64::MAX,
+            authenticated_peers: u32::MAX,
         };
         let text = widest.render();
         assert!(text.len() as u64 <= MAX_STATUS_BYTES / 4, "{}", text.len());
@@ -319,7 +330,12 @@ mod tests {
             parse_err(text),
             StatusParseError::MissingKey { key: KEY_STORE }
         );
-        for key in [KEY_ADMISSION, KEY_REGISTERED, KEY_MAX_MAILBOXES] {
+        for key in [
+            KEY_ADMISSION,
+            KEY_REGISTERED,
+            KEY_MAX_MAILBOXES,
+            KEY_AUTHENTICATED,
+        ] {
             let without = GOOD
                 .render()
                 .lines()
@@ -339,19 +355,19 @@ mod tests {
         let body = GOOD.render();
         assert_eq!(
             parse_err(&format!("{body}extra=1\n")),
-            StatusParseError::UnknownKey { line: 8 }
+            StatusParseError::UnknownKey { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}listen_addresses=3\n")),
-            StatusParseError::DuplicateKey { line: 8 }
+            StatusParseError::DuplicateKey { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}no equals sign\n")),
-            StatusParseError::MalformedLine { line: 8 }
+            StatusParseError::MalformedLine { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}\n")),
-            StatusParseError::MalformedLine { line: 8 }
+            StatusParseError::MalformedLine { line: 9 }
         );
     }
 
@@ -402,9 +418,9 @@ mod tests {
     }
 
     #[test]
-    fn admission_must_be_open_or_closed_and_agree_with_the_quota() {
+    fn admission_must_be_closed_token_or_open_and_agree_with_the_quota() {
         let with = |from: &str, to: &str| GOOD.render().replace(from, to);
-        for value in ["", "Open", "OPEN", "true", "1", "open "] {
+        for value in ["", "Open", "OPEN", "Token", "true", "1", "open ", "token "] {
             assert_eq!(
                 parse_err(&with("admission=open", &format!("admission={value}"))),
                 StatusParseError::InvalidValue { line: 5 },
@@ -423,10 +439,28 @@ mod tests {
     }
 
     #[test]
+    fn a_token_status_reads_back_and_its_summary_names_the_mode() {
+        let token = NodeStatus {
+            admission: MailboxAdmissionMode::Token,
+            ..GOOD
+        };
+        assert_eq!(NodeStatus::parse(&token.render()), Ok(token));
+        assert_eq!(token.admission_summary(), "admission=token mailboxes=3/250");
+        assert_eq!(
+            parse_err(
+                &token
+                    .render()
+                    .replace("max_mailboxes=250", "max_mailboxes=0")
+            ),
+            StatusParseError::InconsistentAdmission
+        );
+    }
+
+    #[test]
     fn the_summary_shows_admission_and_registered_over_max() {
         assert_eq!(GOOD.admission_summary(), "admission=open mailboxes=3/250");
         let closed = NodeStatus {
-            admission_open: false,
+            admission: MailboxAdmissionMode::Closed,
             max_mailboxes: 0,
             ..GOOD
         };

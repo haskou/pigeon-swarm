@@ -10,7 +10,7 @@ use std::sync::Arc;
 use libp2p::PeerId;
 use pigeon_node::{
     challenge::Asker,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     linking::{LinkingLimits, LinkingMode, PublishRate},
 };
 
@@ -25,7 +25,7 @@ use crate::{
 fn from(prefix: u32, peer: &PeerId) -> Asker {
     Asker {
         peer: *peer,
-        source: Some(SourcePrefix::V4(prefix)),
+        source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
     }
 }
 

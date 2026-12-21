@@ -23,7 +23,7 @@ async fn the_refused_reply_reaches_the_existing_device_which_ends_the_linking() 
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking
-        .numbers_differ(&Libp2pConnector, &nodes)
+        .numbers_differ(&crate::support::connector(), &nodes)
         .await
         .expect("accepted");
     assert_eq!(outcome, RefusalOutcome::Sent);
@@ -65,10 +65,13 @@ async fn a_second_numbers_differ_puts_nothing_more() {
     let nodes = scene.world.nodes();
     scene
         .linking
-        .numbers_differ(&Libp2pConnector, &nodes)
+        .numbers_differ(&crate::support::connector(), &nodes)
         .await
         .expect("accepted");
-    let second = scene.linking.numbers_differ(&Libp2pConnector, &nodes).await;
+    let second = scene
+        .linking
+        .numbers_differ(&crate::support::connector(), &nodes)
+        .await;
     assert_eq!(second, Err(LinkingError::NewDeviceOutOfOrder));
     assert_eq!(scene.world.reply_mailbox().await.len(), 1);
 }
@@ -82,7 +85,7 @@ async fn after_the_cutoff_nothing_is_put_and_the_new_device_wipes() {
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking
-        .numbers_differ(&Libp2pConnector, &nodes)
+        .numbers_differ(&crate::support::connector(), &nodes)
         .await
         .expect("accepted");
     assert_eq!(
@@ -180,7 +183,7 @@ async fn a_put_the_node_cannot_take_still_wipes_and_is_not_repeated() {
     let broken = unreachable_reply_node(&scene);
     let outcome = scene
         .linking
-        .numbers_differ(&Libp2pConnector, &broken)
+        .numbers_differ(&crate::support::connector(), &broken)
         .await
         .expect("accepted");
     assert!(
@@ -195,7 +198,10 @@ async fn a_put_the_node_cannot_take_still_wipes_and_is_not_repeated() {
     assert_eq!(scene.world.reply_mailbox().await.len(), 0);
     // No second try with a good node.
     let nodes = scene.world.nodes();
-    let second = scene.linking.numbers_differ(&Libp2pConnector, &nodes).await;
+    let second = scene
+        .linking
+        .numbers_differ(&crate::support::connector(), &nodes)
+        .await;
     assert_eq!(second, Err(LinkingError::NewDeviceOutOfOrder));
     assert_eq!(scene.world.reply_mailbox().await.len(), 0);
 }
@@ -206,7 +212,7 @@ async fn a_confirmed_reply_that_was_sealed_and_lost_is_never_replaced_by_a_refus
     let broken = unreachable_reply_node(&scene);
     let first = scene
         .linking
-        .send_reply(&Libp2pConnector, &scene.drafter, &broken)
+        .send_reply(&crate::support::connector(), &scene.drafter, &broken)
         .await;
     assert!(matches!(first, Err(LinkingError::Transport(_))));
     assert_eq!(scene.linking.state(), LinkingState::Accepted);
@@ -214,7 +220,7 @@ async fn a_confirmed_reply_that_was_sealed_and_lost_is_never_replaced_by_a_refus
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking
-        .numbers_differ(&Libp2pConnector, &nodes)
+        .numbers_differ(&crate::support::connector(), &nodes)
         .await
         .expect("accepted");
     assert!(

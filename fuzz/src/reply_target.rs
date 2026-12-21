@@ -16,6 +16,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{
     FactorSource, HardwareInput, KeyLocator, OsKeychainSource, RawOutput, T1Value,
     os_keychain_source,
@@ -115,7 +116,7 @@ pub fn init() {
         start_up: KeyLocator::default(),
         start_up_name: String::new(),
         boot_tag: environment::this_boot_tag(),
-        source: os_keychain_source(),
+        source: os_keychain_source(&KeyProtectionCharter::mint()),
     };
     let created = honest_create(&mut harness);
     let strays = fake_bus::the_bus().unexpected_connections();

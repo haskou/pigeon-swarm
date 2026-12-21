@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has nineteen
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-one
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -15,6 +15,9 @@ password of a profile (see [`unlock`](#unlock) and
 number to compare with it (see [`add-contact`](#add-contact)); `verify` records
 that you compared it, and `reconfirm` accepts a contact whose identity changed
 (see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
+`accept-invitation` keeps the admission token of a public invitation, so the first
+registration of your mailbox at a node that asks for one can carry it (see
+[`accept-invitation`](#accept-invitation)).
 `delete-history` deletes the local chat history with a contact and
 `history-retention` keeps only its newest rows (see
 [The local history](#the-local-history), [`delete-history`](#delete-history) and
@@ -27,6 +30,8 @@ and [`approve-link`](#approve-link)).
 `forget-key-store-attempts` forgets the key store set-ups of a profile path that
 its key store can no longer answer for, after a typed `yes` (see
 [`forget-key-store-attempts`](#forget-key-store-attempts)).
+`node-id` connects to a node by name and port and prints its node ID, to compare and
+to paste into `--peer` of `pigeon-node` (see [`node-id`](#node-id)).
 `resend` sends again the copies that no node took (see [`resend`](#resend)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
@@ -86,6 +91,7 @@ link a device, revoke a device, recover an account and verify a contact.
 | --- | --- |
 | `--help` | Prints the usage of the program, or of a command (`send --help`), and exits 0. |
 | `--version` | Prints the program version and exits 0. |
+| `--allow-internal-addresses` | Dials RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set; the variable `PIGEON_ALLOW_INTERNAL_ADDRESSES=true` sets it too. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node you type on the command line is dialled as typed. |
 
 ## The profile
 
@@ -284,9 +290,11 @@ tables further down are the reference; this part is the order to do things in.
   one as [Running a node](node.md) says, for example:
 
   ```sh
+  pigeon-node --operator-key-file /etc/pigeon/operator-key operator-key create
   pigeon-node --data-dir /srv/pigeon-node --listen /ip4/0.0.0.0/tcp/4001 \
+    --operator-key-file /etc/pigeon/operator-key \
     --allow-new-identities --max-identities 4 --served-network 7075626c6963 \
-    --allow-new-mailboxes --max-mailboxes 16
+    --mailbox-admission open --max-mailboxes 16
   ```
 
   The node prints `LISTEN <address>` lines. Copy one into `NODE`:
@@ -1224,8 +1232,14 @@ the blob: a blob whose header names a contact but that was sealed on another
 session does not open, and nothing is written for it. When a list fetch of this
 run confirmed the sender, the line is `sender: account <hex> device <id>`, with
 the account as lowercase hexadecimal. A run confirms the senders whose device
-list it fetched: the list of the account of `--expect-sender`. Each run of
-`receive` opens the profile again, so without that flag no sender is confirmed.
+list it fetched: the list of the account of `--expect-sender`, and the list of
+each accepted contact whose message the run opens, fetched once per contact in
+the run on the node that holds your bundle and intro queue (class N, the second
+`--node`). Each run of `receive` opens the profile again and keeps nothing from
+an earlier run, so a sender is confirmed only by a list
+fetched in this run: a message request from a stranger, a contact whose list
+cannot be fetched and a device that the fetched list does not name stay
+unconfirmed.
 
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of
@@ -1410,6 +1424,47 @@ byte.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --card bob.card
+```
+
+## `accept-invitation`
+
+Keeps the admission token of a public invitation in the profile. A node that
+registers mailboxes only for holders of a token (ADR 0021 section 2.3.1) hands
+the operator an invitation; this command reads it and keeps its token for the
+network and the node that issued it. The first registration of your mailbox at
+that node then carries the token, once, and the profile deletes it when the node
+accepts it or answers that its registration is closed. An invitation that has
+expired is deleted unused. The command contacts no node and registers nothing.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--network <hex>` | yes | none | The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes). |
+
+The invitation is the last argument, `<PATH>`: the path of a file that holds
+its text, or `-` to read it from standard input. The text holds the token, so it
+is never an argument: a command line in which any argument, a flag value
+included, contains `PIGEON://INVITE/` in any letter case is refused before it is
+parsed, before the profile or any file is looked at, and no error repeats the
+value. A path that does not name a readable file is refused without
+repeating it too, so an invitation pasted without its prefix is not shown back.
+With `-` and no `--password-file`, standard input is the password line and then
+the invitation; with `--password-file`, all of standard input is the invitation.
+At most 921 bytes are read, a line end included; a longer input is refused
+without waiting for its end. The file is not checked for its mode: delete it
+after the command says the invitation was accepted, because it still holds the
+token. An invitation without a token, one that is expired and one that is not a
+valid invitation are refused, and nothing is kept.
+
+On success standard output has one line, `invitation accepted`, and for a file a
+second one, `the file still holds the token: delete it`. The log says only
+`invitation accepted`: no token, text, path or issuer address. The command keeps
+one token per network and issuing node; accepting a second invitation of the
+same pair replaces the first.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- accept-invitation --profile alice.db --network 7075626c6963 invitation.txt
 ```
 
 ## `verify`
@@ -1687,6 +1742,48 @@ again as well.
 printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- publish-device-list --profile alice.db --node "$NODE"
 ```
 
+## `node-id`
+
+Connects to a node typed as a name and a port and prints the node ID that the
+handshake of the connection proved. It is for the operator of a node who knows
+where another node is but not its ID, and has to give `pigeon-node` a
+peer address, which must end in that ID (the node setting `PIGEON_PEERS` and its flag are in
+[the node guide](node.md#finding-the-id-of-another-node)).
+
+```sh
+pigeon-cli node-id node.example.org:2049
+```
+
+The one argument is `<name>:<port>`: the name is ASCII letters, digits, hyphens
+and dots (at most 253 characters), or an IPv4 address; the port is 1 to 65535;
+nothing else is accepted, so a look-alike name written with another alphabet, an
+address with a path, a scheme or an ID, and a bare name are refused with exit
+code 2 and the reason on standard error, before any network is touched. A name
+that resolves to an address no node can be at (the unspecified address, a
+multicast address, the IPv4 broadcast address) is refused too. The command has
+no option of its own: it opens no profile and reads no password.
+
+It looks the name up and connects under the connection time limit of the client.
+The ID it prints is the one that the authenticated handshake of that connection
+proved, and nothing else gives it. On success it prints three lines on standard
+output and exits 0:
+
+- `address <multiaddr>`: the address that connected, `/ip4/<address>/tcp/<port>/p2p/<ID>` (or
+  `/ip6/...`), the form that a node peer takes. For a name it is the IP address that the
+  name resolved to at that moment, never the name: a node dials IP addresses only. If
+  the node moves, run the command again;
+- `short-id <characters>`: the last 16 characters of the ID, to compare;
+- a line that says: Compare the short ID with the owner of the node over a
+  channel you trust before pasting the address into the peer setting of your node, and that nothing
+  was saved and no peer was added.
+
+The command never writes the ID into a file and never adds a peer: only you, by
+pasting the address into the settings of your node, do. A name proves nothing on
+its own, so whoever answers the lookup (a café network, a hijacked domain) is
+reached as the node. If you paste what you did not compare, you list that
+machine as your peer. A node that cannot be reached, or that fails the handshake,
+exits 1 with the cause.
+
 ## `link-device`
 
 Links this device to an account you already have (flow F06): run it on the new
@@ -1919,6 +2016,6 @@ The generator check runs before the command line is parsed, so the abort holds f
   does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the
   account is not yours. The safety number belongs to the verification flow
   (`add-contact`, `verify`, `reconfirm`).
-- The node must accept new mailboxes (`--allow-new-mailboxes` with
-  `--max-mailboxes`), because `send` and `receive` register an inbox.
+- The node must accept new mailboxes (`--mailbox-admission open` with
+  `--max-mailboxes`, or `token` and a token you issued), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

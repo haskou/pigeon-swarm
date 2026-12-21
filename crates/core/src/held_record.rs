@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The version floor of a served record against the one a caller holds, and the verdict of a
-//! waiting device on a served `DeviceList`: the rule of ADR 0014 section 2.9 for an `IdentityDoc`
-//! ([`verify_identity_doc`]) and a `DeviceList` ([`verify_device_list`]; spec section 3.1; ADR
-//! 0011 section 2.6), and the pure judgement of ADR 0025 section 2.8.5 ([`judge`]).
+//! The version floor of a served `IdentityDoc` against the one a caller holds
+//! ([`verify_identity_doc`]; ADR 0014 section 2.9), and the verdict of a waiting device on
+//! the answers of one rotation ([`judge`]; ADR 0025 section 9.10).
 //!
-//! A node that serves an old signed `DeviceList` would bring a revoked device back, so a served
-//! record must be newer than the held one, except the same record again: older is refused
-//! ([`RecordError::NotNewer`]); equal and byte-identical is verified again in full; equal version
-//! with other bytes is refused ([`FloorError::Equivocation`] when both signatures verify, else the
-//! signature error). The contact rules do not call [`verify_device_list`]: a contact's list goes to
-//! the stale step first (merge list, point 6.1); it serves the linking flow of the new device.
-//! [`judge`] is pure; its checks run in a fixed order and the first that settles it names the
-//! verdict: floor, version above the one seen ([`Verdict::NoNews`]), then the status of the key
-//! ([`Verdict::Linked`], [`Verdict::Revoked`], [`Verdict::Newer`]). ADR 0011 section 2.6.7.
+//! An `IdentityDoc` must be newer than the held one, except the same record again: older is
+//! refused ([`RecordError::NotNewer`]); equal and byte-identical is verified again in full;
+//! equal version with other bytes is refused ([`FloorError::Equivocation`] when both signatures
+//! verify, else the signature error). A contact's `DeviceList` goes to the stale step instead
+//! (merge list, point 6.1), and the linking wait reads every answer through [`judge`], which only
+//! calls the decision of `pigeon-crypto` that rule R3 also uses (`decide_listing`; its order of
+//! checks is its module documentation). ADR 0011 section 2.6.7.
 
 // Every match on a state or verdict enum lists its arms, so a new variant fails
 // to compile here and is decided on.
@@ -20,13 +17,13 @@
 
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_pq::IdentityPqPublicKey,
     identity_records::{
         AccountKeys,
-        device_list::{DeviceStatus, VerifiedDeviceList},
+        device_list::{VerifiedDeviceList, listing::decide_listing},
+        fetched::FetchedAnswers,
         identity_doc::VerifiedIdentityDoc,
     },
 };
@@ -105,30 +102,6 @@ pub fn verify_identity_doc(
     }
 }
 
-/// Verifies a served `DeviceList` against the one held, if any.
-///
-/// # Errors
-/// [`FloorError::Record`] with the first check of the verifier that fails
-/// (an older version included); [`FloorError::Equivocation`] for another list
-/// signed for the held version.
-pub fn verify_device_list(
-    bytes: &[u8],
-    keys: &AccountKeys,
-    held: Option<HeldDeviceList<'_>>,
-) -> Result<VerifiedDeviceList, FloorError> {
-    let Some(held) = held else {
-        return Ok(VerifiedDeviceList::verify(bytes, keys, None)?);
-    };
-    match VerifiedDeviceList::verify(bytes, keys, Some(held.list)) {
-        Err(RecordError::NotNewer { received, known }) if received == known => {
-            VerifiedDeviceList::verify(bytes, keys, None)?;
-            same_bytes_or_equivocation(bytes, held.bytes)?;
-            Ok(held.list.clone())
-        }
-        other => Ok(other?),
-    }
-}
-
 /// A record at the held version must be the held record: the one place of the
 /// same-bytes rule.
 fn same_bytes_or_equivocation(served: &[u8], held: &[u8]) -> Result<(), FloorError> {
@@ -139,46 +112,21 @@ fn same_bytes_or_equivocation(served: &[u8], held: &[u8]) -> Result<(), FloorErr
     }
 }
 
-/// What a served `DeviceList` means for the waiting device.
-pub enum Verdict {
-    /// Nothing usable or nothing new: keep waiting.
-    NoNews,
-    /// A verified newer list that settles nothing for this device (it lists
-    /// the key as standby, or not at all): it becomes the held list.
-    Newer(Box<VerifiedDeviceList>),
-    /// A verified newer list that lists the device's key as the active holder
-    /// of `device_id`.
-    Linked {
-        /// The id the account listed the device's key under.
-        device_id: DeviceId,
-        /// The verified list.
-        list: Box<VerifiedDeviceList>,
-    },
-    /// A verified newer list that lists the key as revoked.
-    Revoked,
-}
+/// What the answers of one rotation mean for the waiting device.
+pub use pigeon_crypto::identity_records::device_list::listing::ListingVerdict as Verdict;
 
-/// Judges `bytes`, the list a node served, against the held list.
+/// Judges `answers`, every answer of one rotation, against the held list: the
+/// one decision `pigeon-crypto` makes ([`decide_listing`]), with answers that
+/// cannot be made into one set counted as no news. No list at or below `floor`
+/// links the device or ends the wait.
 #[must_use]
 pub fn judge(
-    bytes: &[u8],
+    answers: &FetchedAnswers,
     keys: &AccountKeys,
     held: HeldDeviceList<'_>,
-    held_version: u64,
+    floor: u64,
     device_key: &DeviceAuthPublicKey,
 ) -> Verdict {
-    let Ok(list) = verify_device_list(bytes, keys, Some(held)) else {
-        return Verdict::NoNews;
-    };
-    if list.version() <= held_version {
-        return Verdict::NoNews;
-    }
-    match list.devices().status(device_key) {
-        Some(DeviceStatus::Active(device_id)) => Verdict::Linked {
-            device_id,
-            list: Box::new(list),
-        },
-        Some(DeviceStatus::Revoked(_)) => Verdict::Revoked,
-        Some(DeviceStatus::Standby(_)) | None => Verdict::Newer(Box::new(list)),
-    }
+    decide_listing(answers, keys, held.list, held.bytes, floor, device_key)
+        .unwrap_or(Verdict::NoNews)
 }

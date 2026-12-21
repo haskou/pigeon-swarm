@@ -4,7 +4,7 @@
 //! connection, before the secure-channel handshake (Noise now, TLS after the move of TCP to TLS),
 //! is not accepted, and no Pigeon protocol handler runs.
 //!
-//! The node is the real one: the swarm of `build_swarm` with the defaults of `Config`. The client
+//! The node is the real one: the swarm of `node_swarm` with the defaults of `Config`. The client
 //! is a raw TCP stream that writes the opening line of `multistream-select` and one proposal. The
 //! first protocol a node accepts on a bare connection is its security protocol, so a proposal of a
 //! product id gets `na` or a close; a proposal of the security protocol is accepted, which is the
@@ -16,15 +16,12 @@ use std::{
 };
 
 use clap::Parser as _;
-use libp2p::{Swarm, futures::StreamExt as _, swarm::SwarmEvent};
-use pigeon_node::{
-    config::Config,
-    node::{Behaviour, build_swarm},
-};
+use libp2p::{futures::StreamExt as _, swarm::SwarmEvent};
+use pigeon_node::{config::Config, node::NodeSwarm};
 use pigeon_proto::{directory, mailbox_v1};
 use tokio::net::TcpStream;
 
-use crate::common::{WAIT, client_read_budget};
+use crate::common::{WAIT, client_swarm::node_swarm, fixture::next_node_identity};
 
 /// The opening line of `multistream-select`: its length, then the protocol name.
 const MULTISTREAM_HEADER: &[u8] = b"\x13/multistream/1.0.0\n";
@@ -34,19 +31,17 @@ const LISTEN: Duration = Duration::from_millis(1_500);
 /// The security protocol of the TCP transport today.
 const NOISE_ID: &str = "/noise";
 
-/// The swarm of `build_swarm` with the defaults of `Config`, listening on the loopback; its TCP
+/// The swarm of `node_swarm` with the defaults of `Config`, listening on the loopback; its TCP
 /// address.
-async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr) {
+async fn start_node_swarm() -> (NodeSwarm, SocketAddr) {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
-    let mut node = build_swarm(
+    let mut node = node_swarm(
+        &next_node_identity(),
         config.request_timeout(),
         config.idle_connection_timeout(),
         config.gate_config().unwrap(),
         config.streams_per_connection_cap(),
-        client_read_budget(),
-        client_read_budget(),
-    )
-    .unwrap();
+    );
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     let port = tokio::time::timeout(WAIT, async {
@@ -80,11 +75,7 @@ struct Outcome {
 
 /// Opens a raw TCP connection to `target`, proposes `protocol` before any secure handshake and
 /// drives `node` for [`LISTEN`], reading what the node answers.
-async fn propose_on_bare_tcp(
-    node: &mut Swarm<Behaviour>,
-    target: SocketAddr,
-    protocol: &str,
-) -> Outcome {
+async fn propose_on_bare_tcp(node: &mut NodeSwarm, target: SocketAddr, protocol: &str) -> Outcome {
     let stream = TcpStream::connect(target).await.unwrap();
     let opening = [MULTISTREAM_HEADER, &message(protocol)].concat();
     stream.writable().await.unwrap();

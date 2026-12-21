@@ -62,7 +62,7 @@ pub fn publish_device_list<S: Read + SecretLines>(
     let standing = runtime.block_on(async {
         // Before the authorization is spent: a node that cannot be reached
         // signs nothing.
-        let mut directory = connect(&args.node).await?;
+        let mut directory = connect(&args.node, args.dial.third_party).await?;
         publish(profile, authorization, &mut directory).await
     })?;
     report(standing, &mut std::io::stdout().lock())

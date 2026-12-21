@@ -21,6 +21,7 @@ use pigeon_crypto::node_keys::{
 use pigeon_crypto_primitives::random::hedge::with_planted_r;
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::clock::FixedClock;
+use pigeon_platform::key_files::SEALED_FILE_READ_CAP;
 use pigeon_platform::locked_memory::LockedBytes;
 use pigeon_proto::identity_records::NetworkId;
 
@@ -266,10 +267,12 @@ fn a_header_shorter_than_its_network_id_is_refused_without_a_panic() {
 }
 
 /// ADR 0031 section 5.2: the opener reads at most 319 bytes (63 plus the
-/// longest network id, plus one so that a trailing byte is seen): 319 bytes
-/// reach the length check, 320 are refused as too long.
+/// longest network id, plus one so that a trailing byte is seen), the cap of
+/// the platform reader: 319 bytes reach the length check, 320 are refused as
+/// too long, and the refusal names 319.
 #[test]
 fn input_over_319_bytes_is_refused() {
+    assert_eq!(READ_LIMIT, SEALED_FILE_READ_CAP);
     let key = operator_key(OPERATOR_KEY);
     let longest = [9_u8; 255];
     let instance = private(&longest);
@@ -282,10 +285,11 @@ fn input_over_319_bytes_is_refused() {
         "319 bytes"
     );
     file.push(0);
+    let too_long = open_as_node_secret(&wrong_operator_key(), &instance, &file);
+    assert_eq!(too_long, NodeKeyFileError::TooLong, "320 bytes");
     assert_eq!(
-        open_as_node_secret(&wrong_operator_key(), &instance, &file),
-        NodeKeyFileError::TooLong,
-        "320 bytes"
+        too_long.to_string(),
+        "the node key file is longer than 319 bytes"
     );
     assert_eq!(
         open_as_identity(&wrong_operator_key(), &instance, &file),

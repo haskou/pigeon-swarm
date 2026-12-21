@@ -9,9 +9,9 @@
 //! port takes or returns an owned secret or its bytes: it answers with counts,
 //! a fact, public keys, verified public records with their signed bytes, and
 //! the finished (sealed) reply blob. The sealing, the grant lookup for the
-//! reply and the seed stay in the SDK, which is also the one place that makes
-//! the token of the fresh `DeviceList` ([`ProvisioningPort::Fresh`], R3 of ADR
-//! 0011 section 2.6).
+//! reply and the seed stay in the SDK, which is also the one place that decides
+//! R3 on every answer of the node rotation ([`ProvisioningPort::decide_reply`],
+//! ADR 0025 section 9.7).
 
 use std::sync::Arc;
 
@@ -21,9 +21,11 @@ use pigeon_crypto::{
     identity::IdentityPublicKey,
     identity_records::{
         device_list::{RemoteDevice, VerifiedDeviceList},
+        fetched::FetchedAnswers,
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::temporary::TemporaryIdentity,
     },
+    session::send_ready::{R3Outcome, SendReadyConfirmation},
 };
 
 use crate::{
@@ -82,11 +84,6 @@ pub trait ProvisioningPort<P: ?Sized, D: ?Sized>: Send + Sync {
     where
         P: 'a;
 
-    /// The token of a `DeviceList` fetched and verified for this reply (R3).
-    /// Only the implementation makes one; the crate passes it back to
-    /// [`ProvisioningPort::seal_confirmed_reply`] and reads the public list.
-    type Fresh: Send;
-
     /// The write grants of the registered mailboxes, as the registrar of the
     /// reply holds them. The crate never reads inside.
     type Grants: Send;
@@ -114,44 +111,38 @@ pub trait ProvisioningPort<P: ?Sized, D: ?Sized>: Send + Sync {
     /// initiator, which is where the reply goes.
     fn has_initiator_grant(&self, provisioning: &P) -> bool;
 
-    /// R3 for one served list: the token of `served`, the bytes a directory
-    /// node returned, when they verify under the keys of the account of
-    /// `provisioning` and are not older than the list it carried. The one way
-    /// to make a [`ProvisioningPort::Fresh`]; the machine calls it for each
-    /// node it asks and goes on to the next node on an error.
+    /// R3 on every answer of one rotation (ADR 0025 section 9.7): the
+    /// decision of `pigeon-crypto` on `answers` against the list the
+    /// provisioning carried. Only [`R3Outcome::Confirmed`] carries the
+    /// confirmation that [`ProvisioningPort::seal_confirmed_reply`] spends.
     ///
     /// # Errors
     ///
-    /// [`LinkingError::DeviceListUnavailable`] when `served` does not verify or
-    /// is older than the list the provisioning carried.
-    fn fresh_list_of_served(
+    /// [`LinkingError::DeviceListUnavailable`] when the answers cannot be
+    /// decided on (none of them was a list of the account, or the carried list
+    /// does not hold); the caller may try again.
+    fn decide_reply(
         &self,
         provisioning: &P,
-        served: &[u8],
-    ) -> Result<Self::Fresh, LinkingError>;
-
-    /// The list inside the token of a fresh fetch.
-    fn fresh_list<'a>(&self, fresh: &'a Self::Fresh) -> &'a VerifiedDeviceList;
-
-    /// The list inside the token, given up: the new device keeps it as the
-    /// held list while it waits for its listing.
-    fn take_fresh_list(&self, fresh: Self::Fresh) -> VerifiedDeviceList;
+        answers: &FetchedAnswers,
+    ) -> Result<R3Outcome, LinkingError>;
 
     /// Seals the reply of kind "confirmed" on the temporary session of
     /// `provisioning`, as the clear header of the reply names
-    /// `temporary_identity_key` (ADR 0025 section 2.8.4). The initiator must
-    /// be the active holder of its device id in `fresh`. Returns the finished
-    /// blob.
+    /// `temporary_identity_key` (ADR 0025 section 2.8.4). `confirmation` is the
+    /// one [`ProvisioningPort::decide_reply`] returned and is spent. Returns
+    /// the finished blob.
     ///
     /// # Errors
     ///
-    /// [`LinkingError::Provisioning`] when the session was used or ended or R3
-    /// failed; [`LinkingError::ReplyNotWritable`] when the reply does not fit.
+    /// [`LinkingError::Provisioning`] when the session was used or ended or the
+    /// confirmation is not the initiator's; [`LinkingError::ReplyNotWritable`]
+    /// when the reply does not fit.
     fn seal_confirmed_reply(
         &self,
         provisioning: &mut P,
         temporary_identity_key: &IdentityPublicKey,
-        fresh: &Self::Fresh,
+        confirmation: SendReadyConfirmation,
         device_key: &DeviceAuthPublicKey,
         grants: &Self::Grants,
     ) -> Result<Vec<u8>, LinkingError>;

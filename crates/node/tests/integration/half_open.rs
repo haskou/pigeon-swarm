@@ -7,7 +7,7 @@
 //! silently (a library bump that moves the handshake timeout, a default that
 //! moves, a prefix cut that folds 6to4).
 //!
-//! The node is the real one: the swarm of `build_swarm` (T1) or the `Node` of
+//! The node is the real one: the swarm of `node_swarm` (T1) or the `Node` of
 //! the start path (T2), with the defaults of `Config`. Every source address is
 //! a different `127.0.0.x` of the Docker Linux loopback, which is one `/32` each.
 
@@ -27,7 +27,7 @@ use std::{
 
 use clap::Parser as _;
 use libp2p::{
-    Multiaddr, PeerId, Swarm, SwarmBuilder, Transport,
+    Multiaddr, PeerId, SwarmBuilder, Transport,
     core::{
         transport::{DialOpts, ListenerId, TransportError, TransportEvent},
         upgrade,
@@ -36,15 +36,17 @@ use libp2p::{
     identity::Keypair,
     multiaddr::Protocol,
     noise, request_response,
-    swarm::{ConnectionId, ListenError, SwarmEvent},
+    swarm::{ConnectionId, ListenError, NetworkBehaviour, Swarm, SwarmEvent},
     tcp, yamux,
 };
+use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
 use pigeon_net::answer::CountingSender;
 use pigeon_net::mailbox_v1::{Answer, protocol as mailbox_v1_protocol};
 use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
-    node::{Behaviour, BehaviourEvent, Node, NodeEvent, build_swarm},
+    node::{BehaviourEvent, Node, NodeEvent, NodeSwarm},
+    node_proof::{GateEvent, NodeProofGate},
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 use tokio::{
@@ -52,7 +54,14 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::common::{TestClient, WAIT, client_read_budget, probe_request, stall::StallCodec};
+use crate::common::{
+    TestClient, WAIT,
+    client_swarm::node_swarm,
+    fixture::{NodeIdentity, next_node_identity},
+    probe_request,
+    proof_peer::{FAST_252, FastKey},
+    stall::StallCodec,
+};
 
 /// The loopback address `127.0.0.<host>`: a source prefix of its own.
 fn source(host: u8) -> Ipv4Addr {
@@ -178,7 +187,7 @@ fn admit_from(
 }
 
 #[test]
-fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hold_the_stranger_slots_of_a_default_ledger()
+fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_seven_in_two_32s_hold_the_stranger_slots_of_a_default_ledger()
  {
     // The handshake pool: 16 /48s in 4 /32s hold 8 each (the /48 handshake cap),
     // 32 per /32 (the /32 cap), and the 129th handshake is refused for the pool.
@@ -209,15 +218,16 @@ fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hol
         Err(Refusal::PendingPerAllocation)
     );
 
-    // The established slots left for strangers, 128 less the reserve of 15: 8 /48s
-    // in 2 /32s hold 16 each (the /48 cap) and 64 per /32 (the /32 cap). The 114th
+    // The established slots left for strangers, 118 less the reserve of 15: 7 /48s
+    // in 2 /32s hold 16 each (the /48 cap) and 64 per /32 (the /32 cap). The 104th
     // connection is refused for the total.
     let mut ledger = default_ledger_with_peers(15);
     for (n, (allocation, site)) in (0..2)
         .flat_map(|allocation| (0..4).map(move |site| (allocation, site)))
+        .take(7)
         .enumerate()
     {
-        let count = if n == 7 { 1 } else { 16 };
+        let count = if n == 6 { 7 } else { 16 };
         for slash_56 in 0..count {
             let connection =
                 admit_from(&mut ledger, &mut id, in_site(allocation, site, slash_56)).unwrap();
@@ -227,7 +237,7 @@ fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hol
                 .unwrap();
         }
     }
-    assert_eq!(ledger.established_incoming(), 113);
+    assert_eq!(ledger.established_incoming(), 103);
     let connection = admit_from(&mut ledger, &mut id, in_site(2, 0, 0)).unwrap();
     assert_eq!(
         ledger.admit_established_inbound(connection, PeerId::random()),
@@ -269,7 +279,7 @@ struct Refused {
 /// Polls `node` until `until`, answering every mailbox request with an error
 /// response (the client of T1 only needs an answer) and counting the
 /// connections the gate refused, by rule.
-async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refused) {
+async fn drive(node: &mut NodeSwarm, until: Instant, refused: &mut Refused) {
     let mut sender = CountingSender::new();
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
@@ -284,19 +294,19 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
                 Some(Refusal::PendingPerPrefix) => refused.pending_share += 1,
                 _ => {}
             },
-            SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
+            SwarmEvent::Behaviour(GateEvent::Inner(BehaviourEvent::MailboxV1(
                 request_response::Event::Message {
                     message: request_response::Message::Request { channel, .. },
                     ..
                 },
-            )) => {
+            ))) => {
                 // The swarm under test is a bare one with no service behind it,
                 // so this test answers for the service: the early client of the
                 // test must get an answer while the pool is full. A test answer
                 // has nothing to count, but the one send path of the type is
                 // the counting sender.
                 sender.send(
-                    &mut node.behaviour_mut().mailbox_v1,
+                    &mut node.behaviour_mut().inner_mut().mailbox_v1,
                     channel,
                     Answer::inline(ErrorCode::Invalid),
                 );
@@ -308,7 +318,7 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
 
 /// Polls `node` for as long as `work` takes, and returns its result.
 async fn with_node<T>(
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
     work: impl Future<Output = T>,
 ) -> T {
@@ -335,7 +345,7 @@ async fn open_silent(
     host: u8,
     count: usize,
     target: SocketAddr,
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
 ) -> Vec<TcpStream> {
     let mut streams = Vec::new();
@@ -366,7 +376,7 @@ fn closed_at_once_within() -> Duration {
 async fn node_closes_at_once(
     host: u8,
     target: SocketAddr,
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
 ) -> bool {
     let stream = silent_connection(host, target).await;
@@ -381,35 +391,33 @@ async fn node_closes_at_once(
 }
 
 async fn wait_for_pending(
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
     pending: usize,
     within: Duration,
 ) {
     let deadline = Instant::now() + within;
-    while node.behaviour().gate.ledger().pending_incoming() != pending {
+    while node.behaviour().inner().gate.ledger().pending_incoming() != pending {
         assert!(
             Instant::now() < deadline,
             "{} handshakes pending, not {pending}",
-            node.behaviour().gate.ledger().pending_incoming()
+            node.behaviour().inner().gate.ledger().pending_incoming()
         );
         drive(node, Instant::now() + Duration::from_millis(50), refused).await;
     }
 }
 
-/// Starts the swarm of `build_swarm` with the defaults of `Config` and a
+/// Starts the swarm of `node_swarm` with the defaults of `Config` and a
 /// listener on every interface; returns it with its TCP address on loopback.
-async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
+async fn start_node_swarm() -> (NodeSwarm, SocketAddr, Multiaddr) {
     let config = default_config();
-    let mut node = build_swarm(
+    let mut node = node_swarm(
+        &next_node_identity(),
         config.request_timeout(),
         config.idle_connection_timeout(),
         config.gate_config().unwrap(),
         config.streams_per_connection_cap(),
-        client_read_budget(),
-        client_read_budget(),
-    )
-    .unwrap();
+    );
     node.listen_on("/ip4/0.0.0.0/tcp/0".parse().unwrap())
         .unwrap();
     let port = tokio::time::timeout(WAIT, async {
@@ -476,7 +484,10 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     }
     let flood_complete = Instant::now();
     wait_for_pending(&mut node, &mut refused, 128, Duration::from_secs(5)).await;
-    assert_eq!(node.behaviour().gate.ledger().pending_incoming(), 128);
+    assert_eq!(
+        node.behaviour().inner().gate.ledger().pending_incoming(),
+        128
+    );
 
     // A seventeenth address is refused for the pool, over TCP and over libp2p.
     let before = refused.pending_pool;
@@ -510,7 +521,7 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     )
     .await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         128,
         "at 3 s"
     );
@@ -521,7 +532,7 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     )
     .await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         0,
         "2 s after the last hold of 5 s"
     );
@@ -640,7 +651,62 @@ fn spawn_probe(
     stalls: Option<Stalls>,
     sink: mpsc::UnboundedSender<(usize, Seen)>,
 ) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
-    let mut swarm = SwarmBuilder::with_existing_identity(keypair)
+    let swarm = probe_swarm(keypair, source, stall_behaviour());
+    run_probe(swarm, tag, listen, stalls, sink)
+}
+
+/// Like [`spawn_probe`] for a node of the network: the probe holds the fast key
+/// `key` and answers the proof exchange with its floor proof, so a node that
+/// dials it keeps the connection.
+fn spawn_node_probe(
+    tag: usize,
+    key: &FastKey,
+    source: Ipv4Addr,
+    listen: Option<Ipv4Addr>,
+    stalls: Option<Stalls>,
+    sink: mpsc::UnboundedSender<(usize, Seen)>,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
+    let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+    let own = verify_node_proof(&key.public, &key.floor_proof(), PowDifficulty::FLOOR).unwrap();
+    let behaviour = NodeProofGate::new(stall_behaviour(), config.node_proof_policy().unwrap(), own);
+    let swarm = probe_swarm(key.keypair(), source, behaviour);
+    run_probe(swarm, tag, listen, stalls, sink)
+}
+
+type StallBehaviour = request_response::Behaviour<StallCodec>;
+
+fn stall_behaviour() -> StallBehaviour {
+    request_response::Behaviour::<StallCodec>::new(
+        [(
+            mailbox_v1_protocol(),
+            request_response::ProtocolSupport::Outbound,
+        )],
+        request_response::Config::default()
+            .with_request_timeout(Duration::from_secs(300))
+            .with_max_concurrent_streams(99),
+    )
+}
+
+/// A behaviour of a probe, plain or behind the proof exchange, that can open
+/// its never-finished stream.
+trait Probe: NetworkBehaviour + Send {
+    fn stall(&mut self, node: &PeerId);
+}
+
+impl Probe for StallBehaviour {
+    fn stall(&mut self, node: &PeerId) {
+        self.send_request(node, ());
+    }
+}
+
+impl Probe for NodeProofGate<StallBehaviour> {
+    fn stall(&mut self, node: &PeerId) {
+        self.inner_mut().send_request(node, ());
+    }
+}
+
+fn probe_swarm<B: Probe + 'static>(keypair: Keypair, source: Ipv4Addr, behaviour: B) -> Swarm<B> {
+    SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_other_transport(|key| {
             let transport = FromSource {
@@ -653,20 +719,19 @@ fn spawn_probe(
                 .multiplex(yamux::Config::default()))
         })
         .unwrap()
-        .with_behaviour(|_| {
-            request_response::Behaviour::<StallCodec>::new(
-                [(
-                    mailbox_v1_protocol(),
-                    request_response::ProtocolSupport::Outbound,
-                )],
-                request_response::Config::default()
-                    .with_request_timeout(Duration::from_secs(300))
-                    .with_max_concurrent_streams(99),
-            )
-        })
+        .with_behaviour(|_| behaviour)
         .unwrap()
         .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(3600)))
-        .build();
+        .build()
+}
+
+fn run_probe<B: Probe + 'static>(
+    mut swarm: Swarm<B>,
+    tag: usize,
+    listen: Option<Ipv4Addr>,
+    stalls: Option<Stalls>,
+    sink: mpsc::UnboundedSender<(usize, Seen)>,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     if let Some(address) = listen {
         swarm
             .listen_on(format!("/ip4/{address}/tcp/0").parse().unwrap())
@@ -699,7 +764,7 @@ fn spawn_probe(
                     if let Some(stalls) = stalls
                         && swarm.is_connected(&stalls.node)
                     {
-                        swarm.behaviour_mut().send_request(&stalls.node, ());
+                        swarm.behaviour_mut().stall(&stalls.node);
                         let _ = sink.send((tag, Seen::Stalled));
                     }
                 },
@@ -739,13 +804,13 @@ struct RunningNode {
 
 impl RunningNode {
     /// Starts a node with `flags` on every interface and waits for its address.
-    async fn start(flags: &[String], keypair: Keypair) -> Self {
+    async fn start(flags: &[String], identity: &NodeIdentity) -> Self {
         let mut args = vec!["pigeon-node".to_owned()];
         args.extend(flags.iter().cloned());
         args.extend(["--listen".to_owned(), "/ip4/0.0.0.0/tcp/0".to_owned()]);
         let config = Config::try_parse_from(args).unwrap();
         config.validate().unwrap();
-        let node = Node::with_identity(&config, keypair).unwrap();
+        let node = Node::with_identity(&config, &identity.keypair, &identity.own).unwrap();
         let peer = node.local_peer_id();
         let (stop, stopped) = oneshot::channel::<()>();
         let (sender, mut events) = mpsc::unbounded_channel();
@@ -796,7 +861,9 @@ impl RunningNode {
             NodeEvent::PeerDisconnected(peer) => {
                 self.connected.remove(peer);
             }
-            NodeEvent::Listening(_) | NodeEvent::StoppedListening(_) => {}
+            NodeEvent::Listening(_)
+            | NodeEvent::StoppedListening(_)
+            | NodeEvent::AuthenticatedPeers(_) => {}
         }
     }
 
@@ -920,8 +987,9 @@ async fn dial_and_watch(keypair: Keypair, from: Ipv4Addr, target: &Multiaddr) ->
 }
 
 /// Slots of established connections the test fills: the default.
-const ESTABLISHED_SLOTS: usize = 128;
-/// Source addresses it takes: 128 slots at 16 per source prefix.
+const ESTABLISHED_SLOTS: usize = 118;
+/// Source addresses it takes: 118 slots at 16 per source prefix, so 7 full
+/// addresses and an eighth with 6.
 const PER_SOURCE: usize = 16;
 /// Handshakes one source prefix may have in flight at once: the default pending
 /// share, so a source fills its 16 slots in two rounds.
@@ -990,7 +1058,7 @@ async fn fill_established_slots(
             let host = u8::try_from(slot / PER_SOURCE + 1).unwrap();
             let (commands, task) = spawn_probe(
                 *slot,
-                Keypair::generate_ed25519(),
+                crate::common::test_keypair(),
                 source(host),
                 None,
                 Some(stalls),
@@ -1046,19 +1114,19 @@ async fn assert_slots_held_for_the_hold_time(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
+async fn eight_addresses_of_at_most_sixteen_connections_hold_every_established_slot() {
     // P: a configured peer that listens on 127.0.0.35, so the node dials it at
     // start, and dials in from 127.0.0.34.
-    let configured = Keypair::generate_ed25519();
-    let configured_id = PeerId::from(configured.public());
-    let node_key = Keypair::generate_ed25519();
+    let configured = &FAST_252;
+    let configured_id = configured.peer_id();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: STALL_EVERY,
     };
     let (sink, mut seen) = mpsc::unbounded_channel();
     let tag_configured = ESTABLISHED_SLOTS;
-    let (configured_commands, configured_task) = spawn_probe(
+    let (configured_commands, configured_task) = spawn_node_probe(
         tag_configured,
         configured,
         source(34),
@@ -1083,11 +1151,15 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
         // back, whatever its peer list.
         "--peer-reserved-slots",
         "0",
+        // A client opens its first stream only after STALL_EVERY: the deadline
+        // of a connection with no stream yet must not close it first.
+        "--proof-deadline-secs",
+        "30",
     ]
     .iter()
     .map(|flag| (*flag).to_owned())
     .collect();
-    let mut node = RunningNode::start(&flags, node_key).await;
+    let mut node = RunningNode::start(&flags, &node_key).await;
     node.until("the node dials its configured peer", WAIT, |peers| {
         peers.contains(&configured_id)
     })
@@ -1102,7 +1174,7 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
         &mut stash,
     )
     .await;
-    node.until("128 clients and the configured peer", WAIT, |peers| {
+    node.until("118 clients and the configured peer", WAIT, |peers| {
         peers.len() == ESTABLISHED_SLOTS + 1
     })
     .await;
@@ -1111,7 +1183,7 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     // its handshake: it is never established (the share counts established
     // connections too).
     let (established, _) =
-        dial_and_watch(Keypair::generate_ed25519(), source(1), &node.address).await;
+        dial_and_watch(crate::common::test_keypair(), source(1), &node.address).await;
     assert!(
         !established,
         "a 17th connection from one address was established"
@@ -1120,7 +1192,7 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     // A client of a 9th address completes its handshake and is refused: every
     // established slot is taken.
     let (established, closed) =
-        dial_and_watch(Keypair::generate_ed25519(), source(9), &node.address).await;
+        dial_and_watch(crate::common::test_keypair(), source(9), &node.address).await;
     assert!(
         established && closed,
         "established {established}, closed {closed}"
@@ -1160,19 +1232,19 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     configured_task.abort();
 }
 
-/// Slots that the strangers hold with 15 configured peers: the 128 established
+/// Slots that the strangers hold with 15 configured peers: the 118 established
 /// slots less the default reserve of 15.
-const STRANGER_SLOTS: usize = 113;
+const STRANGER_SLOTS: usize = 103;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses_and_a_configured_peer_still_gets_in()
+async fn with_fifteen_peers_listed_strangers_hold_103_slots_from_seven_addresses_and_a_configured_peer_still_gets_in()
  {
     // 15 distinct peer ids in `--peer`, so the reserve is its default of 15. None
     // of them is dialed: their addresses refuse the connection.
-    let configured = Keypair::generate_ed25519();
+    let configured = crate::common::test_keypair();
     let configured_id = PeerId::from(configured.public());
     let mut listed = vec![configured_id];
-    listed.extend((1..15).map(|_| PeerId::from(Keypair::generate_ed25519().public())));
+    listed.extend((1..15).map(|_| PeerId::from(crate::common::test_keypair().public())));
     let mut flags = vec!["--redial-secs".to_owned(), "60".to_owned()];
     for peer in &listed {
         flags.extend([
@@ -1180,22 +1252,22 @@ async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses
             format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}"),
         ]);
     }
-    let node_key = Keypair::generate_ed25519();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: STALL_EVERY,
     };
-    let mut node = RunningNode::start(&flags, node_key).await;
+    let mut node = RunningNode::start(&flags, &node_key).await;
     let (sink, mut seen) = mpsc::unbounded_channel();
     let mut stash = Vec::new();
-    // Strangers need ceil(113 / 16) = 8 addresses to hold their slots.
+    // Strangers need ceil(103 / 16) = 7 addresses to hold their slots.
     let clients =
         fill_established_slots(&node, STRANGER_SLOTS, stalls, &sink, &mut seen, &mut stash).await;
 
-    // The 114th stranger, from a ninth address, completes its handshake and is
+    // The 104th stranger, from an eighth address, completes its handshake and is
     // refused: the 15 slots that remain are the reserve.
     let (established, closed) =
-        dial_and_watch(Keypair::generate_ed25519(), source(9), &node.address).await;
+        dial_and_watch(crate::common::test_keypair(), source(8), &node.address).await;
     assert!(
         established && closed,
         "a stranger: established {established}, closed {closed}"
@@ -1203,7 +1275,7 @@ async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses
     // The reserve goes by the peer id that the handshake authenticated: another
     // key from the address of the configured peer is a stranger too.
     let (established, closed) =
-        dial_and_watch(Keypair::generate_ed25519(), source(34), &node.address).await;
+        dial_and_watch(crate::common::test_keypair(), source(34), &node.address).await;
     assert!(
         established && closed,
         "another key from the address of the configured peer: established {established}, \
@@ -1249,16 +1321,16 @@ async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_s
     // a stream that is never finished every few seconds is what keeps it. Idle
     // timeout 3 s, streams ended at 2 s, a new one every 2.5 s.
     let flags = ["--idle-timeout-secs", "3", "--request-timeout-secs", "2"].map(str::to_owned);
-    let node_key = Keypair::generate_ed25519();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: Duration::from_millis(2500),
     };
-    let mut node = RunningNode::start(&flags, node_key).await;
+    let mut node = RunningNode::start(&flags, &node_key).await;
     let (sink, mut seen) = mpsc::unbounded_channel();
-    let silent = Keypair::generate_ed25519();
+    let silent = crate::common::test_keypair();
     let silent_id = PeerId::from(silent.public());
-    let kept = Keypair::generate_ed25519();
+    let kept = crate::common::test_keypair();
     let kept_id = PeerId::from(kept.public());
     let mut probes = Vec::new();
     for (tag, keypair, keeps, host) in [(0, silent, None, 2), (1, kept, Some(stalls), 3)] {

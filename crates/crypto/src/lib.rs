@@ -19,6 +19,7 @@
 #![deny(clippy::pub_use, unreachable_pub, missing_docs)]
 
 pub mod account;
+pub mod admission_token;
 pub mod clock;
 pub mod creation;
 pub mod device;
@@ -51,6 +52,7 @@ pub mod mailbox_stand_in;
 pub mod mailbox_write_key;
 pub mod mailbox_write_proof;
 pub mod node_keys;
+pub mod node_pow;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;

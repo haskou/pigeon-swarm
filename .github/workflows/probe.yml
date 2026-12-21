@@ -450,7 +450,7 @@ jobs:
             ui_target="$RUNNER_TEMP/probe-ui-target"
           fi
           timed 'ui harness-only build (cold, own target dir)' env CARGO_TARGET_DIR="$ui_target" cargo test --no-run --locked \
-            -p pigeon-sdk --test linking_state_ui --test key_protection_bans --test clippy_disallowed \
+            -p pigeon-sdk --test linking_state_ui \
             -p pigeon-crypto --test secret_types_ui --test clippy_disallowed \
             -p pigeon-node --test linking_gate_ui \
             -p pigeon-platform --test factor_source_seal_ui \

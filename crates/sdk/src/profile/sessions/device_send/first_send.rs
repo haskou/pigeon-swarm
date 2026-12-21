@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use pigeon_core::{account::Account, outbound::OutboundConversation};
 use pigeon_crypto::{
+    account::AccountId,
     clock::Clock,
     device::DeviceId,
     error::{CryptoError, DirectoryError},
@@ -177,6 +178,13 @@ impl Profile {
     /// section 3.10.4 point 4). Call it before the request.
     pub(crate) fn try_first_own_list_fetch(&self) -> bool {
         self.lists_fetched.try_first_own_fetch()
+    }
+
+    /// Marks the one fetch of the list of `account` that a message of one of its
+    /// devices may trigger in this open, and says whether this is the first time
+    /// (ADR 0002 section 2.10, R7 receive side). Call it before the request.
+    pub(crate) fn try_first_receive_list_fetch(&self, account: &AccountId) -> bool {
+        self.lists_fetched.try_first_receive_fetch(account)
     }
 
     /// Records, for a test that has no node to serve a list, that a verified list

@@ -21,6 +21,7 @@
 #[cfg(any(test, feature = "test-support"))]
 mod argon2_group;
 pub mod factor;
+mod lengths;
 pub mod local_protection;
 pub mod node_keys;
 pub mod password;

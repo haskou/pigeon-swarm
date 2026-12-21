@@ -15,7 +15,7 @@
 # named run.sh, no red.sh outside an underscore directory), DR1 and DR2 (the
 # dry selftest of every _f* directory runs and must exist), each on fixture
 # directories and once on e2e/flows; RD1-RD3 m2_red and the surface checks
-# against a stand-in `docker`; HP1-HP10 the shared helpers (helpers.sh).
+# against a stand-in `docker`; HP1-HP11 the shared helpers (helpers.sh).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -320,7 +320,7 @@ run m2_assert_cli_has f25 send
 expect "RD3 an unreadable help is a setup problem, exit 2, not red" 2 "$RC"
 unset -f docker
 
-# --------------------------------------------------------------- HP1-HP10 ---
+# --------------------------------------------------------------- HP1-HP11 ---
 # m2_counter and m2_dry have a buggy twin in contract-buggy.sh, the other helpers have none:
 # their cases must pass.
 out_is() { [ "$(cat "$WORK/out")" = "$1" ]; }
@@ -478,7 +478,7 @@ m2_run_node() { echo "node $*" >>"$DOCKER_LOG"; }
 # shellcheck disable=SC2329 # called by m2_cli
 log() { echo "log $*" >>"$DOCKER_LOG"; }
 log_has() { grep -q -F -x -- "$1" "$DOCKER_LOG"; }
-RUN_LINE="docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image create --profile /profile/alice.db --flag"
+RUN_LINE="docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image create --profile /profile/alice.db --flag"
 
 : >"$DOCKER_LOG"
 run m2_cli F00 pw sharevol net-x run-a alice.db tail-line create --flag
@@ -516,7 +516,7 @@ expect "HP8 a CLI run with an empty profile file is a usage problem, exit 2" 2 "
 run m2_copies_run F00 pw sharevol run-e pub1 obj1
 expect "HP9 the copies run ends well" 0 "$RC"
 CASES=$((CASES + 1)); [ "$(cat "$WORK/out")" = answer ] || wrong "HP9 the copies answer is '$(cat "$WORK/out")', not the stdout of the run"
-CASES=$((CASES + 1)); log_has "docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image copies --profile /profile/alice.db --node addr-pub1 --network ab12 --object obj1" \
+CASES=$((CASES + 1)); log_has "docker run -i --name stand-in-cli-container --network net-x --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory 64m -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true -v stand-in-profile:/profile -v sharevol:/share stand-in-cli-image copies --profile /profile/alice.db --node addr-pub1 --network ab12 --object obj1" \
   || wrong "HP9 the copies run line is '$(tr '\n' '|' <"$DOCKER_LOG")'"
 run m2_copies_run F00 pw sharevol run-e pub1
 expect "HP9 a copies run with no object is a usage problem, exit 2" 2 "$RC"
@@ -538,6 +538,20 @@ node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=t
   || wrong "HP10 the restart did '$(tr '\n' '|' <"$DOCKER_LOG")'"
 run m2_start_nodes F00 net1
 expect "HP10 a restart with no node names is a usage problem, exit 2" 2 "$RC"
+
+group m2_helpers unplanted
+run m2_green_line F00 e2e/flows/_f00_red /art
+expect "HP11 a red directory's green end ends well" 0 "$RC"
+CASES=$((CASES + 1)); out_is "F00: every assertion held and every check passed: this flow is green (rename the directory and red.sh, see e2e/README.md); artifacts in /art" \
+  || wrong "HP11 the line of a red directory is '$(cat "$WORK/out")', not the one with the rename hint"
+run m2_green_line F00 e2e/flows/_f00_red/ /art
+CASES=$((CASES + 1)); grep -q -F "rename the directory" "$WORK/out" || wrong "HP11 a red directory written with a trailing slash prints no rename hint"
+run m2_green_line F00 e2e/flows/f00_green /art
+expect "HP11 a green directory's end ends well" 0 "$RC"
+CASES=$((CASES + 1)); out_is "F00: every assertion held and every check passed; artifacts in /art" \
+  || wrong "HP11 the line of a green directory is '$(cat "$WORK/out")', not the one with no rename hint"
+run m2_green_line F00 e2e/flows/_up/f00_green /art
+CASES=$((CASES + 1)); if grep -q -F "rename" "$WORK/out"; then wrong "HP11 only the name of the directory counts, not a part of its path that starts with an underscore"; fi
 unset -f docker timeout m2_addr m2_container m2_volume m2_run_node log
 
 if [ "$CASES" -lt 60 ]; then

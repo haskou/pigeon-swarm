@@ -36,13 +36,14 @@ mod commit;
 mod contact;
 mod error;
 mod established;
+mod list_due;
 mod own_account;
 mod received;
 mod store;
 
 pub use error::ReceiveError;
 use error::contention;
-pub(crate) use received::{Received, ReceiverDirectory};
+pub(crate) use received::{ContactListLearner, Received, ReceiverDirectory};
 
 /// What an open hands out: the text or control message, and what the receiver
 /// does for it ([`Replies`]).
@@ -68,6 +69,10 @@ pub(crate) struct Replies {
     pub(crate) ack: Option<AckDue>,
     /// The account whose device sent a message that carried a write grant.
     pub(crate) granted: Option<AccountId>,
+    /// The account whose list the open asked for ([`ReceiveError::ContactListDue`]), the
+    /// device that opened the message having authenticated as one of its devices: the receiver
+    /// consumes it before it opens the blob once more, so it never leaves the open.
+    pub(crate) list_due: Option<AccountId>,
 }
 
 /// The receiving side of a profile: the sessions of the senders that wrote to
@@ -83,6 +88,12 @@ pub struct ProfileInbox<'profile> {
     /// The acknowledgement the last open owed for a text it did not show again,
     /// assigned by every open.
     duplicate_ack: Option<AckDue>,
+    /// Whether this inbox is read by a receiver that fetches the list of a held contact
+    /// (`list_due.rs`); false for every other reader.
+    asks_for_contact_lists: bool,
+    /// The account of the device whose message the last open refused with
+    /// [`ReceiveError::ContactListDue`], assigned by every open.
+    list_due: Option<AccountId>,
 }
 
 impl Profile {
@@ -96,6 +107,8 @@ impl Profile {
             clock,
             inbox: None,
             duplicate_ack: None,
+            asks_for_contact_lists: false,
+            list_due: None,
         }
     }
 }
@@ -113,6 +126,9 @@ enum Failure {
     /// The message was opened and stored, its sender time is refused (`seen_verdict.rs`): the
     /// inbox is as the commit left it, and nothing is acknowledged.
     Refused(SenderTimeRefusal),
+    /// The message authenticated a device of this account, no list of this open confirms it, and
+    /// nothing was stored (`list_due.rs`): the inbox is kept.
+    ListDue(AccountId),
 }
 
 impl<E: Into<ReceiveError>> From<E> for Failure {
@@ -132,7 +148,12 @@ impl ProfileInbox<'_> {
     /// Opens one mailbox blob and returns its text, or [`Received::Control`]
     /// for a control message, once the records no longer hold anything the blob
     /// spent. The text names its sender only when a list served in this open
-    /// confirmed the device, else it is [`Received::Unconfirmed`]. A grant goes
+    /// confirmed the device, else it is [`Received::Unconfirmed`]: after a lock
+    /// the profile has fetched no list yet, so a message of a held contact is
+    /// unconfirmed here until a send or an accept fetched the contact's list in
+    /// this open, or the inbox is read by a receiver that fetches it
+    /// ([`ProfileInbox::asking_for_contact_lists`], once per contact per open,
+    /// ADR 0002 section 2.10, R7 receive side). A grant goes
     /// to the gate, never out. Crate-private (ADR 0025 section 2.8.4, rule A1).
     pub(crate) fn open(
         &mut self,
@@ -187,6 +208,7 @@ impl ProfileInbox<'_> {
         source: BlobSource,
     ) -> Result<Opened, ReceiveError> {
         self.duplicate_ack = None;
+        self.list_due = None;
         let claimed = Inbox::peek_sender(blob)?;
         // Before the ciphertext is read, the inbox built or any record looked
         // up: the own account has its own branch, and a foreign claim under
@@ -241,6 +263,11 @@ impl ProfileInbox<'_> {
                 self.inbox = Some(inbox);
                 Err(refusal.into())
             }
+            Err(Failure::ListDue(account)) => {
+                self.inbox = Some(inbox);
+                self.list_due = Some(account);
+                Err(ReceiveError::ContactListDue)
+            }
             Err(Failure::AlreadyShown(due)) => {
                 // The commit of the message went through, so what the inbox holds is
                 // what the store holds.
@@ -255,6 +282,21 @@ impl ProfileInbox<'_> {
     /// ([`ReceiveError::AlreadyShown`]), taken out: `None` when it owed none.
     pub(crate) fn take_duplicate_ack(&mut self) -> Option<AckDue> {
         self.duplicate_ack.take()
+    }
+
+    /// The account whose list the last open asked for ([`ReceiveError::ContactListDue`]),
+    /// taken out: `None` when it asked for none.
+    pub(crate) fn take_list_due(&mut self) -> Option<AccountId> {
+        self.list_due.take()
+    }
+
+    /// This inbox, read by a receiver that fetches the list of a held contact: a message of
+    /// an accepted correspondent that no list of this open confirms is then refused once per
+    /// contact per open with [`ReceiveError::ContactListDue`] (`list_due.rs`).
+    #[must_use]
+    pub(crate) const fn asking_for_contact_lists(mut self) -> Self {
+        self.asks_for_contact_lists = true;
+        self
     }
 
     /// An inbox over the record as it is now.

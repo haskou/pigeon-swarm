@@ -28,7 +28,7 @@ Sources: the registry checkouts of the crates above under
 ## Findings
 
 Levels are those at which the call exists. "Capped" means the node holds the
-target at its ceiling in `CAPPED_TARGETS` (`DEBUG` or `ERROR`, see "What the node
+target at its ceiling in `LOG_CAPS` (`crates/platform/src/log_caps.rs`; `WARN`, `DEBUG` or `ERROR`, see "What the node
 does") whatever `RUST_LOG` says; "Dropped" means no record of it reaches the log
 at all (see "The `log` bridge").
 
@@ -51,8 +51,9 @@ at all (see "The `log` bridge").
 | `pigeon-node` | Every `tracing::` call in `crates/node/src` | Peer ids, listen addresses, the `Display` of `StoreError`, `ProtoError`, dial and request failures, response error codes. Nothing logs a `Request`, a `Response` body, a blob, a proof or a nonce. `ProtoError` documents "never carries message content" | Safe. Guarded by the process test below. |
 | `pigeon-proto`, `pigeon-crypto` (linked into the node) | `Debug` of `Request`/`Response` redacts payloads; `DeviceAuthKey` has no `Debug`/`Display` | Not applicable | Safe. |
 
-Not applicable to the node: `libsignal` (only the CLI and the client link it;
-the CLI caps it, `crates/cli/src/logging.rs`).
+`libsignal` and `signal_crypto`: both binaries hold them at `WARN` through
+`LOG_CAPS` (libsignal logs account id hex and prekey ids at `info`; the node links
+it through `pigeon-crypto`).
 
 ### The `log` bridge
 
@@ -79,10 +80,12 @@ keeps its yamux assertion adapted to that cap.
 
 - The subscriber has one `fmt` layer behind two filters that must both pass:
   the operator's `RUST_LOG` (an unset or unparsable value means `info`) and a
-  `Targets` cap built from `CAPPED_TARGETS`. The cap is a second filter, so no
+  `Targets` cap built from `LOG_CAPS`. The cap is a second filter, so no
   `RUST_LOG` value (`trace`, `quinn_proto=trace`) can raise it.
-- `CAPPED_TARGETS`: `quinn_proto` at `DEBUG`, `libp2p_request_response` at
-  `ERROR` and `libp2p_identify` at `ERROR`. Each entry carries its reason and the call site found by the audit. A prefix covers the
+- `LOG_CAPS` (`pigeon_platform::log_caps`, one table for the node and the CLI):
+  `libsignal` and `signal_crypto` at `WARN`, `quinn_proto` at `DEBUG`,
+  `libp2p_request_response` at `ERROR` and `libp2p_identify` at `ERROR`. Each
+  entry carries its reason and the call site found by the audit. A prefix covers the
   sub-modules (and, as a side effect, crates whose names start the same way,
   which only makes the cap stricter).
 - `libp2p_request_response` is held at `ERROR` for a different reason than
@@ -129,8 +132,11 @@ keeps its yamux assertion adapted to that cap.
   stream is not printed at the default filter, a thousand times over, each pinned by
   its own test); other targets
   are untouched; an unparsable filter falls back to `info`. A test checks that
-  the emitting helper covers exactly `CAPPED_TARGETS`, so a new entry cannot go
-  untested.
+  the emitting helper covers exactly `LOG_CAPS`, so a new entry cannot go
+  untested, and another that the filter applies every row of the table. The CLI has
+  the same row test and a test that it caps the per-stream warning of the libp2p
+  crates (`crates/cli/src/logging.rs`); the table itself is tested in
+  `crates/platform/src/log_caps.rs`.
 - `crates/node/tests/integration/log_hygiene.rs` (process): runs the real `pigeon-node`
   binary at `RUST_LOG=trace`, registers a mailbox, writes a planted blob marker
   and reads it back with a signed `Get`, once over TCP (`noise` + `yamux`) and
@@ -157,6 +163,5 @@ that the node does receive are.
   it is merged: read its log calls, add a row, cap it if it can print a value.
 - Do not enable the `rusqlite` `trace` feature, or add a log handler to SQLite,
   without redoing the `rusqlite` row.
-- A shared helper for the CLI and the node (both build the same two-filter
-  subscriber) is future work; until then `crates/cli/src/logging.rs` and
-  `crates/node/src/logging.rs` must stay in step.
+- A new cap is a row of `LOG_CAPS` (`crates/platform/src/log_caps.rs`) with its
+  reason: the node and the CLI both read that table, so neither needs a change.

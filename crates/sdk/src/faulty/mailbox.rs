@@ -3,8 +3,9 @@
 //! connector that opens them (ADR 0021 section 2.13).
 
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
+    admission_token::AdmissionToken, identity_records::device_list::RemoteDevice,
+    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::PutSigner,
 };
 use pigeon_proto::{
     mailbox_id::MailboxId,
@@ -15,8 +16,8 @@ use super::{Connection, Faulty, HeldIntro, HeldPut, Op, settle};
 use pigeon_sdk::{
     error::{IntroSendError, TransportError},
     port::{
-        IntroNode, IntroSigner, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode,
-        PutPermit, SendPermit,
+        IntroNode, IntroSigner, NodeConnector, NoticeEvent, NotifyError, OutboundNode,
+        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
     },
 };
 
@@ -47,6 +48,23 @@ impl<N: OwnMailboxNode> OwnMailboxNode for Faulty<N> {
         settle(&verdict, || self.inner.register(record, permit)).await
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        self.inner.node_peer_id()
+    }
+
+    async fn register_admitted(
+        &mut self,
+        record: &MailboxRegistration,
+        token: &AdmissionToken,
+        permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        let verdict = self.begin(&self.call(Some(Op::Register)));
+        settle(&verdict, || {
+            self.inner.register_admitted(record, token, permit)
+        })
+        .await
+    }
+
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
         let verdict = self.begin(&self.call(Some(Op::Fetch)));
         settle(&verdict, || self.inner.fetch(mailbox_key)).await
@@ -63,6 +81,16 @@ impl<N: OwnMailboxNode> OwnMailboxNode for Faulty<N> {
             self.inner.confirm(mailbox_key, confirm_ts_ms, digests)
         })
         .await
+    }
+
+    // The notify stream is no operation of the plan: it carries no request, so it is the inner
+    // connection's, unchanged.
+    async fn subscribe_mailbox(&mut self, mailbox_key: &MailboxKey) -> Result<(), NotifyError> {
+        self.inner.subscribe_mailbox(mailbox_key).await
+    }
+
+    async fn next_mailbox_notice(&mut self) -> NoticeEvent {
+        self.inner.next_mailbox_notice().await
     }
 }
 
@@ -142,5 +170,17 @@ impl<N: IntroNode> IntroNode for Faulty<N> {
             self.inner.confirm_own_intro(own, names, signer)
         })
         .await
+    }
+
+    async fn subscribe_intro(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> Result<(), NotifyError> {
+        self.inner.subscribe_intro(own, signer).await
+    }
+
+    async fn next_intro_notice(&mut self) -> NoticeEvent {
+        self.inner.next_intro_notice().await
     }
 }

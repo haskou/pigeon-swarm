@@ -110,7 +110,7 @@ fn the_offer_shows_the_new_devices_check_code() {
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
     block_on(async {
         let invitation = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::notice_support::connector(),
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
             SuspendCountingClock::process(),
@@ -118,9 +118,14 @@ fn the_offer_shows_the_new_devices_check_code() {
         .await
         .unwrap();
         let code = invitation.code().unwrap().to_text();
-        let offered = offer(&profile, &code, &mut Interrupt::never())
-            .await
-            .unwrap();
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await
+        .unwrap();
         assert_eq!(offered.check_code(), &invitation.check_code().unwrap());
     });
 }
@@ -136,7 +141,7 @@ fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
     block_on(async {
         let invitation = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::notice_support::connector(),
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
             SuspendCountingClock::process(),
@@ -144,9 +149,14 @@ fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
         .await
         .unwrap();
         let code = invitation.code().unwrap().to_text();
-        let offered = offer(&profile, &code, &mut Interrupt::never())
-            .await
-            .unwrap();
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await
+        .unwrap();
         let mut lines = Lines::new(Scripted::piped(format!("{PASSWORD}\nno\n").as_bytes()));
         let authorization = gate(
             &profile,
@@ -202,7 +212,7 @@ fn the_new_device_shows_its_code_alone_on_standard_output_inside_its_screen() {
     let account = account_with_one_device();
     block_on(async {
         let invitation = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::notice_support::connector(),
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
             SuspendCountingClock::process(),
@@ -231,7 +241,7 @@ async fn accepted_invitation(
     monotonic: &ManualMonotonicClock,
 ) -> NewDeviceLinking<Libp2pConnector> {
     let mut invitation = NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::notice_support::connector(),
         &[address.to_owned()],
         Arc::new(SystemClock),
         Arc::new(monotonic.clone()),
@@ -240,9 +250,14 @@ async fn accepted_invitation(
     .unwrap();
     profile.linking().lock().await.cancel_pending();
     let code = invitation.code().unwrap().to_text();
-    let offered = offer(profile, &code, &mut Interrupt::never())
-        .await
-        .unwrap();
+    let offered = offer(
+        profile,
+        &crate::notice_support::connector(),
+        &code,
+        &mut Interrupt::never(),
+    )
+    .await
+    .unwrap();
     let mut lines = Lines::new(Scripted::piped(format!("{PASSWORD}\n").as_bytes()));
     let authorization = gate(
         profile,
@@ -285,6 +300,7 @@ fn the_account_number_step_wipes_the_held_account_on_ctrl_c_and_at_its_deadline(
         let mut live = LiveLinking {
             linking: &mut invitation,
             nodes: &nodes,
+            connector: &crate::notice_support::connector(),
         };
         assert!(live.account_number().is_some());
         live.cancel().await;
@@ -295,6 +311,7 @@ fn the_account_number_step_wipes_the_held_account_on_ctrl_c_and_at_its_deadline(
         let mut live = LiveLinking {
             linking: &mut invitation,
             nodes: &nodes,
+            connector: &crate::notice_support::connector(),
         };
         assert_eq!(live.expire_if_due().await, None, "not due yet");
         assert!(live.account_number().is_some());

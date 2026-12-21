@@ -26,12 +26,13 @@ use std::{
 };
 
 use clap::Parser as _;
+use common::fixture::next_node_identity;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
 use common::{TestClient, WAIT};
-use libp2p::{Multiaddr, PeerId, identity::Keypair, request_response::OutboundFailure};
+use libp2p::{Multiaddr, PeerId, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_node::directory::NodeGate;
+use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -41,6 +42,9 @@ use pigeon_node::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
+
+/// The verification limit the share of the node under test is clamped to.
+const VERIFICATIONS: usize = 256;
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
 
@@ -74,8 +78,8 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
     command.extend_from_slice(args);
     let config = Config::try_parse_from(command).unwrap();
     config.validate().unwrap();
-    let keypair = Keypair::generate_ed25519();
-    let peer_id = PeerId::from(keypair.public());
+    let identity = next_node_identity();
+    let peer_id = identity.peer_id();
     let stores = DirectoryStores::open(
         &config.data_dir.join(DIRECTORY_DB_FILE),
         &peer_id,
@@ -86,10 +90,13 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
             clock: Arc::new(SystemClock),
         },
         gate,
-        NonZeroUsize::new(share).unwrap(),
+        PublishLimits::new(
+            NonZeroUsize::new(share).unwrap(),
+            NonZeroUsize::new(VERIFICATIONS).unwrap(),
+        ),
     )
     .unwrap();
-    let node = Node::with_identity(&config, keypair)
+    let node = Node::with_identity(&config, &identity.keypair, &identity.own)
         .unwrap()
         .serving_directory(stores.service());
     let (stop, stopped) = oneshot::channel::<()>();
@@ -405,8 +412,8 @@ async fn a_publisher_going_one_after_another_is_never_dropped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_configured_peer_has_no_exemption_from_the_share() {
-    let keypair = Keypair::generate_ed25519();
-    let configured = PeerId::from(keypair.public());
+    let peer_identity = next_node_identity();
+    let configured = peer_identity.peer_id();
     let peer_flag = vec![
         "--peer".to_owned(),
         format!("/ip4/127.0.0.1/tcp/1/p2p/{configured}"),
@@ -415,7 +422,7 @@ async fn a_configured_peer_has_no_exemption_from_the_share() {
 
     // The client the node was told to trust over `--peer` shares the prefix and
     // its share like any other: its publish is over the share too.
-    let mut peer_client = TestClient::with_keypair(keypair);
+    let mut peer_client = TestClient::node(&peer_identity);
     let peer = peer_client.connect(&flight.node.addr).await;
     let dropped = peer_client
         .directory_request(

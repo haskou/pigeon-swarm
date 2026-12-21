@@ -2,8 +2,8 @@
 //! Removing a profile that a recovery made and then could not use, when the node
 //! never stored a `DeviceList` that names it.
 
+use pigeon_key_protection::t1_store::T1Store;
 use pigeon_platform::error_chain::chain_text;
-use pigeon_platform::keystore::{FactorSource, os_keychain_source};
 use pigeon_store::key_files::{FileSystem, PlatformFiles, ProfileRemoved};
 
 use crate::profile::Profile;
@@ -21,12 +21,12 @@ use crate::profile::Profile;
 /// leftover makes the next recovery on this path fail with `AlreadyExists` instead of reuse it, and
 /// a kept T1 name is removed by the next clean-up at this path.
 pub(super) fn discard_new_profile(profile: Profile) {
-    discard_through(profile, &PlatformFiles, &os_keychain_source());
+    discard_through(profile, &PlatformFiles, &T1Store::of_this_target());
 }
 
 /// As [`discard_new_profile`], through `files`, the store's file-system port,
-/// and `source`, so a test can watch the removals and the store calls.
-pub(crate) fn discard_through(profile: Profile, files: &dyn FileSystem, source: &dyn FactorSource) {
+/// and the T1 store `source`, so a test can watch the removals and the store calls.
+pub(crate) fn discard_through(profile: Profile, files: &dyn FileSystem, source: &T1Store) {
     match profile.remove_files(files, source) {
         Ok(outcome) => {
             if let Some(class) = kept_class(outcome) {

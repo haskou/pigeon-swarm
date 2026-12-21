@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The creation and loading of the device state: registration id, sealed key and refusals of malformed records.
 
-use super::support::{RECORD_NAME, device, new_database, real_keys, reopen, stored_record};
+use super::support::{
+    RECORD_NAME, device, new_database, real_keys, reopen, signs_as, stored_record,
+};
 use crate::shared::FixedClock;
-use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
@@ -19,7 +20,7 @@ fn a_new_device_gets_a_state_and_the_same_one_after_a_restart() {
     let (path, database) = new_database(&directory, &database_key);
 
     let created = DeviceState::load_or_create(&database, &root_key).unwrap();
-    let created_public = created.auth_key().public_key().unwrap();
+    let created_public = created.public_key().unwrap();
     let created_id = created.registration_id();
     drop(created);
     drop(database);
@@ -27,11 +28,10 @@ fn a_new_device_gets_a_state_and_the_same_one_after_a_restart() {
     let database = reopen(&path, &root_key, &wrapped);
     let loaded = DeviceState::load_or_create(&database, &root_key).unwrap();
     assert_eq!(loaded.registration_id(), created_id);
-    assert_eq!(loaded.auth_key().public_key().unwrap(), created_public);
-    // The loaded key is the same key: its signature verifies under the
+    assert_eq!(loaded.public_key().unwrap(), created_public);
+    // The loaded key is the same key: its typed signature verifies under the
     // public key made before the restart.
-    let signature = loaded.auth_key().sign(b"challenge").unwrap();
-    assert_eq!(created_public.verify(b"challenge", &signature), Ok(()));
+    assert!(signs_as(&loaded, &created_public));
 }
 
 #[test]
@@ -66,7 +66,8 @@ fn the_registration_id_is_in_every_bundle_and_session_of_the_device() {
             &FixedClock,
         )
         .unwrap();
-        sign_device_bundle(state.auth_key(), &own, 1, &bundle)
+        state
+            .device_bundle(&own, 1, &bundle)
             .unwrap()
             .registration_id
     };
@@ -207,10 +208,7 @@ fn two_devices_get_different_ids_keys_and_records() {
 
     let first = DeviceState::load_or_create(&first_database, &root_key).unwrap();
     let second = DeviceState::load_or_create(&second_database, &root_key).unwrap();
-    assert_ne!(
-        first.auth_key().public_key().unwrap(),
-        second.auth_key().public_key().unwrap()
-    );
+    assert_ne!(first.public_key().unwrap(), second.public_key().unwrap());
     assert_ne!(
         stored_record(&first_database),
         stored_record(&second_database)

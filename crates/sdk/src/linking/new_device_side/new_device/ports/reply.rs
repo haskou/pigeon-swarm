@@ -9,7 +9,10 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::clock::{Timer, timeout};
+use pigeon_crypto::{
+    clock::{Timer, timeout},
+    identity_records::fetched::FetchedAnswers,
+};
 use pigeon_new_device::{
     DeviceListSource, LinkingError as PortError, ReplyConnector, ReplyNode, TransportError,
 };
@@ -19,6 +22,9 @@ use super::{
     provisioning::{RegisteredGrants, initiator_grant},
     registrar::SdkRegistrar,
 };
+use pigeon_crypto::account::AccountId;
+use pigeon_directory::{RotationSource, fetch_every_answer};
+
 use crate::{
     directory::DirectoryClient,
     linking::{AcceptedProvisioning, PreActivationPermit},
@@ -101,12 +107,14 @@ impl<'a, D: DirectoryConnector> SdkDirectory<'a, D> {
     }
 }
 
-impl<D: DirectoryConnector> DeviceListSource<AcceptedProvisioning> for SdkDirectory<'_, D> {
+impl<D: DirectoryConnector> SdkDirectory<'_, D> {
     /// The bytes of the `DeviceList` of the account of `provisioning` at the
-    /// node at `address`. The new device has no profile anchor before its
-    /// activation, so the list leaves the served list by the exit of the new
-    /// device, never as an observed own list.
-    async fn fetch_device_list(
+    /// node at `address`, within `limit`. The new device has no profile anchor
+    /// before its activation, so the list leaves the served list by the exit of
+    /// the new device, never as an observed own list. Only a list served for
+    /// another account than the provisioning's is refused here; nothing else is
+    /// filtered, so a list that forks another one reaches the decision.
+    async fn served_list(
         &self,
         provisioning: &AcceptedProvisioning,
         address: &str,
@@ -124,6 +132,57 @@ impl<D: DirectoryConnector> DeviceListSource<AcceptedProvisioning> for SdkDirect
             .unwrap_or(Err(TransportError::TimedOut))?;
         served
             .for_new_device(provisioning)
+            .map_err(|_| PortError::DeviceListUnavailable)
+    }
+}
+
+/// The nodes of one rotation of the R3 fetch, asked in order by
+/// `pigeon_directory::fetch_every_answer`.
+struct Rotation<'a, D> {
+    source: &'a SdkDirectory<'a, D>,
+    provisioning: &'a AcceptedProvisioning,
+    addresses: &'a [String],
+    limit: Duration,
+}
+
+impl<D: DirectoryConnector> RotationSource for Rotation<'_, D> {
+    type Error = PortError;
+
+    fn node_count(&self) -> usize {
+        self.addresses.len()
+    }
+
+    async fn fetch_device_list(
+        &mut self,
+        node: usize,
+        _account_id: &AccountId,
+    ) -> Result<Vec<u8>, PortError> {
+        let address = self
+            .addresses
+            .get(node)
+            .ok_or(PortError::DeviceListUnavailable)?;
+        self.source
+            .served_list(self.provisioning, address, self.limit)
+            .await
+    }
+}
+
+impl<D: DirectoryConnector> DeviceListSource<AcceptedProvisioning> for SdkDirectory<'_, D> {
+    async fn fetch_every_answer(
+        &self,
+        provisioning: &AcceptedProvisioning,
+        addresses: &[String],
+        limit: Duration,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<FetchedAnswers, PortError> {
+        let mut rotation = Rotation {
+            source: self,
+            provisioning,
+            addresses,
+            limit,
+        };
+        fetch_every_answer(&mut rotation, provisioning.account_id_crypto(), stop)
+            .await
             .map_err(|_| PortError::DeviceListUnavailable)
     }
 }

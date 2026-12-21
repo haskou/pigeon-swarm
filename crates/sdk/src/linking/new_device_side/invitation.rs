@@ -21,7 +21,7 @@ use std::{
 };
 
 use pigeon_crypto::{
-    clock::{Clock, Timer as _},
+    clock::{Clock, Timer},
     identity_records::linking_bundle::temporary::TemporaryIdentity,
 };
 pub use pigeon_new_device::PollOutcome;
@@ -115,6 +115,8 @@ impl<N> From<Published<N>> for Live<N> {
 pub struct Invitation<C: LinkingConnector> {
     connector: C,
     clock: Arc<dyn Clock>,
+    /// The timer of the wait between two reads ([`Invitation::next_event`]).
+    timer: Arc<dyn Timer>,
     /// The nodes a restart tries, in order.
     candidates: Vec<String>,
     /// `None` once the invitation ended.
@@ -142,9 +144,18 @@ impl<C: LinkingConnector> Invitation<C> {
         Ok(Self {
             connector,
             clock,
+            timer: Arc::new(TokioTimer),
             candidates: candidates.to_vec(),
             live: Some(published.into()),
         })
+    }
+
+    /// This invitation waiting between reads on `timer` instead of the native one: the timer of
+    /// the linking that owns it.
+    #[must_use]
+    pub(crate) fn with_timer(mut self, timer: Arc<dyn Timer>) -> Self {
+        self.timer = timer;
+        self
     }
 
     /// Where the invitation is in its life.
@@ -213,7 +224,7 @@ impl<C: LinkingConnector> Invitation<C> {
         let now = self.clock.now();
         let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
         if phase_at(live.published_at, now) == Phase::Ended {
-            self.expire().await;
+            self.withdraw().await;
             return Ok(round_of(PollOutcome::Expired));
         }
         match read_round(&self.connector, live).await {
@@ -256,8 +267,12 @@ impl<C: LinkingConnector> Invitation<C> {
 
     /// Polls every `interval` until something other than "nothing new" comes.
     ///
-    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
-    /// node is asked anything.
+    /// The queue of an invitation is a temporary linking queue: its key signs only the three
+    /// proofs of ADR 0025 section 2.1, so it has no notify stream (ADR 0036 rule 8) and the
+    /// wait is always the interval, on the timer of the linking.
+    ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the node is asked
+    /// anything.
     ///
     /// # Errors
     ///
@@ -271,7 +286,7 @@ impl<C: LinkingConnector> Invitation<C> {
         }
         loop {
             match self.poll().await? {
-                PollOutcome::Empty => TokioTimer.sleep(interval).await,
+                PollOutcome::Empty => self.timer.sleep(interval).await,
                 other => return Ok(other),
             }
         }
@@ -304,8 +319,9 @@ impl<C: LinkingConnector> Invitation<C> {
         close_live(&self.connector, live).await
     }
 
-    /// Wipes an invitation whose grace is over and tries one last close.
-    async fn expire(&mut self) {
+    /// Wipes the invitation and tries one last close, whatever the reason: its
+    /// grace ended, or a restart is about to publish new values.
+    async fn withdraw(&mut self) {
         if let Some(live) = self.live.take() {
             // The node deletes by itself at the end of the grace; a refusal
             // here changes nothing.
@@ -313,10 +329,13 @@ impl<C: LinkingConnector> Invitation<C> {
         }
     }
 
-    /// Wipes the old values and publishes new ones. When no node accepts, the
-    /// invitation stays over.
+    /// Wipes the old values and publishes new ones. The old bundle is closed
+    /// first, best effort: a read the node refused can leave it live, and it
+    /// would hold one of the prefix's two slots (ADR 0025 section 2.6.6) until
+    /// its grace ends. A refused or lost close never stops the republish. When
+    /// no node accepts, the invitation stays over.
     async fn restart(&mut self) -> Result<(), LinkingError> {
-        self.live = None;
+        self.withdraw().await;
         let published =
             publish_first(&self.connector, &self.candidates, self.clock.as_ref()).await?;
         self.live = Some(published.into());

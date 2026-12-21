@@ -40,9 +40,13 @@ mod node_key;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
 mod operator_key;
+mod owner_only_file;
 mod promotion;
 mod read;
+#[cfg(target_os = "linux")]
+mod refusal_error;
 mod sealed_file;
+mod standard_input;
 mod target;
 mod temporaries;
 #[cfg(test)]
@@ -63,12 +67,16 @@ pub use node_key::{
 pub use operator_key::{
     OPERATOR_KEY_LEN, OperatorKeyFileError, create_operator_key_file, read_operator_key,
 };
+pub use owner_only_file::{
+    OwnerOnlyCreateError, OwnerOnlyReadError, create_owner_only_file, read_owner_only_bounded,
+};
 pub use promotion::{StagingPromotion, promote_staging};
 pub use read::{ReadError, read_bounded};
 pub use sealed_file::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError,
-    create_node_key_or_read, read_sealed_node_file,
+    create_node_key_or_read, read_node_proof, read_sealed_node_file,
 };
+pub use standard_input::{StandardInputError, read_standard_input_bounded};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
@@ -332,9 +340,6 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 /// others.
 #[cfg(any(all(test, unix), feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
-/// The permission bits of the group and of others.
-#[cfg(unix)]
-const GROUP_AND_OTHER_BITS: u32 = 0o077;
 /// No permission bit.
 #[cfg(unix)]
 const NO_BITS: u32 = 0;
@@ -350,6 +355,8 @@ const ALL_PERMISSION_BITS: u32 = 0o777;
 )]
 fn metadata_is_owner_only(metadata: &fs::Metadata) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::place_check::GROUP_AND_OTHER_BITS;
     Ok(metadata.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS)
 }
 

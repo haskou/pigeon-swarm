@@ -8,8 +8,9 @@
 F09_WRONG='the typed number is not the safety number of this contact'
 F09_BLOCKED='the identity of this verified contact changed; reconfirm its safety number to send'
 F09_REFUSE_VERIFY='reconfirm it instead of verifying it'
-# The sender of the message is alice's device, which the list of account B does not hold.
-F09_UNCONFIRMED='sender not confirmed: the message cannot be checked against the expected card'
+# The receiver fetches the list of alice, a contact it holds, when her message opens, so the sender
+# is confirmed as alice's device, an account other than the expected account B.
+F09_MISMATCH='sender mismatch: the message does not come from the account of the expected card'
 F09_NOT_MARKED='is not marked as changed'
 # shellcheck disable=SC2016 # the backticks are text of the warning, not a command
 F09_WARNING='warning: the identity of this contact changed and its safety number was never verified; compare the number with the contact over a channel you trust, then run `reconfirm`'
@@ -174,7 +175,7 @@ f09_case_e2() {
   f09_send alice e2-first-send "$F09_CARD_BOB" "$e29_first"
   if f09_rc_is 0; then pass "F09 E2: alice sent bob a message"; else fail "F09 E2: alice's send failed ($F01_DIR/e2-first-send/stderr)"; return 0; fi
   f09_receive bob e2-first-recv "$F09_CARD_B" "$e29_first"
-  f09_check_refused e2-first-recv "$F09_UNCONFIRMED"
+  f09_check_refused e2-first-recv "$F09_MISMATCH"
   f09_message alice bob e2-second
 }
 

@@ -18,8 +18,6 @@ use pigeon_crypto::device::{self, DeviceId};
 use pigeon_crypto::seed::Seed;
 use pigeon_store::database::Database;
 
-#[cfg(test)]
-use crate::profile::stored_seed;
 use crate::{
     identifiers::DeviceId as SdkDeviceId,
     profile::{Profile, ProfileError, StoredRecord},
@@ -54,7 +52,7 @@ impl Profile {
     ) -> Result<pigeon_core::account::Account, crate::error::SdkError> {
         let seed = Seed::from_provisioning(seed_bytes)
             .map_err(pigeon_core::error::CoreError::InvalidSeed)?;
-        stored_seed::check_bound_to(&self.database, &seed)?;
+        pigeon_store::account_binding::check_bound_to(&self.database, &seed)?;
         Ok(pigeon_core::account::Account::for_device(
             seed,
             self.device_id,

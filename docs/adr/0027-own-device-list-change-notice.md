@@ -193,7 +193,7 @@ exists only as the result of a signature that spent a unit, and the compiler hol
 The revocation keep signs through `own_device_list` as well: a revocation the user confirmed records
 each key the user chose as revoked, beside the failure-rule tombstones of the same list and never a tombstone of the
 join, and a device that removes itself (a standby device included) records its own key as revoked. The keep
-(`Keep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
+(`SignedKeep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
 makes, so the owner's own revocation raises no own-device notice, a removal another device made in the same list
 still raises its notice, and the removal of this device raises no `ThisDeviceRemoved` and draws no rotation mark.
 
@@ -365,7 +365,7 @@ operator's choice. The notice screen of the client is not built yet either: a dr
   that list, with no notice. It is signed by `RecordSigner::first_device_list`, which spends the `CreationWitness` of the
   confirmed seed (ADR 0001 section 2.5), so no other path signs a first list.
   The two creation tokens gate different steps: the `CreationWitness` gates the signature of the first list, and the
-  `AccountCreation` (made only by `DeviceIdentity::publish_through`) gates `keep_created_records`, the keep that starts
+  `AccountCreation` (made only by the first publication, `DeviceIdentity::publish`) gates `keep_created_records`, the keep that starts
   the observed set without a notice; neither replaces the other.
 - **A newly linked device.** Its observed set starts as the `DeviceList` carried in the provisioning frame (ADR 0025 section 9.7, verified at N2), which came over the session with the device whose check code the user confirmed. The
   activation list of ADR 0025 section 9.10 is then observed with the new device's own key as the exempt change, so a change

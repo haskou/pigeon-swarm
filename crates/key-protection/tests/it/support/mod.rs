@@ -17,7 +17,7 @@ use pigeon_crypto::{device::DeviceId, mothers, registration_id::RegistrationId, 
 use pigeon_key_protection::test_support::StoreCall;
 use pigeon_key_protection::{
     error::KeyProtectionError,
-    held_lock::HeldLock,
+    held_lock::{FileLock, HeldLock},
     open::{Creation, OpenIntent, Opened, unlock_or_create},
     test_support::{CountingKeyStore, Script, TestPorts},
 };
@@ -129,7 +129,7 @@ pub fn create_in(tier: Tier, directory: tempfile::TempDir) -> Profile {
 /// The creation of a profile at `path` for `seed`, under `lock`.
 pub fn create_at(
     path: &std::path::Path,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     ports: &TestPorts,
     seed: &Seed,
     password: &str,
@@ -155,7 +155,7 @@ pub fn create_at(
 /// The open of an existing profile at `path` with `intent` and `password`.
 pub fn open_at(
     path: &std::path::Path,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     ports: &TestPorts,
     intent: OpenIntent,
     password: &str,
@@ -288,7 +288,7 @@ pub fn reopen(path: &Path, store: &CountingKeyStore) -> Result<Opened, KeyProtec
 pub fn reopen_with(
     path: &Path,
     store: &CountingKeyStore,
-    mut lock: HeldLock,
+    mut lock: impl FileLock,
 ) -> Result<Opened, KeyProtectionError> {
     let ports = TestPorts::with_store(Box::new(store.clone()));
     open_at(path, &mut lock, &ports, OpenIntent::OpenExisting, PASSWORD)
@@ -304,7 +304,7 @@ pub fn reopen_or_create(path: &Path, store: &CountingKeyStore) -> Opened {
 pub fn open_and_clean_up(
     path: &Path,
     store: &CountingKeyStore,
-    mut lock: HeldLock,
+    mut lock: impl FileLock,
 ) -> Result<Opened, KeyProtectionError> {
     let ports = TestPorts::with_store(Box::new(store.clone()));
     let opened = open_at(path, &mut lock, &ports, OpenIntent::OpenExisting, PASSWORD)?;

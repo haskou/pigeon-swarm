@@ -18,12 +18,12 @@ use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_platform::clock::ManualClock;
 
 use super::*;
+use crate::nonce_source::tests::test_source;
 use crate::{
-    challenge::ChallengeLimits,
-    connection_gate::SourcePrefix,
-    registration::AdmissionPolicy,
+    challenge::{ChallengeLimits, test_prefixes},
+    connection_gate::{SourceKeys, SourcePrefix},
     registry::{
-        MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+        Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
         tests::{Owner, fresh_write_public_key, open},
     },
     store::StoreError,
@@ -34,6 +34,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     max_outstanding: 16,
     max_per_peer: 8,
     max_per_prefix: 8,
+    prefixes: test_prefixes(56),
 };
 
 /// Counts how many times the port looked a registration up.
@@ -59,7 +60,7 @@ impl MailboxRegistry for CountingRegistry {
     fn register(
         &self,
         record: &MailboxRegistration,
-        admission: AdmissionPolicy,
+        admission: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         self.inner.register(record, admission)
     }
@@ -92,7 +93,7 @@ impl MailboxRegistry for BrokenRegistry {
     fn register(
         &self,
         _: &MailboxRegistration,
-        _: AdmissionPolicy,
+        _: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         Err(StoreError::from(rusqlite::Error::InvalidQuery))
     }
@@ -138,7 +139,8 @@ impl Fixture {
             let _ = registry.register(&each.record(1), open(4));
         }
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
+        let challenges =
+            Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
         Self {
             auth: MailboxReadAuth::new(registry, challenges.clone()).unwrap(),
             challenges,
@@ -154,7 +156,7 @@ impl Fixture {
     fn asker(&self) -> Asker {
         Asker {
             peer: self.reader,
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
         }
     }
 
@@ -444,7 +446,7 @@ fn a_mailbox_read_challenge_counts_under_the_source_prefix_of_the_connection() {
     let mailbox = fx.owner.id();
     let from = |prefix: u32| Asker {
         peer: PeerId::random(),
-        source: Some(SourcePrefix::V4(prefix)),
+        source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
     };
     for _ in 0..3 {
         fx.auth.issue_challenge(&mailbox, &from(7)).unwrap();

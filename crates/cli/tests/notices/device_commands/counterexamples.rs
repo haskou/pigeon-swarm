@@ -13,7 +13,6 @@
 //!   holds that revocation.
 
 use crate::notice_support::lower_key;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 
 use super::{
@@ -44,7 +43,7 @@ fn a_revocation_from_a_device_that_holds_an_older_list_keeps_the_sibling_listed_
             recovery_of(&fixture.address, &fixture.seed)
                 .await
                 .activate(
-                    &Libp2pConnector,
+                    &crate::notice_support::connector(),
                     &third_profile,
                     PASSWORD.as_bytes(),
                     PREKEYS,

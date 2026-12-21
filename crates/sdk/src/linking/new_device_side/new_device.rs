@@ -17,7 +17,6 @@
 
 mod account_number;
 mod draft;
-mod listing;
 mod ports;
 mod refusal;
 mod reply_step;
@@ -42,7 +41,6 @@ pub use self::{
     draft::{
         DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, NodeAddresses, ProvisionedSeed,
     },
-    listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
     wait::{Linked, WaitEnd, WaitStep},
 };
@@ -101,7 +99,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ) -> Result<Self, LinkingError> {
         let timer: Arc<dyn Timer> = Arc::new(TokioTimer);
         let invitation = PortInvitation::new(
-            Invitation::publish(connector, candidates, Arc::clone(&clock)).await?,
+            Invitation::publish(connector, candidates, Arc::clone(&clock))
+                .await?
+                .with_timer(Arc::clone(&timer)),
         );
         Ok(Self {
             machine: Machine::new(PORT, invitation, clock, monotonic, Arc::clone(&timer)),

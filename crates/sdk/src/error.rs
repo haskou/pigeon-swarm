@@ -10,8 +10,9 @@ use pigeon_crypto::error::{
     RecordError,
 };
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
+use pigeon_proto::invitation::InvitationError;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 use crate::{
     contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
@@ -139,6 +140,15 @@ pub enum SdkError {
     /// (ADR 0021 section 2.3). The node does not say why.
     #[error("the node refused the mailbox registration, also after a rotation")]
     RegistrationRefused,
+    /// A public invitation was refused by its reader: a cap, the canonical
+    /// form, the shape of an entry or the expiry. The text says only that the
+    /// invitation is not valid and never echoes it. Nothing was kept.
+    #[error(transparent)]
+    Invitation(#[from] InvitationError),
+    /// A public invitation holds no admission token, so there is nothing to
+    /// keep. Nothing was kept.
+    #[error("the invitation carries no admission token")]
+    InvitationWithoutToken,
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,
@@ -350,10 +360,20 @@ from_lower!(SdkError {
     MailboxRegistrationError => Registration(RegistrationCause),
     RecordError => PeerRecord(RecordCause),
     DirectoryError => PeerBundle(PeerBundleCause),
-    StoreError => Store(StoreCause),
     AlreadyDisplayed => SeedAlreadyDisplayed(AlreadyDisplayedCause),
     ConfirmError => SeedConfirmation(ConfirmCause),
 });
+
+/// A store failure as the SDK error, except the one a contact delete answers for an account
+/// that holds no contact: that is [`SdkError::UnknownContact`], not a failure of the store.
+impl From<StoreError> for SdkError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Contact(ContactError::ContactUnknown) => Self::UnknownContact,
+            other => Self::Store(StoreCause(other)),
+        }
+    }
+}
 
 /// Why a verify or a reconfirm of a contact did not change its trust state
 /// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of

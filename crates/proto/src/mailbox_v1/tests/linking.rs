@@ -59,11 +59,9 @@ fn the_linking_close_challenge_names_purpose_four_and_a_queue_key_subject() {
         .encode()
         .unwrap();
     assert_eq!(&bytes[..4], &[0x1a, 0x24, 0x08, 0x04]);
-    assert_eq!(
-        Request::decode(&bytes),
-        Ok(Request::Challenge(ChallengeRequest::LinkingClose(
-            intro_queue_key()
-        )))
+    assert_decodes_to(
+        &bytes,
+        &Request::Challenge(ChallengeRequest::LinkingClose(intro_queue_key())),
     );
 }
 
@@ -158,7 +156,7 @@ fn every_linking_message_fits_its_cap() {
     for (request, cap) in requests {
         let bytes = request.encode().unwrap();
         assert!(bytes.len() <= cap, "{} > {cap}", bytes.len());
-        assert_eq!(Request::decode(&bytes), Ok(request));
+        assert_decodes_to(&bytes, &request);
     }
     let fetch = Response::FetchLinkingBundle {
         bundle: linking_bundle(),

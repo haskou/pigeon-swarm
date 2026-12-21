@@ -13,6 +13,7 @@ use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
+use crate::notify::RequestClass;
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
@@ -34,9 +35,10 @@ impl Node {
                         request, channel, ..
                     },
             } => {
+                let class = self.class_of(connection_id);
                 if !self
                     .request_policy
-                    .admits(&peer, connection_id, Protocol::MailboxV1)
+                    .admits(&peer, connection_id, Protocol::MailboxV1, class)
                 {
                     return;
                 }
@@ -45,17 +47,18 @@ impl Node {
                         wire: WireRequest::Request(request),
                         reserve,
                     } => {
+                        self.classes.note(connection_id, RequestClass::of(&request));
                         let caller = Caller {
                             local: *self.swarm.local_peer_id(),
                             remote: peer,
                             source: self.request_policy.source_of(connection_id),
-                            replica_treatment: self.replica_peers.grants(&peer),
+                            replica_treatment: self.replica_peers.grants(&peer, class),
                         };
                         // Not served, over the `Register` rate, class full or
                         // over the response budget: see `MailboxJobs::start`. The
                         // read reserve goes with the request.
                         self.mailbox_jobs
-                            .start(caller, request, reserve, channel, Instant::now());
+                            .start(&caller, request, reserve, channel, Instant::now());
                     }
                     NodeRequest::Wire {
                         wire: WireRequest::Refused(reason),
@@ -70,7 +73,7 @@ impl Node {
                         // logged: a peer can make this happen with every request.
                         self.request_policy.send_answer(
                             Protocol::MailboxV1,
-                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
                             channel,
                             Answer::inline(ErrorCode::Invalid),
                         );
@@ -89,7 +92,7 @@ impl Node {
                         self.mailbox_jobs.read_over_budget();
                         self.request_policy.send_answer(
                             Protocol::MailboxV1,
-                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
                             channel,
                             Answer::inline(ErrorCode::Internal),
                         );

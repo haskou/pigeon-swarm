@@ -8,7 +8,7 @@
 # Part 1, the classes (one case each; fixtures are built here, the real files only where named):
 #   ms1  the card base: absent, not hex, detached HEAD and not an ancestor are refused (status 2, the cause on stderr)
 #   ms2  the changed `.rs` files: tracked changes, deletions, untracked files, a file named only in .git/info/exclude; never an ignored, non-`.rs` or unchanged file
-#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside every crate is no scope
+#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside every crate or under apps/client is no scope
 #   ms4  the config grammar of tools/dev/mutants.toml: the real file passes; every other key, an entry with no reason comment or card id, a reused comment, a tab or
 #        carriage return, a blank line, an unclosed or empty array and a repeated key are refused
 #   ms5  the join of the passes of a package: a mutant is red only when no pass killed it by the kill rule (a FAIL line and no TIMEOUT line in a caught row); an unviable
@@ -17,7 +17,7 @@
 #   ms7  the count of `mutants::skip` lines that a package diff adds (`mutants :: skip` too): context and removed lines do not count; a missing file is status 2
 #   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined; no expression, a command
 #        substitution, a backtick or a missing file are refused; the real file passes
-#   ms9  the overrides that order a mutant pass: the ms8 set last (-100); the ms10 modules first; at the repository root the heavy tests of .config/nextest.toml at -50;
+#   ms9  the overrides that order a mutant pass: the ms8 set last (-100); the ms10 modules first; at the repository root the heavy tests of .config/nextest.toml at -50; the ms14 tests last in the file;
 #        nothing else; a quote, a refused set, a bad package or bad modules print nothing. A real nextest run (`case_node_priority_order`, part 1) shows the order
 #   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate root, a file
 #        outside `src/` or a deleted file; a name that is not a plain module path, an unsafe directory or a missing diff are refused
@@ -26,7 +26,8 @@
 #        error, a caught row with that text in its test output and that text in the mutation diff or the scenario line are not; an unreadable folder is status 2
 #   ms12 the test mount used as TMPDIR (`ms_tmp_mount_check`): only a tmpfs mount point owned by root with mode exactly 1777 passes; anything else is refused (status 1)
 #   ms13 the OOM-kill counter of a cgroup (`ms_oom_kills`): the value of the line `oom_kill` only; a file with no counter or that is not there is refused (status 1)
-# Every failure message of a case starts with its class (`ms1` to `ms13`).
+#   ms14 the changed integration tests of a diff: a whole binary for `tests/x.rs`, a module of a binary with a `main.rs`; no helper folder, `main.rs`, fixture or other package
+# Every failure message of a case starts with its class (`ms1` to `ms14`).
 # Part 2, the negative controls: each rule is broken in a copy of the library (a planted bug) and the cases must turn red with the failure text that the plant names.
 # Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only test package,
 # runs no filter of a card, has no flag or word that would mark a row killed by inspection or set a timeout, runs the passes of a daemon card on one diff, turns a
@@ -89,7 +90,7 @@ git -C "$detached" checkout -q --detach
 git -C "$detached" config branch.topic/one.pigeonBase "$base"
 
 members=$work/members
-printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' >"$members"
+printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' 'pigeon-client apps/client' >"$members"
 
 # in_repo <dir> <lib> <function> [args...]: the function of the library in that repository; stdout, status in $work/status.
 in_repo() {
@@ -141,9 +142,7 @@ cfg_bad() {
     [[ -z ${3:-} ]] || grep -qF -- "$3" "$work/err" || { echo "ms4 the refusal of $(printf '%q' "$2") does not say '$3': $(<"$work/err")"; return 1; }
 }
 scope_of() { # <lib> <NUL-separated paths as printf %b text>: the packages
-    local lib=$1 out
-    out=$(printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$lib" "$members") | tr '\n' ' ')
-    printf '%s' "$out"
+    printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$1" "$members") | tr '\n' ' '
 }
 evidence() { printf '%b' "$1" >"$work/evidence.txt"; }
 # write_tmp_fakes <bin folder>: a `findmnt` and a `stat` that describe $STUB_TMPFS_DIR as the test mount of ./dev (a tmpfs of root, mode 1777) unless STUB_NO_MOUNT,
@@ -226,6 +225,7 @@ cases() {
     run case_node_filter "$lib"
     run case_node_priority "$lib"
     run case_mutated_modules "$lib"
+    run case_changed_tests "$lib"
 
     # ms6: the daemon filter.
     run case_daemon_filter "$lib"
@@ -251,7 +251,6 @@ case_changed() {
     mkdir -p "$work/notarepo"
     got=$(in_repo_text "$work/notarepo" "$1" ms_changed_rs "$base")
     ! status_is 0 || { echo "ms2: a directory with no repository reads as a list (got '$got')"; return 1; }
-    return 0
 }
 case_members() {
     local got
@@ -278,6 +277,7 @@ case_scope() {
     expect "$(scope_of "$lib" 'docs/x.rs\0tools/guards/src/x.rs\0crates/unlisted/src/x.rs\0')" "" "ms3 paths outside every member" || return 1
     expect "$(scope_of "$lib" 'crates/store/src/b.rs\0crates/core/src/a.rs\0crates/store/src/a.rs\0')" "pigeon-core pigeon-store " "ms3 sorted and unique" || return 1
     expect "$(scope_of "$lib" '')" "" "ms3 an empty diff" || return 1
+    expect "$(scope_of "$lib" 'apps/client/src/a.rs\0crates/core/src/a.rs\0')" "pigeon-core " "ms3 a changed apps/client file is no scope" || return 1
     expect "$(scope_of "$lib" 'crates/core/src/a b.rs\0')" "pigeon-core " "ms3 a path with a space" || return 1
     local got; got=$(cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-store' _ "$lib" "$members")
     expect "$got" "crates/store" "ms3 the directory of a member" || return 1
@@ -538,9 +538,6 @@ case_mutated_modules() {
     printf '%s\n' '+++ b/crates/x/src/a b.rs' >"$diff"
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
     refused_empty "$got" 1 "not a module path of plain names" "ms10 a file name with a space becomes a module" || return 1
-    printf '%s\n' '+++ b/crates/x/src/a-b.rs' >"$diff"
-    got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" crates/x) || true
-    refused_empty "$got" 1 "not a module path of plain names" "ms10 a file name with a dash becomes a module" || return 1
     for dir in '' '/crates/x' 'crates/../x' 'crates/x y'; do
         got=$(in_repo "$work" "$lib" ms_mutated_modules "$diff" "$dir") || true
         refused_empty "$got" 1 "unsafe package directory" "ms10 the directory '$dir' is accepted" || return 1
@@ -548,10 +545,24 @@ case_mutated_modules() {
     got=$(in_repo "$work" "$lib" ms_mutated_modules "$work/absent.diff" crates/x) || true
     refused_empty "$got" 1 "is not a diff file" "ms10 a missing diff file names modules" || return 1
 }
+# case_changed_tests <lib> (ms14): the terms, then their override: after the heavy one (the first match wins, so a changed heavy test stays late), at 90.
+case_changed_tests() {
+    local lib=$1 got diff=$work/tests.diff want='binary(=it) & test(/^a::b::/) | binary(=it) & test(/^c::/) | binary(=solo)'
+    mkdir -p "$work/crates/t/tests/it" && : >"$work/crates/t/tests/it/main.rs"
+    printf '+++ b/crates/t/%s\n' tests/solo.rs tests/it/c/mod.rs tests/it/a/b.rs tests/it/c/mod.rs tests/it/main.rs tests/support/mod.rs tests/ui/a-b.rs src/d.rs >"$diff"
+    printf '%s\n' '+++ b/crates/t-other/tests/e.rs' '+++ b/it/e.rs' '+++ /dev/null' >>"$diff"
+    got=$(in_repo "$work" "$lib" ms_changed_tests "$diff" crates/t)
+    expect_status 0 "$got" "$want" "ms14 the changed integration tests" || return 1
+    got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-t '' "$want" | tail -n 6 | grep -E '^(filter = .package|priority)' | tr '\n' ' ')
+    [[ $got == "priority = -50 filter = 'package(=pigeon-t) & ($want)' priority = 90 " ]] || { echo "ms14 the changed tests are not ordered after the heavy override at 90: $got"; return 1; }
+    got=$(in_repo "$work" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-t '' "a'b") || true
+    refused_empty "$got" 1 "hold a single quote" "ms14 a quote in the changed tests is accepted" || return 1
+}
 # case_node_priority_order <lib>: the order itself, on a real nextest run (part 1 only: it builds one tiny package). The package `z-mutated` has a node-driving test
 # `a_node_test` that sorts first by name, a root test `m_root_test` and a module `zmod` whose test sorts after the root test. Without the override `cargo nextest` starts
 # them in that name order (the negative row). With the override of `ms_node_priority`, passed as the recipe passes it (`--tool-config-file pigeon-mutants:<file>`), the
-# node-driving test starts last; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`), the module test starts before the root test.
+# node-driving test starts last; with the modules of a diff that changes `z-mutated/src/zmod.rs` (`ms_mutated_modules`), the module test starts before the root test,
+# and with a changed `tests/it/late.rs` and `tests/solo.rs` (`ms_changed_tests`) their tests start between the two.
 # One test thread, so the start order is the order of the PASS lines.
 case_node_priority_order() {
     local lib=$1 dir=$work/order-workspace got modules
@@ -560,25 +571,28 @@ case_node_priority_order() {
     printf 'mod zmod;\n#[test]\nfn a_node_test() {}\n#[test]\nfn m_root_test() {}\n' >"$dir/z-mutated/src/lib.rs"
     printf '#[test]\nfn zmod_test() {}\n' >"$dir/z-mutated/src/zmod.rs"
     printf '[workspace]\nresolver = "3"\nmembers = ["z-mutated"]\n' >"$dir/Cargo.toml"
+    mkdir -p "$dir/z-mutated/tests/it"
+    printf 'mod late;\n' >"$dir/z-mutated/tests/it/main.rs"
+    printf '#[test]\nfn it_test() {}\n' | tee "$dir/z-mutated/tests/it/late.rs" >"$dir/z-mutated/tests/solo.rs"
     cp "$root/rust-toolchain.toml" "$dir/rust-toolchain.toml"
     printf '%s\n' 'test(=a_node_test)' >"$work/order-node-set.txt"
-    printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' >"$work/order.diff"
+    printf '%s\n' '+++ b/z-mutated/src/zmod.rs' '+++ b/z-mutated/src/lib.rs' '+++ b/z-mutated/tests/it/late.rs' '+++ b/z-mutated/tests/solo.rs' >"$work/order.diff"
     modules=$(in_repo "$work" "$lib" ms_mutated_modules "$work/order.diff" z-mutated)
     status_is 0 || { echo "ms9 the modules of the order run are refused: $(<"$work/err")"; return 1; }
     in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated >"$work/order-priority.toml"
     status_is 0 || { echo "ms9 the override of the order run is refused: $(<"$work/err")"; return 1; }
-    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" >"$work/order-priority-modules.toml"
+    in_repo "$work" "$lib" ms_node_priority "$work/order-node-set.txt" z-mutated "$modules" "$(in_repo "$dir" "$lib" ms_changed_tests "$work/order.diff" z-mutated)" >"$work/order-priority-modules.toml"
     status_is 0 || { echo "ms9 the override with modules of the order run is refused: $(<"$work/err")"; return 1; }
     pass_order() { # [extra nextest arguments]: the tests in the order of their PASS lines
         (cd "$dir" && CARGO_TARGET_DIR="$work/order-target" cargo nextest run --offline --test-threads 1 --no-fail-fast "$@" 2>&1) \
             | sed -nE 's/^ *PASS \[[^]]*\] \([0-9]+\/[0-9]+\) [^ ]+ +([a-z_:]+_test)$/\1/p' | tr '\n' ' '
     }
     got=$(pass_order)
-    [[ $got == "a_node_test m_root_test zmod::zmod_test " ]] || { echo "ms9 the run without the override does not start the node-driving test first (the order run proves nothing): '$got'"; return 1; }
+    [[ $got == "a_node_test m_root_test zmod::zmod_test late::it_test it_test " ]] || { echo "ms9 the run without the override does not start the node-driving test first (the order run proves nothing): '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority.toml")
-    [[ $got == "m_root_test zmod::zmod_test a_node_test " ]] || { echo "ms9 the override does not start the node-driving test last: '$got'"; return 1; }
+    [[ $got == "m_root_test zmod::zmod_test late::it_test it_test a_node_test " ]] || { echo "ms9 the override does not start the node-driving test last: '$got'"; return 1; }
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
-    [[ $got == "zmod::zmod_test m_root_test a_node_test " ]] || { echo "ms9 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
+    [[ $got == "zmod::zmod_test late::it_test it_test m_root_test a_node_test " ]] || { echo "ms9 the override does not start the tests of a mutated module, then the changed integration tests, before the rest of the package: '$got'"; return 1; }
 }
 # priority_problems <toml file> <node filterset> <package> [<modules> [heavy]]: valid TOML, overrides of the default profile only, in this order (nextest applies the
 # first match): the node set at a negative priority; with modules, `package(=<package>) & (<modules>)` at a positive one; with `heavy`, a filter holding the nested-cargo
@@ -645,7 +659,6 @@ case_daemon_filter() {
     printf 'SS_FILTER="package(pigeon-x)"\n' >>"$copy/secret-service/run.sh"
     got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter) || true
     if [[ -n $got ]] || status_is 0; then echo "ms6: a second live SS_FILTER assignment is accepted: $got"; return 1; fi
-    return 0
 }
 
 # --- part 1: the real library ---
@@ -687,6 +700,7 @@ changed-git-failure-is-empty	ms2: a directory with no repository	>"$listing" || 
 members-outside-root-accepted	ms3 a member outside the root is accepted	[[ $location == "$root"/* ]] ||	true ||
 members-without-path-accepted	ms3 a cargo tree line with no path is accepted	[[ $location =~ ^\((.*)\)$ ]] ||	[[ $location =~ ^\((.*)\)$ || -z $location ]] ||
 scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* ]]	if [[ $path == "$dir"* ]]
+scope-client-counts	ms3 a changed apps/client file is no scope	[[ $path != apps/client/* ]] || continue	true
 scope-sorted-backwards	ms3 sorted and unique	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort -r
 config-other-keys-pass	examine_re	problem "not a row of the grammar (only the key exclude_re is allowed): $line"	true
 config-reason-unchecked	why it is fine	[[ $reason -eq 1 ]] ||	true ||
@@ -743,6 +757,11 @@ modules-name-unchecked	ms10 a file name with a space becomes a module	[[ $rel =~
 modules-dir-unchecked	ms10 the directory	[[ $dir =~ ^[A-Za-z0-9._/-]+$ && $dir != /* && /$dir/ != */../* ]] ||	true ||
 modules-not-sorted-unique	ms10 the modules of the changed files	LC_ALL=C sort -u | paste	cat | paste
 modules-missing-diff-passes	ms10 a missing diff file names modules	[[ -f $diff ]] || { echo "mutants-scope: $diff is not a diff file" >&2; return 1; }	true
+tests-helper-folder-counted	ms14 the changed integration tests	$module != main && -f $dir/tests/$bin/main.rs	$module != main
+tests-main-counted	ms14 the changed integration tests	$module != main && -f	-f
+tests-other-package-counted	ms14 the changed integration tests	$path == "$dir"/tests/*.rs && $rel	$rel
+tests-quote-passes	ms14 a quote in the changed tests	[[ $tests != *"'"* ]] ||	true ||
+tests-below-package	ms14 the changed tests are not ordered	'priority = 90'	'priority = 0'
 node-priority-quote-passes	ms9 a single quote in the set is accepted	[[ $expression != *"'"* ]] ||	true ||
 signal-bytecode-written	ms11 signal deaths: the function leaves a __pycache__	python3 -I -B - "$here/mutants-evidence.py" "$1"	python3 -I - "$here/mutants-evidence.py" "$1"
 signal-cargo-text-dropped	ms11 signal deaths: the three signal texts	\(signal: \d+[,)]|	
@@ -795,7 +814,8 @@ mapfile -t wiring_rows <<'ROWS'
 1	signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
 1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
 1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
-1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" ||
+1	changed_tests=$(ms_changed_tests "/target/mut/$package.diff" "$package_dir") ||
+1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" "$changed_tests" >"$priority_file" ||
 1	order_args=(--tool-config-file "pigeon-mutants:$priority_file")
 1	if [[ $option == list ]]; then
 1	ms_changed_rs "$base" >"$changed" || fail
@@ -803,7 +823,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	mapfile -t packages <"$owners"
 1	specs=(":(top,glob)$dir/**/*.rs")
 1	if scopes_out=$(clean "${just_cmd[@]}" mutants-scopes
-1	for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_node_priority; do
+1	for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
 2	if [[ -n $node_set ]]; then

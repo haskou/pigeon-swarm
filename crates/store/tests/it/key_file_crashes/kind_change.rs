@@ -13,6 +13,7 @@ use super::support::{
     profile_directory, tried_until,
 };
 use crate::key_files::{Keychain, key_file, locator, locator_path, wrap_of_kind};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The order of a kind change from `0x10` to `0x01`: the new locator, the new
 /// key file (the commit), then the old locator removed. Its name is listed
@@ -50,6 +51,7 @@ fn change_from_t1_to_t0_with_crash(crash: Crash) -> KindChangeRun {
         &wrap_of_kind(0x01),
         Some(&locator(0x01)),
         &source,
+        &KeyProtectionCharter::mint(),
     );
     KindChangeRun {
         _directory: directory,

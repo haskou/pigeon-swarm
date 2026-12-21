@@ -19,7 +19,8 @@ use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::account_binding::{
-    bind_or_check, bind_with_sealed_seed, sealed_seed, stored_account,
+    account_of_seed, bind_or_check, bind_with_sealed_seed, check_bound, check_bound_to,
+    sealed_seed, stored_account,
 };
 use pigeon_store::database::Database;
 use pigeon_store::error::{IdentityError, PrekeyError, StoreError};
@@ -107,6 +108,50 @@ fn a_malformed_account_record_is_an_error_and_is_not_rewritten() {
 }
 
 #[test]
+fn the_check_accepts_the_bound_account_and_refuses_another_without_writing() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let stored = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
+
+    check_bound(&database, &account_of(SEED_ONE)).unwrap();
+    let error = check_bound(&database, &account_of(SEED_TWO)).err().unwrap();
+
+    assert_eq!(error, StoreError::Identity(IdentityError::AccountMismatch));
+    assert_eq!(
+        database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
+        stored
+    );
+}
+
+#[test]
+fn the_check_refuses_a_profile_that_was_never_bound_and_binds_nothing() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+
+    let error = check_bound(&database, &account_of(SEED_ONE)).err().unwrap();
+
+    assert_eq!(
+        error,
+        StoreError::Identity(IdentityError::AccountRecordMalformed)
+    );
+    assert_eq!(stored_account(&database).unwrap(), None);
+}
+
+#[test]
+fn the_check_of_a_seed_follows_the_account_of_that_seed() {
+    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let one = Seed::from_provisioning(SEED_ONE).unwrap();
+    let two = Seed::from_provisioning(SEED_TWO).unwrap();
+
+    check_bound_to(&database, &one).unwrap();
+    let error = check_bound_to(&database, &two).err().unwrap();
+
+    assert_eq!(error, StoreError::Identity(IdentityError::AccountMismatch));
+    assert_eq!(account_of_seed(&one).unwrap(), account_of(SEED_ONE));
+    assert_ne!(account_of_seed(&two).unwrap(), account_of(SEED_ONE));
+}
+
+#[test]
 fn a_new_profile_has_no_used_prekey_ids() {
     let (_directory, _path, database, _root_key, _wrapped) = new_database();
     let used = UsedPrekeyIds::load(&database).unwrap();
@@ -150,38 +195,6 @@ fn recording_reports_the_ids_that_were_already_recorded() {
 
     assert_eq!(again, [10, 9]);
     assert!(used.contains(11));
-}
-
-#[test]
-fn of_two_handles_claiming_the_same_id_only_the_first_owns_it() {
-    let (_directory, path, first, root_key, wrapped) = new_database();
-    let second = reopen(&path, &root_key, &wrapped);
-    // Both sets were loaded while the profile was empty, as two live
-    // processes would have.
-    let mut from_first = UsedPrekeyIds::load(&first).unwrap();
-    let mut from_second = UsedPrekeyIds::load(&second).unwrap();
-    assert!(!from_first.contains(777) && !from_second.contains(777));
-
-    assert!(from_first.claim(&first, 777).unwrap());
-    assert!(!from_second.claim(&second, 777).unwrap());
-
-    // The loser now knows the id is taken, and nothing was recorded twice.
-    assert!(from_second.contains(777));
-    assert_eq!(UsedPrekeyIds::load(&second).unwrap().len(), 1);
-}
-
-#[test]
-fn a_claim_outside_the_range_records_nothing() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
-    let mut used = UsedPrekeyIds::load(&database).unwrap();
-    for bad in [0, MAX_PREKEY_ID + 1] {
-        assert_eq!(
-            used.claim(&database, bad).err().unwrap(),
-            StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
-        );
-    }
-    assert!(used.is_empty());
-    assert!(UsedPrekeyIds::load(&database).unwrap().is_empty());
 }
 
 #[test]
@@ -252,7 +265,7 @@ fn the_binding_and_the_sealed_seed_are_stored_together_and_reopen() {
     let stored = sealed_seed(&reopened).unwrap().unwrap();
     assert!(stored == record);
     let seed = stored.open(&root_key, &bound).unwrap();
-    assert_eq!(account_of_seed(&seed), account);
+    assert_eq!(signer_account_of(&seed), account);
 }
 
 #[test]
@@ -343,7 +356,7 @@ fn a_stored_account_record_that_is_not_32_bytes_is_malformed_and_gives_no_accoun
     );
 }
 
-fn account_of_seed(seed: &Seed) -> AccountId {
+fn signer_account_of(seed: &Seed) -> AccountId {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     *RecordSigner::new(&identity, &identity_pq)
         .unwrap()

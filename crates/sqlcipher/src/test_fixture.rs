@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixture of the unit tests of the backend: a real database key of the
-//! password chain (`create_password_only` at the test cost of ADR 0002
+//! password chain (`create_password_only_for_tests` at the test cost of ADR 0002
 //! section 2.3, then `create_database_key`), a database file connected with
 //! it, and the listing of a test directory. No double of cryptography; the
 //! one double is the memory probe of the crypto test mothers.
@@ -13,7 +13,7 @@ use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
 use pigeon_crypto::local_protection::{
-    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only_for_tests,
 };
 use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
@@ -38,7 +38,8 @@ pub(crate) fn real_key(password_text: &str) -> DatabaseKey {
         upgrade_gate: &gate,
         kdf_cost: test_cost::policy(),
     };
-    let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");
+    let (root_key, _wrapped) =
+        create_password_only_for_tests(&password, &environment).expect("root key");
     create_database_key(&root_key).expect("database key").0
 }
 

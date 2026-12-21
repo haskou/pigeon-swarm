@@ -24,7 +24,8 @@ use pigeon_core::{
     outbox::MessageId,
     payload::{BlobSource, OutgoingPayload, SizeClass},
     registration::{
-        FIRST_VERSION, PublicationRoom, first_records, network_ids, one_time_prekey_batch,
+        FIRST_VERSION, PublicationRoom, draw_one_time_prekeys, first_records, network_ids,
+        sign_drawn_one_time_prekeys,
     },
 };
 use pigeon_crypto::{
@@ -121,13 +122,15 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
     let creation = CreationWitness::for_tests(&account.identity().unwrap().public_key().unwrap());
     let mut records = first_records(&account, &device_key, networks, &TestClock, creation).unwrap();
     let batch = (batch_size > 0).then(|| {
-        one_time_prekey_batch(
+        sign_drawn_one_time_prekeys(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            PublicationRoom::check(0, batch_size).unwrap(),
-            &|_| false,
+            draw_one_time_prekeys(PublicationRoom::check(0, batch_size).unwrap(), &[], &|_| {
+                false
+            })
+            .unwrap(),
         )
         .unwrap()
     });

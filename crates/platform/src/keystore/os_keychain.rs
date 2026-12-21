@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one source of the T1 store (ADR 0008 section 2.3 rule 5 (a)): the
-//! function picks the adapter by `cfg(target_os)` and takes no argument, so no
-//! caller can inject a store at runtime. On Linux it is the Secret Service
-//! adapter; every other target gets the absent answer, never a mock.
+//! function picks the adapter by `cfg(target_os)` and takes only the key
+//! protection charter, which carries no state, so no caller can inject a store
+//! at runtime and only a crate that can name the charter can make the source.
+//! On Linux it is the Secret Service adapter; every other target gets the
+//! absent answer, never a mock.
 
 #[cfg(not(target_os = "linux"))]
 use super::absent as adapter;
@@ -14,6 +16,7 @@ use super::{
     NameBoot, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
 };
 use crate::capability::Presence;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The `os-keychain` adapter of this target. Holds no state and no connection;
 /// made only by [`os_keychain_source`].
@@ -34,7 +37,14 @@ pub fn boot_of_t1_name(locator: &KeyLocator) -> NameBoot {
 /// The T1 store of this target. No I/O: the first bus call is in the port
 /// methods, each with its own bounded connection (ADR 0008 section 2.7).
 #[must_use]
-pub const fn os_keychain_source() -> OsKeychainSource {
+pub const fn os_keychain_source(_charter: &KeyProtectionCharter) -> OsKeychainSource {
+    os_keychain_source_ungated()
+}
+
+/// [`os_keychain_source`] without the charter, for the unit tests of this
+/// crate, which take no dependency edge that could make one.
+#[must_use]
+pub(crate) const fn os_keychain_source_ungated() -> OsKeychainSource {
     OsKeychainSource {
         _made_by_the_source_function: (),
     }
@@ -92,7 +102,7 @@ mod tests {
 
     #[test]
     fn presence_is_not_enforced_and_kind_is_os_keychain() {
-        let source = os_keychain_source();
+        let source = os_keychain_source_ungated();
         assert_eq!(source.kind(), FactorKind::OsKeychain);
         assert_eq!(
             source.presence(&KeyLocator::default()),
@@ -104,7 +114,7 @@ mod tests {
     fn a_hardware_key_is_an_adapter_fault_and_leaves_the_locator_unset() {
         let mut locator = KeyLocator::default();
         assert_eq!(
-            os_keychain_source()
+            os_keychain_source_ungated()
                 .create(NewKey::Hardware(&mut locator))
                 .err(),
             Some(FactorSourceError::Temporary(TemporaryReason::AdapterFault))
@@ -113,10 +123,12 @@ mod tests {
     }
 
     #[test]
-    fn the_source_function_takes_no_store() {
-        // Binds the shape: `const fn() -> OsKeychainSource`, no argument, no generic.
-        const SOURCE: fn() -> OsKeychainSource = os_keychain_source;
-        const _MADE_AT_COMPILE_TIME: OsKeychainSource = os_keychain_source();
-        assert_eq!(SOURCE().kind(), FactorKind::OsKeychain);
+    fn the_source_function_takes_only_the_charter() {
+        // Binds the shape: the charter is the only argument, no store, no generic. This crate
+        // has no constructor of a charter, so its tests make the source without one.
+        const SOURCE: fn(&KeyProtectionCharter) -> OsKeychainSource = os_keychain_source;
+        const MADE_AT_COMPILE_TIME: OsKeychainSource = os_keychain_source_ungated();
+        let _ = SOURCE;
+        assert_eq!(MADE_AT_COMPILE_TIME.kind(), FactorKind::OsKeychain);
     }
 }

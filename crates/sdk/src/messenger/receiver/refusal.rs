@@ -51,7 +51,10 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // Three rounds inside, then kept: another handle won every swap.
         ReceiveError::Contended
         // Own state that refuses every blob.
-        | ReceiveError::NoHeldPrekeys => Refusal::Retryable,
+        | ReceiveError::NoHeldPrekeys
+        // Rolled back whole for the fetch of a contact's list, which the receiver makes before
+        // it opens the blob again; never final, so no honest message is dropped by it.
+        | ReceiveError::ContactListDue => Refusal::Retryable,
         // The one-time key is gone for good; also the re-read of a delivered
         // first message.
         ReceiveError::PrekeyAlreadySpent
@@ -108,6 +111,9 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         SdkError::Registration(_)
         | SdkError::RegistrationRefused
         | SdkError::NoNodeAddress
+        // An invitation a caller hands in: no blob byte reaches it.
+        | SdkError::Invitation(_)
+        | SdkError::InvitationWithoutToken
         | SdkError::EveryReachableNodeIsACardNode
         | SdkError::IntroNodeLacksKeys
         | SdkError::ReceiverOfAnotherProfile

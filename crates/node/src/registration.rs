@@ -9,38 +9,27 @@
 //!   by `pigeon-crypto`: the signature first, before the registry takes its lock,
 //!   then the floor inside the registry's atomic step ([`MailboxRegistry::register`]).
 //! - **Admission** ([`AdmissionPolicy`]): the owner's choice to allow new mailboxes
-//!   through this node at all, and how many it keeps. It applies only to an id the
-//!   node does not hold; a new version of a held registration is never an admission
-//!   question.
+//!   through this node at all (closed, by single-use token, or open), and how many
+//!   it keeps. It applies only to an id the node does not hold; a new version of a
+//!   held registration is never an admission question. Its order is written at
+//!   `admit_new` in `crate::registry`.
+//!
+//! The admission token of a `Register` is hashed first, outside any lock and in
+//! every mode (ADR 0021 section 2.14: a refusal costs what an acceptance costs).
 
-use std::{fmt, num::NonZeroU64, sync::Arc};
+use std::{fmt, sync::Arc};
 
-use pigeon_crypto::mailbox_registration::MailboxRegistration;
+use pigeon_crypto::{
+    admission_token::AdmissionToken, clock::Clock, mailbox_registration::MailboxRegistration,
+};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_proto::mailbox_v1::{ErrorCode, RegistrationRecord};
+use pigeon_proto::mailbox_v1::{ErrorCode, Register};
 
-use crate::registry::{MailboxRegistry, RegisterOutcome, RegisterRefusal};
-
-pub mod rate;
-
-/// Whether this node accepts mailboxes it has not seen before (spec §4.5:
-/// "allow or not new identities through this node").
-///
-/// The default is [`AdmissionPolicy::Closed`]: a node whose owner did not opt
-/// in registers nobody. A new version of a registration the node already holds
-/// is still accepted while closed, because it is not a new mailbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AdmissionPolicy {
-    /// No new mailboxes.
-    #[default]
-    Closed,
-    /// New mailboxes are accepted until the node holds `max_mailboxes`.
-    Open {
-        /// Most mailboxes the node keeps (`--max-mailboxes`). It is greater
-        /// than zero by construction.
-        max_mailboxes: NonZeroU64,
-    },
-}
+use crate::{
+    connection_gate::SourceKeys,
+    millis::node_time_ms,
+    registry::{Admission, AdmissionPolicy, MailboxRegistry, RegisterOutcome, RegisterRefusal},
+};
 
 /// The outcome of a `Register`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +99,7 @@ fn decision_for(outcome: RegisterOutcome) -> RegisterDecision {
 pub struct RegistrationService {
     registry: Arc<dyn MailboxRegistry>,
     admission: AdmissionPolicy,
+    clock: Arc<dyn Clock>,
 }
 
 impl fmt::Debug for RegistrationService {
@@ -121,26 +111,39 @@ impl fmt::Debug for RegistrationService {
 }
 
 impl RegistrationService {
-    /// Builds the service over `registry` with the owner's `admission` policy.
+    /// Builds the service over `registry` with the owner's `admission` policy;
+    /// `clock` is the time an admission token expires by.
     #[must_use]
-    pub fn new(registry: Arc<dyn MailboxRegistry>, admission: AdmissionPolicy) -> Self {
+    pub fn new(
+        registry: Arc<dyn MailboxRegistry>,
+        admission: AdmissionPolicy,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
             registry,
             admission,
+            clock,
         }
     }
 
-    /// Answers one `Register`.
+    /// Answers one `Register` that arrived from `source`.
     ///
-    /// The record was sent by a client, so it is untrusted: nothing it claims
+    /// The request was sent by a client, so it is untrusted: nothing it claims
     /// is used before `pigeon-crypto` has checked it (ADR 0021 section 2.3:
-    /// keys canonical, the id derived from the key, the signature, the version
-    /// above the floor, then admission).
+    /// the token hashed, keys canonical, the id derived from the key, the
+    /// signature, the version above the floor, then admission).
     ///
     /// It runs on a blocking thread of the node (`crate::node`), never on the
     /// swarm loop.
     #[must_use]
-    pub fn register(&self, record: &RegistrationRecord) -> RegisterDecision {
+    pub fn register(&self, request: &Register, source: Option<SourceKeys>) -> RegisterDecision {
+        // Hashed first, in every mode, so a request with a token costs the
+        // same hash whatever the policy; the token is wiped at the end of the line.
+        let token = request
+            .admission_token
+            .as_ref()
+            .map(|wire| AdmissionToken::from_wire(wire).hash());
+        let record = &request.record;
         let Ok(registration) = MailboxRegistration::from_parts(
             &record.mailbox_public_key,
             record.version,
@@ -149,7 +152,13 @@ impl RegistrationService {
         ) else {
             return RegisterDecision::Invalid;
         };
-        match self.registry.register(&registration, self.admission) {
+        let admission = Admission {
+            policy: self.admission,
+            token,
+            source,
+            now_ms: node_time_ms(&*self.clock),
+        };
+        match self.registry.register(&registration, admission) {
             Ok(outcome) => decision_for(outcome),
             Err(err) => {
                 tracing::error!(error = %chain_text(&err), "mailbox registration failed");

@@ -251,8 +251,10 @@ pub enum LinkingError {
     /// after one rotation.
     #[error("the node refused the mailbox registration of the new device")]
     MailboxRegistrationRefused,
-    /// No node returned a `DeviceList` of the account that verifies and is not
-    /// older than the one the provisioning carried (R3 needs a fresh list).
+    /// The answers of the node rotation do not confirm the reply (R3): no node
+    /// answered, none returned a list of the account that verifies at the
+    /// carried version or newer, a node served another list for a version
+    /// (a fork), or the rotation was cut short.
     #[error("no node returned a usable device list of the account")]
     DeviceListUnavailable,
     /// The provisioning carries no grant for the mailbox of the existing device

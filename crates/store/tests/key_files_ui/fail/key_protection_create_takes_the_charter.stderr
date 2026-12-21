@@ -1,0 +1,15 @@
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+  --> tests/key_files_ui/fail/key_protection_create_takes_the_charter.rs:15:19
+   |
+15 |     let _ = files.create(lock, key_file, locator);
+   |                   ^^^^^^------------------------- argument #4 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files.rs
+   |
+   |     pub fn create(
+   |            ^^^^^^
+help: provide the argument
+   |
+15 |     let _ = files.create(lock, key_file, locator, /* &KeyProtectionCharter */);
+   |                                                 +++++++++++++++++++++++++++++

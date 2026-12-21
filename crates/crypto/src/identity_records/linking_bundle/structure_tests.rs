@@ -75,7 +75,7 @@ fn a_curve_key_without_the_curve_type_byte_is_refused() {
 fn a_kyber_key_with_another_type_byte_is_refused() {
     let mut bytes = bundle_bytes(&identity());
     // 0x05 is the curve type; 0x07 and 0x08 are the Kyber768 and round-3
-    // Kyber1024 types that libsignal reads (ADR 0012 section 4 card PQ-15).
+    // Kyber1024 types that libsignal reads (ADR 0012 section 4 row PQ-15).
     for wrong in [0x00, 0x05, 0x07, 0x08, 0x09, 0xff] {
         bytes[KYBER_PREKEY_AT] = wrong;
         assert_eq!(refused(&bytes), LinkingBundleError::KeyType);

@@ -23,7 +23,7 @@
 # Milestone mode, title `milestone-gate <milestone>` and head branch gate/<milestone> (docs/dev.md, "Done evidence and
 # the Forgejo gate executor"): the head is an empty commit on the milestone tip, so the tree under test is the tip tree
 # and the judge is a file of it. The job checks that binding, checks the tree out into a worktree of its own, refuses
-# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs six steps unconditionally, each
+# when the target volume pigeon-target-<milestone>-gate or its census or public-API volume (the same name plus -census or -public-api-keys) exists, creates the first, and runs six steps unconditionally, each
 # under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the census step, the
 # public-API rows of the key adapter and the e2e step. The tree hash is compared at every step boundary. GREEN only when all six
 # exit 0. This mode never ends GATE-CHANGE.
@@ -91,14 +91,16 @@ run_cross_ns() {
 
 # A host check of the tree (justfile `census`, `public-api-keys`): `due` asks whether a path that the check reads differs from the
 # base $4 (`-`: no base, it always runs), then each mode after $6 runs on the host, in order. $1 label, $2 name of the array that holds
-# the command, $3 the variable that names the check's containers, $5 run name, $6 prefix of the log files. A red mode, or a `due` that
-# exits with anything but 0 (due) or 1 (not due), is a red step; the check is never skipped without a line saying why.
+# the command, $3 the variable that names the check's containers, $5 run name, $6 prefix of the log files, $7 the variable that names the
+# check's target volume (set to pigeon-target-$run-$label so that no tree reads another tree's build output; empty: the check's default).
+# A red mode, or a `due` that exits with anything but 0 (due) or 1 (not due), is a red step; the check is never skipped without a line saying why.
 census=(bash tools/guards/key-bans/census.sh)
 public_api_keys=(bash tools/refactor/public-api.sh --keys)
 run_host_check() {
-    local label=$1 name_var=$3 base=$4 run=$5 prefix=$6 mode log due=0
+    local label=$1 name_var=$3 base=$4 run=$5 prefix=$6 vol_var=$7 mode log due=0 vol=
     local -n check=$2
-    shift 6
+    shift 7
+    [[ -z $vol_var ]] || vol=pigeon-target-$run-$label
     if [[ $base != - ]]; then
         "${check[@]}" due "$base" || due=$?
         case $due in
@@ -109,18 +111,18 @@ run_host_check() {
     fi
     for mode; do
         log=$prefix-$mode.log
-        "${host_env[@]}" env "$name_var=$run-$label" "${check[@]}" "$mode" >"$log" 2>&1 \
+        "${host_env[@]}" env "$name_var=$run-$label" ${vol:+"$vol_var=$vol"} "${check[@]}" "$mode" >"$log" 2>&1 \
             || { say "$label: $mode is red, last line: $(tail -n 1 "$log")"; return 1; }
-        say "$label: $mode is green"
+        say "$label: $mode is green${vol:+, target volume $vol}"
     done
 }
 
 # The census step and the public-API rows of the key adapter: $1 base or `-`, $2 run name, $3 prefix of the log files.
 run_census() {
-    run_host_check census census CENSUS_NAME "$1" "$2" "$3" run selftest
+    run_host_check census census CENSUS_NAME "$1" "$2" "$3" CENSUS_VOL_TARGET run selftest
 }
 run_public_api_keys() {
-    run_host_check public-api-keys public_api_keys PUBLIC_API_NAME "$1" "$2" "$3" rows plants
+    run_host_check public-api-keys public_api_keys PUBLIC_API_NAME "$1" "$2" "$3" REFACTOR_VOL_TARGET rows plants
 }
 
 # The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
@@ -151,7 +153,7 @@ for run in "${runners[@]}"; do
   fi
   env -i "${keep[@]}" \
     E2E_IMAGE=pigeon-node:$ps-e2e E2E_CLI_IMAGE=pigeon-cli:$ps-e2e E2E_KEYRING_IMAGE=pigeon-secret-service:$ps-e2e \
-    E2E_F01_PREFIX=pigeon-$ps-f01 E2E_F04_PREFIX=pigeon-$ps-f04 E2E_F05_PREFIX=pigeon-$ps-f05 E2E_F08_PREFIX=pigeon-$ps-f08 E2E_F09_PREFIX=pigeon-$ps-f09 \
+    E2E_F01_PREFIX=pigeon-$ps-f01 E2E_F04_PREFIX=pigeon-$ps-f04 E2E_F05_PREFIX=pigeon-$ps-f05 E2E_F08_PREFIX=pigeon-$ps-f08 E2E_F09_PREFIX=pigeon-$ps-f09 E2E_F26_PREFIX=pigeon-$ps-f26 \
     E2E_ARTIFACTS=$out/$name DEV_VOL_TARGET=$vol bash "$run" >"$out/$name.log" 2>&1; code=$?
   echo "e2e host step: $name exit $code: $(tail -n 1 "$out/$name.log")"
   grep -E "was built from this tree|: building pigeon-" "$out/$name.log" | cut -c1-200
@@ -304,21 +306,17 @@ group_run() {
         fi
     fi
 
-    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-census.txt")
-    if [[ $now != "$hash" ]]; then say "census: VOID, the tree is not the one the gate run tested"; host_rc=1
-    else
-        run_census "$merge_base" "$ps" "$scratch/ci-$ps-census" || host_rc=1
-        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-census-end.txt")
-        [[ $now == "$hash" ]] || { say "census: VOID, the tree changed during the step"; host_rc=1; }
-    fi
-
-    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-public-api-keys.txt")
-    if [[ $now != "$hash" ]]; then say "public-api-keys: VOID, the tree is not the one the gate run tested"; host_rc=1
-    else
-        run_public_api_keys "$merge_base" "$ps" "$scratch/ci-$ps-public-api-keys" || host_rc=1
-        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-public-api-keys-end.txt")
-        [[ $now == "$hash" ]] || { say "public-api-keys: VOID, the tree changed during the step"; host_rc=1; }
-    fi
+    # The census step and the public-API rows of the key adapter, each on the tree that the gate run tested.
+    local host_check
+    for host_check in census public-api-keys; do
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-$host_check.txt")
+        if [[ $now != "$hash" ]]; then say "$host_check: VOID, the tree is not the one the gate run tested"; host_rc=1
+        else
+            "run_${host_check//-/_}" "$merge_base" "$ps" "$scratch/ci-$ps-$host_check" || host_rc=1
+            now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-$host_check-end.txt")
+            [[ $now == "$hash" ]] || { say "$host_check: VOID, the tree changed during the step"; host_rc=1; }
+        fi
+    done
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
     if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the gate run exited $code without a pending host step and a green line for every card"; fi
@@ -330,11 +328,10 @@ group_run() {
 # Milestone mode: `milestone-gate <milestone>`.
 # ---------------------------------------------------------------------------------------------------------------
 
-# Removes the CI worktree, its branch and refs/ci/<name>/ on every path out of the job (GREEN, RED, REFUSED). The target
-# volume stays until it is removed by hand when the gate closes, and a rerun is refused until then.
+# Removes the CI worktree, its branch and refs/ci/<name>/ on every path out of the job (GREEN, RED, REFUSED). The target,
+# census and public-API volumes stay until they are removed by hand when the gate closes, and a rerun is refused until then.
 # shellcheck disable=SC2329 # run by the EXIT trap
 gate_cleanup() {
-    [[ -n ${gate:-} ]] || return 0
     cd "$wt_root" || return 0
     if [[ -e $ci ]]; then git -C "$main" worktree remove --force "$ci" || rm -rf -- "$ci"; fi
     git -C "$main" worktree prune
@@ -423,7 +420,7 @@ milestone_gate() {
     check_gate_binding
     # New volumes only: no earlier build output is reused, and a rerun waits until they are removed.
     volumes=$(docker volume ls -q) || verdict REFUSED "cannot list the docker volumes"
-    for existing in "$volume" "$other_volume"; do
+    for existing in "$volume" "$volume-census" "$volume-public-api-keys" "$other_volume"; do
         ! grep -qxF "$existing" <<<"$volumes" || verdict REFUSED "the volume $existing exists; remove it first"
     done
     add_ci_worktree "ci/$gate"

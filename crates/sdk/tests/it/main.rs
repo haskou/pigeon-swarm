@@ -9,10 +9,9 @@
 //! `cargo test` would run the tests of every module in one process and spend the
 //! gate in the first of them. `just test` and `just ci-crate` both run nextest.
 //!
-//! These stay binaries of their own, for the reason given: `clippy_disallowed`,
-//! `key_protection_bans` and `linking_state_ui` (compile-fail or lint runs in a
-//! nested build), and `argon2id_raise_on_open` (the raise gate is its subject; it runs
-//! itself again with `--exact`).
+//! These stay binaries of their own, for the reason given: `linking_state_ui`
+//! (compile-fail runs in a nested build), and `argon2id_raise_on_open` (the
+//! raise gate is its subject; it runs itself again with `--exact`).
 
 // `pigeon-libp2p-client` includes two files of this folder by path, so they keep their place.
 #[path = "../support/mod.rs"]

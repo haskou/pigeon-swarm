@@ -23,8 +23,9 @@ use super::{
     wire::{wire_public, wire_secret},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles,
+    OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings,
+    SafetyNumber,
     error::TransportError,
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -65,6 +66,7 @@ wire_public!(NetworkNodes);
 wire_public!(NodeRoles);
 wire_public!(OfferId);
 wire_public!(OfferStarted);
+wire_public!(OwnDeviceRow);
 wire_public!(OwnProfile);
 wire_public!(PaperSeedCheck);
 wire_public!(PendingRotation);

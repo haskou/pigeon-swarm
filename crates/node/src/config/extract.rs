@@ -12,15 +12,21 @@ use clap::ArgMatches;
 use libp2p::Multiaddr;
 
 use super::{
-    Command, Config, PeerAddr,
-    builder::{ExtractError, optional, repeated, required, switch},
+    Command, Config, PeerAddr, admission_token_command,
+    builder::{ExtractError, optional, repeated, required},
+    dial_policy::DialArgs,
     directory_budgets::DirectoryBudgetArgs,
     handle_limits::HandleArgs,
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    invitation_command, invitation_source,
+    mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    node_proof::NodeProofArgs,
+    notify_limits::NotifyArgs,
+    peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
@@ -28,10 +34,25 @@ use super::{
 
 /// The subcommand the user typed, if any.
 fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
-    match matches.remove_subcommand() {
-        None => Ok(None),
-        Some((name, _)) if name == "health" => Ok(Some(Command::Health)),
-        Some(_) => Err(ExtractError::UnknownCommand),
+    let Some((name, mut inner)) = matches.remove_subcommand() else {
+        return Ok(None);
+    };
+    match name.as_str() {
+        "health" => Ok(Some(Command::Health)),
+        "admission-token" => Ok(Some(Command::AdmissionToken(
+            admission_token_command::command(inner)?,
+        ))),
+        "invitation" => Ok(Some(Command::InvitationCreate(
+            invitation_command::command(inner)?,
+        ))),
+        "operator-key" => {
+            let inner_name = inner.remove_subcommand().map(|(name, _)| name);
+            match inner_name.as_deref() {
+                Some("create") => Ok(Some(Command::OperatorKeyCreate)),
+                _ => Err(ExtractError::UnknownCommand),
+            }
+        }
+        _ => Err(ExtractError::UnknownCommand),
     }
 }
 
@@ -42,8 +63,10 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         listen: repeated::<Multiaddr>(matches, id::LISTEN)?,
         peers: repeated::<PeerAddr>(matches, id::PEERS)?,
         data_dir: required::<PathBuf>(matches, id::DATA_DIR)?,
+        operator_key_file: optional::<PathBuf>(matches, id::OPERATOR_KEY_FILE)?,
         max_total_bytes: required::<u64>(matches, id::MAX_TOTAL_BYTES)?,
         max_blobs_per_mailbox: required::<u32>(matches, id::MAX_BLOBS_PER_MAILBOX)?,
+        invitation_file: invitation_source::from_matches(matches)?,
         redial_secs: required::<u64>(matches, id::REDIAL_SECS)?,
         request_timeout_secs: required::<u64>(matches, id::REQUEST_TIMEOUT_SECS)?,
         idle_timeout_secs: required::<u64>(matches, id::IDLE_TIMEOUT_SECS)?,
@@ -68,8 +91,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         ipv6_prefix_bits: required::<u8>(matches, id::IPV6_PREFIX_BITS)?,
         requests_per_second: required::<NonZeroU32>(matches, id::REQUESTS_PER_SECOND)?,
         request_burst: required::<NonZeroU32>(matches, id::REQUEST_BURST)?,
-        allow_new_mailboxes: switch(matches, id::ALLOW_NEW_MAILBOXES)?,
-        max_mailboxes: optional::<u64>(matches, id::MAX_MAILBOXES)?,
+        mailbox_admission: MailboxAdmissionArgs::from_matches(matches)?,
         identity_admission: IdentityAdmissionArgs::from_matches(matches)?,
         prekey_requester_per_hour: required::<u32>(matches, id::PREKEY_REQUESTER_PER_HOUR)?,
         prekey_requester_burst: required::<u32>(matches, id::PREKEY_REQUESTER_BURST)?,
@@ -86,6 +108,10 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
         directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         port_range: PortRangeArgs::from_matches(matches)?,
+        notify: NotifyArgs::from_matches(matches)?,
+        node_proof: NodeProofArgs::from_matches(matches)?,
+        peer_cache: PeerCacheArgs::from_matches(matches)?,
+        dial: DialArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

@@ -22,7 +22,7 @@ use super::{
     LinkingService,
     registry::{Commit, Duplicate},
 };
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 use crate::store::lock;
 
 /// The answer to `PublishLinkingBundle`, before it becomes a wire response.
@@ -61,7 +61,7 @@ impl LinkingService {
     pub fn publish(
         &self,
         bundle: &LinkingBundleBytes,
-        source: Option<SourcePrefix>,
+        source: Option<SourceKeys>,
     ) -> PublishOutcome {
         if !self.serves_linking() {
             return PublishOutcome::Denied;
@@ -84,11 +84,12 @@ impl LinkingService {
             };
         }
         // Step 5: a connection without an IP prefix is refused.
-        let Some(prefix) = source else {
+        let Some(keys) = source else {
             return PublishOutcome::Denied;
         };
-        // Step 6: the token, spent from here on whatever the answer.
-        if !lock(&self.lifetimes.rates).take(prefix, now_ms) {
+        // Step 6: the token at every level of the source, spent from here on whatever the
+        // answer.
+        if !lock(&self.lifetimes.rates).take(keys, now_ms) {
             return PublishOutcome::QuotaExceeded;
         }
         // Steps 7 and 8: canonical key forms, then the derived temporary id.
@@ -117,7 +118,7 @@ impl LinkingService {
         // Step 11, read only: the prefix cap, the global cap and the earmark.
         {
             let state = lock(&self.lifetimes.state);
-            if state.at_prefix_cap(&prefix) || state.at_global_cap() {
+            if state.at_prefix_cap(keys) || state.at_global_cap() {
                 return PublishOutcome::QuotaExceeded;
             }
             if !self.intro.has_linking_room() {
@@ -130,7 +131,7 @@ impl LinkingService {
         };
         // Step 13: steps 9 to 11 again, then store and bind in one step.
         let mut state = lock(&self.lifetimes.state);
-        match state.commit(verified.clone(), now_ms, prefix) {
+        match state.commit(verified.clone(), now_ms, keys) {
             Commit::Inserted => {
                 if self.intro.earmark_linking_queue(&verified).is_err() {
                     // The reserve filled between step 11 and now: nothing is

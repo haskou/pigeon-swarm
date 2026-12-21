@@ -15,7 +15,6 @@
 //! ([`LinkingCodeError::NotALinkingCode`]) never echoes any part of the input.
 
 mod check_code;
-mod crockford;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +25,7 @@ pub use pigeon_new_device::LinkingCodeError;
 
 use libp2p_identity::PeerId;
 use multiaddr::{Multiaddr, Protocol};
+use pigeon_proto::crockford;
 use zeroize::Zeroizing;
 
 use pigeon_crypto::identity_records::linking_bundle::{

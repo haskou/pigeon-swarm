@@ -4,6 +4,7 @@
 //! promotion of the staging database on the lock between
 //! the record and `create_t1` does not compile (E0499).
 use pigeon_platform::keystore::PreparedLocator;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{KeyFile, KeyFiles};
 
@@ -12,11 +13,12 @@ fn probe(
     lock: &mut ProfileLock,
     prepared: PreparedLocator,
     key_file: &KeyFile,
+    charter: &KeyProtectionCharter,
 ) {
-    let attempt = files.record_attempt(lock, prepared).unwrap();
-    let _ = files.create(lock, key_file, None);
+    let attempt = files.record_attempt(lock, prepared, charter).unwrap();
+    let _ = files.create(lock, key_file, None, charter);
     let _ = files.promote_staging(lock);
-    let _ = files.create_t1(attempt, key_file);
+    let _ = files.create_t1(attempt, key_file, charter);
 }
 
 fn main() {}

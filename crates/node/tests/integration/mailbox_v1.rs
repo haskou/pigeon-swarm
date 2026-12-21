@@ -21,14 +21,16 @@ use std::time::Duration;
 
 use common::{
     TestClient,
-    mailbox_owner::{Owner, register_request},
+    mailbox_owner::{Owner, register_request, wire_record},
     served::{OPEN, Served, serve_v1},
 };
 use libp2p::PeerId;
 use pigeon_node::{registry::MailboxRegistry as _, store::MailboxStore as _};
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox_v1::{ChallengeRequest, ErrorCode, Get, RegistrationRecord, Request, Response},
+    mailbox_v1::{
+        ChallengeRequest, ErrorCode, Get, Register, RegistrationRecord, Request, Response,
+    },
 };
 
 const BLOB: [u8; 10] = [7; 10];
@@ -79,7 +81,10 @@ async fn registering_the_same_record_twice_answers_registered_both_times() {
     let record = register_request(&Owner::new().record(1));
     for _ in 0..2 {
         assert_eq!(
-            client.request_v1(peer, record.clone()).await.unwrap(),
+            client
+                .request_v1(peer, common::mailbox_owner::copy_request(&record))
+                .await
+                .unwrap(),
             Response::Register
         );
     }
@@ -172,7 +177,10 @@ async fn a_challenge_is_single_use_and_a_failed_attempt_spends_it() {
     let nonce = client.challenge_v1(peer, owner.id()).await;
     let get = owner.get(&peer, nonce);
     assert_eq!(
-        client.request_v1(peer, get.clone()).await.unwrap(),
+        client
+            .request_v1(peer, common::mailbox_owner::copy_request(&get))
+            .await
+            .unwrap(),
         the_blob()
     );
     assert_eq!(client.request_v1(peer, get).await.unwrap(), denied());
@@ -210,7 +218,10 @@ async fn a_challenge_issued_to_one_peer_cannot_be_used_by_another() {
     // The thief has the nonce and a perfect proof, but is another peer.
     let get = owner.get(&owner_peer, nonce);
     assert_eq!(
-        thief.request_v1(thief_peer, get.clone()).await.unwrap(),
+        thief
+            .request_v1(thief_peer, common::mailbox_owner::copy_request(&get))
+            .await
+            .unwrap(),
         denied()
     );
     // The refusal did not spend it: the owner still reads with the same nonce.
@@ -300,7 +311,7 @@ async fn a_get_with_a_nonce_the_node_never_issued_is_denied() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_refusal_of_a_record_has_the_one_denied_answer() {
-    let node = serve_v1(&["--allow-new-mailboxes", "--max-mailboxes", "4"]).await;
+    let node = serve_v1(&["--mailbox-admission", "open", "--max-mailboxes", "4"]).await;
     let mut client = TestClient::new();
     let peer = client.connect(&node.addr).await;
     let owner = Owner::new();
@@ -315,29 +326,21 @@ async fn every_refusal_of_a_record_has_the_one_denied_answer() {
 
     // Below the floor, the held version with other bytes, and a signature of
     // another key (on a held and on an unknown mailbox) all look the same.
-    let Request::Register(forged_base) = register_request(&owner.record(6)) else {
-        unreachable!("register_request builds a Register");
-    };
-    let Request::Register(unknown_base) = register_request(&Owner::new().record(1)) else {
-        unreachable!("register_request builds a Register");
-    };
-    let signature_of_another_key = |version: u64| {
-        let Request::Register(other) = register_request(&Owner::new().record(version)) else {
-            unreachable!("register_request builds a Register");
-        };
-        other.signature
-    };
+    let forged_base = wire_record(&owner.record(6));
+    let unknown_base = wire_record(&Owner::new().record(1));
+    let signature_of_another_key =
+        |version: u64| wire_record(&Owner::new().record(version)).signature;
     let refused = [
         register_request(&owner.record(4)),
         register_request(&owner.record(5)),
-        Request::Register(RegistrationRecord {
+        Request::Register(Register::without_token(RegistrationRecord {
             signature: signature_of_another_key(6),
             ..forged_base
-        }),
-        Request::Register(RegistrationRecord {
+        })),
+        Request::Register(Register::without_token(RegistrationRecord {
             signature: signature_of_another_key(1),
             ..unknown_base
-        }),
+        })),
     ];
     for request in refused {
         assert_eq!(client.request_v1(peer, request).await.unwrap(), denied());
@@ -401,7 +404,8 @@ async fn intro_requests_are_denied_on_the_wire_without_an_intro_service() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_peer_over_its_challenge_budget_loses_only_its_own_old_challenges() {
     let node = serve_v1(&[
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "2",
         "--max-challenges-per-peer",
@@ -449,7 +453,8 @@ async fn fresh_identities_of_one_prefix_are_held_to_the_prefix_limit_and_a_new_c
     // The request rate is raised far above the flood so that this test shows
     // the challenge book on its own; `tests/integration/limits.rs` shows the rate limit.
     let node = serve_v1(&[
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "2",
         "--max-challenges",

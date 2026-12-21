@@ -48,6 +48,11 @@ pub enum ProvisioningError {
     /// its id in the account's current `DeviceList`, so no reply is sent.
     #[error("the provisioning initiator is no longer an active device")]
     InitiatorNotActive,
+    /// The refused reply was offered a padded plaintext that is not exactly the
+    /// fixed refused body (ADR 0025 section 9.7): nothing is encrypted, so the
+    /// seal without R3 never carries a key or a grant.
+    #[error("the plaintext is not the refused reply")]
+    NotTheRefusedReply,
     /// The seed exit already wrote the seed slot of this plaintext.
     #[error("the seed of this provisioning is already written")]
     SeedAlreadyWritten,

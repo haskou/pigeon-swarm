@@ -1419,7 +1419,7 @@ Invariants (ADR 0008):
 - A T1 item is created only under the name of a `RecordedAttempt` (module `attempt`).
 - `FactorSource` is sealed: a product crate cannot pass an in-memory or file store where
   the UI says "protected by your system login" (section 2.13 rule (a)); the T1 store comes
-  from one function, `os_keychain_source`, with no argument and no I/O.
+  from one function, `os_keychain_source`, which takes only a `&KeyProtectionCharter` (no state) and does no I/O.
 
 **Module notes: `crates/platform/src/keystore/attempt.rs`.**
 
@@ -1755,8 +1755,9 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
 **Tests (T1, T2 and both error classes of ADR 0008 §2.3 rule 1):** the T1 and T2 paths run in CI on Linux against a `gnome-keyring` test daemon. **No mock store and no store crate in any build.** Linux has no store crate: the
    adapter in `crates/platform/src/keystore/secret_service.rs` speaks the Secret Service protocol over `zbus`
    directly, through its bus leaf `crates/secret-bus` (section 2.6), so `keyring_core` and its `mock` store are not in the lockfile. Rules for the T1 adapters:
-   (a) the store is chosen by `cfg(target_os)` in one function, `keystore::os_keychain_source`, and the port is
-   sealed, so no product crate can plant a store and none is injected at run time; a test double exists only
+   (a) the store is chosen by `cfg(target_os)` in one function, `keystore::os_keychain_source`, which takes only the
+   charter of the key protection (`&KeyProtectionCharter`, ADR 0004 section 13.3, Graph rule 17) and no state, and the
+   port is sealed, so no product crate can plant a store and none is injected at run time; a test double exists only
    through the `test-support` feature, under `[dev-dependencies]`; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on `zbus`, and the peer-credential rows of section 2.7 (The bus), with no suppression site: the two calls the adapter needs are made in
    `pigeon-secret-bus`, whose `clippy.toml` repeats every other row, and `tools/dev/secret-service/ban-control.sh` proves each row fires;
    (c) `deny.toml` bans `keyring`, `keyring-core`, the store crates, `secret-service`, `oo7`, `linux-keyutils`,

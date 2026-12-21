@@ -7,6 +7,7 @@
 
 mod classes;
 mod confirm;
+mod contact_list_fetch;
 mod doubles;
 mod duplicate;
 mod expiry;
@@ -15,6 +16,7 @@ mod intro_answer;
 mod intro_answer_counter;
 mod linking_only;
 mod log_chain;
+mod notice;
 mod own_grant_keep;
 mod own_list_fetch;
 mod prekeys;

@@ -222,6 +222,18 @@ docker build --progress=plain -t "$E2E_DHT_IMAGE" e2e/kad-dht >"$ART/build-dht.l
 # very first packets are in the pcap.
 # shellcheck disable=SC2086 # ALL is a space-separated list of service names
 dc up --no-start $ALL >"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; die "compose create failed"; }
+# The operator key of each node (ADR 0031 section 5.1): the host command `pigeon-node
+# operator-key create`, in a one-off container as the node's user, writes it into the
+# key volume that the create above made (compose.yml mounts that one file read-only
+# into the node). The container has no data directory (--data-dir names a path that does
+# not exist), no network and no other mount.
+for s in $NODES; do
+  docker run --rm --name "$PROJECT-keygen-$s" --user 65532:65532 --network none --read-only \
+    --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 64 --memory 64m \
+    -v "${PROJECT}_$s-key:/data" "$E2E_IMAGE" \
+    --data-dir /run/no-data-here --operator-key-file /data/operator-key operator-key create \
+    >"$ART/keygen-$s.log" 2>&1 || { cat "$ART/keygen-$s.log" >&2; die "operator-key create failed for $s (log above)"; }
+done
 dc up -d --wait --no-deps tcpdump >>"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; dc logs tcpdump >&2 || echo "e2e: (also: could not read the tcpdump logs)" >&2; die "capture sidecar did not start"; }
 up_failed() {
   cat "$ART/up.log" >&2
@@ -282,7 +294,9 @@ check_container() {
   if [ "$readonly_rootfs" = true ]; then pass "$s: rootfs read-only"; else fail "$s: rootfs writable"; fi
   if ck_caps_ok "$cap_drop" "$cap_add"; then pass "$s: capabilities all dropped"; else fail "$s: capabilities not fully dropped"; fi
   if ck_secopt_ok "$secopt"; then pass "$s: no-new-privileges"; else fail "$s: no-new-privileges missing"; fi
-  if ck_mounts_ok "$mounts"; then pass "$s: exactly one mount: volume /data (rw)"; else fail "$s: mounts are not exactly one volume on /data: $(echo "$mounts" | tr '\n' ' ')"; fi
+  if [ "$s" = dht ]; then mount_kind=""; else mount_kind=key; fi
+  # shellcheck disable=SC2086 # the word `key` or nothing
+  if ck_mounts_ok "$mounts" $mount_kind; then pass "$s: mounts: volume /data (rw)${mount_kind:+ and the operator key file (ro)} and nothing else"; else fail "$s: mounts are not the expected ones (/data${mount_kind:+ and the operator key file}): $(echo "$mounts" | tr '\n' ' ')"; fi
   if ck_tmpfs_ok "$tmpfs"; then pass "$s: no tmpfs mount"; else fail "$s: HostConfig.Tmpfs is not empty: '$tmpfs'"; fi
   VOLS="$VOLS $vol_names"
   if ck_networks_ok "$nets" "$NETWORK"; then pass "$s: only on $NETWORK"; else fail "$s: networks: $nets"; fi

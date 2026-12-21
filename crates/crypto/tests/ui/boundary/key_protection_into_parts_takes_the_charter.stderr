@@ -1,0 +1,15 @@
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+  --> tests/ui/boundary/key_protection_into_parts_takes_the_charter.rs:10:22
+   |
+10 |     let _ = unlocked.into_parts();
+   |                      ^^^^^^^^^^-- argument #1 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/local_protection.rs
+   |
+   |     pub fn into_parts(self, _charter: &KeyProtectionCharter) -> (RootKey, Option<WrappedRootKey>) {
+   |            ^^^^^^^^^^
+help: provide the argument
+   |
+10 |     let _ = unlocked.into_parts(/* &KeyProtectionCharter */);
+   |                                 +++++++++++++++++++++++++++

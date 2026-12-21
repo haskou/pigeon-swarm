@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The linking-only read of the receiver ([`Receiver::poll_linking`]): what it
-//! leaves alone and what it refuses. No linking is pending in these tests, so
-//! every blob is one the linking state leaves alone; the blobs the linking
-//! state takes have their tests in `linking::existing_side::existing::route::tests::receiver`.
-//! The handler is a spy that counts the blobs it is given.
+//! The linking-only read of the receiver ([`Receiver::poll_linking`]) and its
+//! wait ([`Receiver::receive_linking`]): what they leave alone and what they
+//! refuse. No linking is pending in these tests, so every blob is one the
+//! linking state leaves alone; the blobs the linking state takes have their
+//! tests in `linking::existing_side::existing::route::tests::receiver`. The
+//! handler is a spy that counts the blobs it is given.
+
+use std::time::Duration;
 
 use pigeon_core::payload::BlobSource;
 use pigeon_proto::mailbox_v1::limits::{
@@ -14,7 +17,10 @@ use super::doubles::{Fixture, Node, ScriptedOpens, digest_of, text_of};
 use crate::{
     error::SdkError,
     linking::{InboxOutcome, ReplyEvent},
-    messenger::receiver::{Opened, cursor::Digest},
+    messenger::{
+        MIN_RECEIVE_POLL_INTERVAL,
+        receiver::{Opened, cursor::Digest},
+    },
 };
 
 /// `count` distinct blobs of `bytes` bytes each.
@@ -198,4 +204,89 @@ async fn a_parked_linking_event_is_handed_out_first_and_parked_messages_keep_the
     );
     assert_eq!(message_text(receiver.poll().await.unwrap()), b"first");
     assert_eq!(message_text(receiver.poll().await.unwrap()), b"second");
+}
+
+// The wait of the linking-only read is the wait of `receive` (ADR 0036 section 2.3 item 4); the
+// state table and the floor are proved in `notice`, so these prove the wiring: the same rounds
+// and waits, the linking state's blobs only, and a refused interval.
+
+const SECOND: Duration = Duration::from_secs(1);
+
+#[tokio::test(start_paused = true)]
+async fn the_linking_wait_returns_a_parked_linking_event_without_a_wait() {
+    let fixture = Fixture::new();
+    let node = Node::timed();
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+    receiver.opened_early.push_back(parked(
+        InboxOutcome::Linking(ReplyEvent::Held),
+        digest_of(b"reply"),
+    ));
+
+    let event = receiver
+        .receive_linking(Duration::from_secs(30), SECOND)
+        .await;
+
+    assert_eq!(event, Ok(ReplyEvent::Held));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_linking_wait_leaves_a_message_at_the_node_and_reads_at_the_interval_until_its_timeout()
+{
+    let fixture = Fixture::new();
+    let node = Node::timed();
+    node.put(BlobSource::Mailbox, b"a message".to_vec());
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+
+    let ended = receiver
+        .receive_linking(Duration::from_secs(10), SECOND)
+        .await;
+
+    assert_eq!(ended, Err(SdkError::NothingReceived));
+    let reads = node.reads_of(BlobSource::Mailbox).len();
+    assert!(
+        (10..=11).contains(&reads),
+        "one read each second of 10: {reads}"
+    );
+    assert_eq!(
+        message_text(receiver.poll().await.unwrap()),
+        b"a message",
+        "a normal read still gets the message"
+    );
+}
+
+#[tokio::test]
+async fn the_linking_wait_refuses_an_interval_below_the_floor_before_it_reads() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let mut receiver = fixture.receiver(&node);
+
+    let refused = receiver
+        .receive_linking(SECOND, MIN_RECEIVE_POLL_INTERVAL / 2)
+        .await;
+
+    assert_eq!(
+        refused,
+        Err(SdkError::PollIntervalBelowFloor {
+            minimum: MIN_RECEIVE_POLL_INTERVAL
+        })
+    );
+    assert_eq!(node.reads_of(BlobSource::Mailbox), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_linking_wait_reads_only_at_a_notice_once_the_streams_are_up() {
+    let fixture = Fixture::new();
+    let node = Node::timed();
+    node.script_subscribes(BlobSource::Mailbox, &[Ok(())]);
+    node.script_subscribes(BlobSource::IntroQueue, &[Ok(())]);
+    let mut receiver = fixture.receiver(&node);
+
+    let ended = receiver
+        .receive_linking(Duration::from_secs(100), SECOND)
+        .await;
+
+    assert_eq!(ended, Err(SdkError::NothingReceived));
+    // The first round, and the one read after each of the two subscribes: a poll would have read
+    // the mailbox a hundred times.
+    assert_eq!(node.reads_of(BlobSource::Mailbox).len(), 3);
 }

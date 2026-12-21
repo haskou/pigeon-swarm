@@ -15,6 +15,7 @@ use pigeon_store::{
 
 use crate::{
     error::KeyProtectionError,
+    password::password_text,
     ports::Ports,
     tier::{FirstRunChoice, ResolvedTier, first_run_tier, tier_of},
 };
@@ -25,7 +26,7 @@ use crate::{
 /// capability query both read it, and both map it through
 /// [`tier_of`](crate::tier::tier_of).
 pub(crate) fn selection(ports: &Ports<'_>) -> keystore::FirstRunTier {
-    let store = ports.os_keychain;
+    let store = ports.os_keychain.source();
     select_first_run_tier(hardware_availability(), || store.available())
 }
 
@@ -86,7 +87,7 @@ fn check_first_run_after(
     choice: FirstRunChoice,
 ) -> Result<(), KeyProtectionError> {
     let _cleared = clearance.map_err(KeyProtectionError::TargetRefused)?;
-    let typed = std::str::from_utf8(password).map_err(|_| KeyProtectionError::PasswordEncoding)?;
+    let typed = password_text(password)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;
     let leftover_key_file = matches!(
         files.find_incomplete_creation(),

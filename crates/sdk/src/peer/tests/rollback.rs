@@ -6,10 +6,9 @@
 //! contact rules decide, `contacts::accept_from`). So the floor is tested where
 //! it lives:
 //!
-//! - the **version rules** of `verify_identity_doc` and `verify_device_list`,
-//!   the functions the contact rules (the first) and the linking wait (the
-//!   second) still call: older refused, the same bytes again accepted, other
-//!   bytes at the held version an equivocation or a bad signature;
+//! - the **version rules** of `verify_identity_doc` (called by the contact
+//!   rules): older refused, the same bytes again accepted, other bytes at the
+//!   held version an equivocation or a bad signature;
 //! - the **routing** of every received record through the join or the stale
 //!   step (`contacts::accept_from`), with the exact count of signature
 //!   checks, because a record that teaches nothing must cost none.
@@ -21,11 +20,7 @@ use pigeon_crypto::{
     error::RecordError,
     identity::IdentityPrivateKey,
     identity_pq::{IdentityPqKey, IdentityPqPublicKey},
-    identity_records::{
-        AccountKeys, RecordSigner,
-        device_list::{DeviceSet, StaleListOutcome, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{RecordSigner, device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
     work_count::{self, WorkCounts},
 };
 use pigeon_proto::directory::RecordKind;
@@ -37,7 +32,7 @@ use super::fixture::{
 use crate::{
     contacts::{Acceptance, KnownTrust, Source, StoredContact, accept_from},
     error::{RecordCause, SdkError},
-    peer::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verify_identity_doc},
+    peer::{HeldIdentityDoc, verify_identity_doc},
 };
 
 const PUBLIC: &[u8] = b"public";
@@ -55,18 +50,6 @@ fn equivocation(kind: RecordKind) -> SdkError {
 
 fn bad_signature() -> SdkError {
     SdkError::PeerRecord(RecordCause(RecordError::InvalidSignature))
-}
-
-fn keys_of(person: &Person) -> AccountKeys {
-    let doc = person.identity_doc(1, &[PUBLIC]);
-    VerifiedIdentityDoc::verify(&doc, &person.account_id(), None, None)
-        .unwrap()
-        .keys()
-        .clone()
-}
-
-fn verified_list(person: &Person, bytes: &[u8]) -> VerifiedDeviceList {
-    VerifiedDeviceList::verify(bytes, &keys_of(person), None).unwrap()
 }
 
 /// Alice with a second device, whose key is the last element.
@@ -91,14 +74,6 @@ fn check_doc(
     held: Option<HeldIdentityDoc<'_>>,
 ) -> Result<VerifiedIdentityDoc, SdkError> {
     verify_identity_doc(served, &alice.account_id(), pinned_pq, held)
-}
-
-fn check_list(
-    alice: &Person,
-    served: &[u8],
-    held: Option<HeldDeviceList<'_>>,
-) -> Result<VerifiedDeviceList, SdkError> {
-    verify_device_list(served, &keys_of(alice), held)
 }
 
 // The version rules of verify_identity_doc
@@ -185,130 +160,6 @@ fn an_unsigned_identity_doc_at_the_held_version_is_a_bad_signature_not_an_equivo
     let served = identity_doc_with_broken(&held, Part::PostQuantum);
     let outcome = check_doc(&alice, &served, None, Some(HeldIdentityDoc::new(2, &held)));
     assert_eq!(outcome.err(), Some(bad_signature()));
-}
-
-// The version rules of verify_device_list (the linking wait still calls it)
-
-#[test]
-fn a_device_list_older_than_the_held_one_is_refused() {
-    let (alice, second) = alice_with_a_second_device();
-    let held_bytes = alice.device_list(3, &second_device_revoked(&alice, &second));
-    let held = verified_list(&alice, &held_bytes);
-    let served = alice.device_list(2, &alice.two_devices(&second));
-    let outcome = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    );
-    assert_eq!(outcome.err(), Some(not_newer(2, 3)));
-}
-
-#[test]
-fn the_first_device_list_is_refused_after_many_versions() {
-    let alice = Person::new(ALICE_SEED);
-    let served = alice.served().device_list;
-    let held_bytes = alice.device_list(40, &alice.first_devices());
-    let held = verified_list(&alice, &held_bytes);
-    let outcome = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    );
-    assert_eq!(outcome.err(), Some(not_newer(1, 40)));
-}
-
-#[test]
-fn the_same_device_list_again_is_accepted_as_the_held_list() {
-    let alice = Person::new(ALICE_SEED);
-    let served = alice.device_list(2, &alice.first_devices());
-    let held = verified_list(&alice, &served);
-    let list = check_list(&alice, &served, Some(HeldDeviceList::new(&held, &served))).unwrap();
-    assert_eq!(list, held);
-}
-
-#[test]
-fn the_same_device_list_again_keeps_the_revocations_learned_from_a_stale_list() {
-    let (alice, second) = alice_with_a_second_device();
-    let current = alice.device_list(2, &alice.two_devices(&second));
-    let stale = alice.device_list(1, &second_device_revoked(&alice, &second));
-    let learned = match VerifiedDeviceList::learn_from_stale(
-        &stale,
-        &keys_of(&alice),
-        &verified_list(&alice, &current),
-    )
-    .unwrap()
-    {
-        StaleListOutcome::Learned(list) => list,
-        other => panic!("expected a learned revocation, got {other:?}"),
-    };
-    let list = check_list(
-        &alice,
-        &current,
-        Some(HeldDeviceList::new(&learned, &current)),
-    )
-    .unwrap();
-    assert!(list.active_device(device(2)).is_none());
-}
-
-#[test]
-fn a_newer_unmerged_device_list_is_joined_to_the_held_revocations() {
-    let (alice, second) = alice_with_a_second_device();
-    let held_bytes = alice.device_list(3, &second_device_revoked(&alice, &second));
-    let held = verified_list(&alice, &held_bytes);
-    let served = alice.device_list(4, &alice.two_devices(&second));
-    let list = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    )
-    .unwrap();
-    assert!(list.active_device(device(2)).is_none());
-    assert_eq!(list.version(), 4);
-}
-
-#[test]
-fn another_device_list_signed_for_the_held_version_is_an_equivocation() {
-    let (alice, second) = alice_with_a_second_device();
-    let held_bytes = alice.device_list(2, &alice.first_devices());
-    let held = verified_list(&alice, &held_bytes);
-    let served = alice.device_list(2, &alice.two_devices(&second));
-    let outcome = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    );
-    assert_eq!(outcome.err(), Some(equivocation(RecordKind::DeviceList)));
-}
-
-#[test]
-fn an_unsigned_device_list_at_the_held_version_is_a_bad_signature_not_an_equivocation() {
-    let alice = Person::new(ALICE_SEED);
-    let held_bytes = alice.device_list(2, &alice.first_devices());
-    let held = verified_list(&alice, &held_bytes);
-    let served = device_list_with_broken(&held_bytes, Part::Classical);
-    let outcome = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    );
-    assert_eq!(outcome.err(), Some(bad_signature()));
-}
-
-#[test]
-fn a_held_device_list_of_another_account_is_refused() {
-    let (alice, bob) = (Person::new(ALICE_SEED), Person::new(BOB_SEED));
-    let held_bytes = bob.device_list(1, &bob.first_devices());
-    let held = verified_list(&bob, &held_bytes);
-    let served = alice.served().device_list;
-    let outcome = check_list(
-        &alice,
-        &served,
-        Some(HeldDeviceList::new(&held, &held_bytes)),
-    );
-    assert_eq!(
-        outcome.err(),
-        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
-    );
 }
 
 // The routing of a received record (contacts::accept_from)

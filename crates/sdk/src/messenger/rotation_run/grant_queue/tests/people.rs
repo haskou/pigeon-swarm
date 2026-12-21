@@ -11,7 +11,7 @@ use std::{cell::RefCell, future::Future, sync::Arc, time::Duration};
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -304,13 +304,12 @@ impl Correspondent {
                 &rotating.scene.clock,
             )
             .unwrap();
-            let batch = one_time_prekey_batch(
+            let batch = first_batch(
                 &account.batch_signer(key).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
                 PublicationRoom::check(0, 3).unwrap(),
-                &|_| false,
             )
             .unwrap();
             let device_id = DeviceId::new(number).unwrap();

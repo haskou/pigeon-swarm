@@ -386,6 +386,7 @@ const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0
 
 const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+const KEY_PROTECTION_CHARTER: &str = "[package]\nname = \"pigeon-key-protection-charter\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
@@ -415,9 +416,9 @@ fn check_leaf(
 
 #[test]
 fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
-    let consumers = ["cli", "platform", "sdk", "store", "libp2p-client"];
-    let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
-    let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
+    let paths = "crates/cli crates/crypto crates/directory crates/platform crates/sdk \
+        crates/store crates/libp2p-client";
+    let edges: Vec<_> = paths.split(' ').map(|p| (p, "dev-dependencies")).collect();
     check_leaf("test-support", "", &edges, 0, &["OK - 20 members"]);
 }
 
@@ -452,14 +453,14 @@ fn a_build_a_target_specific_or_an_unlisted_dev_edge_to_test_support_fails() {
     let edges = [
         ("crates/sdk", "build-dependencies"),
         ("crates/store", "target.'cfg(unix)'.dev-dependencies"),
-        ("crates/crypto", "dev-dependencies"),
+        ("crates/core", "dev-dependencies"),
         ("crates/node", "dev-dependencies"),
     ];
     let refused = [
         "[direction] pigeon-sdk: depends on pigeon-test-support (build, features []): ADR 0004 section 9",
         "[direction] pigeon-store: depends on pigeon-test-support (dev, features []): ADR 0004 section 9",
         "[platform-cfg] pigeon-store: Cargo.toml: target-specific dependency pigeon-test-support (dev)",
-        "[direction] pigeon-crypto: depends on pigeon-test-support (dev), against spec 2.2",
+        "[direction] pigeon-core: depends on pigeon-test-support (dev), against spec 2.2",
         "[direction] pigeon-node: depends on pigeon-test-support (dev), against spec 2.2",
     ];
     check_leaf("test-support", "", &edges, 1, &refused);
@@ -566,18 +567,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/crypto-primitives/src/lib.rs", ""),
                 Edit::Write("crates/key-protection/Cargo.toml", KEY_PROTECTION),
                 Edit::Write("crates/key-protection/src/lib.rs", ""),
+                Edit::Write("crates/key-protection-charter/Cargo.toml", KEY_PROTECTION_CHARTER),
+                Edit::Write("crates/key-protection-charter/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n    \"crates/key-protection-charter\",\n]",
                 ),
             ],
             0,
-            &["27 members"],
+            &["28 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-seven",
+            "bad-platform-cfg has four of the twenty-eight",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -588,7 +591,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(25),
+        .total(26),
         case(
             "a member with no row in the table",
             "pass",
@@ -615,7 +618,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(9),
+        .total(10),
     ]);
 }
 

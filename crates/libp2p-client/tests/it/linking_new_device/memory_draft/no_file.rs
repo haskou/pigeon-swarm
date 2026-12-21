@@ -39,7 +39,7 @@ async fn a_new_device_writes_no_file_before_activation() {
 
     // An error return leaves the linking as it was and opens nothing.
     assert!(matches!(
-        scene.linking.wait_step(&Libp2pConnector).await,
+        scene.linking.wait_step(&crate::support::connector()).await,
         Err(LinkingError::NewDeviceOutOfOrder)
     ));
     assert_eq!(scene.linking.state(), LinkingState::Accepted);
@@ -61,7 +61,7 @@ async fn a_new_device_writes_no_file_before_activation() {
         .assert_none_opened("the existing device listed the new key")
         .await;
 
-    let step = scene.linking.wait_step(&Libp2pConnector).await;
+    let step = scene.linking.wait_step(&crate::support::connector()).await;
     let WaitEnd::Linked(linked) = ended(step.unwrap()) else {
         panic!("the verified listing lists the device");
     };

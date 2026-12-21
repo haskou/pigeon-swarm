@@ -6,18 +6,19 @@
 //! second sender share a key with the first; the device never draws an id twice. The `is_used`
 //! predicate of `pigeon_crypto::prekey_batch::generate_one_time_prekeys` answers from
 //! [`UsedPrekeyIds::contains`] and claims every id with [`UsedPrekeyIds::claim`], which reports
-//! whether this call inserted it, so two live processes never publish one id.
+//! whether this call inserted it, so two live processes never publish one id. All claims of one
+//! batch run in one transaction: one durable commit per batch, not per id.
 //! One record per id, `prekey.used.v1.<id, 6 lower-case hex digits>`, empty value, written with
-//! [`Database::put_if_absent`] and never rewritten, so concurrent handles cannot lose each other's
-//! ids. Ids are recorded before the batch is sent. [`UsedPrekeyIds::load`] refuses a name that is
-//! not canonical (length, case, non-hex digits, an id outside `1..=MAX_PREKEY_ID`). An id is public
-//! once published. Reasons: ADR 0014 section 2.6.2, `prekey_ids.rs`.
+//! `put_if_absent` and never rewritten, so concurrent handles cannot lose each other's ids. Ids
+//! are recorded before the batch is signed and sent. [`UsedPrekeyIds::load`] refuses a name that
+//! is not canonical (length, case, non-hex digits, an id outside `1..=MAX_PREKEY_ID`). An id is
+//! public once published. Reasons: ADR 0014 section 2.6.2, `prekey_ids.rs`.
 
 use std::collections::HashSet;
 
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 
-use crate::database::Database;
+use crate::database::{Database, Transaction};
 use crate::error::{PrekeyError, StoreError};
 
 /// Name prefix of every record of the set.
@@ -67,37 +68,40 @@ impl UsedPrekeyIds {
         self.ids.is_empty()
     }
 
-    /// Claims `id` for this device: records it in `database` and in this set
-    /// when no one has recorded it yet.
+    /// Claims `id` for this device inside `transaction`: records it there and
+    /// in this set when no one has recorded it yet.
     ///
-    /// Returns `true` when this call recorded the id, so the caller owns it,
-    /// and `false` when it was already recorded (by this set's own earlier
-    /// claim, or by another handle or process on the same file since this set
-    /// was loaded). A `false` id is added to this set and the caller must draw
-    /// another: it was, or is about to be, published by someone else. The
-    /// check and the insert are one statement ([`Database::put_if_absent`]),
-    /// so of two processes that claim the same id exactly one gets `true`.
+    /// Returns `true` when this call recorded the id, so the caller owns it once
+    /// the transaction commits, and `false` when it was already recorded (by
+    /// this set's own earlier claim, or by another handle or process on the
+    /// same file since this set was loaded). A `false` id is added to this set
+    /// and the caller draws another: it was, or is about to be, published by
+    /// someone else. The caller claims every id of one batch in one
+    /// [`Database::transaction`], so the batch costs one durable commit and is
+    /// recorded whole or not at all; the transaction holds the write lock from
+    /// its start, so of two processes that claim the same id exactly one gets
+    /// `true`. A transaction that rolls back leaves ids in this set that are
+    /// not recorded, which only keeps them from being drawn.
     ///
     /// # Errors
     ///
     /// [`PrekeyError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
     /// [`StoreError::BackendFault`].
-    pub fn claim(&mut self, database: &Database, id: u32) -> Result<bool, StoreError> {
+    pub fn claim(&mut self, transaction: &Transaction<'_>, id: u32) -> Result<bool, StoreError> {
         if !(1..=MAX_PREKEY_ID).contains(&id) {
             return Err(StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
         }
-        let recorded_now = database.put_if_absent(&name_of(id), &[])?;
+        let recorded_now = transaction.put_if_absent(&name_of(id), &[])?;
         self.ids.insert(id);
         Ok(recorded_now)
     }
 
-    /// Records `ids` in `database` and in this set, and returns the ones that
-    /// were already recorded (in the order given), which the caller must not
-    /// publish. An id already recorded is left as it is.
+    /// Records `ids` in `database` and in this set, in one transaction, and
+    /// returns the ones that were already recorded (in the order given), which
+    /// the caller must not publish. An id already recorded is left as it is.
     ///
-    /// All ids are checked before the first is written, so an id out of range
-    /// records nothing. A database failure part-way leaves a subset recorded,
-    /// which is safe: a recorded id is only ever one that is not drawn again.
+    /// An id out of range or a database failure records none of them, here or
+    /// in this set.
     ///
     /// # Errors
     ///
@@ -108,16 +112,18 @@ impl UsedPrekeyIds {
         database: &Database,
         ids: impl IntoIterator<Item = u32>,
     ) -> Result<Vec<u32>, StoreError> {
-        let ids: Vec<u32> = ids.into_iter().collect();
-        if ids.iter().any(|id| !(1..=MAX_PREKEY_ID).contains(id)) {
-            return Err(StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
-        }
-        let mut already_recorded = Vec::new();
-        for id in ids {
-            if !self.claim(database, id)? {
-                already_recorded.push(id);
+        // The ids join this set only once the transaction committed.
+        let mut claimed = Self::default();
+        let already_recorded = database.transaction(|transaction| {
+            let mut already_recorded = Vec::new();
+            for id in ids {
+                if !claimed.claim(transaction, id)? {
+                    already_recorded.push(id);
+                }
             }
-        }
+            Ok::<_, StoreError>(already_recorded)
+        })?;
+        self.ids.extend(claimed.ids);
         Ok(already_recorded)
     }
 }

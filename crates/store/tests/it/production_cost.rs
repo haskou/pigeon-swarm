@@ -19,6 +19,7 @@ use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 
 use crate::key_files::{PASSWORD_OF_THE_REAL_CHAIN, create, real_key_file_at};
 use crate::shared::with_environment_at;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The one open of this crate at the production cost: a key file wrapped at the
 /// product tuple is written, read by `KeyFiles::new` and unlocked, so the product
@@ -49,6 +50,6 @@ fn a_production_key_file_is_read_back_and_unlocked_at_the_production_cost() {
     );
 
     assert_eq!(locator, None);
-    let (root_key, _raised) = unlocked.into_parts();
+    let (root_key, _raised) = unlocked.into_parts(&KeyProtectionCharter::mint());
     assert!(open_database_key(&root_key, &read.database_key).is_ok());
 }

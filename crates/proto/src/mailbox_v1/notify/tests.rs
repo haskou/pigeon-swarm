@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Specification of the notify wire (ADR 0036 rules 2 to 5): the lengths the
-//! protocol ids fix, the closed sets of the status and the frames, and the
-//! order that allows one client byte per node frame.
+//! Specification of the notify wire (ADR 0036 rules 2 to 5): the closed sets of
+//! the status and the frames, and the order that allows one client byte per
+//! node frame.
 
 use super::*;
 use crate::mailbox_id::MailboxId;
@@ -25,14 +25,6 @@ fn intro_subscribe() -> IntroNotifySubscribe {
 
 mod subscribe {
     use super::*;
-
-    #[test]
-    fn the_protocol_id_fixes_the_length_96_or_97() {
-        assert_eq!(NotifyKind::Mailbox.subscribe_bytes(), 96);
-        assert_eq!(NotifyKind::Intro.subscribe_bytes(), 97);
-        assert_eq!(MAILBOX_NOTIFY_SUBSCRIBE_BYTES, 96);
-        assert_eq!(INTRO_NOTIFY_SUBSCRIBE_BYTES, 97);
-    }
 
     #[test]
     fn the_protocol_names_are_the_two_ids_of_the_adr_and_no_other() {
@@ -67,8 +59,8 @@ mod subscribe {
         assert_eq!(bytes[..32], [0x11; 32]);
         assert_eq!(bytes[32..], PROOF);
         assert_eq!(
-            MailboxNotifySubscribe::decode(&bytes),
-            Ok(mailbox_subscribe())
+            MailboxNotifySubscribe::from_array(&bytes),
+            mailbox_subscribe()
         );
     }
 
@@ -78,7 +70,7 @@ mod subscribe {
         assert_eq!(bytes[..32], [0x22; 32]);
         assert_eq!(bytes[32], 0x7f);
         assert_eq!(bytes[33..], PROOF);
-        assert_eq!(IntroNotifySubscribe::decode(&bytes), Ok(intro_subscribe()));
+        assert_eq!(IntroNotifySubscribe::from_array(&bytes), intro_subscribe());
     }
 
     #[test]
@@ -89,37 +81,21 @@ mod subscribe {
                 ..intro_subscribe()
             };
             let bytes = subscribe.encode();
-            assert_eq!(IntroNotifySubscribe::decode(&bytes), Ok(subscribe));
+            assert_eq!(IntroNotifySubscribe::from_array(&bytes), subscribe);
             assert_eq!(bytes.len(), 97);
         }
     }
 
     #[test]
-    fn a_subscribe_one_byte_short_or_long_is_refused_under_each_protocol_id() {
-        for kind in NotifyKind::ALL {
-            let expected = kind.subscribe_bytes();
-            for len in [0, 1, expected - 1, expected + 1, 2 * expected] {
-                assert_eq!(
-                    NotifySubscribe::decode(kind, &vec![0x5a; len]),
-                    Err(NotifyWireError::SubscribeLength { expected, len }),
-                    "{kind:?} {len}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_length_comes_from_the_kind_never_from_the_bytes() {
+    fn a_subscribe_of_either_kind_reports_its_kind_and_encodes_the_bytes_it_was_read_from() {
         let mailbox = mailbox_subscribe().encode();
         let intro = intro_subscribe().encode();
-        assert!(NotifySubscribe::decode(NotifyKind::Intro, &mailbox).is_err());
-        assert!(NotifySubscribe::decode(NotifyKind::Mailbox, &intro).is_err());
-        let decoded = NotifySubscribe::decode(NotifyKind::Mailbox, &mailbox).unwrap();
-        assert_eq!(decoded.kind(), NotifyKind::Mailbox);
-        assert_eq!(decoded.encode(), mailbox);
-        let decoded = NotifySubscribe::decode(NotifyKind::Intro, &intro).unwrap();
-        assert_eq!(decoded.kind(), NotifyKind::Intro);
-        assert_eq!(decoded.encode(), intro);
+        let read = NotifySubscribe::Mailbox(MailboxNotifySubscribe::from_array(&mailbox));
+        assert_eq!(read.kind(), NotifyKind::Mailbox);
+        assert_eq!(read.encode(), mailbox);
+        let read = NotifySubscribe::Intro(IntroNotifySubscribe::from_array(&intro));
+        assert_eq!(read.kind(), NotifyKind::Intro);
+        assert_eq!(read.encode(), intro);
     }
 
     #[test]
@@ -196,6 +172,15 @@ mod bytes {
         assert_eq!(MAX_NOTIFY_STREAMS_PER_CONNECTION, 1);
         assert_eq!(MAILBOX_NOTIFY_PROTOCOL_NAME, "/pigeon/mailbox-notify/1");
         assert_eq!(INTRO_NOTIFY_PROTOCOL_NAME, "/pigeon/intro-notify/1");
+    }
+
+    #[test]
+    fn the_notify_version_is_the_last_segment_of_both_protocol_ids() {
+        for id in [MAILBOX_NOTIFY_PROTOCOL_NAME, INTRO_NOTIFY_PROTOCOL_NAME] {
+            let last = id.rsplit('/').next();
+            assert_eq!(last, Some(NOTIFY_PROTOCOL_VERSION.to_string().as_str()));
+        }
+        assert_eq!(NOTIFY_PROTOCOL_VERSION, 1);
     }
 }
 

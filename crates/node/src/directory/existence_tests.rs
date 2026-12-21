@@ -11,7 +11,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::publish_shares::PublishShares;
 use super::service::{ClientIdentityDocs, DirectoryService};
-use super::test_support::{ROOMY_SHARE, users_limits};
+use super::test_support::{ROOMY_SHARE, roomy_limits, users_limits};
 use crate::intro::CombinedPurge;
 use crate::linking::{DirectoryStoredAccounts, StoredAccounts as _, StoredAccountsError};
 use crate::records::bundle::SqliteBundleStore;
@@ -109,7 +109,7 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
         profiles,
         bundles,
         handles,
-        PublishShares::new(ROOMY_SHARE),
+        PublishShares::new(roomy_limits(ROOMY_SHARE)),
     );
     (service, files)
 }

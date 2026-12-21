@@ -2,11 +2,16 @@
 // The unit has a private field: a struct expression cannot name an account
 // of the caller's choice (twin:
 // `listing_grant_twins::a_grant_gives_a_unit_that_signs_once`).
-use pigeon_crypto::identity::IdentityPublicKey;
-use pigeon_crypto::identity_records::listing_grant::ListingUnit;
+use std::marker::PhantomData;
 
-fn by_literal(identity: IdentityPublicKey) -> ListingUnit {
-    ListingUnit { identity }
+use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::identity_records::listing_grant::{ListingUnit, TypedSeedAct};
+
+fn by_literal(identity: IdentityPublicKey) -> ListingUnit<TypedSeedAct> {
+    ListingUnit {
+        identity,
+        act: PhantomData,
+    }
 }
 
 fn main() {

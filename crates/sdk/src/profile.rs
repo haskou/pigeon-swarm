@@ -64,8 +64,10 @@ pub(crate) use self::sessions::device_send::test_hook;
 pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
+pub(crate) use self::sessions::first_message::{
+    ContactListLearner, Received, ReceiverDirectory, Replies,
+};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
-pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
 pub(crate) use self::wall_clock::{duration_ms, unix_millis};
@@ -81,7 +83,7 @@ use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinki
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
-use pigeon_key_protection::held_lock::HeldLock;
+use pigeon_key_protection::held_lock::FileLock;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
 /// a whole value, so it is read through.
@@ -156,6 +158,9 @@ pub struct Profile {
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,
+    /// Keeps at most one `Register` with an admission token in flight (ADR 0021 section 2.3.1):
+    /// in memory, one lock for this open.
+    admission_in_flight: Arc<tokio::sync::Mutex<()>>,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section
@@ -168,7 +173,7 @@ pub struct Profile {
     vault: Vault,
     /// The single-open lock of the profile file, declared last so it is released
     /// after the database is closed (`held_lock`).
-    _lock: HeldLock,
+    _lock: Box<dyn FileLock>,
 }
 
 impl Profile {
@@ -230,6 +235,7 @@ impl Profile {
 }
 
 pub(crate) mod activation_records;
+mod admission;
 mod authorization;
 pub(crate) mod capability;
 mod claims;

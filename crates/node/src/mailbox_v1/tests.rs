@@ -11,25 +11,29 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, PutIntro, ReadIntro,
+        ChallengeRequest, ErrorCode, IntroQueueKey, IntroTicket, PutIntro, ReadIntro, Register,
         RegistrationRecord, Request, ReserveIntro, Response,
     },
 };
 
 use super::*;
+use crate::connection_gate::{SourcePrefix, native_source};
+use crate::nonce_source::tests::test_source;
 use crate::{
-    challenge::{ChallengeBook, ChallengeLimits},
+    challenge::{ChallengeBook, ChallengeLimits, test_prefixes},
+    config::NotifyLimits,
     mailbox_v1::replay::{MemoryConfirmState, ReplayWindow},
+    notify::NotifyHub,
     read_auth::MailboxReadAuth,
-    registration::AdmissionPolicy,
     registry::{
-        MailboxRegistry as _, MemoryMailboxRegistry,
+        Admission, MailboxRegistry as _, MemoryMailboxRegistry,
         tests::{Owner, closed, fresh_write_public_key, open},
     },
     store::{MemoryMailboxStore, StoreLimits, tests::put as store_blob},
 };
 
 mod confirm;
+mod notify;
 mod write;
 
 const LIMITS: ChallengeLimits = ChallengeLimits {
@@ -37,6 +41,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     max_outstanding: 16,
     max_per_peer: 8,
     max_per_prefix: 8,
+    prefixes: test_prefixes(56),
 };
 
 struct Node {
@@ -46,12 +51,14 @@ struct Node {
     confirms: Arc<MemoryConfirmState>,
     clock: Arc<ManualClock>,
     challenges: Arc<ChallengeBook>,
+    /// The notify streams the writes wake.
+    notices: NotifyHub,
     local: PeerId,
     remote: PeerId,
 }
 
 impl Node {
-    fn new(admission: AdmissionPolicy) -> Self {
+    fn new(admission: Admission) -> Self {
         let registry = Arc::new(MemoryMailboxRegistry::new());
         let store = Arc::new(MemoryMailboxStore::new(StoreLimits {
             max_total_bytes: 1000,
@@ -59,9 +66,11 @@ impl Node {
             mailbox_slots: None,
         }));
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
+        let challenges =
+            Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
         let reads = MailboxReadAuth::new(registry.clone(), challenges.clone()).unwrap();
         let confirms = Arc::new(MemoryConfirmState::new());
+        let notices = NotifyHub::new(NotifyLimits::new(None, 118, 16).unwrap());
         let writes = WriteService::new(WriteParts {
             registry: registry.clone(),
             store: store.clone(),
@@ -69,10 +78,11 @@ impl Node {
             clock: clock.clone(),
             window: ReplayWindow::default(),
         })
-        .unwrap();
+        .unwrap()
+        .with_notices(notices.clone());
         Self {
             service: MailboxV1Service::new(
-                RegistrationService::new(registry.clone(), admission),
+                RegistrationService::new(registry.clone(), admission.policy, clock.clone()),
                 Arc::new(reads),
                 writes,
                 store.clone(),
@@ -82,6 +92,7 @@ impl Node {
             confirms,
             clock,
             challenges,
+            notices,
             local: PeerId::random(),
             remote: PeerId::random(),
         }
@@ -111,7 +122,7 @@ impl Node {
             Peers {
                 local: &self.local,
                 remote: &self.remote,
-                source,
+                source: source.map(SourceKeys::single_level),
                 replica_treatment: false,
             },
             request,
@@ -119,7 +130,20 @@ impl Node {
     }
 
     fn register(&self, record: &MailboxRegistration) -> Response {
-        self.handle(&Request::Register(wire(record)))
+        self.handle(&Request::Register(Register::without_token(wire(record))))
+    }
+
+    /// A `Register` of `record` from a connection whose source the gate cut as `source`.
+    fn register_from(&self, record: &MailboxRegistration, source: SourceKeys) -> Response {
+        self.service.handle(
+            Peers {
+                local: &self.local,
+                remote: &self.remote,
+                source: Some(source),
+                replica_treatment: false,
+            },
+            &Request::Register(Register::without_token(wire(record))),
+        )
     }
 
     /// The honest read of `owner`: challenge, proof, get.
@@ -176,6 +200,33 @@ fn registering_the_same_record_twice_answers_registered_both_times() {
 }
 
 #[test]
+fn a_register_counts_a_native_source_at_its_48_for_the_share_of_slots() {
+    // 1 024 mailboxes at the default divisor: a share of 16 at a /48.
+    let node = Node::new(open(1_024));
+    let answers: Vec<_> = (0..20)
+        .map(|subnet| {
+            node.register_from(
+                &Owner::new().record(1),
+                native_source(0x2001, 0x0db8, 1, subnet),
+            )
+        })
+        .collect();
+    let refused = Response::Error(ErrorCode::QuotaExceeded);
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == Response::Register)
+            .count(),
+        16
+    );
+    assert!(answers[16..].iter().all(|answer| *answer == refused));
+    assert_eq!(
+        node.register_from(&Owner::new().record(1), native_source(0x2001, 0x0db8, 2, 0)),
+        Response::Register
+    );
+}
+
+#[test]
 fn a_node_closed_to_new_mailboxes_says_so_and_registers_nobody() {
     let node = Node::new(closed());
     assert_eq!(
@@ -216,13 +267,19 @@ fn every_refusal_of_a_record_is_the_one_denied_answer() {
     };
     assert_eq!(node.register(&below_floor), denied());
     assert_eq!(node.register(&same_version_other_bytes), denied());
-    assert_eq!(node.handle(&Request::Register(forged)), denied());
+    assert_eq!(
+        node.handle(&Request::Register(Register::without_token(forged))),
+        denied()
+    );
     // A mailbox the node never held answers a bad signature the same way.
     let unknown = RegistrationRecord {
         signature: *Owner::new().record(1).signature().as_bytes(),
         ..wire(&Owner::new().record(1))
     };
-    assert_eq!(node.handle(&Request::Register(unknown)), denied());
+    assert_eq!(
+        node.handle(&Request::Register(Register::without_token(unknown))),
+        denied()
+    );
 }
 
 #[test]

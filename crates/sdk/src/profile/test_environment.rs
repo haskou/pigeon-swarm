@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 
-use pigeon_platform::keystore::FactorSource;
+use pigeon_key_protection::t1_store::T1Store;
 
 // The doubles themselves live in `pigeon-key-protection`, where its own tests use
 // them too.
@@ -47,9 +47,9 @@ pub(crate) fn with_key_store<T>(store: &CountingKeyStore, run: impl FnOnce() -> 
 
 /// The T1 store of an environment made on this thread: the installed one, or
 /// [`UnitKeyStore`].
-pub(super) fn key_store_of_this_thread() -> Box<dyn FactorSource> {
+pub(super) fn key_store_of_this_thread() -> T1Store {
     match KEY_STORE.with(|cell| cell.borrow().clone()) {
-        Some(store) => Box::new(store),
-        None => Box::new(UnitKeyStore),
+        Some(store) => T1Store::for_a_test(Box::new(store)),
+        None => T1Store::for_a_test(Box::new(UnitKeyStore)),
     }
 }

@@ -16,11 +16,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use libp2p::identity::Keypair;
 use pigeon_node::mailbox_v1::replay::MemoryConfirmState;
 
 use crate::common::{
-    TestClient, WAIT, is_probe_answer, log_watch, probe_request, served::serve_v1_as,
+    TestClient, WAIT, fixture::next_node_identity, is_probe_answer, log_watch, probe_request,
+    served::serve_v1_as,
 };
 
 /// Requests of the flood: ten times the burst of the connection.
@@ -37,7 +37,7 @@ async fn a_flood_over_the_rate_writes_no_line_while_it_runs_and_one_summary_line
     let (node, _events) = serve_v1_as(
         &["--requests-per-second", "1", "--request-burst", "3"],
         Arc::new(MemoryConfirmState::new()),
-        Keypair::generate_ed25519(),
+        &next_node_identity(),
     )
     .await;
     let mut client = TestClient::new();

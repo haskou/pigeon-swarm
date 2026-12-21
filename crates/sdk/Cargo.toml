@@ -93,42 +93,16 @@ tempfile = { workspace = true }
 # sections 2.8.4 and 2.8.5).
 trybuild = { workspace = true }
 
-# The negative controls of the bans in `clippy.toml`: the examples are built only
-# with this feature, by `tests/clippy_disallowed.rs`, which runs clippy on them
-# and counts the errors. No dependency: it only keeps them out of a plain
-# `cargo build`.
 [features]
-lint-negative-controls = []
-
 # Exposes the `_for_test` methods, the one way to reach the device signing key,
 # the own mailboxes and the kept grants from outside the crate: the integration
 # tests play devices that sign and write with their own keys (ADR 0027 section
 # 2.4); the methods it exposes include `ProfileEnvironment::test_cost`, the one
-# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature stays
-# empty: it never turns on the `test-support` of `pigeon-crypto`, which a test
-# crate names itself. A product build must never compile any of these methods,
-# so enable it from `[dev-dependencies]` or a test command line only;
-# `tools/guards` reports a product edge that enables it (`sdk-test-support`).
-test-support = []
-
-# The negative control of the seed ban (`Seed::provision_into`, ADR 0001 section
-# 2.5.1). It sits under `tests/clippy_controls/`, which Cargo does not discover
-# by itself, so the path is explicit.
-[[example]]
-name = "forbidden_seed_exits"
-path = "tests/clippy_controls/forbidden_seed_exits.rs"
-required-features = ["lint-negative-controls"]
-
-# The negative control of the root-key entry (`Unlocked::into_parts`),
-# registered by path like the one above.
-[[example]]
-name = "forbidden_root_key"
-path = "tests/clippy_controls/forbidden_root_key.rs"
-required-features = ["lint-negative-controls"]
-
-# The negative control of the device-key entry (`DeviceAuthKey::sign`), registered by
-# path like the ones above.
-[[example]]
-name = "forbidden_device_key"
-path = "tests/clippy_controls/forbidden_device_key.rs"
-required-features = ["lint-negative-controls"]
+# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature turns on
+# no `test-support` of `pigeon-crypto`, which a test crate names itself; it
+# forwards only to the `test-support` of `pigeon-store`, whose device key reader
+# `DeviceState::auth_key_for_tests` backs `Profile::device_key_for_test`. A
+# product build must never compile any of these methods, so enable it from
+# `[dev-dependencies]` or a test command line only; `tools/guards` reports a
+# product edge that enables it (`sdk-test-support`).
+test-support = ["pigeon-store/test-support"]

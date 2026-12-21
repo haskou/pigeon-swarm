@@ -36,6 +36,8 @@
 # file: pigeon.node.sealed-key.v1 || version 1 || kind 0x02 || n || network id); node-hedge-key (row 11, plain HKDF
 # of that node secret); node-identity-key (row 40, S = NHK, the context of row 39); node-identity-file-nonce
 # (row 38 for the identity seed: X = that seed, the AAD with kind 0x01).
+# The node-hedged rows (ADR 0013 rows 12 and 45, S = the NHK above, no X): challenge-nonce (row 12) and
+# admission-token (row 45), each with the process context (start time || counter, no network id).
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -117,6 +119,8 @@ rows() {
     echo "node-hedge-key = $NHK"
     echo "node-identity-key = $NODE_IDENTITY_KEY"
     echo "node-identity-file-nonce = $(hedged 12 "$R" "$OHK$NODE_IDENTITY_KEY" "$(hex_of pigeon.random.node-file-nonce.v1)00002c$NODE_IDENTITY_AAD")"
+    echo "challenge-nonce = $(hedged 32 "$R" "$NHK" "$(hex_of pigeon.random.challenge-nonce.v1)00$PROCESS_CONTEXT")"
+    echo "admission-token = $(hedged 32 "$R" "$NHK" "$(hex_of pigeon.random.admission-token.v1)00$PROCESS_CONTEXT")"
 }
 
 if [ $# -eq 0 ]; then

@@ -25,8 +25,8 @@ pub struct NodeAddresses {
     /// The node that holds the mailbox of the existing device the reply is
     /// written to.
     pub reply_node: String,
-    /// The nodes that serve the account's `DeviceList`; each fetch uses a
-    /// different one than the fetch before when there are several.
+    /// The nodes that serve the account's `DeviceList`; each fetch of the wait
+    /// asks every one of them once.
     pub directory_nodes: Vec<String>,
 }
 

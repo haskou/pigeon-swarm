@@ -12,6 +12,7 @@ use pigeon_proto::mailbox_v1::limits::{
 };
 
 use super::{super::super::mailbox_budget::answer_reserve, *};
+use crate::connection_gate::native_source;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -87,7 +88,7 @@ async fn a_get_over_the_response_budget_spawns_nothing_and_is_answered_internal(
         .try_reserve(Some(prefix(2)), &get())
         .expect("the first Get fits");
     let free_before = jobs.responses.free();
-    jobs.start_unreserved(caller(Some(prefix(1))), get(), (), Instant::now());
+    jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), Instant::now());
     let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
         .await
         .expect("the refusal is queued at once")
@@ -116,7 +117,7 @@ async fn a_get_over_the_response_budget_spawns_nothing_and_is_answered_internal(
 async fn a_stalled_reader_keeps_the_response_reserve_until_the_write_ends_or_times_out() {
     let mut jobs = jobs_with_response_budget(2);
     let now = Instant::now();
-    jobs.start_unreserved(caller(Some(prefix(1))), get(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), now);
     let finished = jobs.next_finished().await.unwrap();
     assert_eq!(jobs.responses.free(), 2 * MIB - largest());
     // The loop hands the answer to the codec and returns the slot: the reader
@@ -249,7 +250,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let _held: Vec<_> = (0..BOUND)
         .map(|_| jobs.slots.try_take(JobClass::Read).unwrap())
         .collect();
-    jobs.start_unreserved(caller(Some(prefix(1))), get(), (), Instant::now());
+    jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), Instant::now());
     assert_eq!(jobs.responses.free(), 2 * MIB, "class full");
     assert_eq!(jobs.drops.counts(), (0, 1));
     assert_eq!(jobs.drops.over_budget_count(), 0);
@@ -268,7 +269,7 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
     // Not served: no service, the request is dropped on the spot.
     let mut jobs = MailboxJobs::<()>::none(&limits(), &budgets(), limiter(64));
     jobs.start(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         a_put(),
         Some(read_reserve(&read)),
         (),
@@ -278,9 +279,9 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
 
     // A `Register` over the rate of its prefix.
     let mut jobs = jobs_with(1);
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     jobs.start(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         register_request(),
         Some(read_reserve(&read)),
         (),
@@ -294,7 +295,7 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
         .map(|_| jobs.slots.try_take(JobClass::Write).unwrap())
         .collect();
     jobs.start(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         a_put(),
         Some(read_reserve(&read)),
         (),
@@ -306,7 +307,7 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
     let mut jobs = jobs_with_response_budget(2);
     let _other = jobs.responses.try_reserve(Some(prefix(2)), &get()).unwrap();
     jobs.start(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         get(),
         Some(read_reserve(&read)),
         (),
@@ -322,7 +323,7 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
     // the job is done with it.
     let mut jobs = jobs_with(64);
     jobs.start(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         a_put(),
         Some(read_reserve(&read)),
         (),
@@ -349,7 +350,7 @@ async fn over_budget_requests_are_counted_in_the_summary_and_write_no_line_of_th
     // runs on one thread, so the guard covers the awaits.
     let guard = tracing::subscriber::set_default(subscriber(capture.clone(), Some("trace")));
     for _ in 0..40 {
-        jobs.start_unreserved(caller(Some(prefix(1))), get(), (), Instant::now());
+        jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), Instant::now());
         // The loop takes the answer, which returns the slot of the refusal.
         drop(jobs.next_finished().await.unwrap());
     }
@@ -366,4 +367,82 @@ async fn over_budget_requests_are_counted_in_the_summary_and_write_no_line_of_th
     assert_eq!(output.lines().count(), 1, "{output}");
     assert!(output.contains("over_budget=42"), "{output}");
     log_forms::assert_no_leaks(&output, &[Watched::given("a peer id", &["12D3Koo"])]);
+}
+
+/// Reserves a `Get` answer for each of `sources`, `rounds` times each, and returns the holds
+/// that were granted.
+fn reserve_gets(
+    budget: &ResponseBudget,
+    sources: &[SourceKeys],
+    rounds: usize,
+) -> Vec<crate::node::mailbox_budget::ResponseHold> {
+    (0..rounds)
+        .flat_map(|_| sources)
+        .filter_map(|source| budget.try_reserve(Some(*source), &get()))
+        .collect()
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_hold_the_site_share_of_the_response_budget() {
+    // 128 MiB: a base prefix and its /48 hold 16 MiB, its /32 64 MiB.
+    let budget = ResponseBudget::new(&MailboxBudgets::new(128, 128).unwrap());
+    let one_site: Vec<_> = (0..40)
+        .map(|subnet| native_source(0x2001, 0x0db8, 1, subnet))
+        .collect();
+
+    let held = reserve_gets(&budget, &one_site, 1);
+
+    let site_share = 16 * MIB;
+    assert_eq!(
+        held.len() as u64,
+        site_share / largest(),
+        "25 of 40 refused"
+    );
+    assert!(
+        budget
+            .try_reserve(Some(native_source(0x2001, 0x0db8, 2, 0)), &get())
+            .is_some(),
+        "another /48 is served"
+    );
+}
+
+#[test]
+fn many_sites_of_one_allocation_hold_the_allocation_share_of_the_response_budget() {
+    let budget = ResponseBudget::new(&MailboxBudgets::new(128, 128).unwrap());
+    // Forty sites, two answers each: no /48 reaches 16 MiB, the /32 reaches 64 MiB.
+    let sites: Vec<_> = (0..40)
+        .map(|site| native_source(0x2001, 0x0db8, site, 0))
+        .collect();
+
+    let held = reserve_gets(&budget, &sites, 2);
+
+    assert_eq!(held.len() as u64, 64 * MIB / largest(), "17 of 80 refused");
+    assert!(
+        budget
+            .try_reserve(Some(native_source(0x2001, 0x0db9, 0, 0)), &get())
+            .is_some(),
+        "another /32 is served"
+    );
+}
+
+#[test]
+fn a_mailbox_answer_gives_back_every_level_and_a_refusal_charges_none() {
+    let budget = ResponseBudget::new(&MailboxBudgets::new(128, 128).unwrap());
+    let sites: Vec<_> = (0..40)
+        .map(|site| native_source(0x2001, 0x0db8, site, 0))
+        .collect();
+    let held = reserve_gets(&budget, &sites, 2);
+    let tables = budget.table_sizes();
+    // The first round gives each of the 40 sites one answer; the /32 table has one entry.
+    assert_eq!(tables, [40, 40, 1]);
+    assert!(tables[1] <= tables[0] && tables[2] <= tables[0]);
+
+    let refused = budget.try_reserve(Some(native_source(0x2001, 0x0db8, 40, 0)), &get());
+    assert!(refused.is_none());
+    assert_eq!(budget.table_sizes(), tables, "a refusal adds no entry");
+    assert_eq!(budget.free(), 128 * MIB - held.len() as u64 * largest());
+
+    drop(held);
+    assert_eq!(budget.table_sizes(), [0, 0, 0]);
+    assert_eq!(budget.free(), 128 * MIB);
 }

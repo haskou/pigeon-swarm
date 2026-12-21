@@ -78,17 +78,19 @@ fn the_carrier_holds_the_signed_list_and_the_change_its_signer_recorded() {
             revoked: &[second, first],
         },
     );
-    let verified = VerifiedDeviceList::verify(kept.bytes(), &owner.account.keys(), None)
-        .expect("the carrier holds a list the account signed");
-    assert_eq!(verified.version(), 7);
     assert_eq!(kept.version(), 7);
-    assert_eq!(verified.devices(), &set_of(&places));
     assert_eq!(kept.intended_listing(), Some(listed));
     let mut expected: Vec<DeviceAuthPublicKey> = vec![first, second];
     expected.sort_by_key(DeviceAuthPublicKey::serialize);
     assert_eq!(kept.intended_revocations(), expected);
-    let bytes = kept.bytes().to_vec();
-    assert_eq!(kept.into_bytes(), bytes);
+    let published = kept.without_exemption();
+    let verified = VerifiedDeviceList::verify(published.bytes(), &owner.account.keys(), None)
+        .expect("the carrier holds a list the account signed");
+    assert_eq!(verified.version(), 7);
+    assert_eq!(verified.devices(), &set_of(&places));
+    assert_eq!(published.version(), 7);
+    let bytes = published.bytes().to_vec();
+    assert_eq!(published.into_bytes(), bytes);
 }
 
 #[test]
@@ -137,11 +139,15 @@ fn a_kept_list_signed_with_no_intent_exempts_nothing() {
         &[(1, owner.own, false), (2, added, false)],
         &ListIntent::default(),
     );
-    let transition =
-        ObservedTransition::observe_kept(&kept, &observed, &owner.anchor()).expect("kept");
-    assert_eq!(raised(&transition), vec![about(DeviceAdded, 2, added)]);
     assert_eq!(kept.intended_listing(), None);
     assert_eq!(kept.intended_revocations(), []);
+    let (transition, published) =
+        ObservedTransition::observe_kept(kept, &observed, &owner.anchor()).expect("kept");
+    assert_eq!(raised(&transition), vec![about(DeviceAdded, 2, added)]);
+    assert_eq!(published.version(), 2);
+    let verified = VerifiedDeviceList::verify(published.bytes(), &owner.account.keys(), None)
+        .expect("the kept list is the list the account signed");
+    assert_eq!(verified.version(), 2);
 }
 
 #[test]
@@ -159,7 +165,7 @@ fn a_kept_list_of_another_account_is_refused() {
         )
         .expect("signed");
     assert_eq!(
-        ObservedTransition::observe_kept(&foreign, &observed, &owner.anchor()),
-        Err(ObservationError::WrongAccount)
+        ObservedTransition::observe_kept(foreign, &observed, &owner.anchor()).err(),
+        Some(ObservationError::WrongAccount)
     );
 }

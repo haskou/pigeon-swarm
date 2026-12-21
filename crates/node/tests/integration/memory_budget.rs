@@ -24,6 +24,7 @@ use std::{
 
 use common::{
     TestClient, WAIT,
+    fixture::next_node_identity,
     mailbox_owner::{Owner, register_request},
     peer_of,
     served::{OPEN, Served, serve_v1, serve_v1_as, serve_v1_reading_through},
@@ -32,7 +33,6 @@ use common::{
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     futures::StreamExt as _,
-    identity::Keypair,
     noise,
     request_response::{self, OutboundFailure, ProtocolSupport},
     swarm::SwarmEvent,
@@ -257,7 +257,10 @@ async fn put_over_budget(
     let retry = put_of(owner, node, b"a blob that fits");
     let started = Instant::now();
     loop {
-        match client.request_v1(peer, retry.clone()).await {
+        match client
+            .request_v1(peer, common::mailbox_owner::copy_request(&retry))
+            .await
+        {
             Ok(Response::Put) => break,
             Ok(other) if other == internal() => {}
             Err(OutboundFailure::Timeout) => {}
@@ -332,8 +335,8 @@ async fn a_full_size_put_over_the_budget_is_never_stored_and_ends_at_the_clients
 async fn a_listed_peer_gets_no_budget_exemption() {
     // A `--peer` is exempt from the request rate, not from the budget (spec 4.5):
     // a listed peer sends the same `Put` and gets the same answer.
-    let keypair = Keypair::generate_ed25519();
-    let listed = PeerId::from(keypair.public());
+    let friend_identity = next_node_identity();
+    let listed = friend_identity.peer_id();
     let peer_flag = format!("/ip4/127.0.0.1/tcp/1/p2p/{listed}");
     let (node, _events) = serve_v1_as(
         &[
@@ -349,10 +352,10 @@ async fn a_listed_peer_gets_no_budget_exemption() {
         ]
         .concat(),
         Arc::new(MemoryConfirmState::new()),
-        Keypair::generate_ed25519(),
+        &next_node_identity(),
     )
     .await;
-    let mut friend = TestClient::with_keypair(keypair);
+    let mut friend = TestClient::node(&friend_identity);
     let peer = friend.connect(&node.addr).await;
     let owner = registered_owner(&mut friend, peer).await;
     let (outcome, took) = put_over_budget(
@@ -384,7 +387,7 @@ async fn an_over_budget_get_is_answered_internal_on_a_real_swarm() {
     let (node, _events) = serve_v1_reading_through(
         &[OPEN, &["--mailbox-response-budget-mib", "2"]].concat(),
         Arc::new(MemoryConfirmState::new()),
-        Keypair::generate_ed25519(),
+        &next_node_identity(),
         gate,
     )
     .await;
@@ -411,7 +414,7 @@ async fn an_over_budget_get_is_answered_internal_on_a_real_swarm() {
                 .expect("the first Get never reached the store")
                 .unwrap();
             let refused = second
-                .request_v1(to_second, get_second.clone())
+                .request_v1(to_second, common::mailbox_owner::copy_request(&get_second))
                 .await
                 .unwrap();
             release_tx.send(()).unwrap();

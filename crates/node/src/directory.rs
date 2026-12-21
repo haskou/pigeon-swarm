@@ -37,8 +37,8 @@ mod stores_tests;
 pub(crate) mod test_support;
 
 pub use publish_shares::{
-    Admitted, AdmittedRequest, DEFAULT_PUBLISHES_PER_PREFIX, PublishShareError, PublishShares,
-    ShareHold, publish_share,
+    Admitted, AdmittedRequest, DEFAULT_PUBLISHES_PER_PREFIX, PublishLimits, PublishShareError,
+    PublishShares, ShareHold, publish_share,
 };
 pub use service::{DirectoryService, Requester};
 pub use stores::{

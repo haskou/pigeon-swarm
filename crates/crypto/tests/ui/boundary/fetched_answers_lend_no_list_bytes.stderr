@@ -1,0 +1,46 @@
+error[E0624]: method `lists` is private
+ --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:8:21
+  |
+8 |     let _ = answers.lists();
+  |                     ^^^^^ private method
+  |
+ ::: src/identity_records/fetched.rs
+  |
+  |     pub(crate) fn lists(&self) -> &[Vec<u8>] {
+  |     ---------------------------------------- private method defined here
+
+error[E0599]: no method named `bytes` found for reference `&FetchedAnswers` in the current scope
+ --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:9:21
+  |
+9 |     let _ = answers.bytes();
+  |                     ^^^^^ method not found in `&FetchedAnswers`
+
+error[E0599]: no method named `iter` found for reference `&FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:10:21
+   |
+10 |     let _ = answers.iter();
+   |                     ^^^^ method not found in `&FetchedAnswers`
+
+error[E0277]: `&FetchedAnswers` is not an iterator
+  --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:11:14
+   |
+11 |     for _ in answers {}
+   |              ^^^^^^^ `&FetchedAnswers` is not an iterator
+   |
+   = help: the trait `Iterator` is not implemented for `&FetchedAnswers`
+   = note: required for `&FetchedAnswers` to implement `IntoIterator`
+
+error[E0599]: no method named `into_lists` found for struct `FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:15:21
+   |
+15 |     let _ = answers.into_lists();
+   |                     ^^^^^^^^^^ method not found in `FetchedAnswers`
+
+error[E0277]: `FetchedAnswers` is not an iterator
+  --> tests/ui/boundary/fetched_answers_lend_no_list_bytes.rs:16:14
+   |
+16 |     for _ in answers {}
+   |              ^^^^^^^ `FetchedAnswers` is not an iterator
+   |
+   = help: the trait `Iterator` is not implemented for `FetchedAnswers`
+   = note: required for `FetchedAnswers` to implement `IntoIterator`

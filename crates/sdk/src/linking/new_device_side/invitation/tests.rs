@@ -169,6 +169,38 @@ async fn next_event_accepts_an_interval_exactly_at_the_floor() {
     assert_eq!(node.read_count(), 1);
 }
 
+/// A timer whose sleeps end at once, record every duration they were asked for and, when polled,
+/// leave a blob in the temporary queue, so the read after the wait finds it.
+struct PuttingTimer {
+    asked: std::sync::Mutex<Vec<Duration>>,
+    puts: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Timer for PuttingTimer {
+    fn sleep(&self, duration: Duration) -> pigeon_crypto::clock::TimerSleep {
+        self.asked.lock().expect("asked").push(duration);
+        let puts = Arc::clone(&self.puts);
+        Box::pin(async move { puts.lock().expect("puts").push(b"blob".to_vec()) })
+    }
+}
+
+#[tokio::test]
+async fn next_event_waits_the_interval_on_the_timer_it_was_given_and_reads_again() {
+    let (invitation, node) = published_invitation().await;
+    let timer = Arc::new(PuttingTimer {
+        asked: std::sync::Mutex::default(),
+        puts: Arc::clone(&node.puts),
+    });
+    let mut invitation = invitation.with_timer(Arc::clone(&timer) as Arc<dyn Timer>);
+    let interval = Duration::from_millis(1_234);
+
+    let outcome = invitation.next_event(interval).await;
+
+    assert_eq!(outcome, Ok(PollOutcome::Blobs(vec![b"blob".to_vec()])));
+    assert_eq!(*timer.asked.lock().expect("asked"), vec![interval]);
+    assert_eq!(node.read_count(), 2, "an empty read, the wait, the read");
+}
+
 #[test]
 fn the_linking_floor_error_names_only_the_floor() {
     assert_eq!(
@@ -260,4 +292,22 @@ async fn a_restart_forgets_the_names_handed_out() {
         invitation.poll().await,
         Ok(PollOutcome::Blobs(vec![junk(1)]))
     );
+}
+
+#[tokio::test]
+async fn a_restart_closes_the_old_invitation_before_it_publishes_again() {
+    let (mut invitation, node) = published_invitation().await;
+    node.fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    assert_eq!(invitation.poll().await, Ok(PollOutcome::Restarted));
+    assert_eq!(node.closed(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_close_does_not_stop_the_restart() {
+    let (mut invitation, node) = published_invitation().await;
+    node.fail_closes_with(vec![TransportError::Rejected(ErrorCode::QuotaExceeded)]);
+    node.fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    assert_eq!(invitation.poll().await, Ok(PollOutcome::Restarted));
+    assert_eq!(node.closed(), 1);
+    assert!(invitation.code().is_ok(), "the new invitation is live");
 }

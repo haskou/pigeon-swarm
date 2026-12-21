@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 store doubles of the tests of this crate and of `pigeon-sdk`:
+//! The T1 store doubles of the tests of this crate and of its dependent:
 //! [`UnitKeyStore`], absent and refusing every call, and [`CountingKeyStore`],
 //! which keeps its items in memory, logs every call and can be scripted to fail
 //! or to crash. They stand in for the credential store, never for cryptography;
@@ -12,8 +12,9 @@ use std::{
 };
 
 pub mod file_system;
+pub mod shared_lock;
 
-use crate::{ports::Ports, tier::FirstRunChoice};
+use crate::{ports::Ports, t1_store::T1Store, tier::FirstRunChoice};
 use pigeon_crypto::{
     kdf::{
         UnlockBudget,
@@ -32,7 +33,16 @@ use pigeon_platform::{
     },
     memory::MemoryProbe,
     monotonic::ManualMonotonicClock,
+    profile_lock::ProfileLock,
 };
+use pigeon_store::key_files::KeyFiles;
+
+/// One clean-up of the attempt list under `lock`, the profile lock of the
+/// database `files` names: the step that an open, a creation and an activation
+/// run, for a test that plays the next start after a crash.
+pub fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
+    crate::clean_up::clean_up_under_lock(files, lock, ports);
+}
 
 /// The prefix of a T1 item name (ADR 0008 section 2.10, the 160-byte layout).
 pub const NAME_PREFIX: &[u8] = b"pigeon-swarm-t1:";
@@ -350,7 +360,7 @@ pub struct TestPorts {
     clock: ManualMonotonicClock,
     gate: UpgradeGate,
     wall_clock: SystemClock,
-    store: Box<dyn FactorSource>,
+    store: T1Store,
     kdf_cost: KdfCost,
     first_run_choice: FirstRunChoice,
 }
@@ -360,7 +370,7 @@ impl TestPorts {
     #[must_use]
     pub fn with_store(store: Box<dyn FactorSource>) -> Self {
         Self {
-            store,
+            store: T1Store::for_a_test(store),
             ..Self::default()
         }
     }
@@ -396,7 +406,7 @@ impl TestPorts {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
             kdf_cost: self.kdf_cost,
-            os_keychain: self.store.as_ref(),
+            os_keychain: &self.store,
             first_run_choice: self.first_run_choice,
             wall_clock: &self.wall_clock,
         }
@@ -411,7 +421,7 @@ impl Default for TestPorts {
             clock: ManualMonotonicClock::stopped(),
             gate: UpgradeGate::new(),
             wall_clock: SystemClock,
-            store: Box::new(UnitKeyStore),
+            store: T1Store::for_a_test(Box::new(UnitKeyStore)),
             kdf_cost: test_cost::policy(),
             first_run_choice: FirstRunChoice::FollowSelection,
         }

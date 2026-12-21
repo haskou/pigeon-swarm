@@ -19,25 +19,27 @@
 
 use crate::support::ids::sdk_device;
 use crate::support::ids::{lower_list, sdk_account};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
+    clock::timeout,
     device::DeviceId,
     identity_records::device_list::{RemoteDevice, VerifiedDeviceList},
+    mailbox_proof::MailboxProofError,
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
-use pigeon_platform::clock::SystemClock;
+use pigeon_libp2p_client::libp2p_node::{ClassN, Libp2pNode};
+use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     Profile, PublishRequest,
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
-    port::{DirectoryConnector as _, IntroNode as _, IntroSigner, OwnIntroQueue},
+    port::{
+        DirectoryConnector as _, IntroNode as _, IntroSigner, NoticeEvent, NotifyError,
+        OwnIntroQueue,
+    },
 };
 
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
@@ -84,7 +86,7 @@ impl Receiver {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -142,7 +144,7 @@ impl Receiver {
 /// profile).
 async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(), IntroSendError> {
     let sender = crate::support::TestSender::new();
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     node.send_intro(device, blob, sender.permit()).await
 }
 
@@ -158,7 +160,7 @@ async fn read_signed(
     profile: &Profile,
     signer: IntroSigner<'_>,
 ) -> Result<Vec<Vec<u8>>, TransportError> {
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     node.read_own_intro(&OwnIntroQueue::of(profile), signer)
         .await
 }
@@ -233,8 +235,12 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
     assert_eq!(read(&address, &receiver.profile).await, Ok(vec![sent]));
     // Made while the device is still listed; the revocation below does not reach it.
     let signer = receiver.profile.intro_signer_for_test().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(&address)
+            .await
+            .unwrap(),
+    );
     let authorization = receiver.profile.authorize(PASSWORD.as_bytes()).unwrap();
     receiver
         .profile
@@ -361,4 +367,82 @@ fn an_own_intro_queue_carries_the_account_and_device_id_of_its_profile() {
 
     assert_eq!(queue.device_id(), second);
     assert_eq!(*queue.account_id(), account.account_id().unwrap());
+}
+
+/// One subscribe to the notify stream of the own intro queue of `profile`, on a connection of
+/// its own that stays open with the stream.
+async fn subscribe(
+    address: &str,
+    profile: &Profile,
+) -> (Libp2pNode<ClassN>, Result<(), NotifyError>) {
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
+    let result = node
+        .subscribe_intro(
+            &OwnIntroQueue::of(profile),
+            profile.intro_signer_for_test().unwrap(),
+        )
+        .await;
+    (node, result)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intro_put_to_a_device_with_a_stream_up_is_a_notice() {
+    let (_node, address) = NodeProcess::identities();
+    let receiver = Receiver::published_at(&address).await;
+    let (mut stream, subscribed) = subscribe(&address, &receiver.profile).await;
+    subscribed.unwrap();
+
+    send(&address, &receiver.remote(), blob(5000, 0xB1))
+        .await
+        .unwrap();
+    let event = timeout(
+        &TokioTimer,
+        Duration::from_secs(20),
+        stream.next_intro_notice(),
+    )
+    .await;
+
+    assert_eq!(event, Ok(NoticeEvent::Notice));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intro_subscribe_proved_by_another_key_for_the_same_device_id_is_denied() {
+    let (_node, address) = NodeProcess::identities();
+    let receiver = Receiver::published_at(&address).await;
+    // Positive control: the right key subscribes, so the refusal below is the key.
+    assert_eq!(subscribe(&address, &receiver.profile).await.1, Ok(()));
+    let (_directory, restored) = receiver.restored_elsewhere();
+
+    let (_node_connection, result) = subscribe(&address, &restored).await;
+
+    assert_eq!(result, Err(NotifyError::Denied));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intro_subscribe_signed_for_another_queue_is_refused_before_it_is_written() {
+    let (_node, address) = NodeProcess::identities();
+    let (receiver, other) = (
+        Receiver::published_at(&address).await,
+        Receiver::published_at(&address).await,
+    );
+    let mut node = crate::support::connect_outbound(&address).await.unwrap();
+
+    let result = node
+        .subscribe_intro(
+            &OwnIntroQueue::of(&other.profile),
+            receiver.profile.intro_signer_for_test().unwrap(),
+        )
+        .await;
+
+    assert_eq!(
+        result,
+        Err(NotifyError::Failed(TransportError::Proof(
+            MailboxProofError::Internal
+        )))
+    );
+    assert_eq!(
+        node.next_intro_notice().await,
+        NoticeEvent::Ended,
+        "no stream was left behind"
+    );
 }

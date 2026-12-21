@@ -22,7 +22,8 @@ use pigeon_crypto::{
     account::AccountId,
     identity::IdentityPublicKey,
     identity_records::{
-        linking_bundle::temporary_id::LinkingTemporaryId, listing_grant::ListingGrant,
+        linking_bundle::temporary_id::LinkingTemporaryId,
+        listing_grant::{ListingGrant, PasswordAct},
     },
     session::linking::initiator::ProvisioningSession,
 };
@@ -84,7 +85,7 @@ pub struct PendingLinking {
     reply: Option<ConfirmedReply>,
     overflow: Vec<CarriedGrant>,
     total_grants: u32,
-    grant: Option<ListingGrant>,
+    grant: Option<ListingGrant<PasswordAct>>,
 }
 
 /// What a new pending linking is made from.
@@ -98,7 +99,7 @@ pub(super) struct PendingParts {
     pub(super) sent_at: Duration,
     pub(super) overflow: Vec<CarriedGrant>,
     pub(super) total_grants: u32,
-    pub(super) grant: ListingGrant,
+    pub(super) grant: ListingGrant<PasswordAct>,
 }
 
 impl PendingLinking {
@@ -245,7 +246,7 @@ impl PendingLinking {
 
     /// Takes the grant of the confirmation out, once: a second call gives
     /// `None`, and a linking without it signs nothing.
-    pub(crate) const fn take_grant(&mut self) -> Option<ListingGrant> {
+    pub(crate) const fn take_grant(&mut self) -> Option<ListingGrant<PasswordAct>> {
         self.grant.take()
     }
 

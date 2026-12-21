@@ -31,6 +31,9 @@ use std::{
 
 use kdf_slots::exclusive_memory_lock;
 
+// `accept-invitation`: its runs open a profile at the production cost too.
+mod accept_invitation;
+
 const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "PROFILE-PASSWORD-MARKER correct horse";
 const NODE_ADDRESS: &str =

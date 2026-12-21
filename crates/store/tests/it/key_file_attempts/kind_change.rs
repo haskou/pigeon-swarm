@@ -7,6 +7,7 @@ use super::support::fixtures::{
 };
 use super::support::scripted_source::{DELETED, PENDING, ScriptedSource};
 use super::support::steps::{Step, Steps};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{FactorKind, FactorSourceError, KeyLossReason, TemporaryReason};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KindChanged, Locator, PlatformFiles};
@@ -27,6 +28,7 @@ fn a_kind_change_away_from_t1_lists_the_old_name_once_the_new_key_file_is_durabl
         &wrap_of_kind(0x01),
         Some(&Locator::new(0x01, vec![1; 8]).unwrap()),
         &source,
+        &KeyProtectionCharter::mint(),
     );
 
     assert_eq!(changed, Ok(KindChanged::Complete));
@@ -227,6 +229,7 @@ fn the_old_t1_name_is_on_the_disk_at_every_crash_point() {
             &wrap_of_kind(0x01),
             Some(&Locator::new(0x01, vec![1; 8]).unwrap()),
             &source,
+            &KeyProtectionCharter::mint(),
         );
 
         let listed = entries(&profile.database)
@@ -261,7 +264,8 @@ fn a_kind_change_between_other_kinds_asks_the_source_nothing() {
                 &mut lock,
                 &wrap_of_kind(to),
                 new_locator.as_ref(),
-                &source
+                &source,
+                &KeyProtectionCharter::mint()
             ),
             Ok(KindChanged::Complete)
         );

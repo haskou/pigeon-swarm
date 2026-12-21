@@ -29,6 +29,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
+use crate::lengths::{KEY_LEN, NONCE_LEN, PROCESS_CONTEXT_LEN, SEED_LEN, TAG_LEN};
 use crate::random::fill;
 use crate::random::hedge::{HedgeDomain, HedgeKey, ShapeError, hedged, hedged_root_key};
 
@@ -37,24 +38,12 @@ const RECORD_TAG_INFO: &[u8] = b"pigeon.store.record-tag.v1";
 /// The HKDF info of the record-set key `Ks` (ADR 0002 section 2.12).
 const RECORD_SET_INFO: &[u8] = b"pigeon.store.record-set.v1";
 
-/// Length of the database key, of `Kt` and of `Ks`.
-const KEY_LEN: usize = 32;
 /// Length of a tag, of an element and of the sum: one HMAC-SHA256 output.
 const MAC_LEN: usize = 32;
 /// Bytes of one limb of the 256-bit sum.
 const LIMB_LEN: usize = 8;
-/// Length of a root key and of the AES-256-GCM key made of it.
-const ROOT_KEY_LEN: usize = 32;
-/// Length of the 64 canonical seed bytes, the `S` of the root-key row.
-const SEED_LEN: usize = 64;
-/// Length of the process context: `u64` BE start time ‖ `u64` BE counter.
-const PROCESS_CONTEXT_LEN: usize = 16;
-/// Length of an AES-256-GCM nonce.
-const NONCE_LEN: usize = 12;
-/// Length of an AES-256-GCM tag.
-const TAG_LEN: usize = 16;
 /// Length of a sealed root key: the 32 ciphertext bytes and the tag.
-const SEALED_LEN: usize = ROOT_KEY_LEN + TAG_LEN;
+const SEALED_LEN: usize = KEY_LEN + TAG_LEN;
 
 /// The two keys of the record layer of one database: the tag key `Kt` and the
 /// record-set key `Ks`, in locked blocks. A secret type: no `Debug`, `Display`,
@@ -255,7 +244,7 @@ impl std::error::Error for RootKeyError {}
 /// ([`RootKey::generate`], [`RootKey::generate_hedged`]), opened and sealed
 /// under a wrap key, and the only values made of it are its AES-256-GCM key, the
 /// nonce of its own wrap and the hedge key `HK` ([`HedgeKey::derive`]).
-pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
+pub struct RootKey(Secret<[u8; KEY_LEN]>);
 
 impl ZeroizeOnDrop for RootKey {}
 
@@ -294,7 +283,7 @@ impl RootKey {
         aad: &[u8],
         sealed: &[u8; SEALED_LEN],
     ) -> Result<Self, RootKeyError> {
-        let (body, tag) = sealed.split_at(ROOT_KEY_LEN);
+        let (body, tag) = sealed.split_at(KEY_LEN);
         let tag = <&[u8; TAG_LEN]>::try_from(tag).map_err(|_| RootKeyError::Internal)?;
         let mut root_key = Self(Secret::zeroed());
         let block = root_key.0.fill_in_place();
@@ -318,7 +307,7 @@ impl RootKey {
         aad: &[u8],
     ) -> Result<[u8; SEALED_LEN], RootKeyError> {
         let mut sealed = [0_u8; SEALED_LEN];
-        let (body, tag) = sealed.split_at_mut(ROOT_KEY_LEN);
+        let (body, tag) = sealed.split_at_mut(KEY_LEN);
         body.copy_from_slice(self.0.expose());
         let made =
             aead::seal_wrap(wrap_key, nonce, aad, body).map_err(|_| RootKeyError::Internal)?;
@@ -330,7 +319,7 @@ impl RootKey {
     /// sealers of the records that the root key protects.
     #[must_use]
     pub fn aead_key(&self) -> WrapKey {
-        let mut secret = Secret::<[u8; ROOT_KEY_LEN]>::zeroed();
+        let mut secret = Secret::<[u8; KEY_LEN]>::zeroed();
         secret.fill_in_place().copy_from_slice(self.0.expose());
         WrapKey::new(secret)
     }
@@ -365,7 +354,7 @@ impl RootKey {
     }
 
     /// The bytes, for the derivation of the hedge key in this crate only.
-    pub(crate) fn hedge_input(&self) -> &[u8; ROOT_KEY_LEN] {
+    pub(crate) fn hedge_input(&self) -> &[u8; KEY_LEN] {
         self.0.expose()
     }
 
@@ -373,7 +362,7 @@ impl RootKey {
     #[cfg(feature = "test-support")]
     #[must_use]
     #[inline(never)]
-    pub fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
+    pub fn from_test_bytes(bytes: [u8; KEY_LEN]) -> Self {
         let mut root_key = Self(Secret::zeroed());
         root_key.0.fill_in_place().copy_from_slice(&bytes);
         root_key
@@ -383,7 +372,7 @@ impl RootKey {
     #[cfg(feature = "test-support")]
     #[must_use]
     #[inline(never)]
-    pub fn test_bytes(&self) -> &[u8; ROOT_KEY_LEN] {
+    pub fn test_bytes(&self) -> &[u8; KEY_LEN] {
         self.0.expose()
     }
 }

@@ -1,0 +1,23 @@
+error[E0599]: no method named `remove` found for mutable reference `&mut FetchedAnswers` in the current scope
+ --> tests/ui/fail/fetched_answers_drop_no_answer.rs:9:21
+  |
+9 |     let _ = answers.remove(0);
+  |                     ^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `pop` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/fail/fetched_answers_drop_no_answer.rs:10:21
+   |
+10 |     let _ = answers.pop();
+   |                     ^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `retain` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/fail/fetched_answers_drop_no_answer.rs:11:13
+   |
+11 |     answers.retain(|_| true);
+   |             ^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `clear` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/fail/fetched_answers_drop_no_answer.rs:12:13
+   |
+12 |     answers.clear();
+   |             ^^^^^ method not found in `&mut FetchedAnswers`

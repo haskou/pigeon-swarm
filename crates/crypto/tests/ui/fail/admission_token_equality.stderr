@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&AdmissionToken`
+ --> tests/ui/fail/admission_token_equality.rs:6:14
+  |
+6 |         left == right
+  |         ---- ^^ ----- &AdmissionToken
+  |         |
+  |         &AdmissionToken
+  |
+note: `AdmissionToken` does not implement `PartialEq`
+ --> src/admission_token.rs
+  |
+  | pub struct AdmissionToken([u8; ADMISSION_TOKEN_BYTES]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ `AdmissionToken` is defined in another crate

@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `pigeon_key_protection_charter`
+ --> tests/ui/fail/key_protection_charter_is_not_nameable.rs:5:5
+  |
+5 | use pigeon_key_protection_charter::KeyProtectionCharter;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `pigeon_key_protection_charter`
+  |
+  = help: if you wanted to use a crate named `pigeon_key_protection_charter`, use `cargo add pigeon_key_protection_charter` to add it to your `Cargo.toml`

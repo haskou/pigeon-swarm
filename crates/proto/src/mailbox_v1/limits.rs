@@ -63,9 +63,17 @@ pub const REGISTRATION_RECORD_CONTENT_BYTES: usize =
 /// §2.3, "the size cap"): the content and the framing of its four fields.
 pub const MAX_REGISTRATION_RECORD_BYTES: usize =
     REGISTRATION_RECORD_CONTENT_BYTES + 4 * FIELD_OVERHEAD;
-/// Largest encoded `RegisterRequest`: the record and the framing of the
-/// envelope and the `record` field.
-pub const MAX_REGISTER_REQUEST_BYTES: usize = MAX_REGISTRATION_RECORD_BYTES + 2 * FIELD_OVERHEAD;
+/// The admission token of a `RegisterRequest`: 32 random bytes (ADR 0021
+/// section 2.3.1). The field is absent or exactly this long.
+pub const ADMISSION_TOKEN_BYTES: usize = 32;
+/// The longest lifetime a node issues an admission token with: 30 days. The
+/// node caps `--ttl` at it and the public invitation derives its far expiry
+/// limit from it.
+pub const MAX_ADMISSION_TOKEN_LIFETIME_SECONDS: u64 = 30 * 24 * 3_600;
+/// Largest encoded `RegisterRequest`: the record, the admission token and the
+/// framing of the envelope, the `record` field and the `admission_token` field.
+pub const MAX_REGISTER_REQUEST_BYTES: usize =
+    MAX_REGISTRATION_RECORD_BYTES + ADMISSION_TOKEN_BYTES + 3 * FIELD_OVERHEAD;
 
 /// Largest encoded `PutRequest`: the blob, the mailbox id, the signature and
 /// the framing of the envelope and its five fields (ADR 0021 §2.5 step 2).

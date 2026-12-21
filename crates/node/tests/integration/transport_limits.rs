@@ -14,7 +14,9 @@ use pigeon_net::{mailbox_v1::protocol, transport::transport_stream_limit};
 use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, node::NodeEvent};
 
 use crate::common::{
-    WAIT, is_probe_answer, probe_request,
+    WAIT,
+    fixture::next_node_identity,
+    is_probe_answer, probe_request,
     raw_streams::{RawClient, ask, is_refused},
     served::{serve_v1, serve_v1_as},
 };
@@ -27,11 +29,11 @@ const WATCH: Duration = Duration::from_secs(2);
 const LARGEST_CAP: usize = 99;
 
 /// The default of `--max-streams-per-connection`: 4 for each protocol, so a
-/// connection holds at most `V = 12` streams (ADR 0021 section 2.14).
+/// connection holds at most `V = 13` streams (ADR 0021 section 2.14).
 const DEFAULT_CAP: usize = 4;
 
 /// Streams the client keeps negotiating beside the valid request at the largest
-/// cap: more than the default `V` of 12 and under the `V` of 202 at 99, as the
+/// cap: more than the default `V` of 13 and under the `V` of 203 at 99, as the
 /// attack under test holds the node's streams.
 const STALLED: usize = 140;
 
@@ -44,7 +46,7 @@ async fn a_connection_over_the_stream_limit_is_closed() {
     // A node started without the flag: its default cap must reach the swarm.
     let node = serve_v1(&[]).await;
     let limit = transport_stream_limit(DEFAULT_CAP);
-    assert_eq!(limit, 12, "the default cap of 4 streams");
+    assert_eq!(limit, 13, "the default cap of 4 streams");
 
     // Positive control: well under the limit the connection stays open.
     let mut client = RawClient::connect_tcp(&node.addr).await;
@@ -93,7 +95,7 @@ async fn a_ping_stream_is_refused_as_unsupported() {
 async fn a_valid_request_is_answered_beside_stalled_negotiations_at_cap_99() {
     let node = serve_v1(&["--max-streams-per-connection", "99"]).await;
     let limit = transport_stream_limit(LARGEST_CAP);
-    assert_eq!(limit, 202);
+    assert_eq!(limit, 203);
     assert!(STALLED + 1 + 4 <= limit, "the stalled streams fit under V");
 
     let client = RawClient::connect_tcp(&node.addr).await;
@@ -127,11 +129,11 @@ async fn quic_holds_a_connection_to_the_stream_limit() {
             "/ip4/127.0.0.1/udp/0/quic-v1",
         ],
         std::sync::Arc::new(MemoryConfirmState::new()),
-        libp2p::identity::Keypair::generate_ed25519(),
+        &next_node_identity(),
     )
     .await;
     let limit = transport_stream_limit(1);
-    assert_eq!(limit, 6);
+    assert_eq!(limit, 7);
     let quic = loop {
         match tokio::time::timeout(WAIT, events.recv())
             .await

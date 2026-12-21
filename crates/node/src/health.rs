@@ -114,6 +114,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        config::MailboxAdmissionMode,
         status::{MAX_STATUS_BYTES, STATUS_FILE},
         status_file::write_status,
     };
@@ -125,9 +126,10 @@ mod tests {
         updated_unix_secs: NOW - 3,
         listen_addresses: 2,
         store_writable: true,
-        admission_open: true,
+        admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 0,
     };
 
     #[test]
@@ -193,9 +195,10 @@ mod tests {
             updated_unix_secs: 0,
             listen_addresses: 0,
             store_writable: false,
-            admission_open: false,
+            admission: MailboxAdmissionMode::Closed,
             registered_mailboxes: 0,
             max_mailboxes: 0,
+            authenticated_peers: 0,
         };
         assert!(matches!(
             judge(&status, NOW, MAX_AGE),

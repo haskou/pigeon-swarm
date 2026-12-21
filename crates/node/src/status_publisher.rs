@@ -8,7 +8,7 @@
 //! the status file whenever the listen set changes and on every interval. A
 //! node that hangs or dies stops refreshing, so its status goes stale.
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, num::NonZeroU64, path::PathBuf, sync::Arc, time::Duration};
 
 use libp2p::Multiaddr;
 use pigeon_crypto::clock::Clock;
@@ -16,9 +16,9 @@ use pigeon_platform::error_chain::chain_text;
 use tokio::{sync::mpsc, time::MissedTickBehavior};
 
 use crate::{
+    config::MailboxAdmissionMode,
     node::NodeEvent,
-    registration::AdmissionPolicy,
-    registry::MailboxRegistry,
+    registry::{AdmissionPolicy, MailboxRegistry},
     status::{NodeStatus, unix_now},
     status_file::{remove_status, write_status},
     store::MailboxStore,
@@ -33,6 +33,8 @@ pub struct StatusPublisher {
     interval: Duration,
     clock: Arc<dyn Clock>,
     listening: HashSet<Multiaddr>,
+    /// The peers with an authenticated connection, as the node last said.
+    authenticated_peers: u32,
     /// Last probe result, to log a change once instead of every interval.
     store_was_writable: bool,
     /// Last mailbox count that was read, kept when a later read fails.
@@ -62,17 +64,22 @@ impl StatusPublisher {
             interval,
             clock,
             listening: HashSet::new(),
+            authenticated_peers: 0,
             store_was_writable: true,
             registered_mailboxes: 0,
             count_was_readable: true,
         }
     }
 
-    /// Updates the set of listen addresses. Returns whether it changed.
+    /// Updates the set of listen addresses and the count of authenticated
+    /// peers. Returns whether either changed.
     pub fn observe(&mut self, event: &NodeEvent) -> bool {
         match event {
             NodeEvent::Listening(addr) => self.listening.insert(addr.clone()),
             NodeEvent::StoppedListening(addr) => self.listening.remove(addr),
+            NodeEvent::AuthenticatedPeers(count) => {
+                std::mem::replace(&mut self.authenticated_peers, *count) != *count
+            }
             NodeEvent::PeerConnected(_) | NodeEvent::PeerDisconnected(_) => false,
         }
     }
@@ -92,17 +99,20 @@ impl StatusPublisher {
             tracing::info!("the store is writable again");
         }
         self.store_was_writable = store_writable;
-        let (admission_open, max_mailboxes) = match self.admission {
-            AdmissionPolicy::Closed => (false, 0),
-            AdmissionPolicy::Open { max_mailboxes } => (true, max_mailboxes.get()),
+        let admission = match self.admission {
+            AdmissionPolicy::Closed => MailboxAdmissionMode::Closed,
+            AdmissionPolicy::Token { .. } => MailboxAdmissionMode::Token,
+            AdmissionPolicy::Open { .. } => MailboxAdmissionMode::Open,
         };
+        let max_mailboxes = self.admission.max_mailboxes().map_or(0, NonZeroU64::get);
         NodeStatus {
             updated_unix_secs: now_unix_secs,
             listen_addresses: u32::try_from(self.listening.len()).unwrap_or(u32::MAX),
             store_writable,
-            admission_open,
+            admission,
             registered_mailboxes: self.read_registered_mailboxes(),
             max_mailboxes,
+            authenticated_peers: self.authenticated_peers,
         }
     }
 
@@ -168,8 +178,6 @@ impl StatusPublisher {
 mod tests {
     use std::time::Instant;
 
-    use std::num::NonZeroU64;
-
     use pigeon_crypto::mailbox_registration::MailboxRegistration;
     use pigeon_platform::clock::SystemClock;
     use pigeon_proto::mailbox_id::MailboxId;
@@ -178,7 +186,7 @@ mod tests {
     use crate::{
         health::{self, Unhealthy},
         registry::{
-            MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+            Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
             tests::{Owner, open},
         },
         status::STATUS_FILE,
@@ -285,12 +293,10 @@ mod tests {
     fn the_snapshot_reports_admission_and_registered_over_max() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Arc::new(MemoryMailboxRegistry::new());
-        let policy = AdmissionPolicy::Open {
-            max_mailboxes: NonZeroU64::new(5).unwrap(),
-        };
+        let policy = AdmissionPolicy::open(NonZeroU64::new(5).unwrap());
         let mut publisher = publisher_with(&dir, SwitchableStore::new(), registry.clone(), policy);
         let status = publisher.snapshot(1);
-        assert!(status.admission_open);
+        assert_eq!(status.admission, MailboxAdmissionMode::Open);
         assert_eq!((status.registered_mailboxes, status.max_mailboxes), (0, 5));
         register_new_mailbox(&*registry);
         register_new_mailbox(&*registry);
@@ -301,6 +307,21 @@ mod tests {
             from_file.admission_summary(),
             "admission=open mailboxes=2/5"
         );
+    }
+
+    #[test]
+    fn the_count_of_authenticated_peers_reaches_the_status_and_only_a_change_asks_for_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut publisher = publisher(&dir, SwitchableStore::new());
+        assert_eq!(publisher.snapshot(1).authenticated_peers, 0);
+
+        assert!(publisher.observe(&NodeEvent::AuthenticatedPeers(2)));
+        assert!(!publisher.observe(&NodeEvent::AuthenticatedPeers(2)));
+
+        publisher.publish();
+        let text = std::fs::read_to_string(dir.path().join(STATUS_FILE)).unwrap();
+        assert_eq!(NodeStatus::parse(&text).unwrap().authenticated_peers, 2);
+        assert!(publisher.observe(&NodeEvent::AuthenticatedPeers(0)));
     }
 
     #[test]
@@ -315,7 +336,7 @@ mod tests {
             AdmissionPolicy::Closed,
         );
         let status = publisher.snapshot(1);
-        assert!(!status.admission_open);
+        assert_eq!(status.admission, MailboxAdmissionMode::Closed);
         assert_eq!((status.registered_mailboxes, status.max_mailboxes), (1, 0));
         assert_eq!(status.admission_summary(), "admission=closed mailboxes=1");
     }
@@ -330,7 +351,7 @@ mod tests {
             fn register(
                 &self,
                 record: &MailboxRegistration,
-                admission: AdmissionPolicy,
+                admission: Admission,
             ) -> Result<RegisterOutcome, StoreError> {
                 self.inner.register(record, admission)
             }

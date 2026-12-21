@@ -7,10 +7,12 @@
 //! invitation's bytes are immutable: other bytes for the same temporary id are
 //! refused and the original stays (ADR 0025 §2.6.1 step 10, §2.10).
 //!
-//! Every entry carries the source prefix that published it (the only place the
-//! per-prefix count can be released from) and `received_at` on the node's
-//! clock, which the windows of §2.6.3 use. Nothing here is written to disk or
-//! logged.
+//! Every entry carries the source keys that published it (the only place the
+//! per-source counts can be released from) and `received_at` on the node's
+//! clock, which the windows of §2.6.3 use. A native IPv6 source is counted at
+//! its base prefix, its `/48` and its `/32` (ADR 0021 section 2.0, "IPv6
+//! levels"); every level is checked before any is charged. Nothing here is
+//! written to disk or logged.
 
 use std::collections::HashMap;
 
@@ -21,19 +23,19 @@ use pigeon_proto::mailbox_v1::{
 };
 
 use super::limits::{INVITATION_WINDOW_MS, LIVE_BUNDLES_PER_PREFIX, LIVE_LIFETIME_MS};
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{LevelCaps, SourceKeys, SourceLevels};
 
 /// The derived temporary id of a bundle, as the map key: the `account_id`
 /// field of the linking code, bundle and requests (ADR 0025 section 2.3),
 /// never an `AccountId`.
 pub(super) type AccountKey = [u8; ACCOUNT_ID_BYTES];
 
-/// One live invitation: the verified bundle, the prefix that published it and
+/// One live invitation: the verified bundle, the source that published it and
 /// the moment the node took it (ADR 0025 §2.6.3, §2.6.7).
 pub(super) struct LiveBundle {
     bundle: VerifiedLinkingBundle,
     received_at_ms: u64,
-    prefix: SourcePrefix,
+    source: SourceKeys,
 }
 
 impl LiveBundle {
@@ -82,24 +84,31 @@ pub(super) enum Commit {
     Applied,
     /// Another bundle took the account meanwhile.
     Denied,
-    /// The prefix's slots or the node's global places filled meanwhile.
+    /// The source's slots at one of its levels or the node's global places
+    /// filled meanwhile.
     QuotaExceeded,
 }
 
-/// The live invitations and the per-prefix counts of one node.
+/// The live invitations and the per-source counts of one node, one table per level.
 pub(super) struct Registry {
     live: HashMap<AccountKey, LiveBundle>,
-    per_prefix: HashMap<SourcePrefix, usize>,
-    /// Most live invitations over all prefixes (ADR 0025 §2.6.6).
+    per_prefix: SourceLevels<u64>,
+    /// Most live invitations at each level of a source: [`LIVE_BUNDLES_PER_PREFIX`] at the
+    /// base prefix and the `/48`, at the `/32` four times it and at most half of the global
+    /// cap (ADR 0025 §2.6.6).
+    prefix_caps: LevelCaps,
+    /// Most live invitations over all sources (ADR 0025 §2.6.6).
     global_cap: usize,
 }
 
 impl Registry {
     /// No live invitation; the node holds at most `global_cap` of them.
     pub(super) fn new(global_cap: usize) -> Self {
+        let total = u64::try_from(global_cap).unwrap_or(u64::MAX);
         Self {
             live: HashMap::new(),
-            per_prefix: HashMap::new(),
+            per_prefix: SourceLevels::default(),
+            prefix_caps: LevelCaps::from_share(LIVE_BUNDLES_PER_PREFIX, Some(total)),
             global_cap,
         }
     }
@@ -118,10 +127,17 @@ impl Registry {
         }
     }
 
-    /// Whether `prefix` already holds [`LIVE_BUNDLES_PER_PREFIX`] live bundles
-    /// (ADR 0025 §2.6.1 step 11, §2.6.6).
-    pub(super) fn at_prefix_cap(&self, prefix: &SourcePrefix) -> bool {
-        self.prefix_live(prefix) >= LIVE_BUNDLES_PER_PREFIX
+    /// Whether `source` already holds its live bundles at some level, each level checked
+    /// (ADR 0025 §2.6.1 step 11, §2.6.6). Changes nothing.
+    pub(super) fn at_prefix_cap(&self, source: SourceKeys) -> bool {
+        self.per_prefix
+            .check(Some(source), |level, held| {
+                if held >= self.prefix_caps.of(level) {
+                    return Err(level);
+                }
+                Ok(())
+            })
+            .is_err()
     }
 
     /// Whether the node already holds its global cap of live bundles (ADR 0025
@@ -130,9 +146,23 @@ impl Registry {
         self.live.len() >= self.global_cap
     }
 
-    /// The live bundles of `prefix`.
-    pub(super) fn prefix_live(&self, prefix: &SourcePrefix) -> usize {
-        self.per_prefix.get(prefix).copied().unwrap_or(0)
+    /// The live bundles of `source` at its base prefix.
+    #[cfg(test)]
+    pub(super) fn prefix_live(&self, source: SourceKeys) -> u64 {
+        self.live_at(source, crate::connection_gate::Level::Base)
+    }
+
+    /// The live bundles of `source` at `level`; zero for a level it has no key at.
+    #[cfg(test)]
+    pub(super) fn live_at(&self, source: SourceKeys, level: crate::connection_gate::Level) -> u64 {
+        self.per_prefix.held_at(Some(source), level)
+    }
+
+    /// How many entries each level of the per-source table holds, in the order base, `/48`,
+    /// `/32`.
+    #[cfg(test)]
+    pub(super) fn level_entries(&self) -> [usize; 3] {
+        self.per_prefix.entries()
     }
 
     /// How many invitations this node holds.
@@ -164,7 +194,7 @@ impl Registry {
         &mut self,
         bundle: VerifiedLinkingBundle,
         received_at_ms: u64,
-        prefix: SourcePrefix,
+        source: SourceKeys,
     ) -> Commit {
         let temporary_id = *bundle.temporary_id().as_bytes();
         match self.duplicate(&temporary_id, bundle.as_bytes()) {
@@ -172,7 +202,7 @@ impl Registry {
             Duplicate::OtherBytes => return Commit::Denied,
             Duplicate::None => {}
         }
-        if self.at_prefix_cap(&prefix) || self.at_global_cap() {
+        if self.at_prefix_cap(source) || self.at_global_cap() {
             return Commit::QuotaExceeded;
         }
         self.live.insert(
@@ -180,18 +210,19 @@ impl Registry {
             LiveBundle {
                 bundle,
                 received_at_ms,
-                prefix,
+                source,
             },
         );
-        *self.per_prefix.entry(prefix).or_insert(0) += 1;
+        self.per_prefix.charge(Some(source), |_, held| *held += 1);
         Commit::Inserted
     }
 
-    /// Deletes the invitation of `account`, with its prefix count. Returns the
+    /// Deletes the invitation of `account`, with its counts at every level. Returns the
     /// entry, or `None` when another request deleted it first.
     pub(super) fn remove(&mut self, account: &AccountKey) -> Option<LiveBundle> {
         let live = self.live.remove(account)?;
-        self.release_prefix(live.prefix);
+        self.per_prefix
+            .release(Some(live.source), |_, held| *held = held.saturating_sub(1));
         Some(live)
     }
 
@@ -209,15 +240,6 @@ impl Registry {
             self.remove(account);
         }
         expired
-    }
-
-    fn release_prefix(&mut self, prefix: SourcePrefix) {
-        if let Some(count) = self.per_prefix.get_mut(&prefix) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.per_prefix.remove(&prefix);
-            }
-        }
     }
 }
 

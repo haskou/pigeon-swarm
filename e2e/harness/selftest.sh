@@ -122,6 +122,20 @@ expect_fail "mounts nameless /data"    ck_mounts_ok "volume:/data:true:"
 expect_fail "mounts anonymous volume"  ck_mounts_ok "volume:/data:true:$anon64"
 expect_fail "mounts other dest"        ck_mounts_ok "volume:/var/lib:true:abc"
 expect_fail "mounts /data2"            ck_mounts_ok "volume:/data2:true:abc"
+# A node also mounts its operator key file: a read-only named volume of its own.
+keymount='volume:/run/secrets/pigeon-operator-key:false:pigeon-e2e_node1-key'
+expect_ok   "mounts node: /data and the key"     ck_mounts_ok "$good${nl}$keymount" key
+expect_ok   "mounts node: the key then /data"    ck_mounts_ok "$keymount${nl}$good" key
+expect_fail "mounts node: /data only"            ck_mounts_ok "$good" key
+expect_fail "mounts node: the key only"          ck_mounts_ok "$keymount" key
+expect_fail "mounts node: key read-write"        ck_mounts_ok "$good${nl}volume:/run/secrets/pigeon-operator-key:true:abc" key
+expect_fail "mounts node: key as a bind"         ck_mounts_ok "$good${nl}bind:/run/secrets/pigeon-operator-key:false:" key
+expect_fail "mounts node: key volume anonymous"  ck_mounts_ok "$good${nl}volume:/run/secrets/pigeon-operator-key:false:$anon64" key
+expect_fail "mounts node: key at another path"   ck_mounts_ok "$good${nl}volume:/run/secrets/other:false:abc" key
+expect_fail "mounts node: key twice"             ck_mounts_ok "$good${nl}$keymount${nl}$keymount" key
+expect_fail "mounts node: /data twice and key"   ck_mounts_ok "$good${nl}$good${nl}$keymount" key
+expect_fail "mounts node: key then a socket"     ck_mounts_ok "$good${nl}$keymount${nl}bind:/var/run/docker.sock:true:" key
+expect_fail "mounts dht: a key mount"            ck_mounts_ok "$good${nl}$keymount"
 
 # ck_tmpfs_ok: compose `tmpfs:` goes to HostConfig.Tmpfs, never to .Mounts
 grp tmpfs

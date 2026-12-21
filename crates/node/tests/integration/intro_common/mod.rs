@@ -17,7 +17,7 @@ use libp2p::PeerId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         PutOutcome, ReadOutcome, Requester, ReserveOutcome,
@@ -185,8 +185,10 @@ impl Harness {
                     max_outstanding: 100_000,
                     max_per_peer: 100_000,
                     max_per_prefix: 100_000,
+                    prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
                 },
                 clock.clone(),
+                crate::common::test_nonce_source(),
             )
             .unwrap(),
         );
@@ -256,7 +258,7 @@ impl Harness {
             account_id: [account; ACCOUNT_ID_BYTES],
             device_id: device,
             names: names.clone(),
-            auth_proof: *key.sign(&signed).unwrap().as_bytes(),
+            auth_proof: *key.sign_for_tests(&signed).unwrap().as_bytes(),
             challenge_nonce: nonce,
         }
     }
@@ -366,14 +368,14 @@ impl Harness {
 
 pub fn requester(prefix: u32) -> Requester {
     Requester {
-        prefix: SourcePrefix::V4(prefix),
+        source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
         peer: PeerId::random(),
     }
 }
 
 pub fn same_peer(prefix: u32, peer: PeerId) -> Requester {
     Requester {
-        prefix: SourcePrefix::V4(prefix),
+        source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
         peer,
     }
 }

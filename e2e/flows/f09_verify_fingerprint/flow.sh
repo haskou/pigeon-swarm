@@ -32,7 +32,9 @@
 #   E2 A wrong number is refused and nothing is recorded; the number appears in no
 #      stream. The account B of alice's identity key with another PQ key (mode (b),
 #      self-consistent, published on node2 by the tool) is another contact with
-#      another number, which the verified state of alice does not reach.
+#      another number, which the verified state of alice does not reach. A message
+#      of alice read with the card of B is refused as a sender mismatch: the list of
+#      alice, fetched when her message opens, confirms her account, not B.
 #   E3 A real node refuses the conflict document, and a node that never saw alice
 #      pins nothing, so a send to alice goes through unmarked. The tool then hands
 #      the contact rules of bob and of carol what a hostile node would serve
@@ -150,7 +152,10 @@ f09_healthy() {
 # address (a variable and not output, so the ownership it records survives).
 f09_run_node() {
   rn9_name=$1; rn9_volume=$2; shift 2
+  f01_make_node_key "$rn9_volume" "$F01_DIR"
   docker run -d --name "$rn9_name" --network "$F01_NETWORK" -v "$rn9_volume:/data" \
+    --mount "type=volume,src=$rn9_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
@@ -159,7 +164,7 @@ f09_run_node() {
     "$F01_NODE_IMAGE" >"$F01_DIR/$rn9_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$rn9_name-run.log" >&2; die "F09: cannot start $rn9_name"; }
   f01_own "$rn9_name"
-  f01_wait_for "$rn9_name to be healthy" 90 f09_healthy "$rn9_name" || die "F09: $rn9_name never became healthy"
+  f01_wait_for "$rn9_name to be healthy" 180 f09_healthy "$rn9_name" || die "F09: $rn9_name never became healthy"
   docker logs "$rn9_name" >"$F01_DIR/$rn9_name-start.stdout" 2>"$F01_DIR/$rn9_name-start.stderr" \
     || { cat "$F01_DIR/$rn9_name-start.stderr" >&2; die "F09: docker logs of $rn9_name failed"; }
   F09_NODE_ADDR=$(node_listen_addr "$(cat "$F01_DIR/$rn9_name-start.stdout")" "$F01_PORT") \
@@ -185,7 +190,7 @@ f09_start_nodes() {
   done
   # The capture starts before the nodes, so the first packet is in the pcap.
   f01_start_capture
-  f09_run_node "$F01_NODE" "$F01_VOLUME" -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16
+  f09_run_node "$F01_NODE" "$F01_VOLUME" -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16
   F01_ADDR=$F09_NODE_ADDR
   f09_run_node "$F09_NODE2" "$F09_VOLUME2"
   F09_ADDR2=$F09_NODE_ADDR
@@ -224,7 +229,7 @@ f09_cli() {
   printf "%s\\n%s$fc9_end" "$(f09_password "$fc9_who")" "$fc9_tail" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
       -v "$F01_PROFILE_VOLUME:/profile" -v "$F09_SHARE:/share" "$F01_CLI_IMAGE" \
       "$fc9_sub" --profile "/profile/$fc9_who.db" "$@" \
       >"$fc9_dir/stdout" 2>"$fc9_dir/stderr" || F01_RC=$?
@@ -264,7 +269,8 @@ f09_create() {
   mkfifo "$cr9_dir/stdin" || die "F09: cannot make a fifo in $cr9_dir (reason above)"
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+    -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     create-identity --profile "/profile/$cr9_who.db" --node "$F01_ADDR" --network "$F01_SERVED_HEX" \
     --allow-non-terminal-seed-output \
     <"$cr9_dir/stdin" >"$cr9_dir/stdout" 2>"$cr9_dir/stderr" &

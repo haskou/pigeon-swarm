@@ -8,7 +8,7 @@
 # removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
 # mutated code that does not drive the node.
 # How it was found: `cargo nextest run --workspace --no-fail-fast` with no prebuilt node: the 412 tests that fail with "PIGEON_NODE_BIN is
-# not set" (one binary, one module prefix or one exact name each, the widest term under which every test of the prefix fails), plus the 2
+# not set" (one binary and one module prefix, one exact name, or for the top-level tests of `node_wire` one name pattern without `::`, each the widest term under which every test of it fails), plus the 2
 # daemon tests of `just secret-service` that drive the node (they are ignored tests, absent from the default list; found by the baseline of
 # the daemon mode, listed last).
   binary_id(=pigeon-cli::bin/pigeon-cli) & test(=commands::tests::a_failed_send_to_a_card_of_no_held_contact_prints_no_warning)
@@ -130,24 +130,10 @@
 | binary_id(=pigeon-libp2p-client::it) & test(/^rotation_run::/)
 | binary_id(=pigeon-libp2p-client::it) & test(/^send::/)
 | binary_id(=pigeon-libp2p-client::it) & test(/^sibling_rotation::/)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_node)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does_not_rotate)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_read_with_the_key_of_another_mailbox_is_denied)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_with_the_same_keys)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_time)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores_nothing)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=the_roles_of_two_real_nodes_put_the_two_classes_on_two_different_nodes)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::a_second_largest_intro_blob_from_one_prefix_to_one_queue_is_queue_full)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::a_sixth_intro_to_one_device_within_the_burst_is_a_ticket_refusal)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_blob_of_4_kib_plus_one_is_stored)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_blob_of_exactly_4_kib_is_refused_before_a_ticket_is_taken)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_blob_over_the_largest_blob_is_refused_before_a_ticket_is_taken)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_put_to_a_verified_device_is_returned_by_its_own_read)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_read_before_the_device_is_served_is_denied)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_read_by_a_revoked_key_is_denied)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied)
-| binary_id(=pigeon-libp2p-client::node_wire) & test(=intro::reading_the_own_intro_queue_twice_returns_the_blob_twice)
+| binary_id(=pigeon-libp2p-client::node_wire) & test(/^[a-z0-9_]+$/)
+| binary_id(=pigeon-libp2p-client::node_wire) & test(/^admission::/)
+| binary_id(=pigeon-libp2p-client::node_wire) & test(/^intro::(a_s|an_intro_|reading_)/)
+| binary_id(=pigeon-libp2p-client::node_wire) & test(/^notify::a_(put|subscribe|second|connection|stream)_/)
 | binary_id(=pigeon-libp2p-client::node_wire) & test(/^receiver::/)
 | binary_id(=pigeon-cli::recover_key_store) & test(=recover_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_makes_no_t2_profile)
 | binary_id(=pigeon-libp2p-client::os_keychain_profile_daemon) & test(=a_linked_profile_on_a_real_keyring_is_t1_and_reopens)

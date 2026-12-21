@@ -10,7 +10,7 @@
 //! item goes with the files, after the key file is gone. No public path takes a
 //! source; the tests pass a counting double.
 
-use pigeon_platform::keystore::FactorSource;
+use pigeon_key_protection::t1_store::T1Store;
 use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 
 use super::{Profile, ProfileError};
@@ -24,7 +24,7 @@ impl Profile {
     pub(crate) fn remove_files(
         self,
         files: &dyn FileSystem,
-        source: &dyn FactorSource,
+        source: &T1Store,
     ) -> Result<ProfileRemoved, ProfileError> {
         let Self {
             signer,
@@ -40,6 +40,7 @@ impl Profile {
             outbox_settings: _,
             history_settings: _,
             database,
+            admission_in_flight: _,
             events,
             lists_fetched: _,
             intro_answers: _,
@@ -56,8 +57,8 @@ impl Profile {
         let mut lock = lock.into_profile_lock()?;
         // At the cost the profile was opened at, like every other read of its
         // key files.
-        let removed = KeyFiles::with_kdf_cost(&database_path, files, kdf_cost)?
-            .remove_profile(&mut lock, source)?;
+        let key_files = KeyFiles::with_kdf_cost(&database_path, files, kdf_cost)?;
+        let removed = source.remove_profile(&key_files, &mut lock)?;
         // Released only now, after the last removal.
         drop(lock);
         Ok(removed)

@@ -1,0 +1,15 @@
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+  --> tests/key_files_ui/fail/key_protection_create_t1_takes_the_charter.rs:10:19
+   |
+10 |     let _ = files.create_t1(attempt, key_file);
+   |                   ^^^^^^^^^------------------- argument #3 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files/attempts.rs
+   |
+   |     pub fn create_t1(
+   |            ^^^^^^^^^
+help: provide the argument
+   |
+10 |     let _ = files.create_t1(attempt, key_file, /* &KeyProtectionCharter */);
+   |                                              +++++++++++++++++++++++++++++

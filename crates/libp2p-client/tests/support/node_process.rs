@@ -17,7 +17,11 @@ use std::{
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -29,11 +33,17 @@ use pigeon_platform::clock::{Clock as _, SystemClock};
 mod binary_path;
 use binary_path::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_binary};
 
+// The sealed identities of the node tests (see the file): a node grinds a real
+// proof of work for a key that has none (19 s on average, ADR 0034 section 2.4),
+// and a copy of a fixture holds a key with its proof.
+#[path = "../../../node/tests/integration/fixtures/node_identities.rs"]
+mod node_identities;
+
 /// How long to wait for a node to say where it listens.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The flags of a node that takes new mailboxes, up to 16.
-const MAILBOX_FLAGS: [&str; 3] = ["--allow-new-mailboxes", "--max-mailboxes", "16"];
+const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
 
 /// The flags of a node that takes the records of new identities, up to 10, of
 /// the network `public` (`7075626c6963` is `public` in the hexadecimal the
@@ -62,6 +72,35 @@ pub fn node_binary() -> &'static Path {
     })
 }
 
+/// A private directory with an operator key file in it (mode `0600`, outside
+/// every data directory), which the node refuses to serve without, and the
+/// path of the file.
+pub fn operator_key_file() -> (tempfile::TempDir, PathBuf) {
+    let directory = pigeon_platform::data_dir::private_tempdir().unwrap();
+    let file = directory.path().join("operator-key");
+    pigeon_test_support::files::write(&file, [0x5a_u8; 32]).unwrap();
+    assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+    (directory, file)
+}
+
+/// Puts a fixture identity, with its floor proof, into the empty data directory
+/// `data`: the six fixtures follow one another, so the nodes a test starts (at
+/// most six) have six different `PeerId`s.
+pub fn provision_identity(data: &Path) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let identity =
+        node_identities::ALL[NEXT.fetch_add(1, Ordering::Relaxed) % node_identities::ALL.len()];
+    for (name, bytes) in [
+        ("node-secret.public.v1", identity.node_secret()),
+        ("identity.public.v1", identity.identity()),
+        ("node-proof.public.v1", identity.floor_proof().to_vec()),
+    ] {
+        let file = data.join(name);
+        pigeon_test_support::files::write(&file, bytes).unwrap();
+        assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+    }
+}
+
 /// A `pigeon-node` child process with its own data directory. Killed when
 /// dropped.
 pub struct NodeProcess {
@@ -71,6 +110,53 @@ pub struct NodeProcess {
     /// Every line of both streams, kept for the scans that read the logs.
     log: Arc<Mutex<Vec<u8>>>,
     data: tempfile::TempDir,
+    /// The directory of the operator key file, outside the data directory; it
+    /// lives as long as the node.
+    _operator_key: tempfile::TempDir,
+    /// The operator key file inside `_operator_key`.
+    operator_key_file: PathBuf,
+    /// The flags the node was started with, so a restart serves the same way.
+    flags: Vec<String>,
+}
+
+/// The pieces of a started child.
+struct Started {
+    child: Child,
+    stdout: mpsc::Receiver<String>,
+    stderr_lines: mpsc::Receiver<String>,
+}
+
+/// Starts `pigeon-node` on the data directory `data` with `extra` flags, and
+/// pumps both of its streams into `log`.
+fn start(
+    data: &Path,
+    operator_key_file: &Path,
+    extra: &[String],
+    log: &Arc<Mutex<Vec<u8>>>,
+) -> Started {
+    let mut child = Command::new(node_binary())
+        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
+        .args(extra)
+        .arg("--data-dir")
+        .arg(data)
+        .arg("--operator-key-file")
+        .arg(operator_key_file)
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "warn")
+        // The node refuses to start with a TLS key log.
+        .env_remove("SSLKEYLOGFILE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cannot start pigeon-node");
+    let stdout = pump(child.stdout.take().unwrap(), Arc::clone(log));
+    let stderr_lines = pump(child.stderr.take().unwrap(), Arc::clone(log));
+    Started {
+        child,
+        stdout,
+        stderr_lines,
+    }
 }
 
 fn pump(
@@ -104,30 +190,86 @@ impl NodeProcess {
         // The node refuses a data directory that others can reach, and
         // `tempdir()` makes `0777 & !umask`.
         let data = pigeon_platform::data_dir::private_tempdir().unwrap();
-        let mut child = Command::new(node_binary())
-            .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
-            .args(extra)
-            .arg("--data-dir")
-            .arg(data.path())
-            .env("NO_COLOR", "1")
-            .env("RUST_LOG", "warn")
-            // The node refuses to start with a TLS key log.
-            .env_remove("SSLKEYLOGFILE")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("cannot start pigeon-node");
+        provision_identity(data.path());
+        let (operator_key, operator_key_file) = operator_key_file();
+        let flags: Vec<String> = extra.iter().map(|flag| (*flag).to_owned()).collect();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let stdout = pump(child.stdout.take().unwrap(), Arc::clone(&log));
-        let stderr_lines = pump(child.stderr.take().unwrap(), Arc::clone(&log));
+        let started = start(data.path(), &operator_key_file, &flags, &log);
         Self {
-            child,
-            stdout,
-            stderr_lines,
+            child: started.child,
+            stdout: started.stdout,
+            stderr_lines: started.stderr_lines,
             log,
             data,
+            _operator_key: operator_key,
+            operator_key_file,
+            flags,
         }
+    }
+
+    /// A node that admits new mailboxes only with a token, its loopback
+    /// address, and `tokens` printed tokens that it issued (it keeps room for
+    /// as many mailboxes). The tokens are issued by the real binary between
+    /// two runs on one data directory, so the peer id stays; the address is
+    /// the one of the second run, and the output of the issue runs is not part
+    /// of [`NodeProcess::log_bytes`].
+    pub fn token_node(tokens: usize) -> (Self, String, Vec<String>) {
+        let limit = tokens.max(1).to_string();
+        let mut node =
+            Self::spawn_with(&["--mailbox-admission", "token", "--max-mailboxes", &limit]);
+        // The first run makes the registry and the sealed node secret that
+        // `admission-token issue` opens; it takes the data-directory lock
+        // until it is stopped.
+        node.address();
+        node.stop();
+        let printed = (0..tokens).map(|_| node.issue_token(&limit)).collect();
+        node.restart();
+        let address = node.address();
+        (node, address, printed)
+    }
+
+    /// Stops the process and waits for it, which releases the data-directory lock.
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Starts the process again on the same data directory, with the same flags.
+    fn restart(&mut self) {
+        let started = start(
+            self.data.path(),
+            &self.operator_key_file,
+            &self.flags,
+            &self.log,
+        );
+        self.child = started.child;
+        self.stdout = started.stdout;
+        self.stderr_lines = started.stderr_lines;
+    }
+
+    /// Runs `admission-token issue` of the stopped node and returns the token
+    /// it printed.
+    fn issue_token(&self, limit: &str) -> String {
+        let output = Command::new(node_binary())
+            .args(["--mailbox-admission", "token", "--max-mailboxes", limit])
+            .arg("--data-dir")
+            .arg(self.data.path())
+            .arg("--operator-key-file")
+            .arg(&self.operator_key_file)
+            .args(["admission-token", "issue"])
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "warn")
+            .env_remove("SSLKEYLOGFILE")
+            .stdin(Stdio::null())
+            .output()
+            .expect("cannot run pigeon-node admission-token issue");
+        assert!(output.status.success(), "admission-token issue failed");
+        String::from_utf8(output.stdout)
+            .expect("the issue output is text")
+            .lines()
+            .find_map(|line| line.strip_prefix("token "))
+            .expect("the issue output has a token line")
+            .to_owned()
     }
 
     /// A node that takes new mailboxes, and its address.
@@ -200,7 +342,8 @@ impl NodeProcess {
         (node, address)
     }
 
-    /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`.
+    /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`. The party of the test
+    /// types it (`super::type_node`).
     pub fn address(&self) -> String {
         let deadline = SystemClock.now() + START_TIMEOUT;
         while let Ok(left) = deadline.duration_since(SystemClock.now()) {
@@ -211,6 +354,7 @@ impl NodeProcess {
                 && address.contains("127.0.0.1")
                 && address.contains("/tcp/")
             {
+                super::type_node(address);
                 return address.to_owned();
             }
         }

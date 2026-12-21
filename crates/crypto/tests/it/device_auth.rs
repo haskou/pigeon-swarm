@@ -21,7 +21,7 @@ fn new_key() -> DeviceAuthKey {
 fn a_signature_verifies_under_the_matching_public_key() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"mailbox challenge").expect("signs");
+    let signature = key.sign_for_tests(b"mailbox challenge").expect("signs");
     assert_eq!(public.verify(b"mailbox challenge", &signature), Ok(()));
 }
 
@@ -29,7 +29,7 @@ fn a_signature_verifies_under_the_matching_public_key() {
 fn a_signature_does_not_verify_over_another_message() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"challenge one").expect("signs");
+    let signature = key.sign_for_tests(b"challenge one").expect("signs");
     assert_eq!(
         public.verify(b"challenge two", &signature),
         Err(CryptoError::InvalidSignature)
@@ -38,7 +38,7 @@ fn a_signature_does_not_verify_over_another_message() {
 
 #[test]
 fn a_signature_does_not_verify_under_another_devices_key() {
-    let signature = new_key().sign(b"challenge").expect("signs");
+    let signature = new_key().sign_for_tests(b"challenge").expect("signs");
     let other = new_key().public_key().expect("public key");
     assert_eq!(
         other.verify(b"challenge", &signature),
@@ -50,7 +50,7 @@ fn a_signature_does_not_verify_under_another_devices_key() {
 fn a_flipped_signature_bit_does_not_verify() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"challenge").expect("signs");
+    let signature = key.sign_for_tests(b"challenge").expect("signs");
     for position in [0, 31, 32, 63] {
         let mut bytes = *signature.as_bytes();
         bytes[position] ^= 0x01;
@@ -67,8 +67,8 @@ fn a_flipped_signature_bit_does_not_verify() {
 fn signatures_are_randomized_but_both_verify() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let first = key.sign(b"same message").expect("signs");
-    let second = key.sign(b"same message").expect("signs");
+    let first = key.sign_for_tests(b"same message").expect("signs");
+    let second = key.sign_for_tests(b"same message").expect("signs");
     assert_ne!(first, second, "XEdDSA draws fresh randomness per signature");
     assert_eq!(public.verify(b"same message", &first), Ok(()));
     assert_eq!(public.verify(b"same message", &second), Ok(()));
@@ -77,7 +77,7 @@ fn signatures_are_randomized_but_both_verify() {
 #[test]
 fn the_empty_message_can_be_signed() {
     let key = new_key();
-    let signature = key.sign(&[]).expect("signs");
+    let signature = key.sign_for_tests(&[]).expect("signs");
     assert_eq!(
         key.public_key()
             .expect("public key")
@@ -106,7 +106,7 @@ fn the_public_key_survives_serialization_and_still_verifies() {
     assert_eq!(bytes[0], 0x05);
 
     let received = DeviceAuthPublicKey::from_serialized(&bytes).expect("canonical");
-    let signature = key.sign(b"challenge").expect("signs");
+    let signature = key.sign_for_tests(b"challenge").expect("signs");
     assert_eq!(received.verify(b"challenge", &signature), Ok(()));
 }
 

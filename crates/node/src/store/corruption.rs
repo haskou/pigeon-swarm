@@ -56,6 +56,15 @@ pub enum Corruption {
     /// A stored registration filed under a mailbox id that is not its own.
     #[error("a stored registration is filed under another mailbox id")]
     RegistrationMisfiled,
+    /// A stored admission token hash that is not 32 bytes.
+    #[error("a stored admission token hash is not 32 bytes")]
+    TokenHashLength,
+    /// A count of admission tokens that is negative.
+    #[error("a negative admission token count")]
+    NegativeTokenCount,
+    /// A stored admission token expiry that is negative.
+    #[error("a stored admission token expiry is negative")]
+    NegativeTokenExpiry,
 }
 
 impl Corruption {

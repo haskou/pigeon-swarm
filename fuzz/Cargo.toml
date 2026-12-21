@@ -40,6 +40,9 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "net"
 pigeon-core = { path = "../crates/core" }
 pigeon-crypto = { path = "../crates/crypto" }
 pigeon-image = { path = "../crates/image" }
+# The charter of the key protection callees, with its constructor: the harness calls them as the key
+# protection does (`os_keychain_source`, the root key creation of its fixtures). The only feature is `mint`.
+pigeon-key-protection-charter = { path = "../crates/key-protection-charter", features = ["mint"] }
 pigeon-net = { path = "../crates/net" }
 pigeon-proto = { path = "../crates/proto" }
 pigeon-sdk = { path = "../crates/sdk" }

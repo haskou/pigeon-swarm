@@ -18,7 +18,7 @@ use std::{
 
 use clap::Parser as _;
 use libp2p::{
-    Multiaddr, Swarm,
+    Multiaddr,
     futures::StreamExt as _,
     multiaddr::Protocol,
     swarm::{ListenError, SwarmEvent},
@@ -26,15 +26,17 @@ use libp2p::{
 use pigeon_node::{
     config::Config,
     connection_gate::Refusal,
-    node::{Behaviour, build_swarm},
-    registration::AdmissionPolicy,
-    registry::MailboxRegistry as _,
+    node::NodeSwarm,
+    registry::{AdmissionPolicy, MailboxRegistry as _},
     store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
 use tokio::net::{TcpSocket, UdpSocket};
 
 use crate::common::{
-    NodeProcess, TestClient, client_read_budget, is_probe_answer,
+    NodeProcess, TestClient,
+    client_swarm::node_swarm,
+    fixture::{Fixture, next_node_identity, provision_if_fresh},
+    is_probe_answer,
     mailbox_owner::{Owner, seed_blob},
     probe_request,
 };
@@ -58,11 +60,15 @@ fn refused_start_stderr(args: &[&str]) -> String {
 /// Like [`refused_start_stderr`] on the data directory `data_dir`, which may
 /// already hold a database.
 fn refused_start_stderr_in(args: &[&str], data_dir: &Path) -> String {
+    let operator_key = crate::common::OperatorKeyDir::new();
+    provision_if_fresh(data_dir, Fixture::A);
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
         .arg(data_dir)
+        .arg("--operator-key-file")
+        .arg(operator_key.file())
         .env("NO_COLOR", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -106,7 +112,8 @@ const SHARE: &str = "50";
 /// Flags of a node that admits `max_mailboxes` new mailboxes with `total` bytes.
 fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
     [
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         max_mailboxes,
         "--max-total-bytes",
@@ -151,9 +158,8 @@ fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_
             },
         )
         .unwrap();
-        let admission = AdmissionPolicy::Open {
-            max_mailboxes: NonZeroU64::new(8).unwrap(),
-        };
+        let admission =
+            crate::common::admission_under(AdmissionPolicy::open(NonZeroU64::new(8).unwrap()));
         for _ in 0..3 {
             store.register(&Owner::new().record(1), admission).unwrap();
         }
@@ -493,7 +499,7 @@ fn udp_port_of(address: &Multiaddr) -> u16 {
 }
 
 /// Waits for the node to report one TCP and one QUIC listen address.
-async fn listen_addresses(node: &mut Swarm<Behaviour>) -> (Multiaddr, Multiaddr) {
+async fn listen_addresses(node: &mut NodeSwarm) -> (Multiaddr, Multiaddr) {
     let (mut tcp, mut quic) = (None, None);
     tokio::time::timeout(Duration::from_secs(20), async {
         while tcp.is_none() || quic.is_none() {
@@ -535,7 +541,7 @@ async fn silent_relay(node: SocketAddr) -> (u16, tokio::task::JoinHandle<()>) {
 
 /// Polls `node` until `until` has passed. Returns how many connections the gate
 /// refused for a full handshake pool in that time.
-async fn drive_until(node: &mut Swarm<Behaviour>, until: Instant) -> usize {
+async fn drive_until(node: &mut NodeSwarm, until: Instant) -> usize {
     let mut refused_for_pending = 0;
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
@@ -581,15 +587,13 @@ async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_in
         .gate_config()
         .unwrap();
     gate.limits.handshake_timeout = Duration::from_secs(2);
-    let mut node = build_swarm(
+    let mut node = node_swarm(
+        &next_node_identity(),
         Duration::from_secs(30),
         Duration::from_secs(60),
         gate,
         16,
-        client_read_budget(),
-        client_read_budget(),
-    )
-    .unwrap();
+    );
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
@@ -618,19 +622,19 @@ async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_in
     });
 
     let full = Instant::now() + Duration::from_secs(1);
-    while node.behaviour().gate.ledger().pending_incoming() < 2 {
+    while node.behaviour().inner().gate.ledger().pending_incoming() < 2 {
         assert!(Instant::now() < full, "the two handshakes did not start");
         drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
     }
     drive_until(&mut node, started + Duration::from_secs(1)).await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         2,
         "a handshake ended before the timeout of 2 s"
     );
     drive_until(&mut node, started + Duration::from_secs(4)).await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         0,
         "a handshake outlived the timeout of 2 s"
     );
@@ -648,15 +652,13 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
     gate.limits.max_pending_incoming = SLOTS;
     // The pending share of one prefix is not what this test pins.
     gate.limits.max_pending_per_prefix = SLOTS;
-    let mut node = build_swarm(
+    let mut node = node_swarm(
+        &next_node_identity(),
         Duration::from_secs(30),
         Duration::from_secs(60),
         gate,
         16,
-        client_read_budget(),
-        client_read_budget(),
-    )
-    .unwrap();
+    );
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
@@ -689,12 +691,12 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
 
     // Every Initial took a slot of the pool.
     let full = Instant::now() + Duration::from_secs(3);
-    while node.behaviour().gate.ledger().pending_incoming() < SLOTS as usize {
+    while node.behaviour().inner().gate.ledger().pending_incoming() < SLOTS as usize {
         assert!(Instant::now() < full, "the pool did not fill");
         drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
     }
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         SLOTS as usize
     );
 
@@ -704,7 +706,7 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
     assert!(closed.await.unwrap(), "the node kept the TCP connection");
     assert!(refused >= 1, "the gate did not refuse it for the pool");
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         SLOTS as usize
     );
 
@@ -712,13 +714,13 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
     // free by 7 s.
     drive_until(&mut node, started + Duration::from_secs(4)).await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         SLOTS as usize,
         "the slots were freed before the 5 s handshake timeout"
     );
     drive_until(&mut node, started + Duration::from_secs(7)).await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         0,
         "the slots were still held after the 5 s handshake timeout"
     );

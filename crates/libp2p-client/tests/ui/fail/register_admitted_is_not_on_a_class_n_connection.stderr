@@ -1,0 +1,5 @@
+error[E0599]: no method named `register_admitted` found for mutable reference `&mut Libp2pNode<ClassN>` in the current scope
+  --> tests/ui/fail/register_admitted_is_not_on_a_class_n_connection.rs:17:18
+   |
+17 |     let _ = node.register_admitted(record, token, permit).await;
+   |                  ^^^^^^^^^^^^^^^^^ method not found in `&mut Libp2pNode<ClassN>`

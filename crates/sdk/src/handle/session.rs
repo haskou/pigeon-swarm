@@ -27,6 +27,7 @@ mod history_ops;
 mod linking_ops;
 mod messenger_ops;
 mod outbox_ops;
+mod own_device_ops;
 mod paper_check_ops;
 mod receiver_ops;
 mod trust_ops;
@@ -128,6 +129,7 @@ where
             } => self.publish_inbox(mode, network, roles, reply).await,
             Command::AddContact { card, reply } => self.add_contact(mode, card, reply).await,
             Command::OwnProfile { reply } => self.own_profile(reply),
+            Command::OwnDevices { reply } => self.own_devices(reply),
             Command::PublishOwnProfile { roles, edit, reply } => {
                 self.publish_own_profile(mode, roles, edit, reply).await;
             }

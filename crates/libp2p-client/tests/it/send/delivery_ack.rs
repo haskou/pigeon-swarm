@@ -16,7 +16,6 @@ use std::{
 };
 
 use pigeon_crypto::clock::Clock;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{DeliveryState, messenger::Delivery};
 
@@ -56,10 +55,10 @@ async fn a_text_is_acknowledged_after_the_first_delay_and_reads_as_acknowledged(
     );
     let roles = roles_of(&address);
     let bobs_clock = Arc::new(AheadClock::default());
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let mut bob_device = Device::start_with_clock(
         &bob,
-        Libp2pConnector,
+        crate::support::connector(),
         &roles,
         Arc::clone(&bobs_clock) as Arc<dyn Clock>,
     )

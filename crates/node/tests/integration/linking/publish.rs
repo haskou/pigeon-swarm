@@ -21,7 +21,7 @@ use common::{
 use libp2p::PeerId;
 use pigeon_crypto::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use pigeon_node::{
-    connection_gate::{PrefixLengths, SourcePrefix},
+    connection_gate::{PrefixLengths, SourceKeys, SourcePrefix},
     mailbox_v1::Peers,
 };
 use pigeon_proto::mailbox_v1::{Request, Response, limits::LINKING_BUNDLE_BYTES};
@@ -413,7 +413,7 @@ fn a_peer_with_replica_treatment_gets_no_exemption_from_the_publish_checks() {
             Peers {
                 local: &node.peer,
                 remote: &remote,
-                source,
+                source: source.map(SourceKeys::single_level),
                 replica_treatment: true,
             },
             &Request::PublishLinkingBundle(pigeon_proto::mailbox_v1::LinkingBundleBytes::new(

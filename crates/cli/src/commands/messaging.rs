@@ -19,7 +19,7 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, messenger, network, read_card,
+    CommandError, POLL_INTERVAL, connector, messenger, network, read_card,
     recheck::while_unlocked,
     sinks::{OutputKind, Sinks},
     write_card,
@@ -53,7 +53,8 @@ use crate::{
 /// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node answers
 /// seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
-    Box::pin(send_with_notes(
+    Box::pin(send_through(
+        connector(&args.node, args.dial.third_party),
         args,
         input,
         profile,
@@ -62,14 +63,16 @@ pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<()
     .await
 }
 
-/// [`send`], with the warning written to `notes` (standard error in `send`).
-pub(super) async fn send_with_notes(
+/// [`send`] over `connector`, with the warning written to `notes` (standard error in `send`). The
+/// seam of the tests, whose party types every node it started, whether or not `--node` names it.
+pub(super) async fn send_through(
+    connector: Libp2pConnector,
     args: &SendArgs,
     input: &Input,
     profile: Profile,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(&profile)?;
+    let messenger = messenger(&profile, connector)?;
     let card = read_card(&args.to)?;
     let report = match send_to_card(args, input, &messenger, &profile, &card).await {
         Ok(report) => report,
@@ -179,7 +182,16 @@ async fn resend_for_card<'profile>(
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that cannot be
 /// opened, or [`CommandError::StillQueued`] while a copy is still queued.
 pub async fn resend(args: &ResendArgs, profile: &Profile) -> Result<(), CommandError> {
-    let messenger = messenger(profile)?;
+    resend_through(connector(&args.node, args.dial.third_party), args, profile).await
+}
+
+/// [`resend`] over `connector`: the seam of the tests, as [`send_through`].
+pub(super) async fn resend_through(
+    connector: Libp2pConnector,
+    args: &ResendArgs,
+    profile: &Profile,
+) -> Result<(), CommandError> {
+    let messenger = messenger(profile, connector)?;
     let card = read_card(&args.to)?;
     let card_nodes: Vec<&str> = card.node_addresses().collect();
     let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
@@ -316,11 +328,25 @@ pub async fn receive(
     profile: &Profile,
     notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(profile)?;
+    receive_with_fallback_poll(args, input, profile, notices, POLL_INTERVAL).await
+}
+
+/// [`receive`] with the fallback poll of the SDK wait set to `fallback_poll`:
+/// the SDK reads at a notice while a stream is up and at this interval while
+/// none is. The command passes [`POLL_INTERVAL`]; a test passes a longer one
+/// to show that a message is read at its notice.
+pub(super) async fn receive_with_fallback_poll(
+    args: &ReceiveArgs,
+    input: &Input,
+    profile: &Profile,
+    notices: &mut NoticeReporter,
+    fallback_poll: Duration,
+) -> Result<(), CommandError> {
+    let messenger = messenger(profile, connector(&args.node, args.dial.third_party))?;
     while_unlocked(
         &messenger,
         args,
-        Box::pin(receive_one(args, input, &messenger, notices)),
+        Box::pin(receive_one(args, input, &messenger, notices, fallback_poll)),
     )
     .await
 }
@@ -331,6 +357,7 @@ async fn receive_one(
     input: &Input,
     messenger: &Messenger<'_, Libp2pConnector>,
     notices: &mut NoticeReporter,
+    fallback_poll: Duration,
 ) -> Result<(), CommandError> {
     let expected_card = args.expect_sender.as_deref().map(read_card).transpose()?;
     let roles = NodeRoles::choose(&args.node)?;
@@ -352,7 +379,7 @@ async fn receive_one(
     let deadline = Instant::now() + Duration::from_secs(args.timeout_secs);
     let shown = loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if let Some(shown) = shown_of(receiver.receive(left, POLL_INTERVAL).await?)? {
+        if let Some(shown) = shown_of(receiver.receive(left, fallback_poll).await?)? {
             break shown;
         }
     };

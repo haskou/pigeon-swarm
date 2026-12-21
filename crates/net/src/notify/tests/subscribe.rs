@@ -7,7 +7,8 @@ use std::{future::ready, io};
 
 use libp2p::futures::io::Cursor;
 use pigeon_proto::mailbox_v1::notify::{
-    IntroNotifySubscribe, MailboxNotifySubscribe, NotifyKind, NotifySubscribe,
+    INTRO_NOTIFY_SUBSCRIBE_BYTES, IntroNotifySubscribe, MAILBOX_NOTIFY_SUBSCRIBE_BYTES,
+    MailboxNotifySubscribe, NotifyKind, NotifySubscribe,
 };
 
 use super::super::read_subscribe;
@@ -67,16 +68,24 @@ async fn an_intro_subscribe_is_97_bytes() {
 
 #[tokio::test]
 async fn bytes_after_the_layout_are_left_unread() {
-    for (kind, mut bytes) in [
-        (NotifyKind::Mailbox, mailbox_bytes()),
-        (NotifyKind::Intro, intro_bytes()),
+    for (kind, mut bytes, layout) in [
+        (
+            NotifyKind::Mailbox,
+            mailbox_bytes(),
+            MAILBOX_NOTIFY_SUBSCRIBE_BYTES,
+        ),
+        (
+            NotifyKind::Intro,
+            intro_bytes(),
+            INTRO_NOTIFY_SUBSCRIBE_BYTES,
+        ),
     ] {
         bytes.extend([0xee; 500]);
         let mut stream = Cursor::new(bytes);
         read_subscribe(&mut stream, kind, never()).await.unwrap();
         assert_eq!(
             stream.position(),
-            u64::try_from(kind.subscribe_bytes()).unwrap(),
+            u64::try_from(layout).unwrap(),
             "{kind:?}"
         );
     }

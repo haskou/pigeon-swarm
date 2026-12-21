@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-key-protection-charter"
+description = "The key protection charter: the argument of the key protection callees of the crypto, store and platform crates, made only by the one crate that enables its feature `mint`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004 section 3 and section 13.3: a leaf with no dependency and no build
+# script. Only `pigeon-crypto`, `pigeon-platform`, `pigeon-store` (the callees,
+# which take it) and `pigeon-key-protection` (the one caller) may depend on it:
+# `ALLOWED_EDGES` of `tools/guards/metadata_check.py` and the `wrappers` row of
+# `deny.toml` refuse every other edge of any kind.
+[dependencies]
+
+[features]
+# The one constructor of a charter. Only `pigeon-key-protection` enables it on a
+# normal edge; the callees enable it under `[dev-dependencies]` for their
+# integration tests only, and a product build of each one alone has no
+# constructor (`tools/dev/product-member-check.sh`).
+mint = []

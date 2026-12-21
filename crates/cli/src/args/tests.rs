@@ -9,13 +9,14 @@
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
+use pigeon_sdk::node_address::ThirdPartyAddresses;
 use pigeon_sdk::profile::FirstRunChoice;
 use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting};
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
-    CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs, ReceiveArgs,
-    RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
+    Cli, Command, CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs,
+    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -56,6 +57,13 @@ fn add_contact(arguments: &[&str]) -> AddContactArgs {
     }
 }
 
+fn accept_invitation(arguments: &[&str]) -> AcceptInvitationArgs {
+    match parse(arguments).unwrap().command {
+        Command::AcceptInvitation(args) => args,
+        other => panic!("not accept-invitation: {other:?}"),
+    }
+}
+
 fn create_identity(arguments: &[&str]) -> CreateIdentityArgs {
     match parse(arguments).expect("a valid `create-identity`").command {
         Command::CreateIdentity(args) => args,
@@ -84,6 +92,13 @@ fn unlock(arguments: &[&str]) -> UnlockArgs {
     }
 }
 
+fn node_id(arguments: &[&str]) -> NodeIdArgs {
+    match parse(arguments).expect("a valid `node-id`").command {
+        Command::NodeId(args) => args,
+        other => panic!("not a `node-id`: {other:?}"),
+    }
+}
+
 fn change_arguments(arguments: &[&str]) -> ChangePasswordArgs {
     match parse(arguments).expect("a valid `change-password`").command {
         Command::ChangePassword(args) => args,
@@ -105,7 +120,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_nineteen_commands() {
+fn the_program_has_exactly_the_twenty_one_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -115,6 +130,7 @@ fn the_program_has_exactly_the_nineteen_commands() {
     assert_eq!(
         names,
         [
+            "accept-invitation",
             "add-contact",
             "answer-change",
             "approve-link",
@@ -125,6 +141,7 @@ fn the_program_has_exactly_the_nineteen_commands() {
             "forget-key-store-attempts",
             "history-retention",
             "link-device",
+            "node-id",
             "publish-device-list",
             "receive",
             "reconfirm",
@@ -168,12 +185,24 @@ fn help_and_version_are_requests_not_commands() {
     assert_eq!(refusal(&["send", "--help"]).kind(), ErrorKind::DisplayHelp);
 }
 
+/// The one flag that reads the environment: the setting of the addresses someone else wrote.
+const SWITCH: &str = "allow_internal_addresses";
+
 #[test]
-fn no_flag_of_any_command_is_bound_to_the_environment() {
+fn only_the_switch_of_internal_addresses_is_bound_to_the_environment() {
     let mut command = Cli::command();
     command.build();
     for subcommand in command.get_subcommands() {
         for argument in subcommand.get_arguments() {
+            if argument.get_id() == SWITCH {
+                assert_eq!(
+                    argument.get_env().and_then(|name| name.to_str()),
+                    Some("PIGEON_ALLOW_INTERNAL_ADDRESSES"),
+                    "`{}`",
+                    subcommand.get_name()
+                );
+                continue;
+            }
             assert!(
                 argument.get_env().is_none(),
                 "`{}` of `{}` reads the environment",
@@ -502,6 +531,66 @@ fn add_contact_takes_no_node_and_no_network() {
         let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
     }
+}
+
+// ---- accept-invitation ------------------------------------------------------
+
+#[test]
+fn accept_invitation_reads_the_profile_the_network_and_the_path_or_a_dash() {
+    let args = accept_invitation(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "7075626c6963",
+        "--password-file",
+        "pass",
+        "invitation.txt",
+    ]);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.network.0, b"public");
+    assert_eq!(args.invitation, path("invitation.txt"));
+
+    let from_input = accept_invitation(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "-",
+    ]);
+    assert_eq!(from_input.invitation, path("-"));
+}
+
+#[test]
+fn accept_invitation_requires_a_profile_a_network_and_an_invitation() {
+    for arguments in [
+        vec!["accept-invitation", "--network", "70", "-"],
+        vec!["accept-invitation", "--profile", "p", "-"],
+        vec!["accept-invitation", "--profile", "p", "--network", "70"],
+    ] {
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn accept_invitation_takes_no_node() {
+    let error = refusal(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--node",
+        "x",
+        "-",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- verify and reconfirm -------------------------------------------------
@@ -1523,11 +1612,25 @@ fn the_linking_commands_take_no_password_code_check_code_or_answer_argument() {
     for (name, wanted) in [
         (
             "link-device",
-            ["help", "node", "password_file", "password_only", "profile"],
+            &[
+                "allow_internal_addresses",
+                "help",
+                "node",
+                "password_file",
+                "password_only",
+                "profile",
+            ][..],
         ),
         (
             "approve-link",
-            ["help", "network", "node", "password_file", "profile"],
+            &[
+                "allow_internal_addresses",
+                "help",
+                "network",
+                "node",
+                "password_file",
+                "profile",
+            ][..],
         ),
     ] {
         let subcommand = command.find_subcommand(name).expect("the command exists");
@@ -1540,8 +1643,243 @@ fn the_linking_commands_take_no_password_code_check_code_or_answer_argument() {
         assert!(
             subcommand
                 .get_arguments()
+                .filter(|argument| argument.get_id() != SWITCH)
                 .all(|argument| argument.get_env().is_none()),
             "{name} reads the environment"
         );
     }
+}
+
+// ---- node-id -----------------------------------------------------------------
+
+#[test]
+fn node_id_takes_a_name_and_a_port_as_its_one_argument() {
+    let args = node_id(&["node-id", "node.example.org:2049"]);
+    assert_eq!(args.endpoint.host(), "node.example.org");
+    assert_eq!(args.endpoint.port(), 2049);
+}
+
+#[test]
+fn node_id_keeps_an_ipv4_address_as_an_address() {
+    let args = node_id(&["node-id", "192.0.2.7:4001"]);
+    assert_eq!(
+        args.endpoint.multiaddr().to_string(),
+        "/ip4/192.0.2.7/tcp/4001"
+    );
+}
+
+#[test]
+fn node_id_refuses_what_the_typed_address_of_the_sdk_refuses_with_its_message() {
+    // The case table of the grammar is in `pigeon-sdk`; this is the one wiring case.
+    let error = refusal(&["node-id", "node.example.org"]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(
+        error.to_string().contains("the node address has no port"),
+        "{error}"
+    );
+}
+
+#[test]
+fn node_id_without_an_address_or_with_a_second_one_is_refused() {
+    assert_eq!(
+        refusal(&["node-id"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    assert_eq!(
+        refusal(&["node-id", "a.example:1", "b.example:2"]).kind(),
+        ErrorKind::UnknownArgument
+    );
+}
+
+#[test]
+fn node_id_takes_no_profile_password_file_or_node_flag() {
+    for flag in ["--profile", "--password-file", "--node", "--peer"] {
+        assert_eq!(
+            refusal(&["node-id", "a.example:1", flag, "x"]).kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+}
+
+// ---- --allow-internal-addresses ---------------------------------------------
+
+/// A valid command line of each command that dials, without the switch.
+const DIALING_COMMANDS: [&[&str]; 10] = [
+    &[
+        "send",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c.card",
+    ],
+    &[
+        "resend",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--to",
+        "c.card",
+    ],
+    &[
+        "receive",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+        "--card-out",
+        "me.card",
+    ],
+    &["add-contact", "--profile", "p.db", "--card", "c.card"],
+    &[
+        "create-identity",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ],
+    &["recover", "--profile", "p.db", "--node", NODE],
+    &[
+        "revoke-device",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--device",
+        "42",
+    ],
+    &["publish-device-list", "--profile", "p.db", "--node", NODE],
+    &["link-device", "--profile", "p.db", "--node", NODE],
+    &[
+        "approve-link",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ],
+];
+
+/// The setting that `command` carries, for the commands that dial.
+fn third_party_of(command: &Command) -> ThirdPartyAddresses {
+    match command {
+        Command::Send(args) => args.dial.third_party,
+        Command::Resend(args) => args.dial.third_party,
+        Command::Receive(args) => args.dial.third_party,
+        Command::AddContact(args) => args.dial.third_party,
+        Command::CreateIdentity(args) => args.dial.third_party,
+        Command::Recover(args) => args.dial.third_party,
+        Command::RevokeDevice(args) => args.dial.third_party,
+        Command::PublishDeviceList(args) => args.dial.third_party,
+        Command::LinkDevice(args) => args.dial.third_party,
+        Command::ApproveLink(args) => args.dial.third_party,
+        other => panic!("`{other:?}` does not dial an address someone else wrote"),
+    }
+}
+
+#[test]
+fn the_flag_admits_internal_addresses_for_every_command_that_dials_wherever_it_stands() {
+    for line in DIALING_COMMANDS {
+        let after = [line, &["--allow-internal-addresses"]].concat();
+        let before = [&["--allow-internal-addresses"], line].concat();
+        for arguments in [after, before] {
+            let command = parse(&arguments).expect("a valid command line").command;
+            assert_eq!(
+                third_party_of(&command),
+                ThirdPartyAddresses::AdmitInternal,
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_flag_takes_no_value() {
+    for value in ["maybe", "true"] {
+        let argument = format!("--allow-internal-addresses={value}");
+        let mut arguments = DIALING_COMMANDS[0].to_vec();
+        arguments.push(&argument);
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::TooManyValues,
+            "{value}"
+        );
+    }
+}
+
+/// Set only in the children that [`the_variable_sets_the_switch_the_way_the_flag_does`] starts.
+const CHILD_MARKER: &str = "PIGEON_CLI_ARGS_TEST_CHILD";
+/// The test the children run.
+const CHILD_TEST: &str = "args::tests::the_setting_the_environment_gives";
+
+/// The child side: prints what the command lines of [`DIALING_COMMANDS`] read under the variable
+/// of its environment. It returns at once outside a child.
+#[test]
+fn the_setting_the_environment_gives() {
+    if std::env::var_os(CHILD_MARKER).is_none() {
+        return;
+    }
+    for line in DIALING_COMMANDS {
+        match parse(line) {
+            Ok(cli) => println!("setting={:?}", third_party_of(&cli.command)),
+            Err(error) => println!("refused={:?}", error.kind()),
+        }
+    }
+}
+
+/// What the child prints for every command, with the variable set to `value` (unset for `None`).
+fn lines_under(value: Option<&str>) -> Vec<String> {
+    let mut variables = vec![(CHILD_MARKER, "1")];
+    let mut removed = Vec::new();
+    match value {
+        Some(value) => variables.push(("PIGEON_ALLOW_INTERNAL_ADDRESSES", value)),
+        None => removed.push("PIGEON_ALLOW_INTERNAL_ADDRESSES"),
+    }
+    let output = pigeon_test_support::child_test::run_child_test(CHILD_TEST, &variables, &removed);
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        // The harness starts the output of the test on the line of its name.
+        .filter_map(|line| {
+            let start = line.find("setting=").or_else(|| line.find("refused="))?;
+            Some(line[start..].to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_variable_sets_the_switch_the_way_the_flag_does() {
+    for (value, expected) in [
+        (None, "setting=PublicOnly"),
+        (Some("true"), "setting=AdmitInternal"),
+        (Some("false"), "setting=PublicOnly"),
+    ] {
+        let lines = lines_under(value);
+        assert_eq!(lines.len(), DIALING_COMMANDS.len(), "{value:?}: {lines:?}");
+        assert!(
+            lines.iter().all(|line| line == expected),
+            "{value:?}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn a_variable_that_is_not_a_truth_value_is_refused_for_every_command() {
+    let lines = lines_under(Some("maybe"));
+    assert_eq!(lines.len(), DIALING_COMMANDS.len(), "{lines:?}");
+    assert!(
+        lines.iter().all(|line| line == "refused=InvalidValue"),
+        "{lines:?}"
+    );
 }

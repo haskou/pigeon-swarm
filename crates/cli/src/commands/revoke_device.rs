@@ -24,12 +24,13 @@ use pigeon_platform::{
 use pigeon_sdk::{
     Profile, Revoked, UserAuthorization,
     directory::DirectoryClient,
+    node_address::ThirdPartyAddresses,
     port::{DirectoryConnector, DirectoryNode},
 };
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
-use super::{CommandError, publish_device_list::Publication};
+use super::{CommandError, connector, publish_device_list::Publication};
 use crate::{args::RevokeDeviceArgs, input::read_password_line};
 
 pub(in crate::commands) mod answer;
@@ -82,7 +83,7 @@ pub fn revoke_device<S: Read + SecretLines>(
     let revoked = runtime.block_on(async {
         // Before the authorization is spent: a node that cannot be reached
         // signs nothing.
-        let mut directory = connect(&args.node).await?;
+        let mut directory = connect(&args.node, args.dial.third_party).await?;
         publish(profile, authorization, &mut directory, &target).await
     })?;
     let publication = if revoked.published {
@@ -163,8 +164,9 @@ pub(in crate::commands) fn wrong_password(error: pigeon_sdk::ProfileError) -> Co
 /// [`CommandError::NodeUnreachable`]: nothing was signed.
 pub(in crate::commands) async fn connect(
     node: &str,
+    third_party: ThirdPartyAddresses,
 ) -> Result<DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>, CommandError> {
-    let connected = Libp2pConnector
+    let connected = connector(&[node], third_party)
         .connect_directory(node)
         .await
         .map_err(|error| CommandError::NodeUnreachable(error.into()))?;

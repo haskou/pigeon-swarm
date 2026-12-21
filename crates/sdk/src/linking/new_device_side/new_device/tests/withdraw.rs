@@ -110,8 +110,8 @@ async fn a_restart_found_by_a_read_that_a_cancel_met_shows_no_new_code_and_withd
     );
     assert_eq!(
         scene.node.closed(),
-        1,
-        "the restarted invitation is withdrawn"
+        2,
+        "the old invitation is closed by the restart, the restarted one by the cancel"
     );
     assert_eq!(scene.linking.state(), LinkingState::Over);
 }

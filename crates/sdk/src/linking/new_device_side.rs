@@ -26,7 +26,7 @@ pub(in crate::linking) use self::receive::{SealReplyError, judge_blob};
 pub use self::{
     invitation::{Invitation, Phase, PollOutcome},
     new_device::{
-        CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, FreshDeviceList,
+        CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes,
         LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
         NodeAddresses, NotSent, ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
         WaitEnd, WaitStep, Watch, WipeReason, Withdrawal,

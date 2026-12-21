@@ -35,7 +35,7 @@ use super::{
 use crate::clock::{Clock as _, SystemClock};
 use crate::keystore::{
     Availability, FactorSource as _, FactorSourceError, HardwareInput, KeyLocator, Removal,
-    T1Value, os_keychain_source, retires_the_record,
+    T1Value, os_keychain_source_ungated, retires_the_record,
 };
 
 /// The method of every search of the adapter: the mark reads, the name search and
@@ -360,14 +360,14 @@ pub(super) fn read_answer(
     locator: &KeyLocator,
 ) -> (Result<usize, FactorSourceError>, [u8; T1Value::LEN]) {
     let mut out = a_new_buffer();
-    let answer = os_keychain_source().raw_output(locator, HardwareInput::Stored, &mut out);
+    let answer = os_keychain_source_ungated().raw_output(locator, HardwareInput::Stored, &mut out);
     let left = out.bytes().try_into().expect("a buffer of 32 bytes");
     (answer, left)
 }
 
 /// A removal through the public source.
 pub(super) fn removal_of(locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
-    os_keychain_source().remove(locator)
+    os_keychain_source_ungated().remove(locator)
 }
 
 /// A name of another boot carrying `store`, planted in the live database past the
@@ -589,11 +589,11 @@ fn without_a_switch_every_operation_sends_exactly_the_ruled_calls() {
     let attempt = a_prepared_locator();
     let tag = name_in(&attempt).store_tag();
 
-    let (prepared, prepare) = calls_of(|| os_keychain_source().prepare_locator().is_ok());
+    let (prepared, prepare) = calls_of(|| os_keychain_source_ungated().prepare_locator().is_ok());
     let (created, create) = calls_of(|| store_value(&attempt, MARKER_VALUE));
     let (read, present_read) = calls_of(|| read_answer(&attempt));
     let (removed, present_removal) = calls_of(|| removal_of(&attempt));
-    let (availability, available) = calls_of(|| os_keychain_source().available());
+    let (availability, available) = calls_of(|| os_keychain_source_ungated().available());
 
     assert!(prepared, "prepare names the next item");
     assert_eq!(created, Ok(()));

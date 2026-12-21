@@ -294,7 +294,7 @@ pub fn negative_control_enabling(
             hits.push(ConfigHit {
                 line: index + 1,
                 detail: format!(
-                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto or pigeon-sdk may turn it on, on the command line, and only their own manifest may define it (`pigeon-sdk` as exactly `[]`)"
+                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only the clippy control test of pigeon-crypto or pigeon-node may turn it on, on the command line, and only their own manifest may define it (`pigeon-node` as exactly `[]`)"
                 ),
             });
         }
@@ -457,7 +457,7 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn only_the_crypto_and_sdk_manifests_may_define_the_negative_control_feature() {
+    fn only_the_crypto_and_node_manifests_may_define_the_negative_control_feature() {
         let defined = "[features]\nlint-negative-controls = [\"dep:argon2\"]\n\n[[example]]\nname = \"x\"\nrequired-features = [\"lint-negative-controls\"]\n";
         assert!(
             feature_lines(defined, "pigeon-crypto").is_empty(),
@@ -474,11 +474,11 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn the_sdk_manifest_may_define_the_feature_only_as_an_empty_list() {
+    fn the_node_manifest_may_define_the_feature_only_as_an_empty_list() {
         let allowed = "[features]\nlint-negative-controls = []\n\n[[example]]\nname = \"x\"\nrequired-features = [\"lint-negative-controls\"]\n";
-        assert!(feature_lines(allowed, "pigeon-sdk").is_empty(), "the pass");
+        assert!(feature_lines(allowed, "pigeon-node").is_empty(), "the pass");
         let spaced = "[features]\nlint-negative-controls = [ ]  # nothing\n";
-        assert!(feature_lines(spaced, "pigeon-sdk").is_empty(), "spaced");
+        assert!(feature_lines(spaced, "pigeon-node").is_empty(), "spaced");
         for (text, line) in [
             (
                 "[features]\nlint-negative-controls = [\"pigeon-crypto/lint-negative-controls\"]\n",
@@ -493,7 +493,7 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
             ("[features]\nlint-negative-controls = true\n", 2),
             ("[features]\nlint-negative-controls\n", 2),
         ] {
-            assert_eq!(feature_lines(text, "pigeon-sdk"), vec![line], "{text}");
+            assert_eq!(feature_lines(text, "pigeon-node"), vec![line], "{text}");
         }
     }
 
@@ -524,19 +524,19 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
             ),
         ] {
             assert_eq!(feature_lines(text, "pigeon-crypto"), vec![line], "{text}");
-            assert_eq!(feature_lines(text, "pigeon-sdk"), vec![line], "{text}");
+            assert_eq!(feature_lines(text, "pigeon-node"), vec![line], "{text}");
         }
     }
 
     #[test]
-    fn a_crate_outside_the_list_cannot_enable_the_feature_of_the_sdk() {
+    fn a_crate_outside_the_list_cannot_enable_the_feature_of_the_node() {
         for (text, line) in [
             (
-                "[dependencies]\npigeon-sdk = { path = \"../sdk\", features = [\"lint-negative-controls\"] }\n",
+                "[dependencies]\npigeon-node = { path = \"../node\", features = [\"lint-negative-controls\"] }\n",
                 2,
             ),
             (
-                "[features]\nfixture = [\"pigeon-sdk/lint-negative-controls\"]\n",
+                "[features]\nfixture = [\"pigeon-node/lint-negative-controls\"]\n",
                 2,
             ),
             ("[features]\nlint-negative-controls = []\n", 2),
@@ -552,10 +552,10 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn the_list_of_negative_control_crates_is_exactly_crypto_and_sdk() {
+    fn the_list_of_negative_control_crates_is_exactly_crypto_and_node() {
         assert_eq!(
             NEGATIVE_CONTROL_CRATES,
-            ["pigeon-crypto", "pigeon-sdk"],
+            ["pigeon-crypto", "pigeon-node"],
             "a third crate is a reviewed change of the closed list"
         );
     }

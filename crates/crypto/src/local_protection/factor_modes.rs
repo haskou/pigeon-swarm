@@ -17,6 +17,7 @@ pub mod os_keychain;
 #[cfg(test)]
 mod tests;
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::capability::{NoPasswordCapability, Presence};
 use pigeon_platform::keystore::{FactorKind, FactorSource, KeyLocator};
 
@@ -162,6 +163,18 @@ pub fn create_with_factor(
     seed: &Seed,
     clock: &dyn Clock,
     environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+    create_with_factor_ungated(password, access, seed, clock, environment)
+}
+
+/// [`create_with_factor`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn create_with_factor_ungated(
+    password: Option<&Password>,
+    access: FactorAccess<'_>,
+    seed: &Seed,
+    clock: &dyn Clock,
+    environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
     if password.is_some_and(|password| !password.is_for_set()) {
         return Err(LocalProtectionError::PasswordNotForSet);
@@ -215,6 +228,18 @@ pub fn unlock_with_factor(
     access: FactorAccess<'_>,
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_with_factor_ungated(wrapped, password, access, ram, environment)
+}
+
+/// [`unlock_with_factor`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn unlock_with_factor_ungated(
+    wrapped: &WrappedRootKey,
+    password: Option<&Password>,
+    access: FactorAccess<'_>,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
     let wrap = &wrapped.0;
     let factor = gated_factor(
@@ -243,7 +268,7 @@ pub fn unlock_with_factor_for_tests(
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
-    unlock_with_factor(wrapped, password, access, ram, environment)
+    unlock_with_factor_ungated(wrapped, password, access, ram, environment)
 }
 
 /// Changes the password of a password-and-factor wrap: opens `current` with
@@ -259,6 +284,18 @@ pub fn unlock_with_factor_for_tests(
 /// anything); [`LocalProtectionError::InputsDoNotMatchMode`] when `current`
 /// is not a password-and-factor wrap; and as [`unlock_with_factor`].
 pub fn change_password_with_factor(
+    current: &WrappedRootKey,
+    old_password: &Password,
+    new_password: &Password,
+    access: FactorAccess<'_>,
+    environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<WrappedRootKey, LocalProtectionError> {
+    change_password_with_factor_ungated(current, old_password, new_password, access, environment)
+}
+
+/// [`change_password_with_factor`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn change_password_with_factor_ungated(
     current: &WrappedRootKey,
     old_password: &Password,
     new_password: &Password,

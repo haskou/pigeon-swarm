@@ -23,6 +23,7 @@ use std::{
 
 use common::{NodeProcess, WAIT};
 use pigeon_node::{
+    config::MailboxAdmissionMode,
     status::{NodeStatus, STATUS_FILE, unix_now},
     status_file::write_status,
 };
@@ -67,9 +68,10 @@ fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u6
         updated_unix_secs: unix_now(&SystemClock) - age_secs,
         listen_addresses,
         store_writable,
-        admission_open: true,
+        admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 0,
     };
     write_status(dir, &status).unwrap();
 }
@@ -274,7 +276,7 @@ fn a_running_node_reports_its_admission_and_mailbox_counts_in_health() {
     };
     run(&[], "healthy admission=closed mailboxes=0");
     run(
-        &["--allow-new-mailboxes", "--max-mailboxes", "5"],
+        &["--mailbox-admission", "open", "--max-mailboxes", "5"],
         "healthy admission=open mailboxes=0/5",
     );
 }

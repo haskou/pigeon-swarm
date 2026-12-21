@@ -6,13 +6,14 @@
 //!
 //! The rules of a record are `pigeon-crypto`'s, in two steps kept apart: the signature
 //! (`verify_before_lock`, run by every adapter before it takes its lock) and the floor
-//! (`decide_verified`, applied under the lock with the admission policy and the quota, and
-//! again inside the write transaction, which is the decision that stores). The second step
-//! takes a [`VerifiedMailboxRegistration`], a type only `pigeon-crypto` mints. A refusal and a
-//! repeat open no write transaction; a new version of a held mailbox is bounded per prefix by
-//! the `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
+//! (`decide_verified`, applied under the lock and again inside the write transaction, which is
+//! the decision that stores). The second step takes a [`VerifiedMailboxRegistration`], a type
+//! only `pigeon-crypto` mints. The order of admission of an id the registry does not hold is
+//! written once, at `admit_new`. A new version of a held mailbox is bounded per prefix by the
+//! `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
 //! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's registry;
-//! [`MemoryMailboxRegistry`] is for unit tests.
+//! [`MemoryMailboxRegistry`] is for unit tests. The admission policy, the share of a source key
+//! and the rates live below this port, in `admission`, `prefix_share` and `rate`.
 
 use std::{
     collections::HashMap,
@@ -20,6 +21,7 @@ use std::{
 };
 
 use pigeon_crypto::{
+    admission_token::AdmissionTokenHash,
     error::MailboxRegistrationError,
     mailbox_registration::{
         MailboxRegistration, RegistrationOutcome, VerifiedMailboxRegistration, VersionFloor,
@@ -28,12 +30,17 @@ use pigeon_crypto::{
 use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{
-    registration::{
-        AdmissionPolicy,
-        rate::{MailboxCommitBuckets, commit_clock},
-    },
+    connection_gate::{LevelCaps, SourceKeys},
     store::StoreError,
 };
+use prefix_share::{PrefixShare, share_caps_of};
+use rate::{MailboxCommitBuckets, commit_clock};
+
+mod admission;
+pub mod prefix_share;
+pub mod rate;
+
+pub use admission::{Admission, AdmissionPolicy};
 
 /// What the registry holds for a mailbox id, owned (the borrowed form is
 /// [`VersionFloor`]).
@@ -67,10 +74,14 @@ impl StoredFloor {
 /// Why a record was not stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterRefusal {
-    /// The mailbox is new here and the owner does not admit new mailboxes.
+    /// The mailbox is new here and the owner does not admit it: the node is
+    /// closed, or it admits by token and the request carried none that is known,
+    /// unspent and unexpired (one refusal for each of those, so a prober learns
+    /// nothing about which tokens exist).
     Closed,
     /// The mailbox is new here and the registry already holds the most
-    /// mailboxes allowed; nothing was removed to make room.
+    /// mailboxes allowed, or (open node) its source key holds its share;
+    /// nothing was removed to make room.
     QuotaExceeded,
     /// The record would be stored, but its mailbox has used the commits its
     /// bucket allows for now; it can be sent again later. Answered
@@ -99,8 +110,13 @@ pub enum RegisterOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
     /// Store the record for an id the registry did not hold (a tombstone, if
-    /// any, goes away: the record's version is above it).
-    Insert,
+    /// any, goes away: the record's version is above it). `spend` is the token
+    /// of a token node, spent in the same write.
+    Insert {
+        /// The admission token this registration spends, if the node admits by
+        /// token.
+        spend: Option<AdmissionTokenHash>,
+    },
     /// Replace the held record by this higher version.
     Replace,
     /// Keep what is held: the same record again.
@@ -160,76 +176,125 @@ pub(crate) fn verify_before_lock(
     })
 }
 
+/// What the accept rule reads from an adapter. Each method is called at most
+/// once and only when the rule needs it, so a refusal found early costs nothing
+/// later (ADR 0021 section 2.14).
+pub(crate) trait DecisionReads {
+    /// The number of mailboxes held right now. Called only for a record that is
+    /// a new version of an id that is not held, once the owner's mode and token
+    /// admit it. A record refused for the quota pays the count too, but the
+    /// adapter keeps it (`SQLite`: the count of the last read and the
+    /// `data_version` it was read at, so the refusal runs no scan under the
+    /// store lock).
+    ///
+    /// # Errors
+    /// The error of the backend.
+    fn count_registered(&mut self) -> Result<u64, StoreError>;
+
+    /// Whether the registry holds `token`, unspent and unexpired at `now_ms`.
+    /// A read: nothing is spent here, and a token never opens a write
+    /// transaction.
+    ///
+    /// # Errors
+    /// The error of the backend.
+    fn token_admits(&mut self, token: &AdmissionTokenHash, now_ms: u64)
+    -> Result<bool, StoreError>;
+
+    /// Whether `source` may take one more mailbox under `caps`, its share at each level (open
+    /// nodes).
+    fn share_has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool;
+
+    /// Whether the commit bucket of the mailbox takes this version now. It is
+    /// pure and called only for a decision to store: a repeat or a refusal never
+    /// reads the bucket, so an empty bucket changes no other answer. The adapter
+    /// charges the bucket after the commit and marks a `CommitRate` refusal,
+    /// both under its lock, never here.
+    fn has_commit_token(&mut self) -> bool;
+}
+
 /// The accept rule of a registry after the signature, shared by every adapter:
 /// the record against the floor, then admission for an id that is not held.
 /// It does no signature work.
 ///
-/// `count_registered` returns the number of mailboxes held right now. It is
-/// called at most once, and only when the record is a new version, is for an id
-/// that is not held, and the owner admits new mailboxes: every refusal before
-/// that point (floor, repeat, closed node) and a new version of a held record
-/// cost no count. A record refused for the quota pays the count too, but the
-/// adapter keeps it (`SQLite`: the count of the last read and the
-/// `data_version` it was read at, so the refusal runs no scan under the store
-/// lock, ADR 0021 section 2.14). A record for an id that is held is never
-/// counted against the quota or the admission switch; a record for an id with
-/// only a tombstone is a new mailbox again.
-///
-/// `has_commit_token` asks the commit bucket of the mailbox (the adapter's
-/// `MailboxCommitBuckets`, for the version of the record). It is pure, and
-/// called only for a decision to store (`Insert` or `Replace`) after
-/// admission: a repeat or a refusal never reads the bucket, so an empty bucket
-/// changes no other answer. `false` makes the decision
-/// [`RegisterRefusal::CommitRate`]. The adapter charges the bucket after the
-/// commit and marks a `CommitRate` refusal, both under its lock, never here.
+/// A record for an id that is held is never counted against the quota, the
+/// token or the share; a record for an id with only a tombstone is a new
+/// mailbox again. Admission of a new id is [`admit_new`].
 ///
 /// # Errors
-/// The error of `count_registered`, when it is called and fails.
+/// The error of a read, when it is called and fails.
 pub(crate) fn decide_verified(
     verified: &VerifiedMailboxRegistration,
     floor: &StoredFloor,
-    count_registered: impl FnOnce() -> Result<u64, StoreError>,
-    admission: AdmissionPolicy,
-    has_commit_token: impl FnOnce() -> bool,
+    admission: &Admission,
+    reads: &mut impl DecisionReads,
 ) -> Result<Decision, StoreError> {
     let decision = match verified.check_floor(&floor.as_floor()) {
         Err(error) => return Ok(Decision::Refuse(RegisterRefusal::Record(error))),
         Ok(RegistrationOutcome::Repeat) => return Ok(Decision::Keep),
         Ok(RegistrationOutcome::Newer) => match floor {
             StoredFloor::Held(_) => Decision::Replace,
-            StoredFloor::Unset | StoredFloor::Tombstone { .. } => {
-                admit_new(count_registered, admission)?
-            }
+            StoredFloor::Unset | StoredFloor::Tombstone { .. } => admit_new(admission, reads)?,
         },
     };
-    let stores = matches!(decision, Decision::Insert | Decision::Replace);
-    Ok(if stores && !has_commit_token() {
+    let stores = matches!(decision, Decision::Insert { .. } | Decision::Replace);
+    Ok(if stores && !reads.has_commit_token() {
         Decision::Refuse(RegisterRefusal::CommitRate)
     } else {
         decision
     })
 }
 
+/// Admission of an id the registry does not hold, after the signature and the floor. The
+/// first refusal wins, in this order:
+///
+/// 1. the mode: a closed node refuses (`Closed`);
+/// 2. on a token node, a token that is present, known and unexpired; any other token, or none,
+///    is `Closed` too, one answer for every reason;
+/// 3. the most mailboxes (`QuotaExceeded`);
+/// 4. on an open node, the share of the source key (`QuotaExceeded`);
+/// 5. the commit bucket of the mailbox (`CommitRate`, checked by [`decide_verified`]), then
+///    the write that stores the record and, on a token node, spends the token.
+///
+/// The token is looked at only on a token node and only for a new id, so a replace and a
+/// repeat never spend one.
 fn admit_new(
-    count_registered: impl FnOnce() -> Result<u64, StoreError>,
-    admission: AdmissionPolicy,
+    admission: &Admission,
+    reads: &mut impl DecisionReads,
 ) -> Result<Decision, StoreError> {
-    Ok(match admission {
-        AdmissionPolicy::Closed => Decision::Refuse(RegisterRefusal::Closed),
-        AdmissionPolicy::Open { max_mailboxes } => {
-            if count_registered()? >= max_mailboxes.get() {
-                Decision::Refuse(RegisterRefusal::QuotaExceeded)
-            } else {
-                Decision::Insert
+    let (max_mailboxes, spend) = match admission.policy {
+        AdmissionPolicy::Closed => return Ok(Decision::Refuse(RegisterRefusal::Closed)),
+        AdmissionPolicy::Token { max_mailboxes } => {
+            let Some(token) = admission.token else {
+                return Ok(Decision::Refuse(RegisterRefusal::Closed));
+            };
+            if !reads.token_admits(&token, admission.now_ms)? {
+                return Ok(Decision::Refuse(RegisterRefusal::Closed));
             }
+            (max_mailboxes, Some(token))
         }
-    })
+        AdmissionPolicy::Open { max_mailboxes, .. } => (max_mailboxes, None),
+    };
+    if reads.count_registered()? >= max_mailboxes.get() {
+        return Ok(Decision::Refuse(RegisterRefusal::QuotaExceeded));
+    }
+    if let AdmissionPolicy::Open {
+        max_mailboxes,
+        prefix_divisor,
+    } = admission.policy
+        && !reads.share_has_room(
+            admission.source,
+            &share_caps_of(max_mailboxes, prefix_divisor),
+        )
+    {
+        return Ok(Decision::Refuse(RegisterRefusal::QuotaExceeded));
+    }
+    Ok(Decision::Insert { spend })
 }
 
 /// What `decide_verified` means for the caller of the port.
 pub(crate) const fn outcome_of(decision: Decision) -> RegisterOutcome {
     match decision {
-        Decision::Insert => RegisterOutcome::Registered,
+        Decision::Insert { .. } => RegisterOutcome::Registered,
         Decision::Replace => RegisterOutcome::Updated,
         Decision::Keep => RegisterOutcome::AlreadyRegistered,
         Decision::Refuse(refusal) => RegisterOutcome::Refused(refusal),
@@ -238,18 +303,20 @@ pub(crate) const fn outcome_of(decision: Decision) -> RegisterOutcome {
 
 /// Port: the registration record of each mailbox and the floor behind it.
 pub trait MailboxRegistry: Send + Sync {
-    /// Applies the accept rule of ADR 0021 section 2.3 to `record` and stores
-    /// it when it passes. The signature is checked first, before the adapter
-    /// takes any lock; the decision that stores the record, the quota count and
-    /// the write are one atomic step, so concurrent callers cannot store two
-    /// records of one version or overshoot the quota.
+    /// Applies the accept rule of ADR 0021 section 2.3 to `record`, a record a
+    /// client submitted, and stores it when it passes. The signature is checked
+    /// first, before the adapter takes any lock; the decision that stores the
+    /// record, the quota count, the share of the source key and the spend of
+    /// the admission token are one atomic step, so concurrent callers cannot
+    /// store two records of one version, overshoot the quota or spend a token
+    /// twice.
     ///
     /// # Errors
     /// [`StoreError`] when the backend fails; nothing was changed.
     fn register(
         &self,
         record: &MailboxRegistration,
-        admission: AdmissionPolicy,
+        admission: Admission,
     ) -> Result<RegisterOutcome, StoreError>;
 
     /// The registered record of the mailbox; `None` for an unknown mailbox or
@@ -301,6 +368,9 @@ struct MemoryState {
     records: HashMap<MailboxId, MailboxRegistration>,
     tombstones: HashMap<MailboxId, u64>,
     commits: MailboxCommitBuckets,
+    /// The admission tokens held, by hash, with their expiry in milliseconds.
+    tokens: HashMap<AdmissionTokenHash, u64>,
+    share: PrefixShare,
 }
 
 impl MemoryState {
@@ -318,11 +388,59 @@ impl MemoryState {
     }
 }
 
+/// What the accept rule reads from the in-memory registry: the maps of the
+/// state, with the record being decided.
+struct MemoryReads<'a> {
+    state: &'a mut MemoryState,
+    signed: &'a SignedRecord,
+}
+
+impl DecisionReads for MemoryReads<'_> {
+    fn count_registered(&mut self) -> Result<u64, StoreError> {
+        Ok(self.state.records.len() as u64)
+    }
+
+    fn token_admits(
+        &mut self,
+        token: &AdmissionTokenHash,
+        now_ms: u64,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .state
+            .tokens
+            .get(token)
+            .is_some_and(|expires_at_ms| *expires_at_ms > now_ms))
+    }
+
+    fn share_has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool {
+        self.state.share.has_room(source, caps)
+    }
+
+    fn has_commit_token(&mut self) -> bool {
+        self.state.commits.has_token(
+            self.signed.mailbox_id(),
+            self.signed.record().version(),
+            commit_clock(),
+        )
+    }
+}
+
 impl MemoryMailboxRegistry {
     /// An empty registry.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Holds an admission token (its hash) that is good until `expires_at_ms`,
+    /// as the issuing command of the node does in its file.
+    pub fn add_token(&self, token: AdmissionTokenHash, expires_at_ms: u64) {
+        self.state().tokens.insert(token, expires_at_ms);
+    }
+
+    /// Takes a token away, as `revoke` does; whether it was held.
+    pub fn revoke_token(&self, token: &AdmissionTokenHash) -> bool {
+        self.state().tokens.remove(token).is_some()
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, MemoryState> {
@@ -336,7 +454,7 @@ impl MailboxRegistry for MemoryMailboxRegistry {
     fn register(
         &self,
         record: &MailboxRegistration,
-        admission: AdmissionPolicy,
+        admission: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         let signed = match verify_before_lock(record) {
             Ok(signed) => signed,
@@ -345,25 +463,34 @@ impl MailboxRegistry for MemoryMailboxRegistry {
         let mut guard = self.state();
         let mailbox_id = *signed.mailbox_id();
         let floor = guard.floor(&mailbox_id);
-        let MemoryState {
-            records,
-            tombstones,
-            commits,
-        } = &mut *guard;
-        let version = signed.record().version();
         let decision = decide_verified(
             signed.verified(),
             &floor,
-            || Ok(records.len() as u64),
-            admission,
-            || commits.has_token(&mailbox_id, version, commit_clock()),
+            &admission,
+            &mut MemoryReads {
+                state: &mut guard,
+                signed: &signed,
+            },
         )?;
-        if matches!(decision, Decision::Insert | Decision::Replace) {
-            tombstones.remove(&mailbox_id);
-            records.insert(mailbox_id, *signed.record());
-            commits.charge(&mailbox_id, commit_clock());
-        } else if decision == Decision::Refuse(RegisterRefusal::CommitRate) {
-            commits.mark_refused(&mailbox_id, version);
+        let version = signed.record().version();
+        match decision {
+            Decision::Insert { spend } => {
+                if let Some(token) = spend {
+                    guard.tokens.remove(&token);
+                }
+                if matches!(admission.policy, AdmissionPolicy::Open { .. }) {
+                    guard.share.charge(admission.source, mailbox_id);
+                }
+            }
+            Decision::Refuse(RegisterRefusal::CommitRate) => {
+                guard.commits.mark_refused(&mailbox_id, version);
+            }
+            Decision::Replace | Decision::Keep | Decision::Refuse(_) => {}
+        }
+        if matches!(decision, Decision::Insert { .. } | Decision::Replace) {
+            guard.tombstones.remove(&mailbox_id);
+            guard.records.insert(mailbox_id, *signed.record());
+            guard.commits.charge(&mailbox_id, commit_clock());
         }
         Ok(outcome_of(decision))
     }
@@ -381,6 +508,7 @@ impl MailboxRegistry for MemoryMailboxRegistry {
             return Ok(false);
         };
         state.tombstones.insert(*mailbox_id, removed.version());
+        state.share.release(mailbox_id);
         Ok(true)
     }
 

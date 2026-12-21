@@ -21,6 +21,7 @@ mod holder;
 pub(crate) mod support;
 
 use faults::{LoggedWrites, OfAnotherKind, Write};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{ATTEMPT_LIST_MAX_LEN, RemoveAnywayError};
 use pigeon_platform::keystore::{
     FactorSourceError, KeyLocator, KeyLossReason, NameBoot, Removal, TemporaryReason,
@@ -78,7 +79,12 @@ fn a_t2_profile_with_its_database() -> Profile {
     let mut lock = profile.lock();
     profile
         .files(&PlatformFiles)
-        .create(&mut lock, &key_file(0x20), None)
+        .create(
+            &mut lock,
+            &key_file(0x20),
+            None,
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
     drop(lock);
     profile.with_database()
@@ -248,7 +254,8 @@ fn a_remove_anyway_refuses_a_malformed_list_another_lock_and_another_kind_byte_f
             files.remove_anyway(
                 &mut lock_of_another_database,
                 &store,
-                RemoveAnywayConfirmation::confirmed_by_the_user()
+                RemoveAnywayConfirmation::confirmed_by_the_user(&KeyProtectionCharter::mint()),
+                &KeyProtectionCharter::mint()
             ),
             Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase)),
             "{list:?}"
@@ -259,7 +266,8 @@ fn a_remove_anyway_refuses_a_malformed_list_another_lock_and_another_kind_byte_f
             files.remove_anyway(
                 &mut lock,
                 &store,
-                RemoveAnywayConfirmation::confirmed_by_the_user()
+                RemoveAnywayConfirmation::confirmed_by_the_user(&KeyProtectionCharter::mint()),
+                &KeyProtectionCharter::mint(),
             ),
             Err(StoreError::KeyFile(KeyFileError::KindMismatch)),
             "{list:?}"
@@ -587,7 +595,9 @@ fn the_preview_counts_the_candidates_and_writes_nothing() {
     let mut lock = profile.lock();
 
     assert_eq!(
-        profile.files(&files).remove_anyway_preview(&mut lock),
+        profile
+            .files(&files)
+            .remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint()),
         Ok(2)
     );
 
@@ -614,7 +624,7 @@ fn the_preview_counts_the_candidates_and_writes_nothing() {
     assert_eq!(
         profile
             .files(&PlatformFiles)
-            .remove_anyway_preview(&mut lock),
+            .remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint()),
         Ok(1),
         "the name the locator holds"
     );
@@ -623,7 +633,9 @@ fn the_preview_counts_the_candidates_and_writes_nothing() {
     let empty = Profile::new();
     let mut lock = empty.lock();
     assert_eq!(
-        empty.files(&PlatformFiles).remove_anyway_preview(&mut lock),
+        empty
+            .files(&PlatformFiles)
+            .remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint()),
         Ok(0)
     );
 }
@@ -639,7 +651,7 @@ fn the_preview_refuses_what_the_call_refuses() {
     assert_eq!(
         profile
             .files(&PlatformFiles)
-            .remove_anyway_preview(&mut lock_of_another_database),
+            .remove_anyway_preview(&mut lock_of_another_database, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
@@ -649,7 +661,7 @@ fn the_preview_refuses_what_the_call_refuses() {
     assert_eq!(
         profile
             .files(&PlatformFiles)
-            .remove_anyway_preview(&mut lock),
+            .remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
     );
     assert_eq!(
@@ -661,7 +673,7 @@ fn the_preview_refuses_what_the_call_refuses() {
     assert_eq!(
         profile
             .files(&PlatformFiles)
-            .remove_anyway_preview(&mut lock),
+            .remove_anyway_preview(&mut lock, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::AttemptListMalformed))
     );
     assert_eq!(profile.read(ATTEMPT_LIST), Some(vec![1, 0]));

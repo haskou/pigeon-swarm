@@ -102,6 +102,12 @@ wrappers = ["libsignal-protocol"]
 crate = "pigeon-keys:*"
 wrappers = ["pigeon-crypto", "pigeon-crypto-primitives"]
 
+# The key protection charter leaf (ADR 0004 section 13.3): the same row as the root `deny.toml` plus the
+# harness, which makes a charter with the feature `mint` to call the callees as the key protection does.
+[[bans.deny]]
+crate = "pigeon-key-protection-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-fuzz", "pigeon-key-protection", "pigeon-platform", "pigeon-store"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

@@ -25,6 +25,7 @@ use pigeon_proto::mailbox_v1::{ConfirmMailbox, MailboxBlobDigests, Put, WritePro
 use rusqlite::Connection;
 
 use super::*;
+use crate::nonce_source::tests::test_source;
 use crate::{
     mailbox_v1::{
         ConfirmParts, ConfirmService,
@@ -67,7 +68,8 @@ impl Confirming {
         let path = dir.path().join("mailboxes.db");
         let store = Arc::new(SqliteMailboxStore::open(&path, STORE_LIMITS).unwrap());
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
+        let challenges =
+            Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
         let reads = MailboxReadAuth::new(store.clone(), challenges).unwrap();
         let window = ReplayWindow::default();
         let writes = WriteService::new(WriteParts {
@@ -86,7 +88,7 @@ impl Confirming {
         })
         .unwrap();
         let service = MailboxV1Service::new(
-            RegistrationService::new(store.clone(), open(16)),
+            RegistrationService::new(store.clone(), open(16).policy, clock.clone()),
             Arc::new(reads),
             writes,
             store.clone(),
@@ -135,7 +137,7 @@ impl Confirming {
         )
         .unwrap();
         assert_eq!(
-            self.handle(&Request::Register(wire(&record))),
+            self.handle(&Request::Register(Register::without_token(wire(&record)))),
             Response::Register
         );
         reader

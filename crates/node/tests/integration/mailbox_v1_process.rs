@@ -63,7 +63,8 @@ async fn the_node_binary_registers_mailboxes_up_to_its_quota() {
         &[
             "--listen",
             "/ip4/127.0.0.1/tcp/0",
-            "--allow-new-mailboxes",
+            "--mailbox-admission",
+            "open",
             "--max-mailboxes",
             "1",
         ],
@@ -107,7 +108,8 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "4",
     ];
@@ -197,7 +199,8 @@ async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survive
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "4",
         "--put-replay-window-secs",

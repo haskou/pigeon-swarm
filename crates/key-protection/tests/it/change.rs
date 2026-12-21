@@ -6,10 +6,11 @@
 use std::io;
 
 use pigeon_crypto::{error::LocalProtectionError, password::Password};
+use pigeon_key_protection::test_support::shared_lock::SharedLock;
 use pigeon_key_protection::{
     change::{PasswordChange, change_password},
     error::KeyProtectionError,
-    held_lock::HeldLock,
+    held_lock::{FileLock, HeldLock},
     open::OpenIntent,
     test_support::{
         Script, TestPorts,
@@ -26,6 +27,7 @@ use crate::support::{
     self, KEY_FILE, LOCKED, PASSWORD, T1_LOCATOR, Tier, created_name, is_remove, key_files,
     open_at, sibling,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 const NEW_PASSWORD: &str = "a different good password";
 
@@ -189,7 +191,7 @@ fn a_key_file_that_claims_another_protection_than_the_open_one_is_refused_before
 fn a_handle_without_the_lock_changes_nothing() {
     let mut profile = support::create(Tier::PasswordOnly);
     let before = std::fs::read(sibling(&profile.path, KEY_FILE)).unwrap();
-    let mut shared = HeldLock::shared_for_tests();
+    let mut shared = SharedLock;
 
     let refused = change_password(
         &profile.files(),
@@ -262,10 +264,16 @@ fn a_key_file_of_a_hardware_kind_is_not_changed() {
     let path = profile.path.clone();
     let files = profile.files();
     let protection = profile.opened.protection;
-    let mut lock = profile.lock.into_profile_lock().unwrap();
+    let mut lock = Box::new(profile.lock).into_profile_lock().unwrap();
     let store = pigeon_key_protection::test_support::CountingKeyStore::new(Script::present());
     let (wrap, locator) = crate::unlock::hardware_wrap_and_locator();
-    let changed = files.change_kind(&mut lock, &wrap, Some(&locator), &store);
+    let changed = files.change_kind(
+        &mut lock,
+        &wrap,
+        Some(&locator),
+        &store,
+        &KeyProtectionCharter::mint(),
+    );
     assert!(changed.is_ok());
     let mut held = HeldLock::held(lock);
 

@@ -115,12 +115,12 @@ fn device_key(hex: &str) -> DeviceAuthPublicKey {
 }
 
 fn mailbox_subscribe(hex: &str) -> MailboxNotifySubscribe {
-    let layout = MailboxNotifyLayout::decode(&from_hex(hex)).expect("96 bytes");
+    let layout = MailboxNotifyLayout::from_array(&from_hex(hex).try_into().expect("96 bytes"));
     MailboxNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 
 fn intro_subscribe(hex: &str) -> IntroNotifySubscribe {
-    let layout = IntroNotifyLayout::decode(&from_hex(hex)).expect("97 bytes");
+    let layout = IntroNotifyLayout::from_array(&from_hex(hex).try_into().expect("97 bytes"));
     IntroNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 

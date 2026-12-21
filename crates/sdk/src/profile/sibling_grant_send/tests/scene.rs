@@ -19,7 +19,7 @@ use std::{
 use pigeon_core::{
     account::Account,
     payload::BlobSource,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -131,13 +131,12 @@ impl Household {
                 &TestClock,
             )
             .unwrap();
-            let batch = one_time_prekey_batch(
+            let batch = first_batch(
                 &account.batch_signer(profile.device_key_for_test()).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
                 PublicationRoom::check(0, 3).unwrap(),
-                &|_| false,
             )
             .unwrap();
             profile
@@ -308,7 +307,7 @@ impl Household {
             .keep_offered_records(
                 &self.account_id(),
                 &self.identity_doc,
-                &list,
+                list,
                 &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
             )
             .unwrap();
@@ -392,13 +391,12 @@ impl Household {
             &TestClock,
         )
         .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = first_batch(
             &account.batch_signer(&key).unwrap(),
             &mut records.private_prekeys,
             b"mesh node",
             FIRST_VERSION,
             PublicationRoom::check(0, 3).unwrap(),
-            &|_| false,
         )
         .unwrap();
         self.mesh.serve_bundle(

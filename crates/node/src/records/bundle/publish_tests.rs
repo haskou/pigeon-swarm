@@ -118,7 +118,10 @@ fn a_stale_bundle_with_a_bad_signature_does_not_reveal_the_floor() {
     // Version 4 (stale) signed by a key that is not the device's.
     let mallory = DeviceAuthKey::generate_for_tests().unwrap();
     let mut forged = DeviceBundle::decode(&bundle_bytes(&node.alice, &device, 4)).unwrap();
-    forged.signature = *mallory.sign(&forged.signed_message()).unwrap().as_bytes();
+    forged.signature = *mallory
+        .sign_for_tests(&forged.signed_message())
+        .unwrap()
+        .as_bytes();
     assert_eq!(
         node.store
             .publish_bundle(&forged.encode().unwrap())
@@ -237,7 +240,7 @@ fn a_bundle_for_another_account_signed_by_a_device_of_this_account_is_refused() 
     let mut forged = DeviceBundle::decode(&bundle_bytes(&node.bob, &bobs, 1)).unwrap();
     forged.signature = *alices
         .key
-        .sign(&forged.signed_message())
+        .sign_for_tests(&forged.signed_message())
         .unwrap()
         .as_bytes();
     assert_eq!(
@@ -259,7 +262,7 @@ fn a_bundle_signed_with_another_devices_key_is_invalid() {
     let mut bundle = DeviceBundle::decode(&bundle_bytes(&node.alice, &first, 1)).unwrap();
     bundle.signature = *second
         .key
-        .sign(&bundle.signed_message())
+        .sign_for_tests(&bundle.signed_message())
         .unwrap()
         .as_bytes();
     assert_eq!(

@@ -19,6 +19,7 @@ use pigeon_crypto::local_protection::{
 };
 use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 const VECTORS: &str = crate::vector_files::WRAP_V1;
@@ -51,9 +52,15 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
         kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_unlock("pigeon frozen wrap v1").expect("password");
-    let unlocked = unlock_password_only(&wrapped, &password, RamPolicy::Checked, &environment)
-        .expect("the frozen wrap unlocks");
-    let (_root_key, raised) = unlocked.into_parts();
+    let unlocked = unlock_password_only(
+        &wrapped,
+        &password,
+        RamPolicy::Checked,
+        &environment,
+        &KeyProtectionCharter::mint(),
+    )
+    .expect("the frozen wrap unlocks");
+    let (_root_key, raised) = unlocked.into_parts(&KeyProtectionCharter::mint());
     assert!(raised.is_none());
     assert_eq!(wrapped.to_bytes(), row("password-only"));
 }

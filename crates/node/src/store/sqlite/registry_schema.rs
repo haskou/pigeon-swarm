@@ -15,13 +15,19 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::store::StoreError;
 
 /// The schema number this node writes and reads.
-pub(super) const SCHEMA_VERSION: i64 = 4;
+pub(super) const SCHEMA_VERSION: i64 = 5;
 
-/// Tables owned by the registry (schema 4).
+/// Tables owned by the registry (schema 5).
 ///
 /// The version is 8 bytes big-endian because `SQLite` integers are signed 64-bit
 /// and a version is a `u64`. Keys and the signature are the exact bytes of the
 /// record; they are re-parsed with `pigeon-crypto` on every read.
+///
+/// `admission_tokens` holds one row per single-use admission token the owner
+/// issued and nobody has spent: the hash of the token (`pigeon-crypto`
+/// `AdmissionToken::hash`, never the token) and the millisecond it expires at.
+/// There is no other column, so no row names the mailbox that spent a token
+/// (ADR 0021 section 2.3.1).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mailbox_registrations (
     mailbox_id         BLOB PRIMARY KEY,
@@ -33,6 +39,10 @@ CREATE TABLE IF NOT EXISTS mailbox_registrations (
 CREATE TABLE IF NOT EXISTS mailbox_tombstones (
     mailbox_id      BLOB PRIMARY KEY,
     highest_version BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS admission_tokens (
+    hash          BLOB PRIMARY KEY CHECK (length(hash) = 32),
+    expires_at_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
 ";
 
@@ -91,6 +101,20 @@ fn layout(conn: &Connection) -> Result<Layout, StoreError> {
 /// [`StoreError`] when the database fails or has an unsupported schema number.
 pub(super) fn refuse_unknown_schema(conn: &Connection) -> Result<(), StoreError> {
     layout(conn).map(drop)
+}
+
+/// Refuses every database that is not already of schema [`SCHEMA_VERSION`], a
+/// new or empty file included, without writing anything: the admission-token
+/// commands only work on the registry a running node made.
+///
+/// # Errors
+/// [`StoreError`] when the database fails or its schema number is not
+/// [`SCHEMA_VERSION`].
+pub(super) fn require_current(conn: &Connection) -> Result<(), StoreError> {
+    match schema_number(conn)? {
+        SCHEMA_VERSION => Ok(()),
+        found => Err(unsupported(found)),
+    }
 }
 
 /// Creates the registry tables of a new file and sets the schema number. The

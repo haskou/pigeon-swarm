@@ -79,13 +79,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// to. There is no way to pass a key, an account or a linking state: they
     /// all come from the profile.
     ///
+    /// It deletes the admission tokens of the profile that expired at the time of
+    /// `clock` (ADR 0021 section 2.3.1), unused.
+    ///
     /// # Errors
-    /// [`SdkError::SeedUnreadable`] when the profile cannot open its sealed seed.
+    /// [`SdkError::SeedUnreadable`] when the profile cannot open its sealed seed;
+    /// [`SdkError::ClockUnusable`] and [`SdkError::Store`] from the sweep of the
+    /// expired tokens.
     pub fn new(
         connector: C,
         profile: &'profile Profile,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SdkError> {
+        profile.discard_expired_admission(clock.as_ref())?;
         Ok(Self {
             connector,
             profile,
@@ -198,8 +204,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// The receiver also holds a class N directory connection to the intro
     /// node, on which it confirms a grant that a correspondent's new device
-    /// sends on a `0x01` record (spec section 4.5.5). A node that cannot be
-    /// dialled there is no error: such grants are dropped instead.
+    /// sends on a `0x01` record (spec section 4.5.5), and fetches the
+    /// `DeviceList` of an accepted correspondent once per contact per open of
+    /// the profile, when a message of that contact opened and no list of this
+    /// open names its device: a profile opened again after a lock names the
+    /// sender of the messages of its held contacts after that fetch, and the
+    /// message waits for it (ADR 0002 section 2.10, R7 receive side). A node
+    /// that cannot be dialled there is no error: such grants are dropped and
+    /// such messages are returned with no sender instead.
     ///
     /// # Errors
     /// [`SdkError`] when the keys cannot be made or read, a node cannot be

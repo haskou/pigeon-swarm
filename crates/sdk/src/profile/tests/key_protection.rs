@@ -25,7 +25,7 @@ use pigeon_platform::{
     },
 };
 
-use pigeon_key_protection::clean_up::clean_up_under_lock;
+use pigeon_key_protection::test_support::clean_up_under_lock;
 
 use super::super::{
     key_protection::{KeyStoreClass, ProtectionLevel, SetUpRefusal},

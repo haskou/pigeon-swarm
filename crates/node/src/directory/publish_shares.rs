@@ -7,21 +7,26 @@
 //!
 //! The key is the source prefix and nothing else (a client picks its `PeerId` for every
 //! connection, ADR 0018 section 3.2); a connection the node dialed is one shared bucket, and a
-//! `--peer` has no exemption. The mechanism is types: `PublishShares::admit` turns a request
-//! into an [`AdmittedRequest`], the only thing [`DirectoryService::handle`] accepts, and the
-//! [`ShareHold`] it returns is kept with the job slot. One map per node, built in
-//! [`DirectoryStores`](super::DirectoryStores).
+//! `--peer` has no exemption. A place counts at every level of the source for as long as its
+//! job lives (the base prefix, and for a native IPv6 source its `/48` and `/32`: ADR 0014
+//! section 2.5.2), so a connection that closes and reopens from the next base prefix of the
+//! same `/48` finds the `/48` share still held. The mechanism is types:
+//! `PublishShares::admit` turns a request into an [`AdmittedRequest`], the only thing
+//! [`DirectoryService::handle`] accepts, and the [`ShareHold`] it returns is kept with the job
+//! slot. One map per node, built in [`DirectoryStores`](super::DirectoryStores).
 //!
 //! [`DirectoryService::handle`]: super::DirectoryService::handle
 
-use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pigeon_proto::directory::DirectoryRequest;
 
 use super::Requester;
-use crate::connection_gate::SourcePrefix;
+use crate::config::Config;
+#[cfg(test)]
+use crate::connection_gate::Level;
+use crate::connection_gate::{LevelCaps, SourceKeys, SourceLevels};
 use crate::records::verification_gate::VerificationLimitsError;
 
 /// The default of `--max-concurrent-publishes-per-prefix` (spec 4.5): a publisher that works
@@ -76,35 +81,78 @@ pub fn publish_share(
     Ok(share)
 }
 
-/// The publish requests in flight of each source prefix, with the most one
-/// prefix may have. Cloning shares the one map of the node.
-#[derive(Clone)]
-pub struct PublishShares {
-    limit: NonZeroUsize,
-    in_flight: Arc<Mutex<HashMap<Option<SourcePrefix>, usize>>>,
+/// The validated publish share of one source prefix and the global limit of concurrent
+/// record verifications it is clamped to: the two values that the caps of every
+/// level are derived from (ADR 0014 section 2.5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublishLimits {
+    per_prefix: NonZeroUsize,
+    verifications: NonZeroUsize,
 }
 
-impl PublishShares {
-    /// The one map of a node, with `limit` publishes per prefix. Only
-    /// [`DirectoryStores`](super::DirectoryStores) builds it, from the value
-    /// [`publish_share`] validated: a second caller could not make a fresh, empty
-    /// share for a service of the same node.
-    pub(super) fn new(limit: NonZeroUsize) -> Self {
+impl PublishLimits {
+    /// The share `per_prefix` (from [`publish_share`], so at most `verifications`) under
+    /// the global limit `verifications`.
+    #[must_use]
+    pub const fn new(per_prefix: NonZeroUsize, verifications: NonZeroUsize) -> Self {
         Self {
-            limit,
-            in_flight: Arc::new(Mutex::new(HashMap::new())),
+            per_prefix,
+            verifications,
         }
     }
 
-    /// The most publish requests one source prefix may have in flight.
+    /// The limits of the node configured by `config`.
+    ///
+    /// # Errors
+    /// [`PublishShareError`] when the share is zero or above the verification limit, or
+    /// the limit itself is refused.
+    pub fn of_config(config: &Config) -> Result<Self, PublishShareError> {
+        Ok(Self::new(
+            config.publish_share()?,
+            config.verification_limits()?.limit(),
+        ))
+    }
+
+    /// What one source may have in flight at each level: the share at its base prefix and
+    /// its `/48`, and at its `/32` `min(4 x share, floor(limit / 2))`, never below the share
+    /// (ADR 0014 section 2.5.2).
+    fn level_caps(&self) -> LevelCaps {
+        let count = |places: NonZeroUsize| u64::try_from(places.get()).unwrap_or(u64::MAX);
+        LevelCaps::from_share(count(self.per_prefix), Some(count(self.verifications)))
+    }
+}
+
+/// The publish requests in flight of each source prefix, with the most one
+/// prefix may have at each level. Cloning shares the one map of the node.
+#[derive(Clone)]
+pub struct PublishShares {
+    limits: PublishLimits,
+    caps: LevelCaps,
+    in_flight: Arc<Mutex<SourceLevels<u64>>>,
+}
+
+impl PublishShares {
+    /// The one map of a node, under `limits`. Only
+    /// [`DirectoryStores`](super::DirectoryStores) builds it, from the values
+    /// [`publish_share`] validated: a second caller could not make a fresh, empty
+    /// share for a service of the same node.
+    pub(super) fn new(limits: PublishLimits) -> Self {
+        Self {
+            limits,
+            caps: limits.level_caps(),
+            in_flight: Arc::new(Mutex::new(SourceLevels::default())),
+        }
+    }
+
+    /// The most publish requests one base prefix may have in flight.
     #[must_use]
     pub const fn limit(&self) -> NonZeroUsize {
-        self.limit
+        self.limits.per_prefix
     }
 
     /// Admits `request` of `requester`, or `None` when it is a publish and the
-    /// source prefix of the requester has its whole share in flight: the caller
-    /// drops it unanswered, and nothing is held.
+    /// requester has the whole share of its base prefix, its `/48` or its `/32` in
+    /// flight: the caller drops it unanswered, and nothing is held.
     ///
     /// The `match` has no catch-all arm: a new kind of request is a compile error
     /// here until it is classed. An unreadable request costs no work and takes no
@@ -135,17 +183,10 @@ impl PublishShares {
         })
     }
 
-    /// One place of `source`, or `None` when its share is in flight.
-    fn take(&self, source: Option<SourcePrefix>) -> Option<ShareHold> {
-        let mut in_flight = lock(&self.in_flight);
-        let count = in_flight.entry(source).or_insert(0);
-        if *count >= self.limit.get() {
-            // A prefix that was just inserted has a count of zero and never
-            // reaches this arm, so no empty entry is left behind.
-            return None;
-        }
-        *count += 1;
-        drop(in_flight);
+    /// One place of `source` at every level, or `None` when a level has its share in
+    /// flight: every level is checked before any is charged.
+    fn take(&self, source: Option<SourceKeys>) -> Option<ShareHold> {
+        lock(&self.in_flight).try_add(source, &self.caps, 1).ok()?;
         Some(ShareHold {
             place: Some(Arc::new(PublishSlot {
                 in_flight: self.in_flight.clone(),
@@ -154,17 +195,30 @@ impl PublishShares {
         })
     }
 
-    /// How many source prefixes have a publish in flight. The map forgets a prefix
-    /// at zero, so this is what the node holds in memory.
+    /// How many source prefixes have a publish in flight at the base level. The map
+    /// forgets a prefix at zero, so this is what the node holds in memory.
     #[cfg(test)]
     pub(crate) fn prefixes_in_flight(&self) -> usize {
-        lock(&self.in_flight).len()
+        self.table_sizes()[0]
     }
 
-    /// The publishes `source` has in flight.
+    /// How many entries the tables of the base prefix, the `/48` and the `/32` hold.
     #[cfg(test)]
-    pub(crate) fn in_flight_of(&self, source: Option<SourcePrefix>) -> usize {
-        lock(&self.in_flight).get(&source).copied().unwrap_or(0)
+    pub(crate) fn table_sizes(&self) -> [usize; 3] {
+        lock(&self.in_flight).entries()
+    }
+
+    /// The publishes the base prefix of `source` has in flight.
+    #[cfg(test)]
+    pub(crate) fn in_flight_of(&self, source: Option<SourceKeys>) -> usize {
+        self.in_flight_at(source, Level::Base)
+    }
+
+    /// The publishes `source` has in flight at `level`.
+    #[cfg(test)]
+    pub(crate) fn in_flight_at(&self, source: Option<SourceKeys>, level: Level) -> usize {
+        let held = lock(&self.in_flight).held_at(source, level);
+        usize::try_from(held).unwrap_or(usize::MAX)
     }
 }
 
@@ -173,11 +227,10 @@ impl PublishShares {
 /// `Debug` for the same reason; spec 4.5, ADR 0014 section 2.7).
 impl std::fmt::Debug for PublishShares {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let in_flight = lock(&self.in_flight);
         formatter
             .debug_struct("PublishShares")
-            .field("limit", &self.limit)
-            .field("prefixes_in_flight", &in_flight.len())
+            .field("limits", &self.limits)
+            .field("in_flight", &*lock(&self.in_flight))
             .finish_non_exhaustive()
     }
 }
@@ -185,9 +238,7 @@ impl std::fmt::Debug for PublishShares {
 /// The map under its lock. A holder that panicked left only whole counts, so a
 /// poisoned lock is recovered, as the record stores do: the node does not stop
 /// admitting publishes because one job panicked.
-fn lock(
-    in_flight: &Mutex<HashMap<Option<SourcePrefix>, usize>>,
-) -> MutexGuard<'_, HashMap<Option<SourcePrefix>, usize>> {
+fn lock(in_flight: &Mutex<SourceLevels<u64>>) -> MutexGuard<'_, SourceLevels<u64>> {
     in_flight.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -256,21 +307,16 @@ impl ShareHold {
 
 /// One counted place of one source prefix.
 struct PublishSlot {
-    in_flight: Arc<Mutex<HashMap<Option<SourcePrefix>, usize>>>,
-    source: Option<SourcePrefix>,
+    in_flight: Arc<Mutex<SourceLevels<u64>>>,
+    source: Option<SourceKeys>,
 }
 
 impl Drop for PublishSlot {
+    /// Gives the place back at every level it was charged; a prefix with nothing
+    /// in flight is not kept, so a table holds at most the prefixes of the jobs
+    /// that exist.
     fn drop(&mut self) {
-        let mut in_flight = lock(&self.in_flight);
-        if let Some(count) = in_flight.get_mut(&self.source) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                // A prefix with nothing in flight is not kept: the map holds at
-                // most the prefixes of the jobs that exist.
-                in_flight.remove(&self.source);
-            }
-        }
+        lock(&self.in_flight).subtract(self.source, 1);
     }
 }
 

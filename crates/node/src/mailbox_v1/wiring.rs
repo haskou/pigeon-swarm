@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     challenge::{ChallengeBook, ChallengeSetupError},
-    config::Config,
+    config::{Config, NotifyLimitsError},
+    connection_gate::PrefixLengthError,
     directory::DirectoryStores,
     intro::{
         IntroLimitsError, IntroService,
@@ -24,6 +25,8 @@ use crate::{
         DirectoryStoredAccounts, LinkingLimits, LinkingMode, LinkingParts, LinkingService,
         PublishRateError,
     },
+    nonce_source::NonceSource,
+    notify::{ClosingRegistry, NotifyHub, NotifyServing, SubscribeAuth, SubscribeAuthSetupError},
     read_auth::{MailboxReadAuth, ReadAuthSetupError},
     registration::RegistrationService,
     store::SqliteMailboxStore,
@@ -33,6 +36,9 @@ use crate::{
 /// stops the node.
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxV1WiringError {
+    /// A prefix length of the challenge limits is out of range.
+    #[error(transparent)]
+    PrefixLengths(#[from] PrefixLengthError),
     /// The challenge limits do not fit the clock.
     #[error("cannot set up the challenge book")]
     Challenges(#[from] ChallengeSetupError),
@@ -57,6 +63,12 @@ pub enum MailboxV1WiringError {
     /// The stand-in mailbox key of the confirm could not be made.
     #[error(transparent)]
     ConfirmSetup(#[from] ConfirmSetupError),
+    /// The notify caps are refused.
+    #[error(transparent)]
+    NotifyLimits(#[from] NotifyLimitsError),
+    /// The stand-in mailbox key of the notify subscribe could not be made.
+    #[error(transparent)]
+    NotifySetup(#[from] SubscribeAuthSetupError),
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
@@ -69,13 +81,14 @@ pub struct MailboxV1Parts {
 }
 
 /// Builds the service of `/pigeon/mailbox/1`: `Register` under the owner's
-/// admission policy (closed unless `--allow-new-mailboxes`), `Get` under the
+/// admission policy (closed unless `--mailbox-admission token` or `open`), `Get` under the
 /// mailbox key, `Put` under the write proof within `--put-replay-window-secs`,
-/// `ConfirmMailbox` under the mailbox key within the same window, the intro
-/// requests (`ConfirmIntro` included) over the intro queues, and the
+/// `ConfirmMailbox` under the mailbox key within the same window, the notify
+/// streams of the mailboxes and the intro queues under the caps of
+/// `--max-notify-streams` (ADR 0036), the intro requests (`ConfirmIntro` included) over the intro queues, and the
 /// device-linking requests over the in-memory linking registry (ADR 0025
 /// §2.6), all over the one challenge book that `--challenge-*` and
-/// `--max-challenges*` size.
+/// `--max-challenges*` size and whose nonces come from `nonce_source`.
 ///
 /// The confirm floor and the confirmed set are the store's own tables
 /// (`SqliteMailboxStore` is the [`ConfirmState`](super::replay::ConfirmState)),
@@ -92,10 +105,13 @@ pub fn build(
     directory: &DirectoryStores,
     node_peer_id: &PeerId,
     clock: &Arc<dyn Clock>,
+    nonce_source: Arc<dyn NonceSource>,
 ) -> Result<MailboxV1Parts, MailboxV1WiringError> {
+    let challenge_limits = config.challenge_limits()?;
     let challenges = Arc::new(ChallengeBook::new(
-        config.challenge_limits(),
+        challenge_limits,
         clock.clone(),
+        Arc::clone(&nonce_source),
     )?);
     let intro_limits = config.intro_limits()?;
     let intro = IntroWiring {
@@ -123,6 +139,18 @@ pub fn build(
             max_tracked_prefixes: linking_bucket_cap(config),
         },
     }));
+    let notices = NotifyHub::new(config.notify_limits()?);
+    intro.bind_notices(notices.clone());
+    let notify = NotifyServing::new(
+        notices.clone(),
+        Arc::new(SubscribeAuth::new(
+            node_peer_id,
+            store.clone(),
+            Some(intro.clone()),
+        )?),
+        nonce_source,
+        challenge_limits.ttl,
+    );
     let reads = MailboxReadAuth::new(store.clone(), challenges)?;
     let window = config.write.replay_window()?;
     let writes = WriteService::new(WriteParts {
@@ -131,22 +159,25 @@ pub fn build(
         confirms: store.clone(),
         clock: clock.clone(),
         window,
-    })?;
+    })?
+    .with_notices(notices.clone());
     let confirms = ConfirmService::new(ConfirmParts {
         registry: store.clone(),
         confirms: store.clone(),
         clock: clock.clone(),
         window,
     })?;
+    let registry = Arc::new(ClosingRegistry::new(store.clone(), notices));
     let service = MailboxV1Service::new(
-        RegistrationService::new(store.clone(), config.admission_policy()),
+        RegistrationService::new(registry, config.admission_policy(), clock.clone()),
         Arc::new(reads),
         writes,
         store.clone(),
     )
     .serving_intro(intro.clone())
     .serving_linking(linking)
-    .serving_confirms(Arc::new(confirms));
+    .serving_confirms(Arc::new(confirms))
+    .serving_notify(notify);
     Ok(MailboxV1Parts { service, intro })
 }
 

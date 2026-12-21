@@ -4,6 +4,7 @@
 use super::*;
 use crate::error::ProtectionCause;
 use crate::profile::environment::ProfileEnvironment;
+use pigeon_key_protection::t1_store::T1Store;
 
 #[test]
 fn a_stray_listed_at_this_open_is_removed_at_this_open() {
@@ -375,7 +376,11 @@ fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
     .unwrap();
     let name = created_name(&store);
 
-    crate::recovery::discard::discard_through(recovered, &PlatformFiles, &store);
+    crate::recovery::discard::discard_through(
+        recovered,
+        &PlatformFiles,
+        &T1Store::for_a_test(Box::new(store.clone())),
+    );
 
     let removed: Vec<StoreCall> = store
         .calls()

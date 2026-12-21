@@ -28,6 +28,10 @@ pub enum CommandError {
         /// The operating-system error.
         source: std::io::Error,
     },
+    /// `node-id`: the node typed as a name and a port could not be reached. The cause (a failed
+    /// lookup, a refused destination or a failed connection) is the `source`.
+    #[error("cannot reach the node")]
+    NodeNotReached(#[from] pigeon_sdk::node_address::ReachError),
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,

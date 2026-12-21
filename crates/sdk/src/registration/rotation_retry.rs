@@ -321,6 +321,10 @@ impl<N: OwnMailboxNode> Resend<N> for Turn<'_> {
         (first && self.retry.is_waiting(self.network, self.clock)).then_some(Unanswered::Waiting)
     }
 
+    fn may_carry_admission(&self) -> bool {
+        false
+    }
+
     fn signed(&mut self, mailbox: &OwnMailbox) -> Result<MailboxRegistration, SdkError> {
         let record = self.retry.record_for(mailbox)?;
         self.signed = Some(record);

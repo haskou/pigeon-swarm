@@ -8,13 +8,14 @@ use pigeon_crypto::{
     factor::FactorError,
     seed::Seed,
 };
+use pigeon_key_protection::test_support::shared_lock::SharedLock;
 use pigeon_key_protection::{
-    binding::{check_account, check_bound_to},
+    binding::check_account,
     class::SetUpRefusal,
     confirm::confirm_password,
     draft::new_draft,
     error::KeyProtectionError,
-    held_lock::HeldLock,
+    held_lock::{FileLock, HeldLock},
     open::OpenIntent,
     plan::check_first_run,
     test_support::{TestPorts, a_locked_store},
@@ -23,7 +24,7 @@ use pigeon_key_protection::{
 use pigeon_platform::keystore::TemporaryReason;
 use pigeon_store::{
     database::Database,
-    error::{IdentityError, KeyFileError, StoreError},
+    error::{KeyFileError, StoreError},
 };
 
 use crate::support::{
@@ -118,7 +119,6 @@ fn a_seed_of_another_account_is_the_account_mismatch() {
         .opened
         .key
         .check_open_account(profile.database(), Some(&other));
-    let bound = check_bound_to(profile.database(), &other);
     let account_of_other = seed_account_keys(&other).unwrap();
     let account = check_account(profile.database(), account_of_other.account_id());
     let rebound = profile
@@ -126,12 +126,7 @@ fn a_seed_of_another_account_is_the_account_mismatch() {
         .key
         .bind_with_seed(profile.database(), &other);
 
-    assert!(check_bound_to(profile.database(), &seed()).is_ok());
     assert!(matches!(checked, Err(KeyProtectionError::AccountMismatch)));
-    assert!(matches!(
-        bound,
-        Err(StoreError::Identity(IdentityError::AccountMismatch))
-    ));
     assert!(matches!(account, Err(KeyProtectionError::AccountMismatch)));
     assert!(rebound.is_err());
 }
@@ -163,7 +158,7 @@ fn a_second_handle_on_the_same_file_is_the_already_open_error() {
     let profile = support::create(Tier::PasswordOnly);
 
     let second = HeldLock::take(&profile.path);
-    let shared = HeldLock::shared_for_tests().into_profile_lock();
+    let shared = Box::new(SharedLock).into_profile_lock();
 
     assert!(matches!(second, Err(KeyProtectionError::AlreadyOpen)));
     assert!(matches!(shared, Err(KeyProtectionError::AlreadyOpen)));

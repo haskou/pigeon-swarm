@@ -29,6 +29,7 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::session::first_message::{ReceiverDevice, UnboundFirstMessage};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
@@ -86,7 +87,7 @@ fn sealed_and_opened(key: &ReceivedWriteKey, mailbox_id: &MailboxId) -> Received
         kdf_cost: test_cost::policy(),
     };
     let password = Password::for_set("pigeon write grant test").expect("password");
-    let root_key = create_password_only(&password, &environment)
+    let root_key = create_password_only(&password, &environment, &KeyProtectionCharter::mint())
         .expect("root key")
         .0;
     let wrapped = key.wrap(&root_key, mailbox_id).expect("seals");

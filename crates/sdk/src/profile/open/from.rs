@@ -5,15 +5,19 @@
 //! and builds the [`Profile`] (`finish_open`), in the order of ADR 0028 section
 //! 2.5.8.
 
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
 use pigeon_key_protection::{
     handle::RootKeyHandle,
-    held_lock::HeldLock,
+    held_lock::FileLock,
     open::{self, Creation, OpenIntent, Opened, clean_up_after_open},
+    password::password_text,
 };
 use pigeon_store::{
     database::Database,
@@ -42,7 +46,7 @@ impl Profile {
     /// `database_path`, taken or handed over (ADR 0025 section 2.8.5) before
     /// any file is read; the profile keeps it.
     pub(in crate::profile) fn open_from(
-        mut lock: HeldLock,
+        mut lock: Box<dyn FileLock>,
         database_path: &Path,
         password: &[u8],
         source: SeedSource<'_>,
@@ -50,11 +54,11 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
-        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
+        let typed = password_text(password)?;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         let unlocked = unlock_or_create(
             &files,
-            &mut lock,
+            &mut *lock,
             database_path,
             typed,
             source,
@@ -77,7 +81,7 @@ impl Profile {
     /// [`Profile`]. Every step comes after the unlock or creation and keeps its
     /// place: the reason of each order is at its step.
     fn finish_open(
-        mut lock: HeldLock,
+        mut lock: Box<dyn FileLock>,
         files: &KeyFiles<'_>,
         unlocked: Opened,
         database_path: &Path,
@@ -119,7 +123,7 @@ impl Profile {
         let outbox_settings = OutboxSettings::default();
         let queue_drop = QueueDrop::at(outbox_settings, environment.wall_clock_handle().as_ref());
         let (events, contact_events) = read_notices_and_sweep(&database, &account_id, &queue_drop)?;
-        clean_up_after_open(files, &mut lock, token, &environment.ports());
+        clean_up_after_open(files, &mut *lock, token, &environment.ports());
         Ok(Self {
             signer: DeviceSigner::new(device),
             linking: environment.linking(),
@@ -134,6 +138,7 @@ impl Profile {
             outbox_settings: Mutex::new(outbox_settings),
             history_settings: Mutex::new(HistorySettings::default()),
             database,
+            admission_in_flight: Arc::default(),
             events,
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
@@ -179,7 +184,7 @@ fn read_notices_and_sweep(
 /// unlock and creation.
 pub(in crate::profile) fn unlock_or_create(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     database_path: &Path,
     typed: &str,
     source: SeedSource<'_>,

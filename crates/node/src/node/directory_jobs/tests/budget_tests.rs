@@ -17,11 +17,16 @@ use super::{
     *,
 };
 use crate::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix, native_source},
     logging::{subscriber, test_support::Capture},
 };
 
 const MIB: u64 = 1024 * 1024;
+
+/// The keys of a source that counts at one level, the IPv4 source `number`.
+fn prefix(number: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(number))
+}
 
 /// The reserve of one fetch of a record, the largest answer of the directory.
 fn largest() -> u64 {
@@ -122,30 +127,22 @@ fn a_prefix_share_never_holds_more_than_an_eighth_of_the_budget() {
     let fetch = answer_reserve(&fetch_request());
     // 1 MiB / 8 is 128 KiB: two fetches of 64 KiB, the third is over the share
     // while the global budget has room (14 more of them).
-    let first = budget
-        .try_reserve(Some(SourcePrefix::V4(1)), fetch)
-        .unwrap();
-    let second = budget
-        .try_reserve(Some(SourcePrefix::V4(1)), fetch)
-        .unwrap();
-    assert_eq!(budget.held_by(Some(SourcePrefix::V4(1))), 2 * largest());
+    let first = budget.try_reserve(Some(prefix(1)), fetch).unwrap();
+    let second = budget.try_reserve(Some(prefix(1)), fetch).unwrap();
+    assert_eq!(budget.held_by(Some(prefix(1))), 2 * largest());
     assert!(
-        budget
-            .try_reserve(Some(SourcePrefix::V4(1)), fetch)
-            .is_none(),
+        budget.try_reserve(Some(prefix(1)), fetch).is_none(),
         "a third fetch is over the share of the prefix"
     );
     // The refusal left nothing behind in either ledger.
     assert_eq!(budget.free(), MIB - 2 * largest());
-    assert_eq!(budget.held_by(Some(SourcePrefix::V4(1))), 2 * largest());
+    assert_eq!(budget.held_by(Some(prefix(1))), 2 * largest());
     // Another prefix, and the bucket of the callers without a prefix, are served.
-    let other = budget
-        .try_reserve(Some(SourcePrefix::V4(2)), fetch)
-        .unwrap();
+    let other = budget.try_reserve(Some(prefix(2)), fetch).unwrap();
     let none = budget.try_reserve(None, fetch).unwrap();
     assert!(budget.try_reserve(None, fetch).is_some());
     drop((first, second, other, none));
-    assert_eq!(budget.held_by(Some(SourcePrefix::V4(1))), 0);
+    assert_eq!(budget.held_by(Some(prefix(1))), 0);
     assert_eq!(budget.tracked_prefixes(), 0, "an idle table holds no entry");
 }
 
@@ -159,7 +156,7 @@ async fn one_prefix_cannot_hold_more_than_its_directory_share() {
     let _held: Vec<_> = (0..2)
         .map(|_| {
             jobs.responses
-                .try_reserve(Some(SourcePrefix::V4(2)), fetch_bytes)
+                .try_reserve(Some(prefix(2)), fetch_bytes)
                 .unwrap()
         })
         .collect();
@@ -204,7 +201,7 @@ async fn a_directory_fetch_over_the_response_budget_spawns_nothing() {
         .flat_map(|number| [number, number])
         .map(|number| {
             jobs.responses
-                .try_reserve(Some(SourcePrefix::V4(number)), fetch_bytes)
+                .try_reserve(Some(prefix(number)), fetch_bytes)
                 .unwrap()
         })
         .collect();
@@ -224,7 +221,7 @@ async fn a_directory_fetch_over_the_response_budget_spawns_nothing() {
     assert_eq!(jobs.drops.over_budget_count(), 1);
     assert_eq!(jobs.slots.fetch.available_permits(), BOUND);
     assert_eq!(jobs.responses.free(), 0);
-    assert_eq!(jobs.responses.held_by(Some(SourcePrefix::V4(1))), 0);
+    assert_eq!(jobs.responses.held_by(Some(prefix(1))), 0);
     assert_eq!(
         read.free(),
         pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES as u64,
@@ -287,7 +284,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let slot = jobs.slots.try_take(JobClass::Fetch).unwrap();
     let reserved = jobs
         .responses
-        .try_reserve(Some(SourcePrefix::V4(1)), MAX_SMALL_RESPONSE_BYTES)
+        .try_reserve(Some(prefix(1)), MAX_SMALL_RESPONSE_BYTES)
         .unwrap();
     jobs.spawn(slot, reserved, (), || Some(DirectoryResponse::stale(1)));
     let finished = next_answer(&mut jobs, "the answer of the first job").await;
@@ -302,7 +299,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let slot = jobs.slots.try_take(JobClass::Fetch).unwrap();
     let reserved = jobs
         .responses
-        .try_reserve(Some(SourcePrefix::V4(1)), MAX_SMALL_RESPONSE_BYTES)
+        .try_reserve(Some(prefix(1)), MAX_SMALL_RESPONSE_BYTES)
         .unwrap();
     jobs.spawn(slot, reserved, (), || panic!("a store broke an invariant"));
     let finished = next_answer(&mut jobs, "the answer of the panicking job").await;
@@ -318,7 +315,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let slot = jobs.slots.try_take(JobClass::Fetch).unwrap();
     let reserved = jobs
         .responses
-        .try_reserve(Some(SourcePrefix::V4(1)), MAX_SMALL_RESPONSE_BYTES)
+        .try_reserve(Some(prefix(1)), MAX_SMALL_RESPONSE_BYTES)
         .unwrap();
     jobs.spawn(slot, reserved, (), || None);
     let finished = next_answer(&mut jobs, "the answer of the job that returns nothing").await;
@@ -416,10 +413,7 @@ fn the_directory_read_reserve_returns_with_the_request_on_every_path_of_start() 
     let _held: Vec<_> = (0..16)
         .map(|index| {
             jobs.responses
-                .try_reserve(
-                    Some(SourcePrefix::V4(10 + index / 2)),
-                    MAX_DIRECTORY_MESSAGE_BYTES,
-                )
+                .try_reserve(Some(prefix(10 + index / 2)), MAX_DIRECTORY_MESSAGE_BYTES)
                 .unwrap()
         })
         .collect();
@@ -440,7 +434,7 @@ fn over_budget_directory_requests_are_counted_in_the_summary_and_write_no_line_o
     let _held: Vec<_> = (0..2)
         .map(|_| {
             jobs.responses
-                .try_reserve(Some(SourcePrefix::V4(2)), fetch_bytes)
+                .try_reserve(Some(prefix(2)), fetch_bytes)
                 .unwrap()
         })
         .collect();
@@ -475,4 +469,81 @@ fn over_budget_directory_requests_are_counted_in_the_summary_and_write_no_line_o
         jobs.flush_summary();
     });
     assert_eq!(capture.text().lines().count(), 1, "{}", capture.text());
+}
+
+/// The bytes one fetch of a record reserves.
+fn one_fetch() -> usize {
+    answer_reserve(&fetch_request())
+}
+
+/// Reserves one fetch answer for each of `sources`, `rounds` times each, and returns the
+/// holds that were granted.
+fn reserve_fetches(
+    budget: &DirectoryResponseBudget,
+    sources: &[SourceKeys],
+    rounds: usize,
+) -> Vec<ResponseHold> {
+    let fetch = answer_reserve(&fetch_request());
+    (0..rounds)
+        .flat_map(|_| sources)
+        .filter_map(|source| budget.try_reserve(Some(*source), fetch))
+        .collect()
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_hold_the_site_share_of_the_directory_budget() {
+    // 32 MiB: a base prefix and its /48 hold 4 MiB, its /32 16 MiB.
+    let budget = DirectoryResponseBudget::new(&DirectoryBudgets::new(32, 32).unwrap());
+    let one_site: Vec<_> = (0..40)
+        .map(|subnet| native_source(0x2001, 0x0db8, 1, subnet))
+        .collect();
+
+    // Two answers of 64 KiB each from 40 base prefixes: 80 requests, 4 MiB holds 64.
+    let held = reserve_fetches(&budget, &one_site, 2);
+
+    assert_eq!(held.len() as u64, 4 * MIB / largest(), "16 of 80 refused");
+    assert!(
+        budget
+            .try_reserve(Some(native_source(0x2001, 0x0db8, 2, 0)), one_fetch())
+            .is_some(),
+        "another /48 is served"
+    );
+}
+
+#[test]
+fn many_sites_of_one_allocation_hold_the_allocation_share_of_the_directory_budget() {
+    let budget = DirectoryResponseBudget::new(&DirectoryBudgets::new(32, 32).unwrap());
+    // Forty sites, eight answers each: no /48 reaches 4 MiB (512 KiB), the /32 reaches
+    // 16 MiB.
+    let sites: Vec<_> = (0..40)
+        .map(|site| native_source(0x2001, 0x0db8, site, 0))
+        .collect();
+
+    let held = reserve_fetches(&budget, &sites, 8);
+
+    assert_eq!(held.len() as u64, 16 * MIB / largest(), "64 of 320 refused");
+    assert!(
+        budget
+            .try_reserve(Some(native_source(0x2001, 0x0db9, 0, 0)), one_fetch())
+            .is_some(),
+        "another /32 is served"
+    );
+}
+
+#[test]
+fn a_directory_answer_gives_back_every_level_and_a_refusal_charges_none() {
+    let budget = DirectoryResponseBudget::new(&DirectoryBudgets::new(32, 32).unwrap());
+    let sites: Vec<_> = (0..40)
+        .map(|site| native_source(0x2001, 0x0db8, site, 0))
+        .collect();
+    let held = reserve_fetches(&budget, &sites, 8);
+    let tables = budget.table_sizes();
+    assert_eq!(tables, [40, 40, 1]);
+
+    let refused = budget.try_reserve(Some(native_source(0x2001, 0x0db8, 40, 0)), one_fetch());
+    assert!(refused.is_none());
+    assert_eq!(budget.table_sizes(), tables, "a refusal adds no entry");
+
+    drop(held);
+    assert_eq!(budget.table_sizes(), [0, 0, 0]);
 }

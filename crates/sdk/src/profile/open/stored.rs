@@ -73,7 +73,7 @@ impl Profile {
             return Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase).into());
         }
         Self::open_from(
-            HeldLock::held(lock),
+            Box::new(HeldLock::held(lock)),
             database_path,
             password,
             SeedSource::Stored,

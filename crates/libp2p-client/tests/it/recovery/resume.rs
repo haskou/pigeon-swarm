@@ -42,7 +42,7 @@ pub(super) async fn resume_via<C: DirectoryConnector>(
     path: &Path,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -75,7 +75,7 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
     );
     // A new recovery would take the next free id, a second one for the device.
     let again = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -162,7 +162,7 @@ async fn a_resume_after_a_resume_that_finished_is_refused_before_any_request() {
     let scene = RecoveryScene::start().await;
     recovery_whose_list_answer_was_lost(&scene.address, &scene.first, &scene.directory).await;
     resume_via(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&scene.directory),
@@ -333,7 +333,7 @@ async fn a_resume_with_a_wrong_password_is_refused_before_any_request() {
     recovery_whose_list_answer_was_lost(&scene.address, &scene.first, &scene.directory).await;
     let connector = FaultConnector::new(Fault::Forward);
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -389,7 +389,7 @@ async fn an_internal_refusal_after_the_node_stored_the_list_keeps_the_profile_an
         vec![1, 2]
     );
     let recovered = resume_via(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&scene.directory),
@@ -462,11 +462,15 @@ mod race {
                         scope.spawn(|| {
                             let runtime = tokio::runtime::Runtime::new().unwrap();
                             let candidate = runtime
-                                .block_on(begin_recovery(&Libp2pConnector, &address, &first.seed))
+                                .block_on(begin_recovery(
+                                    &crate::support::connector(),
+                                    &address,
+                                    &first.seed,
+                                ))
                                 .unwrap();
                             barrier.wait();
                             runtime.block_on(candidate.activate(
-                                &Libp2pConnector,
+                                &crate::support::connector(),
                                 &path,
                                 PASSWORD.as_bytes(),
                                 PREKEYS,

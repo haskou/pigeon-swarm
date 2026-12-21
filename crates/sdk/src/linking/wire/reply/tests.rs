@@ -6,7 +6,7 @@
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_core::{
-    linking::reply::{ParsedReply, parse_reply},
+    linking::reply::{KIND_REFUSED, ParsedReply, REFUSED_REPLY_BYTES, parse_reply},
     padding::{
         PADDED_PLAINTEXT_BYTES, PaddingError, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
     },
@@ -53,6 +53,15 @@ fn confirmed_bytes(key: &DeviceAuthPublicKey, grants: &[WriteGrant]) -> Vec<u8> 
 }
 
 #[test]
+fn the_refused_body_of_the_crypto_crate_is_the_version_and_kind_the_reader_of_core_takes() {
+    // The writer writes `REFUSED_REPLY_BODY` and the reader of `pigeon-core`
+    // takes exactly the version and the kind; one pin keeps the two
+    // definitions equal.
+    assert_eq!(REFUSED_REPLY_BODY, [REPLY_VERSION, KIND_REFUSED]);
+    assert_eq!(REFUSED_REPLY_BODY.len(), REFUSED_REPLY_BYTES);
+}
+
+#[test]
 fn a_confirmed_reply_round_trips_with_no_one_and_several_grants() {
     for networks in [
         vec![],
@@ -86,6 +95,7 @@ fn a_refused_reply_is_exactly_two_bytes_in_the_smallest_bucket() {
     let payload = write_reply(&ReplyBody::Refused).expect("written");
     let bytes = unpadded(&payload);
     assert_eq!(bytes, vec![REPLY_VERSION, 2]);
+    assert_eq!(bytes, REFUSED_REPLY_BODY);
     assert!(matches!(parse_reply(&bytes), Ok(ParsedReply::Refused)));
 }
 

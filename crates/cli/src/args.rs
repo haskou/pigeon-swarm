@@ -9,7 +9,11 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::{DeviceId, NoticeAnswer, RetentionSetting, profile::FirstRunChoice};
+use pigeon_sdk::{
+    DeviceId, NoticeAnswer, RetentionSetting,
+    node_address::{NodeEndpoint, ThirdPartyAddresses},
+    profile::FirstRunChoice,
+};
 
 /// `pigeon-cli`: headless Pigeon Swarm client.
 ///
@@ -61,6 +65,11 @@ pub enum Command {
     /// unverified: compare the 60 digits it prints with the contact over a
     /// channel you trust, such as a call. Nothing is sent to the contact.
     AddContact(AddContactArgs),
+    /// Keep the admission token of a public invitation, read from a file or
+    /// from standard input, for the network it names.
+    ///
+    /// The invitation is a path or `-`, never text on the command line.
+    AcceptInvitation(AcceptInvitationArgs),
     /// Verify a contact: compare its safety number with the contact over a
     /// channel you trust, then type it on standard input.
     ///
@@ -160,6 +169,21 @@ pub enum Command {
     /// clears their items first, and items in a key store this device cannot
     /// reach stay there (spec section 3.15.7, "Remove anyway").
     ForgetKeyStoreAttempts(ForgetKeyStoreAttemptsArgs),
+    /// Connect to a node typed as a name and a port and print the node ID that
+    /// its handshake proved, to compare and to paste into `--peer` of
+    /// `pigeon-node`.
+    ///
+    /// Opens no profile and reads no password. Writes nothing to disk and adds
+    /// no peer anywhere: the ID is shown, never saved.
+    NodeId(NodeIdArgs),
+}
+
+/// How a command that dials judges an address someone else wrote.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DialArgs {
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node typed
+    /// in `--node`, where the command takes one, is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -196,6 +220,8 @@ pub struct SendArgs {
     pub to: PathBuf,
     /// Where to write this device's own contact card (public data).
     pub card_out: Option<PathBuf>,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `resend`.
@@ -213,6 +239,8 @@ pub struct ResendArgs {
     /// Contact card of the recipient: the account whose copies are sent again
     /// and the nodes to ask.
     pub to: PathBuf,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `receive`.
@@ -243,6 +271,8 @@ pub struct ReceiveArgs {
     /// confirm the sender, and a message from any other sender, or whose sender
     /// is not confirmed, is refused with nothing on standard output.
     pub expect_sender: Option<PathBuf>,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `add-contact`.
@@ -252,6 +282,22 @@ pub struct AddContactArgs {
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
     pub card: PathBuf,
+    /// No node is typed for `add-contact`: every address it dials is one the card wrote, judged
+    /// as [`DialArgs`] says.
+    pub dial: DialArgs,
+}
+
+/// Arguments of `accept-invitation`.
+#[derive(Debug)]
+pub struct AcceptInvitationArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network the invitation is for, as the hexadecimal of its id (1 to
+    /// 255 bytes).
+    pub network: NetworkIdBytes,
+    /// The file that holds the invitation, or `-` for standard input. The
+    /// invitation text itself is refused here: it holds the token.
+    pub invitation: PathBuf,
 }
 
 /// Arguments of `verify` and `reconfirm`.
@@ -307,6 +353,8 @@ pub struct CreateIdentityArgs {
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], its absence
     /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3).
     pub first_run: FirstRunChoice,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// What `recover` does with its profile.
@@ -357,6 +405,8 @@ pub struct RecoverArgs {
     /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule
     /// 3). The settling flags make no profile and refuse it.
     pub first_run: FirstRunChoice,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `answer-change`.
@@ -404,6 +454,8 @@ pub struct RevokeDeviceArgs {
     pub node: String,
     /// The device id (1 to 127) of the device to revoke.
     pub device: DeviceId,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `publish-device-list`: the profile and the node. No device, key
@@ -415,6 +467,8 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `link-device`, run on the new device (flow F06, spec section
@@ -434,6 +488,8 @@ pub struct LinkDeviceArgs {
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
     /// its absence [`FirstRunChoice::FollowSelection`].
     pub first_run: FirstRunChoice,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `approve-link`, run on the existing device.
@@ -450,6 +506,8 @@ pub struct ApproveLinkArgs {
     /// (1 to 255 bytes): its write grant goes to the new device, which replies
     /// into it.
     pub network: NetworkIdBytes,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// Arguments of `forget-key-store-attempts`: the profile path and nothing else.
@@ -460,6 +518,14 @@ pub struct ForgetKeyStoreAttemptsArgs {
     /// The profile database path. The profile at the path may not open, or may
     /// not exist any more.
     pub profile: PathBuf,
+}
+
+/// Arguments of `node-id`: the node as a name and a port, already checked by the
+/// grammar of the typed node address (ASCII name, port 1 to 65535).
+#[derive(Debug)]
+pub struct NodeIdArgs {
+    /// The node to connect to.
+    pub endpoint: NodeEndpoint,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

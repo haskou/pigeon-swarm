@@ -43,7 +43,7 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         PutOutcome, ReadOutcome, Requester, ReserveOutcome,
@@ -503,8 +503,10 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
                 max_outstanding: 100,
                 max_per_peer: 100,
                 max_per_prefix: 100,
+                prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );
@@ -664,8 +666,10 @@ fn service_from(
                 max_outstanding: 100,
                 max_per_peer: 100,
                 max_per_prefix: 100,
+                prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );
@@ -1005,7 +1009,7 @@ fn gated_service(
 /// A different stranger every call: own prefix and own peer.
 fn stranger(prefix: u32) -> Requester {
     Requester {
-        prefix: SourcePrefix::V4(prefix),
+        source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
         peer: PeerId::random(),
     }
 }
@@ -1126,7 +1130,10 @@ fn a_queue_closed_while_the_proof_is_verified_is_denied() {
     });
     let linking = Temporary::new();
     assert_eq!(
-        linking_service.publish(&linking.wire(), Some(SourcePrefix::V4(1))),
+        linking_service.publish(
+            &linking.wire(),
+            Some(SourceKeys::single_level(SourcePrefix::V4(1)))
+        ),
         PublishOutcome::Applied
     );
     assert_eq!(put_one_blob(&service, &linking.id(), 1), PutOutcome::Stored);

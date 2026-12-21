@@ -196,7 +196,7 @@ pub fn read_operator_key(
         linux::read_as(
             key_path,
             data_dir_path,
-            crate::data_dir::linux::effective_user(),
+            crate::place_check::effective_user(),
         )
     }
     #[cfg(not(target_os = "linux"))]
@@ -232,7 +232,7 @@ pub fn create_operator_key_file(
             path,
             data_dir_path,
             key,
-            crate::data_dir::linux::effective_user(),
+            crate::place_check::effective_user(),
         )
     }
     #[cfg(not(target_os = "linux"))]

@@ -17,6 +17,7 @@
 
 use crate::common;
 use pigeon_platform::data_dir::private_tempdir;
+use pigeon_platform::log_caps::LOG_CAPS;
 use std::fmt::Write as _;
 
 use common::{
@@ -47,13 +48,6 @@ const BLOB_MARKER: &[u8] = b"PLANTED-BLOB-MARKER-7f3a91c4e2";
 /// first bytes.
 const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
 
-/// Targets the node holds at a ceiling (see the audit doc): `quinn_proto`,
-/// whose `trace` output carries tokens, and `libp2p_request_response` and
-/// `libp2p_identify`, whose `warn` line for a stream over the cap a peer can
-/// multiply. All must print no `TRACE` line at `RUST_LOG=trace`. A line of the
-/// node's log names its target right after the level.
-const CAPPED_TARGETS: [&str; 3] = ["quinn_proto", "libp2p_request_response", "libp2p_identify"];
-
 /// A value that must not reach the output, with a label for the failure.
 struct Planted {
     label: &'static str,
@@ -83,6 +77,22 @@ fn logged_by(line: &str, target: &str) -> bool {
             .strip_suffix(':')
             .is_some_and(|module| module == target || module.starts_with(&format!("{target}::")))
     })
+}
+
+/// The `TRACE` lines of `output` whose target starts with `prefix`: the rule of a cap row, which
+/// is a plain prefix (`libsignal` covers `libsignal_protocol::session`), unlike [`logged_by`].
+fn trace_lines_under_prefix<'a>(output: &'a str, prefix: &str) -> Vec<&'a str> {
+    output
+        .lines()
+        .filter(|line| {
+            line.contains(" TRACE ")
+                && line.split_whitespace().any(|token| {
+                    token
+                        .strip_suffix(':')
+                        .is_some_and(|module| module.starts_with(prefix))
+                })
+        })
+        .collect()
 }
 
 /// The lines of `output` that `target` logged, at `TRACE` only when `trace_only`.
@@ -344,7 +354,8 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
             "/ip4/127.0.0.1/tcp/0",
             "--listen",
             "/ip4/127.0.0.1/udp/0/quic-v1",
-            "--allow-new-mailboxes",
+            "--mailbox-admission",
+            "open",
             "--max-mailboxes",
             "4",
             "--allow-new-identities",
@@ -397,8 +408,11 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
         "the node printed planted values: {:?}",
         leaked(&output, &planted)
     );
-    for target in CAPPED_TARGETS {
-        let lines = lines_of(&output, target, true);
+    // Every target of the shared cap table (see the audit doc) must print no `TRACE` line at
+    // `RUST_LOG=trace`.
+    for cap in LOG_CAPS {
+        let target = cap.target;
+        let lines = trace_lines_under_prefix(&output, target);
         assert!(
             lines.is_empty(),
             "{target} traced despite the cap: {lines:?}"
@@ -460,6 +474,11 @@ fn the_target_finder_reads_the_target_and_the_level() {
     let debug = "2026-10-22T10:00:00Z DEBUG quinn_proto::connection: got frame";
     assert_eq!(lines_of(debug, "quinn_proto", true).len(), 0);
     assert_eq!(lines_of(debug, "quinn_proto", false).len(), 1);
+    // A cap row is a plain prefix, so `libsignal` covers `libsignal_protocol`.
+    let signal = "2026-10-22T10:00:00Z TRACE libsignal_protocol::session: state";
+    assert_eq!(trace_lines_under_prefix(signal, "libsignal").len(), 1);
+    assert_eq!(trace_lines_under_prefix(signal, "quinn_proto").len(), 0);
+    assert_eq!(lines_of(signal, "libsignal", true).len(), 0);
     // A type name that contains the crate name is not a log target.
     assert!(!logged_by(
         "TRACE libp2p_core::choice: Map<libp2p_yamux::Config>",

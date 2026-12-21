@@ -15,11 +15,13 @@
 //! and `reconfirm` read the safety number from standard input only (spec section 3.2,
 //! "Verification"), bounded by [`MAX_NUMBER_LINE_BYTES`], and never log it.
 
+pub mod invitation;
 pub mod linking;
 
 use std::io::Read;
 
 use pigeon_platform::terminal::{Echo, LineEnd, SecretLines, TerminalError};
+use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
 use zeroize::{Zeroize, Zeroizing};
 
 /// Most bytes read from standard input: the password line plus the largest
@@ -34,8 +36,18 @@ const INPUT_CAPACITY: usize = MAX_INPUT_BYTES + 1;
 /// Reads at most [`INPUT_CAPACITY`] bytes of `reader` into `buffer` without
 /// growing it.
 fn fill(reader: impl Read, buffer: &mut Zeroizing<Vec<u8>>) -> std::io::Result<()> {
+    fill_up_to(reader, buffer, INPUT_CAPACITY)
+}
+
+/// Reads at most `limit` bytes of `reader` into `buffer`; the caller reserved
+/// `limit` bytes in it, so it does not grow.
+fn fill_up_to(
+    reader: impl Read,
+    buffer: &mut Zeroizing<Vec<u8>>,
+    limit: usize,
+) -> std::io::Result<()> {
     reader
-        .take(u64::try_from(INPUT_CAPACITY).unwrap_or(u64::MAX))
+        .take(u64::try_from(limit).unwrap_or(u64::MAX))
         .read_to_end(buffer)?;
     Ok(())
 }
@@ -301,6 +313,22 @@ pub enum InputError {
     /// The number line is not UTF-8 text.
     #[error("the safety number line is not text")]
     NumberNotText,
+    /// The invitation was given as text on the command line, where it would show in the
+    /// process list and the shell history. The text is never repeated.
+    #[error(
+        "an invitation is not given as an argument: save it to a file and give the path, or pipe \
+         it in and give `-`"
+    )]
+    InvitationOnCommandLine,
+    /// The file of the invitation could not be opened or read. Neither the path nor the
+    /// operating-system error is repeated: a pasted invitation is not a path.
+    #[error(
+        "cannot read the invitation: give the path of a file that holds it, or `-` for standard input"
+    )]
+    InvitationUnreadable,
+    /// The invitation is longer than [`MAX_INVITATION_TEXT_BYTES`].
+    #[error("the invitation is longer than {MAX_INVITATION_TEXT_BYTES} bytes")]
+    InvitationTooLarge,
 }
 
 /// Standard input of `send` and `receive`, split into an optional password

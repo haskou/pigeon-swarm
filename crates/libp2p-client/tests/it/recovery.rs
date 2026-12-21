@@ -67,7 +67,12 @@ fn id(value: u8) -> DeviceId {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The account of `seed` as a device that is not the one under test.
@@ -154,7 +159,7 @@ async fn activate(
     seed: &str,
     path: &Path,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
-    activate_via(&Libp2pConnector, address, seed, path).await
+    activate_via(&crate::support::connector(), address, seed, path).await
 }
 
 /// As `activate`, over `connector` for the activation (the account is always
@@ -166,7 +171,7 @@ async fn activate_via<C: DirectoryConnector>(
     path: &Path,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -293,7 +298,9 @@ impl DirectoryConnector for FaultConnector {
             _ => VecDeque::new(),
         };
         Ok(FaultNode {
-            inner: Libp2pConnector.connect_directory(address).await?,
+            inner: crate::support::connector()
+                .connect_directory(address)
+                .await?,
             fault: self.fault.clone(),
             stale_answers: Arc::clone(&self.stale_answers),
             list_publishes: Arc::clone(&self.list_publishes),
@@ -553,7 +560,7 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
 
     // The seed as it was shown at creation, with its check letters.
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.checked_seed,
         support::test_cost_environment(),
@@ -569,7 +576,7 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     let recovered = {
         candidate
             .activate(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
@@ -655,7 +662,7 @@ async fn a_typo_in_the_seed_is_refused_and_no_profile_is_created() {
 async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_the_floor() {
     let scene = RecoveryScene::start().await;
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -672,7 +679,7 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
     let recovered = {
         candidate
             .activate(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
@@ -702,7 +709,7 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
 async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_device_id_taken() {
     let scene = RecoveryScene::start().await;
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -730,7 +737,7 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
     let error = {
         candidate
             .activate(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
@@ -778,7 +785,7 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     let directory = tempfile::tempdir().unwrap();
 
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -789,7 +796,7 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     let recovered = {
         candidate
             .activate(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &recovered_path(&directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,

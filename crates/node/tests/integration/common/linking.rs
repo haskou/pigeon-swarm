@@ -608,8 +608,10 @@ pub fn linking_service_with_book(
                 max_outstanding: 16,
                 max_per_peer: 4,
                 max_per_prefix: 4,
+                prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );
@@ -806,7 +808,8 @@ impl Temporary {
         signed.extend_from_slice(&self.id());
         signed.push(device_id);
         signed.extend_from_slice(nonce.as_bytes());
-        let proof = IntroReadProof::from_bytes(key.sign(&signed).unwrap().as_bytes()).unwrap();
+        let proof =
+            IntroReadProof::from_bytes(key.sign_for_tests(&signed).unwrap().as_bytes()).unwrap();
         proof
             .verify_for_account_bytes(
                 &key.public_key().unwrap(),

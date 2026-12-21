@@ -70,6 +70,8 @@ impl Config {
         self.validate_streams_per_connection()?;
         self.prefix_lengths()
             .map_err(|err| format!("--ipv4-prefix-bits / --ipv6-prefix-bits: {err}"))?;
+        // The notify caps are derived from the limits above (ADR 0036 rule 5).
+        self.notify_limits().map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -210,7 +212,7 @@ impl Config {
         count_as_usize(self.max_streams_per_connection)
     }
 
-    fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
+    pub(super) fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
         PrefixLengths::new(self.ipv4_prefix_bits, self.ipv6_prefix_bits)
     }
 

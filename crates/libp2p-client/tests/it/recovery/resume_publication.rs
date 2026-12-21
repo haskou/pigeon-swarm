@@ -24,7 +24,7 @@ pub(super) async fn resume_with<C: DirectoryConnector>(
     count: usize,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -561,7 +561,7 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     .await;
     let finishing = FaultConnector::new(Fault::RefuseBundle);
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -585,7 +585,7 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     assert_eq!(refused.len(), 1);
     // The listing was confirmed on the way: the finishing no longer applies.
     let again = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),

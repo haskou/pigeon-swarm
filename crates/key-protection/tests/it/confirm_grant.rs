@@ -12,7 +12,7 @@ use pigeon_crypto::{
     identity_records::{
         RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList, observation::intended::ListIntent},
-        listing_grant::ListingGrant,
+        listing_grant::{ListingGrant, PasswordAct},
     },
     seed::Seed,
 };
@@ -22,7 +22,7 @@ use crate::support::{self, PASSWORD, Tier, another_seed, seed};
 
 /// Signs version 2 of a list that lists a fresh key, with the signer of `seed`
 /// and one unit of `grant`.
-fn sign_with(seed: &Seed, grant: &mut ListingGrant) -> Result<Vec<u8>, RecordError> {
+fn sign_with(seed: &Seed, grant: &mut ListingGrant<PasswordAct>) -> Result<Vec<u8>, RecordError> {
     let identity = seed.identity().unwrap();
     let identity_pq = seed.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
@@ -43,9 +43,10 @@ fn sign_with(seed: &Seed, grant: &mut ListingGrant) -> Result<Vec<u8>, RecordErr
         },
         &[],
     )?;
-    let verified = VerifiedDeviceList::verify(own_list.bytes(), signer.keys(), None).unwrap();
+    let kept = own_list.without_exemption();
+    let verified = VerifiedDeviceList::verify(kept.bytes(), signer.keys(), None).unwrap();
     assert_eq!(verified.version(), 2);
-    Ok(own_list.bytes().to_vec())
+    Ok(kept.into_bytes())
 }
 
 #[test]

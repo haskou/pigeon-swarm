@@ -4,9 +4,9 @@
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::device_list::observation::intended::ListIntent;
-use pigeon_crypto::identity_records::listing_grant::ListingUnit;
+use pigeon_crypto::identity_records::listing_grant::{ListingUnit, TypedSeedAct};
 
-fn by_reference(signer: &RecordSigner<'_>, unit: &ListingUnit, devices: &DeviceSet) {
+fn by_reference(signer: &RecordSigner<'_>, unit: &ListingUnit<TypedSeedAct>, devices: &DeviceSet) {
     let _ = signer.own_device_list(unit, 2, devices, &ListIntent::default(), &[]);
 }
 

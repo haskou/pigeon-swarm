@@ -14,6 +14,7 @@
 //! signature is other bytes, which it refuses and which would rotate the key for nothing. Further
 //! reasoning: ADR 0021 section 2.15.
 
+mod admission;
 pub(crate) mod retry;
 mod rotation_retry;
 
@@ -44,6 +45,14 @@ pub(crate) trait Resend<N: OwnMailboxNode> {
     /// Asked before every send, the first included. `Some` ends the
     /// registration without a send.
     fn stop_before_send(&mut self) -> Option<Self::Stop>;
+
+    /// Whether a send of this caller may carry the admission token of an
+    /// invitation, when the rule of [`admission`] allows it. The provided answer
+    /// is yes; the rotation run says no, because it sends to nodes that already
+    /// accepted the mailbox (ADR 0021 section 2.3.1).
+    fn may_carry_admission(&self) -> bool {
+        true
+    }
 
     /// The record to send for the stored version of `mailbox`: asked once for
     /// each version that is submitted. The default signs it. A caller whose
@@ -118,7 +127,9 @@ pub(crate) async fn ensure_registered_with<
     if recorded == Some(mailbox.registration_version()) {
         return Ok(Ensured::Registered(mailbox));
     }
-    match register(resend, node, vault, clock, mailbox).await? {
+    // A node that accepted no version of the mailbox yet is the only one a token can admit.
+    let first_at_node = recorded.is_none() && resend.may_carry_admission();
+    match register(resend, node, vault, clock, mailbox, first_at_node).await? {
         Ensured::Registered(registered) => {
             vault.mark_registered(&registered, node_address)?;
             Ok(Ensured::Registered(registered))
@@ -128,21 +139,28 @@ pub(crate) async fn ensure_registered_with<
 }
 
 /// Sends the record of the current version; after a refusal, rotates once and
-/// sends the next version.
+/// sends the next version. `first_at_node` says whether the sends may carry the
+/// admission token.
 async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
     vault: &V,
     clock: &dyn Clock,
     mailbox: OwnMailbox,
+    first_at_node: bool,
 ) -> Result<Ensured<R::Stop>, SdkError> {
-    match submit(resend, node, vault, &mailbox).await? {
+    let sending = Sending {
+        vault,
+        clock,
+        first_at_node,
+    };
+    match submit(resend, node, &sending, &mailbox).await? {
         Submitted::Accepted => return Ok(Ensured::Registered(mailbox)),
         Submitted::Stopped(stop) => return Ok(Ensured::Stopped(stop)),
         Submitted::Denied => {}
     }
     let rotated = vault.rotate(&mailbox, clock)?;
-    match submit(resend, node, vault, &rotated).await? {
+    match submit(resend, node, &sending, &rotated).await? {
         Submitted::Accepted => Ok(Ensured::Registered(rotated)),
         Submitted::Stopped(stop) => Ok(Ensured::Stopped(stop)),
         Submitted::Denied => Err(SdkError::RegistrationRefused),
@@ -165,7 +183,7 @@ enum Submitted<S> {
 async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
-    vault: &V,
+    sending: &Sending<'_, V>,
     mailbox: &OwnMailbox,
 ) -> Result<Submitted<R::Stop>, SdkError> {
     let record = resend.signed(mailbox)?;
@@ -173,7 +191,7 @@ async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
         if let Some(stop) = resend.stop_before_send() {
             return Ok(Submitted::Stopped(stop));
         }
-        match send_once(node, vault, &record).await {
+        match send_once(node, sending, mailbox, &record).await {
             Ok(()) => return Ok(Submitted::Accepted),
             Err(SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {
                 return Ok(Submitted::Denied);
@@ -225,14 +243,35 @@ pub(crate) const fn is_no_answer(error: &TransportError) -> bool {
     }
 }
 
+/// What every send of one registration shares: where the keys and tokens live, the clock, and
+/// whether the sends may carry the admission token.
+struct Sending<'a, V: ?Sized> {
+    vault: &'a V,
+    clock: &'a dyn Clock,
+    /// No version of the mailbox was accepted at the node yet (and the caller may send a token).
+    first_at_node: bool,
+}
+
 /// Sends `record` once. A removed device sends nothing (ADR 0027 section 2.4):
-/// `vault` refuses first, and is asked again for every send, so a device
+/// the vault refuses first, and is asked again for every send, so a device
 /// removed while a retry waits sends no more.
 async fn send_once<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
     node: &mut N,
-    vault: &V,
+    sending: &Sending<'_, V>,
+    mailbox: &OwnMailbox,
     record: &MailboxRegistration,
 ) -> Result<(), SdkError> {
-    let permit = vault.refuse_when_removed()?;
+    let permit = sending.vault.refuse_when_removed()?;
+    if sending.first_at_node {
+        return admission::register_with_held_token(
+            node,
+            sending.vault,
+            sending.clock,
+            mailbox,
+            record,
+            permit,
+        )
+        .await;
+    }
     Ok(node.register(record, permit).await?)
 }

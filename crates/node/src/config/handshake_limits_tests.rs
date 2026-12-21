@@ -334,12 +334,12 @@ fn a_zero_ipv6_cap_is_refused() {
 
 #[test]
 fn the_32_combined_cap_is_from_the_prefix_share_to_the_total() {
-    // At the defaults: 16 to 128. At 16 the other caps must fit under it.
-    starts(&[(INCOMING_32, "128")]);
+    // At the defaults: 16 to 118. At 16 the other caps must fit under it.
+    starts(&[(INCOMING_32, "118")]);
     starts(&[(INCOMING_32, "16"), (PENDING_32, "16")]);
-    for value in ["15", "129"] {
+    for value in ["15", "119"] {
         let message = refused_naming(&[(INCOMING_32, value)], INCOMING_32);
-        assert!(message.contains("16 to 128"), "{value}: {message}");
+        assert!(message.contains("16 to 118"), "{value}: {message}");
     }
 }
 
@@ -364,11 +364,11 @@ fn the_32_handshake_cap_is_from_the_prefix_share_to_the_least_of_the_pool_and_it
         let message = refused_naming(&[(PENDING_32, value)], PENDING_32);
         assert!(message.contains("8 to 64"), "{value}: {message}");
     }
-    // The pool binds when it is the smaller: 100 handshakes, 128 connections.
+    // The pool binds when it is the smaller: 100 handshakes, 118 connections.
     let pool = |value: &'static str| {
         [
             ("--max-pending-incoming", "100"),
-            (INCOMING_32, "128"),
+            (INCOMING_32, "118"),
             (PENDING_32, value),
         ]
     };
@@ -409,7 +409,11 @@ fn the_32_handshake_cap_has_no_eight_times_rule() {
     // 8 x 32 = 256 is not below the pool of 128, and the cap is valid.
     starts(&[(PENDING_32, "32")]);
     // It may equal the pool when its combined cap allows: it only switches the level off.
-    starts(&[(PENDING_32, "128"), (INCOMING_32, "128")]);
+    starts(&[
+        ("--max-incoming-connections", "128"),
+        (PENDING_32, "128"),
+        (INCOMING_32, "128"),
+    ]);
 }
 
 #[test]
@@ -454,17 +458,18 @@ fn each_handshake_cap_is_at_most_its_combined_cap() {
 #[test]
 fn a_share_equal_to_its_total_with_equal_ipv6_caps_still_starts() {
     starts(&[
-        ("--max-incoming-per-prefix", "128"),
-        ("--peer-reserved-slots", "127"),
-        (INCOMING_48, "128"),
-        (INCOMING_32, "128"),
-        (PENDING_32, "128"),
+        ("--max-incoming-per-prefix", "118"),
+        ("--peer-reserved-slots", "117"),
+        (INCOMING_48, "118"),
+        (INCOMING_32, "118"),
+        (PENDING_32, "118"),
     ]);
     // The same with a pool equal to its caps on the handshake side.
     starts(&[
-        (PENDING_32, "128"),
-        (INCOMING_32, "128"),
-        (INCOMING_48, "128"),
+        ("--max-pending-incoming", "118"),
+        (PENDING_32, "118"),
+        (INCOMING_32, "118"),
+        (INCOMING_48, "118"),
     ]);
 }
 

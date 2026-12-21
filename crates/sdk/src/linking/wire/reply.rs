@@ -12,12 +12,13 @@
 
 use pigeon_core::{
     linking::reply::{
-        CONFIRMED_REPLY_HEADER_BYTES, KIND_CONFIRMED, KIND_REFUSED, REFUSED_REPLY_BYTES,
-        REPLY_VERSION, ReplyError as ReplyReadError,
+        CONFIRMED_REPLY_HEADER_BYTES, KIND_CONFIRMED, REPLY_VERSION, ReplyError as ReplyReadError,
     },
     padding,
 };
-use pigeon_crypto::{secret_payload::SecretPayload, write_grant::WriteGrant};
+use pigeon_crypto::{
+    secret_payload::SecretPayload, session::linking::REFUSED_REPLY_BODY, write_grant::WriteGrant,
+};
 pub use pigeon_new_device::ReplyError;
 
 use crate::identifiers::DeviceAuthPublicKey;
@@ -48,11 +49,12 @@ pub(crate) fn write_reply(body: &ReplyBody<'_>) -> Result<SecretPayload, ReplyEr
     let size = padding::ratchet_padded_size(length)?;
     let mut payload = SecretPayload::with_capacity(size)?;
     payload.extend_from_slice(&padding::ratchet_header(length)?)?;
-    payload.extend_from_slice(&[REPLY_VERSION])?;
     match body {
-        ReplyBody::Refused => payload.extend_from_slice(&[KIND_REFUSED])?,
+        // The body `pigeon-crypto` accepts for the refused reply: its one
+        // definition (ADR 0025 section 9.7).
+        ReplyBody::Refused => payload.extend_from_slice(&REFUSED_REPLY_BODY)?,
         ReplyBody::Confirmed { device_key, grants } => {
-            payload.extend_from_slice(&[KIND_CONFIRMED])?;
+            payload.extend_from_slice(&[REPLY_VERSION, KIND_CONFIRMED])?;
             payload.extend_from_slice(&device_key.serialize())?;
             let count = u8::try_from(grants.len()).map_err(|_| ReplyError::TooManyGrants)?;
             payload.extend_from_slice(&[count])?;
@@ -68,7 +70,7 @@ pub(crate) fn write_reply(body: &ReplyBody<'_>) -> Result<SecretPayload, ReplyEr
 /// The bytes of the reply before padding, after checking the grant order.
 fn reply_length(body: &ReplyBody<'_>) -> Result<usize, ReplyError> {
     match body {
-        ReplyBody::Refused => Ok(REFUSED_REPLY_BYTES),
+        ReplyBody::Refused => Ok(REFUSED_REPLY_BODY.len()),
         ReplyBody::Confirmed { grants, .. } => {
             if u8::try_from(grants.len()).is_err() {
                 return Err(ReplyError::TooManyGrants);

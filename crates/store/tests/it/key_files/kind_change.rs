@@ -7,6 +7,7 @@ use super::support::{
 };
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, KindChanged, PlatformFiles};
@@ -17,7 +18,12 @@ fn password_only_profile(database: &Path) -> (KeyFiles<'static>, ProfileLock) {
     let files = KeyFiles::new(database, &PlatformFiles).unwrap();
     let mut profile_lock = ProfileLock::acquire(database).unwrap();
     files
-        .create(&mut profile_lock, &key_file(0x20), None)
+        .create(
+            &mut profile_lock,
+            &key_file(0x20),
+            None,
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
     (files, profile_lock)
 }
@@ -32,7 +38,8 @@ fn a_kind_change_to_the_stored_kind_is_refused() {
             &mut profile_lock,
             &wrap_of_kind(0x20),
             None,
-            &Keychain::never_asked()
+            &Keychain::never_asked(),
+            &KeyProtectionCharter::mint()
         ),
         Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
@@ -48,7 +55,8 @@ fn a_kind_change_to_a_factor_without_its_locator_is_refused() {
             &mut profile_lock,
             &wrap_of_kind(0x01),
             None,
-            &Keychain::never_asked()
+            &Keychain::never_asked(),
+            &KeyProtectionCharter::mint()
         ),
         Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
@@ -65,7 +73,8 @@ fn a_move_from_password_only_to_a_factor_stores_the_factor_and_its_locator() {
             &mut profile_lock,
             &wrap_of_kind(0x01),
             Some(&locator(0x01)),
-            &Keychain::never_asked()
+            &Keychain::never_asked(),
+            &KeyProtectionCharter::mint()
         ),
         Ok(KindChanged::Complete)
     );
@@ -88,6 +97,7 @@ fn a_move_from_password_only_removes_no_file() {
         &wrap_of_kind(0x01),
         Some(&locator(0x01)),
         &Keychain::never_asked(),
+        &KeyProtectionCharter::mint(),
     );
     assert_eq!(result, Ok(KindChanged::Complete));
     assert_eq!(recording.removed.into_inner(), Vec::<String>::new());
@@ -104,10 +114,17 @@ fn a_move_from_a_factor_back_to_password_only_removes_the_locator() {
         &wrap_of_kind(0x01),
         Some(&locator(0x01)),
         &source,
+        &KeyProtectionCharter::mint(),
     );
     assert_eq!(to_factor, Ok(KindChanged::Complete));
     assert_eq!(
-        files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None, &source),
+        files.change_kind(
+            &mut profile_lock,
+            &wrap_of_kind(0x20),
+            None,
+            &source,
+            &KeyProtectionCharter::mint()
+        ),
         Ok(KindChanged::Complete)
     );
     assert_eq!(files.read_for_unlock().unwrap().1, None);
@@ -121,7 +138,11 @@ fn a_root_key_of_another_kind_is_refused_by_a_replacement() {
     let (files, mut profile_lock) = password_only_profile(&database);
     let before = std::fs::read(key_file_path(&database)).unwrap();
     assert_eq!(
-        files.replace_root_key(&mut profile_lock, &wrap_of_kind(0x10)),
+        files.replace_root_key(
+            &mut profile_lock,
+            &wrap_of_kind(0x10),
+            &KeyProtectionCharter::mint()
+        ),
         Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
     assert_eq!(std::fs::read(key_file_path(&database)).unwrap(), before);
@@ -139,7 +160,7 @@ fn replacing_the_root_key_carries_the_database_key_over() {
     bytes[40] ^= 0xff;
     let new_root = WrappedRootKey::from_bytes(&bytes).unwrap();
     files
-        .replace_root_key(&mut profile_lock, &new_root)
+        .replace_root_key(&mut profile_lock, &new_root, &KeyProtectionCharter::mint())
         .unwrap();
     let (read, _) = files.read_for_unlock().unwrap();
     assert!(read.root_key == new_root);
@@ -157,13 +178,21 @@ fn a_kind_change_keeps_the_database_key() {
         &[[1].as_slice(), &[0x5a; WrappedDatabaseKey::LEN - 1]].concat(),
     )
     .unwrap();
-    files.create(&mut profile_lock, &original, None).unwrap();
+    files
+        .create(
+            &mut profile_lock,
+            &original,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     assert_eq!(
         files.change_kind(
             &mut profile_lock,
             &wrap_of_kind(0x01),
             Some(&locator(0x01)),
-            &Keychain::never_asked()
+            &Keychain::never_asked(),
+            &KeyProtectionCharter::mint()
         ),
         Ok(KindChanged::Complete)
     );

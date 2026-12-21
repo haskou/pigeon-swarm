@@ -13,7 +13,6 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use self::gated::{Gated, Hold};
 
 use pigeon_crypto::clock::{Timer as _, timeout};
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_sdk::{
     AccountId, ContactCard, DeviceId, Handle, HandleError, HandleLimits, InboxOutcome, NodeRoles,
@@ -50,7 +49,7 @@ impl Account {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![b"public".to_vec()],
@@ -79,7 +78,7 @@ impl Account {
         Handle::spawn(
             HandleLimits::default(),
             Arc::new(SystemClock),
-            Libp2pConnector,
+            crate::support::connector(),
             move || open(&path),
         )
         .await
@@ -135,6 +134,7 @@ impl Device {
             Arc::new(SystemClock),
             Gated {
                 hold: Arc::clone(&hold),
+                connector: crate::support::connector(),
             },
             move || open(&path),
         )

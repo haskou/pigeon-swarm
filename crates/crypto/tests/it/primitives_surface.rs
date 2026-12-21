@@ -241,7 +241,7 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         reason: "the 48 bytes of a sealed root key, authenticated before a key is returned",
     },
     Allowed {
-        shape: "bytes:[u8;ROOT_KEY_LEN]",
+        shape: "bytes:[u8;KEY_LEN]",
         only_in: Some(&["local_protection::RootKey::from_test_bytes"]),
         reason: "the bytes of a test root key, behind the `test-support` feature",
     },
@@ -293,8 +293,10 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         only_in: Some(&[
             "node_keys::OperatorKey::seal_new_node_secret",
             "node_keys::OperatorKey::seal_new_identity_seed",
+            "node_keys::NodeHedgeKey::challenge_nonce",
+            "node_keys::NodeHedgeKey::admission_token_into",
         ]),
-        reason: "the 16 bytes of the process context of rows 39 and 40",
+        reason: "the 16 bytes of the process context of rows 12, 39, 40 and 45",
     },
     Allowed {
         shape: "network_id:&[u8]",
@@ -326,6 +328,11 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         reason: "the locked block of the identity seed of `pigeon-crypto`, zeroed again on a tag failure",
     },
     Allowed {
+        shape: "out:&mut[u8;KEY_LEN]",
+        only_in: Some(&["node_keys::NodeHedgeKey::admission_token_into"]),
+        reason: "the wiped field of the admission token of `pigeon-crypto`, filled in place (row 45)",
+    },
+    Allowed {
         shape: "sum:&mut[u8;MAC_LEN]",
         only_in: Some(&[
             "local_protection::RecordKeys::add",
@@ -353,21 +360,29 @@ const NODE_KEY_SEALS_AND_OPENS: [&str; 4] = [
 ];
 
 /// The public functions of `node_keys` (ADR 0031 sections 5.1 and 5.2, ADR
-/// 0013 rows 11 and 37 to 40), whole: the operator key is built from the file
-/// bytes only, a generated node secret or seed leaves only sealed, a node
-/// secret only by its open, and no function returns a key, a hedge key or the
-/// bytes of one.
-const NODE_KEY_FUNCTIONS: [&str; 6] = [
+/// 0013 rows 11, 12, 37 to 40 and 45), whole: the operator key is built from
+/// the file bytes only, a generated node secret or seed leaves only sealed, a
+/// node secret only by its open, the node hedge key hedges the two values of
+/// the node (rows 12 and 45) and hands out nothing, and no function returns a
+/// key, a hedge key or the bytes of one. The one exception is the pair of
+/// byte readers of the key canary (`canary_bytes` of `pigeon-crypto`), behind
+/// the `test-support` feature, last in the list.
+const NODE_KEY_FUNCTIONS: [&str; 10] = [
+    "fn node_keys::NodeHedgeKey::admission_token_into(&self,context:&[u8;PROCESS_CONTEXT_LEN],out:&mut[u8;KEY_LEN])",
+    "fn node_keys::NodeHedgeKey::challenge_nonce(&self,context:&[u8;PROCESS_CONTEXT_LEN])->[u8;KEY_LEN]",
     "fn node_keys::NodeHedgeKey::derive(node_secret:&NodeSecret)->Self",
     "fn node_keys::OperatorKey::from_file_bytes(bytes:&[u8;KEY_LEN])->Result<Self,AllZeroKey>",
     "fn node_keys::OperatorKey::open_identity_seed_into(&self,aad:&[u8],body:&[u8;BODY_LEN],out:&mut[u8;KEY_LEN])->Result<(),OpenError>",
     "fn node_keys::OperatorKey::open_node_secret(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<NodeSecret,OpenError>",
     "fn node_keys::OperatorKey::seal_new_identity_seed(&self,node_secret:&NodeSecret,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
     "fn node_keys::OperatorKey::seal_new_node_secret(&self,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
+    "test-support fn node_keys::NodeHedgeKey::test_bytes(&self)->&[u8;KEY_LEN]",
+    "test-support fn node_keys::NodeSecret::test_bytes(&self)->&[u8;KEY_LEN]",
 ];
 
 /// The function lines of `node_keys` in `lines` that are not the agreed ones
-/// (a `test-support` line included: the node keys have no test door).
+/// (a `test-support` line included: the node keys have no test door but the
+/// two readers of the key canary).
 fn unagreed_node_key_functions<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     lines
         .iter()

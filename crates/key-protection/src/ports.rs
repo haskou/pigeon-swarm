@@ -4,16 +4,16 @@
 //! for one call.
 //!
 //! It holds no secret. The T1 store is a field no caller of this crate fills
-//! beyond the one `&dyn FactorSource` its environment owns (ADR 0008 section
-//! 2.13 rule (a)); the password rule is always mandatory.
+//! beyond the one [`T1Store`] its environment owns (ADR 0008 section 2.13 rule
+//! (a)); the password rule is always mandatory.
 
 use pigeon_crypto::{
     kdf::{UnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
-use pigeon_platform::{clock::Clock, keystore::FactorSource, memory::MemoryProbe};
+use pigeon_platform::{clock::Clock, memory::MemoryProbe};
 
-use crate::tier::FirstRunChoice;
+use crate::{t1_store::T1Store, tier::FirstRunChoice};
 
 /// The platform side of one key protection call: memory reading, a monotonic
 /// clock, the one raise attempt of the process, the T1 store, the first-run
@@ -32,7 +32,7 @@ pub struct Ports<'a> {
     pub kdf_cost: KdfCost,
     /// The T1 store of this target: the one source of the set-up, unlock and
     /// clean-up.
-    pub os_keychain: &'a dyn FactorSource,
+    pub os_keychain: &'a T1Store,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
     /// 2.3 rules 1 and 3).
     pub first_run_choice: FirstRunChoice,

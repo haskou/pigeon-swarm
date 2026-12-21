@@ -101,9 +101,10 @@ impl Scene {
         VerifiedJoin::of(&self.account_id(), lists).unwrap()
     }
 
-    /// The list a signer produced, verified as a receiver does.
-    fn verified(&self, signed: &SignedOwnList) -> VerifiedOwnList {
-        VerifiedOwnList::verify(signed.intended().bytes().to_vec(), &self.keys).unwrap()
+    /// The list a signer produced, kept and verified as a receiver does.
+    fn verified(&self, signed: SignedOwnList) -> VerifiedOwnList {
+        let kept = signed.into_intended().without_exemption();
+        VerifiedOwnList::verify(kept.into_bytes(), &self.keys).unwrap()
     }
 
     fn sign(
@@ -112,8 +113,8 @@ impl Scene {
         offered: &[DeviceAuthPublicKey],
         change: OwnListChange,
     ) -> Result<SignedOwnList, CoreError> {
-        let unit = listing_unit_for_tests(&self.account)?;
-        sign_own_list(&self.account, &self.join(lists), offered, change, unit)
+        let granted = granted_for_tests(&self.account, change)?;
+        sign_own_list(&self.account, &self.join(lists), offered, granted)
     }
 
     /// A chain of lists: the first, then one `Rejoin` per extra version.
@@ -122,7 +123,7 @@ impl Scene {
         for _ in FIRST_VERSION..versions {
             let last = lists.last().unwrap();
             let signed = self.sign(&[last], &[], OwnListChange::Rejoin).unwrap();
-            lists.push(self.verified(&signed));
+            lists.push(self.verified(signed));
         }
         lists
     }
@@ -164,8 +165,8 @@ fn the_signer_refuses_a_join_of_another_account_before_it_signs() {
     let (mine, other) = (scene(1), scene_of(OTHER_SEED, 1));
     let other_list = other.first_list(&own_key());
     let join = other.join(&[&other_list]);
-    let unit = listing_unit_for_tests(&mine.account).unwrap();
-    let result = sign_own_list(&mine.account, &join, &[], OwnListChange::Rejoin, unit);
+    let granted = granted_for_tests(&mine.account, OwnListChange::Rejoin).unwrap();
+    let result = sign_own_list(&mine.account, &join, &[], granted);
     assert!(matches!(
         result,
         Err(CoreError::Record(RecordError::WrongAccount))
@@ -177,20 +178,14 @@ fn sign_own_list_refuses_a_unit_of_another_account_before_signing() {
     let (mine, other) = (scene(1), scene_of(OTHER_SEED, 1));
     let list = mine.first_list(&own_key());
     let join = mine.join(&[&list]);
-    let strangers_unit = listing_unit_for_tests(&other.account).unwrap();
-    let refused = sign_own_list(
-        &mine.account,
-        &join,
-        &[],
-        OwnListChange::Rejoin,
-        strangers_unit,
-    );
+    let strangers_unit = granted_for_tests(&other.account, OwnListChange::Rejoin).unwrap();
+    let refused = sign_own_list(&mine.account, &join, &[], strangers_unit);
     assert!(matches!(
         refused,
         Err(CoreError::Record(RecordError::WrongAccount))
     ));
-    let own_unit = listing_unit_for_tests(&mine.account).unwrap();
-    let signed = sign_own_list(&mine.account, &join, &[], OwnListChange::Rejoin, own_unit).unwrap();
+    let own_unit = granted_for_tests(&mine.account, OwnListChange::Rejoin).unwrap();
+    let signed = sign_own_list(&mine.account, &join, &[], own_unit).unwrap();
     assert_eq!(signed.intended().version(), FIRST_VERSION + 1);
 }
 
@@ -262,11 +257,11 @@ fn the_signer_carries_the_extras_of_the_highest_list_of_the_join() {
     let higher = with_capability(&scene, &first, 2, 4);
     for lists in [[&lower, &higher], [&higher, &lower]] {
         let signed = scene.sign(&lists, &[], OwnListChange::Rejoin).unwrap();
-        assert_eq!(scene.verified(&signed).list().extras().capabilities(), [4]);
+        assert_eq!(scene.verified(signed).list().extras().capabilities(), [4]);
     }
     let plain = scene.sign(&[&first], &[], OwnListChange::Rejoin).unwrap();
     assert_eq!(
-        scene.verified(&plain).list().extras(),
+        scene.verified(plain).list().extras(),
         &RecordExtras::empty()
     );
 }
@@ -277,12 +272,12 @@ fn the_signer_signs_one_above_the_floor_and_refuses_u64_max() {
     let first = scene.first_list(&own_key());
     let signed = scene.sign(&[&first], &[], OwnListChange::Rejoin).unwrap();
     assert_eq!(signed.intended().version(), FIRST_VERSION + 1);
-    assert_eq!(scene.verified(&signed).list().version(), FIRST_VERSION + 1);
+    assert_eq!(scene.verified(signed).list().version(), FIRST_VERSION + 1);
 
     let mut exhausted = scene.join(&[&first]);
     exhausted.version_floor = u64::MAX;
-    let unit = listing_unit_for_tests(&scene.account).unwrap();
-    let result = sign_own_list(&scene.account, &exhausted, &[], OwnListChange::Rejoin, unit);
+    let granted = granted_for_tests(&scene.account, OwnListChange::Rejoin).unwrap();
+    let result = sign_own_list(&scene.account, &exhausted, &[], granted);
     assert!(matches!(
         result,
         Err(CoreError::Record(RecordError::VersionExhausted))
@@ -298,15 +293,15 @@ fn the_signer_keeps_every_tombstone_of_the_join() {
     let with_linked = scene
         .sign(&[&first], &[], OwnListChange::ListLinked(linked))
         .unwrap();
-    let with_linked = scene.verified(&with_linked);
+    let with_linked = scene.verified(with_linked);
     let with_revoked = scene
         .sign(&[&with_linked], &[], OwnListChange::RevokeChosen(linked))
         .unwrap();
-    let with_revoked = scene.verified(&with_revoked);
+    let with_revoked = scene.verified(with_revoked);
     let again = scene
         .sign(&[&with_revoked], &[], OwnListChange::Rejoin)
         .unwrap();
-    let devices = scene.verified(&again).list().devices().clone();
+    let devices = scene.verified(again).list().devices().clone();
     assert!(matches!(
         devices.status(&linked),
         Some(DeviceStatus::Revoked(_))
@@ -357,7 +352,7 @@ fn listing_linked_takes_the_lowest_free_id_and_refuses_a_known_key() {
         .unwrap();
     assert_eq!(signed.device_id(), Some(id(2)));
     assert_eq!(signed.intended().intended_listing(), Some(new_key));
-    let verified = scene.verified(&signed);
+    let verified = scene.verified(signed);
     assert_eq!(
         verified.list().devices().status(&new_key),
         Some(DeviceStatus::Active(id(2)))
@@ -366,7 +361,7 @@ fn listing_linked_takes_the_lowest_free_id_and_refuses_a_known_key() {
     let revoking = scene
         .sign(&[&verified], &[], OwnListChange::RevokeChosen(new_key))
         .unwrap();
-    let revoked = scene.verified(&revoking);
+    let revoked = scene.verified(revoking);
     let known = scene.sign(&[&revoked], &[], OwnListChange::ListLinked(new_key));
     assert!(matches!(
         known,
@@ -396,7 +391,7 @@ fn lists_sharing_an_id(
     let (larger, smaller) = keys;
     let with_larger = scene.sign(&[base], &[], change(larger)).unwrap();
     let with_smaller = scene.sign(&[base], &[], change(smaller)).unwrap();
-    (scene.verified(&with_larger), scene.verified(&with_smaller))
+    (scene.verified(with_larger), scene.verified(with_smaller))
 }
 
 fn assert_key_known(result: &Result<SignedOwnList, CoreError>, what: &str) {
@@ -463,7 +458,7 @@ fn listed_again_keeps_the_id_and_signs_above_the_floor() {
     let kept = scene
         .sign(&[&first], &[], OwnListChange::ListLinked(listed))
         .unwrap();
-    let kept = scene.verified(&kept);
+    let kept = scene.verified(kept);
     let again = OwnListChange::ListedAgain {
         key: listed,
         device_id: id(2),
@@ -476,7 +471,7 @@ fn listed_again_keeps_the_id_and_signs_above_the_floor() {
         assert_eq!(signed.version(), kept.version() + 1);
         assert_eq!(signed.intended().intended_listing(), Some(listed));
         assert_eq!(
-            scene.verified(&signed).devices().status(&listed),
+            scene.verified(signed).devices().status(&listed),
             Some(DeviceStatus::Active(id(2)))
         );
     }
@@ -490,7 +485,7 @@ fn listed_again_refuses_an_absent_a_revoked_a_standby_and_a_foreign_id_key() {
     let kept = scene
         .sign(&[&first], &[], OwnListChange::ListLinked(listed))
         .unwrap();
-    let kept = scene.verified(&kept);
+    let kept = scene.verified(kept);
     let again = |key, device_id| OwnListChange::ListedAgain { key, device_id };
 
     let absent = scene.sign(&[&first], &[], again(key(), id(2)));
@@ -501,7 +496,7 @@ fn listed_again_refuses_an_absent_a_revoked_a_standby_and_a_foreign_id_key() {
     let revoked = scene
         .sign(&[&kept], &[], OwnListChange::RevokeChosen(listed))
         .unwrap();
-    let revoked = scene.verified(&revoked);
+    let revoked = scene.verified(revoked);
     assert_key_known(
         &scene.sign(&[&revoked], &[], again(listed, id(2))),
         "a revoked key",
@@ -556,7 +551,7 @@ fn listing_recovering_lists_the_key_under_the_id_of_the_account() {
     assert_eq!(signed.device_id(), Some(id(2)));
     assert_eq!(signed.intended().intended_listing(), Some(recovering));
     assert_eq!(
-        scene.verified(&signed).list().devices().status(&recovering),
+        scene.verified(signed).list().devices().status(&recovering),
         Some(DeviceStatus::Active(id(2)))
     );
 }
@@ -582,20 +577,20 @@ fn rejoin_intends_only_the_offered_tombstones() {
         let signed = scene
             .sign(&[&first], &[], OwnListChange::ListLinked(offered))
             .unwrap();
-        scene.verified(&signed)
+        scene.verified(signed)
     };
     let first = {
         let signed = scene
             .sign(&[&first], &[], OwnListChange::ListLinked(other))
             .unwrap();
-        scene.verified(&signed)
+        scene.verified(signed)
     };
     let signed = scene
         .sign(&[&first], &[offered], OwnListChange::Rejoin)
         .unwrap();
     assert_eq!(signed.intended().intended_listing(), None);
     assert_eq!(intended_revocations(signed.intended()), vec![offered]);
-    let devices = scene.verified(&signed).list().devices().clone();
+    let devices = scene.verified(signed).list().devices().clone();
     assert!(matches!(
         devices.status(&offered),
         Some(DeviceStatus::Revoked(_))
@@ -616,7 +611,7 @@ fn with_a_linked_device(
     let signed = scene
         .sign(&[&first], &[], OwnListChange::ListLinked(linked))
         .unwrap();
-    (scene.verified(&signed), linked)
+    (scene.verified(signed), linked)
 }
 
 #[test]
@@ -629,7 +624,7 @@ fn a_revocation_the_user_chose_records_the_revoked_key_as_the_intended_change() 
     assert_eq!(signed.intended().intended_listing(), None);
     assert_eq!(intended_revocations(signed.intended()), vec![linked]);
     assert!(matches!(
-        scene.verified(&signed).list().devices().status(&linked),
+        scene.verified(signed).list().devices().status(&linked),
         Some(DeviceStatus::Revoked(_))
     ));
 }
@@ -646,7 +641,7 @@ fn removing_this_device_records_its_own_key_as_the_intended_change() {
     assert_eq!(signed.intended().intended_listing(), None);
     assert_eq!(intended_revocations(signed.intended()), vec![own]);
     assert!(matches!(
-        scene.verified(&signed).list().devices().status(&own),
+        scene.verified(signed).list().devices().status(&own),
         Some(DeviceStatus::Revoked(_))
     ));
 }
@@ -663,7 +658,7 @@ fn a_recovery_revoking_its_own_key_records_no_intended_change() {
     assert_eq!(signed.intended().intended_listing(), None);
     assert_eq!(signed.intended().intended_revocations(), []);
     assert!(matches!(
-        scene.verified(&signed).list().devices().status(&own),
+        scene.verified(signed).list().devices().status(&own),
         Some(DeviceStatus::Revoked(_))
     ));
 }
@@ -677,7 +672,7 @@ fn a_revocation_the_user_chose_joins_the_failure_rule_tombstones_in_one_intent()
         let signed = scene
             .sign(&[&with_linked], &[], OwnListChange::ListLinked(offered))
             .unwrap();
-        scene.verified(&signed)
+        scene.verified(signed)
     };
     let signed = scene
         .sign(
@@ -700,18 +695,18 @@ fn a_revocation_the_user_chose_records_no_tombstone_another_device_made() {
         let first = scene
             .sign(&[&with_linked], &[], OwnListChange::ListLinked(other))
             .unwrap();
-        let first = scene.verified(&first);
+        let first = scene.verified(first);
         let second = scene
             .sign(&[&first], &[], OwnListChange::ListLinked(chosen))
             .unwrap();
-        scene.verified(&second)
+        scene.verified(second)
     };
     // Another device revoked `other`: the join carries that tombstone.
     let revoked_by_a_sibling = {
         let signed = scene
             .sign(&[&with_both], &[], OwnListChange::RevokeChosen(other))
             .unwrap();
-        scene.verified(&signed)
+        scene.verified(signed)
     };
 
     let signed = scene

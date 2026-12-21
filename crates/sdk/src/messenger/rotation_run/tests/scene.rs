@@ -10,7 +10,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use pigeon_core::{
     account::Account,
     inbox::OpenOutcome,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
     rotation::rounds::DueRound,
 };
 use pigeon_crypto::{
@@ -267,13 +267,12 @@ impl Scene {
                 &self.clock,
             )
             .unwrap();
-            let batch = one_time_prekey_batch(
+            let batch = first_batch(
                 &account.batch_signer(key).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
                 PublicationRoom::check(0, 3).unwrap(),
-                &|_| false,
             )
             .unwrap();
             let device_id = DeviceId::new(number).unwrap();
@@ -419,13 +418,12 @@ impl Scene {
             &self.clock,
         )
         .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = first_batch(
             &account.batch_signer(profile.device_key_for_test()).unwrap(),
             &mut records.private_prekeys,
             b"mesh node",
             FIRST_VERSION,
             PublicationRoom::check(0, 3).unwrap(),
-            &|_| false,
         )
         .unwrap();
         profile

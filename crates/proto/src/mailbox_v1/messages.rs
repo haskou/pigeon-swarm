@@ -11,8 +11,7 @@ use std::fmt;
 
 use super::{
     ChallengePurpose, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
-    FetchLinkingBundle, IntroBlobName, IntroQueueKey, IntroTicket, LinkingBundleBytes,
-    RegistrationRecord,
+    FetchLinkingBundle, IntroBlobName, IntroQueueKey, IntroTicket, LinkingBundleBytes, Register,
     limits::{ACCOUNT_ID_BYTES, SIGNATURE_BYTES},
     wire::ErrorCode,
 };
@@ -180,7 +179,10 @@ impl fmt::Debug for ReadIntro {
 }
 
 /// A validated request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Not `Clone` and not `PartialEq`: a `Register` may carry an admission token,
+/// a secret type that is neither (ADR 0021 section 2.3.1).
+#[derive(Debug)]
 pub enum Request {
     /// `PutRequest`.
     Put(Put),
@@ -188,8 +190,9 @@ pub enum Request {
     Get(Get),
     /// `ChallengeRequest`.
     Challenge(ChallengeRequest),
-    /// `RegisterRequest`: the registration record (ADR 0021 §2.3).
-    Register(RegistrationRecord),
+    /// `RegisterRequest`: the registration record and the admission token, if
+    /// any (ADR 0021 §2.3).
+    Register(Register),
     /// `ReserveIntroRequest`.
     ReserveIntro(ReserveIntro),
     /// `PutIntroRequest`.

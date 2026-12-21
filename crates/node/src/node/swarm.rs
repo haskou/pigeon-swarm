@@ -18,22 +18,24 @@
 use std::{sync::Arc, time::Duration};
 
 use libp2p::{
-    Multiaddr, Swarm, SwarmBuilder, identify,
-    identity::Keypair,
-    noise,
+    Multiaddr, Swarm, SwarmBuilder, identify, noise,
     request_response::{self, ProtocolSupport},
     tcp,
 };
+use pigeon_crypto::node_pow::NodeProof;
 use pigeon_net::{
     budget::ByteBudget,
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
+    notify::{NotifyBehaviour, NotifyRole},
     transport::{TransportWindows, transport_stream_limit},
 };
 
 use crate::{
-    config::MAX_STREAMS_PER_CONNECTION,
+    config::{MAX_STREAMS_PER_CONNECTION, NodeProofPolicy},
     connection_gate::{ConnectionGate, GateConfig},
+    identity::NodeKeypair,
+    node_proof::NodeProofGate,
     port_registry::PortError,
 };
 
@@ -70,6 +72,10 @@ pub enum NodeError {
         #[source]
         reason: PortError,
     },
+    /// The own proof of work does not verify for the key of the node at the
+    /// difficulty the node grinds at, so no peer would take this node.
+    #[error("the proof of work of the node does not verify for its key")]
+    OwnProof(#[source] pigeon_crypto::node_pow::ProofRefusal),
     /// A listen address could not be used.
     #[error("cannot listen on {addr}")]
     Listen {
@@ -95,7 +101,9 @@ impl NodeError {
 mod behaviour {
     #![allow(missing_docs)]
 
-    use super::{ConnectionGate, DirectoryCodec, MailboxV1Codec, identify, request_response};
+    use super::{
+        ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, identify, request_response,
+    };
     use libp2p::swarm::NetworkBehaviour;
 
     /// The behaviours of the node.
@@ -108,6 +116,10 @@ mod behaviour {
         pub mailbox_v1: request_response::Behaviour<MailboxV1Codec>,
         /// `/pigeon/directory/0` (ADR 0014).
         pub directory: request_response::Behaviour<DirectoryCodec>,
+        /// `/pigeon/mailbox-notify/1` and `/pigeon/intro-notify/1` (ADR 0036).
+        /// It counts a connection's notify streams before a byte is read; the
+        /// node serves them (`crate::notify`).
+        pub notify: NotifyBehaviour,
         /// Address and protocol exchange. There is no `ping`: nothing consumes
         /// its events, and its inbound stream lives as long as the connection
         /// and holds a full window of a peer that withholds its own (ADR 0021 section
@@ -118,8 +130,33 @@ mod behaviour {
 
 pub use behaviour::{Behaviour, BehaviourEvent};
 
-/// Builds a swarm with a fresh, in-memory identity. The private key is never
-/// written to disk or logged; the `PeerId` therefore changes at every start.
+/// The swarm of the node: its behaviours behind the gate that decides the
+/// class of each connection (ADR 0034 section 2.4).
+pub type NodeSwarm = Swarm<NodeProofGate<Behaviour>>;
+
+/// The budgets of request bytes in flight that the codecs reserve from after
+/// the first byte of a request (ADR 0021 section 2.14): `--mailbox-read-budget-mib`
+/// and `--directory-read-budget-mib`.
+pub struct ReadBudgets {
+    /// The budget of `/pigeon/mailbox/1`.
+    pub mailbox: Arc<ByteBudget>,
+    /// The budget of `/pigeon/directory/0`.
+    pub directory: Arc<ByteBudget>,
+}
+
+/// What the gate needs to hold a proof exchange: what the node requires of its
+/// peers and the deadline, and the proof it sends in return.
+#[derive(Debug, Clone, Copy)]
+pub struct SwarmProof {
+    /// The accepted difficulty and the deadline (ADR 0034 sections 2.4, 2.7).
+    pub policy: NodeProofPolicy,
+    /// This node's own proof, verified for its key.
+    pub own: NodeProof,
+}
+
+/// Builds a swarm with the key of `identity`, the one copy that
+/// `NodeKeypair::for_swarm` hands out (ADR 0031 section 5.5 requirement 3). The
+/// builder drops its own copy when it returns, and the swarm keeps the `PeerId`.
 ///
 /// `request_timeout` bounds one mailbox request (up to a 256 KiB blob);
 /// `idle_connection_timeout` is how long an idle connection is kept;
@@ -130,52 +167,26 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 /// each of the two protocols separately (spec section 4.5, "Streams per
 /// connection"): a stream over it is dropped before its request is read. All
 /// four come from the validated [`Config`](crate::config::Config).
-/// `mailbox_read_budget` and `directory_read_budget` are the budgets of request
-/// bytes in flight that the codecs reserve from after the first byte of a
-/// request (ADR 0021 section 2.14); they come from
-/// `--mailbox-read-budget-mib` and `--directory-read-budget-mib`. The same cap
+/// `budgets` are the budgets of request bytes in flight that the codecs reserve
+/// from after the first byte of a request (ADR 0021 section 2.14). The same cap
 /// sets the transport stream limit (`pigeon_net::transport::transport_stream_limit`).
-///
-/// # Errors
-/// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
-/// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
-/// be initialized.
-pub fn build_swarm(
-    request_timeout: Duration,
-    idle_connection_timeout: Duration,
-    gate: GateConfig,
-    max_streams_per_connection: usize,
-    mailbox_read_budget: Arc<ByteBudget>,
-    directory_read_budget: Arc<ByteBudget>,
-) -> Result<Swarm<Behaviour>, NodeError> {
-    build_swarm_with_identity(
-        Keypair::generate_ed25519(),
-        request_timeout,
-        idle_connection_timeout,
-        gate,
-        max_streams_per_connection,
-        mailbox_read_budget,
-        directory_read_budget,
-    )
-}
-
-/// Like [`build_swarm`] with a given identity. A test that must know a node's
-/// `PeerId` before it starts (two nodes that list each other) needs this;
-/// the node binary always uses a fresh identity.
+/// `proof` is what the gate around the behaviours needs: no stream of a node
+/// protocol opens on a connection before a proof verified on it (ADR 0034
+/// section 2.4).
 ///
 /// # Errors
 /// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
 /// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
 /// be initialized.
 pub fn build_swarm_with_identity(
-    keypair: Keypair,
+    identity: &NodeKeypair,
     request_timeout: Duration,
     idle_connection_timeout: Duration,
     gate: GateConfig,
     max_streams_per_connection: usize,
-    mailbox_read_budget: Arc<ByteBudget>,
-    directory_read_budget: Arc<ByteBudget>,
-) -> Result<Swarm<Behaviour>, NodeError> {
+    budgets: ReadBudgets,
+    proof: SwarmProof,
+) -> Result<NodeSwarm, NodeError> {
     // `Config::validate` refuses the same values at start; a caller of this
     // function that did not come through `Config` is refused here, so no code
     // path can restore the library default of 100 or a cap of 0.
@@ -197,7 +208,7 @@ pub fn build_swarm_with_identity(
     let stream_limit = transport_stream_limit(max_streams_per_connection);
     let windows = TransportWindows::node(max_streams_per_connection);
     let handshake_timeout = gate.limits.handshake_timeout;
-    let swarm = SwarmBuilder::with_existing_identity(keypair)
+    let swarm = SwarmBuilder::with_existing_identity(identity.for_swarm())
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, move || {
             windows.yamux()
@@ -210,25 +221,38 @@ pub fn build_swarm_with_identity(
             config.handshake_timeout = handshake_timeout;
             config
         })
-        .with_behaviour(|key| Behaviour {
-            gate: ConnectionGate::new(gate.limits, gate.configured_peers),
-            // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
-            // swarm cannot be built that reads requests without a budget.
-            mailbox_v1: request_response::Behaviour::with_codec(
-                MailboxV1Codec::new(mailbox_read_budget),
-                [(mailbox_v1_protocol(), ProtocolSupport::Full)],
-                protocol_config(),
-            ),
-            // `with_codec`, not `new`, for the same reason.
-            directory: request_response::Behaviour::with_codec(
-                DirectoryCodec::new(directory_read_budget),
-                [(directory_protocol(), ProtocolSupport::Full)],
-                protocol_config(),
-            ),
-            identify: identify::Behaviour::new(
-                identify::Config::new(IDENTIFY_PROTOCOL_VERSION.to_owned(), key.public())
-                    .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
-            ),
+        .with_behaviour(|key| {
+            NodeProofGate::new(
+                Behaviour {
+                    gate: ConnectionGate::new(gate.limits, gate.configured_peers),
+                    // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
+                    // swarm cannot be built that reads requests without a budget.
+                    mailbox_v1: request_response::Behaviour::with_codec(
+                        MailboxV1Codec::new(budgets.mailbox),
+                        [(mailbox_v1_protocol(), ProtocolSupport::Full)],
+                        protocol_config(),
+                    ),
+                    // `with_codec`, not `new`, for the same reason.
+                    directory: request_response::Behaviour::with_codec(
+                        DirectoryCodec::new(budgets.directory),
+                        [(directory_protocol(), ProtocolSupport::Full)],
+                        protocol_config(),
+                    ),
+                    notify: NotifyBehaviour::new(NotifyRole::Node),
+                    // The signed peer record is what a peer that dials this node
+                    // checks before it caches it (networks design section 4.3.1
+                    // item 1): a plain public key would prove nothing to it.
+                    identify: identify::Behaviour::new(
+                        identify::Config::new_with_signed_peer_record(
+                            IDENTIFY_PROTOCOL_VERSION.to_owned(),
+                            key,
+                        )
+                        .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
+                    ),
+                },
+                proof.policy,
+                proof.own,
+            )
         })
         .map_err(NodeError::build)?
         // The library negotiates at most 128 inbound streams at once and leaves
@@ -251,8 +275,13 @@ pub fn build_swarm_with_identity(
 mod tests {
     use clap::Parser as _;
 
+    use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
+
     use super::*;
-    use crate::config::Config;
+    use crate::{
+        config::Config,
+        identity::{proof::test_vectors::FAST_252, test_node_keypair},
+    };
 
     fn limits() -> GateConfig {
         Config::try_parse_from(["pigeon-node"])
@@ -261,35 +290,40 @@ mod tests {
             .unwrap()
     }
 
-    fn built_with(cap: usize) -> Result<Swarm<Behaviour>, NodeError> {
-        build_swarm(
-            Duration::from_secs(30),
-            Duration::from_secs(60),
-            limits(),
-            cap,
-            ByteBudget::new(1 << 20),
-            ByteBudget::new(1 << 20),
-        )
+    /// A policy of the defaults and a floor proof of a fast key: the swarm holds
+    /// the proof it is given; the node checks it against its own key.
+    fn proof() -> SwarmProof {
+        SwarmProof {
+            policy: Config::try_parse_from(["pigeon-node"])
+                .unwrap()
+                .node_proof_policy()
+                .unwrap(),
+            own: verify_node_proof(
+                &FAST_252.public,
+                &FAST_252.floor_proof(),
+                PowDifficulty::FLOOR,
+            )
+            .unwrap(),
+        }
     }
 
-    fn built_with_identity(cap: usize) -> Result<Swarm<Behaviour>, NodeError> {
+    fn built_with_identity(cap: usize) -> Result<NodeSwarm, NodeError> {
         build_swarm_with_identity(
-            Keypair::generate_ed25519(),
+            &test_node_keypair(),
             Duration::from_secs(30),
             Duration::from_secs(60),
             limits(),
             cap,
-            ByteBudget::new(1 << 20),
-            ByteBudget::new(1 << 20),
+            ReadBudgets {
+                mailbox: ByteBudget::new(1 << 20),
+                directory: ByteBudget::new(1 << 20),
+            },
+            proof(),
         )
     }
 
     #[tokio::test]
     async fn a_stream_cap_of_zero_is_refused_with_a_typed_error() {
-        assert!(matches!(
-            built_with(0),
-            Err(NodeError::StreamCap { cap: 0 })
-        ));
         assert!(matches!(
             built_with_identity(0),
             Err(NodeError::StreamCap { cap: 0 })
@@ -299,22 +333,18 @@ mod tests {
     #[tokio::test]
     async fn a_stream_cap_of_one_hundred_the_library_default_is_refused() {
         assert!(matches!(
-            built_with(100),
-            Err(NodeError::StreamCap { cap: 100 })
-        ));
-        assert!(matches!(
             built_with_identity(100),
             Err(NodeError::StreamCap { cap: 100 })
         ));
         assert!(matches!(
-            built_with(usize::MAX),
+            built_with_identity(usize::MAX),
             Err(NodeError::StreamCap { cap: usize::MAX })
         ));
     }
 
     #[tokio::test]
     async fn a_stream_cap_of_one_and_of_ninety_nine_build_a_swarm() {
-        assert!(built_with(1).is_ok());
+        assert!(built_with_identity(1).is_ok());
         assert!(built_with_identity(99).is_ok());
     }
 

@@ -28,7 +28,7 @@ use rusqlite::Connection;
 use super::{
     BundleFetchOutcome, BundlePublishOutcome, BundlePurge, BundleStore, SqliteBundleStore,
 };
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{SourceKeys, SourcePrefix};
 use crate::records::RecordFormat;
 use crate::records::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
 use crate::records::identity_doc::{IdentityDocStore, SqliteIdentityDocStore};
@@ -105,9 +105,9 @@ pub(in crate::records) fn bad_key() -> OneTimePrekey {
     key
 }
 
-/// The source prefix `number`: a distinct requester.
-pub(in crate::records) const fn prefix(number: u32) -> SourcePrefix {
-    SourcePrefix::V4(number)
+/// The source `number`: a distinct requester that counts at its base prefix alone.
+pub(in crate::records) const fn prefix(number: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(number))
 }
 
 /// Stores `record` as the `IdentityDoc` of `account_id` through the database
@@ -345,7 +345,7 @@ impl Node {
             signature: [0; 64],
         };
         let message = batch.signed_message(&self.peer.to_bytes()).unwrap();
-        batch.signature = *device.key.sign(&message).unwrap().as_bytes();
+        batch.signature = *device.key.sign_for_tests(&message).unwrap().as_bytes();
         batch.encode().unwrap()
     }
 
@@ -368,7 +368,7 @@ impl Node {
     pub(in crate::records) fn fetch(
         &self,
         device_id: u8,
-        requester: Option<SourcePrefix>,
+        requester: Option<SourceKeys>,
         seconds: u64,
     ) -> BundleFetchOutcome {
         self.store

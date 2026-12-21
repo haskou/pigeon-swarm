@@ -103,7 +103,7 @@ async fn the_read_reserve_is_held_until_the_node_drops_the_request() {
     else {
         panic!("a Put that fits is a held request: {read:?}");
     };
-    assert_eq!(request, put());
+    assert_eq!(request.encode().unwrap(), put().encode().unwrap());
     assert_eq!(reserve.bytes(), cap(), "the cap of the kind, not its size");
     // The request is out of the codec and the budget is still held.
     assert_eq!(budget.free(), 0);

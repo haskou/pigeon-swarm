@@ -9,11 +9,17 @@
 //! version 2; the older list is the account's own first list (version 1), so
 //! every list here is real and signed by the account's keys. Only the nodes
 //! are scripted, and the reply runs through `send_reply`, the one caller of R3.
+//!
+//! Every node of the rotation is asked and the decision reads every answer
+//! (ADR 0025 section 9.7): a fork of the carried list that one node serves
+//! blocks the confirmed reply whatever the other node serves and in whichever
+//! order the nodes are asked; nothing is made and the linking waits for a
+//! retry.
 
 use crate::scripted::ServesRecord;
 use std::sync::Mutex;
 
-use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::VerifiedDeviceList, mothers};
 
 use super::{
     super::{LinkingState, NodeAddresses, ReplyOutcome, Watch, WipeReason},
@@ -193,6 +199,79 @@ async fn every_node_serving_an_older_list_leaves_the_list_unavailable_and_sends_
         .await;
 
     assert!(matches!(outcome, Err(LinkingError::DeviceListUnavailable)));
+    assert_eq!(directories.asked(), [FIRST_NODE, NEXT_NODE]);
+    assert_eq!(drafter.drafts(), 0, "no key is made");
+    assert_eq!(nodes.own_dials(), 0, "no mailbox is registered");
+    assert_eq!(nodes.outbound_dials(), 0, "no reply is put");
+    assert_eq!(nodes.puts(), 0);
+    assert_eq!(scene.linking.state(), LinkingState::Accepted);
+    assert!(scene.linking.holds_secrets(), "kept for a retry");
+}
+
+/// Another `DeviceList` that the account signs at the version of the carried
+/// one: the carried devices and one more, so the initiator stays active in it
+/// and only the fork itself can stop the reply.
+fn forking_the_carried_list(scene: &Scene) -> Vec<u8> {
+    let existing = &scene.existing;
+    let mut devices = existing.verified_list.devices().clone();
+    devices
+        .add(
+            DeviceId::new(7).expect("device id"),
+            mothers::device_auth_public_key(),
+        )
+        .expect("a free id");
+    let fork = existing.signed_list(existing.verified_list.version(), &devices);
+    assert_ne!(fork, existing.device_list, "a fork, not the carried list");
+    fork
+}
+
+#[tokio::test]
+async fn a_fork_from_the_first_node_is_not_hidden_by_the_carried_list_from_the_next() {
+    let (mut scene, _) = Box::pin(carrying_the_second_list()).await;
+    let fork = forking_the_carried_list(&scene);
+    let carried = scene.existing.device_list.clone();
+    let nodes = ScriptedOwnNodes::answering(Vec::new()).accepting_puts();
+    let directories = Directories::serving(&nodes, fork, carried);
+    let drafter = CountingDrafter::default();
+
+    let outcome = scene
+        .linking
+        .send_reply(&directories, &drafter, &two_directories())
+        .await;
+
+    assert!(
+        matches!(outcome, Err(LinkingError::DeviceListUnavailable)),
+        "{outcome:?}"
+    );
+    assert_eq!(directories.asked(), [FIRST_NODE, NEXT_NODE]);
+    assert_eq!(drafter.drafts(), 0, "no key is made");
+    assert_eq!(nodes.own_dials(), 0, "no mailbox is registered");
+    assert_eq!(nodes.outbound_dials(), 0, "no reply is put");
+    assert_eq!(nodes.puts(), 0);
+    assert_eq!(scene.linking.state(), LinkingState::Accepted);
+    assert!(scene.linking.holds_secrets(), "kept for a retry");
+}
+
+#[tokio::test]
+async fn a_fork_from_the_next_node_blocks_the_reply_that_the_first_node_would_confirm() {
+    // The first node alone would confirm: the rotation still asks the next one,
+    // and its fork stops the reply.
+    let (mut scene, _) = Box::pin(carrying_the_second_list()).await;
+    let fork = forking_the_carried_list(&scene);
+    let carried = scene.existing.device_list.clone();
+    let nodes = ScriptedOwnNodes::answering(Vec::new()).accepting_puts();
+    let directories = Directories::serving(&nodes, carried, fork);
+    let drafter = CountingDrafter::default();
+
+    let outcome = scene
+        .linking
+        .send_reply(&directories, &drafter, &two_directories())
+        .await;
+
+    assert!(
+        matches!(outcome, Err(LinkingError::DeviceListUnavailable)),
+        "{outcome:?}"
+    );
     assert_eq!(directories.asked(), [FIRST_NODE, NEXT_NODE]);
     assert_eq!(drafter.drafts(), 0, "no key is made");
     assert_eq!(nodes.own_dials(), 0, "no mailbox is registered");

@@ -29,7 +29,7 @@ impl IntroService {
         // lookup, limiter, ticket, charge; the ticket still comes only after
         // the limiter said yes, and the charge only after the ticket.
         let owner = self.queue_owner(&state, &queue, &request.account_id, request.device_id);
-        let admitted = state.limiter.allows(requester.prefix, &queue, now);
+        let admitted = state.limiter.allows(requester.source, &queue, now);
         if !admitted || owner.is_none() {
             return ReserveOutcome::Denied;
         }
@@ -39,7 +39,7 @@ impl IntroService {
         else {
             return ReserveOutcome::Denied;
         };
-        state.limiter.charge(requester.prefix, &queue, now);
+        state.limiter.charge(requester.source, &queue, now);
         ReserveOutcome::Ticket(IntroTicket::new(*nonce.as_bytes()))
     }
 }

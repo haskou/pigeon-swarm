@@ -3,11 +3,12 @@
 //! LV12).
 //!
 //! Every [`LISTING_FETCH_INTERVAL`] the device fetches the account's
-//! `DeviceList` from another node than the fetch before. The wait ends when:
+//! `DeviceList` from every node of the rotation and decides on all the answers
+//! together, never on the first one (ADR 0025 section 9.10). The wait ends when:
 //!
-//! - a verified newer list lists the device's key as active: [`WaitEnd::Linked`],
+//! - the newest verified list lists the device's key as active: [`WaitEnd::Linked`],
 //!   the caller activates the device and writes to disk for the first time;
-//! - a verified newer list lists the key as revoked: wipe;
+//! - the verified lists revoke the key: wipe;
 //! - the user cancels, through [`CancelHandle`](crate::cancel::CancelHandle): wipe;
 //! - [`NEW_DEVICE_WAIT`] passed since the acceptance on the monotonic clock:
 //!   wipe. This is checked before the fetch and again after the answer, so a
@@ -22,7 +23,7 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList,
 };
 
-use super::{Held, Machine, Stage, WipeReason, listing::fetch_from_rotation};
+use super::{Held, Machine, Stage, WipeReason, listing::fetch_rotation};
 use crate::{
     draft::{NewDeviceDraft, erase_then_end_session},
     error::LinkingError,
@@ -32,6 +33,18 @@ use crate::{
     rotation::NodeRotation,
     timers::{LISTING_FETCH_INTERVAL, NEW_DEVICE_WAIT},
 };
+
+/// Why the wait ends before any verdict: the user cancelled, or `elapsed` since
+/// the acceptance reached the cap. A cancel is named before the cap.
+fn wait_cut_off(cancelled: bool, elapsed: Duration) -> Option<WipeReason> {
+    if cancelled {
+        Some(WipeReason::Cancelled)
+    } else if elapsed >= NEW_DEVICE_WAIT {
+        Some(WipeReason::Deadline)
+    } else {
+        None
+    }
+}
 
 /// The linked device: what the caller activates the profile from. It holds the
 /// seed and the grants through `P` and `D`, so it has no `Clone`, `Debug` or
@@ -76,17 +89,22 @@ pub struct Waiting<P, D> {
     pub draft: D,
     /// The permanent device key the listing is expected to name.
     pub device_key: DeviceAuthPublicKey,
-    /// The newest verified list (the one R3 fetched).
+    /// The newest verified list: the one the provisioning carried, or a newer
+    /// one the wait learned.
     pub known: VerifiedDeviceList,
     /// The signed bytes of `known`.
     pub known_bytes: Vec<u8>,
-    /// Which node serves the next fetch.
+    /// The version no list may link the device at or below: the higher of the
+    /// version the provisioning carried and the one rule R3 verified before the
+    /// reply (ADR 0025 section 9.10). It never falls.
+    pub floor: u64,
+    /// The nodes every fetch asks.
     pub rotation: NodeRotation,
 }
 
 impl<P, D: NewDeviceDraft> Waiting<P, D> {
     /// The wait that follows a sent reply. `known` is the newest verified list
-    /// (the one R3 fetched) and `known_bytes` its signed bytes.
+    /// (the one the provisioning carried) and `known_bytes` its signed bytes.
     pub fn new(
         held: Held<P, D>,
         draft: D,
@@ -99,6 +117,7 @@ impl<P, D: NewDeviceDraft> Waiting<P, D> {
             device_key: *draft.device_key(),
             provisioning: held.provisioning,
             draft,
+            floor: known.version().max(held.floor),
             known,
             known_bytes,
             rotation,
@@ -113,7 +132,8 @@ where
     D: NewDeviceDraft,
     P: Send + Sync,
 {
-    /// One fetch of the wait, from the next node of the rotation.
+    /// One fetch of the wait: every node of the rotation is asked once and the
+    /// answers are judged together.
     ///
     /// # Errors
     ///
@@ -130,51 +150,58 @@ where
             self.stage = stage;
             return Err(LinkingError::NewDeviceOutOfOrder);
         };
-        if self.cancel.is_cancelled() {
-            return Ok(self.ended::<Dr>(waiting, WipeReason::Cancelled));
+        let context = self.reply_context();
+        let accepted_at = waiting.accepted_at;
+        let cut_off = || {
+            wait_cut_off(
+                context.cancel.is_cancelled(),
+                context.elapsed_since(accepted_at),
+            )
+        };
+        if let Some(reason) = cut_off() {
+            return Ok(self.ended::<Dr>(waiting, reason));
         }
-        let elapsed = self.elapsed_since(waiting.accepted_at);
-        if elapsed >= NEW_DEVICE_WAIT {
-            return Ok(self.ended::<Dr>(waiting, WipeReason::Deadline));
-        }
-        // The fetch may not run past the cap either.
+        // The fetch may not run past the cap either, and a cancel or the cap
+        // ends the rotation before the next node is asked.
         let fetched = timeout(
             self.timer.as_ref(),
-            NEW_DEVICE_WAIT.saturating_sub(elapsed),
-            fetch_from_rotation(
+            NEW_DEVICE_WAIT.saturating_sub(context.elapsed_since(accepted_at)),
+            fetch_rotation(
                 source,
-                &mut waiting.rotation,
+                &waiting.rotation,
                 &waiting.provisioning,
                 LISTING_FETCH_INTERVAL,
+                &|| cut_off().is_some(),
             ),
         )
         .await
         .unwrap_or(None);
-        if self.cancel.is_cancelled() {
-            return Ok(self.ended::<Dr>(waiting, WipeReason::Cancelled));
+        if let Some(reason) = cut_off() {
+            return Ok(self.ended::<Dr>(waiting, reason));
         }
-        if self.elapsed_since(waiting.accepted_at) >= NEW_DEVICE_WAIT {
-            return Ok(self.ended::<Dr>(waiting, WipeReason::Deadline));
-        }
-        let Some(bytes) = fetched else {
+        let Some(answers) = fetched else {
             self.stage = Stage::Waiting(waiting);
             return Ok(WaitStep::Waiting);
         };
         let verdict = judge(
-            &bytes,
+            &answers,
             self.port.identity_doc(&waiting.provisioning).keys(),
             HeldDeviceList::new(&waiting.known, &waiting.known_bytes),
-            waiting.known.version(),
+            waiting.known.version().max(waiting.floor),
             &waiting.device_key,
         );
         match verdict {
             Verdict::NoNews => {}
-            Verdict::Newer(list) => {
+            Verdict::Newer { list, bytes } => {
                 waiting.known = *list;
                 waiting.known_bytes = bytes;
             }
             Verdict::Revoked => return Ok(self.ended::<Dr>(waiting, WipeReason::Revoked)),
-            Verdict::Linked { device_id, list } => {
+            Verdict::Linked {
+                device_id,
+                list,
+                bytes,
+            } => {
                 let Waiting {
                     provisioning,
                     draft,
@@ -232,3 +259,6 @@ where
         WaitStep::Ended(WaitEnd::Wiped(reason))
     }
 }
+
+#[cfg(test)]
+mod tests;

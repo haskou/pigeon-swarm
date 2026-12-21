@@ -7,9 +7,13 @@ use pigeon_proto::mailbox_v1::IntroQueueKey;
 
 use super::{
     ledger::{Ledger, QueueKind, Refusal},
-    ledger_tests::{KIB, MIB, id, ledger, ledger_with_divisor, prefix, queue},
+    ledger_tests::{
+        KIB, MIB, admitted_and_refused, id, ledger, ledger_with_budget, ledger_with_divisor,
+        native, prefix, queue, write,
+    },
     store::IntroBlobId,
 };
+use crate::connection_gate::SourceKeys;
 
 /// The identifier of the blob in queue `n` is this plus `n`, so that a blob
 /// written before a restart keeps its identifier after it, as a row does.
@@ -77,7 +81,7 @@ fn a_node_without_restored_blobs_gives_a_prefix_its_whole_share() {
 fn a_restart_counts_the_restored_bytes_as_one_unknown_share() {
     let ledger = restart(ledger(100), &blobs(1, 4, 256 * KIB));
     assert_eq!(ledger.unknown_source_bytes(), MIB);
-    assert_eq!(ledger.prefix_bytes(prefix(1)), 0);
+    assert_eq!(ledger.prefix_bytes(prefix(1).base), 0);
 }
 
 #[test]
@@ -385,5 +389,174 @@ fn at_the_least_max_blobs_one_prefix_fills_one_queue_by_count_in_three_restarts(
             );
         }
         assert_eq!(stored.len(), usize::try_from(max_blobs).unwrap());
+    }
+}
+
+// --- the levels of a native IPv6 source (ADR 0021 section 2.0, "IPv6 levels") ---
+
+/// 256 KiB blobs from `sources`, each into a queue of its own from `first_queue` on; how many
+/// are admitted and how many are refused for the share.
+fn one_blob_each(ledger: &mut Ledger, first_queue: u8, sources: &[SourceKeys]) -> (usize, usize) {
+    let mut next_id = BLOB_ID_BASE * 10 + i64::from(first_queue);
+    let answers: Vec<_> = sources
+        .iter()
+        .zip(first_queue..)
+        .map(|(source, queue_number)| {
+            write(
+                ledger,
+                &mut next_id,
+                &queue(queue_number),
+                QueueKind::Stranger,
+                *source,
+                256 * KIB,
+            )
+        })
+        .collect();
+    admitted_and_refused(&answers, Refusal::PrefixShareFull)
+}
+
+#[test]
+fn a_restart_scales_the_site_share_down_by_the_unknown_share_to_one_largest_blob() {
+    // The /48 allowance is 1 MiB - min(U, 768 KiB): forty /56 of one site take that much.
+    let one_site: Vec<_> = (0..40).map(|subnet| native(0, 1, subnet)).collect();
+    // (blobs restored, blobs admitted)
+    for (restored, expected) in [(0, 4), (1, 3), (2, 2), (3, 1), (4, 1), (10, 1)] {
+        let mut ledger = restart(ledger(100), &blobs(1, restored, 256 * KIB));
+        assert_eq!(
+            one_blob_each(&mut ledger, 100, &one_site),
+            (expected, 40 - expected),
+            "{restored} blobs restored"
+        );
+    }
+}
+
+#[test]
+fn a_restart_scales_the_allocation_share_down_by_the_unknown_share_to_four_largest_blobs() {
+    // The /32 allowance is 4 MiB - min(U, 3 MiB), and each of forty sites holds one blob, below
+    // the /48 allowance of 256 KiB that U of 1 MiB leaves: only the /32 refuses.
+    let one_allocation: Vec<_> = (0..40).map(|site| native(0, site, 0)).collect();
+    // (blobs restored, blobs admitted)
+    for (restored, expected) in [(0, 16), (4, 12), (8, 8), (12, 4), (16, 4), (40, 4)] {
+        let mut ledger = restart(ledger(100), &blobs(1, restored, 256 * KIB));
+        assert_eq!(
+            one_blob_each(&mut ledger, 100, &one_allocation),
+            (expected, 40 - expected),
+            "{restored} blobs restored"
+        );
+    }
+}
+
+/// What `sources` can write in all, over `restarts` restarts of a node whose every earlier blob
+/// is restored with no writer: the blobs of each run are `Stored` in the next.
+fn written_over_restarts(sources: &[SourceKeys], restarts: u8) -> Vec<u64> {
+    let mut stored = Vec::new();
+    let mut totals = Vec::new();
+    let mut written = 0;
+    for run in 0..=restarts {
+        let mut ledger = restart(ledger(100), &stored);
+        let first_queue = 10 + 40 * run;
+        let (admitted, _) = one_blob_each(&mut ledger, first_queue, sources);
+        for n in 0..admitted {
+            stored.push(Stored {
+                id: id(BLOB_ID_BASE + i64::from(first_queue) + i64::try_from(n).unwrap()),
+                queue: queue(first_queue + u8::try_from(n).unwrap()),
+                size: 256 * KIB,
+            });
+        }
+        written += admitted as u64 * 256 * KIB;
+        totals.push(written);
+    }
+    totals
+}
+
+#[test]
+fn a_site_holds_at_most_its_share_plus_one_floor_per_restart() {
+    let one_site: Vec<_> = (0..40).map(|subnet| native(0, 1, subnet)).collect();
+    assert_eq!(
+        written_over_restarts(&one_site, 3),
+        [MIB, MIB + 256 * KIB, MIB + 512 * KIB, MIB + 768 * KIB]
+    );
+}
+
+#[test]
+fn an_allocation_holds_at_most_its_share_plus_four_floors_per_restart() {
+    let one_allocation: Vec<_> = (0..40).map(|site| native(0, site, 0)).collect();
+    assert_eq!(
+        written_over_restarts(&one_allocation, 3),
+        [4 * MIB, 5 * MIB, 6 * MIB, 7 * MIB]
+    );
+}
+
+/// `count` blobs of 256 KiB restored into `queue(1)`: the unknown share of that queue.
+fn restored_into_one_queue(count: i64) -> Vec<Stored> {
+    (0..count)
+        .map(|n| Stored {
+            id: id(BLOB_ID_BASE + n),
+            queue: queue(1),
+            size: 256 * KIB,
+        })
+        .collect()
+}
+
+/// 256 KiB blobs from `sources` into `queue(1)`: admitted and refused for its sub-cap.
+fn into_the_restored_queue(ledger: &mut Ledger, sources: &[SourceKeys]) -> (usize, usize) {
+    let mut next_id = BLOB_ID_BASE * 10;
+    let answers: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            write(
+                ledger,
+                &mut next_id,
+                &queue(1),
+                QueueKind::Stranger,
+                *source,
+                256 * KIB,
+            )
+        })
+        .collect();
+    admitted_and_refused(&answers, Refusal::PrefixQueueFull)
+}
+
+/// A budget of 512 MiB: a queue holds 8 MiB, the sub-cap is 2 MiB at a site and 4 MiB at an
+/// allocation, and the floor of the sub-cap is 256 KiB at a site and 1 MiB at an allocation.
+fn roomy_ledger() -> Ledger {
+    ledger_with_budget(512 * MIB, 100, 4)
+}
+
+#[test]
+fn a_restart_scales_the_sub_cap_of_a_base_prefix_down_by_the_unknown_share_of_the_queue() {
+    // 2 MiB - min(1 MiB, 1.75 MiB): one base prefix holds 1 MiB of the queue.
+    let mut ledger = restart(roomy_ledger(), &restored_into_one_queue(4));
+    assert_eq!(
+        into_the_restored_queue(&mut ledger, &[prefix(1); 8]),
+        (4, 4)
+    );
+}
+
+#[test]
+fn a_restart_scales_the_sub_cap_of_a_site_down_by_the_unknown_share_of_the_queue() {
+    let one_site: Vec<_> = (0..40).map(|subnet| native(0, 1, subnet)).collect();
+    // (blobs restored, blobs admitted): 2 MiB - min(U, 1.75 MiB), from 256 KiB blobs.
+    for (restored, expected) in [(0, 8), (4, 4), (7, 1), (8, 1), (20, 1)] {
+        let mut ledger = restart(roomy_ledger(), &restored_into_one_queue(restored));
+        assert_eq!(
+            into_the_restored_queue(&mut ledger, &one_site),
+            (expected, 40 - expected),
+            "{restored} blobs restored"
+        );
+    }
+}
+
+#[test]
+fn a_restart_scales_the_sub_cap_of_an_allocation_down_by_the_unknown_share_of_the_queue() {
+    let one_allocation: Vec<_> = (0..40).map(|site| native(0, site, 0)).collect();
+    // 4 MiB - min(U, 3 MiB), and each site holds one blob, below its own allowance.
+    for (restored, expected) in [(0, 16), (4, 12), (12, 4), (13, 4), (20, 4)] {
+        let mut ledger = restart(roomy_ledger(), &restored_into_one_queue(restored));
+        assert_eq!(
+            into_the_restored_queue(&mut ledger, &one_allocation),
+            (expected, 40 - expected),
+            "{restored} blobs restored"
+        );
     }
 }

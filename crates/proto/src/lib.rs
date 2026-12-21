@@ -3,10 +3,14 @@
 //! Every type that arrives from the network is size-checked here, before any
 //! other code sees it (spec section 4.5).
 //!
-//! Modules: [`mailbox_id`] and [`challenge`] (over the crate-private `limits`
-//! and `error`, no cycle); [`identity_records`], the records of spec section
-//! 3.1, their domains and signed bytes; [`handle_entry`], the username record
-//! of spec section 3.6.4; [`directory`], `/pigeon/directory/0`
+//! Modules: [`crockford`], the base32 symbol codec of the linking code, the
+//! device fingerprint and the invitation text; [`address_class`], the
+//! addresses no node address list may carry; [`invitation`], the public
+//! invitation of the first-contact bootstrap; [`mailbox_id`] and
+//! [`challenge`] (over the crate-private `limits` and `error`, no cycle);
+//! [`identity_records`], the records of spec section 3.1, their domains and
+//! signed bytes; [`handle_entry`], the username record of spec section 3.6.4;
+//! [`directory`], `/pigeon/directory/0`
 //! (ADR 0014); [`intro`], the intro queue bounds a node and a client share;
 //! [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
@@ -18,12 +22,15 @@
 //! mailbox write key (ADR 0001 section 2.3, A4). The module graph: ADR
 //! 0011 section 2.6.8, `crates/proto/src/lib.rs`.
 
+pub mod address_class;
 pub mod challenge;
+pub mod crockford;
 pub mod directory;
 mod error;
 pub mod handle_entry;
 pub mod identity_records;
 pub mod intro;
+pub mod invitation;
 mod limits;
 pub mod mailbox_id;
 pub mod mailbox_v1;

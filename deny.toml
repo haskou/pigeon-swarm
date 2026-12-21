@@ -626,6 +626,7 @@ allow = [
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
     { name = "pigeon-key-protection" },
+    { name = "pigeon-key-protection-charter" },
     { name = "pigeon-keys" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
@@ -916,6 +917,17 @@ crate = "getrandom@0.4"
 allow = ["std", "sys_rng", "wasm_js"]
 exact = true
 
+# The key that libp2p holds for the node (ADR 0031 section 5.5, value V3): the `SigningKey` of
+# `ed25519-dalek` zeroizes on drop only with its `zeroize` feature, which `libp2p-identity` does not
+# switch off but which a later dependency edit could. The set is the three features the lock enables
+# (`default` is `fast` and `zeroize`); a lock that resolves the crate without `zeroize` fails here, and so
+# does any feature the lock does not enable today. Negative controls:
+# tools/guards/tests/deny_dependency_policy.rs.
+[[bans.features]]
+crate = "ed25519-dalek@3.0"
+allow = ["fast", "zeroize", "default"]
+exact = true
+
 # The two native-code gateways of ADR 0004 section 6, by the crates that may name them: `libp2p`
 # below the network crates, `rusqlite` below the SQLCipher backend and the node. A wrapper crate that
 # forwards a feature of either fails here; the metadata check also fails a member that enables the
@@ -944,6 +956,14 @@ wrappers = ["pigeon-crypto", "pigeon-node"]
 [[bans.deny]]
 crate = "pigeon-store-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-store"]
+
+# The key protection charter leaf (ADR 0004 section 13.3, ADR 0008 section 2.3 rule 5 (a)): the key protection
+# callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform` take its `KeyProtectionCharter`, and the one
+# caller, `pigeon-key-protection`, makes it, so only those four may depend on it, in every dependency kind.
+# `name:*` as for the node charter leaf.
+[[bans.deny]]
+crate = "pigeon-key-protection-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-key-protection", "pigeon-platform", "pigeon-store"]
 
 # The directory charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.5): the constructor of a fetched
 # device list in `pigeon-crypto` takes its `DirectoryCharter`, so only `pigeon-crypto` and the one seam crate

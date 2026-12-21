@@ -16,20 +16,30 @@
 //! `RUST_LOG` cannot raise. `pigeon-node health` is [`status`], [`status_file`] and
 //! [`status_publisher`] on the node side and [`health`] on the checker side.
 
+pub mod admission_cli;
+pub mod admission_tokens;
 pub mod auth;
+pub mod bootstrap;
 pub mod challenge;
 pub mod config;
 pub mod connection_gate;
 pub mod directory;
 mod flag_range;
 pub mod health;
+pub mod identity;
 pub mod intro;
+pub mod invitation_cli;
+pub mod invitation_input;
+pub mod invitation_intake;
 pub mod linking;
 pub mod logging;
 pub mod mailbox_v1;
 mod millis;
 pub mod node;
+pub mod node_proof;
 pub mod nonce_source;
+pub mod notify;
+pub mod peer_cache;
 pub mod port_registry;
 pub mod read_auth;
 pub mod records;

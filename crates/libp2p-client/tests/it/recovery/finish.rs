@@ -29,7 +29,7 @@ async fn finish_gated<C: DirectoryConnector>(
     gate: GateResult,
 ) -> Result<Finish, RecoveryError> {
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -55,7 +55,7 @@ async fn give_up_via<C: DirectoryConnector>(
     gate: GateResult,
 ) -> Result<Removal, RecoveryError> {
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -180,7 +180,7 @@ async fn a_next_start_whose_id_another_key_took_revokes_the_key_above_the_kept_v
  {
     let scene = RecoveryScene::start().await;
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -208,7 +208,7 @@ async fn a_next_start_whose_id_another_key_took_revokes_the_key_above_the_kept_v
     publish_list(&scene.address, &scene.first.seed, 2, &sibling_list).await;
     let error = candidate
         .activate(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
             PREKEYS,
@@ -462,7 +462,7 @@ async fn the_finishing_and_the_giving_up_unlock_the_profile_with_the_password_wh
     lost_answer(&scene.address, &scene.first, &scene.directory).await;
     let connector = FaultConnector::new(Fault::Forward);
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -482,7 +482,7 @@ async fn the_finishing_and_the_giving_up_unlock_the_profile_with_the_password_wh
         .err()
         .unwrap();
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -549,7 +549,7 @@ async fn the_resume_confirms_the_listing_of_a_marked_profile_on_the_list_the_nod
     lost_answer(&scene.address, &scene.first, &scene.directory).await;
 
     let recovered = super::resume::resume_via(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&scene.directory),
@@ -593,7 +593,7 @@ async fn the_resume_cannot_undo_a_giving_up_whose_revoking_list_never_reached_th
     );
 
     let error = super::resume::resume_via(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&scene.directory),

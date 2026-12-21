@@ -97,7 +97,10 @@ fn a_record_key_without_the_curve25519_type_byte_is_refused() {
 #[test]
 fn a_register_request_without_a_record_is_refused() {
     let bytes = request_envelope(wire::mailbox_request::Body::Register(
-        wire::RegisterRequest { record: None },
+        wire::RegisterRequest {
+            record: None,
+            admission_token: Vec::new(),
+        },
     ));
     assert_eq!(
         decode_request_error(&bytes),
@@ -110,6 +113,7 @@ fn a_register_request_with_an_empty_record_is_refused_by_length() {
     let bytes = request_envelope(wire::mailbox_request::Body::Register(
         wire::RegisterRequest {
             record: Some(wire::RegistrationRecord::default()),
+            admission_token: Vec::new(),
         },
     ));
     assert_eq!(

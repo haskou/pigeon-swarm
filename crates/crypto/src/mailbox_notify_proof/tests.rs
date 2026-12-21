@@ -20,7 +20,7 @@ fn public(key: &MailboxKey) -> MailboxPublicKey {
 /// The subscribe in the 96 bytes a client writes, read back through the one
 /// layout of `pigeon-proto`.
 fn read_back(bytes: &[u8]) -> MailboxNotifySubscribe {
-    let layout = MailboxNotifyLayout::decode(bytes).expect("96 bytes");
+    let layout = MailboxNotifyLayout::from_array(bytes.try_into().expect("96 bytes"));
     MailboxNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 

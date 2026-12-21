@@ -12,7 +12,6 @@
 //!
 //! [`IdentityAdmissionArgs::policy`]: crate::config::IdentityAdmissionArgs::policy
 
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,7 +19,7 @@ use libp2p::PeerId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
-use super::publish_shares::{PublishShareError, PublishShares};
+use super::publish_shares::{PublishLimits, PublishShareError, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService};
 use crate::config::{Config, IdentityAdmissionError};
 use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
@@ -90,10 +89,10 @@ impl DirectoryStores {
     /// `limits`, the `handles` setup (limits, reserved names, clock skew and the
     /// clock) and the node's one verification `gate`: every store takes the same
     /// `Arc`, so a publish through any of them draws on one limit (built once in
-    /// [`DirectoryStores::open_for`]). `publishes_per_prefix` is the validated
-    /// share of publishes one source prefix may have in flight
-    /// ([`publish_share`](super::publish_shares::publish_share)): the one
-    /// map that counts them is built here, so every service of this node shares it.
+    /// [`DirectoryStores::open_for`]). `publishes` is the validated share of publishes one
+    /// source prefix may have in flight and the verification limit it is clamped to
+    /// ([`PublishLimits`]): the one map that counts them, at every level of a source,
+    /// is built here, so every service of this node shares it.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the file cannot be opened or set up.
@@ -104,7 +103,7 @@ impl DirectoryStores {
         limits: PrekeyLimits,
         handles: HandleStoreSetup,
         gate: &NodeGate,
-        publishes_per_prefix: NonZeroUsize,
+        publishes: PublishLimits,
     ) -> Result<Self, RecordStoreError> {
         let handle_admission = admission.clone();
         let identity_docs = Arc::new(SqliteIdentityDocStore::open_with_admission(
@@ -145,7 +144,7 @@ impl DirectoryStores {
             profiles,
             bundles,
             purge,
-            shares: PublishShares::new(publishes_per_prefix),
+            shares: PublishShares::new(publishes),
         })
     }
 
@@ -160,7 +159,7 @@ impl DirectoryStores {
         let admission = config.identity_admission.policy()?;
         let limits = config.prekey_limits()?;
         let verification = config.verification_limits()?;
-        let publishes_per_prefix = config.publish_share()?;
+        let publishes = PublishLimits::of_config(config)?;
         let handles = HandleStoreSetup {
             config: config.handles.config(config.max_total_bytes)?,
             clock: Arc::new(SystemClock),
@@ -174,7 +173,7 @@ impl DirectoryStores {
             limits,
             handles,
             &gate,
-            publishes_per_prefix,
+            publishes,
         )?)
     }
 

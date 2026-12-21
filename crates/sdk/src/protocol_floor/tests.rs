@@ -27,6 +27,69 @@ fn the_default_floor_is_the_newest_id_of_every_protocol_on_every_network() {
 }
 
 #[test]
+fn the_default_floor_of_both_notify_protocols_is_one_on_every_network() {
+    let floors = floors_of(Vec::new()).unwrap();
+
+    for name in [&b"public"[..], &b"private"[..]] {
+        for protocol in [WireProtocol::MailboxNotify, WireProtocol::IntroNotify] {
+            assert_eq!(floors.floor(&network(name), protocol), Some(1));
+        }
+    }
+}
+
+#[test]
+fn a_notify_floor_of_one_is_valid_for_both_notify_protocols() {
+    let floors = floors_of(vec![
+        setting(b"public", "mailbox-notify", 1),
+        setting(b"public", "intro-notify", 1),
+    ])
+    .unwrap();
+
+    assert_eq!(
+        floors.floor(&network(b"public"), WireProtocol::MailboxNotify),
+        Some(1)
+    );
+    assert_eq!(
+        floors.floor(&network(b"public"), WireProtocol::IntroNotify),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_zero_and_a_two_are_refused_for_the_mailbox_notify_protocol() {
+    for version in [0, 2] {
+        let error = floors_of(vec![setting(b"public", "mailbox-notify", version)]).unwrap_err();
+
+        assert_eq!(
+            error,
+            ProtocolFloorError::OutOfRange {
+                protocol: "mailbox-notify",
+                version,
+                oldest: 1,
+                newest: 1,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_zero_and_a_two_are_refused_for_the_intro_notify_protocol() {
+    for version in [0, 2] {
+        let error = floors_of(vec![setting(b"public", "intro-notify", version)]).unwrap_err();
+
+        assert_eq!(
+            error,
+            ProtocolFloorError::OutOfRange {
+                protocol: "intro-notify",
+                version,
+                oldest: 1,
+                newest: 1,
+            }
+        );
+    }
+}
+
+#[test]
 fn the_floor_of_a_network_that_the_client_does_not_have_is_none() {
     let floors = floors_of(Vec::new()).unwrap();
 
@@ -147,6 +210,8 @@ fn the_table_holds_one_id_per_protocol_and_its_version_ends_the_id() {
     }
     assert_eq!(WireProtocol::Mailbox.id(), "/pigeon/mailbox/1");
     assert_eq!(WireProtocol::Directory.id(), "/pigeon/directory/0");
+    assert_eq!(WireProtocol::MailboxNotify.id(), "/pigeon/mailbox-notify/1");
+    assert_eq!(WireProtocol::IntroNotify.id(), "/pigeon/intro-notify/1");
 }
 
 #[test]

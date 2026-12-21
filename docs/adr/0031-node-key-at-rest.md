@@ -1,8 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0031 — Where the long-lived node secrets live at rest
 
-- Status: **Accepted** (2026-12-10; proposed 2026-11-22). Nothing here is built; the build is the persistent node
-  identity work of milestone M2.1. Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
+- Status: **Accepted** (2026-12-10; proposed 2026-11-22). Built in milestone M2.1: the operator key file and the host
+  command that makes it (`pigeon-node operator-key create`, section 5.1), the sealed node secret and identity seed files
+  (section 5.2), the start order of section 5.3 rule 2 including step 7 (the proof of work of the node key), the refusals
+  of rule 4, the data directory lock of rule 1 for the node and for every command that reads a key file (`admission-token list` and `revoke` take none: rule 1), the node-side key holder and the
+  libp2p bans of section 5.5, the feature row of `ed25519-dalek` in `deny.toml` (section 8), the canary and the e2e restart
+  flow of sections 5.6 and 5.8. Not built: the per-network ML-DSA-87 key and the
+  `pnet` delivery (milestone M3). Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
   2026-12-10 with no open critical, high or medium finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
 - Decided: option B of section 3 (2026-11-22): the secrets are sealed with an AES-256-GCM wrap under an operator key
   that is read from an owner-only file outside the data directory.
@@ -203,6 +208,12 @@ bypassed, by the tag. One secret has one encoding.
    lock on the data directory (the pattern of `pigeon_platform::profile_lock`, whose sidecar is opened and locked
    once through `pigeon_fsio::lock`, `File::try_lock`). Two processes with
    one key would sign as one witness twice (governance design 4.6.13, H1).
+   The same lock covers every command that reads a key file: it takes the lock with a try that never waits, refuses with a
+   typed error while a node serves or another command runs, and holds the lock for its whole run (`admission-token issue`
+   and `invitation create` are such commands). Four commands take no lock and run beside a serving node: `health` (it
+   reads the status file), `operator-key create` (it writes a file outside the data directory), and `admission-token list`
+   and `admission-token revoke` (they read no key file; they open the node's registry file, `mailboxes.db`, read-write,
+   which the node also holds, and wait at most `REGISTRY_BUSY_TIMEOUT` for its writes).
 2. **Order at start.** (1) Check and read the operator key file (section 5.1). (2) Check the data directory (node
    guide) and take the lock. (3) Classify the files of each network (the table below). (4) First start only: make the
    node secret, seal it, write it, then derive `NHK`. (5) Make the identity seed hedged by `NHK`, seal it, write it.
@@ -423,8 +434,8 @@ sealed file to an older one. Without these statements B would give the look of p
 - *Attacker:* a reader of the node's memory, a swap file or a hibernation image.
 - *Bound today:* the keys are in memory while the node runs. Core dumps are off. The wrapper and the `SigningKey`
   zeroize on drop; libp2p leaves transient plain copies (`secret()`, `derive_secret()`) during the build and the QUIC
-  stateless-reset key for the life of the process (section 5.5). Secret types built on `Secret` (the node key wrapper
-  too once it is built on it: section 5 item 5 points to ADR 0001 section 2.6.1, "Storage") sit in locked pages,
+  stateless-reset key for the life of the process (section 5.5). Secret types built on `Secret` (the operator key, the node secret, the node hedge key and the identity seed each
+  hold one `Secret` block: sections 5.1 item 5 and 5.5 item 1 point to ADR 0001 section 2.6.1, "Storage") sit in locked pages,
   excluded from core dumps, where the host's `RLIMIT_MEMLOCK` allows (ADR 0001 section 2.7.1 rule 11); the libp2p
   copies above are not locked. The attacker is the host class of R1.
 - *Closes it:* inherent for the host class; the node guide recommends encrypted swap.

@@ -13,6 +13,11 @@
 # real `pigeon-node`, so the run builds that node first (`just node-prebuild`, docs/dev.md
 # "Prebuilt node and the two passes") and hands the test its path, the same two steps `just test`
 # takes.
+# The run uses the nextest profile `e2e-sdk` (.config/nextest.toml), whose JUnit output holds the
+# result of every test (name, pass, fail or timeout). It is copied beside the other artifacts of the
+# flow, in $E2E_ARTIFACTS (default e2e/artifacts, the run directory of harness/run.sh and of the host
+# step) as <test-prefix>.junit.xml, so a red run (exit 100) names its failing test and says whether it
+# was a TIMEOUT even when the runner log is long or gone.
 # Exit code: that of the test run.
 set -eu
 
@@ -25,5 +30,13 @@ for name in "$@"; do
 done
 if [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
-command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-libp2p-client -E "'$filter'"'
-exec ./dev sh -c "$command"
+command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked --profile e2e-sdk -p pigeon-libp2p-client -E "'$filter'"'
+ART=${E2E_ARTIFACTS:-e2e/artifacts}
+mkdir -p "$ART" || { echo "sdk_flow.sh: cannot make $ART" >&2; exit 2; }
+# nextest writes the report under the workspace, so it is on the host too; a stale one is removed first
+JUNIT=target/nextest/e2e-sdk/junit.xml
+rm -f "$JUNIT"
+rc=0
+./dev sh -c "$command" || rc=$?
+cp "$JUNIT" "$ART/$1.junit.xml" || echo "sdk_flow.sh: the run left no JUnit file" >&2
+exit "$rc"

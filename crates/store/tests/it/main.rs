@@ -35,6 +35,7 @@ mod open_cost;
 mod outbox;
 mod own_mailboxes;
 mod own_records;
+mod prekey_claims;
 mod private_prekeys;
 mod production_cost;
 mod profile_records;

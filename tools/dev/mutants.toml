@@ -3,12 +3,12 @@
 # (the recipe never passes `--no-config`). It lives here and not in `.cargo/` because the clippy-cfg guard refuses every entry of a `.cargo` folder.
 # `tools/` is a gate path (.forgejo/gate-paths.txt): an exclusion shrinks what is proved, so a change of this file is reviewed like a change of the gate.
 #
-# The grammar is closed and checked by `ms_config_check` of tools/dev/mutants-scope.sh, before any mutant stage: the one key
-# `exclude_re`, one single-quoted regex per line, and above every entry a comment line
-#     # reason: <why no test can tell this mutant apart from the code> (card PS-<number>)
-# A mutant name matches an entry as cargo-mutants prints it (`src/file.rs:12:5: replace f -> bool with true`). No other key is allowed
-# (`examine_*`, `exclude_globs`, `skip_calls`, a timeout key): each would shrink the scope in silence.
+# The grammar is closed and checked by `ms_config_check` of tools/dev/mutants-scope.sh before any mutant stage: the one key `exclude_re` (any other key, such as
+# `examine_*`, `exclude_globs`, `skip_calls` or a timeout, would shrink the scope in silence), one single-quoted regex per line that matches the mutant name as
+# cargo-mutants prints it (`src/file.rs:12:5: replace f -> bool with true`), and above every entry the line `# reason: <why no test can tell this mutant apart> (card PS-<number>)`.
 exclude_re = [
     # reason: the wasm32-only compile assertion of the Timer bound; cfg(target_arch = "wasm32") code is never built on the native test target, so no test can reach it (card PS-1648)
     'crates/platform/src/timer\.rs:[0-9]+:[0-9]+: replace <impl Timer for std::rc::Rc<\(\)>>::sleep -> TimerSleep with Default::default\(\)',
+    # reason: the wipe of the token Vec in the Drop of the generated RegisterRequest shows only in freed memory, which no safe test can read (card PS-1076)
+    'crates/proto/src/mailbox_v1/register\.rs:[0-9]+:[0-9]+: replace <impl Drop for wire::RegisterRequest>::drop with \(\)',
 ]

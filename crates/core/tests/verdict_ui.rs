@@ -13,6 +13,10 @@
 //! requests (ADR 0028 section 2.6): no `Default`, no `Clone`, not built by hand, used once.
 //! `tests/base_key_room_ui/fail/*.rs` does the same for the `BaseKeyRoom` of the per-account
 //! lists of seen base keys (ADR 0014 section 2.6.2).
+//!
+//! `tests/own_list_grant_ui/fail/*.rs` holds the pairing of a listing unit with the changes of
+//! the act that minted it (ADR 0028 section 2.2 rule 2): a password unit beside a recovery change,
+//! and a recovery variant of the password changes, do not compile.
 
 #[test]
 fn a_trust_verdict_is_made_by_decide_and_nothing_else() {
@@ -40,4 +44,11 @@ fn an_eviction_token_is_made_by_admit_and_nothing_else() {
     let ui = trybuild::TestCases::new();
     ui.pass("tests/request_eviction_ui/pass/*.rs");
     ui.compile_fail("tests/request_eviction_ui/fail/*.rs");
+}
+
+#[test]
+fn a_listing_unit_signs_only_the_changes_of_the_act_that_minted_it() {
+    let ui = trybuild::TestCases::new();
+    ui.pass("tests/own_list_grant_ui/pass/*.rs");
+    ui.compile_fail("tests/own_list_grant_ui/fail/*.rs");
 }

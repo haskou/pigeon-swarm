@@ -15,9 +15,12 @@
 
 pub mod directory_node;
 pub mod floored_connector;
+mod learn;
 pub mod libp2p_node;
+mod notify;
 pub mod offer;
+pub mod resolve;
 pub mod transport;
 
-pub use floored_connector::FlooredConnector;
-pub use libp2p_node::Libp2pConnector;
+pub use floored_connector::{FlooredConnector, Libp2pConnector};
+pub use learn::Libp2pNodeProbe;

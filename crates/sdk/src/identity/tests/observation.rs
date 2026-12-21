@@ -142,7 +142,7 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
         .keep_offered_records(
             &account_id,
             held.identity_doc_bytes(),
-            &offering,
+            offering,
             &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
@@ -355,9 +355,16 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
         .identity
         .publish_through(&mut quiet, &publish_request(1), &TestClock)
         .await;
+    // The identity already holds the private prekeys of its first publication, which the room
+    // check refuses before the profile reaches the removal; the removal itself is refused
+    // first when nothing is held (`removed.rs`).
     assert!(matches!(
         republished,
-        Err(crate::error::SdkError::OwnDeviceRemoved)
+        Err(crate::error::SdkError::Store(crate::error::StoreCause(
+            pigeon_store::error::StoreError::Prekey(
+                pigeon_store::error::PrekeyError::PrivatePrekeysAlreadyHeld
+            )
+        )))
     ));
     assert!(quiet.into_node().requests.is_empty(), "nothing was sent");
 }

@@ -302,7 +302,7 @@ fn values_that_break_a_structural_rule_are_refused_by_the_verifier() {
     ));
 }
 
-/// ADR 0012 section 4 card PQ-15, the directory entry point: a real round-3
+/// ADR 0012 section 4 row PQ-15, the directory entry point: a real round-3
 /// `Kyber1024` prekey that the identity signed, in a bundle the active device
 /// key signed, is refused by the structure step, before any signature.
 #[test]

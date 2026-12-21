@@ -12,7 +12,7 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     recovery::RecoveryBundle,
-    registration::FirstRecords,
+    registration::{DrawnPrekeys, FirstRecords},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -22,6 +22,7 @@ use pigeon_crypto::{
     error::DirectoryError,
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
     intro_confirm_proof::IntroConfirmProof,
+    intro_notify_proof::IntroNotifySubscribe,
     intro_read_proof::IntroReadProof,
     mailbox_proof::MailboxProofError,
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle},
@@ -33,7 +34,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    directory::{DeviceBundle, OneTimePrekey, PrekeyBatch},
+    directory::{DeviceBundle, PrekeyBatch},
     identity_records::NetworkId,
     mailbox_v1::{IntroBlobName, IntroBlobNames, limits::INTRO_BLOB_NAME_BYTES},
 };
@@ -121,15 +122,15 @@ fn signature_pins<'a, 's>() {
     let _: fn(
         PermittedSigner<'a>,
         BatchOrder<'_>,
-        &[OneTimePrekey],
-        &dyn Fn(u32) -> bool,
+        DrawnPrekeys,
     ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> = PermittedSigner::prekey_batch;
     let _: fn(
         PermittedSigner<'a>,
-        BatchOrder<'_>,
+        &[u8],
+        u64,
+        DrawnPrekeys,
         &mut PrivatePrekeys,
-        &dyn Fn(u32) -> bool,
-    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::one_time_prekeys;
+    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::sign_drawn_prekeys;
     let _: fn(
         PermittedSigner<'a>,
         &mut OutboundConversation,
@@ -148,6 +149,11 @@ fn signature_pins<'a, 's>() {
         &[u8],
         &ChallengeNonce,
     ) -> Result<IntroReadProof, MailboxProofError> = IntroSigner::sign_intro_read;
+    let _: fn(
+        IntroSigner<'a>,
+        &[u8],
+        &ChallengeNonce,
+    ) -> Result<IntroNotifySubscribe, MailboxProofError> = IntroSigner::sign_intro_notify;
     let _: fn(
         IntroSigner<'a>,
         &[u8],
@@ -224,6 +230,12 @@ fn the_intro_proofs_verify_under_the_public_key_of_the_profile_only() {
     );
     assert_eq!(
         read.verify(&other, NODE_PEER_ID, &account, device, &nonce),
+        Err(MailboxProofError::InvalidSignature)
+    );
+    let notify = signer().sign_intro_notify(NODE_PEER_ID, &nonce).unwrap();
+    assert_eq!(notify.verify(&own, NODE_PEER_ID, &nonce), Ok(()));
+    assert_eq!(
+        notify.verify(&other, NODE_PEER_ID, &nonce),
         Err(MailboxProofError::InvalidSignature)
     );
     assert_eq!(

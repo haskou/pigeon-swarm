@@ -24,6 +24,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
+use self::notice::Notices;
 use super::pacing::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
@@ -39,6 +40,7 @@ mod confirm;
 mod cursor;
 mod handler;
 mod handout;
+mod notice;
 mod open;
 mod prekeys;
 mod refusal;
@@ -113,6 +115,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The waits of the outbox of the messenger that made this receiver: an
     /// acknowledgement this receiver queues holds its address back (`ack`).
     pacing: Arc<OutboxPacing>,
+    /// The notify streams of the two sources and the floor under every read
+    /// (`notice`).
+    notices: Notices,
 }
 
 /// What a [`Receiver`] is made of, named: the profile, account and clock, the
@@ -145,7 +150,8 @@ struct LastErrors {
 }
 
 /// What a read round takes out of the blobs it reads (the one seam between
-/// [`Receiver::poll`] and [`Receiver::poll_linking`]).
+/// [`Receiver::poll`] and [`Receiver::poll_linking`], and between
+/// [`Receiver::receive`] and [`Receiver::receive_linking`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Take {
     /// Every blob: the linking state first, then the normal handler (rule A1).
@@ -154,6 +160,17 @@ enum Take {
     /// opened, not marked handled and not confirmed: the node keeps it for a
     /// later read of the kind [`Take::Everything`].
     LinkingOnly,
+}
+
+/// The linking event of an outcome of a [`Take::LinkingOnly`] round; `None` for
+/// any other outcome, which that round never gives.
+fn linking_event(outcome: &InboxOutcome) -> Option<ReplyEvent> {
+    match outcome {
+        InboxOutcome::Linking(event) => Some(*event),
+        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Control => {
+            None
+        }
+    }
 }
 
 /// How one source read ended, once a transport failure is kept apart.
@@ -166,13 +183,21 @@ enum Read {
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
-    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self
+    pub(super) fn over(mut parts: ReceiverParts<'profile, N, I>) -> Self
     where
         I: OutboundNode,
     {
-        let opens = Box::new(ProfileOpens::new(
-            parts.profile.inbox(Arc::clone(&parts.clock)),
-        ));
+        // The inbox refuses a message for a fetch of its contact's list only for a receiver
+        // whose directory connection makes that fetch.
+        let fetches_contact_lists = parts
+            .directory
+            .as_mut()
+            .is_some_and(|directory| directory.contacts().is_some());
+        let mut inbox = parts.profile.inbox(Arc::clone(&parts.clock));
+        if fetches_contact_lists {
+            inbox = inbox.asking_for_contact_lists();
+        }
+        let opens = Box::new(ProfileOpens::new(inbox));
         let linking = parts.profile.linking().clone();
         Self::assemble(parts, Some(put_on::<I>), opens, linking)
     }
@@ -201,6 +226,32 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             pacing: Arc::new(OutboxPacing::new()),
         };
         Self::assemble(parts, None, opens, linking)
+    }
+
+    /// The receiver [`Receiver::over`] makes for a profile and its connections, for the tests of
+    /// other modules that need the production wiring (which inbox is asked to hold a message
+    /// back for the list of its contact) with scripted nodes.
+    #[cfg(test)]
+    pub(crate) fn over_for_tests(
+        profile: &'profile Profile,
+        account: Arc<DeviceAccount>,
+        nodes: (N, I),
+        mailbox: OwnMailbox,
+        directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    ) -> Self
+    where
+        I: OutboundNode,
+    {
+        Self::over(ReceiverParts {
+            profile,
+            account,
+            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            mailbox_node: nodes.0,
+            intro_node: nodes.1,
+            mailbox,
+            directory,
+            pacing: Arc::new(OutboxPacing::new()),
+        })
     }
 
     /// The receiver of `parts` with its writer, its handler and its linking
@@ -240,6 +291,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             owed_settled: false,
             seat: profile.seen_sweep().seat(),
             pacing,
+            notices: Notices::new(),
         }
     }
 
@@ -319,14 +371,34 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let taken = self.poll_taking(Take::LinkingOnly).await?;
         Ok(taken
             .map(|opened| self.deliver(opened))
-            .and_then(|outcome| match outcome {
-                InboxOutcome::Linking(event) => Some(event),
-                // Only the linking state takes a blob in this mode; nothing else
-                // can come out of it.
-                InboxOutcome::Message(..)
-                | InboxOutcome::UnconfirmedMessage(_)
-                | InboxOutcome::Control => None,
-            }))
+            .and_then(|outcome| linking_event(&outcome)))
+    }
+
+    /// [`Receiver::poll_linking`] repeated as [`Receiver::receive`] repeats
+    /// [`Receiver::poll`]: waits for a notice while a stream is up and for
+    /// `interval` while it is not (ADR 0036 section 2.3 item 4), and returns the
+    /// event of the first blob the linking state takes. Every other blob stays
+    /// at the node, as for [`Receiver::poll_linking`].
+    ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
+    /// node is asked anything.
+    ///
+    /// # Errors
+    /// [`SdkError::PollIntervalBelowFloor`] when `interval` is below the floor;
+    /// [`SdkError::NothingReceived`] at the timeout, or, when a source failed on
+    /// its last read, that source's [`SdkError::Transport`]; the errors of
+    /// [`Receiver::poll_linking`].
+    pub async fn receive_linking(
+        &mut self,
+        timeout: Duration,
+        interval: Duration,
+    ) -> Result<ReplyEvent, SdkError> {
+        let taken = self
+            .receive_taking(Take::LinkingOnly, timeout, interval)
+            .await?;
+        // Only the linking state takes a blob in this mode, so every outcome is
+        // a linking event.
+        linking_event(&self.deliver(taken)).ok_or(SdkError::NothingReceived)
     }
 
     /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`].
@@ -445,15 +517,18 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         timeout: Duration,
         interval: Duration,
     ) -> Result<InboxOutcome, SdkError> {
-        let taken = self.receive_taking(timeout, interval).await?;
+        let taken = self
+            .receive_taking(Take::Everything, timeout, interval)
+            .await?;
         Ok(self.deliver(taken))
     }
 
-    /// The loop of [`Receiver::receive`] that leaves the outcome unmarked. A
-    /// poll that the timeout cuts has parked what it opened, so the next round
-    /// returns it.
+    /// The loop of [`Receiver::receive`] and [`Receiver::receive_linking`] that
+    /// leaves the outcome unmarked. A poll that the timeout cuts has parked what
+    /// it opened, so the next round returns it.
     async fn receive_taking(
         &mut self,
+        take: Take,
         timeout: Duration,
         interval: Duration,
     ) -> Result<Opened, SdkError> {
@@ -465,10 +540,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let timer = self.profile.timer();
         let attempt = async {
             loop {
-                if let Some(opened) = self.poll_taking(Take::Everything).await? {
+                self.notices.round_started(timer);
+                if let Some(opened) = self.poll_taking(take).await? {
                     return Ok(opened);
                 }
-                timer.sleep(interval).await;
+                self.wait_for_round(interval).await;
             }
         };
         match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {

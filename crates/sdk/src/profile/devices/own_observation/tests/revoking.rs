@@ -85,7 +85,7 @@ fn a_confirmed_revocation_of_a_sibling_raises_no_notice_and_starts_the_rotation(
     let signed = scene.joined_list(3, &devices, &[sibling]);
 
     scene
-        .keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)))
+        .keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)))
         .unwrap();
 
     assert_eq!(
@@ -141,7 +141,7 @@ fn another_devices_removal_beside_the_users_revocation_raises_its_notice_at_the_
     let signed = scene.joined_list(4, &devices, &[sibling]);
 
     scene
-        .keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)))
+        .keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)))
         .unwrap();
 
     let pending = scene.pending();
@@ -170,7 +170,7 @@ fn the_keep_is_refused_when_the_signer_recorded_no_revocation() {
     devices.revoke(&sibling).unwrap();
     let signed = scene.joined_list(3, &devices, &[]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)));
 
     refused_as_a_signing_error(&result);
     assert_nothing_was_written(&scene, &sibling);
@@ -185,7 +185,7 @@ fn the_keep_is_refused_when_the_signer_recorded_another_key_than_the_witness_nam
     devices.revoke(&other).unwrap();
     let signed = scene.joined_list(3, &devices, &[other]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)));
 
     refused_as_a_signing_error(&result);
     assert_nothing_was_written(&scene, &sibling);
@@ -200,7 +200,7 @@ fn the_keep_is_refused_when_the_signer_recorded_a_key_besides_the_witness_that_w
     devices.revoke(&other).unwrap();
     let signed = scene.joined_list(3, &devices, &[sibling, other]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)));
 
     refused_as_a_signing_error(&result);
     assert_nothing_was_written(&scene, &sibling);
@@ -214,7 +214,7 @@ fn the_keep_is_refused_when_the_signer_recorded_a_listing() {
     devices.revoke(&sibling).unwrap();
     let signed = scene.offering_list(3, &devices, &listed, &[sibling]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)));
 
     refused_as_a_signing_error(&result);
     assert_nothing_was_written(&scene, &sibling);
@@ -230,7 +230,7 @@ fn the_failure_rule_tombstone_of_an_offered_key_rides_with_the_revocation() {
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(3, &devices, &offered, &[]),
+            scene.offering_list(3, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
@@ -239,7 +239,7 @@ fn the_failure_rule_tombstone_of_an_offered_key_rides_with_the_revocation() {
     let signed = scene.joined_list(4, &devices, &[sibling, offered]);
 
     scene
-        .keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)))
+        .keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)))
         .unwrap();
 
     assert_eq!(scene.kinds(), vec![OwnDeviceNoticeKind::DeviceAdded]);
@@ -254,7 +254,7 @@ fn a_confirmed_removal_of_this_device_raises_no_notice_and_draws_no_mark() {
     let signed = scene.joined_list(3, &devices, &[own]);
 
     scene
-        .keep_revoking(&signed, &RevocationWitness::for_test(None))
+        .keep_revoking(signed, &RevocationWitness::for_test(None))
         .unwrap();
 
     assert_eq!(
@@ -283,7 +283,7 @@ fn the_removal_of_this_device_is_refused_when_the_signer_recorded_another_key() 
     devices.revoke(&sibling).unwrap();
     let signed = scene.joined_list(3, &devices, &[sibling]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(None));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(None));
 
     refused_as_a_signing_error(&result);
     assert_nothing_was_written(&scene, &sibling);
@@ -300,7 +300,7 @@ fn a_removed_device_keeps_no_revocation() {
     devices.revoke(&sibling).unwrap();
     let signed = scene.joined_list(3, &devices, &[sibling]);
 
-    let result = scene.keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)));
+    let result = scene.keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)));
 
     assert!(
         matches!(result, Err(SdkError::OwnDeviceRemoved)),
@@ -316,7 +316,7 @@ fn the_list_the_revocation_keep_stores_revokes_the_key_of_the_witness() {
     devices.revoke(&sibling).unwrap();
     let signed = scene.joined_list(3, &devices, &[sibling]);
     scene
-        .keep_revoking(&signed, &RevocationWitness::for_test(Some(sibling)))
+        .keep_revoking(signed, &RevocationWitness::for_test(Some(sibling)))
         .unwrap();
 
     let kept = scene

@@ -16,6 +16,7 @@ use pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_k
 use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor_for_tests};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::keystore::test_opening::OpenedForTests;
@@ -126,7 +127,11 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let wrapped = {
         let attempt = files
-            .record_attempt(&mut lock, keychain.prepare_locator().unwrap())
+            .record_attempt(
+                &mut lock,
+                keychain.prepare_locator().unwrap(),
+                &KeyProtectionCharter::mint(),
+            )
             .unwrap();
         let (root_key, wrapped, _protection, attempt) = with_environment(|environment| {
             create_with_os_keychain(
@@ -136,6 +141,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
                 &seed,
                 &SystemClock,
                 environment,
+                &KeyProtectionCharter::mint(),
             )
             .unwrap()
         });
@@ -144,7 +150,9 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
             root_key: wrapped.clone(),
             database_key,
         };
-        files.create_t1(attempt, &key_file).unwrap();
+        files
+            .create_t1(attempt, &key_file, &KeyProtectionCharter::mint())
+            .unwrap();
         wrapped
     };
     assert!(
@@ -240,13 +248,20 @@ fn a_stale_token_lists_nothing() {
     let new = Password::for_set("a new store password").unwrap();
     let rewrapped = {
         with_environment(|environment| {
-            change_password(&profile.key_file.root_key, &old, &new, environment).unwrap()
+            change_password(
+                &profile.key_file.root_key,
+                &old,
+                &new,
+                environment,
+                &KeyProtectionCharter::mint(),
+            )
+            .unwrap()
         })
     };
     let mut lock = ProfileLock::acquire(&profile.database).unwrap();
     KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
         .unwrap()
-        .replace_root_key(&mut lock, &rewrapped)
+        .replace_root_key(&mut lock, &rewrapped, &KeyProtectionCharter::mint())
         .unwrap();
     drop(lock);
 
@@ -275,6 +290,7 @@ fn a_token_of_another_kind_lists_nothing() {
             &mut lock,
             &hardware_key_file(),
             Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+            &KeyProtectionCharter::mint(),
         )
         .unwrap();
     plant_t1_locator(&database, &t1_name(1));
@@ -331,7 +347,7 @@ fn the_listed_stray_is_removed_by_the_next_clean_up() {
     let mut lock = ProfileLock::acquire(&profile.database).unwrap();
     let report = KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
         .unwrap()
-        .clean_up_attempts(&mut lock, &keychain)
+        .clean_up_attempts(&mut lock, &keychain, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(keychain.removed(), [t1_name(1)]);

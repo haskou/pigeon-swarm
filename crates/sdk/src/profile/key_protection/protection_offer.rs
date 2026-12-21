@@ -50,13 +50,10 @@ impl ProtectionOffer {
         self.tiers
     }
 
-    /// Whether the unlock without a password is offered. Always `false` while
-    /// no adapter reports `Presence::Enforced` (no T0 adapter with a presence
-    /// policy is built; ADR 0008 section 2.9). Once one does, `true` only when
-    /// the password rule is optional, the adapter reports `Presence::Enforced`
-    /// for the key and `check_mode` accepts the pair (no password, kind). Never
-    /// on Linux: the password rule is mandatory there and `check_mode` refuses
-    /// no password with `0x04`.
+    /// Whether the unlock without a password is offered: `false` until an
+    /// adapter reports `Presence::Enforced` for its key, and never where the
+    /// password rule is mandatory (ADR 0008 section 2.9 rule 1, decision D3 of
+    /// section 2.5). No such adapter is built.
     #[must_use]
     pub const fn no_password_offered(&self) -> bool {
         false

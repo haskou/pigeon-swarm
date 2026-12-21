@@ -4,17 +4,11 @@
 //! more than that list did (ADR 0011 section 2.6, merge list, points 3 to 5).
 //!
 //! The guard is the `ReloadPairs` of the `StoredReloadState` of `pigeon-crypto`, which checks its
-//! shape: allowed pairs are the `(device id, device key)` pairs active in the joined list that the
-//! newest bytes list under the same id, at most [`MAX_ALLOWED_PAIRS`], one per id. Pinned pairs
-//! are every other live entry under the id the joined list held it, at most [`MAX_PINNED_PAIRS`],
-//! ids may repeat; a pin counts for every cap and room check and is lifted only by a newer list
-//! that lists the key live at or below the pinned id. Revoked keys, allowed and pinned pairs hold
-//! pairwise different keys and together at most [`MAX_DEVICE_ENTRIES`] entries.
-//! Adding a pin admits less; deleting a pin, lowering its id, swapping an allowed pair or stripping
-//! the guard admits more and needs the profile key (accepted risk R7 of
-//! `docs/security/threat-model.md`). The writer API refuses a raised pin id and a deleted pin at
-//! the same version ([`guard_is_followed_by`]). Neither set holds a secret. Direction of each
-//! edit: ADR 0011 section 2.6.7, `reload_pairs.rs`.
+//! shape; the allowed pairs hold at most [`MAX_ALLOWED_PAIRS`], the pinned pairs at most
+//! [`MAX_PINNED_PAIRS`], and the revoked keys and both sets together at most
+//! [`MAX_DEVICE_ENTRIES`] entries. The writer API refuses a raised pin id and a deleted pin at
+//! the same version ([`guard_is_followed_by`]). Direction of each edit and the accepted risk
+//! of a stripped guard: ADR 0011 section 2.6.7, `reload_pairs.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +17,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_list::reload::ReloadPairs;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_DEVICE_ID};
 
-use super::revoked::{KEY_LEN, MAX_REVOKED_KEYS, RevokedKey};
+use super::revoked::{KEY_LEN, RevokedKey};
 
 /// A key as the sets order and compare it.
 type KeyBytes = [u8; KEY_LEN];
@@ -35,12 +29,10 @@ pub type ReloadPair = (DeviceId, DeviceAuthPublicKey);
 /// (ADR 0011 section 2.2).
 pub const MAX_ALLOWED_PAIRS: usize = MAX_DEVICE_ID as usize;
 
-/// The most pinned pairs: the entry cap of a list, 1024 (ADR 0011 section
-/// 2.6). The revoked keys have the same cap ([`MAX_REVOKED_KEYS`]), so a list
-/// that fills the cap with either kind of entry still fits.
+/// The most pinned pairs: the entry cap of a list (ADR 0011 section 2.6). The
+/// revoked keys have the same cap ([`super::MAX_REVOKED_KEYS`]), so a list that fills
+/// the cap with either kind of entry still fits.
 pub const MAX_PINNED_PAIRS: usize = MAX_DEVICE_ENTRIES;
-
-const _: () = assert!(MAX_PINNED_PAIRS == MAX_REVOKED_KEYS);
 
 /// Whether replacing a record that holds the guard `held` by one that holds
 /// `newer` (and the revoked keys `newer_revoked`) keeps what the guard promises.

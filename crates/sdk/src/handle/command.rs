@@ -25,7 +25,7 @@ use super::{
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
+    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnDeviceRow, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
@@ -113,6 +113,7 @@ commands! {
         Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
         ConfirmSenders { card: ContactCard } -> AccountId,
         OwnProfile {} -> Option<OwnProfile>,
+        OwnDevices {} -> Vec<OwnDeviceRow>,
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
@@ -188,6 +189,7 @@ impl Command {
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
             | Self::OwnProfile { .. }
+            | Self::OwnDevices { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }

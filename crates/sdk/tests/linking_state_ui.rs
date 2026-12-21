@@ -9,7 +9,9 @@
 //!   (E8): no reader or `Messenger` takes a state from the caller;
 //! - the keys of the profile: the vault, the parts of a provisioning, the received grants and every
 //!   function that takes or hands out a key, a seed or a write grant are crate-private; no
-//!   key-bearing value crosses the public surface (spec section 3.2, "Revoking a device");
+//!   key-bearing value crosses the public surface (spec section 3.2, "Revoking a device"); the
+//!   raw device key of the `DeviceState` of `pigeon-store` is private to that crate (E0624,
+//!   `device_state_lends_no_raw_key`), which signs only the typed statements;
 //! - the seals of ADR 0028 section 2.4 that no outside crate can name: the `IntroSigner` has no
 //!   `Clone`, `Copy`, `Debug`, `Display`, `Default` or serde impl, an `OwnIntroQueue` is not made by
 //!   hand, a `MonotonicClock` is not implemented outside `pigeon-platform`;
@@ -36,6 +38,9 @@
 //!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
 //!   value (E0451, E0599, E0277, E0382, E0308); the `directory_charter_*`, `fetched_device_list_*`,
 //!   `send_ready_confirmation_*` and `outbound_confirm_*` cases, whose error codes `R3_CASES` pins.
+//!   The set of every answer of one rotation (ADR 0025 section 9.7) is not made without the
+//!   charter (E0061) and loses no answer on its way to the decision (E0599): the
+//!   `fetched_answers_*` cases.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from
@@ -44,6 +49,8 @@
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `./dev env TRYBUILD=overwrite cargo test -p pigeon-sdk --test linking_state_ui`
 //! and review the diff: every file must still complain about the shape named by its file name.
+
+use pigeon_test_support::trybuild::refused_error_lines;
 
 #[test]
 fn no_caller_supplies_a_linking_state_and_no_confirmed_reply_is_sealed_without_r3() {
@@ -108,6 +115,8 @@ const R3_CASES: &[(&str, &[&str])] = &[
         "directory_charter_is_not_reached_by_extern_crate",
         &["E0463"],
     ),
+    ("fetched_answers_drop_no_answer", &["E0599"]),
+    ("fetched_answers_take_a_charter", &["E0061"]),
     ("fetched_device_list_takes_a_charter", &["E0061"]),
     (
         "outbound_confirm_takes_a_confirmation_not_a_peer",
@@ -129,6 +138,7 @@ const R3_CASES: &[(&str, &[&str])] = &[
 /// The file name prefixes of the R3 family.
 const R3_PREFIXES: &[&str] = &[
     "directory_charter_",
+    "fetched_answers_",
     "fetched_device_list_",
     "outbound_confirm_",
     "send_ready_confirmation_",
@@ -136,31 +146,6 @@ const R3_PREFIXES: &[&str] = &[
 
 /// The directory of the compile-fail cases, relative to the crate root.
 const FAIL_DIR: &str = "tests/ui/fail";
-
-/// The lines of `stderr` that break the rule of a case: an error line with a
-/// code outside `allowed` or with no code at all. A text with no error line is
-/// refused too, so a case cannot pass on a warning alone.
-fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
-    let mut refused = Vec::new();
-    let mut errors = 0_usize;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("error") else {
-            continue;
-        };
-        errors += 1;
-        let code = rest
-            .strip_prefix('[')
-            .and_then(|tail| tail.split_once(']'))
-            .map(|(code, _)| code);
-        if !code.is_some_and(|code| allowed.contains(&code)) {
-            refused.push(line.to_owned());
-        }
-    }
-    if errors == 0 {
-        refused.push("no error line".to_owned());
-    }
-    refused
-}
 
 #[test]
 fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
@@ -216,25 +201,4 @@ fn check_family(family: &str, cases: &[(&str, &[&str])], prefixes: &[&str]) {
         "{family} cases off their rule:\n{}",
         broken.join("\n")
     );
-}
-
-#[test]
-fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
-    let allowed: &[&str] = &["E0599", "E0624"];
-    let green = "error[E0599]: no method named `with_revoked_keys`\n --> x.rs:3:5\n";
-    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
-    let other = "error[E0624]: method is private\nerror[E0432]: unresolved import\n";
-    assert_eq!(
-        refused_error_lines(other, allowed),
-        ["error[E0432]: unresolved import"]
-    );
-    let uncoded = "error: cannot construct `S` with struct literal syntax";
-    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
-    let warning_only = "warning: unused variable: `x`\n";
-    assert_eq!(
-        refused_error_lines(warning_only, allowed),
-        ["no error line"]
-    );
-    let longer_code = "error[E05991]: not a listed code";
-    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

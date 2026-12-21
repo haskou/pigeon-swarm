@@ -49,10 +49,11 @@ ms_members() {
 # ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file
 # (`<package> <dir>` lines) that owns at least one of them: the scope of a gate run is "every changed .rs file of a workspace crate,
 # grouped by package". A path counts for the package whose directory is a whole leading component run (`crates/store/` is not
-# `crates/store-extra/`).
+# `crates/store-extra/`). The desktop client gets no mutants (its ordinary tests cover it), so a path under `apps/client/` counts for no package.
 ms_scope_packages() {
     local members=$1 path name dir; local -A hit=()
     while IFS= read -r -d '' path; do
+        [[ $path != apps/client/* ]] || continue
         while read -r name dir; do
             if [[ $path == "$dir"/* ]]; then hit[$name]=1; fi
         done <"$members"
@@ -276,6 +277,12 @@ ms_node_filter() {
     printf '%s\n' "$expression"
 }
 
+# ms_any_of [<term>...]: prints the nextest terms sorted, unique, joined with ` | `; nothing (status 0) without one.
+ms_any_of() {
+    [[ $# -gt 0 ]] || return 0
+    printf '%s\n' "$@" | LC_ALL=C sort -u | paste -sd'|' | sed 's/|/ | /g'
+}
+
 # ms_mutated_modules <diff file> <package dir>: prints the nextest filterset of the test modules of the files that the diff changes: for each changed `.rs` file under
 # `<package dir>/src/` that is not a crate root (`lib.rs`, `main.rs`), `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs`, sorted, unique, joined with ` | `; nothing (status 0)
 # when no such file changed. Why: the unit tests of a mutated file sit in `a::b::tests` and must start before the other tests of the package (`ms_node_priority`).
@@ -295,22 +302,38 @@ ms_mutated_modules() {
         [[ $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] || { echo "mutants-scope: $path is not a module path of plain names" >&2; return 1; }
         terms+=("test(/^${rel//\//::}::/)")
     done <<<"$paths"
-    [[ ${#terms[@]} -gt 0 ]] || return 0
-    printf '%s\n' "${terms[@]}" | LC_ALL=C sort -u | paste -sd'|' | sed 's/|/ | /g'
+    ms_any_of "${terms[@]}"
 }
 
-# ms_node_priority <file> <package> [<modules>]: prints the nextest overrides (`--tool-config-file`) that order a mutant pass; nextest 0.9.149 applies the first match,
+# ms_changed_tests <diff file> <package dir>: prints the nextest filterset of the integration tests that the diff adds or changes, joined with ` | `, nothing when there are
+# none: `binary(=x)` for `tests/x.rs`, `binary(=b) & test(/^a::/)` for `tests/b/a.rs` and `tests/b/a/mod.rs` when `tests/b/main.rs` exists. Why: the killer of a mutant is
+# often a test that the same diff changes. No term for a `main.rs`, a file of a folder without one or a name that is not plain; a file it leaves out only keeps the normal order.
+ms_changed_tests() {
+    local dir=$2 paths path rel bin module terms=()
+    paths=$(sed -n 's/^+++ b\///p' "$1") || return 1
+    while IFS= read -r path; do
+        rel=${path#"$dir"/tests/} rel=${rel%.rs}
+        [[ $path == "$dir"/tests/*.rs && $rel =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*$ ]] || continue
+        bin=${rel%%/*} module=${rel#*/} module=${module%/mod}
+        if [[ $rel != */* ]]; then terms+=("binary(=$bin)")
+        elif [[ $module != main && -f $dir/tests/$bin/main.rs ]]; then terms+=("binary(=$bin) & test(/^${module//\//::}::/)"); fi
+    done <<<"$paths"
+    ms_any_of "${terms[@]}"
+}
+
+# ms_node_priority <file> <package> [<modules> [<tests>]]: prints the nextest overrides (`--tool-config-file`) that order a mutant pass; nextest 0.9.149 applies the first match,
 # priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; the tests of
 # <modules> (`ms_mutated_modules`) of <package> at 100; when `.config/nextest.toml` is in the working directory (the recipe runs at the repository root, the self-test
-# plants have none) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50. Why: `--fail-fast` waits for running tests, and production-cost Argon2 and
+# plants have none) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50; the other tests of <tests> (`ms_changed_tests`) of <package> at 90. Why: `--fail-fast` waits for running tests, and production-cost Argon2 and
 # nested cargo builds held the CPU ~28 s of every crypto mutant before its integration killers started; an abort or hang first ends the pass with no FAIL line.
 # Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
 ms_node_priority() {
-    local expression heavy='' package=${2:-} modules=${3:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
+    local expression heavy='' package=${2:-} modules=${3:-} tests=${4:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
     [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
     [[ $package =~ ^[A-Za-z0-9_-]+$ ]] || { echo "mutants-scope: the package '$package' is not a plain package name" >&2; return 1; }
     [[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] || { echo "mutants-scope: the modules '$modules' are not a list of test(/^a::b::/) terms" >&2; return 1; }
+    [[ $tests != *"'"* ]] || { echo "mutants-scope: the changed tests hold a single quote: $tests" >&2; return 1; }
     if [[ -e .config/nextest.toml ]]; then
         heavy=$(python3 -I -B -c 'import sys, tomllib; o = tomllib.load(open(sys.argv[1], "rb"))["profile"]["default"]["overrides"]
 print(" | ".join("(" + " ".join(x["filter"].split()) + ")" for x in o if x.get("test-group") in ("argon2-heavy", "nested-cargo")))' .config/nextest.toml) || return 1
@@ -319,4 +342,5 @@ print(" | ".join("(" + " ".join(x["filter"].split()) + ")" for x in o if x.get("
     printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
     [[ -z $modules ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
     [[ -z $heavy ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = '$heavy'" 'priority = -50'
+    [[ -z $tests ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($tests)'" 'priority = 90'
 }

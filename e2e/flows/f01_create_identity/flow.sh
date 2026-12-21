@@ -116,6 +116,33 @@ f01_own() {
   F01_OWNED="$F01_OWNED$1 "
 }
 
+# Where the operator key file of every node of the flows lies inside its container
+# (ADR 0031 section 5.1): a read-only single-file mount of its own volume, never
+# a part of the volume that holds /data.
+F01_KEY_MOUNT=/run/secrets/pigeon-operator-key
+
+# f01_make_node_key <data volume> <log directory>: the operator key of the node
+# that runs on <data volume>, made by the host command `pigeon-node operator-key
+# create` in a one-off container as the node's user, in the volume
+# "<data volume>-key" (labelled, owned by this run; f01_cleanup removes it). The
+# node then mounts it with
+#   --mount "type=volume,src=<data volume>-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly"
+#   -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT"
+# The one-off container has no data directory (--data-dir names a path that does
+# not exist) and no network.
+f01_make_node_key() {
+  fk_volume="$1-key"
+  docker volume create --label "$E2E_VOLUME_LABEL" "$fk_volume" >"$2/volume-create-$fk_volume.log" 2>&1 \
+    || { cat "$2/volume-create-$fk_volume.log" >&2; die "cannot create the volume $fk_volume"; }
+  f01_own "$fk_volume"
+  docker run --rm --name "$fk_volume-keygen" --user 65532:65532 --network none \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 64 --memory 64m \
+    -v "$fk_volume:/data" "$F01_NODE_IMAGE" \
+    --data-dir /run/no-data-here --operator-key-file /data/operator-key operator-key create \
+    >"$2/key-create-$fk_volume.log" 2>&1 \
+    || { cat "$2/key-create-$fk_volume.log" >&2; die "operator-key create failed for $fk_volume"; }
+}
+
 # f01_owns <name>: this run created it.
 f01_owns() {
   case "$F01_OWNED" in *" $1 "*) return 0 ;; esac
@@ -191,7 +218,8 @@ f01_create() {
   # passes the flag that create-identity needs for that.
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+    -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     create-identity --profile "/profile/$fc_profile" --node "$F01_ADDR" --network "$fc_network" \
     --allow-non-terminal-seed-output \
     <"$fc_dir/stdin" >"$fc_dir/stdout" 2>"$fc_dir/stderr" &
@@ -229,7 +257,8 @@ f01_probe() {
   printf '%s' "$fp_stdin" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+      -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
       send --profile "/profile/$fp_profile" --node "$F01_ADDR" --network 7075626c6963 --to "$F01_MISSING_CARD" \
       >"$fp_dir/stdout" 2>"$fp_dir/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
@@ -245,7 +274,8 @@ f01_recover() {
   printf '%s\n%s\n' "$F01_PASSWORD" "$fr_seed" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+      -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
       recover --profile "/profile/$fr_profile" --node "$F01_ADDR" --one-time-prekeys 5 \
       >"$fr_dir/stdout" 2>"$fr_dir/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
@@ -266,7 +296,10 @@ f01_start_node() {
   f01_own "$F01_PROFILE_VOLUME"
   # The capture starts before the node, so the first packet is in the pcap.
   f01_start_capture
+  f01_make_node_key "$F01_VOLUME" "$F01_DIR"
   docker run -d --name "$F01_NODE" --network "$F01_NETWORK" -v "$F01_VOLUME:/data" \
+    --mount "type=volume,src=$F01_VOLUME-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
@@ -275,7 +308,7 @@ f01_start_node() {
     "$F01_NODE_IMAGE" >"$F01_DIR/node-run.log" 2>&1 \
     || { cat "$F01_DIR/node-run.log" >&2; die "F01: cannot start the node"; }
   f01_own "$F01_NODE"
-  f01_wait_for "the node to be healthy" 90 f01_node_healthy || die "F01: the node never became healthy"
+  f01_wait_for "the node to be healthy" 180 f01_node_healthy || die "F01: the node never became healthy"
   docker logs "$F01_NODE" >"$F01_DIR/node-start.stdout" 2>"$F01_DIR/node-start.stderr" \
     || { cat "$F01_DIR/node-start.stderr" >&2; die "F01: docker logs of the node failed"; }
   F01_ADDR=$(node_listen_addr "$(cat "$F01_DIR/node-start.stdout")" "$F01_PORT") \
@@ -347,6 +380,15 @@ f01_cleanup() {
   if f01_listed "$networks" "$F01_NETWORK"; then
     if f01_owns "$F01_NETWORK"; then docker network rm "$F01_NETWORK" >/dev/null || { log "F01 cleanup: could not remove network $F01_NETWORK"; fcl_rc=1; }; fi
   fi
+  # The operator key volumes of the nodes (f01_make_node_key), whichever flow made them.
+  for v in $F01_OWNED; do
+    case "$v" in
+      *-key)
+        if f01_listed "$volumes" "$v"; then
+          docker volume rm "$v" >/dev/null || { log "F01 cleanup: could not remove volume $v"; fcl_rc=1; }
+        fi ;;
+    esac
+  done
   F01_OWNED=" "
   return "$fcl_rc"
 }

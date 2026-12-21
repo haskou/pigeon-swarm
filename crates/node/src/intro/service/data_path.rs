@@ -82,7 +82,7 @@ impl IntroService {
         let size = size as u64;
         if state
             .ledger
-            .admit(&queue, kind, requester.prefix, size)
+            .admit(&queue, kind, requester.source, size)
             .is_err()
         {
             return Ok(PutOutcome::QuotaExceeded);
@@ -92,7 +92,9 @@ impl IntroService {
             .insert(&queue, kind, unix_secs_signed(now), &request.blob)?;
         state
             .ledger
-            .record(id, &queue, kind, requester.prefix, size);
+            .record(id, &queue, kind, requester.source, size);
+        drop(state);
+        self.wake_notice(request.account_id, request.device_id);
         Ok(PutOutcome::Stored)
     }
 

@@ -113,15 +113,17 @@ fn keep_offering(
     profile: &crate::profile::Profile,
     person: &Person,
     doc: &[u8],
-    list: &IntendedDeviceList,
+    list: IntendedDeviceList,
     key: &DeviceAuthPublicKey,
 ) -> Result<(), SdkError> {
-    profile.keep_offered_records(
-        &person.account_id(),
-        doc,
-        list,
-        &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(*key)),
-    )
+    profile
+        .keep_offered_records(
+            &person.account_id(),
+            doc,
+            list,
+            &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(*key)),
+        )
+        .map(drop)
 }
 
 /// The state of a signer that skipped `next_list_base`: two keys offered and
@@ -174,7 +176,7 @@ fn keeping_a_list_that_offers_a_key_records_the_key_and_it_survives_a_restart() 
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
+        offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -197,7 +199,7 @@ fn the_key_is_recorded_with_the_list_in_one_step_or_neither_is() {
     // A list at the kept version is a fork: the keep is refused, and the key
     // must not be recorded for a list that was not kept.
     let fork = offering_of(&alice, 1, &[(2, &key, false)], &key, &[]);
-    let result = keep_offering(&profile, &alice, &doc, &fork, &key);
+    let result = keep_offering(&profile, &alice, &doc, fork, &key);
 
     assert_eq!(
         result.err(),
@@ -219,7 +221,7 @@ fn a_key_the_list_does_not_name_is_refused_and_nothing_is_written() {
 
     let named = device_key();
     let list = offering_of(&alice, 2, &[(2, &named, false)], &named, &[]);
-    let result = keep_offering(&profile, &alice, &doc, &list, &device_key());
+    let result = keep_offering(&profile, &alice, &doc, list, &device_key());
 
     assert_eq!(
         result.err(),
@@ -243,7 +245,7 @@ fn a_kept_list_that_revokes_every_offered_key_clears_them_and_one_that_revokes_o
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
+        offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -288,7 +290,7 @@ fn keeping_the_list_that_offers_a_key_and_revokes_an_earlier_one_swaps_them() {
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
+        offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -297,7 +299,7 @@ fn keeping_the_list_that_offers_a_key_and_revokes_an_earlier_one_swaps_them() {
         &profile,
         &alice,
         &doc,
-        &offering_of(
+        offering_of(
             &alice,
             3,
             &[(2, &first, true), (3, &second, false)],
@@ -323,7 +325,7 @@ fn the_base_revokes_every_offered_key_and_rises_above_the_highest_version() {
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
+        offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -361,7 +363,7 @@ fn the_base_floor_is_the_highest_of_the_kept_held_and_fetched_lists() {
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 5, &[(2, &key, false)], &key, &[]),
+        offering_of(&alice, 5, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -393,7 +395,7 @@ fn a_join_with_a_list_that_lacks_the_key_does_not_drop_the_key_or_its_tombstone(
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
+        offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -501,7 +503,7 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
         );
         let next = offering_of(&alice, 2, &[(2, &key, false)], &key, &[]);
         assert_eq!(
-            keep_offering(&profile, &alice, &doc, &next, &key).err(),
+            keep_offering(&profile, &alice, &doc, next, &key).err(),
             malformed,
             "{name}: keep"
         );
@@ -567,7 +569,7 @@ fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not(
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
+        offering_of(&alice, 2, &[(2, &key, false)], &key, &[]),
         &key,
     )
     .unwrap();
@@ -610,7 +612,15 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
     let (first, second) = (device_key(), device_key());
     let kept = offering_of(&alice, 2, &[(2, &first, false)], &first, &[]);
-    keep_offering(&profile, &alice, &doc, &kept, &first).unwrap();
+    let kept_bytes = profile
+        .keep_offered_records(
+            &alice.account_id(),
+            &doc,
+            kept,
+            &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(first)),
+        )
+        .unwrap()
+        .into_bytes();
     let invalid = Some(SdkError::OwnRecordInvalid(RecordCause(
         RecordError::InvalidJoinState,
     )));
@@ -633,10 +643,13 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     );
     assert_eq!(keep(&profile, &alice, &doc, &drops_it).err(), invalid);
     assert_eq!(
-        keep_offering(&profile, &alice, &doc, &offers_another_beside_it, &second).err(),
+        keep_offering(&profile, &alice, &doc, offers_another_beside_it, &second).err(),
         invalid
     );
-    assert_eq!(held(&profile, &alice).device_list_bytes(), kept.bytes());
+    assert_eq!(
+        held(&profile, &alice).device_list_bytes(),
+        kept_bytes.as_slice()
+    );
     assert!(offered(&profile).contains(&first));
     assert!(!offered(&profile).contains(&second));
 }
@@ -652,7 +665,7 @@ fn a_new_list_that_revokes_the_earlier_key_and_offers_another_is_kept() {
         &profile,
         &alice,
         &doc,
-        &offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
+        offering_of(&alice, 2, &[(2, &first, false)], &first, &[]),
         &first,
     )
     .unwrap();
@@ -662,7 +675,7 @@ fn a_new_list_that_revokes_the_earlier_key_and_offers_another_is_kept() {
         &profile,
         &alice,
         &doc,
-        &offering_of(
+        offering_of(
             &alice,
             3,
             &[(2, &first, true), (3, &second, false)],

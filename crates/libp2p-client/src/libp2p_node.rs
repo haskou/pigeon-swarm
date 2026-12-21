@@ -18,6 +18,7 @@
 use std::marker::PhantomData;
 
 use pigeon_crypto::{
+    admission_token::AdmissionToken,
     mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxKey,
     mailbox_proof::MailboxProofError,
@@ -30,18 +31,22 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
-        Request, Response, WriteProof,
+        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, Register,
+        RegistrationRecord, Request, Response, WriteProof, notify::NotifyKind,
     },
 };
 
 use pigeon_sdk::{
     error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
-    protocol_floor::WireProtocol,
+    port::{NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
 };
 
-use crate::{offer::mailbox_offer, transport::Connection};
+use crate::{
+    notify::mailbox_subscribe,
+    offer::{NotifyFloors, mailbox_offer},
+    resolve::Admission,
+    transport::Connection,
+};
 
 mod intro;
 mod linking;
@@ -64,27 +69,6 @@ pub enum ClassU {}
 )]
 pub enum ClassN {}
 
-/// Opens libp2p connections to nodes.
-#[derive(Debug, Default, Clone, Copy)]
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "a unit connector with no state, built by name"
-)]
-pub struct Libp2pConnector;
-
-impl NodeConnector for Libp2pConnector {
-    type Own = Libp2pNode<ClassU>;
-    type Outbound = Libp2pNode<ClassN>;
-
-    async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-        Libp2pNode::connect(address).await
-    }
-
-    async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect(address).await
-    }
-}
-
 /// One authenticated connection to a node, speaking `/pigeon/mailbox/1`, of
 /// the connection class `Class`.
 pub struct Libp2pNode<Class> {
@@ -93,27 +77,28 @@ pub struct Libp2pNode<Class> {
 }
 
 impl<Class> Libp2pNode<Class> {
-    /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
-    /// the handshake. The connection has a peer id of its own, and the floor of
-    /// the mailbox protocol is the newest version of this release.
-    ///
-    /// # Errors
-    /// [`TransportError`] for a malformed address, a failed or timed-out dial.
-    pub async fn connect(address: &str) -> Result<Self, TransportError> {
-        Self::connect_with_floor(address, WireProtocol::Mailbox.newest()).await
-    }
-
-    /// As [`Self::connect`], with `floor` as the lowest version of the mailbox protocol that the
-    /// connection accepts (ADR 0012 section 10.2, row V10). A node that serves nothing at or
-    /// above it makes the first request fail with a cause that names the protocol and the floor.
+    /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for the handshake. The
+    /// connection has a peer id of its own. `floor` is the lowest version of the mailbox protocol
+    /// that the connection accepts (ADR 0012 section 10.2, row V10): a node that serves nothing at
+    /// or above it makes the first request fail with a cause that names the protocol and the
+    /// floor. `notify` holds the lowest versions of the two notify protocols: a stream of a
+    /// protocol whose floor is above this release is not opened. `admission` says who wrote
+    /// `address` and judges every address a name in it resolves to.
     ///
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a
     /// failed or timed-out dial.
-    pub async fn connect_with_floor(address: &str, floor: u32) -> Result<Self, TransportError> {
+    pub async fn connect_with_floors(
+        address: &str,
+        floor: u32,
+        notify: NotifyFloors,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
         let offer = mailbox_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, offer).await?,
+            connection: Connection::open(address, offer, admission)
+                .await?
+                .with_notify_floors(notify),
             class: PhantomData,
         })
     }
@@ -163,22 +148,55 @@ fn internal_proof_error<E>(_: E) -> TransportError {
     TransportError::Proof(MailboxProofError::Internal)
 }
 
+/// The signed record as the `Register` request carries it.
+fn registration_record(record: &MailboxRegistration) -> RegistrationRecord {
+    RegistrationRecord {
+        mailbox_public_key: record.mailbox_public_key().serialize(),
+        version: record.version(),
+        write_public_key: record.write_public_key().serialize(),
+        signature: *record.signature().as_bytes(),
+    }
+}
+
+impl Libp2pNode<ClassU> {
+    /// Sends `request` and reads the answer of a `Register`.
+    async fn send_register(&mut self, request: Register) -> Result<(), TransportError> {
+        match self
+            .connection
+            .request(Request::Register(request).into())
+            .await?
+        {
+            Response::Register => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
 impl OwnMailboxNode for Libp2pNode<ClassU> {
     async fn register(
         &mut self,
         record: &MailboxRegistration,
         _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        let request = Request::Register(RegistrationRecord {
-            mailbox_public_key: record.mailbox_public_key().serialize(),
-            version: record.version(),
-            write_public_key: record.write_public_key().serialize(),
-            signature: *record.signature().as_bytes(),
-        });
-        match self.connection.request(request.into()).await? {
-            Response::Register => Ok(()),
-            other => Err(unexpected(&other)),
-        }
+        self.send_register(Register::without_token(registration_record(record)))
+            .await
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        Some(Self::node_peer_id(self))
+    }
+
+    async fn register_admitted(
+        &mut self,
+        record: &MailboxRegistration,
+        token: &AdmissionToken,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        self.send_register(Register {
+            record: registration_record(record),
+            admission_token: Some(token.to_wire()),
+        })
+        .await
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
@@ -227,6 +245,18 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             Response::ConfirmMailbox => Ok(()),
             other => Err(unexpected(&other)),
         }
+    }
+
+    async fn subscribe_mailbox(&mut self, mailbox_key: &MailboxKey) -> Result<(), NotifyError> {
+        self.connection
+            .subscribe(NotifyKind::Mailbox, |nonce, node_peer_id| {
+                mailbox_subscribe(mailbox_key, nonce, node_peer_id)
+            })
+            .await
+    }
+
+    async fn next_mailbox_notice(&mut self) -> NoticeEvent {
+        self.connection.next_notice().await
     }
 }
 

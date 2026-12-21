@@ -24,9 +24,11 @@ use pigeon_crypto::{
     identity::IdentityPublicKey,
     identity_records::{
         device_list::{RemoteDevice, VerifiedDeviceList},
+        fetched::FetchedAnswers,
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{temporary::TemporaryIdentity, verified::LINKING_DEVICE_ID},
     },
+    session::send_ready::{R3Outcome, SendReadyConfirmation},
     write_grant::WriteGrant,
 };
 use pigeon_new_device::{AcceptRounds, LinkingError as PortError, ProvisioningPort, Round};
@@ -34,11 +36,8 @@ use pigeon_new_device::{AcceptRounds, LinkingError as PortError, ProvisioningPor
 use super::error_map::port_error;
 use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{
-    AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, RoundOutcome,
-    new_device_side::new_device::{
-        draft::{DeviceDrafter, HeldSeed, SdkDraft},
-        listing::fresh_list,
-    },
+    AcceptedProvisioning, GrantSender, ProvisioningRounds, RoundOutcome,
+    new_device_side::new_device::draft::{DeviceDrafter, HeldSeed, SdkDraft},
 };
 
 /// The provisioning port of the SDK: a unit type, so it holds nothing.
@@ -47,7 +46,6 @@ pub(in crate::linking::new_device_side::new_device) struct SdkProvisioning;
 impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvisioning {
     type Draft = SdkDraft;
     type Seed<'a> = HeldSeed<'a>;
-    type Fresh = FreshDeviceList;
     type Grants = RegisteredGrants;
 
     fn seed_holder<'a>(&self, provisioning: &'a AcceptedProvisioning) -> HeldSeed<'a> {
@@ -78,33 +76,27 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
         initiator_grant(provisioning).is_some()
     }
 
-    fn fresh_list_of_served(
+    fn decide_reply(
         &self,
         provisioning: &AcceptedProvisioning,
-        served: &[u8],
-    ) -> Result<FreshDeviceList, PortError> {
-        fresh_list(served, provisioning)
-    }
-
-    fn fresh_list<'a>(&self, fresh: &'a FreshDeviceList) -> &'a VerifiedDeviceList {
-        fresh.list_crypto()
-    }
-
-    fn take_fresh_list(&self, fresh: FreshDeviceList) -> VerifiedDeviceList {
-        fresh.into_list()
+        answers: &FetchedAnswers,
+    ) -> Result<R3Outcome, PortError> {
+        provisioning
+            .decide_reply(answers)
+            .map_err(|error| port_error(error.into()))
     }
 
     fn seal_confirmed_reply(
         &self,
         provisioning: &mut AcceptedProvisioning,
         temporary_identity_key: &IdentityPublicKey,
-        fresh: &FreshDeviceList,
+        confirmation: SendReadyConfirmation,
         device_key: &CryptoDeviceAuthPublicKey,
         grants: &RegisteredGrants,
     ) -> Result<Vec<u8>, PortError> {
         let ciphertext = provisioning
             .seal_confirmed_reply(
-                fresh,
+                confirmation,
                 &DeviceAuthPublicKey::from_crypto(*device_key),
                 grants.as_slice(),
             )
@@ -171,7 +163,9 @@ pub(in crate::linking::new_device_side::new_device) struct RegisteredGrants(Vec<
 
 impl RegisteredGrants {
     /// Holds `grants`, one per network in the order of the networks.
-    pub(super) const fn new(grants: Vec<WriteGrant>) -> Self {
+    pub(in crate::linking::new_device_side::new_device) const fn new(
+        grants: Vec<WriteGrant>,
+    ) -> Self {
         Self(grants)
     }
 

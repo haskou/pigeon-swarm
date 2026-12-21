@@ -20,11 +20,12 @@ use std::{sync::Arc, time::Duration};
 
 use common::{
     TestClient,
+    fixture::{NodeIdentity, next_node_identity},
     mailbox_owner::{Owner, fresh_write_key, register_request},
     raw_v1::RawClient,
     served::{OPEN, Served, serve_v1, serve_v1_with},
 };
-use libp2p::{PeerId, identity::Keypair};
+use libp2p::PeerId;
 use pigeon_crypto::{clock::Clock as _, mailbox_write_proof::BlobDigest};
 use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, store::MailboxStore as _};
 use pigeon_proto::mailbox_v1::{
@@ -136,12 +137,9 @@ async fn a_client_with_the_replica_flag_is_refused_invalid_and_stores_nothing() 
     assert_eq!(client.read_v1(peer, &owner).await, blobs(&[BLOB]));
 }
 
-/// A node that lists `keypair`'s peer id with `--peer`.
-async fn serving_peer(keypair: &Keypair) -> Served {
-    let peer = format!(
-        "/ip4/127.0.0.1/tcp/1/p2p/{}",
-        PeerId::from(keypair.public())
-    );
+/// A node that lists the peer id of `peer_node` with `--peer`.
+async fn serving_peer(peer_node: &NodeIdentity) -> Served {
+    let peer = format!("/ip4/127.0.0.1/tcp/1/p2p/{}", peer_node.peer_id());
     let mut args = OPEN.to_vec();
     args.extend(["--peer", &peer]);
     serve_v1(&args).await
@@ -149,9 +147,9 @@ async fn serving_peer(keypair: &Keypair) -> Served {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_configured_peer_is_given_replica_treatment() {
-    let keypair = Keypair::generate_ed25519();
-    let node = serving_peer(&keypair).await;
-    let mut peer_node = TestClient::with_keypair(keypair);
+    let identity = next_node_identity();
+    let node = serving_peer(&identity).await;
+    let mut peer_node = TestClient::node(&identity);
     let to_node = peer_node.connect(&node.addr).await;
     let owner = registered(&mut peer_node, to_node).await;
     let now = now_ms(&node);
@@ -369,7 +367,8 @@ async fn a_writer_at_its_byte_cap_is_refused_and_another_mailbox_still_accepts()
     // largest handle share, and it must hold the room of one account (1.4 MiB).
     // The intro budget is its own and may not go below 16 MiB.
     let args = vec![
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "4",
         "--max-total-bytes",

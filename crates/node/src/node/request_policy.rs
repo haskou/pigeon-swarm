@@ -10,7 +10,8 @@ use libp2p::{PeerId, core::ConnectedPoint, request_response, swarm::ConnectionId
 use super::drop_summary::{DropSummary, Protocol};
 use crate::{
     config::Config,
-    connection_gate::{GateLimits, PrefixLengths, SourcePrefix},
+    connection_gate::{GateLimits, PrefixLengths, SourceKeys},
+    node_proof::ConnectionClass,
     request_limiter::RequestLimiter,
 };
 
@@ -21,13 +22,14 @@ pub(super) struct RequestPolicy {
     /// How the source prefix of an incoming connection is cut; the limiter
     /// parks the bucket of a closed connection under it.
     prefixes: PrefixLengths,
-    /// The peers named by `--peer`: their requests skip the request rate,
-    /// so replica `Put`s between configured nodes
+    /// The peers named by `--peer`: their requests skip the request rate on a
+    /// connection of the node class, so replica `Put`s between configured nodes
     /// are not lost. They stay bound by the connection limits.
     exempt_peers: HashSet<PeerId>,
-    /// The source prefix each open connection came from, as the gate cut it: the
-    /// "requester" of the one-time prekey limits (ADR 0014 section 2.7).
-    sources: HashMap<ConnectionId, SourcePrefix>,
+    /// The keys of the source each open connection came from, cut once here and carried
+    /// to every limiter keyed on the source prefix (ADR 0021 section 2.0): its base
+    /// prefix is the "requester" of the one-time prekey limits (ADR 0014 section 2.7).
+    sources: HashMap<ConnectionId, SourceKeys>,
     /// Requests dropped for their rate and answers lost to a requester that
     /// went away, counted per protocol and written once a minute.
     dropped: DropSummary,
@@ -55,20 +57,20 @@ impl RequestPolicy {
     ) {
         let source = match endpoint {
             ConnectedPoint::Listener { send_back_addr, .. } => {
-                self.prefixes.of_multiaddr(send_back_addr)
+                self.prefixes.keys_of_multiaddr(send_back_addr)
             }
             ConnectedPoint::Dialer { .. } => None,
         };
-        if let Some(prefix) = source {
-            self.sources.insert(connection, prefix);
+        if let Some(keys) = source {
+            self.sources.insert(connection, keys);
         }
         self.limiter.open(connection, source, Instant::now());
     }
 
-    /// The source prefix `connection` came from; `None` for a connection we
+    /// The keys of the source `connection` came from; `None` for a connection we
     /// dialed or an address with no IP component (such a requester is never
     /// given a one-time prekey, ADR 0014 section 2.7).
-    pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourcePrefix> {
+    pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourceKeys> {
         self.sources.get(&connection).copied()
     }
 
@@ -81,22 +83,34 @@ impl RequestPolicy {
     /// Spends one request of the connection's allowance. `false` means the
     /// connection is over its rate and the request is not served; it is counted
     /// under `protocol` and written in the next summary line, never alone. A
-    /// configured peer (`--peer`), authenticated by the handshake, is never
-    /// over its rate.
+    /// configured peer (`--peer`) on a connection of the node class, where a
+    /// proof of work verified, is never over its rate.
     pub(super) fn admits(
         &mut self,
         peer: &PeerId,
         connection: ConnectionId,
         protocol: Protocol,
+        class: Option<ConnectionClass>,
     ) -> bool {
-        if self.exempt_peers.contains(peer) {
-            return true;
-        }
-        let allowed = self.limiter.allow(connection, Instant::now());
+        let allowed = self.spend(peer, connection, class);
         if !allowed {
             self.dropped.over_rate(protocol);
         }
         allowed
+    }
+
+    /// Spends one token of the connection's bucket and says whether there was
+    /// one, without counting a drop: a notify stream over the rate is dropped
+    /// unread, and the connection that sends them pays in the same bucket as
+    /// its requests (ADR 0036 rule 3 item 3). A configured peer has no limit.
+    pub(super) fn spend(
+        &mut self,
+        peer: &PeerId,
+        connection: ConnectionId,
+        class: Option<ConnectionClass>,
+    ) -> bool {
+        (self.exempt_peers.contains(peer) && ConnectionClass::holds_node_privileges(class))
+            || self.limiter.allow(connection, Instant::now())
     }
 
     /// Sends an answer and counts it when the requester went away (see
@@ -131,7 +145,11 @@ impl RequestPolicy {
 mod tests {
     use super::*;
     use crate::config::test_support::parse;
+    use crate::connection_gate::SourcePrefix;
     use crate::logging::{subscriber, test_support::Capture};
+
+    /// The class of a connection where a proof of work verified.
+    const NODE: Option<ConnectionClass> = Some(ConnectionClass::Node);
 
     /// A policy of a node started with `extra` flags.
     fn policy(extra: &[&str]) -> RequestPolicy {
@@ -160,9 +178,79 @@ mod tests {
         policy.connection_opened(id, &incoming(host));
         let peer = PeerId::random();
         for _ in 0..20 {
-            assert!(policy.admits(&peer, id, Protocol::MailboxV1));
+            assert!(policy.admits(&peer, id, Protocol::MailboxV1, NODE));
         }
         id
+    }
+
+    /// An incoming connection from the address in `text`, a multiaddr.
+    fn incoming_from(text: &str) -> ConnectedPoint {
+        ConnectedPoint::Listener {
+            local_addr: "/ip4/127.0.0.1/tcp/4001".parse().unwrap(),
+            send_back_addr: text.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_native_ipv6_source_is_cut_once_into_three_keys() {
+        let mut policy = policy(&[]);
+        let id = connection(1);
+        policy.connection_opened(id, &incoming_from("/ip6/2001:db8:1:2::1/tcp/50000"));
+
+        let keys = policy.source_of(id).unwrap();
+
+        // The defaults cut the base at /56 and add the /48 and the /32.
+        assert_eq!(
+            keys.base,
+            SourcePrefix::V6(0x2001_0db8_0001_0000_u128 << 64)
+        );
+        assert_eq!(
+            keys.site,
+            Some(SourcePrefix::V6(0x2001_0db8_0001_u128 << 80))
+        );
+        assert_eq!(
+            keys.allocation,
+            Some(SourcePrefix::V6(0x2001_0db8_u128 << 96))
+        );
+    }
+
+    #[test]
+    fn an_ipv4_source_and_one_that_embeds_an_ipv4_address_have_one_key() {
+        let mut policy = policy(&[]);
+        for (n, text) in [
+            "/ip4/192.0.2.9/tcp/50000",
+            "/ip6/::ffff:192.0.2.9/tcp/50000",
+            "/ip6/2002:c000:209::1/tcp/50000",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = connection(n);
+            policy.connection_opened(id, &incoming_from(text));
+            let keys = policy.source_of(id).unwrap();
+            assert_eq!(keys.base, SourcePrefix::V4(0xc000_0209), "{text}");
+            assert_eq!((keys.site, keys.allocation), (None, None), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_dialed_connection_and_a_name_have_no_keys() {
+        let mut policy = policy(&[]);
+        let dialed = connection(1);
+        policy.connection_opened(
+            dialed,
+            &ConnectedPoint::Dialer {
+                address: "/ip4/10.0.0.1/tcp/4001".parse().unwrap(),
+                role_override: libp2p::core::Endpoint::Dialer,
+                port_use: libp2p::core::transport::PortUse::Reuse,
+            },
+        );
+        let named = connection(2);
+        policy.connection_opened(named, &incoming_from("/dns4/example.invalid/tcp/1"));
+        assert_eq!(policy.source_of(dialed), None);
+        assert_eq!(policy.source_of(named), None);
+        policy.connection_closed(dialed);
+        assert_eq!(policy.source_of(dialed), None);
     }
 
     #[test]
@@ -212,7 +300,7 @@ mod tests {
         policy.connection_opened(second, &incoming(2));
         // An empty bucket earns ten requests a second: it cannot serve 100.
         for _ in 0..100 {
-            assert!(policy.admits(&configured, second, Protocol::MailboxV1));
+            assert!(policy.admits(&configured, second, Protocol::MailboxV1, NODE));
         }
     }
 
@@ -225,7 +313,7 @@ mod tests {
         // `trace` shows every level: the old line was a `debug` line per drop.
         tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
             for _ in 0..500 {
-                assert!(!policy.admits(&peer, id, Protocol::Directory));
+                assert!(!policy.admits(&peer, id, Protocol::Directory, NODE));
             }
         });
         assert_eq!(capture.text(), "", "a drop wrote a line of its own");
@@ -246,12 +334,74 @@ mod tests {
         let id = connection(1);
         policy.connection_opened(id, &incoming(1));
         for _ in 0..100 {
-            assert!(policy.admits(&configured, id, Protocol::MailboxV1));
+            assert!(policy.admits(&configured, id, Protocol::MailboxV1, NODE));
         }
         let capture = Capture::default();
         tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
             policy.flush_summary();
         });
         assert_eq!(capture.text(), "");
+    }
+
+    /// Spends the burst of `id` as `peer` and counts the requests that pass.
+    fn admitted_of_hundred(
+        policy: &mut RequestPolicy,
+        peer: &PeerId,
+        id: ConnectionId,
+        class: Option<ConnectionClass>,
+    ) -> usize {
+        (0..100)
+            .filter(|_| policy.admits(peer, id, Protocol::MailboxV1, class))
+            .count()
+    }
+
+    #[test]
+    fn a_configured_peer_is_held_to_the_rate_on_a_connection_without_the_node_class() {
+        let configured = PeerId::random();
+        let address = format!("/ip4/10.9.9.9/tcp/1/p2p/{configured}");
+        let mut policy = policy(&["--peer", &address]);
+        let exempt = connection(1);
+        policy.connection_opened(exempt, &incoming(1));
+        assert_eq!(
+            admitted_of_hundred(&mut policy, &configured, exempt, NODE),
+            100
+        );
+        for class in [
+            None,
+            Some(ConnectionClass::Undecided),
+            Some(ConnectionClass::NodePending),
+            Some(ConnectionClass::Client),
+            Some(ConnectionClass::Closed),
+        ] {
+            let held = connection(2);
+            policy.connection_opened(held, &incoming(2));
+            let admitted = admitted_of_hundred(&mut policy, &configured, held, class);
+            assert!(admitted < 100, "{class:?} kept the exemption");
+            policy.connection_closed(held);
+        }
+    }
+
+    #[test]
+    fn the_node_class_of_one_connection_does_not_exempt_another_of_the_same_peer() {
+        let configured = PeerId::random();
+        let address = format!("/ip4/10.9.9.9/tcp/1/p2p/{configured}");
+        let mut policy = policy(&["--peer", &address]);
+        let (node, client) = (connection(1), connection(2));
+        policy.connection_opened(node, &incoming(1));
+        policy.connection_opened(client, &incoming(2));
+        assert_eq!(
+            admitted_of_hundred(&mut policy, &configured, node, NODE),
+            100
+        );
+        let admitted = admitted_of_hundred(
+            &mut policy,
+            &configured,
+            client,
+            Some(ConnectionClass::Client),
+        );
+        assert!(
+            admitted < 100,
+            "the class leaked from one connection to another"
+        );
     }
 }

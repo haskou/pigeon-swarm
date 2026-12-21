@@ -103,7 +103,7 @@ impl<'bytes> Reader<'bytes> {
         CurvePublicKey::from_serialized(bytes).map_err(|_| NotCanonical)
     }
 
-    /// The type-byte rule is `KemPublicKey`'s (ADR 0012 section 4 card PQ-15),
+    /// The type-byte rule is `KemPublicKey`'s (ADR 0012 section 4 row PQ-15),
     /// so it holds whatever KEM types libsignal reads.
     fn kyber_public_key(&mut self) -> Result<KemPublicKey, NotCanonical> {
         let bytes = self.array::<KYBER_PUBLIC_KEY_LEN>()?;

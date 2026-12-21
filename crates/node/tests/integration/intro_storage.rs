@@ -9,7 +9,12 @@
 use crate::common;
 use crate::intro_common;
 
-use std::{fs, num::NonZeroU64, time::Duration};
+use std::{
+    fs,
+    net::{IpAddr, Ipv6Addr},
+    num::NonZeroU64,
+    time::Duration,
+};
 
 use common::{linking::Temporary, mailbox_owner::seed_blob};
 use intro_common::{
@@ -18,7 +23,7 @@ use intro_common::{
 use libp2p::PeerId;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
-    connection_gate::SourcePrefix,
+    connection_gate::{PrefixLengths, SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester,
         ReserveOutcome, ports::IntroQueueKeys as _,
@@ -131,7 +136,7 @@ fn a_confirm_releases_the_share_and_a_write_is_accepted_again() {
     let names = names_of(harness.read_names(1, 1));
     assert_eq!(harness.confirm(1, 1, &names), ConfirmOutcome::Confirmed);
     assert_eq!(read_ids(&harness, 1).len(), 0);
-    assert_eq!(harness.service.prefix_bytes(who.prefix), 768 * KIB as u64);
+    assert_eq!(harness.service.prefix_bytes(who.prefix()), 768 * KIB as u64);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::Stored);
 }
 
@@ -143,7 +148,7 @@ fn the_expiry_releases_the_share_and_a_write_is_accepted_again() {
     fill_share(&harness, &who);
     harness.clock.advance(Duration::from_secs(30 * 86_400 + 1));
     assert_eq!(harness.service.expire().unwrap(), 4);
-    assert_eq!(harness.service.prefix_bytes(who.prefix), 0);
+    assert_eq!(harness.service.prefix_bytes(who.prefix()), 0);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::Stored);
 }
 
@@ -172,7 +177,7 @@ fn a_read_without_a_confirm_keeps_the_share_and_a_write_over_it_is_refused() {
     }
     // Read twice: nothing was deleted and nothing released.
     assert_eq!(read_ids(&harness, 1).len(), 1);
-    assert_eq!(harness.service.prefix_bytes(who.prefix), MIB as u64);
+    assert_eq!(harness.service.prefix_bytes(who.prefix()), MIB as u64);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::QuotaExceeded);
 }
 
@@ -190,7 +195,7 @@ fn the_share_counts_across_the_linking_reserve_and_the_stranger_slice() {
     );
     assert_eq!(harness.write(&who, 1, 2, 512 * KIB / 2), PutOutcome::Stored);
     assert_eq!(harness.write(&who, 1, 3, 256 * KIB), PutOutcome::Stored);
-    assert_eq!(harness.service.prefix_bytes(who.prefix), MIB as u64);
+    assert_eq!(harness.service.prefix_bytes(who.prefix()), MIB as u64);
     assert_eq!(
         write_to(&harness, &who, &linking.id(), 1, BUCKET),
         PutOutcome::QuotaExceeded
@@ -297,7 +302,7 @@ fn a_key_change_purges_the_queue_and_releases_the_shares() {
     fill_share(&harness, &who);
     assert_eq!(harness.service.purge_device(&[1; 32], 1).unwrap(), 1);
     assert_eq!(read_ids(&harness, 1).len(), 0);
-    assert_eq!(harness.service.prefix_bytes(who.prefix), 768 * KIB as u64);
+    assert_eq!(harness.service.prefix_bytes(who.prefix()), 768 * KIB as u64);
 }
 
 #[test]
@@ -423,7 +428,7 @@ fn a_restart_keeps_the_budget_and_queue_caps_and_scales_the_shares_down() {
     // ...and the old prefix holds nothing by name, but its allowance is scaled
     // down by the 1.25 MiB nobody can name: it keeps one largest blob.
     let old = requester(0);
-    assert_eq!(harness.service.prefix_bytes(old.prefix), 0);
+    assert_eq!(harness.service.prefix_bytes(old.prefix()), 0);
     assert_eq!(harness.write(&old, 1, 3, 256 * KIB), PutOutcome::Stored);
     assert_eq!(harness.write(&old, 1, 4, BUCKET), PutOutcome::QuotaExceeded);
     // A stranger that never wrote here is scaled down alike.
@@ -471,7 +476,7 @@ fn after_a_restart_a_prefix_is_held_to_one_largest_blob_and_without_one_it_holds
     let path = directory.path().join("intro.db");
     fill_queue_one_and_stop(&path);
     let restarted = restarted_node(&path);
-    assert_eq!(restarted.service.prefix_bytes(requester(10).prefix), 0);
+    assert_eq!(restarted.service.prefix_bytes(requester(10).prefix()), 0);
     assert!(is_held_to_one_largest_blob(&restarted, &requester(10), 2));
 
     // The planted control: the same writes on a node whose store is empty are
@@ -603,7 +608,7 @@ fn at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts() 
         let harness = restarted_node(&path);
         let restored = restarts * 256 * KIB as u64;
         assert_eq!(harness.service.slice_bytes(QueueKind::Stranger), restored);
-        assert_eq!(harness.service.prefix_bytes(attacker.prefix), 0);
+        assert_eq!(harness.service.prefix_bytes(attacker.prefix()), 0);
         // One more 256 KiB, then the next write (the smallest bucket) is refused.
         assert_eq!(
             harness.write(&attacker, 1, 1, 256 * KIB),
@@ -708,7 +713,7 @@ fn no_source_prefix_is_in_any_file_of_the_data_directory_after_intro_writes() {
     let v4 = 0xC0A8_7B2D_u32; // 192.168.123.45
     for (device, prefix) in [(1_u8, SourcePrefix::V6(v6)), (2, SourcePrefix::V4(v4))] {
         let who = Requester {
-            prefix,
+            source: SourceKeys::single_level(prefix),
             peer: PeerId::random(),
         };
         assert_eq!(harness.write(&who, 1, device, BUCKET), PutOutcome::Stored);
@@ -750,5 +755,102 @@ fn no_source_prefix_is_in_any_file_of_the_data_directory_after_intro_writes() {
     assert!(
         found_known_value,
         "the scan did not find a value known to be on disk; the scan itself is broken"
+    );
+}
+
+// --- the levels of a native IPv6 source (ADR 0021 section 2.0, "IPv6 levels") ---
+
+/// A requester at the native IPv6 source in the `/56` number `subnet` of the `/48` number `site`
+/// of the `/32` number `allocation`, cut as the node cuts it by default.
+fn native_requester(allocation: u16, site: u16, subnet: u16) -> Requester {
+    let address = Ipv6Addr::new(0x2001, 0x0db8 + allocation, site, subnet << 8, 0, 0, 0, 1);
+    Requester {
+        source: PrefixLengths::new(32, 56)
+            .unwrap()
+            .keys_of_ip(IpAddr::V6(address)),
+        peer: PeerId::random(),
+    }
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_store_one_site_share_and_another_site_is_served() {
+    let harness = harness();
+    for device in 1..=41 {
+        harness.custodian(1, device);
+    }
+    // A /48 holds 1 MiB over all queues: four blobs of 256 KiB of the forty.
+    let answers: Vec<_> = (0..40_u16)
+        .map(|subnet| {
+            harness.write(
+                &native_requester(0, 1, subnet),
+                1,
+                u8::try_from(subnet + 1).unwrap(),
+                256 * KIB,
+            )
+        })
+        .collect();
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == PutOutcome::Stored)
+            .count(),
+        4
+    );
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == PutOutcome::QuotaExceeded)
+            .count(),
+        36
+    );
+    assert_eq!(
+        harness.write(&native_requester(0, 2, 0), 1, 41, 256 * KIB),
+        PutOutcome::Stored
+    );
+}
+
+#[test]
+fn the_linking_reserve_fills_after_four_sites_in_two_allocations_and_not_before() {
+    // Budget 64 MiB, reserve 4 MiB: a /48 holds 1 MiB and a /32 2 MiB of the reserve. Every blob
+    // goes into a temporary queue of its own, from a /56 of its own.
+    let harness = harness();
+    let queues: Vec<Temporary> = (0..25).map(|_| open_temporary(&harness)).collect();
+    let mut next_queue = queues.iter();
+    let mut put = |who: &Requester| {
+        let temporary = next_queue.next().unwrap();
+        write_to(&harness, who, &temporary.id(), 1, 256 * KIB)
+    };
+    // Four sites of one allocation ask for four blobs each: the /32 stops at 2 MiB, eight blobs.
+    let one_allocation: Vec<_> = (0..4)
+        .flat_map(|site| (0..4).map(move |subnet| native_requester(0, site, subnet)))
+        .collect();
+    let answers: Vec<_> = one_allocation.iter().map(&mut put).collect();
+    let stored = answers
+        .iter()
+        .filter(|answer| **answer == PutOutcome::Stored)
+        .count();
+    assert_eq!(stored, 8);
+    assert!(
+        answers[8..]
+            .iter()
+            .all(|answer| *answer == PutOutcome::QuotaExceeded)
+    );
+    assert_eq!(
+        harness.service.slice_bytes(QueueKind::Linking),
+        2 * MIB as u64
+    );
+    // Two sites of a second allocation take the rest of the reserve.
+    for subnet in 0..4 {
+        assert_eq!(put(&native_requester(1, 0, subnet)), PutOutcome::Stored);
+        assert_eq!(put(&native_requester(1, 1, subnet)), PutOutcome::Stored);
+    }
+    assert_eq!(
+        harness.service.slice_bytes(QueueKind::Linking),
+        4 * MIB as u64
+    );
+    assert_eq!(
+        put(&native_requester(2, 0, 0)),
+        PutOutcome::QuotaExceeded,
+        "the reserve is full"
     );
 }

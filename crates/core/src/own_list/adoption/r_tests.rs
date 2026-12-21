@@ -24,9 +24,7 @@ use pigeon_crypto::{
 use super::{AdoptionVerdict, KeepReason, ThisDevice, decide};
 use crate::{
     account::Account,
-    own_list::{
-        OwnListChange, VerifiedJoin, VerifiedOwnList, listing_unit_for_tests, sign_own_list,
-    },
+    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, granted_for_tests, sign_own_list},
     registration::{first_records_for_tests, network_ids},
 };
 
@@ -92,9 +90,12 @@ impl Owner {
     fn next(&self, list: &VerifiedOwnList, change: OwnListChange) -> VerifiedOwnList {
         let account_id = self.account.account_id().unwrap();
         let join = VerifiedJoin::of(&account_id, &[list]).unwrap();
-        let unit = listing_unit_for_tests(&self.account).unwrap();
-        let signed = sign_own_list(&self.account, &join, &[], change, unit).unwrap();
-        Self::verified(&self.account, signed.into_intended().into_bytes())
+        let granted = granted_for_tests(&self.account, change).unwrap();
+        let signed = sign_own_list(&self.account, &join, &[], granted).unwrap();
+        Self::verified(
+            &self.account,
+            signed.into_intended().without_exemption().into_bytes(),
+        )
     }
 
     /// Version 2: this device and a linked sibling, both active.

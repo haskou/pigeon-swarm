@@ -190,7 +190,8 @@ async fn rss_per_reserved_answer_byte_with_stalled_readers() {
     let node = spawn_stressed(
         dir.path(),
         &[
-            "--allow-new-mailboxes",
+            "--mailbox-admission",
+            "open",
             "--max-mailboxes",
             "4",
             "--mailbox-response-budget-mib",

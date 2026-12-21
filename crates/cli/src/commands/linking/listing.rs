@@ -18,14 +18,14 @@
 use std::{
     future::Future,
     io::{Read, Write},
+    time::Duration,
 };
 
 use pigeon_sdk::{
     DeviceFingerprint, Profile, Receiver,
     error::SdkError,
-    linking::{OwnLinking, PendingLinking, ReplyEvent, StepFour},
+    linking::{OwnLinking, PENDING_LINKING_TIMEOUT, PendingLinking, ReplyEvent, StepFour},
     linking_code::CheckCode,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{IntroNode, OwnMailboxNode},
 };
 
@@ -38,10 +38,17 @@ use super::{
 use crate::{
     args::ApproveLinkArgs,
     commands::{
-        CommandError,
+        CommandError, POLL_INTERVAL,
         revoke_device::{answer, connect},
     },
 };
+
+/// What the wait pauses for between two tries: a read that failed on both sources (the SDK
+/// returns it at once, so without the pause the wait would reconnect in a loop), a linking blob
+/// that was dropped, and a listing that consumed nothing. Waiting for the reply is the SDK's: it
+/// reads at a notice while a stream is up and at [`POLL_INTERVAL`] while it is not (ADR 0036
+/// section 2.4).
+const RETRY_PAUSE: Duration = POLL_INTERVAL;
 
 /// The pending linking of the existing device, as steps 3 and 4 use it.
 pub trait PendingSide {
@@ -153,7 +160,7 @@ where
 pub(in crate::commands) enum ReplyRead {
     /// The confirmed reply is held: step four can run.
     Held,
-    /// Nothing for the linking yet: read again after the interval.
+    /// Nothing for the linking yet: read again.
     Nothing,
 }
 
@@ -186,16 +193,25 @@ where
             return Err(LinkingFailure::NoAnswerAfterSend.into());
         }
         if !held {
-            let Some(read) = or_interrupt(next_reply(inbox), interrupt).await else {
-                pending.end().await;
-                return Err(LinkingFailure::CancelledAfterSend.into());
-            };
-            held = matches!(read?, ReplyRead::Held);
+            let waited = race(
+                || next_reply(inbox),
+                interrupt,
+                &mut PendingTimeout(&mut pending),
+            )
+            .await;
+            match waited {
+                Waited::Read(read) => held = matches!(read?, ReplyRead::Held),
+                Waited::Over(()) => return Err(LinkingFailure::NoAnswerAfterSend.into()),
+                Waited::Interrupted => {
+                    pending.end().await;
+                    return Err(LinkingFailure::CancelledAfterSend.into());
+                }
+            }
         }
         if held && step_four(args, profile, out, notes).await?.is_some() {
             return Ok(());
         }
-        let pause = tokio::time::sleep(MIN_RECEIVE_POLL_INTERVAL);
+        let pause = tokio::time::sleep(RETRY_PAUSE);
         if or_interrupt(pause, interrupt).await.is_none() {
             pending.end().await;
             return Err(LinkingFailure::CancelledAfterSend.into());
@@ -203,14 +219,19 @@ where
     }
 }
 
-/// One linking-only read of the own mailbox and intro queue: the reader that
-/// gives the linking handler its blobs first (A1) and leaves every other blob
-/// at the node, so a message that arrives during the wait is shown by the next
-/// `receive` (see the module documentation of the guide, "approve-link").
+/// The next linking event of the own mailbox and intro queue, waited for by the
+/// SDK: the reader that gives the linking handler its blobs first (A1) and
+/// leaves every other blob at the node, so a message that arrives during the
+/// wait is shown by the next `receive` (see the module documentation of the
+/// guide, "approve-link"). The wait is as long as the linking lives; the
+/// deadline of the pending linking ends it first.
 async fn next_reply<N: OwnMailboxNode, I: IntroNode>(
     inbox: &mut Receiver<'_, N, I>,
 ) -> Result<ReplyRead, CommandError> {
-    reply_read(inbox.poll_linking().await)
+    let event = inbox
+        .receive_linking(PENDING_LINKING_TIMEOUT, POLL_INTERVAL)
+        .await;
+    reply_read(event)
 }
 
 /// What one linking-only read of the own mailbox means for the wait.
@@ -222,14 +243,12 @@ async fn next_reply<N: OwnMailboxNode, I: IntroNode>(
 /// behind; the failure of every other error of the read, told as an end after
 /// the send. A transport error is no end: the read is made again.
 pub(in crate::commands) fn reply_read(
-    read: Result<Option<ReplyEvent>, SdkError>,
+    read: Result<ReplyEvent, SdkError>,
 ) -> Result<ReplyRead, CommandError> {
     match read {
-        Ok(Some(ReplyEvent::Held)) => Ok(ReplyRead::Held),
-        Ok(Some(ReplyEvent::Cancelled)) => Err(LinkingFailure::NewDeviceRefused.into()),
-        Ok(Some(ReplyEvent::Dropped) | None) | Err(SdkError::Transport(_)) => {
-            Ok(ReplyRead::Nothing)
-        }
+        Ok(ReplyEvent::Held) => Ok(ReplyRead::Held),
+        Ok(ReplyEvent::Cancelled) => Err(LinkingFailure::NewDeviceRefused.into()),
+        Ok(ReplyEvent::Dropped) | Err(SdkError::Transport(_)) => Ok(ReplyRead::Nothing),
         Err(SdkError::Linking(reply)) => Err(LinkingFailure::ReplyRefused(reply).into()),
         Err(SdkError::OwnMailboxPageFull) => Err(LinkingFailure::OwnMailboxFull.into()),
         Err(other) => Err(after_send(other)),
@@ -254,7 +273,7 @@ async fn step_four(
         .map_err(after_send)?
         .ok_or_else(|| after_send(SdkError::OwnRecordsNotPublished))?;
     let (identity_doc_bytes, _) = records.records_to_hand_out().map_err(after_send)?;
-    let Ok(mut directory) = connect(&args.node).await else {
+    let Ok(mut directory) = connect(&args.node, args.dial.third_party).await else {
         // Nothing was consumed: the node is asked again until the timeout.
         tracing::warn!("the node of --node cannot be reached for the listing");
         return Ok(None);

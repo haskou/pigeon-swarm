@@ -8,7 +8,7 @@ use super::*;
 fn every_request_roundtrips() {
     for request in all_requests() {
         let bytes = request.encode().expect("a valid request encodes");
-        assert_eq!(Request::decode(&bytes), Ok(request));
+        assert_decodes_to(&bytes, &request);
     }
 }
 
@@ -25,7 +25,7 @@ fn the_replica_flag_of_a_put_survives_the_roundtrip() {
     let mut replica = put();
     replica.replica = true;
     let bytes = Request::Put(replica.clone()).encode().unwrap();
-    assert_eq!(Request::decode(&bytes), Ok(Request::Put(replica)));
+    assert_decodes_to(&bytes, &Request::Put(replica));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn a_registration_record_of_version_one_is_its_138_bytes_of_content() {
 #[test]
 fn a_register_request_wraps_the_same_record_bytes() {
     let inner = record().encode();
-    let bytes = Request::Register(record()).encode().unwrap();
+    let bytes = Request::Register(register()).encode().unwrap();
     // Envelope field 4 (141 bytes), then `record` (field 1, 138 bytes).
     assert_eq!(&bytes[..6], &[0x22, 0x8d, 0x01, 0x0a, 0x8a, 0x01]);
     assert_eq!(&bytes[6..], inner.as_slice());
@@ -105,10 +105,13 @@ fn debug_forms_never_show_blob_signature_or_key_bytes() {
         ),
         format!(
             "{:?}",
-            Request::Register(RegistrationRecord {
-                signature: [0xEE; 64],
-                write_public_key: curve_key(0xEE),
-                ..record()
+            Request::Register(Register {
+                record: RegistrationRecord {
+                    signature: [0xEE; 64],
+                    write_public_key: curve_key(0xEE),
+                    ..record()
+                },
+                admission_token: Some(token()),
             })
         ),
         format!(

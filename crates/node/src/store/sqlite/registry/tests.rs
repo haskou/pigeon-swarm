@@ -13,14 +13,17 @@ use pigeon_crypto::{error::MailboxRegistrationError, work_count};
 
 use super::{super::tests::sqlite, *};
 use crate::{
+    admission_tokens::{RevokeOutcome, TokenId},
     registry::{
         RegisterRefusal,
         tests::{
-            Owner, a_commit_bound_charges_accepted_commits_only,
-            a_replay_of_older_versions_cannot_hold_back_the_newest, closed, contract, open,
+            NOW_MS, Owner, TokenIssuer, a_commit_bound_charges_accepted_commits_only,
+            a_replay_of_older_versions_cannot_hold_back_the_newest,
+            a_token_node_applies_no_prefix_share, closed, contract, new_token, open, open_from,
+            share_contract, token_contract, token_node,
         },
     },
-    store::tests::LIMITS,
+    store::{AdmissionTokenFile, tests::LIMITS},
 };
 
 /// The longest a test waits for an answer that must come at once. The wait
@@ -29,21 +32,58 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// A registry on its own database file, which lives as long as the value.
 struct OnDisk {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     store: SqliteMailboxStore,
 }
 
 /// A fresh registry on its own database file.
 fn on_disk() -> Box<dyn MailboxRegistry> {
+    Box::new(fresh_on_disk())
+}
+
+fn fresh_on_disk() -> OnDisk {
     let (dir, store) = sqlite();
-    Box::new(OnDisk { _dir: dir, store })
+    OnDisk { dir, store }
+}
+
+impl OnDisk {
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.path().join("mailboxes.db")
+    }
+}
+
+/// Tokens go into the file the way the owner's command puts them: through
+/// `AdmissionTokenFile`, on its own connection.
+impl TokenIssuer for OnDisk {
+    fn issue(&self, token: AdmissionTokenHash, expires_at_ms: u64) {
+        AdmissionTokenFile::open(&self.path())
+            .unwrap()
+            .issue(
+                &token,
+                expires_at_ms,
+                NOW_MS,
+                std::num::NonZeroU64::new(1_000).unwrap(),
+            )
+            .unwrap();
+    }
+
+    fn revoke(&self, token: &AdmissionTokenHash) {
+        let id = TokenId::of(token);
+        assert_eq!(
+            AdmissionTokenFile::open(&self.path())
+                .unwrap()
+                .revoke(&id, NOW_MS)
+                .unwrap(),
+            RevokeOutcome::Revoked
+        );
+    }
 }
 
 impl MailboxRegistry for OnDisk {
     fn register(
         &self,
         record: &MailboxRegistration,
-        admission: AdmissionPolicy,
+        admission: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         self.store.register(record, admission)
     }
@@ -71,6 +111,21 @@ impl MailboxRegistry for OnDisk {
 #[test]
 fn the_sqlite_registry_meets_the_contract() {
     contract(on_disk);
+}
+
+#[test]
+fn the_sqlite_registry_meets_the_token_contract() {
+    token_contract(|| Box::new(fresh_on_disk()));
+}
+
+#[test]
+fn the_sqlite_registry_meets_the_share_contract() {
+    share_contract(on_disk);
+}
+
+#[test]
+fn a_token_node_on_disk_applies_no_prefix_share() {
+    a_token_node_applies_no_prefix_share(&fresh_on_disk());
 }
 
 #[test]
@@ -570,7 +625,7 @@ fn a_refused_registration_opens_no_write_transaction() {
 fn counted_register(
     store: &SqliteMailboxStore,
     record: &MailboxRegistration,
-    admission: AdmissionPolicy,
+    admission: Admission,
 ) -> (RegisterOutcome, work_count::WorkCounts) {
     work_count::reset();
     let outcome = store.register(record, admission).unwrap();
@@ -891,4 +946,197 @@ fn an_insert_between_the_version_read_and_the_count_is_seen() {
     assert!(hook_ran.get(), "the first handle did not recount");
     assert_eq!(first.mailbox_count().unwrap(), 2);
     assert_eq!(first.registration(&fresh.id()).unwrap(), None);
+}
+
+/// A refused token is decided on plain reads: with a second connection holding
+/// the write lock, every refusal still answers `Closed` at once and never fails
+/// with a store error, so no write transaction was opened for it.
+#[test]
+fn a_refused_token_opens_no_write_transaction() {
+    let node = fresh_on_disk();
+    let (spent, expired, revoked, unknown) = (
+        new_token().hash(),
+        new_token().hash(),
+        new_token().hash(),
+        new_token().hash(),
+    );
+    node.issue(spent, NOW_MS + 1_000);
+    node.issue(expired, NOW_MS);
+    node.issue(revoked, NOW_MS + 1_000);
+    node.revoke(&revoked);
+    assert_eq!(
+        node.register(&Owner::new().record(1), token_node(8, Some(spent)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    let writer = rusqlite::Connection::open(node.path()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for token in [
+        Some(spent),
+        Some(expired),
+        Some(revoked),
+        Some(unknown),
+        None,
+    ] {
+        assert_eq!(
+            node.register(&Owner::new().record(1), token_node(8, token))
+                .unwrap(),
+            RegisterOutcome::Refused(RegisterRefusal::Closed)
+        );
+    }
+    writer.execute_batch("ROLLBACK").unwrap();
+}
+
+/// The spent token's row is gone, and no column of any table could name the
+/// mailbox that spent it: the token table has its hash and its expiry only.
+#[test]
+fn the_spent_token_row_is_gone_and_nothing_names_the_mailbox() {
+    let node = fresh_on_disk();
+    let token = new_token().hash();
+    node.issue(token, NOW_MS + 1_000);
+    let owner = Owner::new();
+    assert_eq!(
+        node.register(&owner.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    let file = rusqlite::Connection::open(node.path()).unwrap();
+    let rows: i64 = file
+        .query_row("SELECT COUNT(*) FROM admission_tokens", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 0);
+    let columns: Vec<String> = file
+        .prepare("SELECT name FROM pragma_table_info('admission_tokens') ORDER BY cid")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(columns, ["hash", "expires_at_ms"]);
+    // No other table has a column of the hash either, and no trigger or view
+    // could join the two.
+    let others: i64 = file
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master AS m, pragma_table_info(m.name) AS c
+             WHERE m.type = 'table' AND m.name <> 'admission_tokens' AND c.name = 'hash'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(others, 0);
+    let extras: i64 = file
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger', 'view')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(extras, 0);
+    assert_eq!(
+        node.registration(&owner.id())
+            .unwrap()
+            .map(|record| record.version()),
+        Some(1)
+    );
+}
+
+/// The spend deletes exactly one row. A delete that removes none (here a trigger
+/// that ignores it, standing for a row that vanished between the read and the
+/// delete) rolls the registration back: no record, no count, answer `Closed`.
+#[test]
+fn a_spend_that_removes_no_row_rolls_the_registration_back() {
+    let node = fresh_on_disk();
+    let token = new_token().hash();
+    node.issue(token, NOW_MS + 1_000);
+    rusqlite::Connection::open(node.path())
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER ignore_delete BEFORE DELETE ON admission_tokens
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+    let owner = Owner::new();
+    assert_eq!(
+        node.register(&owner.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        RegisterOutcome::Refused(RegisterRefusal::Closed)
+    );
+    assert_eq!(node.registration(&owner.id()).unwrap(), None);
+    assert_eq!(node.mailbox_count().unwrap(), 0);
+    // Not even the commit bucket was charged: the same record may try again.
+    assert_eq!(node.floor(&owner.id()).unwrap(), StoredFloor::Unset);
+}
+
+/// Between the plain reads and the write transaction a second handle spends the
+/// same token: the transaction decides again and refuses, and stores nothing.
+#[test]
+fn a_token_spent_by_a_second_handle_meanwhile_is_refused_inside_the_write_transaction() {
+    let node = fresh_on_disk();
+    let token = new_token().hash();
+    node.issue(token, NOW_MS + 1_000);
+    let second = SqliteMailboxStore::open(&node.path(), LIMITS).unwrap();
+    let rival = Owner::new();
+    let rival_record = rival.record(1);
+    race_seam::run_once_after_plain_reads(move || {
+        assert_eq!(
+            second
+                .register(&rival_record, token_node(8, Some(token)))
+                .unwrap(),
+            RegisterOutcome::Registered
+        );
+    });
+    let late = Owner::new();
+    assert_eq!(
+        node.register(&late.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        RegisterOutcome::Refused(RegisterRefusal::Closed)
+    );
+    assert_eq!(node.registration(&late.id()).unwrap(), None);
+    assert!(node.registration(&rival.id()).unwrap().is_some());
+}
+
+/// A restart forgets the share but not the mailboxes: the share is the one
+/// figure of `prefix_share` less what the file already held, down to 8 more.
+#[test]
+fn after_a_restart_a_prefix_registers_at_most_eight_more_mailboxes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mailboxes.db");
+    let source = Some(crate::connection_gate::SourceKeys::single_level(
+        crate::connection_gate::SourcePrefix::V4(1),
+    ));
+    {
+        let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+        for _ in 0..10 {
+            assert_eq!(
+                store
+                    .register(&Owner::new().record(1), open_from(640, 64, source))
+                    .unwrap(),
+                RegisterOutcome::Registered
+            );
+        }
+        assert_eq!(
+            store
+                .register(&Owner::new().record(1), open_from(640, 64, source))
+                .unwrap(),
+            RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+        );
+    }
+    let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
+    for _ in 0..8 {
+        assert_eq!(
+            store
+                .register(&Owner::new().record(1), open_from(640, 64, source))
+                .unwrap(),
+            RegisterOutcome::Registered
+        );
+    }
+    assert_eq!(
+        store
+            .register(&Owner::new().record(1), open_from(640, 64, source))
+            .unwrap(),
+        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+    );
+    assert_eq!(store.mailbox_count().unwrap(), 18);
 }

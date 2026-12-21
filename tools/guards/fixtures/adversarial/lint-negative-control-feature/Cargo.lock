@@ -15,13 +15,13 @@ name = "pigeon-crypto"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-node"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 
 [[package]]
 name = "pigeon-proto"
-version = "0.0.0"
-
-[[package]]
-name = "pigeon-sdk"
 version = "0.0.0"

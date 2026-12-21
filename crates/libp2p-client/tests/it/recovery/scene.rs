@@ -3,7 +3,6 @@
 //! account published at it, and an empty folder for the profile a recovery
 //! makes.
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{DeviceIdentity, PublishRequest, new_device_draft::ProfileEnvironment};
 
@@ -42,7 +41,7 @@ pub(super) async fn first_device_in(address: &str, environment: ProfileEnvironme
     };
     identity
         .publish(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &PublishRequest {
                 node_address: address.to_owned(),
                 networks: vec![NETWORK.to_vec()],

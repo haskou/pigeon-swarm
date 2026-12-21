@@ -12,21 +12,31 @@ use std::{
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_platform::error_chain::chain_text;
 
+mod admission_token_command;
 mod builder;
+pub mod command_lock;
 mod connection_limits;
 mod definition;
+mod dial_policy;
 mod directory_budgets;
 mod extract;
 mod handle_limits;
 mod id;
 mod identity_admission;
 mod intro;
+mod invitation_command;
+mod invitation_source;
 mod linking;
+mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod node_proof;
+mod notify_limits;
+pub mod operator_key;
+mod peer_cache;
 mod port_range;
 mod verification_limits;
 mod write;
@@ -36,15 +46,21 @@ mod write;
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use dial_policy::DialArgs;
 pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
 pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use invitation_source::InvitationSource;
+pub use mailbox_admission::{MailboxAdmissionArgs, MailboxAdmissionError, MailboxAdmissionMode};
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
 pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
 };
+pub use node_proof::{NodeProofArgs, NodeProofError, NodeProofPolicy};
+pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
+pub use peer_cache::PeerCacheArgs;
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
     PortRangeArgs, PortRangeError,
@@ -53,17 +69,21 @@ pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
 use crate::{
+    admission_cli::AdmissionCommand,
     challenge::ChallengeLimits,
+    connection_gate::PrefixLengthError,
     directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
         sweep::{ExpirySweepInterval, SweepIntervalError},
     },
+    invitation_cli::InvitationRequest,
+    peer_cache::pinned_peer,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
     },
-    registration::AdmissionPolicy,
+    registry::AdmissionPolicy,
     request_limiter::RequestRate,
     store::StoreLimits,
 };
@@ -97,19 +117,28 @@ pub struct PeerAddr {
 /// A message when the address is malformed or has no `/p2p/` suffix.
 pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
     let addr: Multiaddr = text.parse().map_err(|err| format!("{err}"))?;
-    match addr.iter().last() {
-        Some(Protocol::P2p(peer_id)) => Ok(PeerAddr { addr, peer_id }),
-        _ => Err("peer address must end in /p2p/<peer-id>".to_owned()),
-    }
+    pinned_peer(&addr)
+        .map(|peer_id| PeerAddr { addr, peer_id })
+        .ok_or_else(|| "peer address must end in /p2p/<peer-id>".to_owned())
 }
 
 /// What `pigeon-node` does besides running the node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Issue, list or revoke the admission tokens of the node on `--data-dir`;
+    /// see [`crate::admission_cli`].
+    AdmissionToken(AdmissionCommand),
+    /// Make a public invitation for the node on `--data-dir`; see
+    /// [`crate::invitation_cli`].
+    InvitationCreate(InvitationRequest),
     /// Exit 0 only when the node on `--data-dir` is listening and its store is
     /// writable; otherwise print why on stderr and exit 1. Meant for container
     /// healthchecks (the image has no shell): see `crate::health`.
     Health,
+    /// Make the operator key file named by `--operator-key-file` (ADR 0031
+    /// section 5.1 rule 3). Takes no lock of the data directory and may run
+    /// beside a serving node.
+    OperatorKeyCreate,
 }
 
 /// `pigeon-node` command line.
@@ -127,11 +156,21 @@ pub struct Config {
     /// Directory for the mailbox database and the status file `health` reads.
     pub data_dir: PathBuf,
 
+    /// File of the operator key that seals the secrets of the node (ADR 0031
+    /// section 5.1): a path, never the key. Required to serve and for
+    /// `operator-key create`; there is no default.
+    pub operator_key_file: Option<PathBuf>,
+
     /// Quota: most blob bytes the node stores in total.
     pub max_total_bytes: u64,
 
     /// Quota: most blobs in one mailbox.
     pub max_blobs_per_mailbox: u32,
+
+    /// A public invitation to start from: a file or `-` for the standard input,
+    /// read once at start. The node keeps the addresses of it and drops the
+    /// rest; the file must be owner-only.
+    pub invitation_file: Option<InvitationSource>,
 
     /// Seconds between attempts to reconnect to `--peer`s that are down.
     pub redial_secs: u64,
@@ -251,16 +290,10 @@ pub struct Config {
     /// 2.0).
     pub request_burst: NonZeroU32,
 
-    /// Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1).
-    /// Off unless set: a node whose owner did not opt in registers nobody.
-    /// Needs `--max-mailboxes`.
-    pub allow_new_mailboxes: bool,
-
-    /// Most mailboxes the node keeps. Over it a new registration gets an
-    /// explicit quota error and no mailbox is removed. No default: no number
-    /// is decided, so the owner must choose one; required with
-    /// `--allow-new-mailboxes` and meaningless without it.
-    pub max_mailboxes: Option<u64>,
+    /// How a mailbox the node does not hold comes in (closed, token or open),
+    /// its quota and the divisor of the share of one source key (ADR 0021
+    /// section 2.3.1).
+    pub mailbox_admission: MailboxAdmissionArgs,
 
     /// Who may bring a new identity in through this node.
     pub identity_admission: IdentityAdmissionArgs,
@@ -314,6 +347,21 @@ pub struct Config {
     /// (networks design section 4.2.2).
     pub port_range: PortRangeArgs,
 
+    /// The cap of accepted new-message notice streams (ADR 0036 rule 5).
+    pub notify: NotifyArgs,
+
+    /// The difficulty the node requires of every peer and the deadline of the
+    /// proof exchange (ADR 0034 sections 2.4 and 2.7).
+    pub node_proof: NodeProofArgs,
+
+    /// The size of the peer cache of outbound-proven peers (networks design
+    /// section 4.3.1 item 1).
+    pub peer_cache: PeerCacheArgs,
+
+    /// Whether the dial filter admits the private ranges (ADR 0015 "What the
+    /// gateway dials").
+    pub dial: DialArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -355,10 +403,6 @@ impl Config {
     ///
     /// # Errors
     /// A message naming the offending flag.
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25)"
-    )]
     pub fn validate(&self) -> Result<(), String> {
         if self.listen.is_empty() {
             return Err("--listen: at least one address is required".to_owned());
@@ -412,22 +456,9 @@ impl Config {
             return Err("--max-challenges-per-prefix must not exceed --max-challenges".to_owned());
         }
         self.validate_connection_limits()?;
-        match (self.allow_new_mailboxes, self.max_mailboxes) {
-            (_, Some(0)) => {
-                return Err("--max-mailboxes must be greater than zero".to_owned());
-            }
-            (true, None) => {
-                return Err(
-                    "--allow-new-mailboxes needs --max-mailboxes (no default quota)".to_owned(),
-                );
-            }
-            (false, Some(_)) => {
-                return Err(
-                    "--max-mailboxes has no effect without --allow-new-mailboxes".to_owned(),
-                );
-            }
-            _ => {}
-        }
+        self.mailbox_admission
+            .validate()
+            .map_err(|error| error.to_string())?;
         self.identity_admission.validate()?;
         self.prekey_limits().map_err(|error| error.to_string())?;
         self.intro_limits().map_err(|error| error.to_string())?;
@@ -451,6 +482,9 @@ impl Config {
         self.directory_budgets()
             .map_err(|error| error.to_string())?;
         self.port_range().map_err(|error| error.to_string())?;
+        self.node_proof_policy()
+            .map_err(|error| error.to_string())?;
+        self.peer_cache_cap().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -539,33 +573,41 @@ impl Config {
         StoreLimits {
             max_total_bytes: self.max_total_bytes,
             max_blobs_per_mailbox: self.max_blobs_per_mailbox,
-            mailbox_slots: match self.admission_policy() {
-                AdmissionPolicy::Open { max_mailboxes } => Some(max_mailboxes),
-                AdmissionPolicy::Closed => None,
-            },
+            mailbox_slots: self.admission_policy().max_mailboxes(),
         }
     }
 
-    /// The limits of the read-challenge book.
-    #[must_use]
-    pub const fn challenge_limits(&self) -> ChallengeLimits {
-        ChallengeLimits {
+    /// The limits of the read-challenge book, with the prefix lengths of the
+    /// connection gate ([`Config::gate_limits`]).
+    ///
+    /// # Errors
+    /// [`PrefixLengthError`] when a prefix length is out of range;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn challenge_limits(&self) -> Result<ChallengeLimits, PrefixLengthError> {
+        Ok(ChallengeLimits {
             ttl: Duration::from_secs(self.challenge_ttl_secs),
             max_outstanding: self.max_challenges,
             max_per_peer: self.max_challenges_per_peer,
             max_per_prefix: self.max_challenges_per_prefix,
-        }
+            prefixes: self.prefix_lengths()?,
+        })
     }
 
     /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
-    /// `--allow-new-mailboxes` and a valid `--max-mailboxes` are both given.
+    /// `--mailbox-admission` is `token` or `open` with a valid `--max-mailboxes`.
     #[must_use]
     pub fn admission_policy(&self) -> AdmissionPolicy {
-        match self.max_mailboxes.and_then(NonZeroU64::new) {
-            Some(max_mailboxes) if self.allow_new_mailboxes => {
-                AdmissionPolicy::Open { max_mailboxes }
-            }
-            _ => AdmissionPolicy::Closed,
+        self.mailbox_admission.policy()
+    }
+
+    /// The most unspent admission tokens `admission-token issue` may hold: the
+    /// `--max-mailboxes` of a node that admits by token, and `None` for a closed
+    /// or an open node, whose registrations no token is read for.
+    #[must_use]
+    pub fn token_quota(&self) -> Option<NonZeroU64> {
+        match self.admission_policy() {
+            AdmissionPolicy::Token { max_mailboxes } => Some(max_mailboxes),
+            AdmissionPolicy::Closed | AdmissionPolicy::Open { .. } => None,
         }
     }
 
@@ -615,6 +657,15 @@ mod mailbox_jobs_tests;
 mod parked_total_tests;
 
 #[cfg(test)]
+mod node_proof_tests;
+
+#[cfg(test)]
+mod peer_cache_tests;
+
+#[cfg(test)]
+mod dial_policy_tests;
+
+#[cfg(test)]
 mod port_range_tests;
 
 #[cfg(test)]
@@ -635,7 +686,7 @@ mod tests {
     use crate::challenge::ChallengeLimits;
     use crate::connection_gate::PrefixLengths;
     use crate::mailbox_v1::replay::ReplayWindow;
-    use crate::registration::AdmissionPolicy;
+    use crate::registry::AdmissionPolicy;
 
     fn peer_id_text() -> String {
         PeerId::random().to_string()
@@ -668,27 +719,59 @@ mod tests {
     }
 
     #[test]
-    fn allowing_new_mailboxes_with_a_quota_opens_the_node() {
-        let config = parse(&["--allow-new-mailboxes", "--max-mailboxes", "250"]);
+    fn an_open_node_with_a_quota_opens_with_the_default_divisor() {
+        let config = parse(&["--mailbox-admission", "open", "--max-mailboxes", "250"]);
         config.validate().unwrap();
         assert_eq!(
             config.admission_policy(),
-            AdmissionPolicy::Open {
+            AdmissionPolicy::open(NonZeroU64::new(250).unwrap())
+        );
+    }
+
+    #[test]
+    fn only_a_token_node_has_a_token_quota() {
+        for (arguments, quota) in [
+            (&[][..], None),
+            (
+                &["--mailbox-admission", "open", "--max-mailboxes", "250"][..],
+                None,
+            ),
+            (
+                &["--mailbox-admission", "token", "--max-mailboxes", "250"][..],
+                NonZeroU64::new(250),
+            ),
+        ] {
+            assert_eq!(parse(arguments).token_quota(), quota, "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn a_token_node_with_a_quota_admits_by_token() {
+        let config = parse(&["--mailbox-admission", "token", "--max-mailboxes", "250"]);
+        config.validate().unwrap();
+        assert_eq!(
+            config.admission_policy(),
+            AdmissionPolicy::Token {
                 max_mailboxes: NonZeroU64::new(250).unwrap()
             }
         );
     }
 
     #[test]
-    fn allowing_new_mailboxes_without_a_quota_is_refused() {
-        let err = parse(&["--allow-new-mailboxes"]).validate().unwrap_err();
-        assert!(err.contains("--max-mailboxes"), "{err}");
+    fn a_mode_that_admits_without_a_quota_is_refused() {
+        for mode in ["token", "open"] {
+            let err = parse(&["--mailbox-admission", mode])
+                .validate()
+                .unwrap_err();
+            assert!(err.contains("--max-mailboxes"), "{err}");
+        }
     }
 
     #[test]
     fn a_zero_mailbox_quota_is_refused() {
         for extra in [
-            &["--allow-new-mailboxes", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "open", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "token", "--max-mailboxes", "0"][..],
             &["--max-mailboxes", "0"][..],
         ] {
             let err = parse(extra).validate().unwrap_err();
@@ -699,15 +782,24 @@ mod tests {
     #[test]
     fn a_mailbox_quota_without_admission_is_refused_instead_of_ignored() {
         let err = parse(&["--max-mailboxes", "5"]).validate().unwrap_err();
-        assert!(err.contains("--allow-new-mailboxes"), "{err}");
+        assert!(err.contains("--mailbox-admission closed"), "{err}");
     }
 
     #[test]
     fn an_unvalidated_config_never_opens_the_node() {
         // `validate` rejects these; the policy must fail closed even so.
         for extra in [
-            &["--allow-new-mailboxes"][..],
-            &["--allow-new-mailboxes", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "open"][..],
+            &["--mailbox-admission", "token"][..],
+            &["--mailbox-admission", "open", "--max-mailboxes", "0"][..],
+            &[
+                "--mailbox-admission",
+                "open",
+                "--mailbox-prefix-divisor",
+                "1",
+                "--max-mailboxes",
+                "5",
+            ][..],
             &["--max-mailboxes", "5"][..],
         ] {
             assert_eq!(parse(extra).admission_policy(), AdmissionPolicy::Closed);
@@ -781,12 +873,13 @@ mod tests {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
         assert_eq!(
-            config.challenge_limits(),
+            config.challenge_limits().unwrap(),
             ChallengeLimits {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 65536,
                 max_per_peer: 16,
                 max_per_prefix: 16,
+                prefixes: PrefixLengths::new(32, 56).unwrap(),
             }
         );
         let config = Config::try_parse_from([
@@ -799,13 +892,22 @@ mod tests {
             "2",
             "--max-challenges-per-prefix",
             "3",
+            "--ipv6-prefix-bits",
+            "40",
         ])
         .unwrap();
         config.validate().unwrap();
-        assert_eq!(config.challenge_limits().ttl, Duration::from_secs(5));
-        assert_eq!(config.challenge_limits().max_outstanding, 10);
-        assert_eq!(config.challenge_limits().max_per_peer, 2);
-        assert_eq!(config.challenge_limits().max_per_prefix, 3);
+        assert_eq!(
+            config.challenge_limits().unwrap().ttl,
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            config.challenge_limits().unwrap().prefixes,
+            PrefixLengths::new(32, 40).unwrap()
+        );
+        assert_eq!(config.challenge_limits().unwrap().max_outstanding, 10);
+        assert_eq!(config.challenge_limits().unwrap().max_per_peer, 2);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 3);
     }
 
     #[test]
@@ -846,7 +948,7 @@ mod tests {
     fn the_per_prefix_challenge_limit_defaults_to_sixteen() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         assert_eq!(config.max_challenges_per_prefix, 16);
-        assert_eq!(config.challenge_limits().max_per_prefix, 16);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 16);
     }
 
     #[test]
@@ -868,6 +970,25 @@ mod tests {
             message.contains("--max-challenges must not exceed 262144"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_prefix_length_out_of_range_refuses_the_challenge_limits() {
+        for (ipv4, ipv6, expected) in [
+            (24, 0, PrefixLengthError::Ipv6OutOfRange),
+            (24, 129, PrefixLengthError::Ipv6OutOfRange),
+            (0, 56, PrefixLengthError::Ipv4OutOfRange),
+            (33, 56, PrefixLengthError::Ipv4OutOfRange),
+        ] {
+            let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
+            config.ipv4_prefix_bits = ipv4;
+            config.ipv6_prefix_bits = ipv6;
+            assert_eq!(
+                config.challenge_limits().unwrap_err(),
+                expected,
+                "{ipv4} {ipv6}"
+            );
+        }
     }
 
     #[test]
@@ -944,11 +1065,11 @@ mod tests {
 
     #[test]
     fn connection_and_request_limits_have_their_documented_defaults() {
-        // The established total is (128); the rest are.
+        // The established total is 118; the pending pool is 128.
         let config = parse(&[]);
         config.validate().unwrap();
         let gate = config.gate_limits().unwrap();
-        assert_eq!(gate.max_established_incoming, 128);
+        assert_eq!(gate.max_established_incoming, 118);
         assert_eq!(gate.max_pending_incoming, 128);
         assert_eq!(gate.max_established_per_peer, 4);
         assert_eq!(gate.max_incoming_per_prefix, 16);
@@ -1038,22 +1159,22 @@ mod tests {
 
     #[test]
     fn a_share_larger_than_the_total_it_is_part_of_is_refused() {
-        let err = parse(&["--max-connections-per-peer", "129"])
+        let err = parse(&["--max-connections-per-peer", "119"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-connections-per-peer"), "{err}");
-        let err = parse(&["--max-incoming-per-prefix", "129"])
+        let err = parse(&["--max-incoming-per-prefix", "119"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-incoming-per-prefix"), "{err}");
         // Equal to the total is allowed, with the IPv6 caps above it equal too.
         parse(&[
             "--max-incoming-per-prefix",
-            "128",
+            "118",
             "--max-incoming-per-ipv6-48",
-            "128",
+            "118",
             "--max-incoming-per-ipv6-32",
-            "128",
+            "118",
         ])
         .validate()
         .unwrap();

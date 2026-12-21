@@ -23,10 +23,17 @@ use libp2p::{
 use pigeon_libp2p_client::{
     directory_node::Libp2pDirectoryNode,
     libp2p_node::{ClassU, Libp2pNode},
-    offer::{FloorRefusal, ProtocolOffer},
+    offer::{FloorRefusal, NotifyFloors, ProtocolOffer},
+    resolve::Admission,
     transport::Connection,
 };
-use pigeon_sdk::error::TransportError;
+use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::{
+    error::TransportError,
+    port::{NotifyError, OwnMailboxNode as _},
+};
+
+use crate::support::{TestProfile, networks::network};
 
 const PROBE_NAME: &str = "probe";
 /// More than any id or request of this test.
@@ -147,7 +154,8 @@ async fn probe_node(serves: &[u32]) -> String {
 
 /// The id that the node negotiated for one request of a client with `offer`.
 async fn negotiated(address: &str, offer: ProtocolOffer) -> Result<String, TransportError> {
-    let mut connection = Connection::<ProbeCodec>::open(address, offer).await?;
+    // The probe node is one that the test started: the typed admission.
+    let mut connection = Connection::<ProbeCodec>::open(address, offer, Admission::Typed).await?;
     let answer = connection.request(b"probe".to_vec()).await?;
     Ok(String::from_utf8(answer).unwrap())
 }
@@ -206,10 +214,15 @@ async fn a_floor_above_the_version_of_the_release_is_refused_before_any_dial() {
     // The address is not dialled: the offer is made first.
     let address = "/ip4/127.0.0.1/tcp/1";
 
-    let mailbox = Libp2pNode::<ClassU>::connect_with_floor(address, 2)
-        .await
-        .err();
-    let directory = Libp2pDirectoryNode::connect_with_floor(address, 1)
+    let mailbox = Libp2pNode::<ClassU>::connect_with_floors(
+        address,
+        2,
+        NotifyFloors::newest(),
+        Admission::Typed,
+    )
+    .await
+    .err();
+    let directory = Libp2pDirectoryNode::connect_with_floor(address, 1, Admission::Typed)
         .await
         .err();
 
@@ -222,4 +235,46 @@ async fn a_floor_above_the_version_of_the_release_is_refused_before_any_dial() {
             Some(&FloorRefusal::NoVersionAtFloor { protocol, floor })
         );
     }
+}
+
+#[tokio::test]
+async fn a_notify_stream_is_dialled_at_the_floor_and_refused_above_the_release() {
+    // The node serves no notify protocol, so a stream that is dialled comes back unsupported,
+    // and one that the floor refuses is never dialled at all.
+    let address = probe_node(&[0]).await;
+    let profile = TestProfile::new();
+    let mailbox = profile
+        .create_mailbox_for_test(&network(), &SystemClock)
+        .unwrap();
+    let mut at_floor = Libp2pNode::<ClassU>::connect_with_floors(
+        &address,
+        1,
+        NotifyFloors::new(1, 1),
+        Admission::Typed,
+    )
+    .await
+    .unwrap();
+    let mut above = Libp2pNode::<ClassU>::connect_with_floors(
+        &address,
+        1,
+        NotifyFloors::new(2, 1),
+        Admission::Typed,
+    )
+    .await
+    .unwrap();
+
+    let dialled = at_floor.subscribe_mailbox(mailbox.mailbox_key()).await;
+    let refused = above.subscribe_mailbox(mailbox.mailbox_key()).await;
+
+    assert_eq!(dialled, Err(NotifyError::Unsupported));
+    let Err(NotifyError::Failed(TransportError::Connect(cause))) = refused else {
+        panic!("a floor above the release refuses the stream: {refused:?}");
+    };
+    assert_eq!(
+        cause.inner().downcast_ref::<FloorRefusal>(),
+        Some(&FloorRefusal::NoVersionAtFloor {
+            protocol: "mailbox-notify",
+            floor: 2
+        })
+    );
 }

@@ -82,7 +82,7 @@ pictures, [section 4.1](#41-the-three-identity-records)); no command of the CLI 
 ([section 8](#8-what-is-not-built-yet)).
 
 Source: `pigeon-cli` `commands::identity` (`publish_identity`); `pigeon-sdk` `identity`
-(`publish_through`); [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2
+(`publish`); [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2
 and 2.6; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.4.
 
 ### Unlock the app
@@ -372,7 +372,7 @@ Node.js binding for bots is empty.
 | Crate | What it holds today |
 | --- | --- |
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
-| `pigeon-crypto-primitives` | The seed derive: the HKDF of the 64 seed bytes behind one function per purpose (identity key, ML-DSA seed, history root key), each returning a type of its own that holds a locked `Secret`; beside it the object key of a history header and the record keys of the store, built the same way. No function takes a label, a salt rule or a length, so a second caller can only recompute the same value; only `pigeon-crypto` depends on it, and its surface is a checked-in list. |
+| `pigeon-crypto-primitives` | The seed derive: the HKDF of the 64 seed bytes behind one function per purpose (identity key, ML-DSA seed, history root key), each returning a type of its own that holds a locked `Secret`; beside it the object key of a history header and the record keys of the store, built the same way, the draw and hedged derivation of every random value, and the node key blocks (the operator key, the node secret and the node hedge key, with the seal of a new node key file). No function takes a label, a salt rule or a length, so a second caller can only recompute the same value; only `pigeon-crypto` depends on it, and its surface is a checked-in list. |
 | `pigeon-crypto-base` | The plain items that `pigeon-crypto` and its key adapter both need: `Secret`, the locked block of the secret types (on the locked-memory port of `pigeon-platform`, its one internal edge), `DeviceId`, the account id length and their error. No cryptographic library; `pigeon-crypto`, its key adapter and the seed derive depend on it, and `pigeon-crypto` keeps their public paths. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
@@ -385,11 +385,16 @@ Node.js binding for bots is empty.
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
+| `pigeon-keys` | The key adapter: the only crate with an edge to libsignal, and its public API names Pigeon types only. `pigeon-crypto` depends on it. |
+| `pigeon-key-protection` | The key protection of a profile: set-up, unlock, change and clean-up of its key files, and the handle that keeps the root key; the only caller of the crypto and store functions that create, unlock and re-wrap a root key. `pigeon-sdk` depends on it. |
+| `pigeon-directory` | The one fetch of a contact's device list for rule R3: the only crate that makes a fetched device list, through the directory charter. |
+| `pigeon-directory-charter` | `DirectoryCharter`, the argument of the constructor of a fetched device list; only `pigeon-directory` and the crates allowed to name it depend on it. |
+| `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: twenty commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
-| `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge. |
+| `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
 | `pigeon-sdk-node` | Empty. |
 | `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
@@ -635,7 +640,9 @@ Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2
 | Key store value (tier T1) | 32 bytes | Random, hedged with `HK` | The system key store |
 | Record tag key, record-set key | 32 bytes each | HKDF from the database key | Memory only, for one connection |
 | Temporary linking identity | Curve25519 identity, device key and prekeys | Random | Memory only, for one invitation |
-| Node identity | Ed25519 (`libp2p`) | Random at every start | Memory only |
+| Operator key | 32 bytes | Random, by `pigeon-node operator-key create` | An owner-only file outside the data directory |
+| Node secret, node identity seed | 32 bytes each, one pair per network | Random, made once at the first start: the node secret is hedged with the operator key, the identity seed with the key derived from the node secret | Sealed under the operator key (AES-256-GCM), in the data directory |
+| Node identity | Ed25519 (`libp2p`) | Built from the node identity seed at every start | Memory only, with the seed sealed on disk |
 | Client connection identity | Ed25519 (`libp2p`) | Random for every connection | Memory only |
 
 ```mermaid
@@ -1305,6 +1312,21 @@ one-time prekey. Only after that commit does it hand out the plaintext. A messag
 opens (garbled, replayed, from an unknown sender) is confirmed in the round it is classed, so the
 node frees its space; one refused for a local cause is not confirmed and is opened again.
 
+A message names its sender only when a `DeviceList` that a node served in this open of the
+profile names the device it opened on; the list that a first message carries confirms nothing,
+and the confirmation lives in memory and is never read from the store. After a lock the open
+profile has fetched nothing yet, so a receiver that has a directory connection fetches the list
+of an accepted correspondent once per contact per open, when a message of that contact opened
+and no list of this open names its device. The trigger is the open itself, never the claim in
+the envelope: the first open authenticates the device on the stored session (or binds a first
+message to a device the contact rules accepted) and is rolled back whole, the receiver fetches
+and verifies the list, and the blob is opened once more; that second open is final. The message
+is held while the fetch is pending. A fetch that fails, a list the contact rules refuse and a
+device the list does not name leave the message with no sender, with no retry in this open, and
+a stranger, a sender of a message request, a claim that does not open and a control message or a
+copy of an established-session text shown before start no fetch. A receiver without a directory
+connection never holds a message back (ADR 0002 section 2.10, R7).
+
 Source: `pigeon-sdk` `profile::sessions::first_message`, `messenger::receiver`;
 `pigeon-crypto` `session::first_message`, `session::provenance`, `session::record`;
 [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
@@ -1451,11 +1473,40 @@ behaviours are `identify` (protocol version string `/pigeon/0`), `ping` and the 
 request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the Noise
 handshake proves it reached the right node.
 
-The node identity is a new Ed25519 key at every start: the peer id and therefore the address
-change at each restart. Peers come only from `--peer`; there is no discovery, no DHT and no
+The node identity is an Ed25519 key built at every start from the identity seed that the node keeps
+sealed in its data directory ([ADR 0031](../adr/0031-node-key-at-rest.md)): the peer id and
+therefore the address stay the same across restarts. Peers come only from `--peer`; there is no discovery, no DHT and no
 replication. The node forwards nothing.
 
 Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
+
+#### What a client dials
+
+A client tells two kinds of node address apart. The first kind is an address that the person typed
+on this device (the `--node` value of a command): it equals, as a parsed multiaddr with its `/p2p`
+id, one of the typed nodes that the client was built with, and it may be at loopback or on the local
+network, because the person chose it. Every other address was written by someone else: a contact
+card, a linking code, an invitation or a device record. Such an address passes the dial filter
+of `pigeon-net` on every IP address that its host resolves to, before any socket opens, on the first
+dial and on every redial, whatever the port. A name is looked up at each connection, and one refused
+address among the answers refuses the dial.
+
+Under the setting `PublicOnly`, which is the default, only addresses that another machine on the
+public network can reach pass. Under `AdmitInternal` (`--allow-internal-addresses` of the command
+line, for a network that is private by construction) the ranges of RFC 1918, unique local addresses and
+carrier-grade NAT also pass; loopback, link-local, multicast, the unspecified address, port 0 and
+IPv4-mapped addresses stay refused. Both kinds also refuse an address that no node can be at (the
+unspecified, a multicast and the IPv4 broadcast address).
+
+The rule fails closed. The list of typed nodes is fixed when the connector is built, so a node typed
+later is judged as written by someone else until the connector is rebuilt; text that does not parse
+as an address names no typed node; an address written by someone else that does not start with a
+name or an IP address is refused. The client swarm has no DNS transport, so the addresses checked
+are the addresses dialled.
+
+Source: `pigeon-sdk` `node_address::{TypedNodes, ThirdPartyAddresses, check_destination}`;
+`pigeon-libp2p-client` `resolve`; `pigeon-net` `dial_filter`; `pigeon-cli` `args`; threat model
+[2.1](../security/threat-model.md).
 
 ### 6.2 How a node starts
 
@@ -1465,9 +1516,10 @@ flowchart TD
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]
-    E --> F["Create the data directory, remove a stale status file"]
-    F --> G["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
-    G --> H["New Ed25519 identity, so a new peer id"]
+    E --> E2["Read the operator key file, refuse one that is loose, foreign, linked, inside the data directory or the wrong size"]
+    E2 --> F["Create the data directory, take its lock, remove a stale status file"]
+    F --> G["Open the sealed node secret and identity seed, or make them at the first start; build the Ed25519 key once, so the peer id is the same after a restart"]
+    G --> H["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
     H --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
     J --> K["Build the swarm: TCP, QUIC if listed, Noise, Yamux"]
@@ -1479,8 +1531,16 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
-Source: `pigeon-node` `main`, `config`, `mailbox_v1::wiring`, `directory`,
-`status_publisher`.
+A node with no peer takes its first ones from two sources, in this order: the peer cache, a file of
+the data directory that holds the peers this node proved before, and the addresses of an invitation
+given with `--invitation-file`. Each address passes the dial filter and is pinned to the peer it
+names. A peer counts as authenticated, and is written to the cache, only after a dial this node
+made whose handshake, node proof and signed Identify record all name that peer; a connection the
+peer opened never writes the cache. The node reports the count in `authenticated_peers` of its
+status file.
+
+Source: `pigeon-node` `main`, `config`, `identity`, `mailbox_v1::wiring`, `directory`,
+`status_publisher`, `bootstrap`, `peer_cache`; `pigeon-net` `dial_filter`.
 
 ### 6.3 The limits a node enforces
 
@@ -1488,7 +1548,7 @@ Every limit is a validated setting; [running a node](../guide/node.md#settings) 
 defaults and ranges. The main groups:
 
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
-  stream: 128 established and 128 in handshake by default, 4 per peer, 16 per source prefix
+  stream: 118 established and 128 in handshake by default, 4 per peer, 16 per source prefix
   (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
 - **Request rate.** Mailbox and directory requests spend tokens from one bucket per connection
   ([ADR 0014](../adr/0014-identity-record-transport.md#211-values-and-rules) section 2.1.1); the
@@ -1512,7 +1572,7 @@ defaults and ranges. The main groups:
   before it runs. The defaults and ranges are in the node guide.
 - **Mailbox jobs.** `Register`, writes and reads run on blocking threads in three classes with
   their own bounds (16, 32, 32); a request that finds its class full is dropped unanswered.
-- **Quotas.** New mailboxes only with `--allow-new-mailboxes` and a `--max-mailboxes`; total
+- **Quotas.** New mailboxes only with `--mailbox-admission open` (one source prefix takes at most its share) or `token` (a single-use token the owner issued) and a `--max-mailboxes`; total
   blob bytes (1 GiB by default) shared out: each mailbox may hold the total divided by
   `--max-mailboxes` (or by the number held, when larger), and the node refuses to start when
   that share is under 1 MiB; at most 10000 blobs per mailbox. A full mailbox answers
@@ -1582,6 +1642,31 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
 Source: `pigeon-node` `records::handle_entry`, `directory::service`; `pigeon-core` `handle_publication`;
 `pigeon-sdk` `profile::username`, `handle::username_calls`, `handle::username_command`;
 [ADR 0030](../adr/0030-usernames.md); [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section 2.9.
+
+### 6.6 The new-message notice
+
+A client learns that a message arrived by reading its mailbox and its intro queue. Reading in
+rounds makes the wait the latency of a message and keeps an idle client busy, so a node also tells a
+client that holds a stream open to it when something was stored.
+
+- **One byte, no content.** The notice says "something was stored since you last asked". It carries
+  no blob, digest, sender, size or count, and two blobs that land together give one notice. The
+  client then reads with the unchanged requests; reading stays the only way to get a blob.
+- **Two streams, one per connection class.** The client opens `/pigeon/mailbox-notify/1` on the
+  connection of its mailbox reads and `/pigeon/intro-notify/1` on the connection of its intro queue
+  reads, so a client behind a NAT needs no inbound port. A connection holds at most one stream.
+- **The same proof as a read.** The node sends a nonce, and the client signs it with the key that owns
+  the mailbox (the device authentication key for the intro queue). An unknown id costs the node the
+  same work as a bad proof. The `PeerId` of the connection proves nothing.
+- **Frames.** After a status byte the node writes one frame at a time, a notice or a heartbeat after
+  30 seconds without one, and the client answers each with one byte. A stream with no frame for 60
+  seconds is dropped by either side.
+- **Polling stays as the fallback.** The receiver of `pigeon-sdk` waits on the stream and reads when a
+  notice comes; if a node has no stream or it drops, the receiver polls at the interval it was given,
+  never below 500 ms.
+
+Source: `pigeon-node` notify streams; `pigeon-net` notify stream; `pigeon-libp2p-client` stream of a
+connection; `pigeon-sdk` `messenger::receiver`; [ADR 0036](../adr/0036-mailbox-new-message-notice.md).
 
 ## 7. Device linking, recovery and revocation
 
@@ -1749,7 +1834,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
   A second, post-quantum signature on the session binding is planned for milestone M2, and
   post-quantum authentication inside libsignal is not planned (section 2.5).
-- A persistent node identity, discovery, bootstrap, replication and swarm storage.
+- The new-message notice in the command line and the desktop client: the receiver of the SDK waits
+  on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
+  measured yet (the desktop client is not built), so each still polls at the interval it passes.
+- Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle

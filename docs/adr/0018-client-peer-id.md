@@ -24,7 +24,7 @@
   publish a `PeerId`), ADR 0014 section 2.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws
   its own keys), ADR 0001 section 2.3.1 (registry of `pigeon.` strings)
 - Non-goals: any code; hiding the client's IP address (onion routing and OHTTP are "not protected in v1", threat model section 2);
-  the node's own `PeerId` (stable by design, not built yet).
+  the node's own `PeerId` (stable: the node keeps its key sealed across restarts, [ADR 0031](0031-node-key-at-rest.md)).
 
 Amended 2026-10-24: written; reworked with the challenge redemption binding, the client endpoint that admits any `PeerId`, and the one-swarm-per-connection invariant.
 Amended 2026-10-24: 3.1 item 2 and 4.1: two connection classes, ADR 0021 section 2.13.1.
@@ -144,7 +144,7 @@ this ADR amended.
 
 **Q1 (proof of work). Answered on 2026-10-30: no proof of work for client `PeerId`s (section 11), which supersedes decision (11) of 2026-10-24 (a proof of work for every `PeerId`, clients included).** The proof of work
 of the public network is a rule for nodes that join the DHT (the Sybil defence of the routing table), not for a client
-that only dials a gateway; node `PeerId`s keep it (not built yet). Had gateways asked a client `PeerId` for a proof of
+that only dials a gateway; node `PeerId`s keep it (built, [ADR 0034](0034-node-peerid-proof-of-work.md)). Had gateways asked a client `PeerId` for a proof of
 work too, A would cost one proof per connection and B one per process, and the recommendation would have moved to B (with
 the linking of B, section 4).
 
@@ -325,12 +325,12 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 
 The decision "No proof of work for client `PeerId`s", decided on 2026-10-30. The ADR is accepted (2026-12-10). What is built: the client keeps a fresh key per connection (1.1,
 `crates/libp2p-client/src/transport.rs`), and the connection limits and the open challenges of a node count per source prefix
-(`crates/node/src/connection_gate/source_prefix.rs`, `crates/node/src/challenge.rs`). What is not built is marked in square brackets in the row.
+(`crates/node/src/connection_gate/source_prefix.rs`, `crates/node/src/challenge.rs`).
 
 > A client `PeerId` carries no proof of work: the client keeps a fresh key per connection (ADR 0018 option A), and the
 > limits that apply to clients are keyed by source prefix, among them at most **16 open challenges per source prefix**
 > (the proposal of section 5, now decided), built as `--max-challenges-per-prefix`, default 16, range 1 to `--max-challenges`, counted under
 > the prefix cut of the connection limits (IPv4 /32, IPv6 /56), with the oldest challenge of the prefix that holds the most
-> dropped at the total limit; a shared prefix (one NAT, one VPN exit) shares its 16, and a prefix is not unforgeable. Node `PeerId`s keep the proof of work of the public network [not built yet: the workspace has no proof of work for a
-> `PeerId`; planned for milestone M2.1]; its difficulty is fixed by [ADR 0034](0034-node-peerid-proof-of-work.md)
-> and implemented with the build of that ADR, on the M2 gate.
+> dropped at the total limit; a shared prefix (one NAT, one VPN exit) shares its 16, and a prefix is not unforgeable. Node `PeerId`s keep the proof of work of the public network (built as `pigeon_crypto::node_pow` in `crates/crypto`, ground
+> at the first start of a key, and again for the same key only when the stored proof is missing or below the difficulty, [node guide](../guide/node.md#the-node-key)); its difficulty is fixed by
+> [ADR 0034](0034-node-peerid-proof-of-work.md).

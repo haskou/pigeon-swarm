@@ -14,6 +14,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -21,14 +22,16 @@ use pigeon_crypto::prekey_batch::{
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
 
-use super::publish_shares::{Admitted, PublishShares};
+use super::publish_shares::{Admitted, PublishLimits, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService, Requester};
 use super::stores::DirectoryStores;
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{SourceKeys, SourcePrefix};
 use crate::intro::CombinedPurge;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
@@ -161,6 +164,30 @@ impl Device {
     fn device_id(&self) -> DeviceId {
         DeviceId::new(self.id).unwrap()
     }
+
+    /// The authentication key of the device, the one a custodian lookup answers with.
+    pub(crate) const fn public_key(&self) -> DeviceAuthPublicKey {
+        self.public
+    }
+
+    /// The subscribe to the intro queue of this device of `account` that the device signs
+    /// for the node `node` and the stream nonce `nonce`.
+    pub(crate) fn intro_notify_subscribe(
+        &self,
+        account: &Account,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> NotifySubscribe {
+        let signed = IntroNotifySubscribe::sign(
+            &self.key,
+            &node.to_bytes(),
+            account.signer().keys().account_id(),
+            self.device_id(),
+            nonce,
+        )
+        .unwrap();
+        NotifySubscribe::Intro(signed.to_wire())
+    }
 }
 
 /// The record kinds as requests.
@@ -178,6 +205,16 @@ pub(crate) fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
 /// A share of publishes per source prefix that no test of another subject can
 /// fill.
 pub(crate) const ROOMY_SHARE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
+
+/// The global limit of verifications under the shares of the tests: above every share they
+/// use, so the `/32` level of a share is its four-fold.
+const ROOMY_VERIFICATIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
+
+/// The limits of a node whose publish share is `per_prefix` and whose verification limit
+/// is [`ROOMY_VERIFICATIONS`].
+pub(crate) const fn roomy_limits(per_prefix: NonZeroUsize) -> PublishLimits {
+    PublishLimits::new(per_prefix, ROOMY_VERIFICATIONS)
+}
 
 /// `request` of `requester` through admission and the service, with the share it
 /// took returned before this returns: what a test that is not about the jobs
@@ -227,7 +264,7 @@ pub(crate) fn service_over_profiles(
         )
         .unwrap(),
     );
-    let shares = PublishShares::new(share);
+    let shares = PublishShares::new(roomy_limits(share));
     let service = DirectoryService::new(
         ClientIdentityDocs::of(keys),
         device_lists,
@@ -284,7 +321,7 @@ impl Fixture {
             users_limits(),
             HandleStoreSetup::for_tests(),
             &gate,
-            publishes_per_prefix,
+            roomy_limits(publishes_per_prefix),
         )
         .unwrap();
         Self {
@@ -300,7 +337,11 @@ impl Fixture {
     /// A requester from the source prefix `number`, now.
     pub(crate) fn requester(number: u32) -> Requester {
         Requester {
-            source: Some(SourcePrefix::V4(number)),
+            source: Some(SourceKeys {
+                base: SourcePrefix::V4(number),
+                site: None,
+                allocation: None,
+            }),
             at: Instant::now(),
         }
     }

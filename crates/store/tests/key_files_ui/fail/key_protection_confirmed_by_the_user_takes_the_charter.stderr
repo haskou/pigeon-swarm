@@ -1,0 +1,15 @@
+error[E0061]: this function takes 1 argument but 0 arguments were supplied
+ --> tests/key_files_ui/fail/key_protection_confirmed_by_the_user_takes_the_charter.rs:9:13
+  |
+9 |     let _ = RemoveAnywayConfirmation::confirmed_by_the_user();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-- argument #1 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+  |
+note: associated function defined here
+ --> src/key_files/remove_anyway.rs
+  |
+  |     pub const fn confirmed_by_the_user(_charter: &KeyProtectionCharter) -> Self {
+  |                  ^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+  |
+9 |     let _ = RemoveAnywayConfirmation::confirmed_by_the_user(/* &KeyProtectionCharter */);
+  |                                                             +++++++++++++++++++++++++++

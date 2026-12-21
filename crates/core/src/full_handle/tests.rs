@@ -100,7 +100,10 @@ fn the_canonical_text_writes_the_suffix_in_upper_case_groups_of_four() {
     assert_eq!(text, CANONICAL);
     let (_, tag) = text.split_once('#').unwrap();
     assert_eq!(tag.len(), SUFFIX_GROUPED_CHARACTERS);
-    assert!(tag.split('-').all(|group| group.len() == GROUP_SYMBOLS));
+    assert!(
+        tag.split('-')
+            .all(|group| group.len() == crockford::GROUP_SYMBOLS)
+    );
 }
 
 #[test]
@@ -243,6 +246,11 @@ fn a_suffix_with_a_character_outside_ascii_or_the_alphabet_is_refused() {
         "K7Q2-M9XD-3F6T-HW4\u{e9}",
         "K7Q2-M9XD-3F6T-HW4\u{ff18}",
         "K7Q2M9XD3F6THW4\u{e9}",
+        // 16 and 19 bytes with fewer characters: they pass the length check.
+        "K7Q2M9XD3F6THW\u{e9}",
+        "K7Q2M9XD3F6TH\u{ff10}",
+        "K7Q2-M9XD-3F6T-HW\u{e9}",
+        "K7Q2-M9XD-3F6T-H\u{ff10}",
         "\u{ff2b}7Q2M9XD3F6THW48",
         "K7Q2-M9XD-3F6T-HW4=",
         "K7Q2-M9XD-3F6T-HW4*",

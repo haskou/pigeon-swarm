@@ -447,7 +447,7 @@ fn dialled<E>(event: SwarmEvent<E>, peer: &PeerId) -> Option<Result<ConnectionId
             ..
         } if peer_id == *peer => Some(Ok(connection_id)),
         SwarmEvent::OutgoingConnectionError { error, .. } => {
-            Some(Err(TransportError::connect(error)))
+            Some(Err(resolve::dial_failure(error)))
         }
         _ => None,
     }
@@ -687,9 +687,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refused_connection_keeps_the_libp2p_dial_error_as_its_typed_source() {
-        use std::error::Error as _;
-
+    async fn a_refused_connection_is_the_refused_state_and_keeps_no_address() {
         // Nothing listens on port 1 of the loopback: the dial is refused.
         let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{}", PeerId::random());
 
@@ -701,17 +699,16 @@ mod tests {
             panic!("the dial of a closed port is a connect failure: {error:?}");
         };
         assert_eq!(error.to_string(), "cannot connect to the node");
-        assert!(
-            cause
-                .inner()
-                .downcast_ref::<libp2p::swarm::DialError>()
-                .is_some(),
+        assert_eq!(
+            cause.inner().downcast_ref::<ConnectFailure>(),
+            Some(&ConnectFailure::ConnectionRefused),
             "{error:?}"
         );
-        assert!(error.source().is_some());
+        assert!(!format!("{error:?}").contains("127.0.0.1"), "{error:?}");
     }
 
-    use pigeon_net::dial_filter::{DialPolicy, DialRefused};
+    use pigeon_net::dial_filter::DialPolicy;
+    use pigeon_sdk::node_address::ConnectFailure;
 
     /// A driver whose connection is closed, so that its next command dials again `address`.
     fn closed_driver(
@@ -743,11 +740,9 @@ mod tests {
             let Some(TransportError::Connect(cause)) = result else {
                 panic!("an address that the filter refuses is a connect failure: {result:?}");
             };
-            assert!(
-                matches!(
-                    cause.inner().downcast_ref::<DialRefused>(),
-                    Some(DialRefused::Class(_))
-                ),
+            assert_eq!(
+                cause.inner().downcast_ref::<ConnectFailure>(),
+                Some(&ConnectFailure::DestinationRefused),
                 "{cause:?}"
             );
         }
@@ -765,11 +760,9 @@ mod tests {
         let Err(TransportError::Connect(cause)) = again else {
             panic!("nothing listens on port 1: the dial fails");
         };
-        assert!(
-            cause
-                .inner()
-                .downcast_ref::<libp2p::swarm::DialError>()
-                .is_some(),
+        assert_eq!(
+            cause.inner().downcast_ref::<ConnectFailure>(),
+            Some(&ConnectFailure::ConnectionRefused),
             "{cause:?}"
         );
     }

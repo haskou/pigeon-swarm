@@ -9,6 +9,12 @@
 //! policy. The lookup runs on the blocking pool of the runtime, so it never stalls a task, and its
 //! caller bounds it with the connection time limit; the IP addresses checked are the ones dialled,
 //! because the client swarm has no DNS transport.
+//!
+//! Every failure is classified where it arises: a failed lookup, a refused destination (the
+//! destination rule or the dial filter) and the dial errors that name a refused connection or
+//! another node id are each a [`ConnectFailure`], wrapped by [`TransportError::connect`]. A state
+//! carries nothing of the lookup answer or of the dial error, so no resolved address leaves this
+//! module in an error.
 
 use std::{
     io,
@@ -17,10 +23,11 @@ use std::{
 };
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
-use pigeon_net::dial_filter::{DialPolicy, DialRefused, check_dial};
+use libp2p::{TransportError as LibTransportError, swarm::DialError};
+use pigeon_net::dial_filter::{DialPolicy, check_dial};
 use pigeon_sdk::{
     error::TransportError,
-    node_address::{ThirdPartyAddresses, TypedNodes, check_destination},
+    node_address::{ConnectFailure, ThirdPartyAddresses, TypedNodes, check_destination},
 };
 
 /// The addresses a name resolved to, or why it gave none.
@@ -85,10 +92,10 @@ impl DialRule {
 /// typed, and refused when someone else wrote it.
 ///
 /// # Errors
-/// [`TransportError::Connect`] with the cause of a failed lookup, of a lookup with no usable
-/// address, of a [`pigeon_sdk::node_address::DestinationRefused`] when any address is not a place
-/// a node can be, or of a [`DialRefused`] when `admission` is `WrittenByOther` and any address is
-/// outside the policy.
+/// [`TransportError::Connect`] with [`ConnectFailure::DnsLookupFailed`] for a failed lookup or one
+/// with no usable address, and with [`ConnectFailure::DestinationRefused`] when any address is not
+/// a place a node can be, or when `admission` is `WrittenByOther` and any address is outside the
+/// policy.
 pub(crate) async fn destinations(
     address: &Multiaddr,
     admission: Admission,
@@ -123,14 +130,14 @@ fn rewritten(
 ) -> Result<Vec<Multiaddr>, TransportError> {
     let mut parts = address.iter();
     let found: Vec<IpAddr> = match (parts.next(), lookup) {
-        (Some(Protocol::Dns(_)), Some(lookup)) => lookup.map_err(TransportError::connect)?,
+        (Some(Protocol::Dns(_)), Some(lookup)) => lookup.map_err(|_| lookup_failed())?,
         (Some(Protocol::Dns4(_)), Some(lookup)) => lookup
-            .map_err(TransportError::connect)?
+            .map_err(|_| lookup_failed())?
             .into_iter()
             .filter(IpAddr::is_ipv4)
             .collect(),
         (Some(Protocol::Dns6(_)), Some(lookup)) => lookup
-            .map_err(TransportError::connect)?
+            .map_err(|_| lookup_failed())?
             .into_iter()
             .filter(IpAddr::is_ipv6)
             .collect(),
@@ -139,15 +146,13 @@ fn rewritten(
         _ => return unresolved(address, admission),
     };
     if found.is_empty() {
-        return Err(TransportError::connect(io::Error::from(
-            io::ErrorKind::NotFound,
-        )));
+        return Err(lookup_failed());
     }
     let rest: Vec<Protocol<'_>> = parts.collect();
     found
         .into_iter()
         .map(|ip| {
-            check_destination(ip).map_err(TransportError::connect)?;
+            check_destination(ip).map_err(|_| destination_refused())?;
             let head = match ip {
                 IpAddr::V4(ip) => Protocol::Ip4(ip),
                 IpAddr::V6(ip) => Protocol::Ip6(ip),
@@ -162,7 +167,7 @@ fn rewritten(
 /// dial filter admits it under its policy. The one judging step.
 fn judged(resolved: Multiaddr, admission: Admission) -> Result<Multiaddr, TransportError> {
     if let Admission::WrittenByOther(policy) = admission {
-        check_dial(&resolved, policy).map_err(TransportError::connect)?;
+        check_dial(&resolved, policy).map_err(|_| destination_refused())?;
     }
     Ok(resolved)
 }
@@ -173,15 +178,68 @@ fn judged(resolved: Multiaddr, admission: Admission) -> Result<Multiaddr, Transp
 fn unresolved(address: &Multiaddr, admission: Admission) -> Result<Vec<Multiaddr>, TransportError> {
     match admission {
         Admission::Typed => Ok(vec![address.clone()]),
-        Admission::WrittenByOther(_) => Err(TransportError::connect(DialRefused::NoHostAndPort)),
+        Admission::WrittenByOther(_) => Err(destination_refused()),
     }
+}
+
+/// The failure of a name that could not be looked up or gave no usable address.
+fn lookup_failed() -> TransportError {
+    TransportError::connect(ConnectFailure::DnsLookupFailed)
+}
+
+/// The failure of an address that no dial may go to.
+fn destination_refused() -> TransportError {
+    TransportError::connect(ConnectFailure::DestinationRefused)
+}
+
+/// The failure of a dial that the swarm reported: the state that the dial error names, and the
+/// error whole when it names none.
+pub(crate) fn dial_failure(error: DialError) -> TransportError {
+    match dial_state(&error) {
+        Some(state) => TransportError::connect(state),
+        None => TransportError::connect(error),
+    }
+}
+
+/// The state that `error` names: another node id answered, or every address that was dialled
+/// refused the connection.
+fn dial_state(error: &DialError) -> Option<ConnectFailure> {
+    if matches!(error, DialError::WrongPeerId { .. }) {
+        Some(ConnectFailure::NodeIdChanged)
+    } else if is_refused(error) {
+        Some(ConnectFailure::ConnectionRefused)
+    } else {
+        None
+    }
+}
+
+/// Whether `error` is a dial where every address answered `ConnectionRefused` (an operating
+/// system refusal, not a timeout, a reset or a failed handshake). One address that failed
+/// another way makes it no refusal.
+pub(crate) fn is_refused(error: &DialError) -> bool {
+    let DialError::Transport(attempts) = error else {
+        return false;
+    };
+    !attempts.is_empty()
+        && attempts.iter().all(|(_, attempt)| {
+            matches!(attempt, LibTransportError::Other(cause) if refused_by_the_system(cause))
+        })
+}
+
+/// Whether `cause`, the error of one dial of the transport, is the refusal of the operating
+/// system. The libp2p transport boxes its error as `io::Error::other(..)` around nested
+/// `Either` values whose inner error is reachable by no `source()` and by no type that this
+/// crate can name, so the kind of the system error survives in the debug text of the std error
+/// (`kind: ConnectionRefused`) and nowhere else. The real refused dial of
+/// `transport::tests` and the one of `tests/it` fail if a libp2p upgrade changes that shape.
+fn refused_by_the_system(cause: &io::Error) -> bool {
+    cause.kind() == io::ErrorKind::ConnectionRefused
+        || format!("{cause:?}").contains("kind: ConnectionRefused")
 }
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error as _;
-
-    use pigeon_sdk::node_address::DestinationRefused;
+    use libp2p::PeerId;
 
     use super::*;
 
@@ -244,50 +302,63 @@ mod tests {
         );
     }
 
+    /// The state that the failure carries, which fails the test for any other error.
+    fn state(error: &TransportError) -> ConnectFailure {
+        ConnectFailure::of(error).unwrap_or_else(|| panic!("the failure has no state: {error:?}"))
+    }
+
     #[test]
-    fn a_name_that_resolves_to_no_address_of_its_family_is_a_connect_failure() {
+    fn a_name_that_resolves_to_no_address_of_its_family_is_a_failed_lookup() {
         let error = typed(
             &address("/dns6/node.example/tcp/1"),
             Some(Ok(found(&["192.0.2.7"]))),
         )
         .unwrap_err();
-        assert!(matches!(error, TransportError::Connect(_)), "{error:?}");
+        assert_eq!(state(&error), ConnectFailure::DnsLookupFailed);
         let error = typed(&address("/dns/node.example/tcp/1"), Some(Ok(found(&[])))).unwrap_err();
-        assert!(matches!(error, TransportError::Connect(_)), "{error:?}");
+        assert_eq!(state(&error), ConnectFailure::DnsLookupFailed);
     }
 
     #[test]
-    fn a_failed_lookup_is_a_connect_failure_with_its_cause() {
-        let lookup = Some(Err(io::Error::from(io::ErrorKind::TimedOut)));
+    fn an_injected_lookup_error_is_a_failed_lookup_whatever_its_kind_and_whatever_the_family() {
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::TimedOut] {
+            for head in ["dns", "dns4", "dns6"] {
+                let lookup = Some(Err(io::Error::from(kind)));
+                let error =
+                    typed(&address(&format!("/{head}/node.example/tcp/1")), lookup).unwrap_err();
+                assert_eq!(
+                    state(&error),
+                    ConnectFailure::DnsLookupFailed,
+                    "{head} {kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_lookup_keeps_nothing_of_the_resolver_error() {
+        let lookup = Some(Err(io::Error::other(
+            "lookup of node.example failed at 10.9.8.7",
+        )));
         let error = typed(&address("/dns/node.example/tcp/1"), lookup).unwrap_err();
-        assert!(matches!(error, TransportError::Connect(_)), "{error:?}");
-        assert!(error.source().is_some());
-    }
-
-    /// The `DestinationRefused` cause of a refusal, which fails the test for any other error.
-    fn refused_address(error: &TransportError) -> IpAddr {
-        let TransportError::Connect(cause) = error else {
-            panic!("a refused destination is a connect failure: {error:?}");
-        };
-        cause
-            .inner()
-            .downcast_ref::<DestinationRefused>()
-            .unwrap_or_else(|| panic!("the cause is a refused destination: {error:?}"))
-            .address()
+        let shown = format!("{error:?} {error}");
+        assert!(
+            !shown.contains("10.9.8.7") && !shown.contains("node.example"),
+            "{shown}"
+        );
     }
 
     #[test]
-    fn a_name_with_a_meaningless_address_among_its_answers_is_refused_with_the_typed_cause() {
+    fn a_name_with_a_meaningless_address_among_its_answers_is_a_refused_destination() {
         // The rule on each address is in `pigeon-sdk`; here the one address of two decides.
         let error = typed(
             &address("/dns/node.example/tcp/1"),
             Some(Ok(found(&["192.0.2.7", "0.0.0.0"]))),
         )
         .unwrap_err();
-        assert_eq!(
-            refused_address(&error),
-            "0.0.0.0".parse::<IpAddr>().unwrap()
-        );
+        assert_eq!(state(&error), ConnectFailure::DestinationRefused);
+        let shown = format!("{error:?} {error}");
+        assert!(!shown.contains("0.0.0.0"), "{shown}");
     }
 
     #[test]
@@ -302,7 +373,7 @@ mod tests {
         );
         for refused in ["/ip4/0.0.0.0/tcp/4001", "/ip6/::/tcp/4001"] {
             let error = typed(&address(refused), None).unwrap_err();
-            let _ = refused_address(&error);
+            assert_eq!(state(&error), ConnectFailure::DestinationRefused);
         }
     }
 
@@ -351,17 +422,6 @@ mod tests {
 
     use ThirdPartyAddresses::{AdmitInternal, PublicOnly};
 
-    /// The `DialRefused` cause of a refusal, which fails the test for any other error.
-    fn dial_refusal(error: &TransportError) -> DialRefused {
-        let TransportError::Connect(cause) = error else {
-            panic!("a refused dial is a connect failure: {error:?}");
-        };
-        *cause
-            .inner()
-            .downcast_ref::<DialRefused>()
-            .unwrap_or_else(|| panic!("the cause is a dial refusal: {error:?}"))
-    }
-
     #[test]
     fn a_name_someone_else_wrote_that_resolves_to_loopback_is_refused_under_both_settings() {
         for setting in [PublicOnly, AdmitInternal] {
@@ -371,10 +431,7 @@ mod tests {
                 setting,
             )
             .unwrap_err();
-            assert!(
-                matches!(dial_refusal(&error), DialRefused::Class(_)),
-                "{error:?}"
-            );
+            assert_eq!(state(&error), ConnectFailure::DestinationRefused);
         }
     }
 
@@ -386,10 +443,7 @@ mod tests {
             PublicOnly,
         )
         .unwrap_err();
-        assert!(
-            matches!(dial_refusal(&error), DialRefused::Range(_)),
-            "{error:?}"
-        );
+        assert_eq!(state(&error), ConnectFailure::DestinationRefused);
     }
 
     #[test]
@@ -411,10 +465,7 @@ mod tests {
             AdmitInternal,
         )
         .unwrap_err();
-        assert!(
-            matches!(dial_refusal(&error), DialRefused::Class(_)),
-            "{error:?}"
-        );
+        assert_eq!(state(&error), ConnectFailure::DestinationRefused);
     }
 
     #[test]
@@ -438,7 +489,7 @@ mod tests {
             "/ip4/192.168.1.1/tcp/4001",
         ] {
             let error = written_by_other(text, None, PublicOnly).unwrap_err();
-            let _ = dial_refusal(&error);
+            assert_eq!(state(&error), ConnectFailure::DestinationRefused);
         }
     }
 
@@ -457,21 +508,21 @@ mod tests {
     #[test]
     fn an_address_someone_else_wrote_with_neither_a_name_nor_an_ip_head_is_refused() {
         let error = written_by_other("/memory/7", None, PublicOnly).unwrap_err();
-        assert_eq!(dial_refusal(&error), DialRefused::NoHostAndPort);
+        assert_eq!(state(&error), ConnectFailure::DestinationRefused);
     }
 
     #[test]
     fn the_destinations_a_node_cannot_be_at_are_refused_for_every_admission() {
         let lookup = || Some(Ok(found(&["0.0.0.0"])));
         let typed_error = typed(&address("/dns/node.example/tcp/1"), lookup()).unwrap_err();
-        let _ = refused_address(&typed_error);
+        assert_eq!(state(&typed_error), ConnectFailure::DestinationRefused);
         let other = rewritten(
             &address("/dns/node.example/tcp/1"),
             lookup(),
             Admission::WrittenByOther(DialPolicy::Public),
         )
         .unwrap_err();
-        let _ = refused_address(&other);
+        assert_eq!(state(&other), ConnectFailure::DestinationRefused);
     }
 
     #[test]
@@ -495,5 +546,89 @@ mod tests {
             DialRule::new(TypedNodes::default(), PublicOnly).admission(&typed_text),
             Admission::WrittenByOther(DialPolicy::Public)
         );
+    }
+
+    /// The error of a refused connection as the libp2p transport reports it: the system error
+    /// boxed inside another `io::Error`. The refusal is a real one, so the shape is the one of
+    /// every system.
+    fn boxed_system_refusal() -> io::Error {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap();
+        drop(free);
+        let refused = std::net::TcpStream::connect(port);
+        io::Error::other(refused.expect_err("nothing listens on the port that was just freed"))
+    }
+
+    fn refused_attempt(port: u16) -> (Multiaddr, LibTransportError<io::Error>) {
+        (
+            address(&format!("/ip4/127.0.0.1/tcp/{port}")),
+            LibTransportError::Other(boxed_system_refusal()),
+        )
+    }
+
+    #[test]
+    fn a_dial_where_every_address_refused_is_a_refused_connection() {
+        let error = DialError::Transport(vec![refused_attempt(1), refused_attempt(2)]);
+        assert_eq!(
+            state(&dial_failure(error)),
+            ConnectFailure::ConnectionRefused
+        );
+    }
+
+    #[test]
+    fn a_dial_where_one_address_failed_another_way_is_no_refused_connection() {
+        let reset = (
+            address("/ip4/127.0.0.1/tcp/3"),
+            LibTransportError::Other(io::Error::from(io::ErrorKind::ConnectionReset)),
+        );
+        let unsupported = (
+            address("/memory/3"),
+            LibTransportError::MultiaddrNotSupported(address("/memory/3")),
+        );
+        for other in [reset, unsupported] {
+            let error = DialError::Transport(vec![refused_attempt(1), other]);
+            assert!(!is_refused(&error));
+            let failure = dial_failure(error);
+            assert_eq!(ConnectFailure::of(&failure), None, "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn a_system_refusal_that_the_transport_did_not_box_is_a_refused_connection_too() {
+        let plain = LibTransportError::Other(io::Error::from(io::ErrorKind::ConnectionRefused));
+        assert!(is_refused(&DialError::Transport(vec![(
+            address("/ip4/127.0.0.1/tcp/1"),
+            plain
+        )])));
+    }
+
+    #[test]
+    fn a_dial_with_no_attempt_and_every_other_dial_error_is_no_refused_connection() {
+        assert!(!is_refused(&DialError::Transport(Vec::new())));
+        assert!(!is_refused(&DialError::NoAddresses));
+        assert!(!is_refused(&DialError::Aborted));
+    }
+
+    #[test]
+    fn another_node_id_than_the_one_dialled_is_its_own_state() {
+        let error = DialError::WrongPeerId {
+            obtained: PeerId::random(),
+            address: address("/ip4/127.0.0.1/tcp/4001"),
+        };
+        let failure = dial_failure(error);
+        assert_eq!(state(&failure), ConnectFailure::NodeIdChanged);
+        let shown = format!("{failure:?} {failure}");
+        assert!(!shown.contains("127.0.0.1"), "{shown}");
+    }
+
+    #[test]
+    fn a_dial_error_that_names_no_state_stays_whole_as_the_cause() {
+        let TransportError::Connect(cause) = dial_failure(DialError::Aborted) else {
+            panic!("a failed dial is a connect failure");
+        };
+        assert!(matches!(
+            cause.inner().downcast_ref::<DialError>(),
+            Some(DialError::Aborted)
+        ));
     }
 }

@@ -14,7 +14,7 @@ use pigeon_libp2p_client::Libp2pNodeProbe;
 use pigeon_sdk::{
     error::TransportError,
     node_address::{
-        DestinationRefused, KnownNode, NodeEndpoint, ReachError, SHORT_ID_CHARACTERS, reach_node,
+        ConnectFailure, KnownNode, NodeEndpoint, ReachError, SHORT_ID_CHARACTERS, reach_node,
     },
 };
 
@@ -36,14 +36,6 @@ fn port_and_id(address: &str) -> (u16, PeerId) {
 
 fn endpoint(text: &str) -> NodeEndpoint {
     NodeEndpoint::parse(text).unwrap()
-}
-
-/// The error of a connection that was refused before or at its dial.
-fn connect_cause(error: ReachError) -> TransportError {
-    match error {
-        ReachError::Transport(error @ TransportError::Connect(_)) => error,
-        other => panic!("a failed connection is a connect failure: {other:?}"),
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -170,8 +162,9 @@ async fn a_different_node_at_the_same_endpoint_is_refused_until_its_id_is_accept
     let stale = format!("/ip4/127.0.0.1/tcp/{second_port}/p2p/{first_id}");
     crate::support::type_node(&stale);
     let refused = crate::support::connect_own(&stale).await.err();
-    assert!(
-        matches!(refused, Some(TransportError::Connect(_))),
+    assert_eq!(
+        refused.as_ref().and_then(ConnectFailure::of),
+        Some(ConnectFailure::NodeIdChanged),
         "{refused:?}"
     );
 
@@ -189,25 +182,24 @@ async fn a_different_node_at_the_same_endpoint_is_refused_until_its_id_is_accept
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_name_that_resolves_to_the_unspecified_address_is_refused_before_any_dial() {
+async fn an_unspecified_address_is_refused_before_any_dial() {
     // A listener that would accept a dial to the unspecified address: it must see none.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
 
-    for typed in [format!("0.0.0.0:{port}"), format!("0:{port}")] {
-        let error = reach_node(&Libp2pNodeProbe::default(), &endpoint(&typed), None)
-            .await
-            .unwrap_err();
+    let error = reach_node(
+        &Libp2pNodeProbe::default(),
+        &endpoint(&format!("0.0.0.0:{port}")),
+        None,
+    )
+    .await
+    .unwrap_err();
 
-        let TransportError::Connect(cause) = connect_cause(error) else {
-            unreachable!("connect_cause returns a connect failure");
-        };
-        assert!(
-            cause.inner().downcast_ref::<DestinationRefused>().is_some(),
-            "{typed}: {cause:?}"
-        );
-    }
+    assert_eq!(
+        error,
+        ReachError::Connect(ConnectFailure::DestinationRefused)
+    );
     assert!(
         listener.accept().is_err(),
         "a refused destination is never dialled"
@@ -215,12 +207,15 @@ async fn a_name_that_resolves_to_the_unspecified_address_is_refused_before_any_d
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_closed_port_is_a_connect_failure_and_learns_no_id() {
+async fn a_closed_port_is_a_refused_connection_and_learns_no_id() {
     // Port 1 of the loopback address has no listener.
     let error = reach_node(&Libp2pNodeProbe::default(), &endpoint("127.0.0.1:1"), None)
         .await
         .unwrap_err();
-    connect_cause(error);
+    assert_eq!(
+        error,
+        ReachError::Connect(ConnectFailure::ConnectionRefused)
+    );
 }
 
 #[tokio::test(start_paused = true)]

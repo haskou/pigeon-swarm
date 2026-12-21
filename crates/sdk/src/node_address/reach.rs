@@ -8,7 +8,7 @@ use multiaddr::Multiaddr;
 
 use crate::{error::TransportError, port::NodeProbe};
 
-use super::{KnownNode, NodeEndpoint, known::short_id};
+use super::{ConnectFailure, KnownNode, NodeAddressError, NodeEndpoint, known::short_id};
 
 /// A node that was reached and the id its handshake proved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,13 +45,22 @@ impl ReachedNode {
     }
 }
 
-/// Why a node was not reached.
+/// Why a node was not reached. Each way that a person can act on is its own variant; none
+/// carries an address, a name or the text of a foreign error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReachError {
-    /// The connection failed, or the destination of the name was refused.
+    /// The connection was not made for a reason that the adapter told apart: a failed name
+    /// lookup, a refused destination or a refused connection ([`ConnectFailure`]).
     #[error(transparent)]
-    Transport(#[from] TransportError),
+    Connect(ConnectFailure),
+    /// Any other failure of the connection: no answer in time, a failed handshake.
+    #[error(transparent)]
+    Transport(TransportError),
+    /// The node answered, and its address with the port and the id it proved is longer than
+    /// a stored address can be.
+    #[error(transparent)]
+    Address(NodeAddressError),
     /// The node that answered proved another id than the one that is pinned. Nothing is stored
     /// until [`DifferentNode::accept_new_id`] is called.
     #[error("a different node answered")]
@@ -61,9 +70,8 @@ pub enum ReachError {
 /// A node with another id than the pinned one answered at an endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DifferentNode {
-    endpoint: NodeEndpoint,
     pinned: PeerId,
-    answered: PeerId,
+    answered: KnownNode,
 }
 
 impl DifferentNode {
@@ -76,14 +84,14 @@ impl DifferentNode {
     /// The id that answered, shortened for a person to compare.
     #[must_use]
     pub fn answered_short(&self) -> String {
-        short_id(&self.answered)
+        self.answered.short_id()
     }
 
     /// The explicit choice to trust the node that answered instead of the pinned one: the node to
     /// store from now on. The id is the one that the handshake of this answer proved.
     #[must_use]
     pub fn accept_new_id(self) -> KnownNode {
-        KnownNode::new(self.endpoint, self.answered)
+        self.answered
     }
 }
 
@@ -92,27 +100,38 @@ impl DifferentNode {
 /// `pinned` id the node must prove that one, and any other is refused.
 ///
 /// # Errors
-/// [`ReachError::Transport`] when the node cannot be reached;
-/// [`ReachError::DifferentNodeAnswered`] when it proves an id other than `pinned`.
+/// [`ReachError::Connect`] when the connection failed for a reason that is told apart,
+/// [`ReachError::Transport`] for any other failure to reach the node;
+/// [`ReachError::DifferentNodeAnswered`] when it proves an id other than `pinned` (nothing is
+/// stored and the connection is not used); [`ReachError::Address`] when the address with the id
+/// it proved is too long to be stored.
 pub async fn reach_node<P: NodeProbe>(
     probe: &P,
     endpoint: &NodeEndpoint,
     pinned: Option<PeerId>,
 ) -> Result<ReachedNode, ReachError> {
-    let probed = probe.authenticated_node(endpoint).await?;
-    let answered = *probed.peer_id();
+    let probed = probe
+        .authenticated_node(endpoint)
+        .await
+        .map_err(reach_failure)?;
+    let known =
+        KnownNode::checked(endpoint.clone(), *probed.peer_id()).map_err(ReachError::Address)?;
     match pinned {
-        Some(pinned) if pinned != answered => {
+        Some(pinned) if pinned != *known.peer_id() => {
             Err(ReachError::DifferentNodeAnswered(Box::new(DifferentNode {
-                endpoint: endpoint.clone(),
                 pinned,
-                answered,
+                answered: known,
             })))
         }
         _ => Ok(ReachedNode {
-            known: KnownNode::new(endpoint.clone(), answered),
+            known,
             first_use: pinned.is_none(),
             connected: probed.address().clone(),
         }),
     }
+}
+
+/// The state of a failed probe: the one that the adapter told apart, else the failure whole.
+fn reach_failure(error: TransportError) -> ReachError {
+    ConnectFailure::of(&error).map_or(ReachError::Transport(error), ReachError::Connect)
 }

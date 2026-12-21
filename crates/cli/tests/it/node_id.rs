@@ -152,7 +152,7 @@ fn a_name_that_is_an_address_no_node_can_be_at_is_refused_before_a_connection() 
         assert_eq!(stdout_text(&output), "", "{address}");
         assert!(
             stderr.contains("pigeon-cli: cannot reach the node")
-                && stderr.contains("the name resolves to an address no node can be at"),
+                && stderr.contains("the destination of the node is refused"),
             "{address}: {stderr}"
         );
     }

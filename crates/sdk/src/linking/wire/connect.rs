@@ -5,7 +5,10 @@
 use multiaddr::{Multiaddr, Protocol};
 
 use super::LinkingError;
-use crate::port::{LinkingConnector, LinkingNode};
+use crate::{
+    node_address::check_addressed_peer,
+    port::{LinkingConnector, LinkingNode},
+};
 
 /// Connects to the node at `address`, a multiaddr whose last component is
 /// `/p2p/<peer id>`, and checks that the connection authenticated as that peer
@@ -13,8 +16,9 @@ use crate::port::{LinkingConnector, LinkingNode};
 /// place cannot, because it cannot prove the peer id.
 ///
 /// The adapter already refuses a node that proves another id; this function
-/// states the rule again on the proven id, so an adapter that forgot it cannot
-/// pass.
+/// states the rule again on the proven id (`check_addressed_peer`, the one rule
+/// of the SDK), so an adapter that forgot it cannot pass. The answer stays the
+/// linking refusal E2.
 ///
 /// # Errors
 ///
@@ -29,8 +33,7 @@ pub async fn connect_to_node<C: LinkingConnector>(
         return Err(crate::error::TransportError::InvalidAddress.into());
     };
     let node = connector.connect_linking(&address.to_string()).await?;
-    if node.node_peer_id() != expected.to_bytes() {
-        return Err(LinkingError::PeerIdMismatch);
-    }
+    check_addressed_peer(&node.node_peer_id(), &expected.to_bytes())
+        .map_err(|_| LinkingError::PeerIdMismatch)?;
     Ok(node)
 }

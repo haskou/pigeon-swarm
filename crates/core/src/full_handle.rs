@@ -28,17 +28,17 @@ pub const MAX_FULL_HANDLE_INPUT_BYTES: usize = 128;
 /// The character between the name and the suffix.
 const SEPARATOR: char = '#';
 
-/// The character between two groups of the suffix.
-const GROUP_SEPARATOR: char = '-';
-
-/// Symbols in one group of the written suffix.
-const GROUP_SYMBOLS: usize = 4;
-
 /// Symbols of a suffix: 80 bits, no padding.
 const SUFFIX_SYMBOLS: usize = crockford::symbol_count_for(HANDLE_SUFFIX_BYTES);
 
+// 16 symbols decode to exactly the suffix bytes. The loop below yields exactly
+// `SUFFIX_SYMBOLS` symbols because the length check counts bytes and every
+// accepted character is one ASCII byte, so the copy cannot meet another length.
+const _: () = assert!(crockford::byte_count_for(SUFFIX_SYMBOLS) == HANDLE_SUFFIX_BYTES);
+
 /// Characters of a suffix written with its group separators.
-const SUFFIX_GROUPED_CHARACTERS: usize = SUFFIX_SYMBOLS + SUFFIX_SYMBOLS / GROUP_SYMBOLS - 1;
+const SUFFIX_GROUPED_CHARACTERS: usize =
+    SUFFIX_SYMBOLS + SUFFIX_SYMBOLS / crockford::GROUP_SYMBOLS - 1;
 
 /// Why a typed full handle was refused. No variant holds a byte of the input,
 /// so the error is safe to log and to show.
@@ -128,14 +128,7 @@ impl fmt::Display for FullHandle {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name.as_str())?;
         formatter.write_char(SEPARATOR)?;
-        let symbols = crockford::encode(self.suffix.as_bytes());
-        for (index, symbol) in symbols.chars().enumerate() {
-            if index > 0 && index % GROUP_SYMBOLS == 0 {
-                formatter.write_char(GROUP_SEPARATOR)?;
-            }
-            formatter.write_char(symbol)?;
-        }
-        Ok(())
+        crockford::write_grouped(formatter, self.suffix.as_bytes())
     }
 }
 
@@ -149,8 +142,8 @@ fn suffix_of_tag(tag: &str) -> Result<HandleSuffix, FullHandleError> {
     };
     let mut symbols = Vec::with_capacity(SUFFIX_SYMBOLS);
     for (index, character) in tag.chars().enumerate() {
-        if grouped && index % (GROUP_SYMBOLS + 1) == GROUP_SYMBOLS {
-            if character != GROUP_SEPARATOR {
+        if grouped && index % (crockford::GROUP_SYMBOLS + 1) == crockford::GROUP_SYMBOLS {
+            if character != crockford::GROUP_SEPARATOR {
                 return Err(FullHandleError::BadTag);
             }
         } else {
@@ -158,9 +151,9 @@ fn suffix_of_tag(tag: &str) -> Result<HandleSuffix, FullHandleError> {
         }
     }
     let bytes = crockford::decode(&symbols).ok_or(FullHandleError::BadTag)?;
-    let bytes = <[u8; HANDLE_SUFFIX_BYTES]>::try_from(bytes.as_slice())
-        .map_err(|_| FullHandleError::BadTag)?;
-    Ok(HandleSuffix::from_bytes(bytes))
+    let mut suffix = [0_u8; HANDLE_SUFFIX_BYTES];
+    suffix.copy_from_slice(&bytes);
+    Ok(HandleSuffix::from_bytes(suffix))
 }
 
 #[cfg(test)]

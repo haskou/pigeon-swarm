@@ -499,10 +499,7 @@ async fn registration_closed_to_the_token_deletes_it_and_is_reported() {
 
     let outcome = bench.register(&mut issuer).await;
 
-    assert_eq!(
-        outcome,
-        Err(SdkError::Transport(rejected(ErrorCode::RegistrationClosed)))
-    );
+    assert_eq!(outcome, Err(SdkError::RegistrationClosed));
     assert_eq!(bench.sent(), vec![with_token(ISSUER, 1)]);
     assert!(!bench.held(), "spent, revoked or expired at the node");
 }
@@ -553,12 +550,74 @@ async fn a_denied_first_register_rotates_once_and_the_rotated_one_still_carries_
 // Which node and which `Register` get the token.
 
 #[tokio::test]
+async fn registration_closed_after_the_rotation_of_a_first_registration_is_still_a_closed_join() {
+    let bench = Bench::new();
+    let mut node = bench.node(
+        OTHER,
+        vec![
+            Err(rejected(ErrorCode::Denied)),
+            Err(rejected(ErrorCode::RegistrationClosed)),
+        ],
+    );
+
+    assert_eq!(
+        bench.register(&mut node).await,
+        Err(SdkError::RegistrationClosed)
+    );
+    assert_eq!(bench.sent().len(), 2, "the record, then its rotation");
+}
+
+#[tokio::test]
+async fn registration_closed_to_the_register_of_a_rotation_run_is_not_a_closed_join() {
+    let bench = Bench::new();
+    bench.accepted_then_rotated();
+    let mut node = bench.node(OTHER, vec![Err(rejected(ErrorCode::RegistrationClosed))]);
+
+    let outcome = bench
+        .retry
+        .register(
+            &mut node,
+            NODE,
+            &bench.profile,
+            &bench.clock,
+            public().as_proto(),
+            RegisterKind::Replace,
+        )
+        .await;
+
+    assert_eq!(
+        outcome.err(),
+        Some(SdkError::Transport(TransportError::Rejected(
+            ErrorCode::RegistrationClosed
+        ))),
+        "a node the mailbox is already at is not joined"
+    );
+}
+
+#[tokio::test]
+async fn every_other_answer_to_a_first_registration_keeps_its_transport_error() {
+    for code in [
+        ErrorCode::QuotaExceeded,
+        ErrorCode::Invalid,
+        ErrorCode::Internal,
+    ] {
+        let bench = Bench::new();
+        let mut node = bench.node(OTHER, vec![Err(rejected(code))]);
+        assert_eq!(
+            bench.register(&mut node).await,
+            Err(SdkError::Transport(rejected(code))),
+            "{code:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_node_that_is_not_the_issuer_gets_no_token_and_its_answers_never_touch_it() {
     let bench = Bench::holding();
     let mut other = bench.node(OTHER, vec![Err(rejected(ErrorCode::RegistrationClosed))]);
     assert_eq!(
         bench.register(&mut other).await,
-        Err(SdkError::Transport(rejected(ErrorCode::RegistrationClosed)))
+        Err(SdkError::RegistrationClosed)
     );
     assert!(bench.held(), "closed to a Register without the token");
 

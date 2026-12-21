@@ -3,13 +3,9 @@
 //! signed and kept after it is closed, so a slow build never holds an idle connection and a node
 //! that is lost or is not the peer of its address costs nothing.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use super::{DeviceIdentity, TestClock, created_identity, reopened_profile_at};
-use pigeon_crypto::clock::MaybeSend;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
@@ -22,97 +18,12 @@ use pigeon_proto::directory::{
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use crate::{
-    directory::{DirectoryClient, ViaClient},
+    directory::DirectoryClient,
     error::{SdkError, StoreCause, TransportError},
-    linking_code::check_node_address,
-    port::{DirectoryConnector, DirectoryNode},
-    scripted::{MemoryDirectory, ScriptedNode},
+    node_address::ConnectFailure,
+    scripted::{Dial, ProvingDirectory, ScriptedDirectories, ScriptedNode},
     test_seed::publish_request,
 };
-
-/// A fresh in-memory directory that proves `peer_id` and counts its requests in `requests`.
-struct DirectoryAs {
-    inner: MemoryDirectory,
-    peer_id: Vec<u8>,
-    requests: Arc<AtomicUsize>,
-}
-
-impl DirectoryNode for DirectoryAs {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.peer_id.clone()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        self.inner.request(request, via)
-    }
-}
-
-/// A connector whose every node is a fresh in-memory directory that proves the peer id of the
-/// address it was connected at, as a connection does.
-struct MemoryDirectories;
-
-impl MemoryDirectories {
-    /// A fresh node that proves the peer id of `address`.
-    fn node_for(address: &str) -> DirectoryAs {
-        let (_, peer_id) = check_node_address(address).expect("a node address");
-        DirectoryAs {
-            inner: MemoryDirectory::default(),
-            peer_id: peer_id.to_bytes(),
-            requests: Arc::default(),
-        }
-    }
-}
-
-impl DirectoryConnector for MemoryDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        std::future::ready(Ok(Self::node_for(address)))
-    }
-}
-
-/// A connector whose node proves another peer id than the address names, and counts what it is
-/// asked in `requests`.
-struct ImpostorDirectories {
-    requests: Arc<AtomicUsize>,
-}
-
-impl DirectoryConnector for ImpostorDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        std::future::ready(Ok(DirectoryAs {
-            inner: MemoryDirectory::default(),
-            peer_id: b"another node".to_vec(),
-            requests: Arc::clone(&self.requests),
-        }))
-    }
-}
-
-/// A connector that reaches no node.
-struct NoDirectories;
-
-impl DirectoryConnector for NoDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
 
 fn node_at(index: u8) -> String {
     format!(
@@ -145,64 +56,24 @@ struct Seen {
     records_kept: bool,
 }
 
-/// A connection that counts itself out of `open` when it is closed.
-struct Counted {
-    inner: DirectoryAs,
-    open: Arc<AtomicUsize>,
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        self.open.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl DirectoryNode for Counted {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        self.inner.request(request, via)
-    }
-}
-
-/// A connector that reads the profile file of the identity at every connect and counts the
-/// connections that are still open.
-struct Watching {
+/// An observer that reads the profile file at every connection, through a second handle, and
+/// records what it held in `observed`.
+fn connection_observer(
     database: std::path::PathBuf,
     seed: String,
     account: AccountId,
-    open: Arc<AtomicUsize>,
-    seen: Mutex<Vec<Seen>>,
-}
-
-impl DirectoryConnector for Watching {
-    type Node = Counted;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Counted, TransportError>> + MaybeSend {
-        let profile = reopened_profile_at(&self.database, &self.seed).unwrap();
-        self.seen.lock().unwrap().push(Seen {
-            connections_open: self.open.load(Ordering::SeqCst),
+    observed: Arc<Mutex<Vec<Seen>>>,
+) -> impl Fn(usize) + Send + Sync + 'static {
+    move |connections_open| {
+        let profile = reopened_profile_at(&database, &seed).unwrap();
+        observed.lock().unwrap().push(Seen {
+            connections_open,
             ids_used: profile.used_prekey_ids().unwrap().len(),
             records_kept: profile
-                .published_records_crypto(&self.account)
+                .published_records_crypto(&account)
                 .unwrap()
                 .is_some(),
         });
-        self.open.fetch_add(1, Ordering::SeqCst);
-        let connection = Counted {
-            inner: MemoryDirectories::node_for(address),
-            open: Arc::clone(&self.open),
-        };
-        std::future::ready(Ok(connection))
     }
 }
 
@@ -212,13 +83,13 @@ impl DirectoryConnector for Watching {
 #[tokio::test]
 async fn nothing_is_drawn_signed_or_kept_while_a_connection_is_open() {
     let mut created = created_identity();
-    let watching = Watching {
-        database: created.database_path(),
-        seed: created.seed.clone(),
-        account: created.identity.account.account_id().unwrap(),
-        open: Arc::default(),
-        seen: Mutex::default(),
-    };
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let watching = ScriptedDirectories::honest().observed_by(connection_observer(
+        created.database_path(),
+        created.seed.clone(),
+        created.identity.account.account_id().unwrap(),
+        Arc::clone(&observed),
+    ));
 
     created
         .identity
@@ -227,7 +98,7 @@ async fn nothing_is_drawn_signed_or_kept_while_a_connection_is_open() {
         .unwrap();
 
     assert_eq!(
-        *watching.seen.lock().unwrap(),
+        *observed.lock().unwrap(),
         [
             Seen {
                 connections_open: 0,
@@ -242,7 +113,7 @@ async fn nothing_is_drawn_signed_or_kept_while_a_connection_is_open() {
         ],
         "the probe is closed before the work, and the work is done before the second connection"
     );
-    assert_eq!(watching.open.load(Ordering::SeqCst), 0);
+    assert_eq!(watching.open_connections(), 0);
 }
 
 /// A node that was not reached costs nothing: the same identity publishes at another node.
@@ -252,7 +123,11 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
 
     let refused = created
         .identity
-        .publish(&NoDirectories, &request_at(1, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::new(&[Dial::TimesOut]),
+            &request_at(1, 3),
+            &TestClock,
+        )
         .await;
 
     assert!(matches!(
@@ -262,7 +137,11 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
     assert_nothing_spent(&created.identity);
     let published = created
         .identity
-        .publish(&MemoryDirectories, &request_at(2, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::honest(),
+            &request_at(2, 3),
+            &TestClock,
+        )
         .await
         .unwrap();
     assert_eq!(published.one_time_prekeys_stored, 3);
@@ -273,9 +152,7 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
 #[tokio::test]
 async fn a_node_lost_between_the_two_connections_leaves_the_records_kept_and_the_witness_spent() {
     let mut created = created_identity();
-    let flaky = FlakyDirectories {
-        calls: AtomicUsize::new(0),
-    };
+    let flaky = ScriptedDirectories::new(&[Dial::Proves, Dial::TimesOut]);
 
     let refused = created
         .identity
@@ -286,7 +163,7 @@ async fn a_node_lost_between_the_two_connections_leaves_the_records_kept_and_the
         refused,
         Err(SdkError::Transport(TransportError::TimedOut))
     ));
-    assert_eq!(flaky.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(flaky.connections(), 2);
     assert!(created.identity.published_records().unwrap().is_some());
     assert_eq!(created.identity.profile.used_prekey_ids().unwrap().len(), 3);
     assert!(created.identity.creation.is_none(), "the witness is spent");
@@ -310,7 +187,11 @@ async fn a_node_that_refuses_the_identity_doc_leaves_the_witness_spent() {
     assert!(created.identity.creation.is_none(), "the witness is spent");
     let again = created
         .identity
-        .publish(&MemoryDirectories, &request_at(2, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::honest(),
+            &request_at(2, 3),
+            &TestClock,
+        )
         .await;
     // No second publish of this identity can succeed, at any node.
     assert!(matches!(
@@ -319,30 +200,6 @@ async fn a_node_that_refuses_the_identity_doc_leaves_the_witness_spent() {
             PrekeyError::PrivatePrekeysAlreadyHeld
         ))))
     ));
-}
-
-/// A connector whose first connection succeeds and every later one fails.
-struct FlakyDirectories {
-    calls: AtomicUsize,
-}
-
-impl DirectoryConnector for FlakyDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
-        let address = address.to_owned();
-        async move {
-            if first {
-                MemoryDirectories.connect_directory(&address).await
-            } else {
-                NoDirectories.connect_directory(&address).await
-            }
-        }
-    }
 }
 
 #[tokio::test]
@@ -355,7 +212,7 @@ async fn a_node_address_that_names_no_peer_signs_and_keeps_nothing() {
 
     let published = created
         .identity
-        .publish(&MemoryDirectories, &request, &TestClock)
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
         .await;
 
     assert!(matches!(
@@ -365,49 +222,32 @@ async fn a_node_address_that_names_no_peer_signs_and_keeps_nothing() {
     assert_nothing_spent(&created.identity);
 }
 
+/// The state that a refused publication carries: `None` unless it is a connect failure that the
+/// adapter or the SDK told apart.
+fn connect_state<T>(published: Result<T, SdkError>) -> Option<ConnectFailure> {
+    if let Err(SdkError::Transport(error)) = published {
+        ConnectFailure::of(&error)
+    } else {
+        None
+    }
+}
+
 #[tokio::test]
 async fn a_node_that_proves_another_peer_than_its_address_gets_no_request_and_costs_nothing() {
     let mut created = created_identity();
-    let requests = Arc::default();
-    let impostor = ImpostorDirectories {
-        requests: Arc::clone(&requests),
-    };
+    let impostor = ScriptedDirectories::new(&[Dial::ProvesAnother]);
 
     let published = created
         .identity
         .publish(&impostor, &request_at(1, 3), &TestClock)
         .await;
 
-    assert!(matches!(
-        published,
-        Err(SdkError::Transport(TransportError::Connect(_)))
-    ));
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request left");
+    assert_eq!(
+        connect_state(published),
+        Some(ConnectFailure::NodeIdChanged)
+    );
+    assert_eq!(impostor.requests(), 0, "no request left");
     assert_nothing_spent(&created.identity);
-}
-
-/// A connector whose first connection proves the peer id of the address and every later one
-/// another peer id, and counts the requests its nodes are asked in `requests`: the probe passes
-/// and the connection that sends is the impostor.
-struct ImpostorAfterTheProbe {
-    calls: AtomicUsize,
-    requests: Arc<AtomicUsize>,
-}
-
-impl DirectoryConnector for ImpostorAfterTheProbe {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        let mut node = MemoryDirectories::node_for(address);
-        if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
-            node.peer_id = b"another node".to_vec();
-        }
-        node.requests = Arc::clone(&self.requests);
-        std::future::ready(Ok(node))
-    }
 }
 
 /// The connection that sends proves the peer id of the address again: a node that passes the probe
@@ -416,23 +256,19 @@ impl DirectoryConnector for ImpostorAfterTheProbe {
 #[tokio::test]
 async fn a_node_that_proves_another_peer_on_the_second_connection_gets_no_request() {
     let mut created = created_identity();
-    let requests = Arc::default();
-    let connector = ImpostorAfterTheProbe {
-        calls: AtomicUsize::new(0),
-        requests: Arc::clone(&requests),
-    };
+    let connector = ScriptedDirectories::new(&[Dial::Proves, Dial::ProvesAnother]);
 
     let published = created
         .identity
         .publish(&connector, &request_at(1, 3), &TestClock)
         .await;
 
-    assert!(matches!(
-        published,
-        Err(SdkError::Transport(TransportError::Connect(_)))
-    ));
-    assert_eq!(connector.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request left");
+    assert_eq!(
+        connect_state(published),
+        Some(ConnectFailure::NodeIdChanged)
+    );
+    assert_eq!(connector.connections(), 2);
+    assert_eq!(connector.requests(), 0, "no request left");
     assert!(created.identity.published_records().unwrap().is_some());
     assert_eq!(created.identity.profile.used_prekey_ids().unwrap().len(), 3);
     assert!(created.identity.creation.is_none(), "the witness is spent");
@@ -442,11 +278,8 @@ async fn a_node_that_proves_another_peer_on_the_second_connection_gets_no_reques
 #[tokio::test]
 async fn publish_through_signs_the_batch_for_the_peer_id_of_its_connection() {
     let mut created = created_identity();
-    let mut directory = DirectoryClient::new(DirectoryAs {
-        inner: MemoryDirectory::default(),
-        peer_id: b"the connected node".to_vec(),
-        requests: Arc::default(),
-    });
+    let mut directory =
+        DirectoryClient::new(ProvingDirectory::proving(b"the connected node".to_vec()));
 
     created
         .identity

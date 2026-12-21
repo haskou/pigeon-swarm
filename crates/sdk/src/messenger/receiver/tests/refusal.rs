@@ -118,14 +118,6 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         (SdkError::ObservationOfAnotherAccount, PERMANENT),
         (SdkError::NotServedBack, PERMANENT),
         (SdkError::SessionNotConfirmed, PERMANENT),
-        (
-            SdkError::Registration(RegistrationCause(
-                MailboxRegistrationError::InvalidSignature,
-            )),
-            RETRYABLE,
-        ),
-        (SdkError::RegistrationRefused, RETRYABLE),
-        (SdkError::NoNodeAddress, RETRYABLE),
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),
@@ -167,6 +159,21 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);
+    }
+}
+
+#[test]
+fn every_refusal_of_the_registration_at_a_node_is_retryable() {
+    let rows = [
+        SdkError::Registration(RegistrationCause(
+            MailboxRegistrationError::InvalidSignature,
+        )),
+        SdkError::RegistrationRefused,
+        SdkError::RegistrationClosed,
+        SdkError::NoNodeAddress,
+    ];
+    for error in rows {
+        receive_row(&ReceiveError::Records(error), RETRYABLE);
     }
 }
 

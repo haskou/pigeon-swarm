@@ -21,14 +21,10 @@ use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     linking_code::check_node_address,
+    node_address::check_addressed_peer,
     port::{DirectoryConnector, DirectoryNode},
     profile::Profile,
 };
-
-/// A node whose connection proves another peer id than the one its address names.
-#[derive(Debug, thiserror::Error)]
-#[error("the node proved another peer id than its address names")]
-struct NodeIsNotTheAddressedPeer;
 
 /// What a first publication sends: public records and the signed batch, all already kept by the
 /// profile. The private prekeys are not in it: the profile holds their sealed copy.
@@ -252,8 +248,6 @@ async fn connect_to_peer<C: DirectoryConnector>(
     peer_id: &[u8],
 ) -> Result<DirectoryClient<C::Node>, SdkError> {
     let connection = connector.connect_directory(address).await?;
-    if connection.node_peer_id() != peer_id {
-        return Err(TransportError::connect(NodeIsNotTheAddressedPeer).into());
-    }
+    check_addressed_peer(&connection.node_peer_id(), peer_id).map_err(TransportError::connect)?;
     Ok(DirectoryClient::new(connection))
 }

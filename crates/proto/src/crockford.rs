@@ -4,9 +4,11 @@
 //! five bits per symbol, the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the
 //! last symbol padded with zero bits, no check symbol.
 //!
-//! The linking code, the device fingerprint, the public invitation and the
-//! contact card text use it; each of them owns its own prefix, separators and
-//! whitespace rule, and only the symbols are shared here.
+//! The linking code, the device fingerprint, the full-handle suffix, the
+//! public invitation and the contact card text use it. The symbols are shared
+//! here, and so is the grouped form of the device fingerprint and of the
+//! handle suffix ([`write_grouped`]); each text keeps its own prefix, other
+//! separators and whitespace rule.
 //!
 //! This is an encoding, not a primitive (ADR 0025 section 10 step 3 uses
 //! the same alphabet for account numbers). It is strict where a text must have
@@ -19,7 +21,15 @@
 //! wipes only the allocation it holds, and a buffer that grew would leave the
 //! abandoned copies behind.
 
+use std::fmt;
+
 use zeroize::Zeroizing;
+
+/// Symbols in one group of a grouped text (ADR 0001 section 2.10.1 rule 4).
+pub const GROUP_SYMBOLS: usize = 4;
+
+/// The character between two groups of a grouped text.
+pub const GROUP_SEPARATOR: char = '-';
 
 /// The 32 symbols, in value order (Crockford's alphabet: no `I`, `L`, `O`, `U`).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -68,6 +78,22 @@ pub fn encode(bytes: &[u8]) -> Zeroizing<String> {
     text
 }
 
+/// Writes `bytes` as upper-case symbols in groups of [`GROUP_SYMBOLS`] joined
+/// by [`GROUP_SEPARATOR`]: the one writer of the device fingerprint and of the
+/// handle suffix. The text is public, so it needs no wiping.
+///
+/// # Errors
+/// Only the error of `writer`.
+pub fn write_grouped(writer: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
+    for (position, symbol) in encode(bytes).chars().enumerate() {
+        if position > 0 && position % GROUP_SYMBOLS == 0 {
+            writer.write_char(GROUP_SEPARATOR)?;
+        }
+        writer.write_char(symbol)?;
+    }
+    Ok(())
+}
+
 /// The symbol of the low five bits of `value`.
 fn symbol_at(value: u16) -> char {
     let index = usize::from(value) & ((1 << BITS_PER_SYMBOL) - 1);
@@ -78,6 +104,12 @@ fn symbol_at(value: u16) -> char {
 #[must_use]
 pub const fn symbol_count_for(byte_count: usize) -> usize {
     (byte_count * BITS_PER_BYTE).div_ceil(BITS_PER_SYMBOL)
+}
+
+/// How many bytes `symbol_count` symbols decode to: `floor(5 s / 8)`.
+#[must_use]
+pub const fn byte_count_for(symbol_count: usize) -> usize {
+    symbol_count * BITS_PER_SYMBOL / BITS_PER_BYTE
 }
 
 /// Decodes `symbols` (values 0 to 31) into bytes, or `None` when the text is
@@ -91,7 +123,7 @@ pub const fn symbol_count_for(byte_count: usize) -> usize {
 /// and whose capacity is its final length.
 #[must_use]
 pub fn decode(symbols: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    let byte_count = symbols.len() * BITS_PER_SYMBOL / BITS_PER_BYTE;
+    let byte_count = byte_count_for(symbols.len());
     if symbols.len() != symbol_count_for(byte_count) {
         return None;
     }

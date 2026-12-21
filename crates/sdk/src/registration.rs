@@ -109,8 +109,10 @@ pub(crate) enum Ensured<S> {
 ///
 /// # Errors
 /// [`SdkError::RegistrationRefused`] when the node refuses the record also
-/// after one rotation; [`SdkError::Transport`] for any other failure, including
-/// the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED`.
+/// after one rotation; [`SdkError::RegistrationClosed`] when the node answers `REGISTRATION_CLOSED`
+/// to the first registration at it (a join attempt); [`SdkError::Transport`] for any other
+/// failure, including `QUOTA_EXCEEDED`, and `REGISTRATION_CLOSED` for a mailbox that the node
+/// accepted before.
 pub(crate) async fn ensure_registered_with<
     N: OwnMailboxNode,
     V: MailboxVault + ?Sized,
@@ -129,12 +131,29 @@ pub(crate) async fn ensure_registered_with<
     }
     // A node that accepted no version of the mailbox yet is the only one a token can admit.
     let first_at_node = recorded.is_none() && resend.may_carry_admission();
-    match register(resend, node, vault, clock, mailbox, first_at_node).await? {
+    let ensured = register(resend, node, vault, clock, mailbox, first_at_node)
+        .await
+        .map_err(|error| closed_at_join(error, first_at_node))?;
+    match ensured {
         Ensured::Registered(registered) => {
             vault.mark_registered(&registered, node_address)?;
             Ok(Ensured::Registered(registered))
         }
         stopped @ Ensured::Stopped(_) => Ok(stopped),
+    }
+}
+
+/// `error`, except that the answer `REGISTRATION_CLOSED` to the first registration at a node is
+/// its own state: only then does it say that the node takes no new mailbox. A mailbox that the
+/// node accepted before is not a join, and its refusals stay transport answers.
+fn closed_at_join(error: SdkError, first_at_node: bool) -> SdkError {
+    match error {
+        SdkError::Transport(TransportError::Rejected(ErrorCode::RegistrationClosed))
+            if first_at_node =>
+        {
+            SdkError::RegistrationClosed
+        }
+        other => other,
     }
 }
 

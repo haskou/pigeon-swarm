@@ -1199,6 +1199,11 @@ hold the device's bundle and one-time prekeys and its intro queue. The sender pr
 by fetching the `IdentityDoc` from a card node and checking that its two keys hash to the
 account on the card, and only then fetches the device list and the bundles.
 
+A card also has a text form, for a person to paste: `PIGEON://CARD/` followed by the card bytes in
+Crockford base32, upper case, with no checksum and one canonical text per card
+([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.12). The reader takes that text only,
+within fixed size limits, and then checks the bytes as a card.
+
 Every conversation is device-bound: a session is stored per device and the stored record
 carries a provenance byte. `0x02` ("send-ready") means the session was started here from a
 bundle this device verified, or was confirmed once against a device list fetched from a node.
@@ -1508,6 +1513,35 @@ Source: `pigeon-sdk` `node_address::{TypedNodes, ThirdPartyAddresses, check_dest
 `pigeon-libp2p-client` `resolve`; `pigeon-net` `dial_filter`; `pigeon-cli` `args`; threat model
 [2.1](../security/threat-model.md).
 
+#### Why a node cannot be used
+
+A client that is given a node it cannot use says why, with one state for each reason that a person can
+act on. Each state is classified where it arises and carries no address, no name and no text of the
+resolver or of the node: the person is shown only the node name and port that they typed.
+
+| State | What happened |
+| --- | --- |
+| Name lookup failed | The name did not resolve, or it resolved to no address of a usable family. A lookup that does not answer in time is a time-out, not this state. |
+| Destination refused | An address of the name is one that no node is dialled at (unspecified, multicast, broadcast), or, for an address that someone else wrote, one that the dial filter refuses under the setting. Nothing was dialled. |
+| Connection refused | Every address that was dialled answered that nothing accepts the connection. A mix of refusals and other failures is a connection failure with no state. |
+| Changed node id | The node at an address proved another id than the one that is pinned. On the first use of a typed node the id is learned, and a later connection that proves another id is refused: nothing is stored, the connection is not used, and the person accepts the new id or does not. The connector reports the same fact, for an address that holds its id, when the handshake proves another peer. |
+| Registration closed | The node answered `REGISTRATION_CLOSED` to the first registration of a mailbox of the device, on the authenticated connection. |
+
+Registration closed shows only after the attempt to join. The node answers it after the signature of
+the record is checked ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.3.1), so only a device
+that holds a validly signed record sees it, and there is no anonymous query of the policy of a node
+(that would tell anybody which nodes take new mailboxes). A mailbox that the node accepted before is
+not a join: its refusals stay transport answers.
+
+A typed host is lower-cased once when it is parsed, so letter case alone never gives two pins, and a
+host that ends in a number but is not a dotted IPv4 address (`127.1`, `0x7f.0.0.1`, `1.2.3`) is refused, because the
+system resolver reads it as an address and one destination would have two spellings. A
+stored node address is at most 255 bytes in binary form (the cap of a contact card and a linking
+code), so a node that is stored can always be written into either.
+
+Source: `pigeon-sdk` `node_address::{ConnectFailure, ReachError, NodeEndpoint}`, `registration`
+(`SdkError::RegistrationClosed`); `pigeon-libp2p-client` `resolve`, `learn`.
+
 ### 6.2 How a node starts
 
 ```mermaid
@@ -1627,8 +1661,10 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
   findable by name too. A rename withdraws the old name and publishes the new one, at most once
   a day, and the client enforces that limit, because no node sees both names (ADR 0030 section 3).
 - **The SDK.** The owned `Handle` has `publish_username`, `rename_username`, `withdraw_username`,
-  `username_status`, `find_username`, `search_usernames`, `renew_username_if_due` and
-  `add_contact_from_entry`. Each signed step is kept in the store before it is sent, so an interrupted
+  `username_status`, `find_username`, `find_full_handle`, `search_usernames`,
+  `renew_username_if_due` and `add_contact_from_entry`. `find_full_handle` takes the text that a person
+  typed, reads it as a full handle, and then runs the lookup of `find_username`; text that is not a
+  full handle is refused before anything is queued. Each signed step is kept in the store before it is sent, so an interrupted
   call sends the same bytes next time. An entry is valid for 90 days from its signed time, so
   `renew_username_if_due` signs the next version once the entry is old enough (ADR 0030 section 3).
   Nothing calls it on a schedule yet: the front end that does comes in milestone M2.10, and until

@@ -9,7 +9,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
-use crate::components::user_bar::{LinkTone, UserBar};
+use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::{PREVIEWS, UNREADABLE_RESET, status, unreadable};
 use crate::model::shell::{Contacts, Link};
@@ -107,11 +107,21 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                     name: own_name(me.as_ref()),
                     status: words.plain(status(link)),
                     tone: tone(link),
-                    settings_form: ShellControl::UserSettings.form().unwrap_or_default(),
-                    settings_label: words.plain(key::USER_SETTINGS),
+                    label: words.plain(key::USER_MENU_LABEL),
+                    settings: MenuRow {
+                        form: ShellControl::UserSettings.form().unwrap_or_default(),
+                        icon: IconName::Sliders,
+                        label: words.plain(key::USER_SETTINGS),
+                    },
+                    lock: MenuRow {
+                        form: ShellControl::Lock.form().unwrap_or_default(),
+                        icon: IconName::Lock,
+                        label: words.plain(key::USER_MENU_LOCK),
+                    },
                     colour: me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                 }
                 Fixed { control: ShellControl::UserSettings }
+                Fixed { control: ShellControl::Lock }
             }
         }
     }

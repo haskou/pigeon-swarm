@@ -241,7 +241,7 @@ pub enum UserEvent {
     AliasSubmitted(LocalNameText),
     /// "Remove alias" in the details of a contact: its alias goes.
     RemoveAliasPressed,
-    /// The settings button of the user bar, or "Choose how many messages to
+    /// "User settings" in the user menu, or "Choose how many messages to
     /// keep" on the notice of a full history: the settings page opens.
     SettingsPressed,
     /// "Back to chats" on the settings page.
@@ -546,7 +546,10 @@ pub enum ShellEffect {
     /// The account is closed and the shell is the one of a new window: the
     /// window goes back to the unlock screen. The driver has nothing more to
     /// do.
-    ReturnToUnlock,
+    ReturnToUnlock {
+        /// A message the person had not sent was dropped with the lock.
+        draft_dropped: bool,
+    },
 }
 
 /// What [`Shell::apply`] did with an event.

@@ -4,12 +4,12 @@
 use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, refused};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, NodeEvent, NodeFor, NodeStep, Problem, Refusal, Session, Stage,
-    Unlock, UnlockEvent, UnlockState, Welcome, strings,
+    Effect, Event, FirstRun, LockNote, NodeEvent, NodeFor, NodeStep, Problem, Refusal, Session,
+    Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
-    MemorySize, NodeEntry, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    MemorySize, NodeEntry, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
 };
 
 /// The gate in `state`, for a key file that names no level.
@@ -142,6 +142,92 @@ fn a_good_password_opens_the_account_and_asks_for_its_node() {
         assert_eq!(flow.session().node(), None);
         assert!(!flow.is_finished());
     }
+}
+
+/// The flow after a lock, at the unlock gate the launch check leads to.
+fn after_a_lock(draft_dropped: bool) -> FirstRun {
+    let mut flow = FirstRun::after_lock(Some(node_address(NODE)), LockNote { draft_dropped });
+    assert_eq!(
+        moved(&mut flow, Event::Welcome(WelcomeEvent::Launched)),
+        Effect::CheckStart
+    );
+    let start = ProfileStart::ProfileExists { tier: None };
+    moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
+    flow
+}
+
+#[test]
+fn the_gate_after_a_lock_keeps_the_note_until_the_account_opens() {
+    for draft_dropped in [false, true] {
+        let mut flow = after_a_lock(draft_dropped);
+        assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
+        let note = Some(LockNote { draft_dropped });
+        assert_eq!(flow.session().lock_note(), note);
+        moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        moved(
+            &mut flow,
+            Event::Unlock(UnlockEvent::Answered(Err(
+                UnlockFault::WrongPasswordOrFactor,
+            ))),
+        );
+        assert_eq!(flow.session().lock_note(), note);
+        moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        moved(
+            &mut flow,
+            Event::Unlock(UnlockEvent::Answered(Ok(unlocked(Tier::SystemLogin)))),
+        );
+        assert_eq!(flow.session().lock_note(), None);
+    }
+}
+
+#[test]
+fn a_gate_that_no_lock_led_to_has_no_note() {
+    assert_eq!(
+        flow(gate(UnlockState::Form { problem: None }))
+            .session()
+            .lock_note(),
+        None
+    );
+}
+
+#[test]
+fn a_good_password_after_a_lock_goes_straight_to_the_app_on_the_node_of_the_locked_window() {
+    for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
+        let mut flow = after_a_lock(false);
+        moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        let effect = moved(
+            &mut flow,
+            Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
+        );
+        // No node step: the hand-over starts on the node the window had.
+        assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
+        assert_eq!(state_of(&flow), UnlockState::Opening);
+        assert_eq!(flow.session().node(), Some(&node_address(NODE)));
+        assert_eq!(flow.session().tier(), Some(tier));
+        let effect = moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Ok(()))));
+        assert_eq!(effect, Effect::None);
+        assert!(flow.is_finished());
+    }
+}
+
+#[test]
+fn a_lock_of_a_window_with_no_node_leaves_the_node_step_after_the_unlock() {
+    let mut flow = FirstRun::after_lock(
+        None,
+        LockNote {
+            draft_dropped: false,
+        },
+    );
+    moved(&mut flow, Event::Welcome(WelcomeEvent::Launched));
+    let start = ProfileStart::ProfileExists { tier: None };
+    moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
+    moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+    let effect = moved(
+        &mut flow,
+        Event::Unlock(UnlockEvent::Answered(Ok(unlocked(Tier::SystemLogin)))),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &node_step_of_the_opened_account());
 }
 
 #[test]

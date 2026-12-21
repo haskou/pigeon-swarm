@@ -82,8 +82,9 @@ fn everything() -> Element {
             name: user("Sam"),
             status: msg("Connected"),
             tone: LinkTone::Up,
-            settings_form: "settings",
-            settings_label: msg("User settings"),
+            label: msg("User menu"),
+            settings: super::user_bar::rows().0,
+            lock: super::user_bar::rows().1,
         }
         Avatar { initial: user("A"), size: AvatarSize::Px32 }
         Avatar { initial: user("B"), size: AvatarSize::Px40, colour: UserColour::of(&[1; 32]) }

@@ -148,7 +148,7 @@ pub fn parse_count(typed: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// The settings button of the user bar: the page opens and reads the space.
+/// "User settings" in the user menu: the page opens and reads the space.
 pub(super) fn open(shell: &Shell) -> Step {
     if shell.settings.is_some() {
         return Ok((shell.clone(), ShellEffect::None));

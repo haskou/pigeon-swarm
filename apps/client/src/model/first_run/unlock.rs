@@ -30,8 +30,11 @@
 //!   ([`UnlockState::Improving`]) and nothing else changes: the answer that
 //!   follows is handled as if the notice had not come.
 //! - An opened account goes to the node step: the library keeps no node, so
-//!   the person names it before the app takes the account (owner decision Q7,
-//!   option b). The hand-over waits on the gate in [`UnlockState::Opening`].
+//!   the person names it before the app takes the account. After a lock the
+//!   window still holds its node, and the account goes straight to the app.
+//!   The hand-over waits on the gate in [`UnlockState::Opening`].
+//! - The gate that follows a lock says so ([`super::LockNote`]); the note
+//!   stays until an unlock opens the account.
 
 use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings, welcome};
 use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked};
@@ -336,11 +339,20 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 }) => {
                     // From here the flow shows the level the opened account
                     // names, not the one read before the password.
-                    let mut opened = session.clone();
+                    let mut opened = session.unlocked();
                     opened.tier = Some(tier);
                     opened.account_number = Some(account_number);
                     opened.node = None;
-                    Next::to(Stage::Node(NodeStep::for_opened_account()), &opened)
+                    // After a lock the node of the locked window is kept, so
+                    // the account goes straight back to the app.
+                    match session.locked_node() {
+                        Some(address) => {
+                            opened.node = Some(address.clone());
+                            Next::to(Stage::Unlock(unlock.at(UnlockState::Opening)), &opened)
+                                .then(Effect::OpenUnlocked(address.clone()))
+                        }
+                        None => Next::to(Stage::Node(NodeStep::for_opened_account()), &opened),
+                    }
                 }
                 // The folder holds no account: the person starts again from the welcome.
                 Err(UnlockFault::IncompleteCreation) => return Ok(welcome::interrupted(session)),

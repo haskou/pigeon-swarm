@@ -397,16 +397,23 @@ fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
 /// The root over a first-run backend that answers the start check with
 /// `start`, with a chat double behind it.
 fn root_over(start: ProfileStart) -> (Page, Rc<ScriptedBackend>) {
+    let (page, first_run, _) = root_over_with_chat(start);
+    (page, first_run)
+}
+
+/// As [`root_over`], and the chat double the shell will use.
+fn root_over_with_chat(start: ProfileStart) -> (Page, Rc<ScriptedBackend>, Rc<ChatDouble>) {
     let first_run = Rc::new(ScriptedBackend::new(Script {
         start,
         ..Script::all_good()
     }));
+    let chat = Rc::new(ChatDouble::opened());
     let page = Page::open({
-        let first_run = Rc::clone(&first_run);
+        let (first_run, chat) = (Rc::clone(&first_run), Rc::clone(&chat));
         move || {
             let backend: Rc<dyn FirstRunBackend> = first_run.clone();
             use_context_provider(|| BackendHandle(backend));
-            let port: Rc<dyn ChatBackend> = Rc::new(ChatDouble::opened());
+            let port: Rc<dyn ChatBackend> = chat.clone();
             use_context_provider(|| ChatHandle(port));
             use_context_provider(OffsetHandle::utc);
             rsx! {
@@ -414,7 +421,7 @@ fn root_over(start: ProfileStart) -> (Page, Rc<ScriptedBackend>) {
             }
         }
     });
-    (page, first_run)
+    (page, first_run, chat)
 }
 
 #[test]
@@ -503,5 +510,54 @@ fn a_bad_node_address_after_the_unlock_keeps_the_node_step_and_hands_nothing_ove
     assert_eq!(
         backend.count(|call| matches!(call, Call::OpenUnlocked(_))),
         0
+    );
+}
+
+#[test]
+fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
+    page.redraw();
+    assert!(page.html().contains("id=\"shell\""));
+    assert!(!page.html().contains("id=\"unlock-submit\""));
+
+    // The row of the user menu locks the account.
+    assert!(page.submit("shell-lock", &[]));
+    page.redraw();
+    let html = page.html();
+    assert_eq!(
+        chat.calls()
+            .iter()
+            .filter(|call| **call == ChatCall::Lock)
+            .count(),
+        1
+    );
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(html.contains("You locked Pigeon Swarm"), "{html}");
+    assert!(
+        html.contains("Your account is closed on this device until you unlock it."),
+        "{html}"
+    );
+    assert!(!html.contains("was not kept"), "{html}");
+
+    // The window keeps its node: the unlock goes straight back to the shell.
+    assert!(page.submit("unlock-submit", &[("password", "planted-second-password")]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("<form id=\"node-connect\""), "{html}");
+    assert!(!html.contains("You locked Pigeon Swarm"), "{html}");
+    assert_eq!(
+        backend.count(|call| matches!(call, Call::OpenUnlocked(node) if node == UNLOCK_NODE)),
+        2
+    );
+    assert_eq!(
+        backend.count(|call| matches!(call, Call::CheckNodeAddress(_))),
+        1,
+        "the node is asked for once"
     );
 }

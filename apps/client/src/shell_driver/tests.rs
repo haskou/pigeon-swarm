@@ -441,7 +441,12 @@ fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_re
     let double = Rc::new(ChatDouble::opened());
     let seen = RefCell::new(Vec::new());
     block_on(run(
-        scripted(&seen, vec![Outcome::Moved(ShellEffect::ReturnToUnlock)]),
+        scripted(
+            &seen,
+            vec![Outcome::Moved(ShellEffect::ReturnToUnlock {
+                draft_dropped: false,
+            })],
+        ),
         port(&double),
         ShellEffect::Lock,
     ));

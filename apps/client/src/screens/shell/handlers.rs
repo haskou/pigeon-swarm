@@ -34,8 +34,10 @@ pub enum ShellControl {
     ShareInvite,
     /// "Publish my username" on the home.
     PublishUsername,
-    /// The settings button of the user bar.
+    /// "User settings" in the user menu.
     UserSettings,
+    /// "Lock" in the user menu.
+    Lock,
     /// The row of a contact in the side column: its conversation.
     OpenChat(AccountKey),
     /// The segment "Username" of the add flow.
@@ -114,7 +116,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 37] = [
+    pub const FIXED: [Self; 38] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -122,6 +124,7 @@ impl ShellControl {
         Self::ShareInvite,
         Self::PublishUsername,
         Self::UserSettings,
+        Self::Lock,
         Self::WayUsername,
         Self::WayCard,
         Self::Back,
@@ -166,6 +169,7 @@ impl ShellControl {
             Self::ShareInvite => Some("shell-share-invite"),
             Self::PublishUsername => Some("shell-publish-username"),
             Self::UserSettings => Some("shell-user-settings"),
+            Self::Lock => Some("shell-lock"),
             Self::WayUsername => Some("shell-way-username"),
             Self::WayCard => Some("shell-way-card"),
             Self::Back => Some("shell-add-back"),
@@ -332,9 +336,10 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::Delete => UserEvent::DeletePressed,
         ShellControl::DeleteCancel => UserEvent::DeleteCancelled,
         ShellControl::DeleteConfirm => UserEvent::DeleteConfirmed,
-        // The notice of a full history leads to the same page as the settings
-        // button.
+        // The notice of a full history leads to the same page as the
+        // "User settings" row.
         ShellControl::UserSettings | ShellControl::KeepFewer => UserEvent::SettingsPressed,
+        ShellControl::Lock => UserEvent::LockPressed,
         ShellControl::SettingsBack => UserEvent::SettingsClosed,
         ShellControl::KeepConfirm => UserEvent::KeepConfirmed,
         ShellControl::KeepCancel => UserEvent::KeepCancelled,

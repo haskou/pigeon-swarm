@@ -29,6 +29,7 @@ use crate::components::marker::DevBuildNotice;
 use crate::components::rail::Rail;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
+use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
@@ -134,12 +135,15 @@ pub(crate) fn Fixed(control: ShellControl) -> Element {
 
 /// How the driver applies an event to the model `shell`. When the account is
 /// locked, the model is the shell of a new window and `on_locked` goes back to
-/// the unlock screen.
-fn applier(mut shell: Signal<Shell>, on_locked: Callback<()>) -> impl FnMut(ShellEvent) -> Outcome {
+/// the unlock screen, with what the screen says about a draft.
+fn applier(
+    mut shell: Signal<Shell>,
+    on_locked: Callback<LockNote>,
+) -> impl FnMut(ShellEvent) -> Outcome {
     move |event| {
         let outcome = shell.write().apply(event);
-        if outcome == Outcome::Moved(ShellEffect::ReturnToUnlock) {
-            on_locked.call(());
+        if let Outcome::Moved(ShellEffect::ReturnToUnlock { draft_dropped }) = outcome {
+            on_locked.call(LockNote { draft_dropped });
         }
         outcome
     }
@@ -149,7 +153,7 @@ fn applier(mut shell: Signal<Shell>, on_locked: Callback<()>) -> impl FnMut(Shel
 /// this: the root of the shell.
 fn perform(
     shell: Signal<Shell>,
-    on_locked: Callback<()>,
+    on_locked: Callback<LockNote>,
     backend: &Rc<dyn ChatBackend>,
     effect: ShellEffect,
 ) {
@@ -168,7 +172,7 @@ fn perform(
 /// protected by its password alone. `on_locked` runs once the account is
 /// locked and the model holds nothing of it.
 #[component]
-pub fn ShellScreen(tier: Option<Tier>, #[props(default)] on_locked: Callback<()>) -> Element {
+pub fn ShellScreen(tier: Option<Tier>, #[props(default)] on_locked: Callback<LockNote>) -> Element {
     let shell = use_signal(Shell::new);
     rsx! {
         ShellView { shell, tier, on_locked }
@@ -183,7 +187,7 @@ pub fn ShellScreen(tier: Option<Tier>, #[props(default)] on_locked: Callback<()>
 pub fn ShellView(
     shell: Signal<Shell>,
     tier: Option<Tier>,
-    #[props(default)] on_locked: Callback<()>,
+    #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let mut shell = shell;
     let backend = use_context::<ChatHandle>().0;

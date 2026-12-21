@@ -44,15 +44,27 @@ impl NoteKind {
     }
 }
 
-/// A notice with a title and a sentence.
+/// A notice with a title and a sentence. `icon` replaces the icon of the kind;
+/// `more` is a second sentence in the same paragraph.
 #[component]
-pub fn Note(kind: NoteKind, title: Message, text: Message) -> Element {
+pub fn Note(
+    kind: NoteKind,
+    title: Message,
+    text: Message,
+    #[props(default)] icon: Option<IconName>,
+    #[props(default)] more: Option<Message>,
+) -> Element {
     rsx! {
         div { class: kind.class(), role: "note",
-            Icon { name: kind.icon(), size: IconSize::Px17 }
+            Icon { name: icon.unwrap_or_else(|| kind.icon()), size: IconSize::Px17 }
             div { class: "note-words",
                 p { class: "note-title", "{title}" }
-                p { class: "note-text", "{text}" }
+                p { class: "note-text",
+                    "{text}"
+                    if let Some(more) = more {
+                        " {more}"
+                    }
+                }
             }
         }
     }

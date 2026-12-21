@@ -17,6 +17,23 @@ pub enum SeedHistory {
     Interrupted,
 }
 
+/// What the unlock screen says about the lock that led to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockNote {
+    /// A message the person had not sent was dropped with the lock.
+    pub draft_dropped: bool,
+}
+
+/// What a lock leaves for the unlock that follows: the note the screen shows,
+/// and the node of the locked window, so the unlock needs no node step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Locked {
+    /// The note of the unlock screen.
+    pub(super) note: LockNote,
+    /// The node the locked window used, when it had one.
+    pub(super) node: Option<NodeAddress>,
+}
+
 /// The facts of one run of the flow that outlive a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -37,6 +54,9 @@ pub struct Session {
     pub(super) offered_tier: Option<Tier>,
     /// The account number. Known only once the account is open.
     pub(super) account_number: Option<AccountNumber>,
+    /// The app was locked and the flow starts again on the unlock gate. Gone
+    /// once an unlock opens the account.
+    pub(super) locked: Option<Locked>,
 }
 
 impl Session {
@@ -51,6 +71,38 @@ impl Session {
             tier: None,
             offered_tier: None,
             account_number: None,
+            locked: None,
+        }
+    }
+
+    /// The session of a flow that starts again after the app was locked, with
+    /// the node of the locked window.
+    pub(super) fn after_lock(address: Option<NodeAddress>, note: LockNote) -> Self {
+        Self {
+            locked: Some(Locked {
+                note,
+                node: address,
+            }),
+            ..Self::new()
+        }
+    }
+
+    /// What the unlock screen says about the lock that led to it.
+    #[must_use]
+    pub fn lock_note(&self) -> Option<LockNote> {
+        self.locked.as_ref().map(|locked| locked.note)
+    }
+
+    /// The node of the locked window, which the unlock opens the account on.
+    pub(super) fn locked_node(&self) -> Option<&NodeAddress> {
+        self.locked.as_ref().and_then(|locked| locked.node.as_ref())
+    }
+
+    /// This session once an unlock opened the account.
+    pub(super) fn unlocked(&self) -> Self {
+        Self {
+            locked: None,
+            ..self.clone()
         }
     }
 
@@ -109,6 +161,7 @@ impl Session {
             tier: None,
             offered_tier: None,
             account_number: None,
+            locked: None,
         }
     }
 
@@ -177,6 +230,13 @@ impl Session {
     #[must_use]
     pub(crate) const fn offered_tier_set(mut self, tier: Tier) -> Self {
         self.offered_tier = Some(tier);
+        self
+    }
+
+    /// This session after a lock that left the note `note`.
+    #[must_use]
+    pub(crate) fn locked_set(mut self, note: LockNote) -> Self {
+        self.locked = Some(Locked { note, node: None });
         self
     }
 

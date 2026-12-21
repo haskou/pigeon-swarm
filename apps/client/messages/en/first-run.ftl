@@ -90,6 +90,9 @@ first-run-unlock-adapter-fault-text = Pigeon Swarm stopped before changing anyth
 first-run-unlock-adapter-support = If it keeps happening, you can restore your account from your recovery seed.
 first-run-unlock-close-app-label = Close Pigeon Swarm
 first-run-unlock-lost-notice-title = { "" }
+first-run-unlock-locked-title = You locked Pigeon Swarm
+first-run-unlock-locked-text = Your account is closed on this device until you unlock it.
+first-run-unlock-locked-draft = The message you were typing was not kept.
 first-run-unlock-memory-short =
     Unlocking needs about { $needed_unit ->
         [gigabytes] { $needed_whole }.{ $needed_tenth } GB

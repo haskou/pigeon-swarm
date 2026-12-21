@@ -326,7 +326,9 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::Finishing(state) => rsx! { finishing::FinishingView { state } },
                         Stage::Names(state) => rsx! { names::NamesView { state } },
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
-                        Stage::Unlock(unlock) => rsx! { unlock::UnlockView { unlock, generation } },
+                        Stage::Unlock(unlock) => rsx! {
+                            unlock::UnlockView { unlock, generation, locked: session.lock_note() }
+                        },
                     }
                 }
             }

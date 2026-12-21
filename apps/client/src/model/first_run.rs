@@ -63,7 +63,7 @@ pub use node::{NodeEvent, NodeFor, NodeStep};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
-pub use session::{FormGeneration, SeedHistory, Session};
+pub use session::{FormGeneration, LockNote, SeedHistory, Session};
 pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
 pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
 
@@ -273,6 +273,18 @@ impl FirstRun {
         Self {
             stage: Stage::Welcome(Welcome::Idle),
             session: Session::new(),
+            forms: FormGeneration::first(),
+        }
+    }
+
+    /// The flow after the app was locked: the welcome, from which the launch
+    /// check leads to the unlock gate, with the node address of the locked
+    /// window and the note the gate shows.
+    #[must_use]
+    pub fn after_lock(address: Option<NodeAddress>, note: LockNote) -> Self {
+        Self {
+            stage: Stage::Welcome(Welcome::Idle),
+            session: Session::after_lock(address, note),
             forms: FormGeneration::first(),
         }
     }

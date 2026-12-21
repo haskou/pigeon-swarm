@@ -33,6 +33,10 @@ fn the_walk_through_the_shell_listens_for_submit_and_the_copy_of_the_card_only()
     });
     assert!(run.press(ShellControl::RetryStart));
     for control in ShellControl::FIXED {
+        // Locking ends the shell: the window goes back to the unlock screen.
+        if control == ShellControl::Lock {
+            continue;
+        }
         if run.page.shows_id(control.form().unwrap_or_default()) {
             assert!(run.press(control), "{control:?}");
         }

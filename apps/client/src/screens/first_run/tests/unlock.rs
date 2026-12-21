@@ -5,9 +5,12 @@
 use std::collections::BTreeSet;
 
 use super::{Run, say};
+use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
-use crate::model::first_run::{NodeFor, NodeStep, Problem, Session, Stage, Unlock, UnlockState};
+use crate::model::first_run::{
+    LockNote, NodeFor, NodeStep, Problem, Session, Stage, Unlock, UnlockState,
+};
 use crate::port::doubles::{Call, Script, account_number};
 use crate::port::first_run::{
     MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
@@ -376,6 +379,83 @@ fn a_refused_password_empties_the_field_and_says_so_under_it() {
         )),
         "{html}"
     );
+}
+
+/// The markup from the status region to the password form of `html`: the
+/// note of a lock and the lead.
+fn above_the_form(html: &str) -> &str {
+    let start = html
+        .find(&format!("id=\"{STATUS_ID}\""))
+        .unwrap_or_else(|| panic!("no status region in {html}"));
+    let end = html
+        .find("<form id=\"unlock-submit\"")
+        .unwrap_or(html.len());
+    &html[start..end]
+}
+
+/// The markup of the gate in `state` after a lock whose note is `note`.
+fn draw_after_a_lock(state: UnlockState, note: LockNote) -> String {
+    Run::at(gate(None, state), Session::new().locked_set(note)).html()
+}
+
+#[test]
+fn the_gate_after_a_lock_says_so_over_the_password_form() {
+    let note = LockNote {
+        draft_dropped: false,
+    };
+    let html = draw_after_a_lock(UnlockState::Form { problem: None }, note);
+    let region = above_the_form(&html);
+    assert!(region.contains("role=\"note\""), "{region}");
+    assert!(
+        region.contains(&format!("d=\"{}\"", IconName::Lock.path())),
+        "{region}"
+    );
+    assert!(
+        region.contains(&say(keys::unlock::LOCKED_TITLE)),
+        "{region}"
+    );
+    assert!(region.contains(&say(keys::unlock::LOCKED_TEXT)), "{region}");
+    assert!(
+        !region.contains(&say(keys::unlock::LOCKED_DRAFT)),
+        "{region}"
+    );
+    // The lead and the password form stay.
+    assert!(region.contains(&say(keys::unlock::LEAD)), "{region}");
+    assert!(password_form(&html).is_some(), "{html}");
+}
+
+#[test]
+fn the_note_of_a_lock_adds_the_draft_line_only_when_a_draft_was_dropped() {
+    let state = UnlockState::Form { problem: None };
+    let with = draw_after_a_lock(
+        state,
+        LockNote {
+            draft_dropped: true,
+        },
+    );
+    let without = draw_after_a_lock(
+        state,
+        LockNote {
+            draft_dropped: false,
+        },
+    );
+    let line = say(keys::unlock::LOCKED_DRAFT);
+    assert!(
+        above_the_form(&with).contains(&line),
+        "{}",
+        above_the_form(&with)
+    );
+    assert!(
+        !above_the_form(&without).contains(&line),
+        "{}",
+        above_the_form(&without)
+    );
+}
+
+#[test]
+fn a_gate_that_no_lock_led_to_has_no_note_of_a_lock() {
+    let html = draw(None, UnlockState::Form { problem: None });
+    assert!(!html.contains(&say(keys::unlock::LOCKED_TITLE)), "{html}");
 }
 
 #[test]

@@ -95,7 +95,7 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
     let html = run.html();
     assert_eq!(run.model().link, Link::Opening);
     assert!(
-        html.contains("<p class=\"user-bar-status waiting\"><span class=\"status-dot\" aria-hidden=\"true\"></span><span>Connecting…</span></p>"),
+        html.contains("<p class=\"user-bar-status waiting\" id=\"user-bar-status\"><span class=\"status-dot\" aria-hidden=\"true\"></span><span>Connecting…</span></p>"),
         "{html}"
     );
     assert!(
@@ -127,7 +127,10 @@ fn once_open_the_shell_shows_the_own_name_connected_and_no_chat() {
         html.contains("<span class=\"avatar avatar-32\" aria-hidden=\"true\" style=\"background-color:#6e3d70;\">S</span>"),
         "{html}"
     );
-    assert!(html.contains("<p class=\"user-bar-status up\">"), "{html}");
+    assert!(
+        html.contains("<p class=\"user-bar-status up\" id=\"user-bar-status\">"),
+        "{html}"
+    );
     assert!(html.contains("<span>Connected</span>"), "{html}");
     assert!(
         html.contains("<h2 class=\"side-title\">Direct messages</h2>"),

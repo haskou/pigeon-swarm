@@ -1219,13 +1219,74 @@ input {
   padding: 8px;
 }
 
+/* The whole bar is the button that opens the user menu. */
 .user-bar {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 10px 12px;
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--bg-field);
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.user-bar:hover,
+.user-bar:has(+ .user-menu:popover-open) {
+  background: var(--bg-hover);
+}
+
+.user-bar-mark {
+  flex: none;
+  color: var(--text-2);
+}
+
+/* The popover is in the top layer, where the browser fixes it to the window:
+   it is placed from the window edges, over the user bar at the foot of the
+   side column. */
+.user-menu {
+  inset: auto auto 66px 80px;
+  width: 288px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.user-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.user-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-1);
+  font: var(--type-support-strong);
+  text-align: start;
+  cursor: pointer;
+}
+
+.user-menu-row:hover {
+  background: var(--bg-hover);
+}
+
+.user-menu-line {
+  height: 1px;
+  margin: 0 6px;
+  background: var(--border-soft);
 }
 
 .user-bar-who {

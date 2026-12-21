@@ -13,6 +13,7 @@ mod history;
 mod language;
 mod listeners;
 mod local_name;
+mod lock;
 mod names;
 mod payloads;
 mod quit;
@@ -28,6 +29,7 @@ use pigeon_platform::utc_offset::UtcOffset;
 
 use super::handlers::ShellControl;
 use super::{ChatHandle, OffsetHandle, ShellView};
+use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::Line;
 use crate::model::shell::{Link, Shell};
@@ -91,6 +93,8 @@ struct Run {
     chat: Rc<ChatDouble>,
     /// The model as the page last drew it.
     seen: Rc<RefCell<Shell>>,
+    /// What the shell told the app each time the account was locked.
+    locked: Rc<RefCell<Vec<LockNote>>>,
 }
 
 impl Run {
@@ -118,21 +122,31 @@ impl Run {
     ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
+        let locked = Rc::new(RefCell::new(Vec::new()));
         let mut page = Page::open_in(catalogue, language, {
-            let (chat, seen) = (Rc::clone(&chat), Rc::clone(&seen));
+            let (chat, seen, locked) = (Rc::clone(&chat), Rc::clone(&seen), Rc::clone(&locked));
             move || {
                 let port: Rc<dyn ChatBackend> = chat.clone();
                 use_context_provider(|| ChatHandle(port));
                 use_context_provider(|| OffsetHandle::fixed(offset));
                 let shell = use_signal(|| start.clone());
                 seen.replace(shell.read().clone());
+                let on_locked = {
+                    let locked = Rc::clone(&locked);
+                    Callback::new(move |note| locked.borrow_mut().push(note))
+                };
                 rsx! {
-                    ShellView { shell, tier }
+                    ShellView { shell, tier, on_locked }
                 }
             }
         });
         page.redraw();
-        Self { page, chat, seen }
+        Self {
+            page,
+            chat,
+            seen,
+            locked,
+        }
     }
 
     /// The shell from its start over a double whose account opens with no

@@ -50,11 +50,13 @@ pub enum IconName {
     Retry,
     /// A paper plane: send.
     Send,
+    /// Three dots: a menu.
+    More,
 }
 
 impl IconName {
     /// Every icon, for a test that walks them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Alert,
         Self::Build,
         Self::Check,
@@ -74,6 +76,7 @@ impl IconName {
         Self::Panel,
         Self::Retry,
         Self::Send,
+        Self::More,
     ];
 
     /// The path data of the icon.
@@ -117,6 +120,7 @@ impl IconName {
                 "M23 4v6h-6M1 20v-6h6 M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.600 4.400A9 9 0 0 0 20.500 15"
             }
             Self::Send => "M22 2 l-7 20-4-9-9-4 20-7zM22 2 11 13",
+            Self::More => "M5 12h.01M12 12h.01M19 12h.01",
         }
     }
 }

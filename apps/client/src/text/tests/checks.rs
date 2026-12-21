@@ -7,7 +7,7 @@ use crate::model::first_run::strings::{self, Notice};
 use crate::port::first_run::PublishFault;
 use crate::text::check::{Problem, check};
 use crate::text::key::KeyInfo;
-use crate::text::{Language, all_keys, first_run, history};
+use crate::text::{Language, all_keys, first_run, history, shell};
 
 /// The planted file with the one change `from` to `to`, checked against the
 /// planted keys.
@@ -101,6 +101,60 @@ fn the_spanish_first_run_file_has_every_text_of_the_not_published_screens_and_no
     assert!(wanted.len() > 20, "{}", wanted.len());
     for id in wanted {
         assert!(!missing.contains(&id), "{id} has no Spanish text");
+    }
+}
+
+/// The ids that `file` has no text for among `keys`; any other problem of the
+/// file fails the test.
+fn keys_without_text<'a>(file: &str, keys: &'a [KeyInfo]) -> Vec<&'a str> {
+    check(&[file], keys)
+        .iter()
+        .map(|problem| match problem {
+            Problem::KeyWithoutText { id } => *id,
+            other => panic!("the Spanish file has a fault: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_spanish_shell_file_has_the_user_menu_texts_and_no_stray_one() {
+    let keys: Vec<KeyInfo> = shell::GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .copied()
+        .collect();
+    let missing = keys_without_text(include_str!("../../../messages/es/shell.ftl"), &keys);
+    for key in [
+        shell::side::USER_SETTINGS,
+        shell::side::USER_MENU_LABEL,
+        shell::side::USER_MENU_LOCK,
+    ] {
+        assert!(
+            !missing.contains(&key.id()),
+            "{} has no Spanish text",
+            key.id()
+        );
+    }
+}
+
+#[test]
+fn the_spanish_first_run_file_has_the_texts_of_the_screen_after_a_lock() {
+    let keys: Vec<KeyInfo> = first_run::GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .copied()
+        .collect();
+    let missing = keys_without_text(include_str!("../../../messages/es/first-run.ftl"), &keys);
+    for key in [
+        first_run::unlock::LOCKED_TITLE,
+        first_run::unlock::LOCKED_TEXT,
+        first_run::unlock::LOCKED_DRAFT,
+    ] {
+        assert!(
+            !missing.contains(&key.id()),
+            "{} has no Spanish text",
+            key.id()
+        );
     }
 }
 

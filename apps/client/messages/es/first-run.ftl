@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Las palabras de la pantalla de una cuenta que el nodo no confirmó y de las
-# pantallas que la acompañan. Las demás claves del primer uso se traducen aparte.
+# pantallas que la acompañan, y la de desbloqueo después de bloquear la app. Las
+# demás claves del primer uso se traducen aparte.
 # Tuteo, igual que es/history.ftl.
 
 ## Una cuenta firmada que el nodo no confirmó
@@ -33,3 +34,9 @@ first-run-finishing-address-refused-title = Esta dirección de nodo no se puede 
 first-run-finishing-address-refused-text = Tu cuenta existe en este dispositivo. Revisa la dirección o escribe la dirección de otro nodo.
 first-run-finishing-publish-unclassified-title = Tu cuenta no se publicó
 first-run-finishing-publish-unclassified-text = Tu cuenta existe en este dispositivo. Inténtalo de nuevo o escribe la dirección de otro nodo.
+
+## La pantalla de desbloqueo después de bloquear la app
+
+first-run-unlock-locked-title = Has bloqueado Pigeon Swarm
+first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
+first-run-unlock-locked-draft = El mensaje que estabas escribiendo no se ha guardado.

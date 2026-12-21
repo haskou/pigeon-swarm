@@ -279,8 +279,9 @@ fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
                 name,
                 status: msg("Connected"),
                 tone: LinkTone::Up,
-                settings_form: "settings",
-                settings_label: msg("User settings"),
+                label: msg("User menu"),
+                settings: super::user_bar::rows().0,
+                lock: super::user_bar::rows().1,
             }
         }
     });

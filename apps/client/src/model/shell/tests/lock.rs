@@ -4,9 +4,10 @@
 
 use super::{moved, refused, report};
 use crate::model::shell::{
-    OwnCard, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    Composer, Origin, OwnCard, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
+    ShellEvent, UserEvent,
 };
-use crate::port::chat::{CardText, ChatEvent, HistoryFault, MessageText, SearchText};
+use crate::port::chat::{CardText, ChatEvent, HistoryFault, MessageText, SearchText, SendFault};
 use crate::port::doubles::chat::{contact, key};
 
 fn user(event: UserEvent) -> ShellEvent {
@@ -77,9 +78,58 @@ fn the_answer_of_the_lock_leaves_the_shell_of_a_first_draw_and_goes_back_to_unlo
     moved(&mut shell, user(UserEvent::LockPressed));
     assert_eq!(
         moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
-        ShellEffect::ReturnToUnlock
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: false
+        }
     );
     assert_eq!(shell, Shell::new());
+}
+
+/// A shell with a text put back in the composer of Ada after a full history.
+fn with_a_refilled_composer() -> Shell {
+    let mut shell = unlocked();
+    shell.composers.insert(
+        contact(1, "Ada").account,
+        Composer {
+            refill: Some(MessageText::new("not sent".to_owned())),
+            ..Composer::default()
+        },
+    );
+    shell
+}
+
+#[test]
+fn a_text_put_back_in_a_composer_is_a_draft_that_the_lock_drops() {
+    let mut shell = with_a_refilled_composer();
+    assert!(shell.holds_a_draft());
+    moved(&mut shell, user(UserEvent::LockPressed));
+    assert_eq!(
+        moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: true
+        }
+    );
+}
+
+#[test]
+fn an_own_message_that_was_not_sent_is_a_draft_and_one_in_flight_is_not() {
+    let mut shell = unlocked();
+    assert!(!shell.holds_a_draft());
+    let pending = |failed| Pending {
+        ticket: SendTicket::new(1),
+        origin: Origin::Typed,
+        text: MessageText::new("hello".to_owned()),
+        after: None,
+        known: false,
+        source: None,
+        failed,
+    };
+    shell.pending.insert(key(1), vec![pending(None)]);
+    assert!(!shell.holds_a_draft());
+    shell
+        .pending
+        .insert(key(1), vec![pending(Some(SendFault::OutboxFull))]);
+    assert!(shell.holds_a_draft());
 }
 
 #[test]

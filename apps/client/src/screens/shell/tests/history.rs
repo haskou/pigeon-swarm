@@ -394,7 +394,7 @@ fn the_deleted_chat_says_so_until_the_next_message() {
 // ---- the settings page -----------------------------------------------------
 
 #[test]
-fn the_settings_button_opens_the_page_and_reads_the_space() {
+fn the_user_settings_row_opens_the_page_and_reads_the_space() {
     let mut run = Run::at(open_with_two());
     assert!(run.press(ShellControl::UserSettings));
     let html = run.html();

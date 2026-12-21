@@ -22,7 +22,7 @@ pub async fn run(
     let mut effect = first;
     loop {
         let answer = match effect {
-            ShellEffect::None | ShellEffect::ReturnToUnlock => return,
+            ShellEffect::None | ShellEffect::ReturnToUnlock { .. } => return,
             ShellEffect::Start => PortAnswer::Started(backend.start().await),
             ShellEffect::LoadContacts { keep } => {
                 PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)

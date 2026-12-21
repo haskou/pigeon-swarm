@@ -25,7 +25,7 @@ use std::sync::Arc;
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, provide_texts};
-use crate::model::first_run::FirstRun;
+use crate::model::first_run::{FirstRun, LockNote};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
 use crate::text::common::window as window_key;
@@ -158,10 +158,12 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         (state.is_finished(), state.session().tier())
     };
     let backend = use_context::<BackendHandle>().0;
-    // The account is locked: the flow starts again, and looks at the profile
-    // folder as at the launch, so it opens on the unlock gate.
-    let on_locked = use_callback(move |()| {
-        model.set(FirstRun::new());
+    // The account is locked: the flow starts again with the node of the locked
+    // window, and looks at the profile folder as at the launch, so it opens
+    // on the unlock gate.
+    let on_locked = use_callback(move |note: LockNote| {
+        let node = model.peek().session().node().cloned();
+        model.set(FirstRun::after_lock(node, note));
         first_run::launch(model, Rc::clone(&backend));
     });
     if finished {

@@ -34,6 +34,8 @@ pub mod side {
         NEW_MESSAGE = "shell-side-new-message";
         NO_CHATS = "shell-side-no-chats";
         USER_SETTINGS = "shell-side-user-settings";
+        USER_MENU_LABEL = "shell-user-menu-label";
+        USER_MENU_LOCK = "shell-user-menu-lock";
         NO_OWN_NAME = "shell-side-no-own-name";
         CONTACTS_FAULT = "shell-side-contacts-fault";
         SHOW_MORE_CONTACTS = "shell-side-show-more-contacts";

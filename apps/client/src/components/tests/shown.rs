@@ -27,7 +27,7 @@ use crate::components::radio::RadioCardProps;
 use crate::components::rail::RailProps;
 use crate::components::secret_field::SecretFieldProps;
 use crate::components::untrusted::{MessageBodyProps, UntrustedProps};
-use crate::components::user_bar::UserBarProps;
+use crate::components::user_bar::{MenuRow, UserBarProps};
 use crate::screens::first_run::existing::ChoiceRowProps;
 use crate::test_probes::implements;
 use crate::text::{Key, Message, NoArgs, UserText};
@@ -94,7 +94,8 @@ fn every_text_a_component_draws_is_a_message_or_a_text_of_a_person() {
     user(|props: &AvatarProps| &props.initial);
     user(|props: &UserBarProps| &props.name);
     message(|props: &UserBarProps| &props.status);
-    message(|props: &UserBarProps| &props.settings_label);
+    message(|props: &UserBarProps| &props.label);
+    message(|props: &MenuRow| &props.label);
     key(|props: &TodoMarkerProps| &props.what);
     let _: fn(&BulletsProps) -> &Vec<Message> = |props| &props.items;
     let _: fn(&Fact) -> &Message = |fact| &fact.key;

@@ -38,7 +38,7 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, ready, unlock as notices};
 use crate::model::first_run::unlock::offers_restore;
-use crate::model::first_run::{Problem, Unlock, UnlockState};
+use crate::model::first_run::{LockNote, Problem, Unlock, UnlockState};
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
 use crate::text::first_run::{finishing as finishing_key, protect as protect_key, unlock as key};
@@ -56,9 +56,14 @@ const LINK_MARKER: &str = "marker-unlock-link";
 const CLOSE_MARKER: &str = "marker-unlock-close";
 
 /// The unlock gate in the state `unlock`. `generation` is the key of the
-/// password form: a new value gives a new form with an empty field.
+/// password form: a new value gives a new form with an empty field. `locked`
+/// is set when the app was locked: the gate says so over the password form.
 #[component]
-pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
+pub fn UnlockView(
+    unlock: Unlock,
+    generation: u64,
+    #[props(default)] locked: Option<LockNote>,
+) -> Element {
     let state = unlock.state;
     let replaced = !unlock.takes_a_password()
         && !matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway);
@@ -71,7 +76,7 @@ pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
                 role: "status",
                 tabindex: "-1",
                 autofocus: replaced,
-                {status(state)}
+                {status(state, locked)}
             }
             {rest(unlock, generation)}
         }
@@ -134,11 +139,29 @@ pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<Ico
     }
 }
 
-/// The words of the status region in each state.
-fn status(state: UnlockState) -> Element {
+/// What the gate says after a lock: that the account is closed on this device,
+/// and that a message that was being typed was not kept.
+fn locked_note(note: LockNote) -> Element {
+    let words = texts();
+    rsx! {
+        Note {
+            kind: NoteKind::Info,
+            icon: IconName::Lock,
+            title: words.plain(key::LOCKED_TITLE),
+            text: words.plain(key::LOCKED_TEXT),
+            more: note.draft_dropped.then(|| words.plain(key::LOCKED_DRAFT)),
+        }
+    }
+}
+
+/// The words of the status region in each state. `locked` is set after a lock.
+fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
     let words = texts();
     match state {
         UnlockState::Form { problem } => rsx! {
+            if let Some(note) = locked {
+                {locked_note(note)}
+            }
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
             // The help of a refused password is shown under its field, in a
             // new form; this copy is the one that is announced.

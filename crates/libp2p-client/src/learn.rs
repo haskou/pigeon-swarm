@@ -31,14 +31,6 @@ use crate::{
 #[non_exhaustive]
 pub struct Libp2pNodeProbe;
 
-impl Libp2pNodeProbe {
-    /// The probe.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self
-    }
-}
-
 impl NodeProbe for Libp2pNodeProbe {
     async fn authenticated_node(
         &self,

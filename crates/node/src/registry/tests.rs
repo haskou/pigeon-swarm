@@ -860,7 +860,7 @@ fn the_bucket_is_not_asked_for_a_repeat_a_refusal_or_a_closed_node() {
 }
 
 /// The node time of the admission tests, in milliseconds.
-pub(crate) const NOW_MS: u64 = 1_800_000_000_000;
+pub(crate) use crate::peer_cache::test_builders::NOW_MS;
 /// One hour in milliseconds: how far a test token is from its expiry.
 pub(crate) const HOUR_MS: u64 = 3_600_000;
 

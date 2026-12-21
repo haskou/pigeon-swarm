@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Specification of the notify wire (ADR 0036 rules 2 to 5): the lengths the
-//! protocol ids fix, the closed sets of the status and the frames, and the
-//! order that allows one client byte per node frame.
+//! Specification of the notify wire (ADR 0036 rules 2 to 5): the closed sets of
+//! the status and the frames, and the order that allows one client byte per
+//! node frame.
 
 use super::*;
 use crate::mailbox_id::MailboxId;
@@ -25,14 +25,6 @@ fn intro_subscribe() -> IntroNotifySubscribe {
 
 mod subscribe {
     use super::*;
-
-    #[test]
-    fn the_protocol_id_fixes_the_length_96_or_97() {
-        assert_eq!(NotifyKind::Mailbox.subscribe_bytes(), 96);
-        assert_eq!(NotifyKind::Intro.subscribe_bytes(), 97);
-        assert_eq!(MAILBOX_NOTIFY_SUBSCRIBE_BYTES, 96);
-        assert_eq!(INTRO_NOTIFY_SUBSCRIBE_BYTES, 97);
-    }
 
     #[test]
     fn the_protocol_names_are_the_two_ids_of_the_adr_and_no_other() {

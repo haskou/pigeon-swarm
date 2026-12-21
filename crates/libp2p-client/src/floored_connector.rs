@@ -66,26 +66,6 @@ impl FlooredConnector {
         })
     }
 
-    /// The floor of the mailbox protocol that this connector applies.
-    #[must_use]
-    pub const fn mailbox_floor(&self) -> u32 {
-        self.mailbox
-    }
-
-    /// The floor of the directory protocol that this connector applies.
-    #[must_use]
-    pub const fn directory_floor(&self) -> u32 {
-        self.directory
-    }
-
-    /// The floors of the two notify protocols that this connector applies.
-    #[must_use]
-    pub const fn notify_floors(&self) -> NotifyFloors {
-        self.notify
-    }
-}
-
-impl FlooredConnector {
     /// A connection of any class to `address`, with the floors of this connector and the
     /// admission that its rule gives the address.
     async fn open<Class>(&self, address: &str) -> Result<Libp2pNode<Class>, TransportError> {
@@ -164,24 +144,10 @@ mod tests {
 
         let connector = FlooredConnector::for_network(&floors, &public, rule()).unwrap();
 
-        assert_eq!(connector.mailbox_floor(), 1);
-        assert_eq!(connector.directory_floor(), 0);
-        assert_eq!(connector.notify_floors(), NotifyFloors::newest());
+        assert_eq!(connector.mailbox, 1);
+        assert_eq!(connector.directory, 0);
+        assert_eq!(connector.notify, NotifyFloors::newest());
         assert_eq!(connector.rule, rule());
-    }
-
-    #[test]
-    fn each_getter_returns_the_floor_of_its_own_protocol() {
-        let connector = FlooredConnector {
-            rule: rule(),
-            mailbox: 7,
-            directory: 9,
-            notify: NotifyFloors::new(3, 4),
-        };
-
-        assert_eq!(connector.mailbox_floor(), 7);
-        assert_eq!(connector.directory_floor(), 9);
-        assert_eq!(connector.notify_floors(), NotifyFloors::new(3, 4));
     }
 
     #[test]

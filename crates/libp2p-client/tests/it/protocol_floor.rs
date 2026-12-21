@@ -214,9 +214,14 @@ async fn a_floor_above_the_version_of_the_release_is_refused_before_any_dial() {
     // The address is not dialled: the offer is made first.
     let address = "/ip4/127.0.0.1/tcp/1";
 
-    let mailbox = Libp2pNode::<ClassU>::connect_with_floor(address, 2, Admission::Typed)
-        .await
-        .err();
+    let mailbox = Libp2pNode::<ClassU>::connect_with_floors(
+        address,
+        2,
+        NotifyFloors::newest(),
+        Admission::Typed,
+    )
+    .await
+    .err();
     let directory = Libp2pDirectoryNode::connect_with_floor(address, 1, Admission::Typed)
         .await
         .err();

@@ -14,8 +14,9 @@ use libp2p::futures::io::Cursor;
 use pigeon_net::notify::{FrameLimits, NodeFrames, NodeStep, read_subscribe};
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::notify::{
-    ANSWER_SECONDS, ClientExchange, IntroNotifySubscribe, MailboxNotifySubscribe, NodeExchange,
-    NodeFrame, NotifyKind, SubscribeStatus,
+    ANSWER_SECONDS, ClientExchange, INTRO_NOTIFY_SUBSCRIBE_BYTES, IntroNotifySubscribe,
+    MAILBOX_NOTIFY_SUBSCRIBE_BYTES, MailboxNotifySubscribe, NodeExchange, NodeFrame, NotifyKind,
+    SubscribeStatus,
 };
 
 use super::{Verdict, breach, check_agreement, check_read_bound, pick, ready, same_bytes, seed};
@@ -73,7 +74,10 @@ fn intro_layout(decoder: &'static str, input: &[u8]) -> bool {
 /// The reader over a stream holding `input`: it takes the length of `kind` and no byte more, and it
 /// accepts exactly the streams that hold that many bytes (oracles C2, C4 and C1).
 fn subscribe_stream(decoder: &'static str, input: &[u8], kind: NotifyKind) -> bool {
-    let length = kind.subscribe_bytes();
+    let length = match kind {
+        NotifyKind::Mailbox => MAILBOX_NOTIFY_SUBSCRIBE_BYTES,
+        NotifyKind::Intro => INTRO_NOTIFY_SUBSCRIBE_BYTES,
+    };
     let mut stream = Cursor::new(input);
     let read = ready(read_subscribe(&mut stream, kind, std::future::pending()));
     check_read_bound(decoder, stream.position(), length as u64);

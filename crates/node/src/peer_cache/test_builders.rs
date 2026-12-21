@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The builders that the tests of the peer cache and of the bootstrap share: the clock, the dial
-//! forms of an address, the facts of a connection, a cache loaded through the file decoder and a
-//! peer with the key that signs for it.
+//! The builders that the tests of the peer cache, of the bootstrap and of the registry share: the
+//! clock, a cache entry, the dial forms of an address, the facts of a connection, a cache loaded
+//! through the file decoder and a peer with the key that signs for it.
 
 use libp2p::{
     Multiaddr, PeerId,
@@ -17,6 +17,21 @@ use crate::identity::test_keypair;
 
 /// The clock of the tests, Unix milliseconds.
 pub(crate) const NOW_MS: u64 = 1_800_000_000_000;
+
+/// An entry with one address in the `/16` of `ip`.
+pub(crate) fn entry(
+    peer: PeerId,
+    ip: [u8; 4],
+    last_success_ms: u64,
+    failed_dials: u8,
+) -> CacheEntry {
+    CacheEntry {
+        peer_id: peer,
+        addresses: vec![dial_address(ip, peer)],
+        last_success_ms,
+        failed_dials,
+    }
+}
 
 /// `/ip4/<ip>/tcp/4001`, an address the public dial filter admits when `ip` is public.
 pub(crate) fn tcp_address(ip: [u8; 4]) -> Multiaddr {

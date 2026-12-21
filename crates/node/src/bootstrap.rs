@@ -141,10 +141,12 @@ pub struct Bootstrap {
 impl Bootstrap {
     /// A node with no cache, no invitation and no file: it counts its
     /// authenticated peers and dials nobody. `dial_timeout` bounds one dial.
+    /// [`Bootstrap::starting_from`] gives it its cache, and with it the one
+    /// dial policy.
     #[must_use]
-    pub fn idle(policy: DialPolicy, dial_timeout: Duration) -> Self {
+    pub fn idle(dial_timeout: Duration) -> Self {
         Self {
-            cache: PeerCache::empty(PeerCacheCap::default(), policy),
+            cache: PeerCache::empty(PeerCacheCap::default(), DialPolicy::default()),
             cache_file: None,
             invitation: Vec::new(),
             clock: Arc::new(SystemClock),
@@ -161,9 +163,9 @@ impl Bootstrap {
     }
 
     /// This bootstrap starting from `cache`, written to `cache_file`, and from
-    /// the `invitation` addresses the dial filter of the policy of `cache` admits: the cache holds
-    /// the one dial policy of the bootstrap. The ones it refuses
-    /// are counted in one log line and never dialled.
+    /// the `invitation` addresses the dial filter of the policy of `cache`
+    /// admits: the cache holds the one dial policy of the bootstrap. The ones it
+    /// refuses are counted in one log line and never dialled.
     #[must_use]
     pub fn starting_from(
         mut self,

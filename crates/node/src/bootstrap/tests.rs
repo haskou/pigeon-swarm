@@ -24,7 +24,8 @@ use crate::{
     peer_cache::{
         CacheEntry, PeerCache, PeerCacheCap,
         test_builders::{
-            DAY_MS, NOW_MS, Peer, cache_of, dial_address, dialer, listener, peer, tcp_address,
+            DAY_MS, NOW_MS, Peer, cache_of, dial_address, dialer, entry, listener, peer,
+            tcp_address,
         },
     },
 };
@@ -33,13 +34,8 @@ const NOW_SECS: u64 = NOW_MS / 1_000;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A cache entry for `peer` last proved `age_ms` ago at `ip`.
-fn entry(peer: &Peer, ip: [u8; 4], age_ms: u64) -> CacheEntry {
-    CacheEntry {
-        peer_id: peer.id,
-        addresses: vec![dial_address(ip, peer.id)],
-        last_success_ms: NOW_MS - age_ms,
-        failed_dials: 0,
-    }
+fn aged_entry(peer: &Peer, ip: [u8; 4], age_ms: u64) -> CacheEntry {
+    entry(peer.id, ip, NOW_MS - age_ms, 0)
 }
 
 /// A cache file that can never exist (`/dev/null` is no directory), so a test
@@ -49,7 +45,7 @@ const NO_FILE: &str = "/dev/null/peer-cache.bin";
 /// A bootstrap on a clock the test moves, holding `cache` and `invitation`.
 fn bootstrap_of(cache: PeerCache, invitation: Vec<Multiaddr>) -> (Bootstrap, ManualClock) {
     let clock = ManualClock::at_unix_secs(NOW_SECS);
-    let bootstrap = Bootstrap::idle(cache.policy(), TIMEOUT)
+    let bootstrap = Bootstrap::idle(TIMEOUT)
         .with_clock(Arc::new(clock.clone()))
         .starting_from(cache, NO_FILE.into(), invitation);
     (bootstrap, clock)
@@ -99,8 +95,10 @@ fn fail(bootstrap: &mut Bootstrap, dials: &[Dial]) {
 fn the_cache_is_dialled_before_the_invitation() {
     let (cached, invited) = (peer(), peer());
     let invitation = vec![dial_address([203, 0, 114, 8], invited.id)];
-    let (mut bootstrap, _) =
-        public_bootstrap(vec![entry(&cached, [203, 0, 114, 7], DAY_MS)], invitation);
+    let (mut bootstrap, _) = public_bootstrap(
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        invitation,
+    );
 
     let dials = bootstrap.tick();
 
@@ -116,7 +114,7 @@ fn a_cache_that_gives_no_authenticated_peer_is_followed_by_the_invitation() {
     let (cached, invited) = (peer(), peer());
     let invited_address = dial_address([203, 0, 114, 8], invited.id);
     let (mut bootstrap, _) = public_bootstrap(
-        vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![invited_address.clone()],
     );
     let first = bootstrap.tick();
@@ -133,7 +131,7 @@ fn a_cache_that_gives_no_authenticated_peer_is_followed_by_the_invitation() {
 fn a_failed_invitation_round_starts_again_from_the_cache_at_the_next_tick() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
-        vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let cache_round = bootstrap.tick();
@@ -149,7 +147,7 @@ fn a_failed_invitation_round_starts_again_from_the_cache_at_the_next_tick() {
 fn a_dial_the_swarm_did_not_start_ends_its_round_at_once() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
-        vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let dials = bootstrap.tick();
@@ -195,7 +193,7 @@ fn a_node_with_neither_cache_nor_invitation_dials_nobody() {
 fn an_authenticated_cache_dial_ends_the_bootstrap_without_the_invitation() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
-        vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let dials = bootstrap.tick();
@@ -216,7 +214,7 @@ fn an_authenticated_cache_dial_ends_the_bootstrap_without_the_invitation() {
 fn a_node_that_lost_its_only_peer_dials_again() {
     let cached = peer();
     let (mut bootstrap, _) =
-        public_bootstrap(vec![entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
+        public_bootstrap(vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
     let dials = bootstrap.tick();
     let connection = connection_of(&dials[0]);
     authenticate(
@@ -236,7 +234,7 @@ fn a_node_that_lost_its_only_peer_dials_again() {
 fn a_dial_that_outlives_the_timeout_fails_and_the_invitation_follows_in_the_same_tick() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, clock) = public_bootstrap(
-        vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
+        vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     assert_eq!(peers_of(&bootstrap.tick()), vec![cached.id]);
@@ -255,7 +253,7 @@ fn a_long_cache_is_dialled_in_batches_that_walk_the_whole_plan() {
     let entries = peers
         .iter()
         .enumerate()
-        .map(|(n, peer)| entry(peer, [60 + u8::try_from(n).unwrap(), 1, 0, 1], DAY_MS))
+        .map(|(n, peer)| aged_entry(peer, [60 + u8::try_from(n).unwrap(), 1, 0, 1], DAY_MS))
         .collect();
     let (mut bootstrap, _) = public_bootstrap(entries, vec![]);
     let plan: Vec<PeerId> = bootstrap
@@ -287,7 +285,7 @@ fn a_cache_of_exactly_one_batch_is_dialled_again_in_full_after_a_failed_round() 
     let entries = peers
         .iter()
         .enumerate()
-        .map(|(n, peer)| entry(peer, [60 + u8::try_from(n).unwrap(), 1, 0, 1], DAY_MS))
+        .map(|(n, peer)| aged_entry(peer, [60 + u8::try_from(n).unwrap(), 1, 0, 1], DAY_MS))
         .collect();
     let (mut bootstrap, _) = public_bootstrap(entries, vec![]);
     let first = bootstrap.tick();
@@ -303,7 +301,8 @@ fn a_cache_of_exactly_one_batch_is_dialled_again_in_full_after_a_failed_round() 
 #[test]
 fn the_dial_addresses_of_a_peer_are_its_own_and_an_unknown_peer_has_none() {
     let (known, other) = (peer(), peer());
-    let (bootstrap, _) = public_bootstrap(vec![entry(&known, [203, 0, 114, 7], DAY_MS)], vec![]);
+    let (bootstrap, _) =
+        public_bootstrap(vec![aged_entry(&known, [203, 0, 114, 7], DAY_MS)], vec![]);
 
     assert_eq!(
         bootstrap.cache().dial_addresses_of(known.id),
@@ -317,8 +316,8 @@ fn a_peer_that_is_connected_already_is_not_dialled() {
     let (cached, other) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
         vec![
-            entry(&cached, [203, 0, 114, 7], DAY_MS),
-            entry(&other, [60, 1, 0, 1], 2 * DAY_MS),
+            aged_entry(&cached, [203, 0, 114, 7], DAY_MS),
+            aged_entry(&other, [60, 1, 0, 1], 2 * DAY_MS),
         ],
         vec![],
     );
@@ -367,7 +366,7 @@ fn a_cache_entry_at_an_address_the_filter_refuses_is_skipped_at_dial_time() {
     let (edited, invited) = (peer(), peer());
     // A file edited, or written under the override, can hold a private address.
     let (mut bootstrap, _) = public_bootstrap(
-        vec![entry(&edited, [10, 0, 0, 1], DAY_MS)],
+        vec![aged_entry(&edited, [10, 0, 0, 1], DAY_MS)],
         vec![dial_address([203, 0, 114, 8], invited.id)],
     );
 
@@ -493,7 +492,7 @@ fn an_identify_message_without_a_signed_record_does_not_count_though_it_lists_ad
 fn an_edited_entry_with_another_peer_id_is_never_counted_as_a_connected_peer() {
     let (cached, impostor) = (peer(), peer());
     let (mut bootstrap, _) =
-        public_bootstrap(vec![entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
+        public_bootstrap(vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
     let dials = bootstrap.tick();
     let connection = connection_of(&dials[0]);
     let dialled = dials[0].addresses()[0].clone();
@@ -539,7 +538,7 @@ fn no_token_byte_of_an_invitation_reaches_the_cache_file() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("peer-cache.bin");
     let clock = ManualClock::at_unix_secs(NOW_SECS);
-    let mut bootstrap = Bootstrap::idle(DialPolicy::Public, TIMEOUT)
+    let mut bootstrap = Bootstrap::idle(TIMEOUT)
         .with_clock(Arc::new(clock))
         .starting_from(
             PeerCache::empty(PeerCacheCap::default(), DialPolicy::Public),
@@ -570,8 +569,8 @@ fn no_token_byte_of_an_invitation_reaches_the_cache_file() {
 fn a_failed_dial_counts_against_its_entry_only_when_another_dial_of_the_round_authenticated() {
     let (alive, dead) = (peer(), peer());
     let entries = vec![
-        entry(&alive, [203, 0, 114, 7], DAY_MS),
-        entry(&dead, [60, 1, 0, 1], DAY_MS),
+        aged_entry(&alive, [203, 0, 114, 7], DAY_MS),
+        aged_entry(&dead, [60, 1, 0, 1], DAY_MS),
     ];
     let (mut bootstrap, _) = public_bootstrap(entries.clone(), vec![]);
     let dials = bootstrap.tick();
@@ -673,7 +672,7 @@ fn a_cache_file_that_cannot_be_written_is_one_line_with_the_error_kind_and_no_pa
 /// clock it reads.
 fn writing_bootstrap(file: &std::path::Path, invited: [&Peer; 2]) -> (Bootstrap, ManualClock) {
     let clock = ManualClock::at_unix_secs(NOW_SECS);
-    let bootstrap = Bootstrap::idle(DialPolicy::Public, TIMEOUT)
+    let bootstrap = Bootstrap::idle(TIMEOUT)
         .with_clock(Arc::new(clock.clone()))
         .starting_from(
             PeerCache::empty(PeerCacheCap::default(), DialPolicy::Public),
@@ -689,13 +688,13 @@ fn writing_bootstrap(file: &std::path::Path, invited: [&Peer; 2]) -> (Bootstrap,
 /// A bootstrap that writes `file`, whose cache holds `peers`, with a clock
 /// that stands still.
 fn caching_bootstrap(file: &std::path::Path, peers: [&Peer; 2]) -> Bootstrap {
-    Bootstrap::idle(DialPolicy::Public, TIMEOUT)
+    Bootstrap::idle(TIMEOUT)
         .with_clock(Arc::new(ManualClock::at_unix_secs(NOW_SECS)))
         .starting_from(
             cache_of(
                 vec![
-                    entry(peers[0], [203, 0, 114, 7], DAY_MS),
-                    entry(peers[1], [60, 1, 0, 1], DAY_MS),
+                    aged_entry(peers[0], [203, 0, 114, 7], DAY_MS),
+                    aged_entry(peers[1], [60, 1, 0, 1], DAY_MS),
                 ],
                 DialPolicy::Public,
             ),
@@ -856,7 +855,7 @@ fn full_cache() -> (PeerCache, Vec<Peer>) {
         for member in 0..8_u8 {
             let peer = peer();
             let age = DAY_MS + u64::from(group) * 1_000 + u64::from(member);
-            entries.push(entry(&peer, [60 + group, 1, 0, 1 + member], age));
+            entries.push(aged_entry(&peer, [60 + group, 1, 0, 1 + member], age));
             peers.push(peer);
         }
     }
@@ -1079,7 +1078,7 @@ fn a_candidate_with_no_address_to_dial_gives_its_place_to_the_newcomer_at_once()
         for member in 0..8_u8 {
             let peer = peer();
             let age = DAY_MS + u64::from(group) * 1_000 + u64::from(member);
-            entries.push(entry(&peer, [10, group, 0, 1 + member], age));
+            entries.push(aged_entry(&peer, [10, group, 0, 1 + member], age));
             peers.push(peer);
         }
     }
@@ -1095,7 +1094,7 @@ fn a_candidate_with_no_address_to_dial_gives_its_place_to_the_newcomer_at_once()
 fn a_peer_that_connected_in_does_not_end_the_bootstrap_rounds() {
     let (cached, visitor) = (peer(), peer());
     let (mut bootstrap, _) =
-        public_bootstrap(vec![entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
+        public_bootstrap(vec![aged_entry(&cached, [203, 0, 114, 7], DAY_MS)], vec![]);
     let count = authenticate(
         &mut bootstrap,
         ConnectionId::new_unchecked(1),

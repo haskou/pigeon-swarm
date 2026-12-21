@@ -81,22 +81,9 @@ impl<Class> Libp2pNode<Class> {
     /// connection has a peer id of its own. `floor` is the lowest version of the mailbox protocol
     /// that the connection accepts (ADR 0012 section 10.2, row V10): a node that serves nothing at
     /// or above it makes the first request fail with a cause that names the protocol and the
-    /// floor. `admission` says who wrote `address` and judges every address a name in it resolves
-    /// to.
-    ///
-    /// # Errors
-    /// [`TransportError`] for a floor above the version of this release, a malformed address, a
-    /// failed or timed-out dial.
-    pub async fn connect_with_floor(
-        address: &str,
-        floor: u32,
-        admission: Admission,
-    ) -> Result<Self, TransportError> {
-        Self::connect_with_floors(address, floor, NotifyFloors::newest(), admission).await
-    }
-
-    /// As [`Self::connect_with_floor`], with `notify` as the lowest versions of the two notify
-    /// protocols: a stream of a protocol whose floor is above this release is not opened.
+    /// floor. `notify` holds the lowest versions of the two notify protocols: a stream of a
+    /// protocol whose floor is above this release is not opened. `admission` says who wrote
+    /// `address` and judges every address a name in it resolves to.
     ///
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a

@@ -197,6 +197,7 @@ fn continue_with_the_tick_leads_to_the_check_of_the_asked_group() {
                 group: group(5),
                 malformed: false,
                 reveal: false,
+                asked: false,
             })
         );
     }

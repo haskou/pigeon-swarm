@@ -351,6 +351,13 @@ export class NativeInterpreter extends JSChannel_ {
   }
 
   handleEvent(event: Event, name: string, bubbles: boolean) {
+    // Pigeon Swarm: the page lets one key through. A key event is serialized
+    // with its key, and the listeners of a bubbling event sit on the root, so
+    // one key listener anywhere would carry every key typed in a secret field.
+    // Only Escape is sent; every other key event ends here, before any request.
+    if (event instanceof KeyboardEvent && event.key !== "Escape") {
+      return;
+    }
     const target = event.target!;
     const element = getTargetId(target)!;
     const contents = serializeEvent(event, target);

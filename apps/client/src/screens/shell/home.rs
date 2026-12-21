@@ -8,6 +8,7 @@ use super::Fixed;
 use super::handlers::ShellControl;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
+use crate::components::dialog::Opener;
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
 use crate::components::texts::texts;
@@ -34,14 +35,14 @@ pub fn Home(me: Option<Me>, empty: bool) -> Element {
                     p { class: "home-body", "{words.plain(key::QUIET_BODY)}" }
                 }
                 div { class: "home-actions",
-                    ActionButton {
+                    Opener {
                         form: ShellControl::AddContact.form().unwrap_or_default(),
                         kind: ButtonKind::Primary,
                         label: words.plain(key::ADD_CONTACT),
                         icon: IconName::Plus,
                     }
                     // Opens the add flow, whose column shows the own contact card.
-                    ActionButton {
+                    Opener {
                         form: ShellControl::ShareInvite.form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
                         label: words.plain(key::SHARE_INVITE),

@@ -87,6 +87,13 @@ pub enum Control {
     CheckSubmit,
     /// Check your notes: "Start again with a new seed".
     CheckStartAgain,
+    /// Check your notes: the Escape key. The step draws no button for it.
+    CheckCancel,
+    /// Check your notes, the question: "Keep going", the close button, the
+    /// backdrop.
+    CheckKeepGoing,
+    /// Check your notes, the question: "Stop setup".
+    CheckStop,
     /// Group did not match: "Show a new seed".
     MismatchNewSeed,
     /// Group did not match: "Cancel setup".
@@ -137,7 +144,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 48] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -161,6 +168,9 @@ impl Control {
         Self::SeedShownStop,
         Self::CheckSubmit,
         Self::CheckStartAgain,
+        Self::CheckCancel,
+        Self::CheckKeepGoing,
+        Self::CheckStop,
         Self::MismatchNewSeed,
         Self::MismatchCancel,
         Self::MismatchKeepGoing,
@@ -212,6 +222,9 @@ impl Control {
             Self::SeedShownStop => "seed-shown-stop",
             Self::CheckSubmit => "check-submit",
             Self::CheckStartAgain => "check-start-again",
+            Self::CheckCancel => "check-cancel",
+            Self::CheckKeepGoing => "check-keep-going",
+            Self::CheckStop => "check-stop",
             Self::MismatchNewSeed => "mismatch-new-seed",
             Self::MismatchCancel => "mismatch-cancel",
             Self::MismatchKeepGoing => "mismatch-keep-going",
@@ -353,6 +366,9 @@ fn dispatch(
         | Control::SeedShownKeepGoing
         | Control::SeedShownStop
         | Control::CheckStartAgain
+        | Control::CheckCancel
+        | Control::CheckKeepGoing
+        | Control::CheckStop
         | Control::MismatchNewSeed
         | Control::MismatchCancel
         | Control::MismatchKeepGoing
@@ -410,6 +426,9 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::SeedShownKeepGoing => Event::SeedShown(SeedShownEvent::KeepGoing),
         Control::SeedShownStop => Event::SeedShown(SeedShownEvent::StopSetup),
         Control::CheckStartAgain => Event::Check(CheckEvent::StartAgainPressed),
+        Control::CheckCancel => Event::Check(CheckEvent::CancelPressed),
+        Control::CheckKeepGoing => Event::Check(CheckEvent::KeepGoing),
+        Control::CheckStop => Event::Check(CheckEvent::StopSetup),
         Control::MismatchNewSeed => Event::Mismatch(MismatchEvent::ShowNewSeedPressed),
         Control::MismatchCancel => Event::Mismatch(MismatchEvent::CancelPressed),
         Control::MismatchKeepGoing => Event::Mismatch(MismatchEvent::KeepGoing),

@@ -13,7 +13,7 @@ use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
 use super::parts::PersonNote;
-use super::{Fixed, parts::LineView};
+use super::{Desk, Fixed, parts::LineView};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
@@ -47,6 +47,7 @@ pub fn DeleteModal(removal: Removal, rows: Vec<ContactLine>) -> Element {
 /// "Delete {name}?"; `fault` says why the last try failed.
 #[component]
 fn Ask(name: UserText, fault: Option<DeleteFault>, busy: bool) -> Element {
+    let desk = use_context::<Desk>();
     let words = texts();
     let cancel = ShellControl::DeleteCancel.form().unwrap_or_default();
     let note = PersonNotice::new(
@@ -59,6 +60,7 @@ fn Ask(name: UserText, fault: Option<DeleteFault>, busy: bool) -> Element {
             title: words.attribute(key::TITLE, &Named, &[name.clone()]),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
+            on_escape: move |()| desk.press(ShellControl::DeleteCancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel,

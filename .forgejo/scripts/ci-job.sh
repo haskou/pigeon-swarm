@@ -126,14 +126,14 @@ run_public_api_keys() {
 }
 
 # The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
-# $1 run name, $2 tree hash.
+# $1 run name, $2 tree hash, $3 scope (`client`: only the client flow; anything else, or none: every runner, the gate of a milestone included).
 run_e2e_host_step() {
-    local lock rc=0 container script
+    local lock rc=0 container script scope=${3:-all}
     lock=$(git rev-parse --path-format=absolute --git-common-dir)/pigeon-e2e-host-step.lock || return 1
     # The body runs once under the lock for every runner but F06 (phase main) and once more for F06 (phase f06); between them the step holds no lock.
     # shellcheck disable=SC2016 # the body is expanded by its own bash
     script='
-ps=$1 hash=$2 phase=$3 rc=0
+ps=$1 hash=$2 phase=$3 scope=$4 rc=0
 scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }
 out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
@@ -142,9 +142,10 @@ tree start || { echo "e2e host step: VOID, the tree is not the one the gate run 
 keep=(PATH="$PATH" HOME="$HOME")
 for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS DEV_SCCACHE; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
 source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
-mapfile -t runners < <(gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)
+mapfile -t runners < <(GS_E2E_SCOPE=$scope gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)
+[ "${#runners[@]}" -gt 0 ] || { echo "e2e host step: refused, scope $scope selects no runner"; exit 1; }
 names=; for run in "${runners[@]}"; do names+=" $(basename "$(dirname "$run")")"; done
-echo "e2e host step: runners ${#runners[@]}:$names"
+echo "e2e host step: scope $scope, runners ${#runners[@]}:$names"
 for run in "${runners[@]}"; do
   name=$(basename "$(dirname "$run")")
   vol=pigeon-$ps-e2e-other
@@ -163,13 +164,19 @@ for run in "${runners[@]}"; do
 done
 tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
 echo "e2e host step: exit $rc"; exit $rc'
-    "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" main || rc=1
+    "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" main "$scope" || rc=1
     # F06 builds on the volume of this run, which its mutant container uses for hours: it waits for that container with no lock held, so the e2e step of another run never waits behind it.
-    if [[ -f e2e/flows/f06_link_device/run.sh ]]; then
+    if [[ $scope != client && -f e2e/flows/f06_link_device/run.sh ]]; then
         for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done
-        "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" f06 || rc=1
+        "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" f06 "$scope" || rc=1
     fi
     return "$rc"
+}
+
+# The scope of the e2e step that a summary asks for: `client` only when exactly one select line exists and it holds the exact `runners=client` word,
+# anything else (a missing, edited or repeated line included) is every runner.
+e2e_scope_of() {
+    if [[ $(grep -c '^select: the e2e host step is required' "$1") -eq 1 ]] && grep -qE '^select: the e2e host step is required \(runners=client\)' "$1"; then echo client; else echo all; fi
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -241,7 +248,7 @@ group_run() {
                 hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')
                 if [[ -n $hash ]]; then
                     say "e2e host step starts beside the gate run, log $e2e_log"
-                    run_e2e_host_step "$ps" "$hash" >"$e2e_log" 2>&1 &
+                    run_e2e_host_step "$ps" "$hash" "$(e2e_scope_of "$summary")" >"$e2e_log" 2>&1 &
                     e2e_pid=$! e2e_hash=$hash
                 fi
             fi
@@ -311,7 +318,7 @@ group_run() {
     fi
     if grep -q '^HOST-STEP-PENDING: e2e' "$summary"; then
         if [[ -n $e2e_pid ]]; then [[ $e2e_rc -eq 0 && $e2e_hash == "$hash" ]] || host_rc=1
-        else run_e2e_host_step "$ps" "$hash" || host_rc=1
+        else run_e2e_host_step "$ps" "$hash" "$(e2e_scope_of "$summary")" || host_rc=1
         fi
     fi
 

@@ -15,7 +15,7 @@ use super::{Act, Flow, NoticeBox, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::Chip;
-use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::note::{Note, NoteKind};
@@ -29,16 +29,18 @@ use crate::text::common::words as common;
 use crate::text::first_run::{protect as key, steps, unlock as unlock_key};
 
 /// The question "Use password only?" over a screen. The safe answer is
-/// "Cancel": it has the focus, and the close button and the backdrop give it
-/// too. Only "Use password only" lowers the protection.
+/// "Cancel": it has the focus, and the close button, the backdrop and the
+/// Escape key give it too. Only "Use password only" lowers the protection.
 #[component]
 pub(crate) fn LowerTierDialog(cancel: Control, confirm: Control) -> Element {
+    let flow = use_context::<Flow>();
     let words = texts();
     rsx! {
         Dialog {
             title: words.plain(key::LOWER_TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel.form(),
+            on_escape: move |()| flow.press(cancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel.form(),
@@ -125,7 +127,7 @@ pub fn ProtectView(state: Protect, generation: u64, offered: Option<Tier>) -> El
         (Control::ProtectBack, common::BACK, common::CONTINUE)
     };
     rsx! {
-        GateCard { width: GateWidth::Regular,
+        GateCard { width: GateWidth::Regular, inert: dialog,
             StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Protect)) }
             GateTitle { text: words.plain(key::TITLE) }
             if let Some((kind, label, icon)) = offered.map(|tier| level(&words, tier)) {
@@ -177,7 +179,7 @@ pub fn ProtectView(state: Protect, generation: u64, offered: Option<Tier>) -> El
                     }
                     Footer {
                         start: rsx! {
-                            ActionButton {
+                            Opener {
                                 form: second.form(),
                                 kind: ButtonKind::Ghost,
                                 label: words.plain(second_label),

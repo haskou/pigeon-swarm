@@ -19,6 +19,7 @@ use super::handlers::ShellControl;
 use super::parts::{LineView, PersonNote, chip_icon, chip_kind};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::Chip;
+use crate::components::dialog::use_return;
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
@@ -230,22 +231,27 @@ fn Row(
     #[props(default)] marker: Option<&'static str>,
 ) -> Element {
     let unavailable = marker.map(|_| "true");
+    let back = use_return(control.form());
     rsx! {
-        button {
-            r#type: "submit",
-            class: "details-row",
-            form: control.form(),
-            "aria-disabled": unavailable,
-            "aria-describedby": marker,
-            span { class: "details-row-title",
-                LineView { line: title, name }
-            }
-            if let Some(line) = line {
-                span { class: "details-row-line", "{texts().plain(line)}" }
-            }
-            if let Some((line, named)) = named_line {
-                span { class: "details-row-line",
-                    LineView { line: Line::Named(line), name: named }
+        for epoch in [back.key] {
+            button {
+                key: "{epoch}",
+                r#type: "submit",
+                class: "details-row",
+                form: control.form(),
+                autofocus: back.autofocus,
+                "aria-disabled": unavailable,
+                "aria-describedby": marker,
+                span { class: "details-row-title",
+                    LineView { line: title, name: name.clone() }
+                }
+                if let Some(line) = line {
+                    span { class: "details-row-line", "{texts().plain(line)}" }
+                }
+                if let Some((line, named)) = named_line.clone() {
+                    span { class: "details-row-line",
+                        LineView { line: Line::Named(line), name: named }
+                    }
                 }
             }
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
-# The path tables of the card tier: which paths a family, the fuzz run, the cross-namespace reminder and the compile-fail run of the secret types read,
+# The path tables of the card tier: which paths a family, the fuzz run, the group-run cross-ns selection and the compile-fail run of the secret types read,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 

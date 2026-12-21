@@ -7,9 +7,10 @@ use dioxus::prelude::*;
 
 use super::cancel_dialog::CancelDialog;
 use super::handlers::Control;
-use super::{Act, NoticeBox};
+use super::{Act, Flow, NoticeBox};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
+use crate::components::dialog::{EscapeScope, Opener};
 use crate::components::gate::{Footer, GateCard, GateTitle, GateWidth, StepLine};
 use crate::components::texts::texts;
 use crate::model::first_run::MismatchStep;
@@ -20,31 +21,34 @@ use crate::text::first_run::{check as key, steps};
 /// The screen in the state `state`.
 #[component]
 pub fn MismatchView(state: MismatchStep) -> Element {
+    let flow = use_context::<Flow>();
     let words = texts();
     let asked = match state {
         MismatchStep::Shown => false,
         MismatchStep::CancelAsked => true,
     };
     rsx! {
-        GateCard { width: GateWidth::Regular,
-            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
-            GateTitle { text: words.plain(key::MISMATCH_TITLE) }
-            NoticeBox { notice: notices::MISMATCH }
-            Footer {
-                start: rsx! {
-                    ActionButton {
-                        form: Control::MismatchCancel.form(),
-                        kind: ButtonKind::Ghost,
-                        label: words.plain(common::CANCEL_SETUP),
-                    }
-                },
-                end: rsx! {
-                    ActionButton {
-                        form: Control::MismatchNewSeed.form(),
-                        kind: ButtonKind::Primary,
-                        label: words.plain(key::SHOW_A_NEW_SEED),
-                    }
-                },
+        EscapeScope { active: !asked, on_escape: move |()| flow.press(Control::MismatchCancel),
+            GateCard { width: GateWidth::Regular, inert: asked,
+                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
+                GateTitle { text: words.plain(key::MISMATCH_TITLE) }
+                NoticeBox { notice: notices::MISMATCH }
+                Footer {
+                    start: rsx! {
+                        Opener {
+                            form: Control::MismatchCancel.form(),
+                            kind: ButtonKind::Ghost,
+                            label: words.plain(common::CANCEL_SETUP),
+                        }
+                    },
+                    end: rsx! {
+                        ActionButton {
+                            form: Control::MismatchNewSeed.form(),
+                            kind: ButtonKind::Primary,
+                            label: words.plain(key::SHOW_A_NEW_SEED),
+                        }
+                    },
+                }
             }
         }
         Act { control: Control::MismatchCancel }

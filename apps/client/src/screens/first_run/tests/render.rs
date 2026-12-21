@@ -1017,7 +1017,13 @@ fn protect_is_off_while_the_backend_checks_the_password() {
 #[test]
 fn the_gate_says_what_the_seed_is_and_shows_none() {
     let html = draw(gate(), with_node());
-    assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
+    assert!(
+        opens_with(
+            &html,
+            "<div class=\"escape-scope\" tabindex=\"-1\" autofocus=true><section class=\"gate\">"
+        ),
+        "{html}"
+    );
     assert!(html.contains(&step_line("Step 3 of 5")), "{html}");
     assert!(html.contains(&title("Your recovery seed")), "{html}");
     assert!(html.contains(&body("This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can.")), "{html}");
@@ -1149,7 +1155,7 @@ fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
     assert!(
         opens_with(
             &html,
-            "<div class=\"seed-stage\"><section class=\"gate gate-600\">"
+            "<div class=\"seed-stage\"><div class=\"escape-scope\" tabindex=\"-1\" autofocus=true><section class=\"gate gate-600\">"
         ),
         "{html}"
     );
@@ -1270,6 +1276,32 @@ fn the_question_over_the_seed_covers_it() {
     );
 }
 
+/// The seed cannot be selected, copied by a select-all or dragged out
+/// (SEC-03): its node carries the class `seed`, and the rule of that class
+/// turns selection and dragging off. Nothing inside it turns selection back on.
+#[test]
+fn the_shown_seed_cannot_be_selected_or_dragged() {
+    let html = Run::with_seed_shown(with_node()).html();
+    assert!(
+        html.contains("<div class=\"seed\"><ol class=\"seed-grid\">"),
+        "the seed is drawn inside the node of the class seed: {html}"
+    );
+    let sheet = sheet();
+    assert_declares(
+        &rule(&sheet, ".seed"),
+        &[
+            "-webkit-user-select: none",
+            "user-select: none",
+            "-webkit-user-drag: none",
+        ],
+        ".seed",
+    );
+    for selector in [".seed-grid", ".seed-group", ".seed-number", ".seed-chars"] {
+        let rule = rule(&sheet, selector);
+        assert_sets_none(&rule, &["user-select", "-webkit-user-select"], selector);
+    }
+}
+
 #[test]
 fn the_seed_screen_shows_no_seed_that_was_not_revealed() {
     // A state alone never brings a seed on screen: only the press of "Show my
@@ -1328,7 +1360,11 @@ fn check_asks_for_one_group_and_warns_before_the_answer() {
     assert!(html.contains(&main_button("Check")), "{html}");
     assert_eq!(
         forms(&html),
-        forms_of(&[Control::CheckSubmit, Control::CheckStartAgain])
+        forms_of(&[
+            Control::CheckSubmit,
+            Control::CheckStartAgain,
+            Control::CheckCancel
+        ])
     );
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("seed-grid"), "{html}");
@@ -1343,6 +1379,7 @@ fn check_marks_an_answer_of_the_wrong_shape_and_shows_the_field_on_request() {
             group: group(16),
             malformed: true,
             reveal: true,
+            asked: false,
         }),
         with_node(),
     );
@@ -2242,6 +2279,48 @@ fn a_choice_control_covers_its_card() {
         ],
         selector,
     );
+}
+
+/// "Done" ends the step "How people see you". Its card is the design's: 18
+/// pixels between its parts, 8 between the three choices, 36 above and
+/// below. With those values "Done" ends within
+/// a window of 1440 by 856 (measured in a replica page of the style sheet: its
+/// bottom edge is at 800 with the system login and at 840 under the banner of a
+/// password-only device), and a fault note only makes the window scroll to it.
+/// A style edit that grows a part moves "Done" out of view.
+#[test]
+fn the_last_step_keeps_the_design_spacing_and_ends_with_done() {
+    let sheet = sheet();
+    assert_declares(
+        &rule(&sheet, ".gate"),
+        &["gap: 18px", "padding: 36px 40px"],
+        ".gate",
+    );
+    assert_declares(&rule(&sheet, ".stack"), &["gap: 18px"], ".stack");
+    assert_declares(&rule(&sheet, ".find"), &["gap: 8px"], ".find");
+    assert_declares(
+        &rule(&sheet, ".radio-card"),
+        &["gap: 12px", "padding: 12px 14px"],
+        ".radio-card",
+    );
+    let html = draw(names(None, None), opened(Tier::PasswordOnly));
+    let at = |needle: &str| {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("no {needle} in {html}"))
+    };
+    let parts = [
+        at("id=\"field-display-name\""),
+        at("id=\"field-username\""),
+        at("class=\"find\""),
+        at("value=\"by-name\""),
+        at(&main_button("Done")),
+    ];
+    assert!(parts.is_sorted(), "{parts:?} in {html}");
+    // Nothing follows the button but the closing of its footer, form, card,
+    // window, stage and frame.
+    let after_done = &html[at(&main_button("Done"))..];
+    assert!(!after_done.contains("class=\"note"), "{html}");
+    assert!(!after_done.contains("<p"), "{html}");
 }
 
 #[test]

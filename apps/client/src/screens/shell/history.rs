@@ -17,7 +17,7 @@ use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
@@ -49,10 +49,10 @@ pub fn FullNotice(kind: Full) -> Element {
                 p { class: "note-title", "{words.plain(notice.title)}" }
                 p { class: "note-text", "{words.plain(notice.text)}" }
                 div { class: "note-actions",
-                    Button {
+                    Opener {
                         kind: ButtonKind::Neutral,
                         label: words.plain(label),
-                        form: first.form(),
+                        form: first.form().unwrap_or_default(),
                         small: true,
                     }
                     Button {
@@ -109,6 +109,7 @@ fn Choose(rows: Vec<ContactLine>) -> Element {
             title: words.plain(erase::PICK_TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel_form(),
+            on_escape: move |()| desk.press(ShellControl::EraseCancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel_form(),
@@ -162,12 +163,14 @@ fn Who(row: ContactLine, size: AvatarSize) -> Element {
 /// last try failed.
 #[component]
 fn Ask(row: Option<ContactLine>, fault: Option<ClearFault>, busy: bool) -> Element {
+    let desk = use_context::<Desk>();
     let words = texts();
     rsx! {
         Dialog {
             title: words.plain(erase::TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel_form(),
+            on_escape: move |()| desk.press(ShellControl::EraseCancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel_form(),

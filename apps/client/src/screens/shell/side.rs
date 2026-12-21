@@ -7,6 +7,7 @@ use super::handlers::{ShellControl, row_form};
 use super::{Desk, Fixed};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
+use crate::components::dialog::use_return;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
@@ -48,18 +49,23 @@ pub(super) fn own_name(me: Option<&Me>) -> UserText {
 pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<AccountKey>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
+    let new_message = use_return(ShellControl::NewMessage.form());
     let rows = contacts.rows.clone();
     rsx! {
         aside { class: "side",
             div { class: "side-head",
                 h2 { class: "side-title", "{words.plain(key::DIRECT_MESSAGES)}" }
                 // "New message" opens the add flow: a chat starts with a contact.
-                button {
-                    r#type: "submit",
-                    class: "icon-button",
-                    form: ShellControl::NewMessage.form(),
-                    "aria-label": words.plain(key::NEW_MESSAGE),
-                    Icon { name: IconName::Plus, size: IconSize::Px24 }
+                for epoch in [new_message.key] {
+                    button {
+                        key: "{epoch}",
+                        r#type: "submit",
+                        class: "icon-button",
+                        form: ShellControl::NewMessage.form(),
+                        autofocus: new_message.autofocus,
+                        "aria-label": words.plain(key::NEW_MESSAGE),
+                        Icon { name: IconName::Plus, size: IconSize::Px24 }
+                    }
                 }
                 Fixed { control: ShellControl::NewMessage }
             }

@@ -14,25 +14,32 @@
 //! it. The root draws the seed screen itself, as a plain function that is
 //! handed the node for that one draw.
 //!
-//! The page listens for `submit`, `toggle`, `copy` and `cut`, and for nothing
-//! else: with any other listener the page script would send what is typed in a
-//! password field before its form is submitted. `copy` and `cut` carry no
-//! data. The root hears both on every screen and stops them while a seed is
-//! on screen.
+//! The page listens for `submit`, `toggle`, `copy`, `cut` and `keydown`, and
+//! for nothing else: with any other listener the page script would send what
+//! is typed in a password field before its form is submitted. `keydown` is
+//! heard in an open dialog and, before one is open, by the Escape scope of the
+//! seed gate, the shown seed, the check and the mismatch screens, which
+//! presses the cancel control of the screen. `copy` and `cut` carry no data;
+//! the page script lets only the Escape key through, so `keydown` carries no
+//! character either. The root hears `copy` and `cut` on every screen and stops
+//! them while a seed is on screen.
 
 use std::rc::Rc;
 
+use dioxus::html::SerializedFormData;
 use dioxus::prelude::*;
 
 use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
+use crate::components::dialog::use_focus_return;
 use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, NodeFor, NodeStep, Outcome, Session, Stage, WelcomeEvent,
+    Effect, Event, Finishing, FirstRun, MismatchStep, NodeFor, NodeStep, Outcome, Protect,
+    SeedGate, SeedShown, Session, Stage, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, Tier};
 
@@ -123,6 +130,14 @@ impl Flow {
         self.submit.call((control, event.data()));
     }
 
+    /// The use of the control `control` that takes no field, as the key
+    /// Escape does it in a dialog: the same handler as the submit of its form,
+    /// with the data of an empty form.
+    pub(crate) fn press(self, control: Control) {
+        let form = FormData::new(SerializedFormData::new(String::new(), Vec::new()));
+        self.submit.call((control, Rc::new(form)));
+    }
+
     /// Show or Hide of the secret field `which`. The event carries no data.
     pub(crate) fn toggle(self, which: Toggle) {
         self.toggle.call(which);
@@ -206,6 +221,38 @@ pub fn launch(mut model: Signal<FirstRun>, backend: Rc<dyn FirstRunBackend>) {
     });
 }
 
+/// `true` while a question covers the screen of `stage`: the one place that
+/// knows which states draw a dialog. The step views draw the dialog from the
+/// same state, and a render test holds the two in step.
+const fn dialog_open(stage: &Stage) -> bool {
+    match stage {
+        Stage::SeedGate(SeedGate::CancelAsked { .. })
+        | Stage::SeedShown(SeedShown::CancelAsked { .. })
+        | Stage::Mismatch(MismatchStep::CancelAsked) => true,
+        Stage::CheckNotes(notes) => notes.asked,
+        Stage::Protect(Protect::Editing(form)) => form.dialog,
+        Stage::Finishing(Finishing::CreateFailed { dialog, .. }) => *dialog,
+        Stage::Protect(Protect::Reading | Protect::Checking)
+        | Stage::SeedGate(SeedGate::Idle { .. })
+        | Stage::SeedShown(SeedShown::Shown { .. })
+        | Stage::Mismatch(MismatchStep::Shown)
+        | Stage::Finishing(
+            Finishing::Creating
+            | Finishing::Publishing
+            | Finishing::Opening
+            | Finishing::NodeFault { .. }
+            | Finishing::NotPublishable { .. }
+            | Finishing::OpenFailed(_),
+        )
+        | Stage::Welcome(_)
+        | Stage::ExistingAccount
+        | Stage::Node(_)
+        | Stage::Names(_)
+        | Stage::Ready(_)
+        | Stage::Unlock(_) => false,
+    }
+}
+
 /// The banner the protection `tier` asks for at the top of the window.
 const fn banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
@@ -263,9 +310,13 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     // The place of the seed node. No signal, so writing it marks nothing
     // dirty; and no context value, so only this scope reaches it.
     let slot = use_hook(|| Rc::new(SeedSlot::empty()));
+    // Which control opened the open dialog, so the focus goes back to it.
+    let focus = use_focus_return(dialog_open(model.read().stage()));
+    use_context_provider(|| focus);
     let submit = use_callback({
         let (backend, slot) = (Rc::clone(&backend), Rc::clone(&slot));
         move |(control, form): (Control, Rc<FormData>)| {
+            focus.pressed(Some(control.form()));
             let job = handlers::handle(
                 control,
                 &mut model.write(),

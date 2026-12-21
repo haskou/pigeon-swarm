@@ -37,6 +37,7 @@ use crate::text::{Message, Named, UserText};
 /// The add flow `flow`, with the own card `card` beside it.
 #[component]
 pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
+    let desk = use_context::<Desk>();
     let words = texts();
     let actions = actions(&flow.phase);
     rsx! {
@@ -44,6 +45,8 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
             title: words.plain(text::TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: ShellControl::CloseAdd.form().unwrap_or_default(),
+            on_escape: move |()| desk.press(ShellControl::CloseAdd),
+            focus_close: true,
             actions,
             div { class: "add-columns",
                 div { class: "add-main",

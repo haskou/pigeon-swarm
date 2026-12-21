@@ -193,7 +193,7 @@ gs_group_path_class ()
     fi;
     case $path in 
         crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*)
-            # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
+            # The list of `gs_cross_ns_for_path`, plus the whole adapter folder and the daemon scripts (wider, never narrower).
             GS_CLASS_CROSS_NS=1
         ;;
     esac;

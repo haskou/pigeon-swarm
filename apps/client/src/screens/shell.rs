@@ -11,9 +11,10 @@
 //! Every control is the submit button of a form; six forms carry fields (the
 //! search, the pasted card, the typed number, the alias of a contact, the
 //! composer, the number of messages to keep). The page listens for `submit`,
-//! and for `copy` on the own card, which carries no data. A view draws the
-//! state it is handed and says which control was pressed or which form was
-//! sent; the handler runs in the root.
+//! for `copy` on the own card, which carries no data, and for `keydown` in an
+//! open dialog, where the page script lets only the Escape key through. A view
+//! draws the state it is handed and says which control was pressed or which
+//! form was sent; the handler runs in the root.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use pigeon_platform::utc_offset::UtcOffset;
 
 use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
+use crate::components::dialog::{inert, use_focus_return};
 use crate::components::marker::DevBuildNotice;
 use crate::components::rail::Rail;
 use crate::components::texts::{set_language, texts};
@@ -212,9 +214,13 @@ pub fn ShellView(
             spawn(shell_driver::pump(applier(shell, on_locked), backend));
         }
     });
+    // Which control opened the open dialog, so the focus goes back to it.
+    let focus = use_focus_return(shell.read().dialog_open());
+    use_context_provider(|| focus);
     let press = use_callback({
         let backend = Rc::clone(&backend);
         move |control: ShellControl| {
+            focus.pressed(control.form());
             if let Some(language) = handlers::language_of(control) {
                 let current = texts().language();
                 if handlers::choose_language(language, current, &*languages, &mut shell.write()) {
@@ -227,6 +233,7 @@ pub fn ShellView(
         }
     });
     let submit = use_callback(move |(form, data): (FieldForm, Rc<FormData>)| {
+        focus.pressed(Some(form.form()));
         let effect = handlers::submit(form, &data, &mut shell.write());
         perform(shell, on_locked, &backend, effect);
     });
@@ -242,6 +249,7 @@ pub fn ShellView(
     };
     let details_row = open_row.and_then(|account| state.row(account).cloned());
     let covered = state.add.is_some();
+    let behind_dialog = state.dialog_open();
     let chatting = matches!(
         (&state.main, &details_row),
         (Main::Conversation(_), Some(_))
@@ -259,6 +267,8 @@ pub fn ShellView(
                 if let Some(settings) = state.settings.clone() {
                     settings::SettingsPage { settings }
                 } else {
+                // Everything behind a dialog is inert: no focus, no press.
+                div { class: "shell-columns", "inert": inert(behind_dialog),
                 Rail {
                     form: ShellControl::Home.form().unwrap_or_default(),
                     label: words.plain(bar::HOME),
@@ -302,6 +312,7 @@ pub fn ShellView(
                             home::Home { me: state.me.clone(), empty }
                         },
                     }
+                }
                 }
                 if let Some(flow) = state.add.clone() {
                     add_modal::AddModal { flow, card: state.card.clone() }

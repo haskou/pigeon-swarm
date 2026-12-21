@@ -15,7 +15,7 @@ use crate::port::first_run::{
 use crate::screens::first_run::handlers::Control;
 
 /// The kinds of event a page of the client may listen for.
-const ALLOWED: [&str; 4] = ["copy", "cut", "submit", "toggle"];
+const ALLOWED: [&str; 5] = ["copy", "cut", "keydown", "submit", "toggle"];
 
 /// Checks that the page of `run` never asked for a kind outside the list.
 fn assert_allowed(run: &Run, at: &str) {
@@ -296,19 +296,25 @@ fn every_state_listens_only_for_the_closed_list_also_after_each_of_its_controls(
 
 #[test]
 fn a_screen_with_a_secret_field_hears_nothing_while_the_person_types() {
-    for (stage, toggles) in [(protect(None), 2), (check(), 1)] {
+    // The check screen has the Escape scope: its key listener hears Escape and
+    // nothing else (the page script drops every other key), so a character
+    // typed in the field reaches no handler.
+    for (stage, toggles, keydown) in [(protect(None), 2, 0), (check(), 1, 1)] {
         let run = Run::at(stage, with_node());
-        assert_eq!(
-            run.page.listener_kinds().into_iter().collect::<Vec<_>>(),
-            ALLOWED
-        );
+        let kinds = run.page.listener_kinds().into_iter().collect::<Vec<_>>();
+        if keydown == 0 {
+            assert_eq!(kinds, ["copy", "cut", "submit", "toggle"]);
+        } else {
+            assert_eq!(kinds, ["copy", "cut", "keydown", "submit", "toggle"]);
+        }
+        assert_eq!(run.page.listener_count("keydown"), keydown);
         // One Show control for each field, and Copy and Cut stopped on each;
         // the root of the flow hears the two as well.
         assert_eq!(run.page.listener_count("toggle"), toggles);
         assert_eq!(run.page.listener_count("copy"), toggles + 1);
         assert_eq!(run.page.listener_count("cut"), toggles + 1);
         for kind in [
-            "input", "change", "keydown", "keyup", "keypress", "click", "focus", "blur",
+            "input", "change", "keyup", "keypress", "click", "focus", "blur",
         ] {
             assert_eq!(run.page.listener_count(kind), 0, "{kind}");
         }

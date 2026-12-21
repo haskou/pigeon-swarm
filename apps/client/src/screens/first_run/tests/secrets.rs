@@ -239,6 +239,7 @@ fn a_group_of_the_wrong_shape_is_not_checked_and_costs_no_seed() {
                 group: group(7),
                 malformed: true,
                 reveal: false,
+                asked: false,
             }),
             "{typed:?}"
         );

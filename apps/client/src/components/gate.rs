@@ -4,6 +4,7 @@
 
 use dioxus::prelude::*;
 
+use super::dialog::inert as inert_attribute;
 use crate::text::Message;
 
 /// The drawn width of a gate card.
@@ -49,11 +50,12 @@ impl Align {
     }
 }
 
-/// The card. Its children are stacked with the gap of the design.
+/// The card. Its children are stacked with the gap of the design. `inert`
+/// makes the whole card take no focus and no press: a dialog is open over it.
 #[component]
-pub fn GateCard(width: GateWidth, children: Element) -> Element {
+pub fn GateCard(width: GateWidth, #[props(default)] inert: bool, children: Element) -> Element {
     rsx! {
-        section { class: width.class(), {children} }
+        section { class: width.class(), "inert": inert_attribute(inert), {children} }
     }
 }
 

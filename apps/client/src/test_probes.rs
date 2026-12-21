@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use dioxus::core::{AttributeValue, ElementId, Mutation};
+use dioxus::html::input_data::keyboard_types::{Code, Key, Location, Modifiers};
 use dioxus::html::{
     PlatformEventData, SerializedFormData, SerializedFormObject, SerializedHtmlEventConverter,
-    SerializedToggleData, set_event_converter,
+    SerializedKeyboardData, SerializedToggleData, set_event_converter,
 };
 use dioxus::prelude::*;
 
@@ -104,6 +105,22 @@ pub(crate) struct Page {
     /// A `details` element that asked for `toggle` and whose `summary` has not
     /// been named yet.
     unnamed_reveal: Option<ElementId>,
+    /// The value of every write of the `inert` attribute the page made, as the
+    /// window receives it.
+    inert_writes: Vec<AttributeValue>,
+}
+
+/// A key press of `key`, as the page script sends it: the key and nothing
+/// typed.
+pub(crate) fn key_press(key: Key) -> SerializedKeyboardData {
+    SerializedKeyboardData::new(
+        key,
+        Code::Unidentified,
+        Location::Standard,
+        false,
+        Modifiers::empty(),
+        false,
+    )
 }
 
 impl Page {
@@ -130,6 +147,7 @@ impl Page {
             ids: BTreeMap::new(),
             reveals: BTreeMap::new(),
             unnamed_reveal: None,
+            inert_writes: Vec::new(),
         };
         page.remember(&edits);
         page
@@ -153,6 +171,11 @@ impl Page {
                         self.unnamed_reveal = Some(*id);
                     }
                 }
+                Mutation::SetAttribute {
+                    name: "inert",
+                    value,
+                    ..
+                } => self.inert_writes.push(value.clone()),
                 Mutation::SetAttribute {
                     name: "id",
                     value: AttributeValue::Text(text),
@@ -183,6 +206,26 @@ impl Page {
         dioxus_ssr::render(&self.dom)
     }
 
+    /// How many writes of the `inert` attribute make an element inert by
+    /// mistake. The page script sets every attribute that is not one of its
+    /// boolean names with `setAttribute`, and a present `inert` attribute makes
+    /// its element inert whatever the text, so a `false` written, as a boolean
+    /// or as a text, is a screen that takes no press and no focus.
+    pub(crate) fn inert_set_to_false(&self) -> usize {
+        self.inert_writes
+            .iter()
+            .filter(|value| {
+                matches!(value, AttributeValue::Bool(false))
+                    || matches!(value, AttributeValue::Text(text) if text == "false")
+            })
+            .count()
+    }
+
+    /// How many times the page wrote the `inert` attribute.
+    pub(crate) fn inert_write_count(&self) -> usize {
+        self.inert_writes.len()
+    }
+
     /// The kinds of event the page has asked to hear so far.
     pub(crate) fn listener_kinds(&self) -> BTreeSet<&str> {
         self.listeners
@@ -210,6 +253,16 @@ impl Page {
             .map(|(_, id)| *id)
             .nth(nth)
             .unwrap_or_else(|| panic!("the page has no listener {nth} of kind {kind}"));
+        self.dispatch(kind, id, data)
+    }
+
+    /// As [`Page::send`], to the last listener of `kind` the page asked for:
+    /// the one of the dialog, which is drawn after the screen it covers.
+    pub(crate) fn send_last(&mut self, kind: &str, data: impl Any) -> bool {
+        let Some((_, id)) = self.listeners.iter().rev().find(|(name, _)| name == kind) else {
+            panic!("the page has no listener of kind {kind}");
+        };
+        let id = *id;
         self.dispatch(kind, id, data)
     }
 

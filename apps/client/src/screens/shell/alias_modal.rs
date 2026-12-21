@@ -75,6 +75,7 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
             title: words.attribute(key::TITLE, &Named, &[chose]),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
+            on_escape: move |()| desk.press(ShellControl::AliasCancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel,

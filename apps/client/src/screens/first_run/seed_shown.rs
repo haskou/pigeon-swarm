@@ -17,9 +17,9 @@ use dioxus::prelude::*;
 use super::cancel_dialog::CancelDialog;
 use super::handlers::Control;
 use super::{Act, Flow, NoticeBox, forms};
-use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{EscapeScope, Opener};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::texts::texts;
 use crate::model::first_run::SeedShown;
@@ -48,30 +48,32 @@ pub(super) fn seed_shown_view(state: SeedShown, flow: Flow, seed: Option<Element
     };
     rsx! {
         div { class: frame,
-            GateCard { width: GateWidth::Wide,
-                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Seed)) }
-                GateTitle { text: words.plain(key::TITLE) }
-                NoticeBox { notice: warning }
-                GateText { text: words.plain(key::SHOWN_BODY) }
-                div { class: "seed", {seed} }
-                p { class: "look-alikes", "{words.plain(key::LOOK_ALIKES)}" }
-                form {
-                    id: Control::SeedContinue.form(),
-                    // Continue is drawn off until the box is ticked.
-                    class: "stack gated",
-                    onsubmit: move |event: FormEvent| flow.submit(Control::SeedContinue, &event),
-                    Checkbox { name: forms::WRITTEN_DOWN, label: words.plain(key::WRITTEN_DOWN), required: true }
-                    Footer {
-                        start: rsx! {
-                            ActionButton {
-                                form: Control::SeedShownCancel.form(),
-                                kind: ButtonKind::Ghost,
-                                label: words.plain(common::CANCEL_SETUP),
-                            }
-                        },
-                        end: rsx! {
-                            Button { kind: ButtonKind::Primary, label: words.plain(common::CONTINUE) }
-                        },
+            EscapeScope { active: !covered, on_escape: move |()| flow.press(Control::SeedShownCancel),
+                GateCard { width: GateWidth::Wide, inert: covered,
+                    StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Seed)) }
+                    GateTitle { text: words.plain(key::TITLE) }
+                    NoticeBox { notice: warning }
+                    GateText { text: words.plain(key::SHOWN_BODY) }
+                    div { class: "seed", {seed} }
+                    p { class: "look-alikes", "{words.plain(key::LOOK_ALIKES)}" }
+                    form {
+                        id: Control::SeedContinue.form(),
+                        // Continue is drawn off until the box is ticked.
+                        class: "stack gated",
+                        onsubmit: move |event: FormEvent| flow.submit(Control::SeedContinue, &event),
+                        Checkbox { name: forms::WRITTEN_DOWN, label: words.plain(key::WRITTEN_DOWN), required: true }
+                        Footer {
+                            start: rsx! {
+                                Opener {
+                                    form: Control::SeedShownCancel.form(),
+                                    kind: ButtonKind::Ghost,
+                                    label: words.plain(common::CANCEL_SETUP),
+                                }
+                            },
+                            end: rsx! {
+                                Button { kind: ButtonKind::Primary, label: words.plain(common::CONTINUE) }
+                            },
+                        }
                     }
                 }
             }

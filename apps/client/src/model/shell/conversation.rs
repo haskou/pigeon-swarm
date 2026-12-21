@@ -24,6 +24,9 @@
 //! - The composer form is rebuilt only after a submit the model took: a
 //!   message that arrives, a page read again, a delivery that changes or a
 //!   send that fails never wipes half-typed text.
+//! - A dialog holds the whole screen: while one is open ([`Shell::dialog_open`])
+//!   no message is sent, no send is retried and the open chat does not change,
+//!   so the rule does not rest on the page behind the dialog being inert.
 //! - Two refusals protect the person and ask the port for nothing: a
 //!   verified contact whose keys changed (sending is paused), and a history
 //!   this device cannot read (sending is off). A contact held with no card it
@@ -35,6 +38,7 @@ use super::add::AddPhase;
 use super::contacts::heard_from;
 use super::details::Details;
 use super::full::Full;
+use super::keep::Save;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
@@ -417,6 +421,31 @@ impl Shell {
             .is_some_and(|rows| rows.iter().any(|row| row.source == Some(at)))
     }
 
+    /// `true` while a dialog is open over the shell: the add flow, the
+    /// deletion of a history or of a contact, the alias of a contact, or the
+    /// confirmation of the retention on the settings page.
+    #[must_use]
+    pub const fn dialog_open(&self) -> bool {
+        let confirming = match &self.settings {
+            Some(settings) => matches!(settings.save, Save::Confirming(_)),
+            None => false,
+        };
+        self.add.is_some()
+            || self.erase.is_some()
+            || self.removal.is_some()
+            || self.alias.is_some()
+            || confirming
+    }
+
+    /// Whether the person may act on a conversation now: not while a dialog
+    /// is open.
+    fn no_dialog(&self) -> Result<(), Refusal> {
+        if self.dialog_open() {
+            return Err(Refusal::Unexpected);
+        }
+        Ok(())
+    }
+
     /// The open conversation.
     const fn chat(&self) -> Option<&Conversation> {
         match &self.main {
@@ -445,6 +474,7 @@ impl Shell {
 
 /// The row of a contact in the side column: its conversation.
 pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
+    shell.no_dialog()?;
     if !shell.holds(account) {
         return Err(Refusal::Unexpected);
     }
@@ -471,6 +501,7 @@ pub(super) fn send_message(shell: &Shell) -> Step {
         }
         return Ok(next.opening(added.contact.account));
     }
+    shell.no_dialog()?;
     match &shell.main {
         Main::Contact(details) if shell.holds(details.account) => {
             Ok(shell.opening(details.account))
@@ -516,6 +547,7 @@ pub(super) fn older(shell: &Shell) -> Step {
 /// message now; else why not. The two refusals ask the port for nothing.
 /// A send that runs does not keep the composer busy: the next one queues.
 fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
+    shell.no_dialog()?;
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
     let row = shell.row(chat.with).ok_or(Refusal::Unexpected)?;
     match chat.gate(row) {

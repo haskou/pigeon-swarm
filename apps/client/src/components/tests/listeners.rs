@@ -3,7 +3,9 @@
 //!
 //! The page script sends the values of a form with every click, input, change
 //! and key event once any element listens for that kind, for the life of the
-//! page. So the whole set of components may ask for four kinds only.
+//! page. So the whole set of components may ask for five kinds only: the
+//! fifth, `keydown`, is the Escape key of a dialog or of the Escape scope of a
+//! screen, and the page script lets no other key through.
 
 use dioxus::prelude::*;
 
@@ -72,6 +74,7 @@ fn everything() -> Element {
             title: msg("Dialog"),
             backdrop: Backdrop::Opaque,
             dismiss: "back",
+            on_escape: |()| {},
             actions: rsx! { ActionButton { form: "back", kind: ButtonKind::Primary, label: msg("Stay") } },
             p { "Body" }
         }
@@ -94,11 +97,11 @@ fn everything() -> Element {
 }
 
 #[test]
-fn all_components_together_listen_for_four_kinds_of_event_only() {
+fn all_components_together_listen_for_five_kinds_of_event_only() {
     let page = Page::open(everything);
     assert_eq!(
         page.listener_kinds().into_iter().collect::<Vec<_>>(),
-        ["copy", "cut", "submit", "toggle"]
+        ["copy", "cut", "keydown", "submit", "toggle"]
     );
 }
 

@@ -7,6 +7,7 @@ mod card;
 mod composer;
 mod contacts;
 mod conversation;
+mod dialog;
 mod erase;
 mod full;
 mod keep;

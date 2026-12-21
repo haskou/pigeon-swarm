@@ -170,6 +170,7 @@ fn the_title_of_a_dialog_shows_a_payload_as_text() {
                 title,
                 backdrop: Backdrop::Opaque,
                 dismiss: "stay",
+                on_escape: |()| {},
                 actions: rsx! { "actions" },
                 p { "body" }
             }
@@ -185,6 +186,7 @@ fn the_body_of_a_dialog_shows_a_payload_as_text() {
                 title: msg("Title"),
                 backdrop: Backdrop::SeeThrough,
                 dismiss: "stay",
+                on_escape: |()| {},
                 actions: rsx! { "actions" },
                 p { "{text}" }
             }

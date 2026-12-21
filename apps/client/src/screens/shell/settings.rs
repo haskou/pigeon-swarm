@@ -18,7 +18,7 @@ use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellContro
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::dialog::{Backdrop, Dialog, Opener, inert};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::radio::{ChoiceCard, RadioCard};
@@ -63,7 +63,7 @@ pub fn SettingsPage(settings: KeepPage) -> Element {
     };
     rsx! {
         div { class: "settings",
-            aside { class: "settings-menu",
+            aside { class: "settings-menu", "inert": inert(confirming.is_some()),
                 Menu { current: settings.page }
                 Button {
                     kind: ButtonKind::Ghost,
@@ -72,7 +72,7 @@ pub fn SettingsPage(settings: KeepPage) -> Element {
                 }
                 Fixed { control: ShellControl::SettingsBack }
             }
-            main { class: "settings-main",
+            main { class: "settings-main", "inert": inert(confirming.is_some()),
                 h1 { class: "settings-title", "{title}" }
                 match settings.page {
                     Page::Privacy => rsx! {
@@ -318,7 +318,8 @@ fn KeepForm(settings: KeepPage) -> Element {
                     }
                     p { class: "field-help", "{words.plain(keep::FREE_NOTE)}" }
                 }
-                Button {
+                Opener {
+                    form: FieldForm::Keep.form(),
                     kind: ButtonKind::Primary,
                     label: words.plain(keep::SAVE),
                     busy: saving || !loaded,
@@ -340,6 +341,7 @@ fn KeepForm(settings: KeepPage) -> Element {
 /// The confirmation of a retention that deletes older messages.
 #[component]
 fn Confirm(count: u32) -> Element {
+    let desk = use_context::<Desk>();
     let words = texts();
     let cancel = ShellControl::KeepCancel.form().unwrap_or_default();
     rsx! {
@@ -347,6 +349,7 @@ fn Confirm(count: u32) -> Element {
             title: words.words(keep::CONFIRM_TITLE, &Figured { count: u64::from(count) }),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
+            on_escape: move |()| desk.press(ShellControl::KeepCancel),
             actions: rsx! {
                 ActionButton {
                     form: cancel,

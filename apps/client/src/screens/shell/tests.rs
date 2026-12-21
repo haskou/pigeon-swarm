@@ -8,6 +8,7 @@ mod alias;
 mod conversation;
 mod delete;
 mod details;
+mod dialogs;
 mod drafts;
 mod history;
 mod language;

@@ -754,99 +754,31 @@ case_44_a_red_selector_self_test_turns_guards_card_red() {
     [[ $(head -n 1 <<<"$dry") == 'bash tools/dev/guards-select-selftest.sh' ]] || fail "44: the first step of guards-card is not the self-test: $dry"
 }
 
-# --- cases 51-54: the cross-namespace reminder ----------------------------------------------
-# remind_lines: how many REMIND lines of the cross-ns host step the last run printed.
-remind_lines() { grep -c '^guards-card: REMIND cross-ns ' <<<"$OUT" || true; }
-
+# --- case 51: the cross-namespace table (gs_cross_ns_for_path, read by the gate run) ----------------------------------------------
 expect_cross_ns() { # <path> <yes|no>
     local got=no
     if gs_cross_ns_for_path "$1"; then got=yes; fi
-    [[ $got == "$2" ]] || fail "reminder table: $(printf '%q' "$1") answers $got, want $2"
+    [[ $got == "$2" ]] || fail "cross-ns table: $(printf '%q' "$1") answers $got, want $2"
 }
-case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
+case_51_the_cross_ns_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
     # The table of the selector under test (a planted copy during the controls), not of the sourced one.
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
-    expect_cross_ns Cargo.lock yes
-    expect_cross_ns Cargo.toml yes
-    expect_cross_ns crates/platform/Cargo.toml yes
-    expect_cross_ns crates/sdk/Cargo.toml yes
-    expect_cross_ns apps/client/Cargo.toml yes
-    expect_cross_ns crates/secret-bus/src/bus.rs yes
-    expect_cross_ns crates/secret-bus/src/bus/first_call.rs yes
-    expect_cross_ns crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs yes
-    expect_cross_ns tools/dev/secret-service/cross-ns.sh yes
-    expect_cross_ns tools/dev/secret-service/cross-ns-daemons.sh yes
-    expect_cross_ns tools/dev/secret-service/count-check.sh yes
-    expect_cross_ns tools/dev/secret-service/run.sh no
-    expect_cross_ns crates/net/src/cross_namespace.rs no
-    expect_cross_ns docs/dev.md no
-    expect_cross_ns docs/adr/0008-factor-port.md no
-    expect_cross_ns crates/platform/src/keystore/secret_service/other.rs no
-    expect_cross_ns crates/net/src/bus.rs no
-    expect_cross_ns crates/secret-bus-x/src/bus.rs no
-    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs no
-    expect_cross_ns tools/guards/Cargo.toml no
-    expect_cross_ns tools/dev/guards-select.sh no
-    # A shape the table cannot read asks for the host step, as the family table selects every family for it.
-    expect_cross_ns '' yes
-    expect_cross_ns /abs/path yes
-    expect_cross_ns ../up/path yes
-    expect_cross_ns 'a//b' yes
-    expect_cross_ns 'crates/' yes
-    expect_cross_ns ./a yes
-    expect_cross_ns a/./b yes
-    expect_cross_ns a/../b yes
-    expect_cross_ns a/. yes
-    expect_cross_ns a/.. yes
-    expect_cross_ns . yes
-    expect_cross_ns .. yes
-    expect_cross_ns / yes
-}
-case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else() {
     local path
-    for path in crates/secret-bus/src/bus.rs \
-        crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs \
-        tools/dev/secret-service/cross-ns.sh tools/dev/secret-service/cross-ns-daemons.sh \
-        tools/dev/secret-service/count-check.sh Cargo.lock Cargo.toml crates/net/Cargo.toml apps/client/Cargo.toml; do
-        new_repo
-        mkdir -p "$REPO/$(dirname "$path")"
-        printf 'more\n' >>"$REPO/$path"
-        run_selector
-        [[ $RC -eq 0 ]] || fail "52 $path: exit $RC, want 0: $OUT"
-        [[ $(remind_lines) -eq 2 ]] || fail "52 $path: want the reminder at the start and at the end, got $(remind_lines): $OUT"
-        grep -q "^guards-card: REMIND cross-ns ($(printf '%q' "$path")): host step, run by hand: " <<<"$OUT" || fail "52 $path: the reminder does not name the path: $OUT"
-        grep -q 'cross-ns.sh --prefix pigeon-<card>' <<<"$OUT" || fail "52 $path: the reminder does not carry the host command: $OUT"
-        [[ $(tail -n 1 <<<"$OUT") == "guards-card: REMIND cross-ns "* ]] || fail "52 $path: the last line is not the reminder: $OUT"
+    for path in Cargo.lock Cargo.toml crates/platform/Cargo.toml crates/sdk/Cargo.toml apps/client/Cargo.toml crates/secret-bus/src/bus.rs \
+        crates/secret-bus/src/bus/first_call.rs crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs \
+        tools/dev/secret-service/cross-ns.sh tools/dev/secret-service/cross-ns-daemons.sh tools/dev/secret-service/count-check.sh; do
+        expect_cross_ns "$path" yes
     done
-    # The selection is the one of the path table, with or without the reminder.
-    new_repo
-    mkdir -p "$REPO/crates/secret-bus/src"
-    printf 'fn bus() {}\n' >"$REPO/crates/secret-bus/src/bus.rs"
-    run_selector
-    expect_families "52 bus.rs" scan
-    # A red family stops the later ones and the exit code stays the family's: one reminder, at the start.
-    FAKE_JUST_RED=guards-scan run_selector
-    [[ $RC -eq 1 && $(ran_recipes) == "guards-scan" ]] || fail "52: red scan: exit $RC, recipes '$(ran_recipes)'"
-    [[ $(remind_lines) -eq 1 ]] || fail "52: red scan: want one reminder (the start), got $(remind_lines): $OUT"
-}
-case_53_an_unlisted_path_prints_no_reminder() {
-    new_repo
-    printf 'more\n' >>"$REPO/docs/a.md"
-    printf 'more\n' >>"$REPO/crates/net/src/a.rs"
-    run_selector
-    [[ $(remind_lines) -eq 0 ]] || fail "53: a docs and a net source change printed the reminder: $OUT"
-    [[ $RC -eq 0 ]] || fail "53: exit $RC, want 0: $OUT"
-}
-case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
-    # Moved onto pigeonBase: the unknown set is an unset card base.
-    new_repo
-    printf 'more\n' >>"$REPO/docs/a.md"
-    g config --unset branch.card.pigeonBase
-    run_selector
-    expect_every "54 pigeonBase unset"
-    [[ $(remind_lines) -eq 2 ]] || fail "54: want the reminder twice, got $(remind_lines): $OUT"
-    grep -q '^guards-card: REMIND cross-ns (changed set unknown, the pigeonBase of the current branch is unset): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
+    for path in tools/dev/secret-service/run.sh crates/net/src/cross_namespace.rs docs/dev.md docs/adr/0008-factor-port.md \
+        crates/platform/src/keystore/secret_service/other.rs crates/net/src/bus.rs crates/secret-bus-x/src/bus.rs \
+        crates/platform/src/keystore/secret_service/bus.rs tools/guards/Cargo.toml tools/dev/guards-select.sh; do
+        expect_cross_ns "$path" no
+    done
+    # A shape the table cannot read asks for the host step, as the family table selects every family for it.
+    for path in '' /abs/path ../up/path 'a//b' 'crates/' ./a a/./b a/../b a/. a/.. . .. /; do
+        expect_cross_ns "$path" yes
+    done
 }
 
 # --- case 55: the guard recipes clean first ----------------
@@ -1507,7 +1439,11 @@ e2e_tree_text() { # the lines `cargo tree --prefix none --format {p}` prints for
         'libsignal-core v0.1.0 (https://github.com/signalapp/libsignal?rev=b2a5c30f#b2a5c30f)' 'pigeon-sdk-node v1.0.0' 'pigeon-client v1.0.0 (*)'
 }
 e2e_closure_from() { gs_e2e_parse_tree <<<"$1"; }
-e2e_closure_text() { e2e_closure_from "$(e2e_tree_text)"; }
+e2e_client_from() { gs_e2e_parse_client_tree <<<"$1"; }
+e2e_closure_text() { # the shipped closure and the closure of `pigeon-client`, which holds apps/client and shares the rest with the shipped one
+    e2e_closure_from "$(e2e_tree_text)"
+    e2e_client_from $'pigeon-client v1.0.0 (/w/apps/client)\npigeon-sdk v0.0.0 (/w/crates/sdk)\npigeon-core v0.0.0 (/w/crates/core)\nserde v1.0.228 (*)'
+}
 expect_e2e() { # <expected 0|1> <path>...: the union over the given paths, through gs_group_path_class and gs_group_select
     local expected=$1
     shift
@@ -1548,6 +1484,13 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
         $'pigeon-node v0.0.0 (/w/vendor/node)\npigeon-cli v0.0.0 (/w/vendor/cli)'; do
         e2e_closure_from "$text"
         [[ $GS_E2E_CLOSURE_KNOWN -eq 0 ]] || fail "n11 parse: the text $(printf '%q' "$text") gives a known closure"
+    done
+    # The closure of `pigeon-client` is known only with apps/client and no malformed line; unknown, a member the shipped closure does not hold is in.
+    e2e_closure_from "$(e2e_tree_text)"
+    for text in '' $'pigeon-core v0.0.0 (/w/crates/core)' $'pigeon-client v1.0.0 (/w/apps/client)\npigeon-evil v0.0.0 (/w/crates/core)'; do
+        e2e_client_from "$text"
+        [[ ${#GS_E2E_CLIENT[@]} -eq 0 ]] || fail "n11 client parse: the text $(printf '%q' "$text") gives a known closure"
+        expect_e2e_pure 1 apps/client/src/main.rs
     done
     # The paths of the holder, with the closure known: every one selects the host step.
     e2e_closure_text
@@ -1621,6 +1564,39 @@ case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_s
     gs_group_verdict '' 0 0 && fail "n12: three arguments are green"
     gs_group_verdict '' 0 0 0 0 && fail "n12: five arguments are green"
     return 0
+}
+
+# The client-only branch (gs_e2e_client_only): only a member of the client closure outside the shipped closure runs F34 alone; the planted node path, any other trigger and every unknown closure run every runner.
+expect_runners() { # <client|all|none> <path>...
+    local mode=$1
+    shift
+    group_classes "$@"
+    gs_e2e_client_only
+    [[ $mode == none && $GS_GROUP_E2E -eq 0 || $mode != none && $GS_GROUP_E2E -eq 1 && $GS_GROUP_E2E_RUNNERS == "$mode" ]] \
+        || fail "n13 $(printf '%q ' "$@"): e2e=$GS_GROUP_E2E runners=$GS_GROUP_E2E_RUNNERS, want $mode"
+}
+case_n13_a_diff_that_reaches_only_the_client_closure_runs_only_the_client_flow() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local path
+    e2e_closure_text
+    expect_runners client apps/client/src/main.rs
+    [[ $GS_GROUP_E2E_PATH == apps/client/src/main.rs ]] || fail "n13: the client trigger is '$GS_GROUP_E2E_PATH'"
+    expect_runners client docs/guide/cli.md apps/client/tests/chat_backend.rs apps/client/assets/main.css
+    expect_runners none docs/guide/cli.md crates/sdk-node/src/lib.rs
+    # The planted node path, alone and beside a client path, and every other trigger: every runner.
+    for path in crates/node/src/main.rs crates/core/src/lib.rs apps/client/Cargo.toml Cargo.lock justfile tools/dev/a.sh e2e/flows/f34_client_chat_backend/run.sh crates/ghost/src/lib.rs; do
+        expect_runners all "$path"
+        expect_runners all apps/client/src/main.rs "$path"
+    done
+    e2e_client_from '' # an unknown closure, shipped or client, runs every runner, for a document and for the empty set too
+    expect_runners all docs/guide/cli.md
+    [[ $GS_GROUP_E2E_PATH == 'closure unknown' ]] || fail "n13: an unknown client closure names '$GS_GROUP_E2E_PATH'"
+    e2e_closure_text
+    e2e_closure_from ''
+    expect_runners all apps/client/src/main.rs
+    e2e_closure_text
+    expect_runners all
 }
 
 # --- cases ev1, ev2, gr1: the run evidence, the run name and the refusals of the gate run (docs/dev.md "Group run") ---------
@@ -1703,7 +1679,7 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
 # hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners and a stub docker: a green step runs each globbed runner once, F06 last and alone on the group volume,
 # after a `docker wait` that holds no lock; a red runner or a tree that changed exits non-zero.
 # n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
-n8_run() {
+n8_run() { # <ok|red|void|nof34> [client]
     local dir=$work/n8 wt flow stub
     rm -rf "$dir"
     wt=$dir/wt
@@ -1716,13 +1692,14 @@ n8_run() {
     # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
     stub='echo "volume=$DEV_VOL_TARGET"'
     printf '%s\n' "$stub" >"$wt/e2e/harness/run.sh"
-    for flow in f01_x f06_link_device f10_planted; do
+    for flow in f01_x f06_link_device f10_planted f34_client_chat_backend; do
         mkdir -p "$wt/e2e/flows/$flow"
         printf '%s\n' "$stub" >"$wt/e2e/flows/$flow/run.sh"
     done
     case $1 in
         red) printf '%s\nexit 1\n' "$stub" >"$wt/e2e/flows/f10_planted/run.sh" ;;
         void) printf '%s\necho changed >>e2e/harness/run.sh\n' "$stub" >"$wt/e2e/flows/f10_planted/run.sh" ;;
+        nof34) rm -r "$wt/e2e/flows/f34_client_chat_backend" ;;
     esac
     git -C "$wt" init -q -b main
     git -C "$wt" add -A
@@ -1733,16 +1710,16 @@ n8_run() {
     sed -n '/^run_e2e_host_step() {/,/^}/p' "$CIJOB_UNDER_TEST" >"$dir/command.txt"
     N8_STATUS=0
     # shellcheck disable=SC2016 # the function and its arguments expand in the inner bash
-    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" N8_WAIT_LOG="$dir/wait.log" bash -c 'host_env=(); source "$1"; run_e2e_host_step "$2" "$3"' _ "$dir/command.txt" ps1398 "$N8_HASH" 2>&1) || N8_STATUS=$?
+    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" N8_WAIT_LOG="$dir/wait.log" bash -c 'host_env=(); source "$1"; run_e2e_host_step "$2" "$3" $4' _ "$dir/command.txt" ps1398 "$N8_HASH" "${2:-}" 2>&1) || N8_STATUS=$?
 }
 case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume() {
     local log name
     n8_run ok
     [[ $N8_STATUS -eq 0 ]] || fail "hs1: a green step exits $N8_STATUS: $N8_OUT"
-    [[ $N8_OUT == *"e2e host step: runners 4: harness f01_x f10_planted f06_link_device"* ]] || fail "hs1: the runner line is wrong: $N8_OUT"
-    [[ $(grep -oE 'e2e host step: [a-z0-9_]+ exit' <<<"$N8_OUT" | awk '{ printf "%s ", $4 }') == "harness f01_x f10_planted f06_link_device " ]] || fail "hs1: the runners do not run once each in the order of the glob with F06 last: $N8_OUT"
+    [[ $N8_OUT == *"e2e host step: scope all, runners 5: harness f01_x f10_planted f34_client_chat_backend f06_link_device"* ]] || fail "hs1: the runner line is wrong: $N8_OUT"
+    [[ $(grep -oE 'e2e host step: [a-z0-9_]+ exit' <<<"$N8_OUT" | awk '{ printf "%s ", $4 }') == "harness f01_x f10_planted f34_client_chat_backend f06_link_device " ]] || fail "hs1: the runners do not run once each in the order of the glob with F06 last: $N8_OUT"
     [[ $(cat "$N8_DIR/wait.log" 2>/dev/null) == free ]] || fail "hs1 L1: the step waits for the container of the gate run once, with no lock held: $(cat "$N8_DIR/wait.log" 2>/dev/null)"
-    for name in harness f01_x f10_planted f06_link_device; do
+    for name in harness f01_x f10_planted f34_client_chat_backend f06_link_device; do
         [[ $(grep -c "e2e host step: $name exit" <<<"$N8_OUT") -eq 1 ]] || fail "hs1: $name does not run exactly once: $N8_OUT"
         log=$N8_DIR/scratch/e2e-ps1398/$name.log
         if [[ $name == f06_link_device ]]; then
@@ -1750,6 +1727,19 @@ case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f0
         else
             [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-ps1398-e2e-other" ]] || fail "hs1 F1: $name does not get the throwaway volume: $(cat "$log" 2>/dev/null)"
         fi
+    done
+    n8_run ok client # the client runner alone: no F06, no wait for the container of the gate run
+    [[ $N8_STATUS -eq 0 && $N8_OUT == *"scope client, runners 1: f34_client_chat_backend"* && $N8_OUT != *f06_link_device* && ! -e $N8_DIR/wait.log ]] || fail "hs1: the client scope is not the client runner alone: $N8_OUT"
+    n8_run nof34 client
+    [[ $N8_STATUS -ne 0 && $N8_OUT == *"selects no runner"* ]] || fail "hs1: the client scope without a client runner is not refused: $N8_OUT"
+    # The scope comes from the exact word of the select line of the summary; anything else is every runner.
+    sed -n '/^e2e_scope_of() {/,/^}/p' "$CIJOB_UNDER_TEST" >"$N8_DIR/scope.txt"
+    printf 'select: the e2e host step is required (%s): x\n' runners=client >"$N8_DIR/s1"
+    printf 'select: the e2e host step is required (%s): x\n' runners=clientx >"$N8_DIR/s2"
+    : >"$N8_DIR/s3"
+    cat "$N8_DIR/s1" "$N8_DIR/s2" >"$N8_DIR/s4" # a second select line: every runner
+    for name in client:s1 all:s2 all:s3 all:s4; do
+        [[ $(bash -c 'source "$1"; e2e_scope_of "$2"' _ "$N8_DIR/scope.txt" "$N8_DIR/${name#*:}") == "${name%%:*}" ]] || fail "hs1: the scope of the summary ${name#*:} is not ${name%%:*}"
     done
     n8_run red
     [[ $N8_STATUS -ne 0 ]] || fail "hs1 N8: a red runner exits 0"
@@ -1771,24 +1761,23 @@ go_tree() {
         : >"$tree/e2e/flows/$flow/run.sh"
     done
 }
+go_check() { # <scope> <want: folder names> <flow folder>...: the runners that the scope keeps, in order, for a tree with those flows
+    local scope=$1 names=$2 order
+    shift 2
+    go_tree "$work/go" "$@"
+    # shellcheck disable=SC2030 # the variable is for the one call in the subshell
+    order=$(cd "$work/go" && { [[ $scope == - ]] || GS_E2E_SCOPE=$scope; } && gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh | sed 's|/run.sh$||; s|.*/||' | tr '\n' ' ') || fail "go1: the function failed"
+    [[ ${order% } == "$names" ]] || fail "go1: scope $scope of $*: the order is '$order', want '$names'"
+}
 case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
-    local tree=$work/go1 got want
-    go_tree "$tree" f01_x f06_link_device f10_planted skeleton_x
-    got=$(cd "$tree" && gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh | tr '\n' ' ') || fail "go1: the function failed"
-    want="e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f10_planted/run.sh e2e/flows/skeleton_x/run.sh e2e/flows/f06_link_device/run.sh "
-    [[ $got == "$want" ]] || fail "go1: the order is '$got', want '$want'"
-}
-case_go2_without_f06_every_runner_still_runs_in_glob_order() {
-    # shellcheck source=tools/dev/guards-select.sh
-    source "$SELECTOR"
-    local tree=$work/go2 got want status=0
-    go_tree "$tree" f01_x f10_planted skeleton_x
-    got=$(cd "$tree" && gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh | tr '\n' ' ') || status=$?
-    want="e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f10_planted/run.sh e2e/flows/skeleton_x/run.sh "
-    [[ $status -eq 0 ]] || fail "go2: a tree with no F06 folder is an error (status $status)"
-    [[ $got == "$want" ]] || fail "go2: the order is '$got', want '$want'"
+    go_check all "harness f01_x f10_planted f34_client_chat_backend skeleton_x f06_link_device" f01_x f06_link_device f10_planted skeleton_x f34_client_chat_backend
+    go_check all "harness f01_x f10_planted skeleton_x" f01_x f10_planted skeleton_x # no F06 folder: not an error
+    go_check - "harness f01_x f10_planted f34_client_chat_backend skeleton_x f06_link_device" f01_x f06_link_device f10_planted skeleton_x f34_client_chat_backend # the call shape of the base: runners only
+    go_check clientx "harness f01_x f10_planted f34_client_chat_backend skeleton_x f06_link_device" f01_x f06_link_device f10_planted skeleton_x f34_client_chat_backend
+    go_check client "f34_client_chat_backend" f01_x f06_link_device f34_client_chat_backend
+    go_check client "" f01_x f06_link_device # the client runner is not there: no runner
 }
 # The group-run recipe (O1 to O3): one scope-check stage line, a gate in a loop of the recipe's own level (outside `if packages`), after the
 # card-review line with nothing but the wait for the background stages between them, before the mutant decision, and no `halted` from it.
@@ -2214,10 +2203,7 @@ cases=(
     case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips
     case_43_a_red_family_stops_the_later_ones
     case_44_a_red_selector_self_test_turns_guards_card_red
-    case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter
-    case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else
-    case_53_an_unlisted_path_prints_no_reminder
-    case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason
+    case_51_the_cross_ns_table_lists_the_manifests_the_lock_and_the_bus_adapter
     case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe
     case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree
     case_n2_a_paths_list_outside_its_grammar_is_refused
@@ -2231,12 +2217,12 @@ cases=(
     case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
     case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path
     case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step
+    case_n13_a_diff_that_reaches_only_the_client_closure_runs_only_the_client_flow
     case_ev1_a_run_directory_is_evidence_only_when_finished_read_only_and_green
     case_ev2_the_run_directory_name_is_the_cards_and_the_stamp
     case_gr1_the_group_run_refuses_every_bad_call_before_a_stage
     case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
     case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
-    case_go2_without_f06_every_runner_still_runs_in_glob_order
     case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red
@@ -2341,33 +2327,16 @@ planted untracked-hidden-by-exclude-files case_17_info_exclude_and_the_global_ex
     'ls-files -z --others --exclude-per-directory=.gitignore >' 'ls-files -z --others --exclude-per-directory=.gitignore --exclude-standard >'
 planted git-failure-is-empty case_28_a_failing_git_call_selects_every_family_at_each_call \
     'gs_fail_closed "git diff failed"' 'GS_PATHS=()'
-# The mutation controls of the reminder: each row of the table, the end report and the
-# unknown-set branch is dropped in turn; the cases (which run the planted copy) must fail.
-planted reminder-bus-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        crates/secret-bus/*)\n            return 0\n        ;;' $'        crates/secret-bus/*)\n            return 1\n        ;;'
-planted reminder-cross-namespace-test-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        crates/platform/*/cross_namespace.rs)\n            return 0\n        ;;' $'        crates/platform/*/cross_namespace.rs)\n            return 1\n        ;;'
-planted reminder-runner-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        tools/dev/secret-service/cross-ns.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/cross-ns.sh)\n            return 1\n        ;;'
-planted reminder-daemons-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        tools/dev/secret-service/cross-ns-daemons.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/cross-ns-daemons.sh)\n            return 1\n        ;;'
-planted reminder-count-check-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        tools/dev/secret-service/count-check.sh)\n            return 0\n        ;;' $'        tools/dev/secret-service/count-check.sh)\n            return 1\n        ;;'
-planted reminder-lock-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        Cargo.lock)\n            return 0\n        ;;' $'        Cargo.lock)\n            return 1\n        ;;'
-planted reminder-root-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        Cargo.toml)\n            return 0\n        ;;' $'        Cargo.toml)\n            return 1\n        ;;'
-planted reminder-member-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        crates/*/Cargo.toml)\n            return 0\n        ;;' $'        crates/*/Cargo.toml)\n            return 1\n        ;;'
-planted reminder-app-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'        apps/*/Cargo.toml)\n            return 0\n        ;;' $'        apps/*/Cargo.toml)\n            return 1\n        ;;'
-planted reminder-odd-shape-row-dropped case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter \
+# The mutation controls of the cross-ns table: each row, the odd-shape row and the always-on shortcut are changed in turn; case 51 (which runs the planted copy) must fail.
+c51=case_51_the_cross_ns_table_lists_the_manifests_the_lock_and_the_bus_adapter
+for pair in bus:'crates/secret-bus/*' cross-namespace-test:'crates/platform/*/cross_namespace.rs' runner:tools/dev/secret-service/cross-ns.sh \
+    daemons:tools/dev/secret-service/cross-ns-daemons.sh count-check:tools/dev/secret-service/count-check.sh lock:Cargo.lock \
+    root-manifest:Cargo.toml member-manifest:'crates/*/Cargo.toml' app-manifest:'apps/*/Cargo.toml'; do
+    planted "cross-ns-${pair%%:*}-row-dropped" "$c51" $'        '"${pair#*:}"$')\n            return 0\n        ;;' $'        '"${pair#*:}"$')\n            return 1\n        ;;'
+done
+planted cross-ns-odd-shape-row-dropped "$c51" \
     $'    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)\n            return 0\n        ;;\n        Cargo.lock)' $'    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)\n            return 1\n        ;;\n        Cargo.lock)'
-planted reminder-end-report-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
-    $'gs_run_family scan guards-scan || return 1\n    gs_cross_ns_report\n}' $'gs_run_family scan guards-scan || return 1\n}'
-planted reminder-unknown-set-dropped case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason \
-    "GS_CROSS_NS_REASON=\"changed set unknown, \$GS_FAIL_REASON\"" 'GS_CROSS_NS_REASON='
-planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
+planted cross-ns-always-on "$c51" \
     $'gs_cross_ns_for_path () \n{ \n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)' $'gs_cross_ns_for_path () \n{ \n    return 0;\n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)'
 
 # The mutation controls of the group-run selection and the card base: each rule is
@@ -2381,6 +2350,7 @@ planted_group_run_controls() {
     local n10=case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
     local n11=case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path
     local n12=case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step
+    local n13=case_n13_a_diff_that_reaches_only_the_client_closure_runs_only_the_client_flow
     planted foreign-path-admitted case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
         $'        if [[ $admitted -eq 0 ]]; then\n            GS_FOREIGN+=("$path");\n        fi;' $'        :;'
     planted folder-entry-without-a-component-boundary case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
@@ -2502,7 +2472,7 @@ planted_group_run_controls() {
     planted e2e-closure-member-not-matched "$n11" $'    do\n        if [[ $member == "$dir" ]]; then\n            return 0;' $'    do\n        if false; then\n            return 0;'
     planted e2e-outside-member-not-matched "$n11" $'    do\n        if [[ $member == "$dir" ]]; then\n            return 1;' $'    do\n        if false; then\n            return 1;'
     planted e2e-non-member-crate-is-out "$n11" \
-$'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 0' $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 1'
+$'    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 0' $'    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member == "$dir" ]]; then\n            return 1;\n        fi;\n    done;\n    return 1'
     planted e2e-trigger-unread "$n11" $'    if gs_e2e_for_path "$path"; then\n        GS_CLASS_E2E=1;\n    fi;' $'    :;'
     planted e2e-every-no-longer-selects-it "$n11" $'    if [[ $GS_CLASS_EVERY -eq 1 ]]; then\n        GS_CLASS_E2E=1;\n    fi' $'    :'
     planted e2e-union-dropped "$n11" $'        GS_GROUP_E2E=$((GS_GROUP_E2E | GS_CLASS_E2E))' $'        :'
@@ -2510,6 +2480,16 @@ $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member =
     planted e2e-unknown-closure-not-selected "$n11" $'    if [[ ${GS_E2E_CLOSURE_KNOWN:-0} -ne 1 ]]; then\n        GS_GROUP_E2E=1' $'    if false; then\n        GS_GROUP_E2E=1'
     planted e2e-empty-set-not-selected "$n11" $'        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH=\'empty changed set\'' $'        :'
     planted e2e-member-count-dropped "$n11" $'GS_GROUP_E2E_MEMBERS=${#GS_E2E_CLOSURE[@]}' $'GS_GROUP_E2E_MEMBERS=0'
+    # The client-only branch (cases n11, n13): forced on, and each guard and result dropped in turn.
+    planted e2e-client-unknown-member-is-out "$n11" $'    if [[ ${#GS_E2E_CLIENT[@]} -eq 0 ]]; then\n        return 0;\n    fi;\n' ''
+    planted e2e-client-parse-known-without-apps-client "$n11" $' && " ${GS_TREE_MEMBERS[*]-} " == *" apps/client "*' ''
+    planted e2e-client-parse-malformed-ignored "$n11" $'$GS_TREE_MALFORMED -eq 0 && " ${GS_TREE_MEMBERS[*]-}' $'" ${GS_TREE_MEMBERS[*]-}'
+    planted e2e-client-branch-forced-on "$n13" $'    GS_GROUP_E2E_RUNNERS=all;\n    if [[ $GS_GROUP_E2E -ne 0 ]]; then\n        return 0;\n    fi;' $'    GS_GROUP_E2E_RUNNERS=client;\n    return 0;'
+    planted e2e-client-shipped-trigger-ignored "$n13" $'    if [[ $GS_GROUP_E2E -ne 0 ]]; then\n        return 0;\n    fi;\n' ''
+    planted e2e-client-unknown-runs-client-only "$n13" $'        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH=\'closure unknown\';\n        return 0;' $'        return 0;'
+    planted e2e-client-member-not-matched "$n13" $'        if [[ " ${GS_E2E_CLIENT[*]} " == *" ${path%%/*}/${rest%%/*} "* ]]; then' $'        if false; then'
+    planted e2e-client-path-not-named "$n13" $'            printf -v GS_GROUP_E2E_PATH \'%q\' "$path";\n            return 0;' $'            return 0;'
+    planted e2e-client-runners-not-narrowed "$n13" $'GS_GROUP_E2E=1 GS_GROUP_E2E_RUNNERS=client;' $'GS_GROUP_E2E=1;'
     # The terms of gs_group_verdict (case n12): each dropped in turn.
     planted e2e-verdict-e2e-dropped "$n12" $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 ]]'
     planted e2e-verdict-dockerfile-dropped "$n12" $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]' $'    [[ $# -eq 4 && -z $1 && $2 == 0 && $4 == 0 ]]'
@@ -2566,6 +2546,13 @@ planted_host_step_controls() {
     planted_cijob f06-runs-in-the-main-phase "$hs1" '    [ "$phase" = f06 ] || continue' '    :'
     planted_cijob main-runner-runs-in-both-phases "$hs1" '  else [ "$phase" = main ] || continue' '  else :'
     planted_cijob host-step-runner-list-typed "$hs1" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
+    planted_cijob scope-not-passed-to-the-order "$hs1" 'GS_E2E_SCOPE=$scope gs_e2e_runner_order' 'gs_e2e_runner_order'
+    planted_cijob scope-defaults-to-client "$hs1" 'scope=${3:-all}' 'scope=${3:-client}'
+    planted_cijob client-scope-waits-for-f06 "$hs1" '[[ $scope != client && -f e2e/flows/f06_link_device/run.sh ]]' '[[ -f e2e/flows/f06_link_device/run.sh ]]'
+    planted_cijob step-without-runners-passes "$hs1" $'[ "${#runners[@]}" -gt 0 ] || { echo "e2e host step: refused, scope $scope selects no runner"; exit 1; }\n' ''
+    planted_cijob scope-word-read-loosely "$hs1" "grep -qE '^select: the e2e host step is required \\(runners=client\\)'" "grep -q 'runners=client'"
+    planted_cijob scope-count-dropped "$hs1" $'[[ $(grep -c \'^select: the e2e host step is required\' "$1") -eq 1 ]] && ' ''
+    planted_cijob scope-default-is-client "$hs1" 'then echo client; else echo all; fi' 'then echo all; else echo client; fi'
     planted_cijob wait-for-the-gate-run-dropped "$hs1" 'for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done' ':'
 }
 planted_host_step_controls
@@ -2575,13 +2562,14 @@ planted_host_step_controls
 # shellcheck disable=SC2016
 planted_go_controls() {
     local go1=case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
-    local go2=case_go2_without_f06_every_runner_still_runs_in_glob_order
     local go4=case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
+    planted e2e-scope-as-first-argument "$go1" $'    local run;\n    local -a first' $'    local scope=$1 run;\n    shift;\n    local -a first'
+    planted e2e-scope-client-keeps-every-runner "$go1" $'        if [[ ${GS_E2E_SCOPE:-} == client && $run != "$GS_E2E_CLIENT_RUNNER" ]]; then\n            continue;\n        fi;\n' ''
     planted f06-filtered-out "$go1" $'            last+=("$run")' $'            :'
     planted f06-run-twice "$go1" $'            last+=("$run")' $'            last+=("$run"); first+=("$run")'
     planted runner-list-typed "$go1" $'    for run in "$@";' $'    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh;'
     planted glob-order-changed "$go1" $'        printf \'%s\\n\' "${first[@]}";' $'        printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r;'
-    planted missing-f06-aborts "$go2" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
+    planted missing-f06-aborts "$go1" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
     local cv1=case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
     local cv2=case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
     local cv3=case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure

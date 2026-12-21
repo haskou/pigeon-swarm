@@ -18,7 +18,7 @@ fn user(event: UserEvent) -> ShellEvent {
 }
 
 /// `rows` as a retention.
-fn newest(rows: u32) -> KeepNewest {
+pub(super) fn newest(rows: u32) -> KeepNewest {
     KeepNewest::new(rows).expect("in range")
 }
 
@@ -40,7 +40,7 @@ fn reading(shell: &Shell) -> Op {
 }
 
 /// The settings page opened and its space read with the retention `keep`.
-fn page(keep: Option<KeepNewest>) -> Shell {
+pub(super) fn page(keep: Option<KeepNewest>) -> Shell {
     let mut shell = listed();
     let effect = moved(&mut shell, user(UserEvent::SettingsPressed));
     let read = reading(&shell);
@@ -56,7 +56,7 @@ fn page(keep: Option<KeepNewest>) -> Shell {
 }
 
 /// Save with `choice` and `typed`.
-fn save(choice: Choice, typed: &str) -> ShellEvent {
+pub(super) fn save(choice: Choice, typed: &str) -> ShellEvent {
     user(UserEvent::KeepSubmitted {
         choice,
         typed: typed.to_owned(),

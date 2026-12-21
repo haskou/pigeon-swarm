@@ -21,6 +21,8 @@ pub struct CheckNotes {
     pub malformed: bool,
     /// The answer field shows its text.
     pub reveal: bool,
+    /// The question "Stop setting up your account?" is open over the step.
+    pub asked: bool,
 }
 
 impl CheckNotes {
@@ -30,6 +32,7 @@ impl CheckNotes {
             group,
             malformed: false,
             reveal: false,
+            asked: false,
         }
     }
 }
@@ -45,6 +48,13 @@ pub enum CheckEvent {
     StartAgainPressed,
     /// "Show" or "Hide" of the answer field.
     RevealToggled,
+    /// The Escape key: the question "Stop setting up your account?" opens.
+    /// The step has no button of its own for it.
+    CancelPressed,
+    /// "Keep going", the close button or the backdrop of the question.
+    KeepGoing,
+    /// "Stop setup", in the question.
+    StopSetup,
 }
 
 impl CheckEvent {
@@ -52,7 +62,12 @@ impl CheckEvent {
     pub(super) const fn submits_the_form(self) -> bool {
         match self {
             Self::Submitted(_) => true,
-            Self::Checked(_) | Self::StartAgainPressed | Self::RevealToggled => false,
+            Self::Checked(_)
+            | Self::StartAgainPressed
+            | Self::RevealToggled
+            | Self::CancelPressed
+            | Self::KeepGoing
+            | Self::StopSetup => false,
         }
     }
 }
@@ -82,7 +97,7 @@ pub enum MismatchEvent {
 /// The check events, on the stage the flow is at.
 pub(super) fn route(stage: &Stage, session: &Session, event: CheckEvent) -> Step {
     match stage {
-        Stage::CheckNotes(notes) => Ok(on(*notes, session, event)),
+        Stage::CheckNotes(notes) => on(*notes, session, event),
         Stage::Welcome(_)
         | Stage::ExistingAccount
         | Stage::Node(_)
@@ -103,13 +118,16 @@ fn to_the_gate(fault: Option<SeedFault>, session: &Session) -> Next {
         .keeping(session.with_seed_history(SeedHistory::Discarded))
 }
 
-fn on(state: CheckNotes, session: &Session, event: CheckEvent) -> Next {
-    match event {
+fn on(state: CheckNotes, session: &Session, event: CheckEvent) -> Step {
+    if state.asked {
+        return on_asked(state, session, event);
+    }
+    Ok(match event {
         CheckEvent::Submitted(AnswerShape::Malformed) => Next::to(
             Stage::CheckNotes(CheckNotes {
-                group: state.group,
                 malformed: true,
                 reveal: false,
+                ..state
             }),
             session,
         ),
@@ -117,15 +135,7 @@ fn on(state: CheckNotes, session: &Session, event: CheckEvent) -> Next {
             Next::to(Stage::CheckNotes(CheckNotes::asking(state.group)), session)
                 .then(Effect::ConfirmGroup)
         }
-        CheckEvent::Checked(Ok(GroupCheck::Matched)) => {
-            Next::to(Stage::Finishing(Finishing::Creating), session)
-                .then(Effect::CreateProfile(session.lower_tier()))
-        }
-        CheckEvent::Checked(Ok(GroupCheck::Mismatch)) => {
-            Next::to(Stage::Mismatch(MismatchStep::Shown), session)
-                .keeping(session.with_seed_history(SeedHistory::Discarded))
-        }
-        CheckEvent::Checked(Err(fault)) => to_the_gate(Some(fault), session),
+        CheckEvent::Checked(result) => on_checked(result, session),
         CheckEvent::StartAgainPressed => to_the_gate(None, session).then(Effect::DiscardSeed),
         CheckEvent::RevealToggled => Next::to(
             Stage::CheckNotes(CheckNotes {
@@ -134,6 +144,46 @@ fn on(state: CheckNotes, session: &Session, event: CheckEvent) -> Next {
             }),
             session,
         ),
+        CheckEvent::CancelPressed => Next::to(
+            Stage::CheckNotes(CheckNotes {
+                asked: true,
+                ..state
+            }),
+            session,
+        ),
+        CheckEvent::KeepGoing | CheckEvent::StopSetup => return Err(Refusal::Unexpected),
+    })
+}
+
+/// The events while the question is open over the step. The answer of a check
+/// that was already running still counts: it moves the flow on and the
+/// question goes with the step.
+fn on_asked(state: CheckNotes, session: &Session, event: CheckEvent) -> Step {
+    match event {
+        CheckEvent::KeepGoing => Ok(Next::to(
+            Stage::CheckNotes(CheckNotes {
+                asked: false,
+                ..state
+            }),
+            session,
+        )),
+        CheckEvent::StopSetup => Ok(seed::stopped(session, SeedHistory::Interrupted)),
+        CheckEvent::Checked(result) => Ok(on_checked(result, session)),
+        CheckEvent::Submitted(_)
+        | CheckEvent::StartAgainPressed
+        | CheckEvent::RevealToggled
+        | CheckEvent::CancelPressed => Err(Refusal::Unexpected),
+    }
+}
+
+/// The step after the backend checked the typed group.
+fn on_checked(result: Result<GroupCheck, SeedFault>, session: &Session) -> Next {
+    match result {
+        Ok(GroupCheck::Matched) => Next::to(Stage::Finishing(Finishing::Creating), session)
+            .then(Effect::CreateProfile(session.lower_tier())),
+        Ok(GroupCheck::Mismatch) => Next::to(Stage::Mismatch(MismatchStep::Shown), session)
+            .keeping(session.with_seed_history(SeedHistory::Discarded)),
+        Err(fault) => to_the_gate(Some(fault), session),
     }
 }
 

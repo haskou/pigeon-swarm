@@ -508,6 +508,7 @@ fn show_of_the_answer_field_flips_its_flag_and_nothing_else() {
             group: group(7),
             malformed: false,
             reveal: true,
+            asked: false,
         })
     );
     assert_eq!(run.model().forms(), generation);

@@ -30,6 +30,7 @@ use crate::port::first_run::{
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
 
+mod dialogs;
 mod language;
 mod listeners;
 mod payloads;
@@ -274,6 +275,7 @@ fn check() -> Stage {
         group: group(7),
         malformed: false,
         reveal: false,
+        asked: false,
     })
 }
 
@@ -423,6 +425,17 @@ fn states_after_the_seed() -> Vec<(String, Stage, Session)> {
                 group: group(16),
                 malformed: true,
                 reveal: true,
+                asked: false,
+            }),
+            with_node(),
+        ),
+        (
+            "check question".to_owned(),
+            Stage::CheckNotes(CheckNotes {
+                group: group(7),
+                malformed: false,
+                reveal: false,
+                asked: true,
             }),
             with_node(),
         ),

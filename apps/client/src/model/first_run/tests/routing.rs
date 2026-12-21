@@ -125,6 +125,7 @@ fn seed_stages() -> Vec<Stage> {
             group,
             malformed: false,
             reveal: false,
+            asked: false,
         }),
         Stage::Mismatch(MismatchStep::Shown),
         Stage::Mismatch(MismatchStep::CancelAsked),
@@ -373,6 +374,9 @@ fn seed_events() -> Vec<Event> {
             CheckEvent::Checked(Err(SeedFault::NoSeed)),
             CheckEvent::StartAgainPressed,
             CheckEvent::RevealToggled,
+            CheckEvent::CancelPressed,
+            CheckEvent::KeepGoing,
+            CheckEvent::StopSetup,
         ]
         .map(Event::Check),
     );

@@ -144,7 +144,7 @@ fn offenders(sources: &[Source], found: impl Fn(&Source) -> bool) -> Vec<&str> {
 /// Every event attribute of `dioxus-html` 0.7.10, and `onbeforeinput`, which
 /// the page script also serializes. The page script sends data
 /// with an event only once an element listens for its kind, so the kinds the
-/// client listens for are a closed list: the four in [`ALLOWED_EVENTS`].
+/// client listens for are a closed list: the five in [`ALLOWED_EVENTS`].
 const EVENT_ATTRIBUTES: &[&str] = &[
     "onabort",
     "onanimationend",
@@ -242,10 +242,22 @@ const EVENT_ATTRIBUTES: &[&str] = &[
 ];
 
 /// The kinds of event a page of the client may listen for.
-const ALLOWED_EVENTS: [&str; 4] = ["onsubmit", "ontoggle", "oncopy", "oncut"];
+const ALLOWED_EVENTS: [&str; 5] = ["onsubmit", "ontoggle", "oncopy", "oncut", "onkeydown"];
+
+/// The one file that may set `onkeydown`: the dialog and the Escape scope. The
+/// page script of the copy sends only the Escape key, and this is where Escape
+/// is heard.
+const KEY_DOWN_FILE: &str = "components/dialog.rs";
+
+/// The files of `sources` that set `onkeydown` and are not [`KEY_DOWN_FILE`].
+fn key_down_outside_the_dialog(sources: &[Source]) -> Vec<&str> {
+    offenders(sources, |source| {
+        source.path != KEY_DOWN_FILE && sets_attribute(&source.code, "onkeydown")
+    })
+}
 
 #[test]
-fn the_client_listens_only_for_submit_toggle_copy_and_cut() {
+fn the_client_listens_only_for_submit_toggle_copy_cut_and_the_key_down_of_a_dialog() {
     let sources = sources();
     for name in EVENT_ATTRIBUTES {
         if ALLOWED_EVENTS.contains(name) {
@@ -254,6 +266,129 @@ fn the_client_listens_only_for_submit_toggle_copy_and_cut() {
         let found = offenders(&sources, |source| sets_attribute(&source.code, name));
         assert!(found.is_empty(), "{name} is set in {found:?}");
     }
+    let found = key_down_outside_the_dialog(&sources);
+    assert!(found.is_empty(), "onkeydown is set in {found:?}");
+}
+
+/// A source of the client with the text `code`.
+fn planted(path: &str, code: &str) -> Source {
+    Source {
+        path: path.to_owned(),
+        text: code.to_owned(),
+        code: code.to_owned(),
+    }
+}
+
+#[test]
+fn a_key_down_planted_in_a_screen_fails_the_rule_and_the_dialog_may_hold_it() {
+    // The control of the rule above: the scan sees a key listener where it is
+    // not allowed, and lets the dialog have it.
+    let line = "div { onkeydown: move |event| { event.stop_propagation(); } }";
+    for path in [
+        "screens/shell/planted.rs",
+        "screens/first_run/planted.rs",
+        "components/field.rs",
+    ] {
+        let sources = [planted(path, line)];
+        assert_eq!(key_down_outside_the_dialog(&sources), [path], "{path}");
+    }
+    assert_eq!(
+        key_down_outside_the_dialog(&[planted(KEY_DOWN_FILE, line)]),
+        Vec::<&str>::new()
+    );
+    assert!(
+        sets_attribute(&code_of_the_dialog(), "onkeydown"),
+        "the dialog no longer sets onkeydown, so the rule above checks nothing"
+    );
+}
+
+/// The code of the dialog, from the real source.
+fn code_of_the_dialog() -> String {
+    sources()
+        .into_iter()
+        .find(|source| source.path == KEY_DOWN_FILE)
+        .map_or_else(
+            || panic!("no {KEY_DOWN_FILE} among the sources"),
+            |source| source.code,
+        )
+}
+
+/// The script the page runs in the webview, from the vendored copy of the
+/// interpreter: the compiled script, and the TypeScript it is made from.
+const NATIVE_SCRIPT: &str = include_str!("../../../vendor/dioxus-interpreter-js/src/js/native.js");
+const NATIVE_SOURCE: &str = include_str!("../../../vendor/dioxus-interpreter-js/src/ts/native.ts");
+
+/// `true` when `handler`, the text of `handleEvent` from its definition on,
+/// starts with `check` and serializes the event only after it: every key
+/// event but Escape ends before any request. White space does not matter.
+fn drops_every_key_but_escape(handler: &str, check: &str) -> bool {
+    let handler = squeezed(handler);
+    let check = squeezed(check);
+    let Some((_, body)) = handler.split_once('{') else {
+        return false;
+    };
+    body.starts_with(&check)
+        && body
+            .find("serializeEvent(")
+            .is_some_and(|at| at >= check.len())
+}
+
+/// The text of `script` from the definition `definition` of `handleEvent` on.
+fn from_definition<'a>(script: &'a str, definition: &str) -> &'a str {
+    let at = script
+        .find(definition)
+        .unwrap_or_else(|| panic!("no {definition} in the script"));
+    &script[at..]
+}
+
+/// What the compiled script and the TypeScript source start `handleEvent`
+/// with, and where each defines it.
+const COMPILED_DEFINITION: &str = "handleEvent(event,name,bubbles){";
+const COMPILED_CHECK: &str = "if(event instanceof KeyboardEvent&&event.key!==\"Escape\")return;";
+const SOURCE_DEFINITION: &str = "handleEvent(event: Event, name: string, bubbles: boolean) {";
+const SOURCE_CHECK: &str =
+    "if (event instanceof KeyboardEvent && event.key !== \"Escape\") { return; }";
+
+#[test]
+fn the_page_script_sends_no_key_but_escape() {
+    // Why: the listeners of a bubbling event sit on the root, so a key listener
+    // of the dialog or of an Escape scope would carry every key typed in a
+    // secret field (rule 15 of the security rules of the desktop client).
+    let compiled = from_definition(NATIVE_SCRIPT, COMPILED_DEFINITION);
+    assert!(drops_every_key_but_escape(compiled, COMPILED_CHECK));
+    let source = NATIVE_SOURCE
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let typed = from_definition(&source, SOURCE_DEFINITION);
+    assert!(drops_every_key_but_escape(typed, SOURCE_CHECK));
+}
+
+#[test]
+fn a_page_script_that_lets_another_key_through_fails_the_rule() {
+    // The control of the rule above: three scripts that send a key they must
+    // not, and the one that does not.
+    let sends = "handleEvent(event,name,bubbles){let target=event.target,contents=serializeEvent(event,target);}";
+    assert!(
+        !drops_every_key_but_escape(sends, COMPILED_CHECK),
+        "no check"
+    );
+    let late = "handleEvent(event,name,bubbles){let contents=serializeEvent(event,target);if(event instanceof KeyboardEvent&&event.key!==\"Escape\")return;}";
+    assert!(
+        !drops_every_key_but_escape(late, COMPILED_CHECK),
+        "check after serialize"
+    );
+    let enter = "handleEvent(event,name,bubbles){if(event instanceof KeyboardEvent&&event.key!==\"Enter\")return;let contents=serializeEvent(event,target);}";
+    assert!(
+        !drops_every_key_but_escape(enter, COMPILED_CHECK),
+        "another key"
+    );
+    let good = "handleEvent(event,name,bubbles){if(event instanceof KeyboardEvent&&event.key!==\"Escape\")return;let contents=serializeEvent(event,target);}";
+    assert!(
+        drops_every_key_but_escape(good, COMPILED_CHECK),
+        "the control passes"
+    );
 }
 
 #[test]
@@ -829,14 +964,16 @@ fn the_place_of_the_seed_node_is_reached_only_by_the_root_of_the_flow() {
             && !source.path.starts_with("screens/first_run/tests/")
     });
     assert!(found.is_empty(), "SeedSlot is named in {found:?}");
-    // It is no context value: the root gives the context one value, the two
-    // callbacks of the flow, and nothing asks the context for the place.
+    // It is no context value: the root gives the context the two callbacks of
+    // the flow and the memory of the focus of its dialogs, and nothing asks the
+    // context for the place.
     let root = sources
         .iter()
         .find(|source| source.path == "screens/first_run.rs")
         .unwrap_or_else(|| panic!("the root of the flow is not a file of the client"));
-    assert_eq!(root.code.matches("use_context_provider(").count(), 1);
+    assert_eq!(root.code.matches("use_context_provider(").count(), 2);
     assert!(root.code.contains("use_context_provider(|| flow)"));
+    assert!(root.code.contains("use_context_provider(|| focus)"));
     let found = offenders(&sources, |source| {
         source.code.contains("SeedSlot>>()") || source.code.contains("<SeedSlot>()")
     });

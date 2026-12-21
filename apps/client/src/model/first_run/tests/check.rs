@@ -17,6 +17,17 @@ fn check(malformed: bool, reveal: bool) -> Stage {
         group: group(12),
         malformed,
         reveal,
+        asked: false,
+    })
+}
+
+/// The check that asks for group 12 with the question open over it.
+fn check_asked() -> Stage {
+    Stage::CheckNotes(CheckNotes {
+        group: group(12),
+        malformed: false,
+        reveal: false,
+        asked: true,
     })
 }
 
@@ -220,4 +231,76 @@ fn the_mismatch_screen_and_its_question_take_only_their_own_actions() {
             Refusal::Unexpected
         );
     }
+}
+
+#[test]
+fn escape_on_the_check_opens_the_question_and_changes_nothing_else() {
+    let mut flow = flow(check(true, true));
+    let effect = moved(&mut flow, Event::Check(CheckEvent::CancelPressed));
+    assert_eq!(effect, Effect::None);
+    let Stage::CheckNotes(notes) = flow.stage() else {
+        panic!("not the check: {:?}", flow.stage());
+    };
+    assert!(notes.asked && notes.malformed && notes.reveal);
+}
+
+#[test]
+fn keep_going_closes_the_check_question_and_the_screen_is_as_it_was() {
+    let mut flow = flow(check(true, true));
+    moved(&mut flow, Event::Check(CheckEvent::CancelPressed));
+    let effect = moved(&mut flow, Event::Check(CheckEvent::KeepGoing));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &check(true, true));
+}
+
+#[test]
+fn stop_setup_on_the_check_drops_the_setup_and_says_it_was_interrupted() {
+    let mut flow = flow(check_asked());
+    let effect = moved(&mut flow, Event::Check(CheckEvent::StopSetup));
+    assert_eq!(effect, Effect::CancelSetup);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+    assert_eq!(flow.session().seed_history(), SeedHistory::Interrupted);
+}
+
+#[test]
+fn the_answers_of_the_step_are_refused_while_its_question_is_open() {
+    for event in [
+        CheckEvent::Submitted(AnswerShape::FourCharacters),
+        CheckEvent::Submitted(AnswerShape::Malformed),
+        CheckEvent::StartAgainPressed,
+        CheckEvent::RevealToggled,
+        CheckEvent::CancelPressed,
+    ] {
+        let mut flow = flow(check_asked());
+        assert_eq!(
+            refused(&mut flow, Event::Check(event)),
+            Refusal::Unexpected,
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn keep_going_and_stop_are_refused_with_no_question_open() {
+    for event in [CheckEvent::KeepGoing, CheckEvent::StopSetup] {
+        let mut flow = flow(check(false, false));
+        assert_eq!(
+            refused(&mut flow, Event::Check(event)),
+            Refusal::Unexpected,
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_check_that_was_running_still_moves_the_flow_on_under_the_question() {
+    // The group was sent, then Escape opened the question: the answer arrives
+    // under it and is not lost.
+    let mut flow = flow(check_asked());
+    let effect = moved(
+        &mut flow,
+        Event::Check(CheckEvent::Checked(Ok(GroupCheck::Mismatch))),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &Stage::Mismatch(MismatchStep::Shown));
 }

@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm patch of `dioxus-interpreter-js` 0.7.10
 
-`vendor/dioxus-interpreter-js` is the crates.io release `dioxus-interpreter-js` 0.7.10 with two
-changes: the channel of the edits wipes its buffers when it is reset, and the build script is
-gone (see "Build script"). The root manifest points `[patch.crates-io]` at this folder. Status:
+`vendor/dioxus-interpreter-js` is the crates.io release `dioxus-interpreter-js` 0.7.10 with three
+changes: the channel of the edits wipes its buffers when it is reset, the build script is
+gone (see "Build script"), and the page script sends no key event but Escape (see "Key events").
+The root manifest points `[patch.crates-io]` at this folder. Status:
 not reviewed.
 
 ## Pristine source
@@ -66,6 +67,29 @@ this folder `bun build src/ts/<name>.ts --outfile src/js/<name>.js --minify-whit
 --minify-syntax` (the arguments `lazy_js_bundle` used) for the changed file, then review the diff
 of `src/js` like any other source change. The client build never does this.
 
+## Key events
+
+The page script serializes a keyboard event with its key, and the listeners of a bubbling event are
+attached to the root (`core.ts`), so one key listener anywhere on a page would send every key typed
+in a secret field to the process. The client has two key listeners, both in
+`apps/client/src/components/dialog.rs` and both for Escape: the dialog, and the Escape scope of the
+four setup screens that have a cancel control. So the script is changed to send that key only:
+
+- `src/ts/native.ts`, `handleEvent`: as its first statement,
+  `if (event instanceof KeyboardEvent && event.key !== "Escape") { return; }`, with a comment. Every
+  other key event ends there, before `serializeEvent` and before any request. An Escape request keeps
+  the fields of `serializeKeyboardEvent` and carries no `value` (the event route of the desktop copy
+  strips `value` and `values` from every event that is not a form event).
+- `src/js/native.js`, the same statement as the first one of `handleEvent`, written by hand in the
+  minified form (`if(event instanceof KeyboardEvent&&event.key!=="Escape")return;`): the build tool of
+  "Build script" is not run in this folder, and the compiled file is the one the crate includes.
+- `src/js/hash.txt` is not changed: it is the hash the removed build script compared, and nothing
+  reads it.
+- Held by `the_page_script_sends_no_key_but_escape` and its negative control
+  `a_page_script_that_lets_another_key_through_fails_the_rule` in `apps/client/tests/source_rules.rs`.
+  The webview run (WebKitGTK on Linux, WKWebView on macOS) that types a planted secret with a dialog
+  mounted and counts the requests to `__events` is not part of the patch and is not done yet.
+
 ## What the patch does not cover
 
 - The batch while it is being built and exported is live, and the copy `export_memory` returns
@@ -77,4 +101,5 @@ of `src/js` like any other source change. The client build never does this.
 
 - No issue or pull request was sent; one needs the user's OK.
 - Remove this folder and its `[patch.crates-io]` entry when an upstream release wipes the
-  buffers of the channel on reset, or the desktop copy no longer uses this crate.
+  buffers of the channel on reset and the client needs no key listener, or the desktop copy no longer
+  uses this crate.

@@ -409,10 +409,17 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     It does so for any element as soon as one element of the page listens for that kind of event, because listeners
     of bubbling events are attached to the root (`core.ts`). One key listener anywhere on a screen with a secret
     field (a shortcut, Enter to submit, Escape to close) would send a 64-character seed as 64 requests of one key
-    each. The field component that meets this rule is built (`components/secret_field.rs`: no value held, no key or
-    input listener), and the whole client may listen only for submit, toggle, copy and cut
-    (`the_client_listens_only_for_submit_toggle_copy_and_cut` in `apps/client/tests/source_rules.rs`; open
-    decision 7).
+    each. So the page script of the copy (`handleEvent` in `vendor/dioxus-interpreter-js`, `src/ts/native.ts` and
+    its compiled `src/js/native.js`) drops every keyboard event whose key is not `Escape` before it serializes the
+    event and before any request: an Escape request carries no value. The key listeners of the client are the
+    dialog and the Escape scope of the four screens of the setup that have a cancel control (seed gate, shown
+    seed, check your notes, group that did not match), both in `components/dialog.rs`, the only file that may set
+    `onkeydown`; each hears Escape and nothing else (the scope presses the cancel control of its screen, which
+    opens the question; it is drawn beside the dialog, never around it).
+    The field component that meets this rule is built (`components/secret_field.rs`: no value held, no key or input
+    listener), and the whole client may listen only for submit, toggle, copy, cut and the `keydown` of
+    `components/dialog.rs` (`the_client_listens_only_for_submit_toggle_copy_cut_and_the_key_down_of_a_dialog` and
+    `the_page_script_sends_no_key_but_escape` in `apps/client/tests/source_rules.rs`; open decision 7).
 
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
@@ -920,6 +927,11 @@ Every screen of the client meets all of these:
 8. A security control is built, or the flow that needs it refuses. A marker never stands in for one.
 9. Nothing secret or internal is on screen or in a log: no key material, record bytes, seed, password or lower
    error text.
+10. A dialog holds the screen. While it is open, everything behind it is inert (the `inert` attribute on the layer
+    behind), the focus enters the dialog on its safe action, Tab stays in it, Escape takes the safe answer through
+    the key listener of the dialog (`components/dialog.rs`), and the focus goes back to the control that opened it
+    (that control is drawn again with `autofocus`). The shell model refuses a message, a retry and a change of chat while
+    a dialog is open, so the rule does not rest on the page alone (SEC-31).
 
 ## 4. Idle auto-lock: not specified
 
@@ -1020,8 +1032,9 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    dropped on the window (needs the user's grant of the input tool).
 7. **The secret field.** Designed and built (`components/secret_field.rs`, `screens/first_run/handlers.rs`,
    `screens/first_run/forms.rs`; listener rule in `apps/client/tests/source_rules.rs`); the copy parses only form
-   events itself and strips field values from every other event (rule 5). Measured on WKWebView: rules 15 and 28,
-   except a drag of a selection. Not measured: WebKitGTK.
+   events itself and strips field values from every other event (rule 5); its page script sends no key but Escape,
+   for the key listeners of the dialog and of the Escape scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a
+   selection and the Escape filter. Not measured: WebKitGTK, and the Escape filter on either webview.
 8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
    client writes only `language`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,

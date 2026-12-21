@@ -18,6 +18,7 @@ use super::protect::LowerTierDialog;
 use super::{Act, NoticeBox, Unbuilt};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
+use crate::components::dialog::Opener;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
 use crate::components::texts::texts;
@@ -65,7 +66,7 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
         )
     };
     rsx! {
-        GateCard { width: GateWidth::Regular,
+        GateCard { width: GateWidth::Regular, inert: dialog,
             StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
             GateTitle { text: words.plain(key::TITLE) }
             NoticeBox { notice: notices::create_fault(fault) }
@@ -77,7 +78,7 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
             }
             Footer {
                 start: lower.then(|| rsx! {
-                    ActionButton {
+                    Opener {
                         form: Control::FinishingLowerAsk.form(),
                         kind: ButtonKind::Ghost,
                         label: words.plain(protect::USE_PASSWORD_ONLY_INSTEAD),

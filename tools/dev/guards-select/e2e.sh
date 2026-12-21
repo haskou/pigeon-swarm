@@ -6,42 +6,18 @@
 # Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # --- the e2e host step --------------------
-# Every Docker flow of `e2e/` (the harness: skeleton, F01, F08a; then F04, F05, F06, F08a, F09 by their own runner) drives
-# the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-libp2p-client` example and F06 the `pigeon-libp2p-client` test. The closures
-# coincide up to members that another row already selects, so one union trigger serves every flow: a per-flow split saves
-# nothing and one missed run is a shipped binary whose output no canary scan has read. A gate run that selects the host
-# step ends `HOST-STEP-PENDING` and is not green until the host step has run on the tree it tested (docs/dev.md, "Group run").
+# Every Docker flow of `e2e/` drives the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-libp2p-client` example and F06 its test.
+# One union trigger serves them: a changed member of the closure of those roots (GS_E2E_CLOSURE) selects every runner, because one missed run
+# is a shipped binary whose output no canary scan has read. Only F34 runs `pigeon-client`: a diff whose only trigger is a member of the
+# closure of `pigeon-client` that the shipped one does not hold runs F34 alone (gs_e2e_client_only). A gate run that selects the host step
+# ends `HOST-STEP-PENDING` and is not green until it has run on the tree it tested (docs/dev.md, "Group run").
 
-# The workspace members of the closure, as `crates/<dir>` or `apps/<dir>` (GS_E2E_CLOSURE), and 1 in GS_E2E_CLOSURE_KNOWN
-# when the closure is known. Set by gs_e2e_parse_tree; unset or 0 means unknown, which selects the host step.
-declare -a GS_E2E_CLOSURE=()
+# The workspace members of the shipped closure, as `crates/<dir>` or `apps/<dir>` (GS_E2E_CLOSURE), and 1 in GS_E2E_CLOSURE_KNOWN when the
+# closure is known; unset or 0 means unknown, which selects the host step. The members of the closure of `pigeon-client` (GS_E2E_CLIENT):
+# empty means unknown. The one runner that runs `pigeon-client`, alone in the scope `client`: GS_E2E_CLIENT_RUNNER.
+declare -a GS_E2E_CLOSURE=() GS_E2E_CLIENT=()
 declare -- GS_E2E_CLOSURE_KNOWN="0"
-
-# Prints the REMIND line when gs_cross_ns_select found a reason. Fixed text plus the reason: never git output.
-gs_cross_ns_report () 
-{ 
-    [[ -n $GS_CROSS_NS_REASON ]] || return 0;
-    printf 'guards-card: REMIND cross-ns (%s): host step, run by hand: DEV_VOL_TARGET=<card volume> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card> (docs/dev.md, "The cross-namespace test")\n' "$GS_CROSS_NS_REASON"
-}
-
-# Sets GS_CROSS_NS_REASON to the first changed path on the list, to a fixed text when the changed set is
-# unknown, and to the empty text otherwise.
-gs_cross_ns_select () 
-{ 
-    local path;
-    GS_CROSS_NS_REASON=;
-    if [[ -n ${GS_FAIL_REASON:-} ]]; then
-        GS_CROSS_NS_REASON="changed set unknown, $GS_FAIL_REASON";
-        return 0;
-    fi;
-    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}";
-    do
-        if gs_cross_ns_for_path "$path"; then
-            printf -v GS_CROSS_NS_REASON '%q' "$path";
-            return 0;
-        fi;
-    done
-}
+GS_E2E_CLIENT_RUNNER=e2e/flows/f34_client_chat_backend/run.sh
 
 # Status 0 when a change to the path asks for the e2e host step, status 1 otherwise. The rows say what is OUT; every other
 # path is in, so a new kind of file costs a host run and never a missed one. First match wins. Pure (it reads GS_E2E_CLOSURE).
@@ -53,8 +29,9 @@ gs_cross_ns_select ()
 #   planning/, LICENSES/, a root *.md
 #   deny.toml, .github/workflows/           out: read by deny, reuse, the guard tool and the product notices check, never by an image
 #   pages.yml and probe.yml                 or a flow
-#   crates/<x>/..., apps/<x>/...            in when `<x>` is in GS_E2E_CLOSURE or the closure is unknown, in when `<x>` is no
-#                                           workspace member, out only for a workspace member the closure does not hold
+#   crates/<x>/..., apps/<x>/...            in when `<x>` is in GS_E2E_CLOSURE or a closure is unknown, in when `<x>` is no
+#                                           workspace member, out only for a workspace member the shipped closure does not hold
+#                                           (gs_e2e_client_only then narrows a member of the client closure to F34)
 #   any other path                          in: Cargo.lock, Dockerfile, .dockerignore, justfile, vendor/..., e2e/... (runners, harness,
 #                                           flows, the flows.yaml registry, compose, images), .config/..., other .github/... files, a root file
 #                                           that no row names
@@ -109,6 +86,9 @@ gs_e2e_for_path ()
             return 0;
         fi;
     done;
+    if [[ ${#GS_E2E_CLIENT[@]} -eq 0 ]]; then
+        return 0;
+    fi;
     for member in $GS_MEMBER_DIRS;
     do
         if [[ $member == "$dir" ]]; then
@@ -118,7 +98,7 @@ gs_e2e_for_path ()
     return 0
 }
 
-# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -p pigeon-client -e
+# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e
 # normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
 # GS_E2E_CLOSURE_KNOWN. The closure is known only when it holds both `crates/node` and `crates/cli` and no line is malformed
 # (`gs_tree_members`): an empty text, a failed run and a text of another command are unknown. Pure.
@@ -141,17 +121,57 @@ gs_e2e_parse_tree ()
     fi
 }
 
+# gs_e2e_parse_client_tree: the same for `cargo tree ... -p pigeon-client` (the flags above): sets GS_E2E_CLIENT to the members, or to nothing
+# (unknown) unless the text holds `apps/client` and no malformed line. Pure.
+gs_e2e_parse_client_tree () 
+{ 
+    gs_tree_members;
+    GS_E2E_CLIENT=();
+    if [[ $GS_TREE_MALFORMED -eq 0 && " ${GS_TREE_MEMBERS[*]-} " == *" apps/client "* ]]; then
+        GS_E2E_CLIENT=("${GS_TREE_MEMBERS[@]}");
+    fi
+}
+
+# gs_e2e_client_only: called once after gs_group_select; sets GS_GROUP_E2E_RUNNERS to `all` or `client`. When no path selected the host step
+# and a changed path sits in a member of the closure of `pigeon-client`, the step is required for F34 alone (GS_GROUP_E2E becomes 1, the path
+# is named). An unknown client closure selects every runner, a document-only diff included (fail closed). Pure.
+# shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
+gs_e2e_client_only () 
+{ 
+    local path rest;
+    GS_GROUP_E2E_RUNNERS=all;
+    if [[ $GS_GROUP_E2E -ne 0 ]]; then
+        return 0;
+    fi;
+    if [[ ${#GS_E2E_CLIENT[@]} -eq 0 ]]; then
+        GS_GROUP_E2E=1 GS_GROUP_E2E_PATH='closure unknown';
+        return 0;
+    fi;
+    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}";
+    do
+        rest=${path#*/};
+        if [[ " ${GS_E2E_CLIENT[*]} " == *" ${path%%/*}/${rest%%/*} "* ]]; then
+            GS_GROUP_E2E=1 GS_GROUP_E2E_RUNNERS=client;
+            printf -v GS_GROUP_E2E_PATH '%q' "$path";
+            return 0;
+        fi;
+    done
+}
+
 # gs_e2e_runner_order <runner path>...: prints the runners given, one per line, each once, in the order given except that the runner
-# of the folder `f06_link_device` comes last. Why: F06 builds on the group volume, so it waits
-# until the gate run has left it, and every other runner (F08a and F09 take about 4.5 minutes) runs while the gate run is still
-# going. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`, docs/dev.md "The e2e host step"): there is no
-# name list and no skip list here, and a set without an F06 runner is not an error. Pure: it reads nothing.
+# of the folder `f06_link_device` comes last. The scope is the variable GS_E2E_SCOPE, never an argument (the caller of the base commit passes
+# runners only): `client` keeps only GS_E2E_CLIENT_RUNNER (none when it is not given), unset or any other value keeps every runner. Why: F06 builds on the group volume, so it waits until the gate run has left it, and every other runner (F08a and F09 take
+# about 4.5 minutes) runs while the gate run is still going. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`,
+# docs/dev.md "The e2e host step"): there is no name list and no skip list here, and a set without an F06 runner is not an error. Pure.
 gs_e2e_runner_order () 
 { 
     local run;
     local -a first=() last=();
     for run in "$@";
     do
+        if [[ ${GS_E2E_SCOPE:-} == client && $run != "$GS_E2E_CLIENT_RUNNER" ]]; then
+            continue;
+        fi;
         if [[ $(basename "$(dirname "$run")") == f06_link_device ]]; then
             last+=("$run");
         else

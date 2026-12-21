@@ -36,12 +36,6 @@
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
 #
-# The cross-namespace reminder: the test of the Secret Service adapter against a bus in another pid namespace
-# (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section 2.7) is a host step that no recipe runs. The selector prints a
-# REMIND line (at the start and at the end of a green run) when a changed path is on `gs_cross_ns_for_path`, or when the
-# changed set cannot be trusted. It never changes the selection, a recipe or the exit code. The gate has no selector and
-# prints no reminder: docs/dev.md lists the host step there.
-#
 # Use (from the repository root, through ./dev in the toolchain container): bash tools/dev/guards-select.sh
 # Exit codes: 0 every selected family passed, 1 one failed (later families do not run), 2 usage error.
 # Docker-free self-test: bash tools/dev/guards-select-selftest.sh (first step of `just guards-card`).
@@ -153,12 +147,9 @@ gs_main() {
     cd "$GS_ROOT" || return 1
     if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
     gs_select
-    gs_cross_ns_select
     gs_report
-    gs_cross_ns_report
     [[ $GS_RUN_self_tests -eq 0 ]] || gs_run_family self-tests guards-self-tests || return 1
     [[ $GS_RUN_scan -eq 0 ]] || gs_run_family scan guards-scan || return 1
-    gs_cross_ns_report
 }
 
 # Executed directly (not sourced): select and run.

@@ -7,13 +7,17 @@
 //! shape again. The form is replaced after every submit. The warning that a
 //! wrong group costs the seed is on screen before the answer is sent, and
 //! "Start again with a new seed" is always there. The screen has no way back.
+//! The Escape key opens the question that stops the setup; the screen draws no
+//! button for it.
 
 use dioxus::prelude::*;
 
+use super::cancel_dialog::CancelDialog;
 use super::handlers::{Control, Toggle};
 use super::{Act, Flow, NoticeBox, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
+use crate::components::dialog::EscapeScope;
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::secret_field::{SecretField, SecretShape};
@@ -35,46 +39,53 @@ pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
         FieldState::Ready
     };
     rsx! {
-        GateCard { width: GateWidth::Regular,
-            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
-            GateTitle { text: words.plain(key::TITLE) }
-            GateText { text: words.words(key::BODY, &numbered) }
-            // One keyed item: a new generation replaces the form, so its
-            // field comes back empty.
-            for generation in std::iter::once(generation) {
-                form {
-                    key: "{generation}",
-                    id: Control::CheckSubmit.form(),
-                    // Check is drawn off until the field holds four characters.
-                    class: "stack gated",
-                    onsubmit: move |event: FormEvent| flow.submit(Control::CheckSubmit, &event),
-                    SecretField {
-                        name: forms::GROUP_ANSWER,
-                        label: words.words(key::LABEL, &numbered),
-                        shape: SecretShape::GroupAnswer,
-                        revealed: state.reveal,
-                        reveal_name: words.plain(key::SHOW_GROUP),
-                        ontoggle: move |()| flow.toggle(Toggle::Answer),
-                        placeholder: words.plain(key::ANSWER_PLACEHOLDER),
-                        help: words.plain(key::ANSWER_HELP),
-                        state: field,
-                    }
-                    NoticeBox { notice: notices::ONE_TRY }
-                    Footer {
-                        start: rsx! {
-                            ActionButton {
-                                form: Control::CheckStartAgain.form(),
-                                kind: ButtonKind::Ghost,
-                                label: words.plain(key::START_AGAIN),
-                            }
-                        },
-                        end: rsx! {
-                            Button { kind: ButtonKind::Primary, label: words.plain(key::CHECK) }
-                        },
+        EscapeScope { active: !state.asked, on_escape: move |()| flow.press(Control::CheckCancel),
+            GateCard { width: GateWidth::Regular, inert: state.asked,
+                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
+                GateTitle { text: words.plain(key::TITLE) }
+                GateText { text: words.words(key::BODY, &numbered) }
+                // One keyed item: a new generation replaces the form, so its
+                // field comes back empty.
+                for generation in std::iter::once(generation) {
+                    form {
+                        key: "{generation}",
+                        id: Control::CheckSubmit.form(),
+                        // Check is drawn off until the field holds four
+                        // characters.
+                        class: "stack gated",
+                        onsubmit: move |event: FormEvent| flow.submit(Control::CheckSubmit, &event),
+                        SecretField {
+                            name: forms::GROUP_ANSWER,
+                            label: words.words(key::LABEL, &numbered),
+                            shape: SecretShape::GroupAnswer,
+                            revealed: state.reveal,
+                            reveal_name: words.plain(key::SHOW_GROUP),
+                            ontoggle: move |()| flow.toggle(Toggle::Answer),
+                            placeholder: words.plain(key::ANSWER_PLACEHOLDER),
+                            help: words.plain(key::ANSWER_HELP),
+                            state: field,
+                        }
+                        NoticeBox { notice: notices::ONE_TRY }
+                        Footer {
+                            start: rsx! {
+                                ActionButton {
+                                    form: Control::CheckStartAgain.form(),
+                                    kind: ButtonKind::Ghost,
+                                    label: words.plain(key::START_AGAIN),
+                                }
+                            },
+                            end: rsx! {
+                                Button { kind: ButtonKind::Primary, label: words.plain(key::CHECK) }
+                            },
+                        }
                     }
                 }
             }
         }
         Act { control: Control::CheckStartAgain }
+        Act { control: Control::CheckCancel }
+        if state.asked {
+            CancelDialog { keep: Control::CheckKeepGoing, stop: Control::CheckStop }
+        }
     }
 }

@@ -286,9 +286,12 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    code path of the client uses, and there is none. The workspace patches `dioxus-desktop` with a copy
    (`vendor/dioxus-desktop`, through `[patch.crates-io]`, as `vendor/yamux`; its `PIGEON-PATCH.md` lists every changed
    file and line and the condition under which the copy goes away). Two more crates of the runtime are patched the
-   same way, each with one change and its own `PIGEON-PATCH.md`: `vendor/dioxus-interpreter-js` wipes the buffers of
+   same way, each with its own `PIGEON-PATCH.md`: `vendor/dioxus-interpreter-js` wipes the buffers of
    the edit channel when it is reset, so the text of the last batch (a shown seed among it) does not stay in their
-   capacity, and goes away when an upstream release wipes them; `vendor/muda` builds the macOS menu icon without a
+   capacity, and its page script sends no key event but Escape (the key listeners of the client are the dialog and the Escape scope of the four setup screens that have a
+   cancel control, both in `components/dialog.rs`, and the listeners of a bubbling event sit on the root, so
+   without this every key typed in a secret field would reach the process); it goes away when an upstream
+   release wipes the buffers and the client needs no key listener; `vendor/muda` builds the macOS menu icon without a
    PNG encoder, so no image codec is in the closure (section 7), and goes away when `muda` puts that code behind a
    Cargo feature. The copy of `dioxus-desktop` makes three changes:
    - **Code removed.** The dependencies `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser` and

@@ -173,6 +173,24 @@ input {
   margin: auto;
 }
 
+/* The wrapper that takes the focus on a screen with a cancel control, so the
+   Escape key lands inside the page. It is only a box around the card: it takes
+   the place of the card in the window and shows no focus ring. */
+.window > .escape-scope {
+  display: flex;
+  margin: auto;
+  max-width: 100%;
+}
+
+.escape-scope {
+  min-width: 0;
+  outline: none;
+}
+
+.seed-stage > .escape-scope {
+  max-width: 100%;
+}
+
 .gate {
   display: flex;
   flex-direction: column;
@@ -1095,6 +1113,15 @@ input {
   position: relative;
   display: flex;
   flex: 1;
+  min-height: 0;
+}
+
+/* The left bar, the side column and the main pane: the layer behind a dialog,
+   which is inert while one is open. It has the room the body gave them. */
+.shell-columns {
+  display: flex;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 

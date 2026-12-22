@@ -7,7 +7,7 @@ use std::future::Future;
 use super::{Handle, HandleError, command::Command, wire::Slot};
 use crate::{
     AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnDeviceRow, OwnProfile, ProfileEdit,
-    PublicProfile, StoredNode, identifiers::AccountId,
+    PublicProfile, StoredNode, identifiers::AccountId, node_address::KnownNode,
 };
 
 impl Handle {
@@ -20,14 +20,29 @@ impl Handle {
         self.call(|reply| Command::OwnProfile { reply })
     }
 
-    /// The node the account was last published on or reached for its inbox, or `None` when the
-    /// profile kept none yet: [`Messenger::stored_node`].
+    /// The node of the account, or `None` when the profile kept none yet:
+    /// [`Messenger::stored_node`].
     ///
     /// [`Messenger::stored_node`]: crate::Messenger::stored_node
     pub fn stored_node(
         &self,
     ) -> impl Future<Output = Result<Option<StoredNode>, HandleError>> + Send + use<> {
         self.call(|reply| Command::StoredNode { reply })
+    }
+
+    /// Keeps `node` as the node of the account, in place of the kept one: [`Messenger::keep_node`].
+    /// No node is asked, and a write that failed is an error that leaves the kept node as it was.
+    /// The caller keeps only a node whose id a handshake proved.
+    ///
+    /// [`Messenger::keep_node`]: crate::Messenger::keep_node
+    pub fn keep_node(
+        &self,
+        node: KnownNode,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::KeepNode {
+            node: Slot::new(node),
+            reply,
+        })
     }
 
     /// The rows of the devices of the own account, one per device key that the held own list or

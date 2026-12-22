@@ -1855,7 +1855,8 @@ refusal are checked. (3) The ids of the batch are drawn and claimed in one durab
 section 2.6: an id is durable before it is signed or sent). (4) The records and the batch are signed for the peer id
 the probe proved. (5) The private halves are sealed and the keys and records are kept. (6) A second connection proves
 the same peer id again and is refused if it proves another. (7) The records are sent. (8) The two records are read
-back, and only then is the node kept as the node of the account (`Profile::remember_node`). The signing and sealing of
+back, and only then is the node kept as the node of the account (`Profile::remember_node`, which replaces a kept
+one; an inbox writes that record only when there is none, `Profile::remember_node_if_none`). The signing and sealing of
 a batch takes seconds on a slow device, and a node drops a connection whose handshake outlasts its handshake timeout
 (ADR 0021 section 2.14); the order keeps all of that work off an open connection, so the first request leaves right
 after the second dial, and the probe is the one extra handshake, once per identity. A node lost between the two

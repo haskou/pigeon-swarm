@@ -99,6 +99,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
+        let timer = self.profile.timer();
+        self.own_list
+            .first_check_over(network.as_proto(), timer)
+            .await;
         self.refuse_when_removed_dropping()?;
         self.profile.prune_finished_copies()?;
         let network = network.as_proto();

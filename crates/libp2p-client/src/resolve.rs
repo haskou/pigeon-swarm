@@ -10,11 +10,10 @@
 //! caller bounds it with the connection time limit; the IP addresses checked are the ones dialled,
 //! because the client swarm has no DNS transport.
 //!
-//! Every failure is classified where it arises: a failed lookup, a refused destination (the
-//! destination rule or the dial filter) and the dial errors that name a refused connection or
-//! another node id are each a [`ConnectFailure`], wrapped by [`TransportError::connect`]. A state
-//! carries nothing of the lookup answer or of the dial error, so no resolved address leaves this
-//! module in an error.
+//! Every failure is classified where it arises. A failed lookup, a refused destination, a refused
+//! connection and another node id are each a [`ConnectFailure`], and every other dial error is an
+//! `UnnamedDialFailure`, the kind alone (`dial_failure`). Neither keeps anything of the lookup
+//! answer or of the dial error, so no resolved address leaves this module in an error.
 
 use std::{
     io,
@@ -192,38 +191,67 @@ fn destination_refused() -> TransportError {
     TransportError::connect(ConnectFailure::DestinationRefused)
 }
 
-/// The failure of a dial that the swarm reported: the state that the dial error names, and the
-/// error whole when it names none.
+/// The kind of a failed dial that no [`ConnectFailure`] names. It is the whole cause that a caller
+/// gets: the dial error holds the addresses that were dialled and the text of other libraries, so
+/// it is read here and dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum UnnamedDialFailure {
+    /// No address gave a connection, and not every one of them refused it.
+    #[error("no address of the node gave a connection")]
+    Transport,
+    /// Something answered at an address, and the handshake with it failed.
+    #[error("the handshake with the node failed")]
+    Handshake,
+    /// A limit of the client's own swarm denied the connection.
+    #[error("a limit of this client denied the connection")]
+    Limit,
+    /// The swarm did not start the dial, or it dropped the dial before an address answered.
+    #[error("the connection attempt was not carried out")]
+    NotCarriedOut,
+}
+
+/// The failure of a dial that the swarm reported, at once or later: the one place that
+/// classifies a dial error. The error itself is dropped, because it holds the dialled addresses.
 pub(crate) fn dial_failure(error: DialError) -> TransportError {
-    match dial_state(&error) {
-        Some(state) => TransportError::connect(state),
-        None => TransportError::connect(error),
-    }
-}
-
-/// The state that `error` names: another node id answered, or every address that was dialled
-/// refused the connection.
-fn dial_state(error: &DialError) -> Option<ConnectFailure> {
-    if matches!(error, DialError::WrongPeerId { .. }) {
-        Some(ConnectFailure::NodeIdChanged)
-    } else if is_refused(error) {
-        Some(ConnectFailure::ConnectionRefused)
-    } else {
-        None
-    }
-}
-
-/// Whether `error` is a dial where every address answered `ConnectionRefused` (an operating
-/// system refusal, not a timeout, a reset or a failed handshake). One address that failed
-/// another way makes it no refusal.
-pub(crate) fn is_refused(error: &DialError) -> bool {
-    let DialError::Transport(attempts) = error else {
-        return false;
+    let kind = match error {
+        DialError::WrongPeerId { .. } => {
+            return TransportError::connect(ConnectFailure::NodeIdChanged);
+        }
+        DialError::Transport(attempts) if all_refused(&attempts) => {
+            return TransportError::connect(ConnectFailure::ConnectionRefused);
+        }
+        DialError::Transport(attempts) if attempts.iter().any(failed_in_the_handshake) => {
+            UnnamedDialFailure::Handshake
+        }
+        DialError::Transport(_) => UnnamedDialFailure::Transport,
+        DialError::LocalPeerId { .. } => UnnamedDialFailure::Handshake,
+        DialError::Denied { .. } => UnnamedDialFailure::Limit,
+        DialError::NoAddresses | DialError::DialPeerConditionFalse(_) | DialError::Aborted => {
+            UnnamedDialFailure::NotCarriedOut
+        }
     };
+    TransportError::connect(kind)
+}
+
+/// One address of a dial and why it gave no connection.
+type Attempt = (Multiaddr, LibTransportError<io::Error>);
+
+/// Whether every address answered `ConnectionRefused` (an operating system refusal, not a
+/// timeout, a reset or a failed handshake). One address that failed another way makes it no
+/// refusal.
+fn all_refused(attempts: &[Attempt]) -> bool {
     !attempts.is_empty()
         && attempts.iter().all(|(_, attempt)| {
             matches!(attempt, LibTransportError::Other(cause) if refused_by_the_system(cause))
         })
+}
+
+/// Whether a connection was made at the address of this attempt and its handshake failed. The
+/// error type is as unreachable as the one of [`refused_by_the_system`], so the two texts of
+/// `libp2p_core::UpgradeError` tell it. A text that changes only makes the kind less exact.
+fn failed_in_the_handshake((_, attempt): &Attempt) -> bool {
+    matches!(attempt, LibTransportError::Other(cause)
+        if matches!(cause.to_string().as_str(), "Multistream select failed" | "Handshake failed"))
 }
 
 /// Whether `cause`, the error of one dial of the transport, is the refusal of the operating
@@ -239,7 +267,10 @@ fn refused_by_the_system(cause: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use libp2p::PeerId;
+    use libp2p::{
+        PeerId,
+        swarm::{ConnectionDenied, dial_opts::PeerCondition},
+    };
 
     use super::*;
 
@@ -586,27 +617,27 @@ mod tests {
             LibTransportError::MultiaddrNotSupported(address("/memory/3")),
         );
         for other in [reset, unsupported] {
-            let error = DialError::Transport(vec![refused_attempt(1), other]);
-            assert!(!is_refused(&error));
-            let failure = dial_failure(error);
-            assert_eq!(ConnectFailure::of(&failure), None, "{failure:?}");
+            let failure = dial_failure(DialError::Transport(vec![refused_attempt(1), other]));
+            assert_eq!(kind(&failure), Some(UnnamedDialFailure::Transport));
         }
     }
 
     #[test]
     fn a_system_refusal_that_the_transport_did_not_box_is_a_refused_connection_too() {
         let plain = LibTransportError::Other(io::Error::from(io::ErrorKind::ConnectionRefused));
-        assert!(is_refused(&DialError::Transport(vec![(
-            address("/ip4/127.0.0.1/tcp/1"),
-            plain
-        )])));
+        let error = DialError::Transport(vec![(address("/ip4/127.0.0.1/tcp/1"), plain)]);
+        assert_eq!(
+            state(&dial_failure(error)),
+            ConnectFailure::ConnectionRefused
+        );
     }
 
     #[test]
-    fn a_dial_with_no_attempt_and_every_other_dial_error_is_no_refused_connection() {
-        assert!(!is_refused(&DialError::Transport(Vec::new())));
-        assert!(!is_refused(&DialError::NoAddresses));
-        assert!(!is_refused(&DialError::Aborted));
+    fn a_dial_with_no_attempt_is_no_refused_connection() {
+        assert_eq!(
+            kind(&dial_failure(DialError::Transport(Vec::new()))),
+            Some(UnnamedDialFailure::Transport)
+        );
     }
 
     #[test]
@@ -621,14 +652,102 @@ mod tests {
         assert!(!shown.contains("127.0.0.1"), "{shown}");
     }
 
-    #[test]
-    fn a_dial_error_that_names_no_state_stays_whole_as_the_cause() {
-        let TransportError::Connect(cause) = dial_failure(DialError::Aborted) else {
-            panic!("a failed dial is a connect failure");
+    /// The kind of a dial failure that has no state, `None` for any other cause.
+    fn kind(failure: &TransportError) -> Option<UnnamedDialFailure> {
+        let TransportError::Connect(cause) = failure else {
+            panic!("a failed dial is a connect failure: {failure:?}");
         };
-        assert!(matches!(
-            cause.inner().downcast_ref::<DialError>(),
-            Some(DialError::Aborted)
-        ));
+        cause.inner().downcast_ref().copied()
+    }
+
+    /// The `Display` and the `Debug` text of `error` and of every source below it.
+    fn everything_shown(error: &dyn std::error::Error) -> String {
+        std::iter::successors(Some(error), |level| level.source())
+            .map(|level| format!("{level} {level:?}\n"))
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    /// One attempt at `10.9.8.7` that failed with the text of another library.
+    fn failed_attempt(text: &str) -> (Multiaddr, LibTransportError<io::Error>) {
+        (
+            address("/ip4/10.9.8.7/tcp/4001"),
+            LibTransportError::Other(io::Error::other(text)),
+        )
+    }
+
+    #[test]
+    fn a_dial_failure_with_no_state_shows_its_kind_and_no_address_name_or_foreign_text() {
+        const FOREIGN: &str = "node.example at 10.9.8.7 is gone";
+        let unsupported = address("/ip4/10.9.8.7/udp/4001");
+        let cases = [
+            (
+                DialError::Transport(vec![failed_attempt(FOREIGN)]),
+                UnnamedDialFailure::Transport,
+            ),
+            (
+                DialError::Transport(vec![(
+                    unsupported.clone(),
+                    LibTransportError::MultiaddrNotSupported(unsupported),
+                )]),
+                UnnamedDialFailure::Transport,
+            ),
+            (
+                DialError::LocalPeerId {
+                    address: address("/ip4/10.9.8.7/tcp/4001"),
+                },
+                UnnamedDialFailure::Handshake,
+            ),
+            (
+                DialError::Denied {
+                    cause: ConnectionDenied::new(io::Error::other(FOREIGN)),
+                },
+                UnnamedDialFailure::Limit,
+            ),
+        ];
+        for (error, expected) in cases {
+            let failure = dial_failure(error);
+            let shown = everything_shown(&failure);
+            assert!(
+                !shown.contains("10.9.8.7")
+                    && !shown.contains("4001")
+                    && !shown.contains("node.example")
+                    && !shown.contains("gone"),
+                "{shown}"
+            );
+            assert_eq!(kind(&failure), Some(expected), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_dial_that_never_ran_is_a_dial_that_was_not_carried_out() {
+        for error in [
+            DialError::NoAddresses,
+            DialError::Aborted,
+            DialError::DialPeerConditionFalse(PeerCondition::NotDialing),
+        ] {
+            assert_eq!(
+                kind(&dial_failure(error)),
+                Some(UnnamedDialFailure::NotCarriedOut)
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_handshake_at_one_address_is_the_kind_whatever_the_other_addresses_did() {
+        // The two texts of `libp2p_core::UpgradeError`; a real one is in `tests/it`.
+        for text in ["Handshake failed", "Multistream select failed"] {
+            for attempts in [
+                vec![failed_attempt(text)],
+                vec![failed_attempt(text), refused_attempt(1)],
+                vec![failed_attempt("reset"), failed_attempt(text)],
+            ] {
+                assert_eq!(
+                    kind(&dial_failure(DialError::Transport(attempts))),
+                    Some(UnnamedDialFailure::Handshake),
+                    "{text}"
+                );
+            }
+        }
     }
 }

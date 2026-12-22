@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The start arguments are a closed list: one entry, required, once.
+//! The start arguments are a closed list: nothing, or one entry once.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ fn the_profile_folder_is_taken_as_typed() {
     assert_eq!(
         parsed,
         Ok(StartArgs {
-            profile_dir: PathBuf::from("/tmp/some profile"),
+            profile_dir: Some(PathBuf::from("/tmp/some profile")),
         })
     );
 }
@@ -48,7 +48,7 @@ fn an_absolute_folder_with_dots_in_a_name_is_taken() {
     let parsed = parse(list(&["--profile-dir", "/tmp/..profile/a.b"]));
     assert_eq!(
         parsed.map(|args| args.profile_dir),
-        Ok(PathBuf::from("/tmp/..profile/a.b"))
+        Ok(Some(PathBuf::from("/tmp/..profile/a.b")))
     );
 }
 
@@ -65,8 +65,8 @@ fn the_path_rule_comes_after_the_rules_of_the_list() {
 }
 
 #[test]
-fn no_argument_at_all_is_a_missing_profile_folder() {
-    assert_eq!(parse(list(&[])), Err(ArgsError::MissingProfileDir));
+fn no_argument_at_all_names_no_folder() {
+    assert_eq!(parse(list(&[])), Ok(StartArgs { profile_dir: None }));
 }
 
 #[test]
@@ -136,6 +136,20 @@ fn a_user_default_pair_of_the_system_is_an_unknown_argument() {
         parse(list(&["-AnyKey", "value", "--profile-dir", "a"])),
         Err(ArgsError::Unknown { position: 1 })
     );
+    // Alone too: a list without the folder is taken only when it is empty.
+    assert_eq!(
+        parse(list(&["-AnyKey", "value"])),
+        Err(ArgsError::Unknown { position: 1 })
+    );
+    assert_eq!(
+        parse(list(&["-psn_0_12345"])),
+        Err(ArgsError::Unknown { position: 1 })
+    );
+}
+
+#[test]
+fn an_empty_argument_is_not_an_empty_list() {
+    assert_eq!(parse(list(&[""])), Err(ArgsError::Unknown { position: 1 }));
 }
 
 #[test]
@@ -173,7 +187,6 @@ fn the_text_of_an_unknown_argument_is_not_in_the_error() {
 #[test]
 fn every_error_says_what_to_type() {
     let errors = [
-        ArgsError::MissingProfileDir,
         ArgsError::MissingValue,
         ArgsError::Repeated,
         ArgsError::EmptyPath,

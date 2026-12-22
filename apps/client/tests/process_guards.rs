@@ -29,6 +29,10 @@ use pigeon_platform::{
 const FIXED_LINE: &str = "the operating-system random generator failed\n";
 /// The signal of `std::process::abort` on Linux (shell status 128 + 6 = 134).
 const SIGABRT: i32 = 6;
+/// An argument that is not in the list, for every start here: were a guard to
+/// let the start go on, it would end there and not open the default profile of
+/// the person at this computer.
+const REFUSED_ARGUMENT: &str = "--planted-argument-7Q";
 /// A value that must never appear in the output.
 const KEY_LOG_PATH: &str = "/nonexistent/pigeon-client-generator-check-keys.log";
 
@@ -66,6 +70,7 @@ fn the_binary_runs_the_guards_first() {
     // With the variable set the binary stops with the guard's message: the
     // guard is reached before anything else in `main`.
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-client"))
+        .arg(REFUSED_ARGUMENT)
         .env(
             "SSLKEYLOGFILE",
             "/tmp/pigeon-client-process-guards-keys.log",
@@ -100,6 +105,7 @@ fn a_refused_core_limit_prints_its_cause_once() {
 /// calling thread.
 fn run() -> Output {
     Command::new(env!("CARGO_BIN_EXE_pigeon-client"))
+        .arg(REFUSED_ARGUMENT)
         .env("SSLKEYLOGFILE", KEY_LOG_PATH)
         .output()
         .expect("cannot start pigeon-client")
@@ -137,80 +143,4 @@ fn without_the_filter_the_same_start_stops_at_the_key_log_guard() {
     assert_eq!(output.status.signal(), None, "{stderr}");
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("refusing to start"), "{stderr}");
-}
-
-/// The binary and its profile folder: a folder the platform refuses ends the
-/// process with one line on stderr, before any window, and the folder it was
-/// pointed at is not touched. One refusal proves the wiring; the cases are the
-/// platform's (`data_dir` tests).
-///
-/// No test here starts the binary on a good folder: that opens the window and
-/// never returns.
-mod profile_dir {
-    use std::path::Path;
-    use std::process::Output;
-
-    use pigeon_platform::data_dir::{private_tempdir, set_permission_bits};
-    use pigeon_test_support::files;
-
-    /// The value of `result`, or a failed test that says what could not be done.
-    fn done<T, E: std::fmt::Display>(result: Result<T, E>, what: &str) -> T {
-        result.unwrap_or_else(|error| panic!("{what}: {error}"))
-    }
-
-    /// Starts the binary on `folder` with no key-log variable.
-    fn start(folder: &Path) -> Output {
-        files::command(env!("CARGO_BIN_EXE_pigeon-client"))
-            .arg("--profile-dir")
-            .arg(folder)
-            .env_remove("SSLKEYLOGFILE")
-            .output()
-            .unwrap_or_else(|error| panic!("cannot start pigeon-client: {error}"))
-    }
-
-    /// The one line on stderr of a start that must fail with nothing on stdout.
-    fn refusal(folder: &Path) -> String {
-        let output = start(folder);
-        assert!(
-            !output.status.success(),
-            "{} must not start the client",
-            folder.display()
-        );
-        assert!(output.stdout.is_empty(), "{output:?}");
-        String::from_utf8_lossy(&output.stderr).into_owned()
-    }
-
-    /// A private parent, resolved, that the platform accepts as an ancestor.
-    fn parent() -> (tempfile::TempDir, std::path::PathBuf) {
-        let guard = done(private_tempdir(), "a private folder");
-        let resolved = done(std::fs::canonicalize(guard.path()), "the resolved path");
-        (guard, resolved)
-    }
-
-    #[test]
-    fn a_link_in_place_of_the_folder_ends_the_start_and_the_link_target_is_not_touched() {
-        let (_guard, parent) = parent();
-        let real = parent.join("real");
-        done(files::create_dir(&real), "the real folder");
-        done(set_permission_bits(&real, 0o700), "its mode");
-        let alias = parent.join("alias");
-        let made = done(
-            files::command("ln")
-                .arg("-s")
-                .arg(&real)
-                .arg(&alias)
-                .status(),
-            "ln starts",
-        );
-        assert!(made.success());
-
-        let line = refusal(&alias);
-
-        assert!(
-            line.starts_with("pigeon-client: the profile folder was refused: data directory "),
-            "{line}"
-        );
-        assert!(line.contains("is a symbolic link"), "{line}");
-        assert_eq!(done(files::read_dir(&real), "the listing").count(), 0);
-    }
 }

@@ -46,7 +46,9 @@ at all (see "The `log` bridge").
 | `libp2p-request-response` 0.30.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound stream a peer opens over `--max-streams-per-connection` | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
 | `libp2p-request-response` 0.30.0 | `debug!`/`trace!` and the other `warn!` calls | Request ids and errors, never a request | No secret. Hidden above `ERROR` by the cap of the row above. |
 | `libp2p-swarm`, `-core`, `-tcp`, `-quic`, `-ping`, `-yamux` | `debug!`/`trace!` calls | Peer ids, multiaddrs, connection ids, error values, protocol names, round-trip times | Safe. No cap. |
-| `quinn` 0.11.12, `quinn-udp` 0.5.16 | `error!`, `debug!` | I/O errors, socket-option failures | Safe. |
+| `quinn` 0.11.12 | `error!`, `debug!` | I/O errors | Safe. |
+| `quinn-udp` 0.5.16 | `lib.rs`, `log_sendmsg_error`, `warn!("sendmsg error: {:?}, Transmit: ...")` for the first failed send of a socket, then at most once every 60 seconds | The destination and the source address of the send that failed | **Address of a dial at the default level.** A node name can resolve to an address that the host has no route to. Capped at `ERROR`. |
+| `quinn-udp` 0.5.16 | the other `info!`, `warn!` and `debug!` calls | Socket-option failures, the error code of a failed send with no address, the kernel version | Safe. Hidden above `ERROR` by the cap of the row above. |
 | `rusqlite` 0.42.0 / `libsqlite3-sys` 0.40.0 | none (no `log` or `tracing` calls: `Cargo.lock` lists no `log` or `tracing` dependency of either). The SQL trace and profile hooks exist only behind the `trace` feature, which the workspace does not enable, and the node installs no `sqlite3_config(SQLITE_CONFIG_LOG)` handler. The node enables the `hooks` feature for one authorizer (`crates/node/src/records/connection_lock.rs`), which returns a verdict and logs nothing | Nothing. A `rusqlite::Error` that reaches our code is the cause of `StoreError` (`store.rs`) or `RecordStoreError` (`records/error.rs`), and the error chain shows its `Display`: SQLite's own message (constraint and column names, never a bound value) | Safe. A new `rusqlite` feature or a log hook needs this table redone. |
 | `pigeon-node` | Every `tracing::` call in `crates/node/src` | Peer ids, listen addresses, the `Display` of `StoreError`, `ProtoError`, dial and request failures, response error codes. Nothing logs a `Request`, a `Response` body, a blob, a proof or a nonce. `ProtoError` documents "never carries message content" | Safe. Guarded by the process test below. |
 | `pigeon-proto`, `pigeon-crypto` (linked into the node) | `Debug` of `Request`/`Response` redacts payloads; `DeviceAuthKey` has no `Debug`/`Display` | Not applicable | Safe. |
@@ -84,7 +86,8 @@ keeps its yamux assertion adapted to that cap.
   `RUST_LOG` value (`trace`, `quinn_proto=trace`) can raise it.
 - `LOG_CAPS` (`pigeon_platform::log_caps`, one table for the node and the CLI):
   `libsignal` and `signal_crypto` at `WARN`, `quinn_proto` at `DEBUG`,
-  `libp2p_request_response` at `ERROR` and `libp2p_identify` at `ERROR`. Each
+  `quinn_udp` at `ERROR`, `libp2p_request_response` at `ERROR` and
+  `libp2p_identify` at `ERROR`. Each
   entry carries its reason and the call site found by the audit. A prefix covers the
   sub-modules (and, as a side effect, crates whose names start the same way,
   which only makes the cap stricter).

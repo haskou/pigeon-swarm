@@ -5,23 +5,31 @@
 //! A device that stays unlocked and connected would notice a change made by another holder of the
 //! seed only at its next connect. So, while unlocked, it fetches the own list again at a uniform
 //! random interval of 15 to 45 minutes, drawn separately for each network, on its own short-lived
-//! class N connection to a randomly picked node (ADR 0021 section 2.13): no long-lived connection
-//! and no fixed node ties the checks together. Any other fetch of the own list resets the timer of
-//! its network.
+//! class N connection to a randomly picked node (ADR 0021 section 2.13), never the node of the own
+//! mailbox while another is given: no long-lived connection and no fixed node ties the checks
+//! together. Any other fetch of the own list resets the timer of its network.
+//!
+//! The first check of a network is due when the re-check starts, once in one open of the profile
+//! (`OpenChecks`). Until a check of the network worked in this open, the next one comes a fixed
+//! wait after the last; a message waits for the first check, for a bounded time.
 //!
 //! The bounds are a validated setting ([`RecheckSettings`]) with a fixed protocol floor of 5
 //! minutes ([`RECHECK_FLOOR`]): a setting below it is refused and a draw outside the bounds is
-//! clamped, so no input makes the device poll faster. Interval and node come through the
+//! clamped, so no input makes the device poll faster. The two waits are settings with bounds of
+//! their own ([`RecheckSettings::with_waits`]). Interval and node come through the
 //! [`UniformDraw`] port (the hedged generator of ADR 0013); this module names no random source
 //! (only `pigeon-crypto` may).
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
+pub(crate) use self::open_checks::OpenChecks;
+use self::open_checks::Standing;
 use crate::{
-    directory::DirectoryClient, error::SdkError, identifiers::NetworkId, port::DirectoryConnector,
-    profile::Profile,
+    directory::DirectoryClient, error::SdkError, identifiers::NetworkId, node_roles::check_nodes,
+    port::DirectoryConnector, profile::Profile,
 };
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
+use pigeon_proto::identity_records::MAX_NETWORKS;
 
 /// The shortest interval any setting may ask for: a fixed protocol floor
 /// (ADR 0027 section 8, O1), not a setting.
@@ -32,6 +40,16 @@ pub const DEFAULT_RECHECK_MINIMUM: Duration = Duration::from_mins(15);
 
 /// The default upper bound of the interval (ADR 0027 O1: 45 minutes).
 pub const DEFAULT_RECHECK_MAXIMUM: Duration = Duration::from_mins(45);
+
+/// The wait after a check that failed, while none of its network worked in this
+/// open of the profile (ADR 0027 section 10): the floor, so a node that refuses
+/// is asked no faster than any setting could ask it.
+pub const DEFAULT_RECHECK_RETRY_WAIT: Duration = RECHECK_FLOOR;
+
+/// The longest a send may wait for the first check of its network, counted from
+/// the start of that check, and the default (ADR 0027 section 10): a dial and
+/// one fetch fit in it, and a silent node does not make the app look dead.
+pub const LONGEST_SEND_WAIT: Duration = Duration::from_secs(10);
 
 /// Where the interval and the node pick come from: uniform whole numbers.
 /// Production implements it over the hedged generator of ADR 0013.
@@ -50,17 +68,32 @@ pub enum RecheckSettingsError {
     /// The lower bound is above the upper one.
     #[error("the re-check minimum is above its maximum")]
     MinimumAboveMaximum,
+    /// The wait after a failed check is under the fixed floor of 5 minutes.
+    #[error("the wait after a failed re-check is below the protocol floor of 5 minutes")]
+    RetryBelowFloor,
+    /// The wait after a failed check is above the lower bound of the interval.
+    #[error("the wait after a failed re-check is above the re-check minimum")]
+    RetryAboveMinimum,
+    /// The wait of a send is zero, so no send would wait.
+    #[error("the wait of a send for the first re-check is zero")]
+    SendWaitZero,
+    /// The wait of a send is over 10 seconds.
+    #[error("the wait of a send for the first re-check is above 10 seconds")]
+    SendWaitTooLong,
 }
 
-/// The validated bounds of the interval, in whole seconds. Public data.
+/// The validated bounds of the interval, in whole seconds, and the two waits. Public data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecheckSettings {
     minimum_seconds: u64,
     maximum_seconds: u64,
+    retry_wait: Duration,
+    send_wait: Duration,
 }
 
 impl RecheckSettings {
-    /// The bounds `minimum` and `maximum`, sub-second parts dropped.
+    /// The bounds `minimum` and `maximum`, sub-second parts dropped, with the
+    /// default waits.
     ///
     /// # Errors
     /// [`RecheckSettingsError::BelowFloor`] when `minimum` is under
@@ -75,6 +108,41 @@ impl RecheckSettings {
         Ok(Self {
             minimum_seconds: minimum.as_secs(),
             maximum_seconds: maximum.as_secs(),
+            ..Self::default()
+        })
+    }
+
+    /// The same bounds with other waits: `retry_wait` after a check that failed
+    /// while none worked, `send_wait` of a send for the first check of its
+    /// network.
+    ///
+    /// # Errors
+    /// [`RecheckSettingsError::RetryBelowFloor`] when `retry_wait` is under
+    /// [`RECHECK_FLOOR`]; [`RecheckSettingsError::RetryAboveMinimum`];
+    /// [`RecheckSettingsError::SendWaitZero`];
+    /// [`RecheckSettingsError::SendWaitTooLong`] when `send_wait` is over
+    /// [`LONGEST_SEND_WAIT`].
+    pub fn with_waits(
+        self,
+        retry_wait: Duration,
+        send_wait: Duration,
+    ) -> Result<Self, RecheckSettingsError> {
+        if retry_wait < RECHECK_FLOOR {
+            return Err(RecheckSettingsError::RetryBelowFloor);
+        }
+        if retry_wait > self.minimum() {
+            return Err(RecheckSettingsError::RetryAboveMinimum);
+        }
+        if send_wait.is_zero() {
+            return Err(RecheckSettingsError::SendWaitZero);
+        }
+        if send_wait > LONGEST_SEND_WAIT {
+            return Err(RecheckSettingsError::SendWaitTooLong);
+        }
+        Ok(Self {
+            retry_wait,
+            send_wait,
+            ..self
         })
     }
 
@@ -89,6 +157,18 @@ impl RecheckSettings {
     pub const fn maximum(&self) -> Duration {
         Duration::from_secs(self.maximum_seconds)
     }
+
+    /// The wait after a check that failed, while none of its network worked.
+    #[must_use]
+    pub const fn retry_wait(&self) -> Duration {
+        self.retry_wait
+    }
+
+    /// The longest a send waits, from the start of the first check of its network.
+    #[must_use]
+    pub const fn send_wait(&self) -> Duration {
+        self.send_wait
+    }
 }
 
 impl Default for RecheckSettings {
@@ -96,6 +176,8 @@ impl Default for RecheckSettings {
         Self {
             minimum_seconds: DEFAULT_RECHECK_MINIMUM.as_secs(),
             maximum_seconds: DEFAULT_RECHECK_MAXIMUM.as_secs(),
+            retry_wait: DEFAULT_RECHECK_RETRY_WAIT,
+            send_wait: LONGEST_SEND_WAIT,
         }
     }
 }
@@ -107,15 +189,24 @@ pub struct RecheckSchedule<D: UniformDraw> {
     draw: D,
     /// `None` while locked.
     due: Option<Vec<(NetworkId, Duration)>>,
+    /// What this open of the profile knows of the checks, over every lock and
+    /// unlock of the schedule.
+    open: Arc<OpenChecks>,
 }
 
 impl<D: UniformDraw> RecheckSchedule<D> {
     /// A locked schedule: nothing is due until [`RecheckSchedule::unlock`].
-    pub const fn new(settings: RecheckSettings, draw: D) -> Self {
+    pub fn new(settings: RecheckSettings, draw: D) -> Self {
+        Self::in_open(settings, draw, Arc::new(OpenChecks::new()))
+    }
+
+    /// A locked schedule that goes on from what `open` knows.
+    pub(crate) const fn in_open(settings: RecheckSettings, draw: D, open: Arc<OpenChecks>) -> Self {
         Self {
             settings,
             draw,
             due: None,
+            open,
         }
     }
 
@@ -131,11 +222,32 @@ impl<D: UniformDraw> RecheckSchedule<D> {
         Duration::from_secs(self.settings.minimum_seconds + offset)
     }
 
-    /// The profile is unlocked at `now`: every network gets its own draw.
+    /// When `network` is asked first by a schedule that starts at `now`: at once
+    /// if no check was started in this open, the retry wait after the last one
+    /// if none worked, else after an interval of its own.
+    fn first_due(&self, now: Duration, network: &NetworkId) -> Duration {
+        match self.open.standing(network) {
+            Standing::NeverTried => now,
+            Standing::NoneWorked(last_try) => now.max(last_try + self.settings.retry_wait()),
+            Standing::Worked => now + self.interval(),
+        }
+    }
+
+    /// The due time after a check of `network` that starts at `now`, as if it
+    /// fails: a check that is cut short is tried again too.
+    fn due_after_a_try(&self, now: Duration, network: &NetworkId) -> Duration {
+        match self.open.standing(network) {
+            Standing::Worked => now + self.interval(),
+            Standing::NeverTried | Standing::NoneWorked(_) => now + self.settings.retry_wait(),
+        }
+    }
+
+    /// The profile is unlocked at `now`: a network that was not asked in this
+    /// open is due at once.
     pub fn unlock(&mut self, now: Duration, networks: &[NetworkId]) {
         let due = networks
             .iter()
-            .map(|network| (network.clone(), now + self.interval()))
+            .map(|network| (network.clone(), self.first_due(now, network)))
             .collect();
         self.due = Some(due);
     }
@@ -151,10 +263,10 @@ impl<D: UniformDraw> RecheckSchedule<D> {
         self.due.is_some()
     }
 
-    /// The own list of `network` was fetched at `now` on another path (a
-    /// connect, a reconcile, a linking): its timer starts again with a new
-    /// draw. Nothing happens while locked or for a network that is not
-    /// tracked.
+    /// The own list of `network` was fetched at `now`, by a check or on another
+    /// path (a connect, a reconcile, a linking): its timer starts again with a
+    /// new draw, and from now on also after a failure. Nothing happens while
+    /// locked or for a network that is not tracked.
     pub fn note_fetch(&mut self, now: Duration, network: &NetworkId) {
         if self.due.is_none() {
             return;
@@ -167,28 +279,29 @@ impl<D: UniformDraw> RecheckSchedule<D> {
             .find(|(tracked, _)| tracked == network)
         {
             entry.1 = next;
+            self.open.note_worked(network);
         }
     }
 
-    /// The networks whose check is due at `now`. Each is scheduled again with
-    /// a new draw from `now`, so a missed check is not repeated in a burst.
-    /// Empty while locked.
+    /// The networks whose check is due at `now`. Each is scheduled again from
+    /// `now`, after the retry wait until a check of it worked in this open and
+    /// with a new draw from then on, so a missed check is not repeated in a
+    /// burst. At most [`MAX_NETWORKS`] at once, because each is one connection
+    /// more beside those the client holds (ADR 0021 section 2.14); the others
+    /// stay due for the next call. Empty while locked.
     pub fn take_due(&mut self, now: Duration) -> Vec<NetworkId> {
+        let Some(mut entries) = self.due.take() else {
+            return Vec::new();
+        };
         let mut taken = Vec::new();
-        let mut redraws = 0_usize;
-        if let Some(entries) = self.due.as_ref() {
-            redraws = entries.iter().filter(|(_, due)| *due <= now).count();
-        }
-        let next: Vec<Duration> = (0..redraws).map(|_| now + self.interval()).collect();
-        let mut next = next.into_iter();
-        for (network, due) in self.due.iter_mut().flatten() {
-            if *due <= now {
+        for (network, due) in &mut entries {
+            if *due <= now && taken.len() < MAX_NETWORKS {
+                *due = self.due_after_a_try(now, network);
+                self.open.note_try(network, now);
                 taken.push(network.clone());
-                if let Some(again) = next.next() {
-                    *due = again;
-                }
             }
         }
+        self.due = Some(entries);
         taken
     }
 
@@ -199,9 +312,11 @@ impl<D: UniformDraw> RecheckSchedule<D> {
     }
 }
 
-/// One check: picks a node of `nodes` at random, opens a short-lived class N
-/// connection to it, fetches the account's `DeviceList` on it and observes the
-/// list (ADR 0027 section 2.2). The connection is dropped when the check ends.
+/// One check: picks a node of `nodes` at random, never the one that keeps the
+/// own mailbox while another is given ([`check_nodes`]), opens a short-lived
+/// class N connection to it, fetches the account's `DeviceList` on it and
+/// observes the list (ADR 0027 section 2.2). The connection is dropped when the
+/// check ends.
 ///
 /// # Errors
 /// [`SdkError::NoNodeAddress`] when `nodes` is empty; [`SdkError::Transport`]
@@ -217,6 +332,7 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
     account_id: &AccountId,
     keys: &AccountKeys,
 ) -> Result<(), SdkError> {
+    let nodes = check_nodes(nodes);
     let count = u64::try_from(nodes.len()).map_err(|_| SdkError::NoNodeAddress)?;
     if count == 0 {
         return Err(SdkError::NoNodeAddress);
@@ -235,9 +351,11 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
 }
 
 /// One check, as [`OwnListRecheck`] makes it: picks a node of `nodes` at
-/// random, opens a short-lived class N connection to it, fetches the account's
-/// `DeviceList` on it and observes the list (ADR 0027 section 2.2). The
-/// connection is dropped when the check ends.
+/// random, never the one [`NodeRoles::choose`](crate::NodeRoles::choose) gives
+/// the own mailbox from the same list while another is given, opens a
+/// short-lived class N connection to it, fetches the account's `DeviceList` on
+/// it and observes the list (ADR 0027 section 2.2). The connection is dropped
+/// when the check ends.
 ///
 /// # Errors
 /// [`SdkError::NoNodeAddress`] when `nodes` is empty; [`SdkError::Transport`]
@@ -266,6 +384,7 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
 
 mod driver;
 mod learn;
+mod open_checks;
 #[cfg(test)]
 mod tests;
 

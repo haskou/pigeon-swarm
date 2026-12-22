@@ -8,10 +8,12 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use super::{
-    ASSETS, AppBody, CODE_FONT_PATH, FONTS_PATH, Root, STYLESHEET_PATH, StyleSheets, TOKENS_PATH,
-    UI_FONT_PATH, WINDOW_BACKGROUND, WINDOW_MIN_SIZE, WINDOW_SIZE, config, window,
+    ASSETS, AppBody, CODE_FONT_PATH, FONTS_PATH, RefusalHandle, RefusalRoot, Root, STYLESHEET_PATH,
+    StyleSheets, TOKENS_PATH, UI_FONT_PATH, WINDOW_BACKGROUND, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    config, window,
 };
 use crate::components::logo::LOGO_PATH;
+use crate::components::texts::StartLanguage;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
@@ -19,10 +21,11 @@ use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_a
 use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
+use crate::start_refusal::RefusalNotice;
 use crate::test_probes::{
     Page, catalogue, classes_of, english, has_rule_for, render, without_comments,
 };
-use crate::text::{Key, NoArgs};
+use crate::text::{Key, Language, NoArgs};
 
 /// The root as the window draws it, over a scripted backend in the place of
 /// the account library: the root takes its backend from the context.
@@ -645,4 +648,28 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
         1,
         "the node is asked for once"
     );
+}
+
+#[test]
+fn the_page_of_a_refused_start_draws_over_no_backend_in_the_language_of_the_start() {
+    // The root context holds no backend: a component that asked for one would
+    // stop the draw.
+    let mut page = VirtualDom::new(RefusalRoot)
+        .with_root_context(catalogue())
+        .with_root_context(StartLanguage(Language::SPANISH))
+        .with_root_context(RefusalHandle(RefusalNotice::NoBase));
+    page.rebuild_in_place();
+
+    let html = dioxus_ssr::render(&page);
+
+    assert!(
+        html.starts_with("<link rel=\"stylesheet\" href=\"/tokens.css\"/>"),
+        "{html}"
+    );
+    assert!(html.contains("<div lang=\"es\">"), "{html}");
+    assert!(
+        html.contains("El sistema no dio un lugar válido para la carpeta de perfil."),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"first-run\""), "{html}");
 }

@@ -4,11 +4,14 @@
 //! written in, every stored value the reader refuses, and what no log prints.
 
 use pigeon_crypto::log_forms::Watched;
+use pigeon_test_support::files;
 
 use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, RECORD_NAME, StoredNode};
 use crate::{
     error::SdkError,
+    node_address::KnownNode,
     profile::{Profile, environment::ProfileEnvironment, tests::log_capture::Capture},
+    test_files::sibling,
     test_network::fixed_peer_id,
     test_seed::PASSWORD,
 };
@@ -22,6 +25,11 @@ fn address(index: u8) -> String {
 fn binary(address: &str) -> Vec<u8> {
     let node = StoredNode::from_text(address).unwrap();
     node.address.as_ref().to_vec()
+}
+
+/// The node `index` as a person chose it.
+fn chosen(index: u8) -> StoredNode {
+    StoredNode::of_known(&KnownNode::parse(&address(index)).unwrap()).unwrap()
 }
 
 struct Disk {
@@ -94,7 +102,7 @@ fn a_kept_node_is_read_back_after_the_profile_is_closed_and_reopened() {
 }
 
 #[test]
-fn the_node_reached_last_replaces_the_kept_one() {
+fn the_node_of_a_publication_replaces_the_kept_one() {
     let disk = disk();
     disk.profile.remember_node(&address(1));
 
@@ -102,6 +110,44 @@ fn the_node_reached_last_replaces_the_kept_one() {
 
     let node = disk.profile.stored_node().unwrap().unwrap();
     assert_eq!(node.address().to_string(), address(2));
+}
+
+#[test]
+fn the_node_of_an_inbox_is_kept_only_when_no_node_is() {
+    let disk = disk();
+
+    disk.profile.remember_node_if_none(&address(1));
+    let first = disk.stored();
+    disk.profile.remember_node_if_none(&address(2));
+
+    assert_eq!(first, Some(record_of(&binary(&address(1)))));
+    assert_eq!(disk.stored(), first);
+}
+
+#[test]
+fn a_damaged_record_is_not_replaced_by_the_node_of_an_inbox() {
+    let disk = disk();
+    disk.put(&[FORMAT, 0]);
+
+    disk.profile.remember_node_if_none(&address(3));
+
+    assert_eq!(disk.stored(), Some(vec![FORMAT, 0]));
+}
+
+#[test]
+fn a_refused_write_is_an_error_and_keeps_the_old_bytes() {
+    let disk = disk();
+    disk.profile.keep_node(&chosen(1)).unwrap();
+    let kept = disk.stored();
+    // A directory where the database makes the journal of a write refuses the write.
+    let journal = sibling(&disk.directory.path().join("profile.db"), "-journal");
+    files::create_dir(&journal).unwrap();
+
+    let refused = disk.profile.keep_node(&chosen(2));
+
+    assert!(matches!(refused, Err(SdkError::Store(_))), "{refused:?}");
+    files::remove_dir(&journal).unwrap();
+    assert_eq!(disk.reopened().stored(), kept);
 }
 
 #[test]
@@ -214,7 +260,7 @@ fn a_stored_value_over_the_size_limit_is_refused() {
 }
 
 #[test]
-fn a_malformed_record_is_replaced_by_the_next_node_reached() {
+fn a_malformed_record_is_replaced_by_the_node_of_a_publication() {
     let disk = disk();
     disk.put(&[FORMAT, 0]);
 

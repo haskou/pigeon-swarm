@@ -103,6 +103,28 @@ pub(super) fn remove_temporaries(path: &Path) -> io::Result<()> {
     first_failure.map_or(Ok(()), Err)
 }
 
+/// Whether `<path>.tmp` or a `<path>.tmp-<digits>` is there, by the names the sweep
+/// removes (`remove_temporaries`), ignoring ASCII case, so on a volume that tells
+/// case apart it may also see a temporary of a neighbour, which the sweep leaves. A
+/// link counts as itself. Reads only; no byte of a temporary is read.
+///
+/// # Errors
+///
+/// A name that cannot be read or a listing that fails, never taken for an absence. A
+/// directory that is gone holds nothing.
+pub fn has_temporaries(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(temporary_path(path)?) {
+        Ok(_) => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match list_numbered(path) {
+        (found, _) if !found.is_empty() => Ok(true),
+        (_, Some(failure)) => Err(failure),
+        (_, None) => Ok(false),
+    }
+}
+
 /// The digits of every numbered temporary of `path`, and the first failure of the
 /// listing: the removals come after it, because a directory changed while it is
 /// read may skip entries. A directory that is gone holds nothing, so a repeated
@@ -168,6 +190,67 @@ mod tests {
         let mut names = names.to_vec();
         names.sort_unstable();
         names
+    }
+
+    #[test]
+    fn each_name_the_sweep_removes_is_seen_alone_and_stays() {
+        for name in [
+            "profile.db.rootkey.tmp",
+            "profile.db.rootkey.tmp-0",
+            "profile.db.rootkey.tmp-007",
+            "PROFILE.db.rootkey.TMP-12",
+            "profile.db.rootkey.tmp-18446744073709551616",
+        ] {
+            let directory = tempfile::tempdir().expect("tempdir");
+            plant(directory.path(), &[name]);
+
+            let seen = has_temporaries(&directory.path().join(KEY_FILE)).expect("look");
+
+            assert!(seen, "{name}");
+            assert_eq!(listing(directory.path()), [name]);
+        }
+    }
+
+    #[test]
+    fn a_name_the_sweep_leaves_is_no_temporary() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        plant(
+            directory.path(),
+            &[
+                KEY_FILE,
+                "profile.db.rootkey.tmp-",
+                "profile.db.rootkey.tmp-1a",
+                "profile.db.rootkey.tmp2",
+                "profile.db.locator-10.tmp",
+                "xprofile.db.rootkey.tmp-1",
+            ],
+        );
+
+        assert!(!has_temporaries(&directory.path().join(KEY_FILE)).expect("look"));
+        assert!(!has_temporaries(&directory.path().join("gone").join(KEY_FILE)).expect("look"));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error_and_never_an_absence() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        plant(directory.path(), &["a-file"]);
+
+        let looked = has_temporaries(&directory.path().join("a-file").join(KEY_FILE));
+
+        assert!(looked.is_err(), "{looked:?}");
+    }
+
+    /// The name of a file may hold 255 bytes on the volumes the product runs on. This
+    /// one fits, and with `.tmp` it does not, while its folder lists without a failure.
+    #[test]
+    fn a_temporary_name_the_volume_refuses_is_an_error_and_never_an_absence() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let longest = "k".repeat(255);
+        plant(directory.path(), &[&longest]);
+
+        let looked = has_temporaries(&directory.path().join(&longest));
+
+        assert!(looked.is_err(), "{looked:?}");
     }
 
     #[test]

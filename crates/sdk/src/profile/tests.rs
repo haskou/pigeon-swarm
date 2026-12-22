@@ -34,6 +34,7 @@ mod authorization;
 mod binding_order;
 mod canonical_names;
 mod change_password;
+mod closed_removal;
 mod creation_kill;
 mod device_id;
 mod exists;

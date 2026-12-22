@@ -35,6 +35,7 @@ use crate::{
     messenger::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
+    node_address::KnownNode,
     own_recheck::NetworkNodes,
     profile::{
         HistoryUsage,
@@ -64,6 +65,7 @@ wire_public!(HandleSuffix);
 wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
 wire_public!(HistoryUsage);
+wire_public!(KnownNode);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);

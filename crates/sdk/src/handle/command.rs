@@ -37,6 +37,7 @@ use crate::{
     messenger::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
+    node_address::KnownNode,
     own_recheck::NetworkNodes,
     profile::HistoryUsage,
 };
@@ -119,6 +120,7 @@ commands! {
         TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
         OwnProfile {} -> Option<OwnProfile>,
         StoredNode {} -> Option<StoredNode>,
+        KeepNode { node: KnownNode } -> (),
         OwnDevices {} -> Vec<OwnDeviceRow>,
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
@@ -209,6 +211,7 @@ impl Command {
             | Self::TargetOfContact { .. }
             | Self::OwnProfile { .. }
             | Self::StoredNode { .. }
+            | Self::KeepNode { .. }
             | Self::OwnDevices { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }

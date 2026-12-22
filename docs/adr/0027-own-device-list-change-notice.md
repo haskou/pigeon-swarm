@@ -559,13 +559,16 @@ first listed below its floor, and its floor still revokes them. The observation 
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
   list. While the app is unlocked a periodic re-check narrows the lag (O1: every 15 to 45 minutes per
-  network, uniform, section 10); it does not remove withholding by an attacker who controls every node the device
-  reaches. The fetch at
+  network, uniform, section 10). The first of them runs at the unlock, so sessions shorter than the interval notice a
+  change too, when the node answers and serves the newer list; it does not remove withholding by an attacker who
+  controls every node the device reaches. The fetch at
   connect asks a node of each network (not built yet; planned for milestone M2.9), and ADR 0014 O7 reconciliation narrows withholding further.
   Pins: `a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing` and
   `a_list_the_node_serves_is_observed_when_reconcile_fetches_it` (`crates/sdk/src/identity/tests/observation.rs`);
   `a_check_that_ran_is_scheduled_again_from_now` and `another_fetch_of_the_own_list_resets_the_timer_of_its_network_only`
-  (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check).
+  (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check);
+  `the_first_check_of_every_network_is_due_at_the_start` (`crates/sdk/src/own_recheck/tests/first_check.rs`) and
+  `a_first_check_that_failed_is_tried_again_after_the_stated_wait` (`crates/sdk/src/own_recheck/driver/tests/first_check.rs`).
   Closed for withholding in milestone M2.6b (a fetch asks several nodes and folds every answer, so the attacker must
   control every node of the swarm the device asks, not one), before Gate M2, which depends on it; what stays
   after it is an attacker who controls every node the device reaches. The lag is narrowed by O1 and built: the SDK holds the schedule, the check and the driver (`OwnListRecheck`), and the cli `receive` command, the only long-running command, drives it for its whole run on the clock of the profile, for the network of `--network` only (the cli knows no nodes of another network, so a change there is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
@@ -739,7 +742,11 @@ first listed below its floor, and its floor still revokes them. The observation 
 
 - **O1. Decided 2026-10-30.** While the app is unlocked, the device re-checks the own `DeviceList` at a uniform random
   interval, drawn per network (the values are in section 10, "Re-check while unlocked"). Nothing runs while the device
-  is locked: the fetch at unlock covers that gap (R2). The SDK holds `RecheckSchedule`, `check_own_device_list` and the
+  is locked: the first check of each network runs when the re-check starts, at the unlock, and covers that gap when a
+  node answers (R2). It runs once per network and open profile, however often the re-check is started. After a check
+  that failed the next one is 5 minutes later, until one worked; then the interval is drawn. In the command-line client
+  only `receive` runs it, after the rotations that are due; its other commands fetch no own list for this purpose.
+  The SDK holds `RecheckSchedule`, `check_own_device_list` and the
   driver (`OwnListRecheck::run`) on draws from the hedged generator, and the cli `receive` command drives it for its whole run,
   on the clock of the profile, for the network of `--network` only. Every later binary that keeps a profile unlocked
   (the client) carries the same criterion.
@@ -771,7 +778,11 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 | Reconcile, behind the gate of ADR 0025 section 10 | **nothing** |
 
 The intended changes of one operation combine: a list that one gated action signs carries the union of every row that applies, for example a revocation the user chose together with the failure-rule tombstone of an offered key K, or a new linking together with that tombstone. The exempt change is that union, and nothing else.
-- **Re-check while unlocked (section 8, O1).** The device re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network (ADR 0021 section 2.13.1), so no long-lived connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes.
+- **Re-check while unlocked (section 8, O1).** The device re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network, never the node that keeps the own mailbox while another node is given (ADR 0021 section 2.13.1), so no long-lived connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes.
+- **First check and its waits (section 8, O1).** The first check of a network is due at the start of the re-check, once in one open of the profile; the checks that are due together run side by side, one for each network and at most 64 (`MAX_NETWORKS`) at once, the others at the next tick. So a silent node holds no check that is due with it; a check that falls due meanwhile, or is over the 64, starts up to 60 s later (a dial and a request of 30 s each) than the tick of 10 s would start it. Nothing about it is stored: a stored time would let a clock that is set forward and back silence the check. Two values, validated beside the interval (`RecheckSettings::with_waits`):
+  - **After a failure: 5 minutes**, until one check of that network worked in this open; from then on the interval, after a failure too. The setting is at least the floor of 5 minutes and at most the lower bound of the interval. Reason: a node that refuses is asked no faster than any setting could ask it (at most 12 connections an hour per network), and a device that was offline at the unlock learns of a change well before the interval.
+  - **Wait of a send: 10 s**, counted from the start of the check, so all sends of one open together wait once. A message, an acceptance or a resend waits for the first check of its network before it takes its permit, so a removal that the check finds refuses that same send; it goes at once when the check worked, failed, had nothing to check or was stopped (a re-check stopped and started again in one open holds no send), and when none was started. The setting is above zero and at most 10 s. Reason: a dial and one fetch fit in it, and a silent node must not stop messages. Receiving, confirming, acknowledgements, registration, rotations, renewals and local reads do not wait; a command given behind a waiting send waits with it, as behind any send. The time a device is suspended inside the wait is not counted.
+  - A profile that published no records, one whose recovery is not finished and a removed device open no connection for it, and their sends do not wait.
 
 ### 10.1 Module notes: the notice records and the adoption verdict (`crates/store`, `crates/core`)
 

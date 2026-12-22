@@ -12,6 +12,7 @@ use crate::{
     },
     identifiers::AccountId,
     messenger::{AddedContact, RotationGrantDelivery, RotationRunReport},
+    node_address::KnownNode,
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
@@ -112,6 +113,10 @@ where
 
     pub(super) fn stored_node(&mut self, reply: Reply<Option<StoredNode>>) {
         reply.send_sdk(self.messenger.stored_node());
+    }
+
+    pub(super) fn keep_node(&mut self, node: Slot<KnownNode>, reply: Reply<()>) {
+        reply.send_sdk(self.messenger.keep_node(&node.into_inner()));
     }
 
     pub(super) async fn publish_own_profile(

@@ -94,6 +94,7 @@ pub use standard_input::{StandardInputError, read_standard_input_bounded};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
+pub use temporaries::has_temporaries;
 pub use user_file::write_user_file;
 
 #[cfg(not(unix))]

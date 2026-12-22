@@ -89,6 +89,7 @@ pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
 use pigeon_key_protection::held_lock::FileLock;
+pub use pigeon_store::key_files::ProfileRemoved;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
 /// a whole value, so it is read through.
@@ -255,6 +256,7 @@ mod admission;
 mod authorization;
 pub(crate) mod capability;
 mod claims;
+mod closed_removal;
 mod contact_deletion;
 mod contact_local_name;
 pub(crate) mod devices;

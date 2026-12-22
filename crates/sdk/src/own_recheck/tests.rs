@@ -4,10 +4,12 @@
 //! The draw source is a script of chosen values: the schedule makes no
 //! cryptographic decision, it only turns draws into times.
 
+mod first_check;
+
 use std::{cell::RefCell, collections::VecDeque, time::Duration};
 
 use super::{RECHECK_FLOOR, RecheckSchedule, RecheckSettings, RecheckSettingsError, UniformDraw};
-use crate::test_network::sdk_network as network;
+use crate::{identifiers::NetworkId, test_network::sdk_network as network};
 
 /// Answers `below(bound)` from a script, and remembers every bound it was
 /// asked for.
@@ -32,12 +34,21 @@ impl UniformDraw for &Script {
     }
 }
 
+/// Unlocks `schedule` at the start of the clock with every first check behind it:
+/// each network draws its interval, in order.
+fn unlock_after_first_checks(schedule: &mut RecheckSchedule<&Script>, networks: &[NetworkId]) {
+    schedule.unlock(Duration::ZERO, networks);
+    for network in networks {
+        schedule.note_fetch(Duration::ZERO, network);
+    }
+}
+
 const fn minutes(count: u64) -> Duration {
     Duration::from_secs(count * 60)
 }
 
 /// Spec 3.2 (re-check): by default the next check lands 15 to 45 minutes after
-/// the unlock, as literal seconds (900 to 2 700), whatever the source draws.
+/// one that worked, as literal seconds (900 to 2 700), whatever the source draws.
 #[test]
 fn under_the_default_settings_every_draw_lands_between_fifteen_and_forty_five_minutes() {
     for (draw, due_seconds) in [
@@ -51,7 +62,7 @@ fn under_the_default_settings_every_draw_lands_between_fifteen_and_forty_five_mi
         let script = Script::of(&[draw]);
         let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
 
-        schedule.unlock(Duration::ZERO, &[network(b"public")]);
+        unlock_after_first_checks(&mut schedule, &[network(b"public")]);
 
         assert_eq!(
             schedule.next_due(),
@@ -94,7 +105,7 @@ fn the_draw_spans_the_bounds_inclusive_and_both_ends_are_reachable() {
     let script = Script::of(&[0, 30 * 60]);
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
 
-    schedule.unlock(Duration::ZERO, &[network(b"public"), network(b"private")]);
+    unlock_after_first_checks(&mut schedule, &[network(b"public"), network(b"private")]);
 
     // 15 min to 45 min inclusive is 1 801 whole seconds.
     assert_eq!(*script.bounds.borrow(), vec![1_801, 1_801]);
@@ -115,7 +126,7 @@ fn every_network_has_its_own_draw() {
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
     let networks = [network(b"a"), network(b"b"), network(b"c")];
 
-    schedule.unlock(Duration::ZERO, &networks);
+    unlock_after_first_checks(&mut schedule, &networks);
 
     assert_eq!(script.bounds.borrow().len(), 3);
     assert_eq!(
@@ -133,7 +144,7 @@ fn a_draw_outside_the_bounds_is_clamped_so_the_floor_holds_for_any_source() {
     let script = Script::of(&[u64::MAX]);
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
 
-    schedule.unlock(Duration::ZERO, &[network(b"public")]);
+    unlock_after_first_checks(&mut schedule, &[network(b"public")]);
 
     assert_eq!(schedule.next_due(), Some(minutes(45)));
 }
@@ -143,7 +154,7 @@ fn another_fetch_of_the_own_list_resets_the_timer_of_its_network_only() {
     let script = Script::of(&[0, 0, 0]);
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
     let (public, private) = (network(b"public"), network(b"private"));
-    schedule.unlock(Duration::ZERO, &[public.clone(), private.clone()]);
+    unlock_after_first_checks(&mut schedule, &[public.clone(), private.clone()]);
 
     schedule.note_fetch(minutes(10), &public);
 
@@ -156,7 +167,7 @@ fn another_fetch_of_the_own_list_resets_the_timer_of_its_network_only() {
 fn a_check_that_ran_is_scheduled_again_from_now() {
     let script = Script::of(&[0, 0]);
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
-    schedule.unlock(Duration::ZERO, &[network(b"public")]);
+    unlock_after_first_checks(&mut schedule, &[network(b"public")]);
 
     assert_eq!(schedule.take_due(minutes(100)).len(), 1);
 
@@ -170,7 +181,7 @@ fn nothing_is_due_while_locked() {
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
     assert!(!schedule.is_running());
     assert_eq!(schedule.take_due(minutes(1_000)), Vec::new());
-    schedule.unlock(Duration::ZERO, &[network(b"public")]);
+    unlock_after_first_checks(&mut schedule, &[network(b"public")]);
     assert!(schedule.is_running());
 
     schedule.lock();
@@ -198,7 +209,7 @@ fn a_fetch_while_locked_starts_no_timer() {
 fn unlocking_again_draws_again() {
     let script = Script::of(&[0, 300]);
     let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
-    schedule.unlock(Duration::ZERO, &[network(b"public")]);
+    unlock_after_first_checks(&mut schedule, &[network(b"public")]);
     schedule.lock();
 
     schedule.unlock(minutes(100), &[network(b"public")]);

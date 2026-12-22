@@ -7838,7 +7838,7 @@ Used by:
   - ordered-stream 0.2.0 [Daniel De Graaf <code@danieldg.net>, Zeeshan Ali Khan <zeeshanak@gnome.org>]
   - paste 1.0.15 [David Tolnay <dtolnay@gmail.com>]
   - pin-project-internal 1.1.13
-  - pin-project-lite 0.2.17
+  - pin-project-lite 0.2.19
   - pin-project 1.1.13
   - portable-atomic 1.15.0
   - prettyplease 0.2.37 [David Tolnay <dtolnay@gmail.com>]
@@ -7849,9 +7849,9 @@ Used by:
   - rustix 1.1.6 [Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>]
   - rustversion 1.0.23 [David Tolnay <dtolnay@gmail.com>]
   - semver 1.0.28 [David Tolnay <dtolnay@gmail.com>]
-  - serde 1.0.229 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
-  - serde_core 1.0.229 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
-  - serde_derive 1.0.229 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
+  - serde 1.0.230 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
+  - serde_core 1.0.230 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
+  - serde_derive 1.0.230 [Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>]
   - serde_repr 0.1.21 [David Tolnay <dtolnay@gmail.com>]
   - syn 2.0.119 [David Tolnay <dtolnay@gmail.com>]
   - syn 3.0.9 [David Tolnay <dtolnay@gmail.com>]

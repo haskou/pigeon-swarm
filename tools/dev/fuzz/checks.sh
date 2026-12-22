@@ -28,7 +28,7 @@ FUZZ_TARGETS=(
 )
 
 # The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz
-# workspace does not, measured on 2026-12-13, each with why it reaches no fuzzed parser.
+# workspace does not, measured on 2026-12-22, each with why it reaches no fuzzed parser.
 FUZZ_PRODUCT_ONLY_FEATURES=(
     # Float functions through libm instead of std; the users here (asn1-rs, der-parser, the bignum
     # crates) parse integers and bytes, not floats.
@@ -56,6 +56,10 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     # Source positions of build-time macros, and the bindings of browser and Windows calls: no parser.
     proc-macro2:span-locations web-sys:{ExtendableEvent,FetchEvent,Request,Response,ResponseType}
     web-sys:{Window,console} windows-sys:Win32_Globalization
+    # The dev-dependency `arboard` of the pigeon-platform tests (the feature `pasteboard` is off in both
+    # workspaces): the system calls and clipboard messages of the X11 and Windows backends; no parser.
+    rustix:system linux-raw-sys:system
+    windows-sys:Win32_System_DataExchange windows-sys:Win32_System_Ole
 )
 
 fuzz_fail() {
@@ -298,19 +302,14 @@ fuzz_check_target() {
     fuzz_fail "unknown target '${1-}' (known: ${FUZZ_TARGETS[*]})"
 }
 
-# fuzz_warm_base_image <dev>: print the base image tag of the fuzz image and make sure that image is
-# there, with `dev @build` only when it is absent. run.sh calls this inside `$(...)`, where errexit does
-# not apply (bash 3.2), so each call here ends in `|| return 1`: a failing daemon, `dev @image` or
-# `dev @build` reaches stderr and stops the run, never read as "absent" and never swallowed.
-# `dev @image` and `dev @build` return before any `docker run`, so no call here starts a container: an
-# extra `dev true` would create the card worktree's target volume (pigeon-target-<card>) empty, and the
-# card tier would pay a cold build.
+# fuzz_warm_base_image <dev>: print the base image tag of the fuzz image, building it with `dev @build`
+# only when it is absent. run.sh calls this inside `$(...)`, where errexit does not apply (bash 3.2), so
+# each call ends in `|| return 1`: a failing daemon or `dev` reaches stderr and stops the run, never read
+# as "absent". No call here starts a container: `dev true` would create the card volume empty.
 fuzz_warm_base_image() {
     local dev=$1 base present
     base=$("$dev" @image) || return 1
-    # `image ls -q` prints the id of a present image and nothing for an absent one. Taken on a line of
-    # its own with `|| return 1`, so a daemon error reaches stderr and stops the run, never read as
-    # "absent".
+    # `image ls -q` prints an id for a present image and nothing for an absent one.
     present=$(docker image ls -q "$base") || return 1
     if [[ -z $present ]]; then
         # Its output goes to stderr: the tag is this function's stdout.

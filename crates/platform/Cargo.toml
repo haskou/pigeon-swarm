@@ -31,6 +31,12 @@ test-support = ["dep:tempfile", "dep:seccompiler", "pigeon-fsio/test-support"]
 # one is needed.
 tokio-timer = ["dep:tokio"]
 
+# The `clipboard` module: one write of a public text to the system pasteboard (Linux only). Only the
+# desktop client enables it: a plain dependency would put `arboard` and the X11 client libraries in
+# the closure of the node, the CLI and `crypto`, none of which ever copies anything (ADR 0004
+# section 2 item 1). The tests of this crate build it without the feature.
+pasteboard = ["dep:arboard"]
+
 # `terminal` wipes the lines it reads and reports typed errors.
 [dependencies]
 # The raw file and clock calls behind purpose-typed functions (ADR 0004 section 3): this crate
@@ -72,6 +78,9 @@ rustix = { workspace = true, features = ["fs", "termios", "time"] }
 # version already in the lockfile) is for `hardening::denying`. Android is not
 # `target_os = "linux"`, so it gets the absent adapter and no bus client.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The one pasteboard write of `clipboard` (`Clipboard::set_text`), only under the feature
+# `pasteboard`. No default feature, so no image data and no Wayland data-control backend.
+arboard = { workspace = true, optional = true }
 pigeon-secret-bus = { workspace = true }
 zbus = { workspace = true }
 nix = { workspace = true }
@@ -128,6 +137,9 @@ rustix = { workspace = true, features = ["termios", "pty"] }
 tokio = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# The tests of `clipboard` build it without the feature, and read the pasteboard back in the one
+# test that needs a display.
+arboard = { workspace = true }
 # The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;
 # the `test-support` feature is not on in this crate's own test build).
 seccompiler = { workspace = true }

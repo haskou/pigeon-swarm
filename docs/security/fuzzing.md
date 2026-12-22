@@ -34,8 +34,8 @@ that `pigeon-sdk` enables in the product build and (`pigeon-key-protection-chart
 `pigeon-key-protection` enables, which `checks.sh` allows; every other package both workspaces resolve
 resolves the same features in both, apart from the product-only pairs (package, feature) listed in
 `FUZZ_PRODUCT_ONLY_FEATURES` of `checks.sh`, each with the reason it reaches no fuzzed parser (features the
-other product members and their tests switch on; on 2026-12-13 the 434 shared packages beside the
-product crates resolved the same features apart from the 43 listed pairs, which only the product
+other product members and their tests switch on; on 2026-12-22 the 434 shared packages beside the 23
+product crates resolved the same features apart from the 50 listed pairs, which only the product
 resolves, and none resolved a feature only in the harness). A feature only the
 harness resolves fails, an unlisted product-only pair fails (a product member that switched on a feature
 which lifts a parser bound would leave the fuzzed parser stricter than the shipped one), a listed pair

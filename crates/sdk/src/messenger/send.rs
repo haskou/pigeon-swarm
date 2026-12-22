@@ -278,6 +278,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
+        // The removal that the first check of this open may find refuses this send.
+        let timer = self.profile.timer();
+        self.own_list.first_check_over(network, timer).await;
         // A removed device seals and connects nothing, and its copies are dropped; each put and
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;

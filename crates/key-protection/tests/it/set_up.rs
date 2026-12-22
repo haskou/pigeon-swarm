@@ -11,9 +11,10 @@ use std::{
 
 use pigeon_crypto::local_protection::protection::ProtectionLevel;
 use pigeon_key_protection::{
+    clean_up::clean_up_under_lock,
     error::KeyProtectionError,
     test_support::{
-        CountingKeyStore, Crash, Script, StoreCall, TestPorts, clean_up_under_lock,
+        CountingKeyStore, Crash, Script, StoreCall, TestPorts,
         file_system::{FileOverrides, Forwarding},
     },
 };

@@ -10,7 +10,8 @@ linked section disagree, the linked section wins.
 
 **What exists today.** `apps/client` is a Dioxus desktop client with one window, the first-run set-up and an app
 shell. Its `main` (`apps/client/src/main.rs`) hardens the process, sets the log filter, reads the start arguments,
-judges the profile folder, loads the messages and the settings file, starts the backends and opens the window.
+loads the messages, judges and locks the profile folder, reads the settings file, starts the backends and opens the
+window.
 Linux and macOS are the admitted native targets (`crates/platform/src/target_gate.rs`); on every other
 native target it exits with a refusal at the first call, and no profile opens there.
 
@@ -464,7 +465,7 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
 
 ### 2.4 The settings file
 
-The file is `settings.toml` in the profile folder that `--profile-dir` names (rule 22), beside `profile.db`, on every
+The file is `settings.toml` in the profile folder (rule 22), beside `profile.db`, on every
 operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of six keys
 of rule 20. The node has no configuration file (every node setting is a command-line flag, see the
 [node guide](../guide/node.md)), so no file format existed in the repository to reuse.
@@ -483,14 +484,14 @@ an extended ACL allow entry on the folder, its ancestors, its entries or the fil
 folder without one.
 
 18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
-    checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME`
-    (`judged_file_path` in `crates/platform/src/key_files/settings_file.rs`); no other function names it. No
-    `XDG` variable, home directory or per-user path chooses it, so two profiles share no file: the node addresses and
-    the unlock budget belong to one account. `apps/client` holds no platform `cfg`
-    ([ADR 0004 section 13.2](../adr/0004-crate-graph.md#132-dependency-rules-checked-in-ci)).
+    checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME` (`judged_file_path` in
+    `crates/platform/src/key_files/settings_file.rs`); no other function names it. Nothing but the profile folder
+    chooses it (rule 22 says which folder that is), so two profiles share no file: the node addresses and the unlock
+    budget belong to one account. `apps/client` holds no platform `cfg` ([ADR 0004 section
+    13.2](../adr/0004-crate-graph.md#132-dependency-rules-checked-in-ci)).
 
     **Why:** one reviewed place decides where a file with node addresses and unlock settings may live, and no
-    environment variable can move it (rule 21).
+    environment variable can move it out of the profile folder (rule 21).
 
     **Held by:** a guard rule (`Rule::PlatformCfg` of `just guards`, built); the platform tests of the reader and the
     writer on a profile folder (`crates/platform/src/key_files/settings_file/tests.rs`).
@@ -516,7 +517,7 @@ folder without one.
     exclusive owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the
     folder is synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write:
     the file holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second
-    instance cannot reach the settings (the profile lock stops it at open, rule 22).
+    instance cannot reach the settings (the client lock stops it at the start, rule 23).
 
     **The node page and the pin (rules R1 to R4).** The first node of `node_addresses` is the entry node, and its
     `/p2p/<peer id>` is the pin: a node that answers at the saved name and port must prove that id.
@@ -632,41 +633,76 @@ folder without one.
 
 ### 2.5 Two instances and the shared key store
 
-22. **One profile directory for each instance.** An instance works on one profile directory, named by a start
-    argument, `--profile-dir <path>` (`apps/client/src/args.rs`). It has no default: a start without it is a typed
-    error. The start arguments are a closed list (that one argument): an unknown or a repeated argument is a typed
-    error, and the process exits before it opens a window, a key store or the profile (rule 36).
+22. **One profile directory for each instance.** An instance works on one profile directory. A start with no argument
+    works on the default folder of the user, which `pigeon-platform` gives (`crates/platform/src/default_dir.rs`): on
+    Linux `pigeon-swarm` in `XDG_DATA_HOME` or, when that is not set or empty, in `.local/share` of the home; on macOS
+    `Pigeon Swarm` in `Library/Application Support` of the home that the user database names, with no variable read. A
+    base that is not a full path or not there is refused, never ignored. The start argument `--profile-dir <path>`
+    (`apps/client/src/args.rs`) names another folder, for a second profile. No start falls back from one folder to
+    another (`start_folder::choose` in `apps/client/src/start_folder.rs`). The start arguments are a closed list
+    (nothing, or that one argument): any other argument, also after a good pair, is a typed error, and the process
+    exits with no window and before it opens a key store or the profile (rule 36).
 
-    Right after the arguments, `profile_dir::prepare` (`apps/client/src/profile_dir.rs`) hands the folder to
+    Once the messages are parsed, `profile_dir::prepare` (`apps/client/src/profile_dir.rs`) hands the folder to
     `data_dir::prepare` of `pigeon-platform`, as the settings file does (rule 19): a missing folder is made with mode
     `0700` (its parent must exist), and a link in place of the folder, a folder that is not the user's or that the
     group or others can reach, a parent or an ancestor that another user can change, a file in place of the folder and
-    an entry with a second name are each refused, never repaired. A refusal ends the process with one line before any
-    window, and the client goes on with the folder the platform resolved. Two instances on two folders run side by
-    side. Off Linux the platform judges no folder and answers `Unsupported`; the path goes on as typed only while
-    `target_gate` refuses the target, because no profile is opened there (rule 23). On a target the gate admits,
-    `Unsupported` is a refusal of its own, so no profile opens in an unjudged folder.
+    an entry with a second name are each refused, never repaired. The client goes on with the folder the platform
+    resolved. Two instances on two folders run side by side. Off unix the platform judges no folder and answers
+    `Unsupported`; the path goes on as typed only while `target_gate` refuses the target, because no profile is opened
+    there (rule 23). On a target the gate admits, `Unsupported` is a refusal of its own, so no profile opens in an
+    unjudged folder.
+
+    **A refused start.** Every refusal prints one line on standard error. One function, `form` in
+    `apps/client/src/start_refusal.rs`, says which refusals also open a window:
+
+    | Refusal | Window |
+    | --- | --- |
+    | a process guard, a refused variable, the log filter, the system allocator (section 5.1 and rule 36) | no: the process is not safe |
+    | a start argument | no: AppKit would read the arguments (rule 36) |
+    | the messages; a target or a folder that nobody can judge; a runtime or a thread that did not start | no: no words, no judged target, or no thread for a webview |
+    | no default folder; a refused folder; `client.lock` held or not usable (rule 23); a refused `settings.toml` | yes |
+
+    That window has the configuration of the app window (one window, capture protection, the same page files) and a
+    root of its own that takes no backend, so no profile, key store or connection is in its reach. It shows a fixed
+    sentence, at most one path as untrusted text (rule 10; a control character in it becomes U+FFFD) and one button that
+    closes it. The text of a system error and a value of the settings file stay on standard error. A refusal with no
+    window ends the process with code 1. After a refusal window is closed the code is 0, as after the window of the
+    app, so a script reads the line on standard error and not the code.
 
     **Why:** two accounts on one machine must not share files, and a folder that another local user can reach or swap
-    for a link would let that user plant the files the profile opens.
+    for a link would let that user plant the files the profile opens. A person who starts the app from the desktop
+    sees no standard error, and another folder opened in silence would look like a lost account.
 
-    **Held by:** a wiring test of the argument parser (each listed argument, an unknown one, a repeated one); the
-    cases of the folder judgement (a missing folder made with mode `0700`, a link and a dangling link, a folder open
-    to the group, an unsafe ancestor, a missing parent, a file in place, a hard-linked entry) in
+    **Held by:** a wiring test of the argument parser (nothing, the listed argument, an unknown one, a repeated one);
+    the start path over a given default folder, good and refused (`apps/client/src/start_folder/tests.rs`); the table
+    of refusals, one test for each variant (`apps/client/src/start_refusal/tests.rs`), and each window in both
+    languages with a hostile path (`apps/client/src/screens/start_refusal/tests.rs`); the cases of the folder
+    judgement (a missing folder made with mode `0700`, a link and a dangling link, a folder open to the group, an
+    unsafe ancestor, a missing parent, a file in place, a hard-linked entry) in
     `crates/platform/src/data_dir/tests.rs`; the wiring in `apps/client/src/profile_dir/tests.rs` (the folder kept is
     the resolved one, the refusal and its cause, `Unsupported` taken only on a target the gate refuses) and
-    `apps/client/tests/process_guards.rs` (module `profile_dir`; the binary ends the start on a link, before any window).
+    `apps/client/tests/start_refusal.rs` (the binary ends the start on a link). No test starts the binary with no
+    argument: it would open the profile of the person who runs the tests.
 
-23. **The profile lock refuses a second open.** A second instance on the same directory gets
-    `ProfileError::AlreadyOpen` from the SDK, which takes `ProfileLock::acquire` before it reads any file
-    (`crates/platform/src/profile_lock.rs`; built, Linux and macOS), and shows its own message. It never waits for the
-    lock, never removes it and never opens the files.
+23. **A second start and a second open are refused.** Right after the folder is judged, the client takes the lock
+    `client.lock` in it (`start_folder::open`, through `ProfileLock::acquire` of `pigeon-platform`) and holds it to the
+    end of the process. A second start on the same folder ends before a backend starts and says that the folder is in
+    use; a lock file that cannot be opened or locked says so in other words. The file is empty and never deleted. It
+    does not replace the lock of the profile, which every program that opens the account takes, the command-line
+    client among them.
+
+    A second open of the profile gets `ProfileError::AlreadyOpen` from the SDK, which takes `ProfileLock::acquire`
+    before it reads any file (`crates/platform/src/profile_lock.rs`; built, Linux and macOS), and shows its own
+    message. It never waits for the lock, never removes it and never opens the files.
 
     **Why:** two writers on one profile destroy or strand its keys
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)).
 
-    **Held by:** a wiring test that starts a second open on a held directory and gets the refusal
-    (`a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays` and
+    **Held by:** for the start, `a_folder_whose_client_lock_is_held_is_in_use_and_no_backend_starts`,
+    `a_start_holds_its_folder_for_as_long_as_it_runs` and `a_folder_in_the_place_of_the_client_lock_is_a_broken_lock`
+    of `apps/client/tests/start_refusal.rs`; for the open, a wiring test that starts a second open on a held directory
+    and gets the refusal (`a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays` and
     `two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner` of
     `apps/client/tests/sdk_backend.rs`), and the screen test that the refusal shows its own words
     (`each_fault_screen_shows_its_own_words`).
@@ -859,8 +895,8 @@ folder without one.
     constant line and answers 400 (`an_unreadable_event_is_refused_with_constant_text_and_no_log_holds_the_typed_text`
     in `src/webview.rs`). The subscriber is built: `apps/client/src/logging.rs` holds every other target at `warn`
     and the client's own at `info`, reads no environment variable, and caps the targets of `dioxus` (each crate
-    on its own), `wry` and `tao` with rows of its own, and every row of `LOG_CAPS` (libsignal, `quinn_proto` and the
-    two libp2p behaviours that warn once for every stream a peer opens).
+    on its own), `wry` and `tao` with rows of its own, and every row of `LOG_CAPS` (libsignal, `quinn_proto`,
+    `quinn_udp` and the two libp2p behaviours that warn once for every stream a peer opens).
     Measured on macOS: the system log of
     the app and the WebKit helpers at debug level, during typing, submit, Undo, "Show", Copy and Cut of a planted
     secret (each action with a passing control; the app's own lines are in the capture), held no planted
@@ -880,8 +916,9 @@ folder without one.
 
 34. **The own-list re-check runs for the whole unlocked life.** Right after unlock the client calls
     `Handle::start_own_list_recheck` once, with every network it uses and with `RecheckSettings`, and stops it only
-    at lock and at quit. The default interval is uniform between 15 and 45 minutes for each network, and the floor is
-    5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
+    at lock and at quit. The first check of each network runs at that start, and a message, an acceptance or a resend
+    waits for it, 10 seconds at most from its start. After it the default interval is uniform between 15 and 45
+    minutes for each network, and the floor is 5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
     `crates/sdk/src/own_recheck.rs`). Nothing runs while the profile is locked.
 
     **Why:** without it a device that was removed, or an account that gained a key the user did not add, is noticed
@@ -923,10 +960,13 @@ folder without one.
     - changes how the seed is shown: once, with no copy, export or second display
       ([ADR 0001 section 2.5](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes)).
 
-    The start arguments are a closed list, and an unknown or a repeated argument stops the start (rule 22). This
-    matters on macOS: AppKit reads pairs of the form `-Key value` on the command line as user defaults that win over
-    the stored ones, so an argument the client's parser lets through can change the behaviour of AppKit and of the
-    webview without passing any code of the client. The refusal runs before any call of AppKit.
+    The start arguments are a closed list, empty or `--profile-dir <path>`, and any other argument stops the start
+    with no window (rule 22). This matters on macOS: AppKit reads pairs of the form `-Key value` on the command line
+    as user defaults that win over the stored ones, so an argument the client's parser lets through can change the
+    behaviour of AppKit and of the webview without passing any code of the client. The refusal runs before any call of
+    AppKit, and it opens no window of its own for the same reason. A start with no argument reads `XDG_DATA_HOME` and
+    `HOME` on Linux to find the default folder, inside `pigeon-platform`; another value opens another folder, which is
+    judged the same way, and lowers none of the protections above.
     Two classes of switch do not pass the client's parser at all: the stored user defaults of the app, which any
     program of the user can write (threat model section 2.3), and environment variables that a library reads by
     itself. `wry`, `tao` and `muda` read none. The copy reads one on macOS, `MallocScribble`, and only the exact value
@@ -1105,8 +1145,9 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
    `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
    `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
-9. **The profile directory.** Decided and built: the argument `--profile-dir <path>`, no default directory, and
-   no other start argument (rule 22; tests in `apps/client/src/args/tests.rs`).
+9. **The profile directory.** Decided and built: the default folder of the user for a start with no argument, the
+   argument `--profile-dir <path>` for another one, and no other start argument (rule 22; tests in
+   `apps/client/src/args/tests.rs` and `apps/client/src/start_folder/tests.rs`).
 10. **T1 on macOS.** Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
     profiles share the store.
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** This process can clear the general

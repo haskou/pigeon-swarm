@@ -5,8 +5,12 @@
 //! connector double, which serves no profile, so what these tests prove is the way through the
 //! queue and that a refusal opens no connection.
 
+use pigeon_test_support::files;
+
 use super::{
-    fixture::{Home, card_address, card_of, network, roles, split_roles, start, within},
+    fixture::{
+        Home, card_address, card_of, known_node, network, roles, split_roles, start, within,
+    },
     net::Script,
 };
 use crate::{
@@ -14,6 +18,7 @@ use crate::{
     error::{SdkError, TransportError},
     handle::HandleError,
     identifiers::AccountId,
+    test_files::sibling,
 };
 
 fn edit(name: &str, bio: &str) -> ProfileEdit {
@@ -60,6 +65,67 @@ async fn the_node_of_the_inbox_is_kept_and_read_through_the_handle() {
         let stored = within(handle.stored_node()).await.unwrap().unwrap();
 
         assert_eq!(stored.address().to_string(), card_address());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_node_kept_by_call_is_read_back_after_a_reopen_and_dials_nothing() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+
+        within(handle.keep_node(known_node(9))).await.unwrap();
+        handle.close().await.unwrap();
+
+        let stored = home.reopened().await.stored_node().unwrap().unwrap();
+        assert_eq!(stored.address().to_string(), known_node(9).address());
+        for class in ["own", "outbound", "directory"] {
+            assert_eq!(script.dialled_at(class), Vec::<String>::new(), "{class}");
+        }
+        assert_eq!(Script::count(&script.linking_connects), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_inbox_opened_on_another_node_leaves_the_node_the_person_chose() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        within(handle.keep_node(known_node(9))).await.unwrap();
+
+        within(handle.publish_inbox(&network(b"public"), &split_roles()))
+            .await
+            .unwrap();
+
+        assert_eq!(script.dialled_at("own"), [card_address()]);
+        let stored = within(handle.stored_node()).await.unwrap().unwrap();
+        assert_eq!(stored.address().to_string(), known_node(9).address());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_node_that_could_not_be_written_is_an_error_for_the_caller() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        within(handle.keep_node(known_node(8))).await.unwrap();
+        // A directory where the database makes the journal of a write refuses the write.
+        let journal = sibling(&home.path(), "-journal");
+        files::create_dir(&journal).unwrap();
+
+        let refused = within(handle.keep_node(known_node(9))).await;
+
+        assert!(
+            matches!(refused, Err(HandleError::Sdk(SdkError::Store(_)))),
+            "{refused:?}"
+        );
+        files::remove_dir(&journal).unwrap();
+        handle.close().await.unwrap();
+        let stored = home.reopened().await.stored_node().unwrap().unwrap();
+        assert_eq!(stored.address().to_string(), known_node(8).address());
     })
     .await;
 }

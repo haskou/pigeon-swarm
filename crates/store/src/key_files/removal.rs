@@ -13,14 +13,14 @@
 //! clearing removes only what the files prove to be a creation's leftover (module
 //! `incomplete_creation`). `<db>.lock` is never removed. Reasons: ADR 0008 section 2.10.
 
-use pigeon_platform::key_files::SiblingFile;
+use pigeon_platform::key_files::{ATTEMPT_LIST_MAX_LEN, ReadError, SiblingFile, has_temporaries};
 use pigeon_platform::keystore::{Availability, FactorKind, FactorSource};
 use pigeon_platform::profile_lock::ProfileLock;
 
-use super::KeyFiles;
 use super::attempts::T1_KIND;
 use super::locator::kinds_with_a_locator;
 use super::superseded::StrayT1;
+use super::{KeyFiles, LOCATOR_MAX_LEN};
 use crate::error::{KeyFileError, StoreError};
 
 /// The files `SQLite` may leave next to a database.
@@ -176,6 +176,36 @@ impl KeyFiles<'_> {
         // is there (module `incomplete_creation`).
         let staging = self.remove_staging_files(lock);
         staging.and(locators)
+    }
+
+    /// Whether a locator of any kind, the attempt list, or a temporary of one of
+    /// them or of the key file is at the path: what a removal or a creation that
+    /// stopped can leave with no key file. A temporary counts because it holds a
+    /// sealed wrap. Says nothing of the database or the key file itself. Reads only,
+    /// takes no lock.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] for a name that cannot be read, never taken for an
+    /// absence.
+    pub fn removal_remains(&self) -> Result<bool, StoreError> {
+        if has_temporaries(&self.key_file_path())? {
+            return Ok(true);
+        }
+        let locators =
+            kinds_with_a_locator().map(|kind| (SiblingFile::Locator(kind), LOCATOR_MAX_LEN));
+        for (file, cap) in locators.chain([(SiblingFile::AttemptList, ATTEMPT_LIST_MAX_LEN)]) {
+            let path = self.sibling(file);
+            match self.files.read_bounded(&path, cap) {
+                Ok(_) | Err(ReadError::TooLarge) => return Ok(true),
+                Err(ReadError::NotFound) => {}
+                Err(ReadError::Io(error)) => return Err(error.into()),
+            }
+            if has_temporaries(&path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Step 4 of [`KeyFiles::remove_profile`]: [`KeyFileError::KeyStoreNotReady`]

@@ -13,6 +13,8 @@ const KEY_LOG_PATH: &str = "/tmp/pigeon-client-key-log-env-keys.log";
 
 fn run(key_log: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-client"));
+    // A start with no argument would open the default profile of the person.
+    command.arg("--planted-argument-7Q");
     match key_log {
         Some(value) => command.env("SSLKEYLOGFILE", value),
         None => command.env_remove("SSLKEYLOGFILE"),
@@ -38,14 +40,14 @@ fn an_empty_key_log_variable_also_stops_the_process() {
 #[test]
 fn without_the_key_log_variable_the_start_goes_on_to_the_arguments() {
     // Negative control: same binary, only the variable removed. The guard
-    // passes, and the start ends at the next check, the start arguments, which
-    // this run leaves out so that no window opens.
+    // passes, and the start ends at the next check, the start arguments: every
+    // run here has one that is not in the list, so that no window opens.
     let output = run(None);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
     assert_eq!(
         stderr,
-        "pigeon-client: no profile folder: start with --profile-dir <path>\n"
+        "pigeon-client: argument 1 is not known: the only argument is --profile-dir <path>\n"
     );
     assert!(!output.status.success());
 }

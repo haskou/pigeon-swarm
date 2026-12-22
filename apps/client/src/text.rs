@@ -37,6 +37,7 @@ pub mod profile;
 pub mod shell;
 pub mod shown;
 pub mod spoken;
+pub mod start;
 
 #[cfg(test)]
 mod check;
@@ -58,6 +59,7 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .chain(shell::GROUPS)
         .chain(history::GROUPS)
         .chain(profile::GROUPS)
+        .chain(start::GROUPS)
         .flat_map(|group| group.iter())
 }
 

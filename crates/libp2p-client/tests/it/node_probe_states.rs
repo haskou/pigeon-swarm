@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The states of a node that is not reached, on the real wire: a refused connection, and another
-//! node at an address whose id is pinned (the `pigeon-node` binary on the loopback address; two
-//! nodes started in turn on one port). The lookup, the dial filter and the classification of each
-//! dial error have their case tables in `resolve::tests` of this crate and the typed refusals of
-//! the first-use rule in `pigeon-sdk` (`node_address::tests`); here they are wired once.
+//! The states of a node that is not reached, on the real wire: a refused connection, a listener
+//! whose handshake fails, and another node at an address whose id is pinned (the `pigeon-node`
+//! binary on the loopback address; two nodes started in turn on one port). The lookup, the dial
+//! filter and the classification of each dial error have their case tables in `resolve::tests` of
+//! this crate and the typed refusals of the first-use rule in `pigeon-sdk`
+//! (`node_address::tests`); here they are wired once.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{io::Write as _, net::TcpListener};
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use pigeon_libp2p_client::Libp2pNodeProbe;
+use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::node_address::{ConnectFailure, NodeEndpoint, ReachError, reach_node};
 
 use crate::support::node_process::{MAILBOX_FLAGS, NodeProcess};
@@ -72,6 +76,51 @@ async fn a_node_replaced_at_its_address_is_a_changed_node_id_and_is_not_used() {
     let current = format!("/ip4/127.0.0.1/tcp/{port}/p2p/{second_id}");
     crate::support::type_node(&current);
     crate::support::connect_own(&current).await.unwrap();
+}
+
+/// A listener on the loopback that answers every connection with text that is no handshake, and
+/// its port. It ends with the process of the test.
+fn no_node_listener() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let _ = connection
+                .unwrap()
+                .write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_handshake_names_its_kind_and_no_address_to_the_probe_and_to_the_connector() {
+    let port = no_node_listener();
+    let typed = NodeEndpoint::parse(&format!("localhost:{port}")).unwrap();
+    let written = format!("/dns/localhost/tcp/{port}/p2p/{}", PeerId::random());
+    crate::support::type_node(&written);
+
+    let probe = reach_node(&Libp2pNodeProbe::default(), &typed, None)
+        .await
+        .unwrap_err();
+    let connector = crate::support::connect_own(&written).await.err().unwrap();
+
+    assert!(matches!(probe, ReachError::Transport(_)), "{probe:?}");
+    let errors: [&(dyn std::error::Error + 'static); 2] = [&probe, &connector];
+    for error in errors {
+        // `chain_text` is what the command line prints and logs.
+        assert_eq!(
+            chain_text(error),
+            "cannot connect to the node: the handshake with the node failed"
+        );
+        let debug = format!("{error:?}");
+        assert!(
+            !debug.contains("127.0.0.1")
+                && !debug.contains("localhost")
+                && !debug.contains(&port.to_string()),
+            "{debug}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

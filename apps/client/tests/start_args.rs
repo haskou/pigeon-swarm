@@ -1,39 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The binary and its start arguments: a list that is not exactly
-//! `--profile-dir <path>` ends the process with one typed line on stderr,
-//! before any window.
+//! The binary and its start arguments: a list that is neither empty nor exactly
+//! `--profile-dir <path>` ends the process with one typed line on stderr and
+//! no window.
 //!
 //! No test here starts the binary with a valid list: that opens the window and
-//! never returns.
+//! never returns. No test of this crate starts it with an empty one: that opens
+//! the real profile of the person at this computer.
 
 use std::process::{Command, Output};
+
+/// A home that is not there: a start that took a wrong list for an empty one
+/// finds no default folder.
+const NO_HOME: &str = "/nonexistent/pigeon-client-start-args";
 
 /// Starts the binary with the given arguments and no key-log variable.
 fn start(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pigeon-client"))
         .args(arguments)
         .env_remove("SSLKEYLOGFILE")
+        .env("HOME", NO_HOME)
+        .env("XDG_DATA_HOME", NO_HOME)
         .output()
         .unwrap_or_else(|error| panic!("cannot start pigeon-client: {error}"))
 }
 
-/// The one line the binary printed on stderr; the process must have failed and
-/// printed nothing on stdout.
+/// The one line the binary printed on stderr; the process must have failed with
+/// the code of `main` and printed nothing on stdout. A start that went on to a
+/// window has another code or more lines, or does not end.
 fn refusal(arguments: &[&str]) -> String {
     let output = start(arguments);
-    assert!(
-        !output.status.success(),
-        "{arguments:?} must not start the client"
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{arguments:?} must not start the client: {output:?}"
     );
     assert!(output.stdout.is_empty(), "{output:?}");
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]
-fn no_argument_ends_the_start_with_the_missing_folder_line() {
+fn a_user_default_pair_alone_ends_the_start() {
     assert_eq!(
-        refusal(&[]),
-        "pigeon-client: no profile folder: start with --profile-dir <path>\n"
+        refusal(&["-AnyKey", "value"]),
+        "pigeon-client: argument 1 is not known: the only argument is --profile-dir <path>\n"
     );
 }
 

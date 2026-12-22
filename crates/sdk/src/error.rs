@@ -349,7 +349,7 @@ pub enum SdkError {
     /// id. The profile records are left as they were.
     #[error("the custody ledger of the one-time prekeys is malformed")]
     CustodyLedgerMalformed,
-    /// The record of the node the account was last published on is damaged: the stored bytes are
+    /// The record of the node of the account is damaged: the stored bytes are
     /// not exactly what the SDK writes. It carries no address. Nothing is rewritten over it.
     #[error("the record of the node of the account is malformed")]
     NodeAddressMalformed,

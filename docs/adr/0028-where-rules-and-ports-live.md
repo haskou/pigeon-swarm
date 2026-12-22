@@ -1162,7 +1162,8 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name; `confirm_senders` takes a card the contact issued or a target (`MessagingTarget`, ADR 0021 section 2.16) |
 | `target_of_contact` | `Messenger::target_of_contact`: the target of a contact this profile holds, for the calls that take a card or a target; it reads the store only and dials no node, names `roles.named()` and no mailbox node (so a send to it never `Put`s, ADR 0021 section 2.16), and refuses an account the profile holds no contact for with `ProfileNotAContact` inside `HandleError::Sdk`. The target is public data with no `encode` |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name (`fetch_contact_profile` takes a card or a target); the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
-| `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the node the account was last published on (`DeviceIdentity::publish`) or reached for its inbox (`publish_inbox`), kept in `SQLCipher` as the record `node.address.v1` (`u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
+| `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the record `node.address.v1` in `SQLCipher`, the home of the node of the account: a caller that opens the account must take the node from here when there is one; a file outside the encrypted profile is not authenticated, so it may only give a start value to a profile that kept none. `keep_node` and the publication of the account (`DeviceIdentity::publish`) replace it; `publish_inbox` writes it only when there is no record, so opening an inbox never replaces the node a person chose, and a record that cannot be read stays as it was (layout: `u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
+| `keep_node` | `Messenger::keep_node` with a `KnownNode` (an endpoint and a node id in the stored form; the type proves the form, not a handshake, so the caller keeps only a node whose id a handshake proved and that the person chose): replaces the record above, also a malformed one (`SdkError::NodeAddressMalformed`); it asks no node, and a failed write, or a stored row that fails its tag, is the error of the call and leaves the old record |
 | `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
 | `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
 | `withdraw_username`, `rename_username` | `Profile::publish_username` with what the store holds: a withdrawal is the held name in the state not published (nothing held: `Unchanged`, no node dialled), a rename is the new name in the held state (nothing published: `HandleError::NoUsername`); the store is read on the owner thread when the command runs, so no other command changes it between, and a rename keeps the library's limit of one per 24 hours |
@@ -1297,11 +1298,11 @@ the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
-`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `publish_own_profile`, `contact_profile`, `contact_trust`,
+`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `keep_node`, `own_devices`, `publish_own_profile`, `contact_profile`, `contact_trust`,
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_list`, `message_requests`, `delete_message_request`, `delete_all_message_requests`, `outbox_state`, `outbox_states`, `resend_queued` and `target_of_contact`: 44, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_list`, `message_requests`, `delete_message_request`, `delete_all_message_requests`, `outbox_state`, `outbox_states`, `resend_queued` and `target_of_contact`: 46, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1311,9 +1312,10 @@ receiver, see "Receiver ids"): a message half sent whose outcome nobody can lear
 "Linking"). Each dial and each request of
 a connector is bounded by 30 s (`OPERATION_TIMEOUT` of `crates/libp2p-client/src/transport.rs`); a `Whole` command is
 bounded by that times the dials and requests it makes (a few for `contact_card`, `add_contact`, `confirm_senders` and
-`publish_inbox`; one per device of the correspondent for `send`, `accept` and the grant fan-out of `publish_inbox`), and
-`link_send` also waits between the puts of its send: at most nine puts, 20 s apart, each with a reservation and a request
-of up to 30 s (about 12 minutes in all, see "Linking"). "Accepted" means started: a command still in the queue at shutdown
+`publish_inbox`; one per device of the correspondent for `send`, `accept` and the grant fan-out of `publish_inbox`);
+`send`, `accept` and `resend_queued` also wait at most 10 s for the first check of the own device list (see "Re-check
+beside every command"), and a close waits with them; and `link_send` also waits between the puts of its send: at most
+nine puts, 20 s apart, each with a reservation and a request of up to 30 s (about 12 minutes in all, see "Linking"). "Accepted" means started: a command still in the queue at shutdown
 gets `Closed` and never runs.
 
 A cut read must not lose a message: a blob that opens moves the ratchet, so its plaintext is the only copy. The receiver
@@ -1371,7 +1373,9 @@ Every later change to a root keeps its row true, and a new root adds its row bef
 `select!` as the command in flight and the cut-short signals, so a long `receive` cannot starve it: a removed device would
 otherwise go on sending as the account for as long as the receive timeout the caller chose (at most 60 s). The rotation of
 the write keys has no such loop: the front end calls `run_due_rotations` on its tick, and a receive delays that call by at
-most its 60 s. The re-check has no thread of its own.
+most its 60 s. The re-check has no thread of its own. A send, an acceptance and a resend wait inside `Messenger` for
+the first check of their network (at most 10 s from its start, ADR 0027 section 10), and the re-check goes on beside
+them; the commands queued behind such a send wait with it.
 
 **What may cross.** `handle/wire.rs` holds the sealed trait `Wire`, `Slot<T: Wire>` and the three macros `wire_public!`,
 `wire_secret!` and

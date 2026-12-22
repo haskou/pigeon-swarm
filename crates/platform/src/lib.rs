@@ -14,8 +14,11 @@
 //! Linux, through [`locked_memory`] (ADR 0001 section 2.7.1 rule 11).
 
 pub mod capability;
+#[cfg(all(target_os = "linux", any(test, feature = "pasteboard")))]
+pub mod clipboard;
 pub mod clock;
 pub mod data_dir;
+pub mod default_dir;
 pub mod error_chain;
 mod hardening;
 pub mod key_files;

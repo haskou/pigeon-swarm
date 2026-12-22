@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The table of the refusals, one row for each variant, and the line each
+//! prints.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use pigeon_platform::data_dir::DataDirError;
+use pigeon_platform::default_dir::DefaultDirError;
+use pigeon_platform::error_chain::chain_text;
+use pigeon_platform::key_files::SettingsFileError;
+use pigeon_platform::target_gate::TargetRefused;
+
+use super::{ClientLockBroken, RefusalForm, RefusalNotice, StartRefusal, form};
+use crate::args::ArgsError;
+use crate::backend::BackendStartError;
+use crate::backend::settings::{LibraryRefusal, LibrarySettings, LoadError};
+use crate::model::settings::{Limits, Range, Settings};
+use crate::profile_dir::ProfileDirError;
+use crate::startup::StartupError;
+use crate::test_probes::user;
+use crate::text::{StartError, UserText};
+
+const FOLDER: &str = "/home/ada/profile";
+
+fn folder() -> PathBuf {
+    PathBuf::from(FOLDER)
+}
+
+fn failed() -> io::Error {
+    io::Error::other("planted system text")
+}
+
+/// The refusal of a folder the platform judged.
+fn judged(refused: DataDirError) -> StartRefusal {
+    StartRefusal::Folder(ProfileDirError::Folder(refused))
+}
+
+fn backend(cause: BackendStartError) -> StartRefusal {
+    StartRefusal::Backend {
+        folder: folder(),
+        cause,
+    }
+}
+
+fn assert_no_window(refusal: &StartRefusal) {
+    assert_eq!(form(refusal), RefusalForm::NoWindow, "{refusal:?}");
+}
+
+fn assert_window(refusal: &StartRefusal, notice: fn(UserText) -> RefusalNotice, path: &str) {
+    assert_eq!(
+        form(refusal),
+        RefusalForm::Window(notice(user(path))),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_refused_guard_opens_no_window() {
+    assert_no_window(&StartRefusal::Guards(StartupError::Process(
+        pigeon_platform::KeyLogEnvSet.into(),
+    )));
+}
+
+#[test]
+fn a_log_filter_that_is_already_set_opens_no_window() {
+    assert_no_window(&StartRefusal::LogFilter(failed().into()));
+}
+
+#[test]
+fn an_allocator_that_does_not_wipe_opens_no_window() {
+    assert_no_window(&StartRefusal::Allocator(failed()));
+}
+
+#[test]
+fn a_refused_argument_opens_no_window() {
+    for error in [
+        ArgsError::MissingValue,
+        ArgsError::Repeated,
+        ArgsError::EmptyPath,
+        ArgsError::RelativePath,
+        ArgsError::ParentStep,
+        ArgsError::Unknown { position: 1 },
+    ] {
+        assert_no_window(&StartRefusal::Arguments(error));
+    }
+}
+
+#[test]
+fn messages_that_cannot_be_used_open_no_window() {
+    assert_no_window(&StartRefusal::Words(StartError::Parse { tag: "en" }));
+}
+
+#[test]
+fn a_target_that_opens_no_profile_opens_no_window() {
+    assert_no_window(&StartRefusal::Target(TargetRefused));
+    assert_no_window(&StartRefusal::DefaultFolder(DefaultDirError::Unsupported));
+}
+
+#[test]
+fn a_folder_nobody_can_judge_opens_no_window() {
+    let unsupported = || DataDirError::Unsupported { path: folder() };
+    assert_no_window(&StartRefusal::Folder(ProfileDirError::Unjudged(
+        unsupported(),
+    )));
+    assert_no_window(&judged(unsupported()));
+}
+
+#[test]
+fn a_runtime_or_a_thread_that_did_not_start_opens_no_window() {
+    for cause in [
+        BackendStartError::Runtime(failed()),
+        BackendStartError::Thread(failed()),
+        BackendStartError::ChatRuntime(failed()),
+        BackendStartError::ChatThread(failed()),
+    ] {
+        assert_no_window(&backend(cause));
+    }
+}
+
+#[test]
+fn no_home_and_a_relative_base_say_that_there_is_no_place_for_the_folder() {
+    for error in [
+        DefaultDirError::NoHome,
+        DefaultDirError::RelativeBase {
+            base: PathBuf::from("data"),
+        },
+    ] {
+        assert_eq!(
+            form(&StartRefusal::DefaultFolder(error)),
+            RefusalForm::Window(RefusalNotice::NoBase)
+        );
+    }
+}
+
+#[test]
+fn a_base_that_is_not_there_is_named_as_a_place_with_no_access() {
+    for error in [
+        DefaultDirError::BaseUnavailable {
+            base: PathBuf::from("/media/disk"),
+        },
+        DefaultDirError::ParentNotMade {
+            parent: PathBuf::from("/media/disk"),
+            os_error: Some(28),
+        },
+    ] {
+        assert_window(
+            &StartRefusal::DefaultFolder(error),
+            RefusalNotice::NoAccess,
+            "/media/disk",
+        );
+    }
+}
+
+#[test]
+fn a_folder_others_can_reach_names_the_object_to_correct() {
+    for (refused, object) in [
+        (
+            DataDirError::UnsafeAncestor {
+                path: folder(),
+                ancestor: PathBuf::from("/home/ada"),
+                owner: 1000,
+                mode: 0o775,
+                user: 1000,
+            },
+            "/home/ada",
+        ),
+        (
+            DataDirError::NotOwned {
+                path: folder(),
+                owner: 0,
+                user: 1000,
+            },
+            FOLDER,
+        ),
+        (
+            DataDirError::OpenToOthers {
+                path: folder(),
+                mode: 0o755,
+            },
+            FOLDER,
+        ),
+        (
+            DataDirError::ExtendedAcl {
+                path: folder(),
+                object: PathBuf::from("/home"),
+            },
+            "/home",
+        ),
+        (
+            DataDirError::ForeignEntry {
+                path: folder(),
+                entry: "planted.db".to_owned(),
+                owner: 1001,
+                user: 1000,
+            },
+            "/home/ada/profile/planted.db",
+        ),
+        (
+            DataDirError::HardLinked {
+                path: folder(),
+                entry: "profile.db".to_owned(),
+                links: 2,
+            },
+            "/home/ada/profile/profile.db",
+        ),
+    ] {
+        assert_window(&judged(refused), RefusalNotice::NotPrivate, object);
+    }
+}
+
+#[test]
+fn a_link_or_a_file_in_place_of_the_folder_says_so() {
+    for refused in [
+        DataDirError::Symlink { path: folder() },
+        DataDirError::NotADirectory { path: folder() },
+    ] {
+        assert_window(&judged(refused), RefusalNotice::LinkOrFile, FOLDER);
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_made_or_opened_says_so() {
+    for refused in [
+        DataDirError::NoName { path: folder() },
+        DataDirError::ParentMissing {
+            path: folder(),
+            source: failed(),
+        },
+        DataDirError::Missing { path: folder() },
+        DataDirError::Create {
+            path: folder(),
+            source: failed(),
+        },
+        DataDirError::Open {
+            path: folder(),
+            source: failed(),
+        },
+        DataDirError::Read {
+            path: folder(),
+            source: failed(),
+        },
+        DataDirError::Locked { path: folder() },
+        DataDirError::Lock {
+            path: folder(),
+            source: failed(),
+        },
+        DataDirError::Sweep {
+            path: folder(),
+            entry: "node.key.tmp".to_owned(),
+            source: failed(),
+        },
+    ] {
+        assert_window(&judged(refused), RefusalNotice::NoAccess, FOLDER);
+    }
+}
+
+#[test]
+fn a_folder_in_use_and_a_broken_lock_have_windows_of_their_own() {
+    assert_window(
+        &StartRefusal::InUse { folder: folder() },
+        RefusalNotice::InUse,
+        FOLDER,
+    );
+    assert_window(
+        &StartRefusal::LockBroken {
+            folder: folder(),
+            cause: ClientLockBroken(failed()),
+        },
+        RefusalNotice::LockBroken,
+        FOLDER,
+    );
+}
+
+/// The refusal of a page size the parser took, over limits wider than those of
+/// the library.
+fn refused_by_the_library() -> LibraryRefusal {
+    let range = |default| Range {
+        min: 0,
+        max: 10_000,
+        default,
+    };
+    let wide = Limits::new(range(50), 1, (15, 45), range(1000));
+    let settings = Settings::parse(b"history_page_size = 0", &wide, |_address| true)
+        .expect("the wide limits take the file");
+    LibrarySettings::of(&settings).expect_err("the library refuses an empty page")
+}
+
+#[test]
+fn a_refused_settings_file_names_its_folder() {
+    for cause in [
+        BackendStartError::Settings(LoadError::File(SettingsFileError::TooLarge)),
+        BackendStartError::Library(refused_by_the_library()),
+    ] {
+        assert_window(&backend(cause), RefusalNotice::Settings, FOLDER);
+    }
+}
+
+#[test]
+fn a_path_in_a_notice_holds_no_control_character() {
+    let refusal = StartRefusal::InUse {
+        folder: Path::new("/home/a\nda\u{1b}[2J/p").to_owned(),
+    };
+
+    assert_window(
+        &refusal,
+        RefusalNotice::InUse,
+        "/home/a\u{fffd}da\u{fffd}[2J/p",
+    );
+}
+
+#[test]
+fn the_line_of_a_refusal_is_the_chain_of_its_own_error() {
+    for (refusal, line) in [
+        (
+            StartRefusal::Arguments(ArgsError::MissingValue),
+            "--profile-dir needs a path after it",
+        ),
+        (
+            StartRefusal::InUse { folder: folder() },
+            "the profile folder is in use: another start of the client holds its client.lock",
+        ),
+        (
+            StartRefusal::LockBroken {
+                folder: folder(),
+                cause: ClientLockBroken(failed()),
+            },
+            "the lock of the profile folder is broken: its client.lock cannot be used: \
+             planted system text",
+        ),
+        (
+            backend(BackendStartError::ChatThread(failed())),
+            "cannot start the chat thread: planted system text",
+        ),
+    ] {
+        assert_eq!(chain_text(refusal.error()), line);
+    }
+}

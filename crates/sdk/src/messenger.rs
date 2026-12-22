@@ -59,8 +59,9 @@ use crate::{
     identifiers::NetworkId,
     linking::OwnLinking,
     mailbox_vault::MailboxVault as _,
+    node_address::KnownNode,
     node_roles::NodeRoles,
-    own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
+    own_recheck::{NetworkNodes, OpenChecks, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
     profile::{Profile, ReceiverDirectory, StoredNode, unix_millis},
 };
@@ -77,6 +78,9 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     /// one open of the profile. Shared with the receivers it makes, which hold
     /// back the first try of an acknowledgement.
     outbox: Arc<OutboxPacing>,
+    /// What this open of the profile knows of the checks of its own list: a
+    /// send waits on it for the first one.
+    own_list: Arc<OpenChecks>,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -108,6 +112,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             clock,
             rotation: RotationPacing::new(),
             outbox: Arc::new(OutboxPacing::new()),
+            own_list: Arc::new(OpenChecks::new()),
         })
     }
 
@@ -119,13 +124,24 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.profile.linking()
     }
 
-    /// The node the account was last published on or reached for its inbox, or `None` when the
-    /// profile kept none yet: [`Profile::stored_node`]. No node is asked.
+    /// The node of the account, or `None` when the profile kept none yet:
+    /// [`Profile::stored_node`]. No node is asked.
     ///
     /// # Errors
     /// As [`Profile::stored_node`].
     pub fn stored_node(&self) -> Result<Option<StoredNode>, SdkError> {
         self.profile.stored_node()
+    }
+
+    /// Keeps `node`, the node that a person chose, as the node of the account, in place of the
+    /// kept one or of a malformed record. No node is asked, and a [`KnownNode`] proves only its
+    /// form: the caller keeps only a node whose id a handshake proved.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] when the profile cannot be written, or when the stored row fails its
+    /// tag: the record stays as it was.
+    pub fn keep_node(&self, node: &KnownNode) -> Result<(), SdkError> {
+        self.profile.keep_node(&StoredNode::of_known(node)?)
     }
 
     /// The re-check of the own `DeviceList` of this device over `networks`: the
@@ -134,6 +150,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// picked at random (ADR 0027 open point O1). It is locked until
     /// [`OwnListRecheck::run`] starts it, which a binary calls for as long as
     /// the profile is unlocked.
+    ///
+    /// The first check of a network runs when the re-check starts, once for as
+    /// long as this messenger lives, however often a re-check is made and
+    /// started. [`Messenger::send`], [`Messenger::accept`] and
+    /// [`Messenger::resend_queued`] wait for the first check of their network
+    /// while it runs, at most [`RecheckSettings::send_wait`] from its start, so
+    /// a removal it finds refuses them.
     ///
     /// The intervals are timed on the clock of the profile itself (the
     /// suspend-counting clock its linking state waits on): there is no
@@ -154,6 +177,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             monotonic,
             networks,
             settings,
+            Arc::clone(&self.own_list),
         )
     }
 
@@ -214,6 +238,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// version), the mailbox rotates to the next version with a new write key
     /// and registers that (ADR 0021 section 2.3).
     ///
+    /// The class U node becomes the node of the account only when the profile
+    /// kept none: a node that [`Messenger::keep_node`] kept stays. A malformed
+    /// record stays too, and only [`Messenger::stored_node`] tells of it.
+    ///
     /// Returns the [`Receiver`] that reads both.
     ///
     /// The receiver also holds a class N directory connection to the intro
@@ -257,7 +285,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 mailbox,
             )
             .await?;
-        self.profile.remember_node(roles.own());
+        self.profile.remember_node_if_none(roles.own());
         // The node this run reads the mailbox at: the grants of this run name it (ADR 0021
         // section 2.16.1, item 2).
         self.profile

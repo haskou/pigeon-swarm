@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a name from another person may hold when the client draws it.
+//! What a name from another person, or a path, may hold when the client draws it.
 //!
 //! The profile rules let direction controls and invisible characters through.
-//! Three functions say what the client does with them: [`plain_name`] makes the
-//! text it draws, [`first_visible`] finds the first character a reader sees,
+//! Four functions say what the client does with them: [`plain_name`] makes the
+//! text it draws, [`plain_path`] makes a path ready for it,
+//! [`first_visible`] finds the first character a reader sees,
 //! and [`is_direction_control`] names the characters that turn the text
 //! around. A name with no visible character is no name: the backend shows the
 //! username or the hex of the account instead, and the avatar shows `#`.
+
+use std::path::Path;
 
 /// Whether `character` changes the direction of the text around it: an
 /// embedding, an override, an isolate, a mark or its pop.
@@ -28,6 +31,24 @@ pub fn plain_name(text: &str) -> String {
         .map(|character| match character {
             '\u{2028}' | '\u{2029}' => ' ',
             other => other,
+        })
+        .collect()
+}
+
+/// `path` as the text of a sentence: every control character (a line break, an
+/// escape) becomes U+FFFD, so a folder name cannot break the line or hide in it.
+/// The direction controls go when it is drawn, as those of a name do
+/// ([`plain_name`]).
+#[must_use]
+pub fn plain_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                character
+            }
         })
         .collect()
 }

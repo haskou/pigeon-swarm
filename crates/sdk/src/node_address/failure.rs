@@ -8,7 +8,9 @@
 
 use crate::error::TransportError;
 
-/// The reason a connection to a node was not made.
+/// The reason a connection to a node was not made. For a failed dial that none of these
+/// names, the adapter gives [`TransportError::Connect`] a cause of its own that names the kind and
+/// holds, as these states do, no address, no name and no text of a foreign error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConnectFailure {

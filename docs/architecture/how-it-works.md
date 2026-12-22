@@ -237,8 +237,8 @@ sequenceDiagram
     Note over O: Notice on each device, new write key some hours later
 ```
 
-Not built yet: the mailbox rotation and the re-check of the own list run in the `receive`
-command only ([section 8](#8-what-is-not-built-yet)).
+In the command line only `receive` runs the mailbox rotation and the re-check of the own list; the
+desktop client runs both while an account is open ([section 8](#8-what-is-not-built-yet)).
 
 Source: see sections 7.3 and 7.4.
 
@@ -1542,6 +1542,15 @@ resolver or of the node: the person is shown only the node name and port that th
 | Changed node id | The node at an address proved another id than the one that is pinned. On the first use of a typed node the id is learned, and a later connection that proves another id is refused: nothing is stored, the connection is not used, and the person accepts the new id or does not. The connector reports the same fact, for an address that holds its id, when the handshake proves another peer. |
 | Registration closed | The node answered `REGISTRATION_CLOSED` to the first registration of a mailbox of the device, on the authenticated connection. |
 
+A connection that fails in any other way is a connection failure with no state. Its cause names only
+the kind: no address gave a connection, the handshake failed, a limit of the client denied it, or the
+attempt was not carried out. The addresses that were dialled and the text of the transport library
+are dropped where the failure is classified, so neither the printed error nor a log line of the
+client that holds it shows an address that a name resolved to. At the levels that the programs start
+with, no line of the transport libraries names an address that they dial
+([log hygiene](../security/logging.md)). On the command line, `RUST_LOG` at `debug` or `trace` turns
+on lines of those libraries that do; the desktop client reads no `RUST_LOG`.
+
 Registration closed shows only after the attempt to join. The node answers it after the signature of
 the record is checked ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.3.1), so only a device
 that holds a validly signed record sees it, and there is no anonymous query of the policy of a node
@@ -1845,14 +1854,15 @@ A revocation by one device is followed by a **rotation** of the own mailbox: the
 may still hold the write key, so every remaining device registers its mailbox again with a new
 write key, at a time drawn at random some hours later, and sends the new grant, through the intro
 queue, to every active device of each accepted correspondent and to its own other devices.
-`receive` runs the rotation that is due, retries it on a doubling schedule when a node does not
-answer, and writes each change of its state on standard error. A contact that has not yet seen the
-new list still accepts the messages of the revoked device.
+`receive` and the desktop client run the rotation that is due and retry it on a doubling schedule
+when a node does not answer; `receive` writes each change of its state on standard error.
+A contact that has not yet seen the new list still accepts the messages of the revoked device.
 
-While unlocked, a device fetches its own `DeviceList` again at a random interval of 15 to 45
-minutes, per network, on a short-lived class N connection, so a change by another holder of the
-seed shows up before the next unlock. Only `receive` drives this schedule today, for the network
-named by `--network`.
+While unlocked, a device fetches its own `DeviceList` at the unlock and again at a random interval
+of 15 to 45 minutes, per network, on a short-lived class N connection, so a change by another holder
+of the seed shows up before the next unlock. `receive` drives this schedule for the network named by
+`--network`, and the desktop client for its network while an account is open; the other commands of
+the command line do not.
 
 Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::devices::own_exit`,
 `own_recheck`, `messenger::rotation_run`, `profile::sibling_grant_send`; `pigeon-cli`
@@ -1878,7 +1888,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
   Keychain unlock, lock and upgrade paths have not been proven on a Mac).
 - Locked memory for the variable-length secret buffers, and Windows locked pages.
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
-- The own-list re-check and the rotation run in the CLI `receive` command only.
+- The own-list re-check and the rotation in the command line outside `receive`: its other commands
+  run neither.
 - The synced history: `pigeon-crypto` seals and opens history objects for swarms, nothing stores them
   there; the local chat history of a device is built ([section 5.7](#57-local-chat-history)).
 - A `Profile` command in the CLI and the full-size avatar and banner (their references stay in

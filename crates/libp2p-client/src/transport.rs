@@ -241,7 +241,7 @@ async fn dial_node<C: ClientCodec>(
         let destinations = resolve::destinations(&without_peer(address), admission).await?;
         swarm
             .dial(DialOpts::peer_id(peer).addresses(destinations).build())
-            .map_err(TransportError::connect)?;
+            .map_err(resolve::dial_failure)?;
         loop {
             if let Some(outcome) = dialled(swarm.select_next_some().await, &peer) {
                 return outcome;
@@ -516,7 +516,7 @@ pub(crate) fn build_swarm<C: ClientCodec>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::offer::mailbox_offer;
+    use crate::{offer::mailbox_offer, resolve::UnnamedDialFailure};
     use libp2p::{
         core::{ConnectedPoint, Endpoint, transport::PortUse},
         swarm::ConnectionId,
@@ -705,6 +705,33 @@ mod tests {
             "{error:?}"
         );
         assert!(!format!("{error:?}").contains("127.0.0.1"), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_dial_that_the_swarm_refuses_at_once_is_classified_as_a_later_failure_is() {
+        // The kernel accepts the connection and nothing answers, so the first dial stays open.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address: Multiaddr =
+            format!("/ip4/127.0.0.1/tcp/{}", silent.local_addr().unwrap().port())
+                .parse()
+                .unwrap();
+        let peer = PeerId::random();
+        let mut swarm = build_swarm::<MailboxV1ClientCodec>(&offer()).unwrap();
+        let first = DialOpts::peer_id(peer).addresses(vec![address.clone()]);
+        swarm.dial(first.build()).unwrap();
+
+        // `Swarm::dial` itself refuses a second dial of a peer that is being dialled.
+        let Err(TransportError::Connect(cause)) =
+            dial_node(&mut swarm, &address, peer, Admission::Typed).await
+        else {
+            panic!("a dial that the swarm refuses is a connect failure");
+        };
+
+        assert_eq!(
+            cause.inner().downcast_ref(),
+            Some(&UnnamedDialFailure::NotCarriedOut),
+            "{cause:?}"
+        );
     }
 
     use pigeon_net::dial_filter::DialPolicy;

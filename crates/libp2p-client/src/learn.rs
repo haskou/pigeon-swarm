@@ -90,37 +90,38 @@ impl Dials {
     }
 }
 
-/// The failures of the dials of one learning connection: the last one, and whether every one of
-/// them was a refused connection. It keeps no list, so a name that answers with thousands of
-/// addresses costs no more than one that answers with one.
+/// The failures of the dials of one learning connection, each classified when it arrives: whether
+/// a dial was refused, and the last failure that is no refusal. It keeps no list, so a name that
+/// answers with thousands of addresses costs no more than one that answers with one.
 struct Failures {
-    last: Option<DialError>,
-    all_refused: bool,
+    refused: Option<TransportError>,
+    other: Option<TransportError>,
 }
 
 impl Failures {
     const fn new() -> Self {
         Self {
-            last: None,
-            all_refused: true,
+            refused: None,
+            other: None,
         }
     }
 
     fn record(&mut self, error: DialError) {
-        self.all_refused &= resolve::is_refused(&error);
-        self.last = Some(error);
+        let failure = resolve::dial_failure(error);
+        if ConnectFailure::of(&failure) == Some(ConnectFailure::ConnectionRefused) {
+            self.refused = Some(failure);
+        } else {
+            self.other = Some(failure);
+        }
     }
 
-    /// Why no address connected: [`ConnectFailure::ConnectionRefused`] when every dial was
-    /// refused, else the last failure, and an invalid address when nothing was dialled.
+    /// Why no address connected: the last failure that is no refusal, else
+    /// [`ConnectFailure::ConnectionRefused`], because every dial was refused, and an invalid
+    /// address when nothing was dialled.
     fn into_error(self) -> TransportError {
-        match self.last {
-            None => TransportError::InvalidAddress,
-            Some(_) if self.all_refused => {
-                TransportError::connect(ConnectFailure::ConnectionRefused)
-            }
-            Some(last) => TransportError::connect(last),
-        }
+        self.other
+            .or(self.refused)
+            .unwrap_or(TransportError::InvalidAddress)
     }
 }
 
@@ -167,6 +168,7 @@ async fn learn(endpoint: &NodeEndpoint) -> Result<ProbedNode, TransportError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resolve::UnnamedDialFailure;
 
     fn addresses(count: usize) -> Vec<Multiaddr> {
         (1..=count)
@@ -267,24 +269,22 @@ mod tests {
     }
 
     #[test]
-    fn one_dial_that_failed_another_way_makes_the_failure_no_refusal_whatever_its_place() {
-        for refused_first in [true, false] {
+    fn one_dial_that_failed_another_way_gives_its_kind_whatever_its_place_among_refusals() {
+        for order in [
+            [refused(), DialError::Aborted],
+            [DialError::Aborted, refused()],
+        ] {
             let mut failures = Failures::new();
-            let others = [DialError::Aborted];
-            if refused_first {
-                failures.record(refused());
+            for error in order {
+                failures.record(error);
             }
-            for other in others {
-                failures.record(other);
-            }
-            if !refused_first {
-                failures.record(refused());
-            }
-            let error = failures.into_error();
+            let TransportError::Connect(cause) = failures.into_error() else {
+                panic!("a failed dial is a connect failure");
+            };
             assert_eq!(
-                ConnectFailure::of(&error),
-                None,
-                "{refused_first}: {error:?}"
+                cause.inner().downcast_ref(),
+                Some(&UnnamedDialFailure::NotCarriedOut),
+                "{cause:?}"
             );
         }
     }

@@ -25,6 +25,7 @@ use crate::{
     ContactCard, NetworkId, NodeRoles, Profile, ProfileError,
     handle::{Handle, HandleError, HandleLimits},
     new_device_draft::ProfileEnvironment,
+    node_address::KnownNode,
 };
 
 /// The password of the profile of every test.
@@ -200,6 +201,16 @@ pub(super) fn card_address() -> String {
         "/ip4/10.0.0.1/tcp/4001/p2p/{}",
         crate::test_network::fixed_peer_id(1)
     )
+}
+
+/// The node `index` as a person chose it. The node 1 is the one of [`card_address`] and the own
+/// node of [`split_roles`].
+pub(super) fn known_node(index: u8) -> KnownNode {
+    KnownNode::parse(&format!(
+        "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(index)
+    ))
+    .unwrap()
 }
 
 /// A card of `account` at one node address that a card accepts.

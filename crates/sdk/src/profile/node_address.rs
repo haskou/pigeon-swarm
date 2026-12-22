@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node the account was last published on or reached for its inbox, kept in
-//! the profile so a restart does not ask for it again.
+//! The home of the node of the account: a caller that opens the account must take
+//! the node from here when there is one. A file outside the encrypted profile is
+//! not authenticated, so it may only give a start value to a profile that kept
+//! none. It is the node
+//! that a person chose (`Messenger::keep_node`) or that took the publication of the
+//! account; the node of an inbox is written only when there is no record.
 //!
 //! One record, `node.address.v1`, in the `SQLCipher` database: `u8 format (1)
 //! || u8 length || multiaddr bytes`. The reader refuses what the writer would
@@ -17,14 +21,14 @@ use std::fmt;
 
 use libp2p_identity::PeerId;
 use multiaddr::Multiaddr;
-use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_platform::error_chain::chain_text;
 
 use super::Profile;
 use crate::{
     error::SdkError,
     linking_code::{canonical_address, check_node_address},
-    node_address::MAX_NODE_ADDRESS_BYTES,
+    node_address::{KnownNode, MAX_NODE_ADDRESS_BYTES},
 };
 
 /// The name of the record in the database.
@@ -58,6 +62,12 @@ impl StoredNode {
         Some(Self { address, peer_id })
     }
 
+    /// The node of `known`, through the one check of [`StoredNode::from_text`]:
+    /// what is written is always what the reader takes.
+    pub(crate) fn of_known(known: &KnownNode) -> Result<Self, SdkError> {
+        Self::from_text(&known.address()).ok_or(SdkError::NodeAddressMalformed)
+    }
+
     /// The address of the node, ending in its `/p2p/<peer id>` component.
     #[must_use]
     pub const fn address(&self) -> &Multiaddr {
@@ -70,9 +80,11 @@ impl StoredNode {
         &self.peer_id
     }
 
-    fn encode(&self) -> Result<Vec<u8>, LayoutError> {
+    fn encode(&self) -> Result<Vec<u8>, SdkError> {
         let mut record = RecordWriter::new(FORMAT);
-        record.put_prefixed_u8(self.address.as_ref())?;
+        record
+            .put_prefixed_u8(self.address.as_ref())
+            .map_err(|_| SdkError::NodeAddressMalformed)?;
         Ok(record.finish())
     }
 
@@ -98,8 +110,8 @@ impl fmt::Debug for StoredNode {
 }
 
 impl Profile {
-    /// The node the account was last published on or reached for its inbox, or
-    /// `None` for a profile that kept none yet. Reads only the profile file.
+    /// The node of the account, or `None` for a profile that kept none yet.
+    /// Reads only the profile file.
     ///
     /// # Errors
     /// [`SdkError::NodeAddressMalformed`] for a stored record that is not
@@ -115,22 +127,45 @@ impl Profile {
     /// Keeps `node` as the node of the account, replacing the kept one.
     ///
     /// # Errors
-    /// [`SdkError::Store`] when the profile cannot be written.
+    /// [`SdkError::Store`] when the profile cannot be written: the kept one stays
+    /// as it was.
     pub(crate) fn keep_node(&self, node: &StoredNode) -> Result<(), SdkError> {
-        let record = node.encode().map_err(|_| SdkError::NodeAddressMalformed)?;
-        self.database.put(RECORD_NAME, &record)?;
+        self.database.put(RECORD_NAME, &node.encode()?)?;
         Ok(())
     }
 
-    /// Keeps the node at `address` after a call reached it. An address that is
-    /// not a canonical node address is not kept, and a failed write never fails
-    /// the call that reached the node: the record only spares the user the
-    /// question after a restart. The warning names no address.
+    /// Keeps `node` only when there is no record. A record that cannot be read
+    /// is a record: it stays as it was. The check and the write are one
+    /// transaction, so a node kept meanwhile is never replaced.
+    fn keep_node_if_none(&self, node: &StoredNode) -> Result<(), SdkError> {
+        self.database.put_if_absent(RECORD_NAME, &node.encode()?)?;
+        Ok(())
+    }
+
+    /// Keeps the node at `address`, which took the publication of the account,
+    /// in place of the kept one.
     pub(crate) fn remember_node(&self, address: &str) {
+        self.remember(address, Self::keep_node);
+    }
+
+    /// Keeps the node at `address`, which an inbox reached, when there is no
+    /// record: opening an inbox never replaces the node that a person chose.
+    pub(crate) fn remember_node_if_none(&self, address: &str) {
+        self.remember(address, Self::keep_node_if_none);
+    }
+
+    /// Runs `keep` on the node at `address` after a call reached it. An address
+    /// that is not a canonical node address is not kept, and a failed write never
+    /// fails the call that reached the node. The warning names no address.
+    fn remember(
+        &self,
+        address: &str,
+        keep: impl FnOnce(&Self, &StoredNode) -> Result<(), SdkError>,
+    ) {
         let Some(node) = StoredNode::from_text(address) else {
             return;
         };
-        if let Err(error) = self.keep_node(&node) {
+        if let Err(error) = keep(self, &node) {
             tracing::warn!(error = %chain_text(&error), "the node of the account was not kept");
         }
     }

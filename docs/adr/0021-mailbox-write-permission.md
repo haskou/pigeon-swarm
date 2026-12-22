@@ -2872,7 +2872,8 @@ The rule amends ADR 0018 §3.1 item 2 (one connection per node carried every pro
 - **Default (decided on 2026-10-24, Q3).** When at least two nodes of the network are reachable, the client sends
   class U and class N to different nodes, so that no single node sees both from one address; it uses one node for both
   only when one node is reachable. A `Put` into another mailbox is class N, so it never goes to the own class U node
-  while the classes are split: a grant that names that node is not used for a `Put` (2.16.1, item 1).
+  while the classes are split: a grant that names that node is not used for a `Put` (2.16.1, item 1). The re-check of
+  the own `DeviceList` (ADR 0027 section 10) picks its node among the others in the same way.
 - **Cost.** At most two connections per node per device instead of one. Each counts towards the per-prefix share of
   16 (section 2.0); class N connections are short-lived (opened for a request, closed when idle). A household of many
   devices behind one IPv4 address uses twice the slots it used before (Q5).
@@ -3068,9 +3069,10 @@ streams and 15 MB at the QUIC default. A stream is held for the life of the conn
 client answers `na`), 40 s for a request, and for the notify stream until it ends (a node that stops answering is dropped after 60 s, [ADR 0036](0036-mailbox-new-message-notice.md) rule 4). The term is linear in the connections a client holds: a `Receiver` holds three (the
 class U mailbox, the intro queue, the class N directory node), the handle holds at most `MAX_NETWORKS` = 64 of them, and the one
 running command adds at most two live connections (a directory connection kept open while a class N connection is opened, in
-`profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), so 64 x 3 + 2 = 194 connections, 194 x 3 452 512 B = 669 787 328 B
-(638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC (computed). The connections of the own nodes reach that ceiling only when
-the user's own nodes are hostile; contact nodes are per command. A node that holds all `Vc` streams starves the client's request
+`profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), and the re-check of the own list one for each network, side by side
+and at most `MAX_NETWORKS` at once (`RecheckSchedule::take_due`, ADR 0027 section 10), so 64 x 3 + 2 + 64 = 258 connections,
+258 x 3 452 512 B = 890 748 096 B (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC (computed).
+The connections of the own nodes reach that ceiling only when the user's own nodes are hostile; contact nodes are per command. A node that holds all `Vc` streams starves the client's request
 (`TooManyStreams`, returned as a typed `TransportError`, never retried by the SDK): availability against a node the client chose,
 which can refuse the request anyway. **Rule:** every transport the client builds, the relay circuit (M2.8) and the web transports
 (M4) included, takes `TransportWindows::CLIENT`; `crates/libp2p-client` builds `yamux` and QUIC from it and no `yamux::Config::default`

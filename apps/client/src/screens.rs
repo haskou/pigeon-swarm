@@ -4,3 +4,4 @@
 
 pub mod first_run;
 pub mod shell;
+pub mod start_refusal;

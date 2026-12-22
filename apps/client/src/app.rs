@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one window of the client: its constants, its configuration, its root.
+//! The one window of the client: its constants, its configuration, its root, and
+//! the root of the same window for a start that was refused.
 //!
 //! What the configuration fixes, and why:
 //!
@@ -28,6 +29,8 @@ use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{FirstRun, LockNote};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
+use crate::screens::start_refusal::StartRefusalView;
+use crate::start_refusal::RefusalNotice;
 use crate::text::common::window as window_key;
 use crate::text::{Catalogue, Language, Texts};
 
@@ -151,7 +154,48 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)));
-    dioxus_desktop::launch::launch_virtual_dom(page, config(&texts))
+    open_window(page, &texts)
+}
+
+/// Opens the one window over `page`, titled in the language of `texts`, and runs
+/// its event loop: the only place that opens a window, for the app and for a
+/// refused start alike.
+fn open_window(page: VirtualDom, texts: &Texts) -> ! {
+    dioxus_desktop::launch::launch_virtual_dom(page, config(texts))
+}
+
+/// Why the client did not start, as a value of the root context of
+/// [`RefusalRoot`].
+#[derive(Clone)]
+struct RefusalHandle(RefusalNotice);
+
+/// Opens the window of a refused start: the same configuration as the app, over
+/// a root of its own. It takes no [`Backends`], so no profile, no key store and
+/// no connection is in its reach. Call it on the main thread. It never
+/// returns: the event loop ends the process once the window is closed.
+pub fn launch_refusal(notice: RefusalNotice, catalogue: Catalogue, language: Language) -> ! {
+    let catalogue = Rc::new(catalogue);
+    let texts = Texts::new(Rc::clone(&catalogue), language);
+    let page = VirtualDom::new(RefusalRoot)
+        .with_root_context(CatalogueHandle(catalogue))
+        .with_root_context(StartLanguage(language))
+        .with_root_context(RefusalHandle(notice));
+    open_window(page, &texts)
+}
+
+/// The root of the page of a refused start: the style sheets, then the notice
+/// of the [`RefusalHandle`] of the root context, in the language of the
+/// [`StartLanguage`]. Its button closes the window.
+#[component]
+fn RefusalRoot() -> Element {
+    let language = provide_texts(use_context::<CatalogueHandle>().0).language();
+    let notice = use_context::<RefusalHandle>().0;
+    rsx! {
+        StyleSheets {}
+        div { lang: language.tag(),
+            StartRefusalView { notice, on_close: move |()| dioxus_desktop::window().close() }
+        }
+    }
 }
 
 /// The three style sheets of the page, as link elements: the tokens, the two

@@ -108,6 +108,10 @@ pigeon-test-support = { path = "crates/test-support" }
 # External dependencies shared by several members (node and proto; zeroize
 # and rustix, plus serde, serde_json and trybuild as dev-dependencies of
 # crypto only). libp2p is pinned to the version evaluated in spike S3.
+# `arboard` writes one public text value to the system pasteboard in `pigeon-platform` (Linux
+# only, `set_text` only). Exact pin; no default feature, so no `image-data` and no
+# `wayland-data-control`: the X11 (and XWayland) backend only.
+arboard = { version = "=3.7.0", default-features = false }
 clap = { version = "4.6.7", features = ["env"] }
 # `js-sys` reads the browser clock in `pigeon-platform` on wasm32 only (ADR
 # 0004 section 4); 0.3.85 is the version already in the lockfile.

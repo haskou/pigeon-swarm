@@ -1080,7 +1080,7 @@ fn the_binary_has_the_system_allocator_wipe_freed_blocks_before_it_reads_its_arg
     };
     let hook = place("startup::install_panic_hook()");
     let scribble = place(
-        "if let Err(error) = dioxus_desktop::scribble_freed_memory() {\n        return refuse(&error);\n    }",
+        "if let Err(error) = dioxus_desktop::scribble_freed_memory() {\n        return refuse(&StartRefusal::Allocator(error), None);\n    }",
     );
     let arguments = place("args::parse(");
     assert!(hook < scribble, "the restart comes before the panic hook");

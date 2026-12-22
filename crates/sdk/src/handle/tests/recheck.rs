@@ -37,14 +37,14 @@ const SCENE_PASSWORD: &[u8] = b"own observation test password";
 const PAST_EVERY_INTERVAL: Duration = Duration::from_mins(46);
 
 /// A profile on disk with its first records, and a list that revokes its own key.
-struct Removal {
+pub(super) struct Removal {
     _directory: tempfile::TempDir,
     path: PathBuf,
     list: Vec<u8>,
     account: AccountId,
 }
 
-fn removal() -> Removal {
+pub(super) fn removal() -> Removal {
     let scene = Scene::new();
     scene.baseline();
     let mut devices = scene.first_devices();
@@ -67,8 +67,13 @@ fn removal() -> Removal {
 }
 
 impl Removal {
+    /// Has the directory of `script` serve the list that removes this device.
+    pub(super) fn serve_on(&self, script: &Script) {
+        script.serve_list(self.list.clone());
+    }
+
     /// The opener of the profile with `monotonic` as the clock the re-check is timed on.
-    fn opener(
+    pub(super) fn opener(
         &self,
         monotonic: &ManualMonotonicClock,
     ) -> impl FnOnce() -> Result<Profile, ProfileError> + Send + 'static {
@@ -87,14 +92,14 @@ impl Removal {
         }
     }
 
-    /// A handle on a paused runtime whose directory serves the removing list, with one receiver in
-    /// `public` and the re-check started and unlocked, but not yet due.
+    /// A handle on a paused runtime with one receiver in `public` and the re-check started. Its
+    /// first check failed, because no directory connection is served yet; from here on the
+    /// directory serves the removing list.
     async fn running(
         &self,
         script: &Arc<Script>,
         monotonic: &ManualMonotonicClock,
     ) -> (Handle, ReceiverId) {
-        script.serve_list(self.list.clone());
         let mut paused = runtime();
         paused.start_paused(true);
         let handle = Handle::spawn_on(
@@ -115,12 +120,13 @@ impl Removal {
             )
             .await
             .unwrap();
-        // The owner polls the re-check before it reads the next command: it is unlocked now.
+        // The owner polls the re-check before it reads the next command: the check ran.
         handle.rotation_status().await.unwrap();
+        self.serve_on(script);
         (handle, receiver)
     }
 
-    fn card(&self) -> ContactCard {
+    pub(super) fn card(&self) -> ContactCard {
         card_of(&self.account)
     }
 }
@@ -235,6 +241,36 @@ async fn a_send_on_a_device_the_recheck_removed_returns_the_error_of_the_messeng
             Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))
         ));
         assert_eq!(connections(&script), asked, "the refusal asked no node");
+    })
+    .await;
+}
+
+/// The shortest interval of the re-check is 15 minutes: a session that ends before it must not be a
+/// session that asks no node.
+#[tokio::test]
+async fn a_profile_open_for_less_than_fifteen_minutes_learns_that_it_was_removed() {
+    within(async {
+        let (removal, script, monotonic) =
+            (removal(), Script::new(), ManualMonotonicClock::stopped());
+        let (handle, receiver) = removal.running(&script, &monotonic).await;
+        monotonic.advance(Duration::from_mins(14));
+        // Many ticks of the idle paused clock of the owner thread.
+        TokioTimer.sleep(Duration::from_millis(200)).await;
+
+        let sent = handle
+            .send(
+                receiver,
+                &removal.card(),
+                &network(b"public"),
+                OutgoingText::new(b"hello".to_vec()).unwrap(),
+            )
+            .await;
+
+        assert!(
+            matches!(sent, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
+            "{:?}",
+            sent.err()
+        );
     })
     .await;
 }

@@ -305,7 +305,7 @@ little. The defaults must keep fitting the host they are sized for, so the term 
 - **The residuals that use 128.** The established slots take 8 source prefixes to fill at 16 each (7 x 16 = 112 < 118, 8 x 16 = 128 >=
   118), as before; the eight-prefix read-budget residual of section 2.9 falls to `118 x 4 x 262 312 B` = 123 811 264 B, below the
   read budget of 134 217 728 B. The node side restates every number of section 2.9 that names 128, with the pins of its tests.
-- **The client.** `Vc` 3 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB), per QUIC connection `3 x 917 632 B` = 2 752 896 B (2.63 MiB); at the 194 connections of that residual 669 787 328 B (638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC, against 787.0 and 679.1 MiB at `Vc` 4 before the stream. It is reached only if the user's own nodes are hostile, as there.
+- **The client.** `Vc` 3 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB), per QUIC connection `3 x 917 632 B` = 2 752 896 B (2.63 MiB); at the 258 connections of that residual (194 before the re-checks of the own list ran side by side) 890 748 096 B (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC, against 1 046.6 and 903.1 MiB at `Vc` 4 before the stream. It is reached only if the user's own nodes are hostile, as there.
 
 The figures are computed here from those of the threat model; the tests of the node side re-derive them.
 

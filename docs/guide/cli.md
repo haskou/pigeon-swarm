@@ -85,7 +85,9 @@ link a device, revoke a device, recover an account and verify a contact.
 - Logs go to standard error. Set `RUST_LOG` to change the levels (the default is
   `info`). The libsignal crates stay capped at `warn` whatever `RUST_LOG` says,
   because they log identifiers at `info`. Neither the password, the seed nor the
-  message is ever logged.
+  message is ever logged. At `debug` and `trace` the network libraries write the
+  addresses they dial, also those that a node name resolved to: read such a log
+  before you give it to anyone.
 - Before it does anything else the process disables core dumps and refuses to
   start when the environment variable `SSLKEYLOGFILE` is set (even for
   `--help`), so TLS session secrets cannot reach a file.

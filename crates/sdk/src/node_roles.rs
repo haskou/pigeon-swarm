@@ -57,12 +57,7 @@ impl NodeRoles {
     /// nodes are reachable and every one is a node of the card: no class U node
     /// is left that the sender's class N traffic does not reach.
     pub fn choose_for_card(reachable: &[String], card_nodes: &[&str]) -> Result<Self, SdkError> {
-        let mut distinct: Vec<&String> = Vec::new();
-        for address in reachable {
-            if !distinct.iter().any(|seen| same_node(seen, address)) {
-                distinct.push(address);
-            }
-        }
+        let distinct = distinct_nodes(reachable);
         if distinct.len() <= 1 {
             return Self::choose(reachable);
         }
@@ -75,8 +70,8 @@ impl NodeRoles {
             .find(|address| !same_node(address, own))
             .unwrap_or(own);
         Ok(Self {
-            own: (*own).clone(),
-            named: (*named).clone(),
+            own: (*own).to_owned(),
+            named: (*named).to_owned(),
         })
     }
 
@@ -99,6 +94,31 @@ impl NodeRoles {
     pub fn is_split(&self) -> bool {
         self.own != self.named
     }
+}
+
+/// The addresses a check of the own `DeviceList` may ask, out of `reachable` in the order given to
+/// [`NodeRoles::choose`]: one for each node, without the node that takes class U there. The check
+/// names the account, and that node keeps the mailbox (ADR 0021 section 2.13.1). With one node,
+/// that node.
+pub(crate) fn check_nodes(reachable: &[String]) -> Vec<&str> {
+    let mut distinct = distinct_nodes(reachable);
+    // The first address takes class U, so its node is the first of the distinct ones.
+    if distinct.len() > 1 {
+        distinct.remove(0);
+    }
+    distinct
+}
+
+/// The first address of each node of `addresses`, in their order: two addresses of one node
+/// ([`same_node`]) count once.
+fn distinct_nodes(addresses: &[String]) -> Vec<&str> {
+    let mut distinct: Vec<&str> = Vec::new();
+    for address in addresses {
+        if !distinct.iter().any(|seen| same_node(seen, address)) {
+            distinct.push(address);
+        }
+    }
+    distinct
 }
 
 /// The peer id an address ends in, after its last `/p2p/` segment.

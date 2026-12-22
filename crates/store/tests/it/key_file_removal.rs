@@ -19,4 +19,5 @@
 mod clearing;
 mod removal_failures;
 mod removal_order;
+mod removal_remains;
 pub(crate) mod support;

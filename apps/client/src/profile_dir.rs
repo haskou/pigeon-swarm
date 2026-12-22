@@ -3,8 +3,8 @@
 //! before anything is opened in it (`docs/security/desktop-client.md` section
 //! 2.5, rule 22).
 //!
-//! `main` calls [`prepare`] once, right after the start arguments and before
-//! the messages, the backends and the window. The judgement is the one of
+//! [`crate::start_folder::open`] calls [`prepare`] once, before the client lock,
+//! the backends and the window. The judgement is the one of
 //! `pigeon-platform` ([`pigeon_platform::data_dir::prepare`]): a missing
 //! folder is made with mode `0700` (its parent must exist); a link, a folder
 //! that is not the user's or that the group or others can reach, an ancestor
@@ -14,9 +14,8 @@
 //! later open goes through a link swapped in after the check. The cases of the
 //! judgement live with the platform (`data_dir`); this module only wires it.
 //!
-//! A second instance on the same folder passes here: the profile lock of the
-//! account library refuses its open (rule 23), and two folders run side by
-//! side.
+//! A second instance on the same folder passes here and is refused by the
+//! client lock right after it (rule 23); two folders run side by side.
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +23,8 @@ use pigeon_platform::data_dir::{self, DataDir, DataDirError};
 use pigeon_platform::target_gate;
 use thiserror::Error;
 
-/// Why the profile folder was refused. `main` ends the process on it before
-/// any window.
+/// Why the profile folder was refused. The start ends on it before the profile,
+/// a backend or the window of the app is opened.
 #[derive(Debug, Error)]
 pub enum ProfileDirError {
     /// The platform refused the folder. The cause names the folder as it was
@@ -41,10 +40,10 @@ pub enum ProfileDirError {
 /// Makes the folder `typed` for its owner only when it is missing, judges it,
 /// and gives the folder the platform resolved.
 ///
-/// The platform judges no folder off Linux and answers `Unsupported`. That is
+/// The platform judges no folder off unix and answers `Unsupported`. That is
 /// taken only on a target that `target_gate` refuses: no profile is opened or
-/// made there, so the path goes on as typed and the first screen says so. On a
-/// target the gate admits, `Unsupported` is a refusal.
+/// made there, so the path goes on as typed and the client lock refuses the
+/// target. On a target the gate admits, `Unsupported` is a refusal.
 ///
 /// # Errors
 ///

@@ -17,8 +17,9 @@ use super::{command::Reply, lifecycle::Shutdown, wire::Wire};
 pub(super) enum Care {
     /// The command runs to its end: a half-sent message whose outcome nobody can learn is worse
     /// than a late reply. It is bounded by the timeout of each dial and request, times the dials
-    /// and requests it makes, and for `link_send` by the retries of the send (nine puts, 20 s
-    /// apart).
+    /// and requests it makes, for `link_send` by the retries of the send (nine puts, 20 s
+    /// apart), and for `send`, `accept` and `resend_queued` by at most 10 s more, their wait for
+    /// the first check of the own device list.
     Whole,
     /// The command is dropped when shutdown is requested or the caller stopped waiting. It has no
     /// effect that cannot be left for the next call: a read, a rotation run (which resumes), the

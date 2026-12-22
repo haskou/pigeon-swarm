@@ -114,6 +114,7 @@ field staged::Failed.error:StoreError
 field staged::Failed.left:Left
 fn binding::check_account(database:&Database,account_id:&AccountId)->Result<(),KeyProtectionError>
 fn change::change_password(files:&KeyFiles<'_>,lock:&mut dyn FileLock,typed:&PasswordChange<'_,str>,opened:Protection,ports:&Ports<'_>)->Result<(),KeyProtectionError>
+fn clean_up::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
 fn clean_up::clear_incomplete_creation(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,ClearingError>
 fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant<PasswordAct>),KeyProtectionError>
 fn draft::new_draft(password:&str,seed:&Seed,ports:&Ports<'_>)->Result<Draft,KeyProtectionError>
@@ -241,7 +242,6 @@ test-support fn test_support::TestPorts::with_memory(mut self,memory:Box<dyn Mem
 test-support fn test_support::TestPorts::with_raise_starts(mut self,raise_starts:Box<dyn Fn()+Send+Sync>)->Self
 test-support fn test_support::TestPorts::with_store(store:Box<dyn FactorSource>)->Self
 test-support fn test_support::a_locked_store()->CountingKeyStore
-test-support fn test_support::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
 test-support impl Default for test_support::TestPorts
 test-support impl FactorSource for test_support::CountingKeyStore
 test-support impl FactorSource for test_support::UnitKeyStore

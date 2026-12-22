@@ -24,12 +24,14 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::timer::TokioTimer;
 use tokio::sync::Notify;
 
+mod first_check;
+
 use super::{NetworkNodes, OwnListRecheck, RecheckDraws};
 use crate::test_network::sdk_network as network;
 use crate::{
     error::{SdkError, TransportError},
     linking::ListNode,
-    own_recheck::{RecheckSettings, UniformDraw},
+    own_recheck::{OpenChecks, RecheckSettings, UniformDraw},
     port::DirectoryConnector,
     profile::{
         own_observation::tests::{Scene, device, new_key},
@@ -141,8 +143,8 @@ fn notice_raised(scene: &Scene, added: DeviceAuthPublicKey) -> bool {
         .any(|stored| stored.notice().key() == Some((device(2), added)))
 }
 
-/// The driver over `scene`, `directory` and `networks`; the draws of the
-/// interval and of the node are the two scripts.
+/// The driver over `scene`, `directory` and `networks` in a new open; the draws of
+/// the interval and of the node are the two scripts.
 fn recheck_of<'a>(
     scene: &'a Scene,
     directory: &'a Directory,
@@ -150,6 +152,19 @@ fn recheck_of<'a>(
     networks: Vec<NetworkNodes>,
     draws: RecheckDraws<&'a Script>,
 ) -> OwnListRecheck<'a, Directory, &'a Script> {
+    let open = Arc::new(OpenChecks::new());
+    recheck_in(scene, directory, clock, networks, draws, &open)
+}
+
+/// As [`recheck_of`], in an open that may know earlier checks.
+fn recheck_in<'a, C: DirectoryConnector>(
+    scene: &'a Scene,
+    directory: &'a C,
+    clock: &ManualMonotonicClock,
+    networks: Vec<NetworkNodes>,
+    draws: RecheckDraws<&'a Script>,
+    open: &Arc<OpenChecks>,
+) -> OwnListRecheck<'a, C, &'a Script> {
     OwnListRecheck::new(
         &scene.profile,
         directory,
@@ -157,11 +172,13 @@ fn recheck_of<'a>(
         networks,
         RecheckSettings::default(),
         draws,
+        Arc::clone(open),
     )
     .with_tick(TEST_TICK)
 }
 
-/// Unlocks the schedule of `recheck` at the time its clock shows now.
+/// Unlocks the schedule of `recheck` at the time its clock shows now, with every
+/// first check behind it: each network draws its interval.
 fn unlock<C: DirectoryConnector>(
     recheck: &OwnListRecheck<'_, C, &Script>,
     clock: &ManualMonotonicClock,
@@ -171,10 +188,11 @@ fn unlock<C: DirectoryConnector>(
         .iter()
         .map(|nodes| nodes.network.clone())
         .collect();
-    recheck.schedule().unlock(
-        pigeon_crypto::local_protection::MonotonicClock::now(clock),
-        &networks,
-    );
+    let now = pigeon_crypto::local_protection::MonotonicClock::now(clock);
+    recheck.schedule().unlock(now, &networks);
+    for network in &networks {
+        recheck.schedule().note_fetch(now, network);
+    }
 }
 
 #[tokio::test]
@@ -211,7 +229,7 @@ async fn a_due_network_gives_one_check_that_observes_the_served_list() {
     assert_eq!(
         directory.asked(),
         addresses(&["b"]),
-        "the node the draw picked"
+        "the node beside the one of the mailbox"
     );
     assert!(notice_raised(&scene, added), "the served list was observed");
     assert!(
@@ -296,7 +314,7 @@ async fn the_node_draw_and_the_interval_draw_are_separate_sources() {
     let (scene, _added, list) = scene_with_a_newer_list();
     let directory = Directory::serving(list);
     let clock = ManualMonotonicClock::stopped();
-    let (interval, node) = (Script::of(&[0]), Script::of(&[2]));
+    let (interval, node) = (Script::of(&[0]), Script::of(&[1]));
     let recheck = recheck_of(
         &scene,
         &directory,
@@ -318,13 +336,13 @@ async fn the_node_draw_and_the_interval_draw_are_separate_sources() {
     assert_eq!(directory.asked(), addresses(&["c"]));
     assert_eq!(
         *node.bounds.borrow(),
-        vec![3],
-        "the node draw is over the 3 nodes"
+        vec![2],
+        "the node draw is over the 2 nodes beside the one of the mailbox"
     );
     assert_eq!(
         *interval.bounds.borrow(),
-        vec![1_801, 1_801],
-        "the interval draw is over 15 to 45 minutes: at unlock and after the check"
+        vec![1_801, 1_801, 1_801],
+        "the interval draw is over 15 to 45 minutes: at unlock, at the start of the check and after it"
     );
 }
 
@@ -447,12 +465,13 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
         until(|| recheck.schedule().is_running()).await;
         // Ten ticks of the loop run in this sleep, each one reading the clock.
         TokioTimer.sleep(TEST_TICK * 10).await;
-        assert!(
-            directory.asked().is_empty(),
-            "no check before the first draw is due"
+        assert_eq!(
+            directory.asked().len(),
+            1,
+            "the first check ran, none before the next draw is due"
         );
         clock.advance(minutes(15));
-        until(|| !directory.asked().is_empty()).await;
+        until(|| directory.asked().len() == 2).await;
         stop.notify_one();
     };
     timeout(&TokioTimer, DEADLINE, async {
@@ -461,7 +480,7 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
     .await
     .expect("the run ended before the deadline");
 
-    assert_eq!(directory.asked(), addresses(&["a"]), "one check");
+    assert_eq!(directory.asked(), addresses(&["a", "a"]), "two checks");
     assert!(notice_raised(&scene, added));
     assert!(
         !recheck.schedule().is_running(),
@@ -472,7 +491,7 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
         recheck.check_due().await.is_empty(),
         "nothing after the lock"
     );
-    assert_eq!(directory.asked().len(), 1);
+    assert_eq!(directory.asked().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -531,12 +550,13 @@ fn production_recheck<'a>(
         Arc::new(clock.clone()),
         networks,
         RecheckSettings::default(),
+        Arc::new(OpenChecks::new()),
     )
     .with_tick(TEST_TICK)
 }
 
 #[tokio::test]
-async fn the_production_draws_put_every_first_check_between_fifteen_and_forty_five_minutes() {
+async fn the_production_draws_put_every_second_check_between_fifteen_and_forty_five_minutes() {
     let (scene, _added, list) = scene_with_a_newer_list();
     let directory = Directory::serving(list);
     let clock = ManualMonotonicClock::stopped();
@@ -548,22 +568,27 @@ async fn the_production_draws_put_every_first_check_between_fifteen_and_forty_fi
     );
     let networks = [network(b"public")];
 
-    let mut firsts = std::collections::BTreeSet::new();
+    let mut seconds = std::collections::BTreeSet::new();
     for _ in 0..40 {
         recheck.schedule().unlock(Duration::ZERO, &networks);
-        let first = recheck.schedule().next_due().unwrap();
+        recheck.schedule().note_fetch(Duration::ZERO, &networks[0]);
+        let second = recheck.schedule().next_due().unwrap();
         assert!(
-            (minutes(15)..=minutes(45)).contains(&first),
-            "a first check at {first:?}"
+            (minutes(15)..=minutes(45)).contains(&second),
+            "a second check at {second:?}"
         );
-        firsts.insert(first);
+        seconds.insert(second);
     }
 
-    assert!(firsts.len() > 10, "the draws vary: {} values", firsts.len());
+    assert!(
+        seconds.len() > 10,
+        "the draws vary: {} values",
+        seconds.len()
+    );
 }
 
 #[tokio::test]
-async fn the_production_node_draw_reaches_every_node_of_a_network_over_many_checks() {
+async fn the_production_node_draw_reaches_every_node_but_the_mailbox_node_over_many_checks() {
     let (scene, _added, list) = scene_with_a_newer_list();
     let directory = Directory::serving(list);
     let clock = ManualMonotonicClock::stopped();
@@ -590,7 +615,7 @@ async fn the_production_node_draw_reaches_every_node_of_a_network_over_many_chec
     }
 
     let asked: std::collections::BTreeSet<String> = directory.asked().into_iter().collect();
-    assert_eq!(asked, addresses(&["a", "b", "c"]).into_iter().collect());
+    assert_eq!(asked, addresses(&["b", "c"]).into_iter().collect());
 }
 
 /// ADR 0013 rows 33 and 34: the interval and the node are two uses with two

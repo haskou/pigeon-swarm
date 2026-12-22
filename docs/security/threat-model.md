@@ -707,7 +707,10 @@ signed residual "Reading history with the seed after a revoke", below.
     dismiss, until the user answers it, is reported again at every unlock and reaches the CLI and a bot as an event
     ([ADR 0027](../adr/0027-own-device-list-change-notice.md), `pigeon-sdk` `Profile::own_device_events`; while
     unlocked the own list is also re-checked at a random interval of 15 to 45 minutes, drawn from the hedge key of the
-    profile, in the SDK and in the command-line `receive`). It is detection, not prevention:
+    profile, and once at the unlock, before the first message goes out when the node asked in that network answers
+    within 10 s, in the SDK, the desktop client and the command-line `receive`; the other commands run no such check. A
+    node that cannot be reached, refuses, stays silent for longer or serves an old list lets a device that was removed
+    while it was closed send until a later check; contacts and nodes that hold the newer list refuse it). It is detection, not prevention:
     the holder acts first, a device that is offline or eclipsed notices late (ADR 0027 R2), and nothing in the rotation
     stops that holder. The only remedy is a new account ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
@@ -1208,8 +1211,9 @@ Each one says what an attacker can do, the bound today, and what closes it.
   against 256 streams and 15 MB at the QUIC default. A stream is held for the life of the connection, polled or not (`libp2p` drives each connection in a task of its own): 10 s for the streams the node
   opens (class (a), the client answers `na`), 40 s for a request, and until it ends for the notify stream. The term is linear in the connections the client holds: a
   `Receiver` holds three (mailbox, intro queue, directory), the handle holds at most `MAX_NETWORKS` = 64, and the one running command
-  adds at most two (a directory connection kept while a class N connection opens), so **194 connections hold at most 669 787 328 B
-  (638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC**. The connections of the own nodes reach that ceiling only if the user's
+  adds at most two (a directory connection kept while a class N connection opens), and the re-check of the own list one for each
+  network, side by side and at most `MAX_NETWORKS` at once, so 64 x 3 + 2 + 64 = **258 connections hold at most 890 748 096 B
+  (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC**. The connections of the own nodes reach that ceiling only if the user's
   own nodes are hostile; the contact nodes are per command and hold two at a time. A node that fills the three streams starves the
   client's request (a typed transport error, never retried by the SDK): availability against a node the client chose, which can refuse
   the request anyway. Every later client transport (the relay circuit, the web transports) takes the same builder.
@@ -1238,7 +1242,7 @@ Each one says what an attacker can do, the bound today, and what closes it.
   so the streams held in windows are `118 x 13 = 1 534`, no more than `128 x 12 = 1 536` (TCP 1 229 212 608 B against
   1 230 815 232 B, QUIC 1 407 647 488 B against 1 409 482 752 B, computed), and the room of a 2 GiB host stays as stated below. The numbers of the residuals of this section that name 128 are restated above (the eight-prefix read-budget residual falls to
   `118 x 4 x 262 312 B` = 123 811 264 B, below the read budget). The client connection bound of "Residual, transport receive windows
-  of the client connection" below becomes, with `Vc` = 3 by the same formula, `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB) per TCP connection and `3 x 917 632 B` = 2 752 896 B (2.63 MiB) per QUIC connection, and at its 194 connections 669 787 328 B (638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC (computed), reached only if the user's own nodes are hostile.
+  of the client connection" below becomes, with `Vc` = 3 by the same formula, `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB) per TCP connection and `3 x 917 632 B` = 2 752 896 B (2.63 MiB) per QUIC connection, and at its 258 connections 890 748 096 B (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC (computed), reached only if the user's own nodes are hostile.
 - *Not protected, not a residual:* a notice makes the arrival time of a blob exact to an observer of the reader's connection; this is
   inside the global-observer exclusion ("Not protected in v1" in section 2.1).
 - *Closes it:* the distributed denial-of-service run work, before Gate M5, measures the held-connection cases together with
@@ -2319,3 +2323,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-18 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "IPv6 grouping": restated now that every limit keyed by the source prefix counts a native IPv6 source at its base prefix, `/48` and `/32`; the open-challenge share has caps of 16, 16 and 64 and drops inside the full group, and the allocations needed to hold the 65536 open challenges are stated (4096 `/48`s in at least 1024 `/32`s) and so is the displacement of one reader (15 other `/56`s of its `/48`, 63 other `/48`s of its `/32`). The signed text is unchanged |
 | 2026-12-20 | [ADR 0034](../adr/0034-node-peerid-proof-of-work.md), [ADR 0036](../adr/0036-mailbox-new-message-notice.md) and the networks design, 4.3.1 | Section 2.1: the first-use residual is inherent and says why; a residual for a node that joined from one invitation (the attacker, the bound today, the closer). Section 2.9, "Intro queue flood": the closer says the source-group limits are built. Section 2.12: the node proof of work and the notify subscribes are built. Section 3.1: the peer cache and the addresses in invitations are built. No other text changed |
 | 2026-12-20 | - | Section 2.1: a contact card, an invitation or a linking code can no longer make the client dial loopback or the local network. The addresses that the person did not type pass the dial filter on every resolved address; a setting, off by default, admits RFC 1918, ULA and CGNAT; the typed nodes keep loopback and LAN. |
+| 2026-12-22 | [ADR 0027 §10](../adr/0027-own-device-list-change-notice.md) and [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md#214-cost-per-write-on-the-node) | Section 2.6: the own list is checked once at the unlock too, before the first message goes out, and the nodes that defeat that check are named (one that cannot be reached, refuses, stays silent for over 10 s or serves an old list). Section 2.9, "Residual, transport receive windows of the client connection" and its copy in the notify-stream paragraph: the re-checks run side by side, at most 64 at once, so the client holds at most 258 connections (194 before): 890 748 096 B on TCP and 710 247 168 B on QUIC. No other text changed |

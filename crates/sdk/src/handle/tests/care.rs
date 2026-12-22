@@ -141,6 +141,14 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
             Care::Whole,
         ),
         (
+            "KeepNode",
+            Command::KeepNode {
+                node: Slot::new(super::fixture::known_node(1)),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
             "PublishOwnProfile",
             Command::PublishOwnProfile {
                 roles: Slot::new(roles()),
@@ -645,7 +653,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 56, "one row per command");
+    assert_eq!(table.len(), 57, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

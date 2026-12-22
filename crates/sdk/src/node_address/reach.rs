@@ -46,7 +46,9 @@ impl ReachedNode {
 }
 
 /// Why a node was not reached. Each way that a person can act on is its own variant; none
-/// carries an address, a name or the text of a foreign error.
+/// carries an address that a name resolved to. The failure in `Transport` is passed on as the
+/// adapter gave it, so there that is the contract of the adapter, which [`ConnectFailure`] states;
+/// the node in `DifferentNodeAnswered` is the one that the person typed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReachError {
@@ -54,7 +56,8 @@ pub enum ReachError {
     /// lookup, a refused destination or a refused connection ([`ConnectFailure`]).
     #[error(transparent)]
     Connect(ConnectFailure),
-    /// Any other failure of the connection: no answer in time, a failed handshake.
+    /// Any other failure of the connection: no answer in time, a failed handshake. The
+    /// cause of a failed dial names its kind and holds no text of a foreign error.
     #[error(transparent)]
     Transport(TransportError),
     /// The node answered, and its address with the port and the id it proved is longer than

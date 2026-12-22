@@ -21,6 +21,8 @@
 // tests of `src/profile.rs`) share the same 2 slot files of `kdf_slots`.
 #[path = "notices/device_commands/mod.rs"]
 mod device_commands;
+#[path = "notices/first_publication.rs"]
+mod first_publication;
 mod kdf_slots;
 // The two linking commands of flow F06: a module of this binary for the same
 // reason as `device_commands`, with two processes of the binary.

@@ -7,7 +7,7 @@ use std::path::Path;
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::{
     ChangeId, DeviceIdentity, NoticeAnswer, Profile, ProfileError, PublishRequest,
-    RecoveryCandidate, RecoveryError,
+    RecoveryCandidate, RecoveryError, error::SdkError,
 };
 use zeroize::Zeroizing;
 
@@ -247,24 +247,42 @@ pub(super) fn settled_or_failed(error: RecoveryError, profile: &Path) -> Command
 /// one line.
 ///
 /// # Errors
-/// [`CommandError`] for a node that cannot be reached, refuses a record or does
-/// not serve the records back.
+/// [`CommandError::FirstRecordsNotConfirmed`] when the first records were signed and kept and
+/// the send did not end in a read-back (a node that cannot be reached, refuses a record or does
+/// not serve the records back after the keep): it names `resend-first-publication`. Any other
+/// [`CommandError`] for a failure before the keep, when nothing was kept and nothing was sent,
+/// and when the state of the profile cannot be read (that is logged as a warning).
 pub async fn publish_identity(
     args: &CreateIdentityArgs,
     identity: &mut DeviceIdentity,
+) -> Result<(), CommandError> {
+    publish_identity_at(args, identity, &SystemClock).await
+}
+
+/// [`publish_identity`] with the clock the first records are signed at, so a test can stop the
+/// node after the probe, when the records are about to be signed.
+///
+/// # Errors
+/// As [`publish_identity`].
+pub(super) async fn publish_identity_at(
+    args: &CreateIdentityArgs,
+    identity: &mut DeviceIdentity,
+    clock: &dyn Clock,
 ) -> Result<(), CommandError> {
     let request = PublishRequest {
         node_address: args.node.clone(),
         networks: args.networks.clone(),
         one_time_prekeys: args.one_time_prekeys,
     };
-    let published = identity
+    let sent = identity
         .publish(
             &connector(std::slice::from_ref(&args.node), args.dial.third_party),
             &request,
-            &SystemClock,
+            clock,
         )
-        .await?;
+        .await;
+    let published =
+        sent.map_err(|cause| failed_publication(cause, identity, &args.profile.profile))?;
     let account_id = pigeon_sdk::lowercase_hex(&published.account_id);
     tracing::info!(
         account_id = %account_id,
@@ -279,4 +297,26 @@ pub async fn publish_identity(
     }
     println!("account-id {account_id}");
     Ok(())
+}
+
+/// What a failed first send is to the user: one fact decides, never the error. A publication
+/// kept on the profile (its record and its private prekeys, written in one transaction before
+/// the first request) means the first records are signed and kept, and the way on is
+/// `resend-first-publication`; with nothing kept (and nothing sent) the error passes on as it
+/// is. A state that cannot be read is logged, and the error of the send stays the error.
+fn failed_publication(cause: SdkError, identity: &DeviceIdentity, profile: &Path) -> CommandError {
+    match identity.publication_status() {
+        Ok(status) if status.pending_at.is_some() => CommandError::FirstRecordsNotConfirmed {
+            profile: profile.to_path_buf(),
+            cause,
+        },
+        Ok(_) => CommandError::Sdk(cause),
+        Err(unread) => {
+            tracing::warn!(
+                error = %unread,
+                "the state of the first publication could not be read after a failed send"
+            );
+            CommandError::Sdk(cause)
+        }
+    }
 }

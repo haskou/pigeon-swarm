@@ -271,6 +271,12 @@ impl NodeProcess {
         }
     }
 
+    /// The process id of the node, for a caller that must freeze it from a thread that cannot
+    /// share this value ([`NodeProcess::pause`] needs the value itself).
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Freezes the node (`SIGSTOP`): its sockets stay open, so a connection to it
     /// hangs until the client's timeout, as with a node that does not answer. The
     /// node keeps its address (a restart would make a new peer id).

@@ -241,7 +241,11 @@ const fn dialog_open(stage: &Stage) -> bool {
             | Finishing::Publishing
             | Finishing::Opening
             | Finishing::NodeFault { .. }
-            | Finishing::NotPublishable { .. }
+            | Finishing::NotConfirmed { .. }
+            | Finishing::SendingAgain { .. }
+            | Finishing::OpeningSent
+            | Finishing::Unsendable { .. }
+            | Finishing::NeverSigned
             | Finishing::OpenFailed(_),
         )
         | Stage::Welcome(_)

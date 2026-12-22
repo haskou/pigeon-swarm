@@ -17,7 +17,8 @@ pub struct CheckNotes {
     /// The group the backend asks back. The screen names it; nothing here
     /// computes it.
     pub group: GroupAsked,
-    /// The last submit was not four letters or digits. Nothing was checked.
+    /// The last submit was not a whole group, with or without its check
+    /// letter. Nothing was checked.
     pub malformed: bool,
     /// The answer field shows its text.
     pub reveal: bool,
@@ -131,7 +132,7 @@ fn on(state: CheckNotes, session: &Session, event: CheckEvent) -> Step {
             }),
             session,
         ),
-        CheckEvent::Submitted(AnswerShape::FourCharacters) => {
+        CheckEvent::Submitted(AnswerShape::WholeGroup) => {
             Next::to(Stage::CheckNotes(CheckNotes::asking(state.group)), session)
                 .then(Effect::ConfirmGroup)
         }

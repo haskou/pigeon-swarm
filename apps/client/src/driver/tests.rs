@@ -17,9 +17,10 @@ use crate::port::doubles::{
     reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, GroupCheck,
+    AfterPublish, CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck,
     LowerTierChoice, NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, Tier, UnlockPolicy, UsernameText,
+    PublishFault, SeedFault, SendAgainFault, Tier, Unfinished, UnlockAnswer, UnlockPolicy,
+    Unlocked, Unsendable, UsernameText,
 };
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
 use crate::test_probes::implements;
@@ -293,9 +294,9 @@ fn publish_asks_the_port_with_the_node() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let failure = PublishFailure {
         fault: PublishFault::Unreachable,
-        records: FirstRecords::Signed,
+        left: AfterPublish::Unfinished(Unfinished::NeverSigned),
     };
-    backend.rewrite(|script| script.publish = Err(failure));
+    backend.rewrite(|script| script.publish = Err(failure.clone()));
     let events = events_of(
         &backend,
         Effect::Publish(node_address(NODE)),
@@ -306,6 +307,70 @@ fn publish_asks_the_port_with_the_node() {
         events,
         [Event::Finishing(FinishingEvent::Published(Err(failure)))]
     );
+}
+
+#[test]
+fn a_second_send_asks_the_port_with_the_address_and_tells_the_model_its_answer() {
+    for answer in [
+        Ok(Tier::SystemLogin),
+        Err(SendAgainFault::NotConfirmed(PublishFault::Refused)),
+        Err(SendAgainFault::Unsendable(Unsendable::DeviceRemoved)),
+        Err(SendAgainFault::NeverSigned),
+        Err(SendAgainFault::Closed),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            send_again: answer,
+            ..Script::all_good()
+        }));
+        let events = events_of(
+            &backend,
+            Effect::SendAgain(node_address(NODE)),
+            Carried::Nothing,
+        );
+        assert_eq!(backend.calls(), [Call::SendAgain(NODE.to_owned())]);
+        assert_eq!(
+            events,
+            [Event::Finishing(FinishingEvent::SentAgain(answer))]
+        );
+    }
+}
+
+/// The account the double opens when every call is good.
+fn good_unlock() -> Unlocked {
+    let Ok(UnlockAnswer::Opened(unlocked)) = Script::all_good().unlock else {
+        panic!("the good double opens the account")
+    };
+    unlocked
+}
+
+#[test]
+fn an_unlock_that_finds_an_account_that_is_not_finished_is_no_fault() {
+    for found in [
+        Unfinished::NeverSigned,
+        Unfinished::NotConfirmed {
+            node: node_address(NODE),
+        },
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            unlock: Ok(UnlockAnswer::Unfinished {
+                found: found.clone(),
+                tier: Tier::PasswordOnly,
+            }),
+            ..Script::all_good()
+        }));
+        let events = events_of(
+            &backend,
+            Effect::Unlock(UnlockPolicy::Checked),
+            Carried::Password(secret("a password")),
+        );
+        assert_eq!(
+            events,
+            [Event::Unlock(UnlockEvent::FoundUnfinished(
+                found,
+                Tier::PasswordOnly
+            ))]
+        );
+    }
 }
 
 #[test]
@@ -394,7 +459,7 @@ fn an_unlock_that_raises_tells_the_model_before_its_answer() {
         events,
         [
             Event::Unlock(UnlockEvent::RaiseStarted),
-            Event::Unlock(UnlockEvent::Answered(Script::all_good().unlock)),
+            Event::Unlock(UnlockEvent::Answered(Ok(good_unlock()))),
         ]
     );
 }
@@ -409,9 +474,7 @@ fn an_unlock_that_raises_nothing_tells_only_its_answer() {
     );
     assert_eq!(
         events,
-        [Event::Unlock(UnlockEvent::Answered(
-            Script::all_good().unlock
-        ))]
+        [Event::Unlock(UnlockEvent::Answered(Ok(good_unlock())))]
     );
     assert_eq!(
         backend.calls(),
@@ -589,9 +652,9 @@ fn a_matched_group_runs_the_whole_chain_to_the_names_in_one_call() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let model = model_at_the_check(&backend);
     let port: Rc<dyn FirstRunBackend> = backend.clone();
-    let outcome = model.borrow_mut().apply(Event::Check(CheckEvent::Submitted(
-        AnswerShape::FourCharacters,
-    )));
+    let outcome = model
+        .borrow_mut()
+        .apply(Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)));
     assert_eq!(outcome, Outcome::Moved(Effect::ConfirmGroup));
     let apply = |event: Event| model.borrow_mut().apply(event);
     block_on(run(
@@ -688,9 +751,9 @@ fn a_group_that_does_not_match_never_reaches_the_creation() {
     let model = model_at_the_check(&backend);
     backend.rewrite(|script| script.confirm = Ok(GroupCheck::Mismatch));
     let port: Rc<dyn FirstRunBackend> = backend.clone();
-    let outcome = model.borrow_mut().apply(Event::Check(CheckEvent::Submitted(
-        AnswerShape::FourCharacters,
-    )));
+    let outcome = model
+        .borrow_mut()
+        .apply(Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)));
     assert_eq!(outcome, Outcome::Moved(Effect::ConfirmGroup));
     let apply = |event: Event| model.borrow_mut().apply(event);
     block_on(run(

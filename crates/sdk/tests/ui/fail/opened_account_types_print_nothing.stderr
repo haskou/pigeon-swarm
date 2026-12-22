@@ -1,0 +1,17 @@
+error[E0277]: `ConfirmedProfile` doesn't implement `Debug`
+ --> tests/ui/fail/opened_account_types_print_nothing.rs:6:22
+  |
+6 |     let _ = format!("{confirmed:?} {unfinished:?}");
+  |                      ^^^^^^^^^^^^^ `ConfirmedProfile` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `ConfirmedProfile`
+  = note: required for `&ConfirmedProfile` to implement `Debug`
+
+error[E0277]: `UnfinishedProfile` doesn't implement `Debug`
+ --> tests/ui/fail/opened_account_types_print_nothing.rs:6:36
+  |
+6 |     let _ = format!("{confirmed:?} {unfinished:?}");
+  |                                    ^^^^^^^^^^^^^^ `UnfinishedProfile` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `UnfinishedProfile`
+  = note: required for `&UnfinishedProfile` to implement `Debug`

@@ -2,10 +2,12 @@
 //! The real backend of the first-run flow, on the account library and a
 //! profile folder of its own.
 //!
-//! Nothing here is a double: every seed is made by the library, every profile
-//! is a real profile in a temporary folder, and every answer is the typed
-//! state the window would show. No test needs a node; the one publication is
-//! sent to a port of this computer that nothing listens on.
+//! Every seed is made by the library, every profile is a real profile in a
+//! temporary folder, and every answer is the typed state the window would
+//! show. No test needs a node: the publication of the backend is sent to a
+//! port of this computer that nothing listens on, and an account that must
+//! open is published first to a directory in memory (`support/directory.rs`),
+//! because an account that no node confirmed never opens.
 //!
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
@@ -15,9 +17,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
+use std::time::{Duration, SystemTime};
 
 use pigeon_crypto::mothers::doubles::FixedMemory;
-use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
+use pigeon_platform::{
+    clock::{Clock, SystemClock},
+    memory::MemInfo,
+    monotonic::ManualMonotonicClock,
+};
+use pigeon_proto::directory::ErrorCode;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 
 use pigeon_client::backend;
@@ -26,14 +34,24 @@ use pigeon_client::backend::sdk_first_run::{
 };
 use pigeon_client::port::chat::HistoryPort;
 use pigeon_client::port::first_run::{
-    CharacterPlace, CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend,
+    AfterPublish, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
     GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry,
     NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault,
-    SeedFault, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault,
+    UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
-use pigeon_client::secret::SecretText;
+use pigeon_client::secret::{AnswerShape, SecretText, answer_shape};
+use pigeon_sdk::{OpenedAccount, UnfinishedState};
 use pigeon_test_support::child_test::run_child_test;
+
+#[path = "support/accounts.rs"]
+mod accounts;
+#[path = "support/directory.rs"]
+mod directory;
+
+use accounts::Reached;
+use directory::{Answers, FIRST_PUBLICATION_REQUESTS, MemoryDirectories};
 
 /// A node address with the form the library accepts. Nothing listens on its
 /// port.
@@ -95,19 +113,38 @@ fn entries(dir: &Path) -> Vec<String> {
     names
 }
 
-/// What one display of a seed gave: the sixteen groups as shown, and the
-/// group the backend asks back.
+/// What one display of a seed gave: the sixteen groups and their check letters
+/// as shown, and the group the backend asks back.
 struct Shown {
     groups: Vec<String>,
+    checks: Vec<String>,
     asked: GroupAsked,
     displays: usize,
 }
 
 impl Shown {
+    /// The asked group and its check letter.
+    fn asked_back(&self) -> (&str, &str) {
+        let index = usize::from(self.asked.number()) - 1;
+        (&self.groups[index], &self.checks[index])
+    }
+
     /// The text of the asked group, as the person reads it from the notes.
     fn right_answer(&self) -> SecretText {
-        let index = usize::from(self.asked.number()) - 1;
-        SecretText::from_field(self.groups[index].clone())
+        SecretText::from_field(self.asked_back().0.to_owned())
+    }
+
+    /// The asked group with its check letter after it.
+    fn right_answer_with_letter(&self) -> SecretText {
+        let (group, check) = self.asked_back();
+        SecretText::from_field(format!("{group}{check}"))
+    }
+
+    /// The asked group with a letter that is not its check letter.
+    fn right_answer_with_a_wrong_letter(&self) -> SecretText {
+        let (group, check) = self.asked_back();
+        let wrong = if check == "a" { 'b' } else { 'a' };
+        SecretText::from_field(format!("{group}{wrong}"))
     }
 
     /// Four characters that are not the asked group.
@@ -125,14 +162,17 @@ impl Shown {
 /// Asks `backend` for a new seed and keeps what it showed.
 fn reveal(backend: &SdkFirstRunBackend) -> Shown {
     let mut groups = Vec::new();
+    let mut checks = Vec::new();
     let mut displays = 0;
     let asked = backend.reveal_seed(&mut |sheet| {
         displays += 1;
         groups = sheet.groups().map(|group| group.data.to_owned()).collect();
+        checks = sheet.groups().map(|group| group.check.to_owned()).collect();
     });
     match asked {
         Ok(asked) => Shown {
             groups,
+            checks,
             asked,
             displays,
         },
@@ -283,6 +323,8 @@ fn a_seed_is_shown_once_as_sixteen_groups_and_one_of_them_is_asked_back() {
     let shown = reveal(&backend);
     assert_eq!(shown.displays, 1);
     assert_eq!(shown.groups.len(), 16);
+    assert_eq!(shown.checks.len(), 16);
+    assert!(shown.checks.iter().all(|check| check.len() == 1));
     for group in &shown.groups {
         assert_eq!(group.len(), 4);
         assert!(
@@ -306,6 +348,65 @@ fn the_asked_group_typed_back_matches() {
         backend.confirm_group(shown.right_answer()),
         Ok(GroupCheck::Matched)
     );
+    backend.shut_down();
+}
+
+#[test]
+fn the_asked_group_typed_back_with_its_check_letter_matches() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    let answer = shown.right_answer_with_letter();
+    assert_eq!(answer_shape(&answer), AnswerShape::WholeGroup);
+    assert_eq!(backend.confirm_group(answer), Ok(GroupCheck::Matched));
+    backend.shut_down();
+}
+
+#[test]
+fn the_right_group_with_a_wrong_check_letter_is_a_mismatch_and_the_seed_is_gone() {
+    // The shape is right, so the client sends it: the warning on the screen
+    // covers it as it covers a wrong group.
+    let dir = folder();
+    let backend = start(dir.path());
+    let shown = reveal(&backend);
+    let answer = shown.right_answer_with_a_wrong_letter();
+    assert_eq!(answer_shape(&answer), AnswerShape::WholeGroup);
+    assert_eq!(backend.confirm_group(answer), Ok(GroupCheck::Mismatch));
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Err(SeedFault::NoSeed)
+    );
+    backend.shut_down();
+}
+
+/// A person who slips types the right group with one character too few or too
+/// many, or with a sign. The library takes each as a wrong answer and drops the
+/// seed, so the shape rule has to hold it back.
+#[test]
+fn an_answer_the_shape_rule_holds_back_would_have_cost_the_seed() {
+    let slips: [fn(&str, &str) -> String; 3] = [
+        |group, _| group.chars().take(3).collect(),
+        |group, check| format!("{group}{check}{check}"),
+        |group, _| format!("{group}_"),
+    ];
+    let dir = folder();
+    let backend = start(dir.path());
+    for (place, slip) in slips.into_iter().enumerate() {
+        let shown = reveal(&backend);
+        let (group, check) = shown.asked_back();
+        let answer = SecretText::from_field(slip(group, check));
+        assert_eq!(answer_shape(&answer), AnswerShape::Malformed, "{place}");
+        assert_eq!(
+            backend.confirm_group(answer),
+            Ok(GroupCheck::Mismatch),
+            "{place}"
+        );
+        assert_eq!(
+            backend.confirm_group(shown.right_answer()),
+            Err(SeedFault::NoSeed),
+            "{place}"
+        );
+    }
     backend.shut_down();
 }
 
@@ -462,7 +563,7 @@ fn a_password_is_checked_before_any_seed_and_the_check_makes_no_profile() {
 }
 
 #[test]
-fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
+fn a_password_and_a_matched_group_make_a_profile_that_starts_no_session_without_a_node() {
     let dir = folder();
     let backend = start(dir.path());
     let choice = protect(&backend);
@@ -488,17 +589,15 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
     // identity is kept able to publish, here or at another node.
     let not_signed = Err(PublishFailure {
         fault: PublishFault::Unreachable,
-        records: FirstRecords::NotSigned,
+        left: AfterPublish::CanPublish,
     });
     assert_eq!(block_on(backend.publish(&node)), not_signed);
     assert_eq!(block_on(backend.publish(&node)), not_signed);
-    // The account opens with the password the backend kept, and has a number.
-    let number = match block_on(backend.open_session()) {
-        Ok(number) => number,
-        Err(fault) => panic!("the account does not open: {fault:?}"),
-    };
-    assert_account_number_form(number.text());
-    block_on(backend.close_session());
+    // No node confirmed the account: it starts no session and has no number.
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
     backend.shut_down();
 
     // The folder is taken now, for this backend and for a new one.
@@ -513,6 +612,21 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
         Err(ProtectRefusal::ProfileExists)
     );
     later.shut_down();
+}
+
+#[test]
+fn a_confirmed_account_opens_with_the_password_the_backend_kept_and_has_a_number() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let choice = protect(&backend);
+    make_account_that(dir.path(), choice, Reached::Confirmed);
+    let number = match block_on(backend.open_session()) {
+        Ok(number) => number,
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    };
+    assert_account_number_form(number.text());
+    block_on(backend.close_session());
+    backend.shut_down();
 }
 
 /// A creation that stopped after its key file and before its database was
@@ -574,7 +688,8 @@ fn put_the_database_back_to_its_staging_name(dir: &Path) {
 }
 
 /// Makes an account in `dir` under [`PASSWORD`] and stops its backend, as a
-/// person who made the account and closed the app. Gives its protection.
+/// person who made the account and closed the app before any node took it: it
+/// is never signed. Gives its protection.
 fn make_account(dir: &Path) -> Tier {
     let backend = start(dir);
     let choice = protect(&backend);
@@ -591,12 +706,359 @@ fn make_account(dir: &Path) -> Tier {
     tier
 }
 
-/// The node address of these tests, in the stored form.
-fn node_of() -> NodeAddress {
-    match stored_node(NODE) {
+/// Makes an account in `dir` under [`PASSWORD`] whose first publication came
+/// as far as `reached`, and closes it. Gives its protection.
+fn make_account_that(dir: &Path, choice: LowerTierChoice, reached: Reached) -> Tier {
+    block_on(accounts::make(dir, PASSWORD, choice, NODE, reached))
+}
+
+/// Makes an account in `dir` under [`PASSWORD`] that a node confirmed, with
+/// the protection choice of the password step, and closes it. Gives its
+/// protection.
+fn make_confirmed_account(dir: &Path) -> Tier {
+    let backend = start(dir);
+    let choice = protect(&backend);
+    backend.shut_down();
+    make_account_that(dir, choice, Reached::Confirmed)
+}
+
+/// What the library reads of the first publication of the account in `dir`:
+/// `None` when a node confirmed it.
+fn unfinished_state(dir: &Path) -> Option<UnfinishedState> {
+    let opened = OpenedAccount::open_in(
+        &dir.join(PROFILE_DATABASE_FILE),
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+        None,
+    );
+    match opened {
+        Ok(OpenedAccount::Confirmed(_)) => None,
+        Ok(OpenedAccount::Unfinished(profile)) => Some(profile.state().clone()),
+        Ok(OpenedAccount::RestoreKeysNotPublished) => panic!("no test restores an account"),
+        Err(error) => panic!("the account does not open: {error}"),
+    }
+}
+
+#[test]
+fn a_publication_leaves_the_state_it_reached_in_the_folder() {
+    let not_confirmed = Some(UnfinishedState::Unconfirmed {
+        node_address: NODE.to_owned(),
+    });
+    let cases = [
+        (Reached::NeverSigned, Some(UnfinishedState::NotSigned)),
+        (Reached::NotConfirmed { answered: 0 }, not_confirmed.clone()),
+        (
+            Reached::NotConfirmed {
+                answered: FIRST_PUBLICATION_REQUESTS - 1,
+            },
+            not_confirmed,
+        ),
+        (Reached::Confirmed, None),
+    ];
+    for (reached, expected) in cases {
+        let dir = folder();
+        let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+        make_account_that(dir.path(), choice, reached);
+        assert_eq!(unfinished_state(dir.path()), expected, "{reached:?}");
+    }
+}
+
+#[test]
+fn an_account_no_node_confirmed_starts_no_session_after_a_restart_and_names_its_node() {
+    let dir = folder();
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    make_account_that(dir.path(), choice, Reached::NotConfirmed { answered: 0 });
+    let before = snapshot(dir.path());
+    let backend = start_with_no_raise(dir.path());
+    unlock_not_confirmed(&backend);
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.open_unlocked(&node_of())),
+        Err(OpenAppFault::Unclassified)
+    );
+    // Nothing listens on the port of the node: the account stays as it was,
+    // held, and the send can be asked for again.
+    for _ in 0..2 {
+        assert_eq!(
+            block_on(backend.send_again(&node_of())),
+            Err(SendAgainFault::NotConfirmed(PublishFault::Unreachable))
+        );
+    }
+    backend.shut_down();
+    assert_eq!(
+        changed_since(&before, dir.path()),
+        Vec::<String>::new(),
+        "a send that reached no node wrote no file"
+    );
+}
+
+/// Another address of the node of [`NODE`]: the same peer id.
+const SAME_NODE: &str =
+    "/ip4/127.0.0.2/tcp/2/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// An address of another node than the one of [`NODE`].
+const OTHER_NODE: &str =
+    "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+
+/// A clock that reads one second before 1970, so no record can be dated.
+struct BeforeTheEpoch;
+
+impl Clock for BeforeTheEpoch {
+    fn now(&self) -> SystemTime {
+        SystemTime::UNIX_EPOCH - Duration::from_secs(1)
+    }
+}
+
+/// A backend for `dir` that publishes to `directories` at the time of `clock`.
+fn start_over(
+    dir: &Path,
+    directories: &MemoryDirectories,
+    clock: Arc<dyn Clock>,
+) -> SdkFirstRunBackend {
+    match SdkFirstRunBackend::start_with_directories(dir.to_path_buf(), directories.clone(), clock)
+    {
+        Ok(backend) => backend,
+        Err(error) => panic!("the backend does not start: {error}"),
+    }
+}
+
+/// Makes an account with `backend` up to its publication. Gives its
+/// protection.
+fn create_with(backend: &SdkFirstRunBackend) -> Tier {
+    let choice = protect(backend);
+    let shown = reveal(backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    match block_on(backend.create_profile(choice)) {
+        Ok(tier) => tier,
+        Err(fault) => panic!("no account was made: {fault:?}"),
+    }
+}
+
+/// Unlocks the account of `backend`, which must be found signed for the node
+/// of [`NODE`] and not confirmed.
+fn unlock_not_confirmed(backend: &SdkFirstRunBackend) {
+    unlock_unfinished(backend, &not_confirmed());
+}
+
+/// The state of an account that the node of [`NODE`] did not confirm.
+fn not_confirmed() -> Unfinished {
+    Unfinished::NotConfirmed { node: node_of() }
+}
+
+/// Opens the session of the account of `backend` and closes it.
+fn assert_a_session_opens(backend: &SdkFirstRunBackend) {
+    match block_on(backend.open_session()) {
+        Ok(number) => assert_account_number_form(number.text()),
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    }
+    block_on(backend.close_session());
+}
+
+#[test]
+fn a_first_send_that_was_lost_is_sent_again_in_the_same_run_and_the_account_opens() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::SilentAfter(0));
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    let tier = create_with(&backend);
+    assert_eq!(
+        block_on(backend.publish(&node_of())),
+        Err(PublishFailure {
+            fault: PublishFault::Unreachable,
+            left: AfterPublish::Unfinished(not_confirmed()),
+        })
+    );
+    // Nothing opens before the node confirms, and nothing is sent by itself.
+    let dials = directories.dials();
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    directories.now(Answers::All);
+    assert_eq!(directories.dials(), dials);
+    assert_eq!(block_on(backend.send_again(&node_of())), Ok(tier));
+    assert_a_session_opens(&backend);
+    backend.shut_down();
+
+    // The next start opens it as a normal account.
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
+}
+
+#[test]
+fn a_failed_publication_in_this_run_drops_the_password() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::SilentAfter(0));
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    create_with(&backend);
+    assert!(block_on(backend.publish(&node_of())).is_err());
+    block_on(backend.close_unlocked());
+
+    // Another instance gets the account confirmed, so a password that was
+    // still kept would open it.
+    directories.now(Answers::All);
+    let other = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_not_confirmed(&other);
+    assert!(block_on(other.send_again(&node_of())).is_ok());
+    other.shut_down();
+    assert_eq!(unfinished_state(dir.path()), None);
+
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_publication_whose_keep_failed_reads_never_signed() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::All);
+    let backend = start_over(dir.path(), &directories, Arc::new(BeforeTheEpoch));
+    create_with(&backend);
+    // The one signature of the creation is spent and nothing was kept.
+    assert_eq!(
+        block_on(backend.publish(&node_of())),
+        Err(PublishFailure {
+            fault: PublishFault::Unclassified,
+            left: AfterPublish::Unfinished(Unfinished::NeverSigned),
+        })
+    );
+    assert_eq!(
+        block_on(backend.send_again(&node_of())),
+        Err(SendAgainFault::NeverSigned)
+    );
+    backend.shut_down();
+    assert_eq!(
+        unfinished_state(dir.path()),
+        Some(UnfinishedState::NotSigned)
+    );
+}
+
+#[test]
+fn a_node_that_takes_no_new_account_is_named_as_closed_at_the_first_send() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::Refuses(ErrorCode::RegistrationClosed));
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    create_with(&backend);
+    assert_eq!(
+        block_on(backend.publish(&node_of())),
+        Err(PublishFailure {
+            fault: PublishFault::RegistrationClosed,
+            left: AfterPublish::Unfinished(not_confirmed()),
+        })
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn each_failed_send_after_a_restart_names_its_cause_and_the_account_can_be_sent_again() {
+    let dir = folder();
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    let tier = make_account_that(dir.path(), choice, Reached::NotConfirmed { answered: 0 });
+    let directories = MemoryDirectories::new(Answers::NoConnection);
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_not_confirmed(&backend);
+    assert_eq!(directories.dials(), 0, "an unlock sends nothing");
+    for (answers, fault) in [
+        (Answers::NoConnection, PublishFault::Unreachable),
+        (Answers::AnotherNode, PublishFault::Unreachable),
+        (Answers::SilentAfter(0), PublishFault::Unreachable),
+        (
+            Answers::SilentAfter(FIRST_PUBLICATION_REQUESTS - 1),
+            PublishFault::Unreachable,
+        ),
+        (Answers::Refuses(ErrorCode::Invalid), PublishFault::Refused),
+        (
+            Answers::Refuses(ErrorCode::RegistrationClosed),
+            PublishFault::RegistrationClosed,
+        ),
+        (Answers::OtherRecords, PublishFault::NotServedBack),
+    ] {
+        directories.now(answers);
+        assert_eq!(
+            block_on(backend.send_again(&node_of())),
+            Err(SendAgainFault::NotConfirmed(fault)),
+            "{answers:?}"
+        );
+        assert_eq!(
+            block_on(backend.open_session()),
+            Err(SessionFault::Unclassified),
+            "{answers:?}"
+        );
+    }
+
+    // Another node is refused before any dial, whatever it would answer.
+    directories.now(Answers::All);
+    let dials = directories.dials();
+    let refused = block_on(backend.send_again(&stored(OTHER_NODE)));
+    assert_eq!(
+        refused,
+        Err(SendAgainFault::NotConfirmed(PublishFault::Unreachable))
+    );
+    assert_eq!(directories.dials(), dials);
+
+    // Another address of the same node is accepted.
+    assert_eq!(block_on(backend.send_again(&stored(SAME_NODE))), Ok(tier));
+    assert_a_session_opens(&backend);
+    backend.shut_down();
+}
+
+/// The file the damage of [`a_damaged_account_opens_nothing_and_frees_the_lock`]
+/// writes over starts here: behind the first page, whose reading is the check
+/// of the password.
+const FIRST_PAGE: usize = 4096;
+
+#[test]
+fn a_damaged_account_opens_nothing_and_frees_the_lock() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let database = dir.path().join(PROFILE_DATABASE_FILE);
+    let Ok(whole) = pigeon_test_support::files::read(&database) else {
+        panic!("the database cannot be read");
+    };
+    let mut damaged = whole.clone();
+    for byte in &mut damaged[FIRST_PAGE..] {
+        *byte ^= 0x55;
+    }
+    write(&database, &damaged);
+    let backend = start(dir.path());
+    let refused = unlock_with(&backend, PASSWORD, UnlockPolicy::Checked);
+    assert_eq!(refused, Err(UnlockFault::Unclassified));
+    assert_eq!(
+        block_on(backend.open_unlocked(&node_of())),
+        Err(OpenAppFault::Unclassified)
+    );
+    // The lock is free: the whole file opens again in the same backend.
+    write(&database, &whole);
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+/// Writes `bytes` to the file at `path`.
+fn write(path: &Path, bytes: &[u8]) {
+    if let Err(error) = pigeon_test_support::files::write(path, bytes) {
+        panic!("the file cannot be written: {error}");
+    }
+}
+
+/// `address` in the stored form.
+fn stored(address: &str) -> NodeAddress {
+    match stored_node(address) {
         Ok(node) => node,
         Err(refusal) => panic!("the node address was refused: {refusal:?}"),
     }
+}
+
+/// The node address of these tests, in the stored form.
+fn node_of() -> NodeAddress {
+    stored(NODE)
 }
 
 /// Unlocks the account of `backend` with `password`.
@@ -605,7 +1067,148 @@ fn unlock_with(
     password: &str,
     policy: UnlockPolicy,
 ) -> Result<Unlocked, UnlockFault> {
-    block_on(backend.unlock(SecretText::from_field(password.to_owned()), policy))
+    match block_on(backend.unlock(SecretText::from_field(password.to_owned()), policy)) {
+        Ok(UnlockAnswer::Opened(unlocked)) => Ok(unlocked),
+        Ok(UnlockAnswer::Unfinished { found, .. }) => {
+            panic!("the account is not finished: {found:?}")
+        }
+        Err(fault) => Err(fault),
+    }
+}
+
+/// Unlocks the account of `backend`, which must be found never signed.
+fn unlock_never_signed(backend: &SdkFirstRunBackend) {
+    unlock_unfinished(backend, &Unfinished::NeverSigned);
+}
+
+/// Unlocks the account of `backend`, which must be found unfinished in the
+/// state `expected`, with the protection its key file names.
+fn unlock_unfinished(backend: &SdkFirstRunBackend, expected: &Unfinished) {
+    let named = block_on(backend.profile_start());
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    match block_on(backend.unlock(password, UnlockPolicy::Checked)) {
+        Ok(UnlockAnswer::Unfinished { found, tier }) => {
+            assert_eq!(found, *expected);
+            assert_eq!(named, ProfileStart::ProfileExists { tier: Some(tier) });
+        }
+        other => panic!("not an unfinished account: {other:?}"),
+    }
+}
+
+#[test]
+fn a_never_signed_account_starts_no_session_after_a_restart() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start_with_no_raise(dir.path());
+    unlock_never_signed(&backend);
+    // Nothing is open: no session, nothing for the app, nothing to publish.
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    assert_eq!(
+        block_on(backend.open_unlocked(&node_of())),
+        Err(OpenAppFault::Unclassified),
+    );
+    assert_eq!(
+        block_on(backend.publish_display_name(&DisplayName::typed("Ada".to_owned()))),
+        Err(NamesFault::Unclassified)
+    );
+    // There is nothing to send, and asking for it changes nothing.
+    assert_eq!(
+        block_on(backend.send_again(&node_of())),
+        Err(SendAgainFault::NeverSigned)
+    );
+    backend.shut_down();
+    assert_eq!(
+        changed_since(&before, dir.path()),
+        Vec::<String>::new(),
+        "no file was removed or written"
+    );
+}
+
+#[test]
+fn a_held_profile_makes_a_second_unlock_busy() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    unlock_never_signed(&backend);
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::Busy)
+    );
+    // Another instance finds the lock of the folder taken.
+    let other = start(dir.path());
+    assert_eq!(
+        unlock_with(&other, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::OpenElsewhere)
+    );
+    other.shut_down();
+    backend.shut_down();
+}
+
+#[test]
+fn closing_the_screen_frees_the_lock() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    let other = start(dir.path());
+    // Cancel, the close of the unlocked account and the end of the backend.
+    unlock_never_signed(&backend);
+    block_on(backend.cancel());
+    unlock_never_signed(&other);
+    block_on(other.close_unlocked());
+    unlock_never_signed(&backend);
+    backend.shut_down();
+    unlock_never_signed(&other);
+    other.shut_down();
+}
+
+#[test]
+fn a_send_with_no_account_held_asks_for_the_password_again() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    assert_eq!(
+        block_on(backend.send_again(&node_of())),
+        Err(SendAgainFault::Closed)
+    );
+    backend.shut_down();
+}
+
+/// Memory enough to open an account and too little to raise the cost of its
+/// key: with more of it free, an unlock that succeeds may write the key file
+/// again at a higher cost (ADR 0002 section 2.5.1).
+const NO_RAISE_BYTES: u64 = 1 << 30;
+
+/// The environment of an unlock on a computer with [`NO_RAISE_BYTES`] free.
+fn no_raise() -> ProfileEnvironment {
+    memory_of(NO_RAISE_BYTES)
+}
+
+/// A backend whose unlock never writes the key file again, for a test that
+/// compares the files before and after an unlock.
+fn start_with_no_raise(dir: &Path) -> SdkFirstRunBackend {
+    match SdkFirstRunBackend::start_with_unlock_environment(dir.to_path_buf(), no_raise) {
+        Ok(backend) => backend,
+        Err(error) => panic!("the backend does not start: {error}"),
+    }
+}
+
+/// The files of `dir` that are not as they were in `before`: written, made or
+/// removed.
+fn changed_since(before: &[(String, Vec<u8>)], dir: &Path) -> Vec<String> {
+    let after = snapshot(dir);
+    let mut names: Vec<String> = before
+        .iter()
+        .filter(|file| !after.contains(file))
+        .chain(after.iter().filter(|file| !before.contains(file)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The name and the bytes of each file in `dir`.
@@ -624,7 +1227,7 @@ fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
 #[test]
 fn the_right_password_opens_the_account_that_is_in_the_folder() {
     let dir = folder();
-    let tier = make_account(dir.path());
+    let tier = make_confirmed_account(dir.path());
     let backend = start(dir.path());
     // The label the key file claims is what the gate shows before the password.
     assert_eq!(
@@ -653,7 +1256,7 @@ fn the_right_password_opens_the_account_that_is_in_the_folder() {
 #[test]
 fn a_wrong_password_opens_nothing_and_changes_no_file() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let before = snapshot(dir.path());
     let backend = start(dir.path());
     assert_eq!(
@@ -674,7 +1277,7 @@ fn a_wrong_password_opens_nothing_and_changes_no_file() {
 #[test]
 fn try_anyway_has_no_effect_after_a_refusal_that_is_not_for_memory() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let before = snapshot(dir.path());
     let backend = start(dir.path());
     // The password is wrong: the library gives no token for "Try anyway", so
@@ -703,8 +1306,13 @@ const FREE_BYTES: u64 = 100 << 20;
 
 /// The environment of an unlock on a computer with [`FREE_BYTES`] free.
 fn short_memory() -> ProfileEnvironment {
+    memory_of(FREE_BYTES)
+}
+
+/// The environment of an unlock on a computer with `available` bytes free.
+fn memory_of(available: u64) -> ProfileEnvironment {
     let reading = MemInfo {
-        available: FREE_BYTES,
+        available,
         total: 16 << 30,
     };
     ProfileEnvironment::with_ports(
@@ -750,7 +1358,7 @@ fn a_checked_unlock_with_too_little_memory_is_refused_with_both_amounts_and_chan
 #[test]
 fn try_anyway_after_a_refusal_for_memory_opens_the_account_with_the_right_password() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let backend = start_short_of_memory(dir.path());
     assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
     let unlocked = unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway);
@@ -761,7 +1369,7 @@ fn try_anyway_after_a_refusal_for_memory_opens_the_account_with_the_right_passwo
 #[test]
 fn try_anyway_covers_one_attempt_and_the_next_attempt_checks_the_memory_again() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let before = snapshot(dir.path());
     let backend = start_short_of_memory(dir.path());
     assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
@@ -789,7 +1397,7 @@ fn try_anyway_covers_one_attempt_and_the_next_attempt_checks_the_memory_again() 
 #[test]
 fn a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let backend = start(dir.path());
     assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
     assert_eq!(
@@ -809,7 +1417,7 @@ fn a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_sta
 #[test]
 fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere() {
     let dir = folder();
-    let tier = make_account(dir.path());
+    let tier = make_confirmed_account(dir.path());
     let holder = start(dir.path());
     assert!(unlock_with(&holder, PASSWORD, UnlockPolicy::Checked).is_ok());
     // The check only picks the screen: it reads the folder as holding an
@@ -832,8 +1440,8 @@ fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere()
 fn two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner() {
     let first = folder();
     let second = folder();
-    make_account(first.path());
-    make_account(second.path());
+    make_confirmed_account(first.path());
+    make_confirmed_account(second.path());
     let instance_one = start(first.path());
     let instance_two = start(second.path());
     // Two folders, two accounts open at once: neither lock reaches the other.
@@ -881,7 +1489,7 @@ fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
 #[test]
 fn closing_the_unlocked_account_frees_it_for_the_next_unlock() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let backend = start(dir.path());
     assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
     // "Back" on the node step: the account is closed and the lock is free.
@@ -900,7 +1508,7 @@ fn closing_the_unlocked_account_frees_it_for_the_next_unlock() {
 #[test]
 fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     let backends = match backend::start(dir.path().to_path_buf()) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
@@ -1017,7 +1625,7 @@ fn quit_child() {
 #[test]
 fn quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time() {
     let dir = folder();
-    make_account(dir.path());
+    make_confirmed_account(dir.path());
     for run in 0..QUIT_RUNS {
         // `run_child_test` fails the run on any status but 0 and on a child that
         // ran no test.

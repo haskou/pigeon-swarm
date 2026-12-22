@@ -27,11 +27,12 @@ use pigeon_crypto::{
             VerifiedDeviceList,
             observation::intended::{IntendedDeviceList, KeptDeviceList},
         },
-        identity_doc::VerifiedIdentityDoc,
+        identity_doc::{VerifiedIdentityDoc, account_of_doc},
     },
 };
 use pigeon_store::{
     contacts::SignedRecord,
+    database::Transaction,
     error::StoreError,
     own_records::{self, OwnRecords, malformed},
 };
@@ -233,6 +234,22 @@ impl Profile {
         Ok(Some(records))
     }
 
+    /// The records this profile kept, for the account their `IdentityDoc` names (checked
+    /// against the binding of the profile and verified again), or `None`: a reader that holds
+    /// no seed finds the account in the records themselves.
+    ///
+    /// # Errors
+    /// As [`Profile::published_records_crypto`]; `OwnRecordInvalid` for a document that does not
+    /// decode.
+    pub(crate) fn kept_own_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
+        let Some(record) = own_records::load(&self.database)? else {
+            return Ok(None);
+        };
+        let account_id = account_of_doc(record.identity_doc().bytes())
+            .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
+        self.published_records_crypto(&account_id)
+    }
+
     /// The records this profile published about `account_id`, verified again,
     /// or `None`: signed bytes, never to be signed again. Hand them out only
     /// when [`PublishedRecords::is_settled`] holds (A9).
@@ -278,16 +295,36 @@ impl Profile {
     /// As [`Profile::keep_published_records`], for the first list of a new
     /// account: the same compare-and-swap writes the baseline of the observed
     /// set with the anchor (ADR 0027 section 2.6), which raises no notice; only
-    /// account creation passes the witness. Errors also: the list does not list
-    /// this device's key.
-    pub(crate) fn keep_created_records(
+    /// account creation passes the witness. `also` is written in the same
+    /// transaction (the first publication keeps its batch and its keys with the
+    /// records). Errors also: the list does not list this device's key.
+    pub(crate) fn keep_created_records_with(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
         _creation: &AccountCreation,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), SdkError>,
     ) -> Result<(), SdkError> {
-        self.keep_byte_records(account_id, identity_doc, ByteKeep::Creation(device_list))
+        self.keep_byte_records_with(
+            account_id,
+            identity_doc,
+            ByteKeep::Creation(device_list),
+            also,
+        )
+    }
+
+    /// [`Profile::keep_created_records_with`] with nothing else to keep: the
+    /// records alone, as a test that stands in for account creation needs them.
+    #[cfg(test)]
+    pub(crate) fn keep_created_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+        creation: &AccountCreation,
+    ) -> Result<(), SdkError> {
+        self.keep_created_records_with(account_id, identity_doc, device_list, creation, |_| Ok(()))
     }
 }
 

@@ -15,7 +15,7 @@ use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::{different_node, group};
 use crate::port::first_run::{
     CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, Unsendable,
 };
 use crate::test_probes::english;
 use crate::text::first_run as keys;
@@ -400,33 +400,43 @@ fn before_signing_a_refusal_and_a_missing_read_back_are_told_as_no_known_cause()
 }
 
 #[test]
-fn every_fault_of_the_address_state_has_words_and_says_the_account_exists_or_was_not_sent() {
+fn every_fault_of_the_address_state_has_words_and_says_what_happened_to_the_account() {
     let mut titles = Vec::new();
     for fault in PUBLISH_FAULTS {
         let notice = said(finishing::publish_fault(fault));
         titles.push(notice.title);
-        let first = if fault == PublishFault::Unreachable {
-            "The node did not answer"
-        } else {
-            "Your account exists on this device."
+        let first = match fault {
+            PublishFault::Unreachable => "The node did not answer",
+            PublishFault::RegistrationClosed => "The owner of the node",
+            PublishFault::AddressRefused
+            | PublishFault::Refused
+            | PublishFault::NotServedBack
+            | PublishFault::Unclassified => "Your account was not sent.",
         };
         assert!(notice.text.starts_with(first), "{fault:?}");
     }
     titles.sort_unstable();
     titles.dedup();
-    // The unreachable node, the refused address and the unknown cause.
-    assert_eq!(titles.len(), 3);
+    // The unreachable node, the node closed to new accounts, the refused
+    // address and the unknown cause.
+    assert_eq!(titles.len(), 4);
 }
 
 #[test]
 fn every_fault_of_a_signed_account_has_a_line_and_the_lines_are_told_apart() {
     let mut lines = Vec::new();
     for fault in PUBLISH_FAULTS {
-        let notice = finishing::not_publishable_fault(fault);
+        let notice = finishing::not_confirmed_fault(fault);
         assert_says_something(notice);
         let words = said(notice);
-        assert_eq!(words.title, "What happened");
-        assert_eq!(words.tone, Tone::Danger);
+        if fault == PublishFault::RegistrationClosed {
+            // A setting of the node, not a failure of the person or the app.
+            assert_eq!(words.title, "This node does not accept new accounts");
+            assert_eq!(words.tone, Tone::Warn);
+        } else {
+            assert_eq!(words.title, "What happened");
+            assert_eq!(words.tone, Tone::Danger);
+        }
         lines.push((fault, words.text));
     }
     let line = |wanted: PublishFault| {
@@ -436,20 +446,17 @@ fn every_fault_of_a_signed_account_has_a_line_and_the_lines_are_told_apart() {
             .map(|(_, text)| text.as_str())
             .unwrap()
     };
-    // A refusal is named only for a node that answered.
-    assert!(line(PublishFault::Refused).contains("answered and refused"));
+    assert!(line(PublishFault::Refused).contains("answered, but it did not accept"));
     assert!(line(PublishFault::Unreachable).contains("could not reach the node"));
     assert!(line(PublishFault::Unreachable).contains("did not prove"));
-    assert!(line(PublishFault::NotServedBack).contains("did not return it"));
-    for unknown in [PublishFault::Unclassified, PublishFault::AddressRefused] {
-        assert!(line(unknown).contains("does not know why"), "{unknown:?}");
-        assert!(!line(unknown).contains("refused"), "{unknown:?}");
-    }
+    assert!(line(PublishFault::NotServedBack).contains("not what this device had sent"));
+    assert!(line(PublishFault::AddressRefused).contains("could not use the address"));
+    assert!(line(PublishFault::RegistrationClosed).contains("ask the owner"));
+    assert!(line(PublishFault::Unclassified).contains("does not know why"));
     let mut distinct: Vec<_> = lines.iter().map(|(_, text)| text.clone()).collect();
     distinct.sort_unstable();
     distinct.dedup();
-    // Refused, connection lost, not served back, unknown.
-    assert_eq!(distinct.len(), 4);
+    assert_eq!(distinct.len(), PUBLISH_FAULTS.len());
 }
 
 #[test]
@@ -464,13 +471,60 @@ fn the_screen_of_a_signed_account_says_nothing_was_deleted_and_to_keep_the_seed(
     );
     let body = say(keys::not_publishable::BODY);
     assert!(body.contains("nothing was deleted"), "{body}");
-    assert!(body.contains("cannot send it again yet"), "{body}");
-    // No advice that cannot work: no other node, no new account.
+    assert!(body.contains("the node shown here"), "{body}");
+}
+
+#[test]
+fn the_reasons_an_account_can_never_be_sent_again_are_told_apart() {
+    let title = |why| said(finishing::unsendable(why)).title;
+    for why in [
+        Unsendable::RecordsDoNotMatch,
+        Unsendable::DeviceRemoved,
+        Unsendable::Damaged,
+    ] {
+        assert_says_something(finishing::unsendable(why));
+        assert_eq!(said(finishing::unsendable(why)).tone, Tone::Danger);
+    }
+    assert!(title(Unsendable::RecordsDoNotMatch).contains("can no longer be sent"));
+    assert!(title(Unsendable::DeviceRemoved).contains("removed from your account"));
+    // "Damaged" is said only of a record that cannot be read.
     assert!(
-        body.ends_with("it cannot send it to a different node."),
-        "{body}"
+        said(finishing::unsendable(Unsendable::Damaged))
+            .text
+            .contains("damaged")
     );
-    assert!(!body.contains("Try again"), "{body}");
+    for why in [Unsendable::RecordsDoNotMatch, Unsendable::DeviceRemoved] {
+        let notice = said(finishing::unsendable(why));
+        assert!(!notice.text.contains("damaged"), "{why:?}");
+    }
+}
+
+#[test]
+fn another_address_of_the_node_is_refused_in_the_words_of_the_one_node() {
+    let node::Feedback::Notice(wrong) = finishing::other_address_feedback(&NodeRefusal::IdChanged)
+    else {
+        panic!("a notice for a different node")
+    };
+    assert_eq!(said(wrong).title, "This is not the node of your account");
+    let node::Feedback::Notice(refused) = finishing::other_address_feedback(&NodeRefusal::Refused)
+    else {
+        panic!("a notice for a node that refused")
+    };
+    assert!(said(refused).text.ends_with("Ask the owner."));
+    // The other refusals are about what was typed, as on every node form.
+    for refusal in [
+        NodeRefusal::Malformed,
+        NodeRefusal::Port,
+        NodeRefusal::LookupFailed,
+        NodeRefusal::Unreachable,
+        NodeRefusal::NotSaved,
+    ] {
+        assert_eq!(
+            finishing::other_address_feedback(&refusal),
+            node::feedback(&refusal),
+            "{refusal:?}"
+        );
+    }
 }
 
 /// Words that name a cause. A state whose cause the account library cannot
@@ -682,13 +736,16 @@ fn the_words_about_a_seed_group_hold_the_numbers_of_the_seed() {
         point.contains(&format!("{groups} groups of {characters} characters")),
         "{point}"
     );
+    let with_letter = crate::secret::GROUP_WITH_CHECK_LETTER;
     assert_eq!(
         say(keys::check::ANSWER_PLACEHOLDER),
-        format!("{characters} characters")
+        format!("{characters} or {with_letter} characters")
     );
-    let help = say(keys::check::ANSWER_HELP);
-    assert!(
-        help.starts_with(&format!("{characters} letters or digits.")),
-        "{help}"
-    );
+    for help in [keys::check::ANSWER_HELP, keys::check::ANSWER_MALFORMED].map(say) {
+        assert!(
+            help.contains(&format!("{characters} letters or digits")),
+            "{help}"
+        );
+        assert!(help.contains("check letter"), "{help}");
+    }
 }

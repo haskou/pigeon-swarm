@@ -2,11 +2,12 @@
 //! Check your notes: one group of the seed is typed back.
 //!
 //! The answer is a secret field in a form of its own. The webview holds the
-//! submit back until the field has exactly four letters or digits, so no
-//! character crosses to the process for that check; the handler looks at the
-//! shape again. The form is replaced after every submit. The warning that a
-//! wrong group costs the seed is on screen before the answer is sent, and
-//! "Start again with a new seed" is always there. The screen has no way back.
+//! submit back until the field has four letters or digits, or five with the
+//! check letter, so no character crosses to the process for that check; the
+//! handler looks at the shape again. The form is replaced after every submit.
+//! The warning that a wrong group costs the seed is on screen before the answer
+//! is sent, and "Start again with a new seed" is always there. The screen has no
+//! way back.
 //! The Escape key opens the question that stops the setup; the screen draws no
 //! button for it.
 
@@ -33,10 +34,10 @@ pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
     let flow = use_context::<Flow>();
     let words = texts();
     let numbered = notices::numbered(state.group);
-    let field = if state.malformed {
-        FieldState::Error
+    let (field, help) = if state.malformed {
+        (FieldState::Error, key::ANSWER_MALFORMED)
     } else {
-        FieldState::Ready
+        (FieldState::Ready, key::ANSWER_HELP)
     };
     rsx! {
         EscapeScope { active: !state.asked, on_escape: move |()| flow.press(Control::CheckCancel),
@@ -50,8 +51,8 @@ pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
                     form {
                         key: "{generation}",
                         id: Control::CheckSubmit.form(),
-                        // Check is drawn off until the field holds four
-                        // characters.
+                        // Check is drawn off until the field holds a whole
+                        // group.
                         class: "stack gated",
                         onsubmit: move |event: FormEvent| flow.submit(Control::CheckSubmit, &event),
                         SecretField {
@@ -62,7 +63,7 @@ pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
                             reveal_name: words.plain(key::SHOW_GROUP),
                             ontoggle: move |()| flow.toggle(Toggle::Answer),
                             placeholder: words.plain(key::ANSWER_PLACEHOLDER),
-                            help: words.plain(key::ANSWER_HELP),
+                            help: words.plain(help),
                             state: field,
                         }
                         NoticeBox { notice: notices::ONE_TRY }

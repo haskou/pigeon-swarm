@@ -183,7 +183,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "link-device",
             "approve-link",
             "forget-key-store-attempts",
-            "node-id"
+            "node-id",
+            "resend-first-publication"
         ]
     );
     let receive = &sections[3].flags;

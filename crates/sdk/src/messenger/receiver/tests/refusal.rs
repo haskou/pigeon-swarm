@@ -148,6 +148,8 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
         (SdkError::OwnKeyStandby, RETRYABLE),
         (SdkError::SeedUnreadable, RETRYABLE),
         (SdkError::FirstRecordsAlreadySigned, RETRYABLE),
+        (SdkError::FirstRecordsNotKept, RETRYABLE),
+        (SdkError::KeptFirstRecordsDoNotMatch, RETRYABLE),
         (SdkError::OwnDeviceRemoved, RETRYABLE),
         (
             SdkError::PollIntervalBelowFloor {

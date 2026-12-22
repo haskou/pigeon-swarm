@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Real accounts in every state a first publication can leave, made by the
+//! account library in a folder of the test.
+//!
+//! No state is written by hand: the account that a node confirmed was
+//! published and read back, and the one that no node confirmed lost its node
+//! in the middle of a publication ([`MemoryDirectories`]).
+
+use std::path::Path;
+
+use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
+use pigeon_client::port::first_run::{LowerTierChoice, Tier};
+use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::{
+    Confirmation, DeviceIdentity, PublishRequest, begin_identity,
+    new_device_draft::ProfileEnvironment,
+    profile::{FirstRunChoice, ProtectionLevel},
+};
+
+use super::directory::{Answers, FIRST_PUBLICATION_REQUESTS, MemoryDirectories};
+
+/// How many characters of the shown seed one group takes: four characters and
+/// their check letter.
+const GROUP_CHARACTERS: usize = 5;
+
+/// How far the first publication of an account came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reached {
+    /// The account was made and nothing was signed for it.
+    NeverSigned,
+    /// The first records are signed and kept, and the node was silent after
+    /// it answered this many requests.
+    NotConfirmed {
+        /// The requests that were answered: fewer than a whole publication.
+        answered: usize,
+    },
+    /// The node took the records and served them back.
+    Confirmed,
+}
+
+/// Makes an account in `dir` under `password`, with a publication to `node`
+/// that comes as far as `reached`, and closes it. Gives its protection.
+pub async fn make(
+    dir: &Path,
+    password: &str,
+    choice: LowerTierChoice,
+    node: &str,
+    reached: Reached,
+) -> Tier {
+    let mut identity = create(dir, password, choice);
+    match reached {
+        Reached::NeverSigned => assert!(identity.can_sign_first_records()),
+        Reached::NotConfirmed { answered } => {
+            assert!(answered < FIRST_PUBLICATION_REQUESTS, "{answered}");
+            let directories = MemoryDirectories::new(Answers::SilentAfter(answered));
+            assert!(
+                !publish(&mut identity, &directories, node).await,
+                "a silent node confirmed the account"
+            );
+            assert!(!identity.can_sign_first_records(), "nothing was signed");
+        }
+        Reached::Confirmed => {
+            let directories = MemoryDirectories::new(Answers::All);
+            assert!(
+                publish(&mut identity, &directories, node).await,
+                "the account was not published"
+            );
+        }
+    }
+    match identity.key_protection().level() {
+        ProtectionLevel::Hardware => Tier::Hardware,
+        ProtectionLevel::SystemLogin => Tier::SystemLogin,
+        ProtectionLevel::PasswordOnly => Tier::PasswordOnly,
+        _ => Tier::Unrecognised,
+    }
+}
+
+/// A new account in `dir`: its seed is shown, one group is given back, and the
+/// profile is made.
+fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity {
+    let Ok(mut pending) = begin_identity() else {
+        panic!("no seed was made");
+    };
+    let start = pending.confirmation_group() * GROUP_CHARACTERS;
+    let Ok(answer) =
+        pending.expose_for_display(|seed| seed[start..start + GROUP_CHARACTERS].to_owned())
+    else {
+        panic!("the seed was not shown");
+    };
+    let Ok(Confirmation::Confirmed(confirmed)) = pending.confirm(&answer) else {
+        panic!("the shown group did not match");
+    };
+    let choice = match choice {
+        LowerTierChoice::FollowSelection => FirstRunChoice::FollowSelection,
+        LowerTierChoice::PasswordOnlyIfStoreCannotAnswer => {
+            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+        }
+    };
+    match confirmed.open_profile_in(
+        &dir.join(PROFILE_DATABASE_FILE),
+        password.as_bytes(),
+        &ProfileEnvironment::for_open().with_first_run_choice(choice),
+    ) {
+        Ok(identity) => identity,
+        Err(error) => panic!("no profile was made: {error}"),
+    }
+}
+
+/// Publishes `identity` to `node` through `directories`, with one one-time
+/// prekey. Whether the library calls it published.
+async fn publish(
+    identity: &mut DeviceIdentity,
+    directories: &MemoryDirectories,
+    node: &str,
+) -> bool {
+    let request = PublishRequest {
+        node_address: node.to_owned(),
+        networks: vec![b"public".to_vec()],
+        one_time_prekeys: 1,
+    };
+    identity
+        .publish(directories, &request, &SystemClock)
+        .await
+        .is_ok()
+}

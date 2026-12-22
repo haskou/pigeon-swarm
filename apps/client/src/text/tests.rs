@@ -11,6 +11,7 @@ mod names;
 mod planted;
 mod plurals;
 mod probe;
+mod seed_forms;
 mod shapes;
 mod spanish;
 mod spoken;

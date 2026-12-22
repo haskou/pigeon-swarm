@@ -16,7 +16,7 @@ use crate::{
         identity::{answer_change, answer_change_to},
         revoke_device::hand_off_lines,
     },
-    notice_support::unpublished_profile,
+    notice_support::{PASSWORD, account_with_one_device, reopen, unpublished_profile},
     scripted::Scripted,
 };
 
@@ -83,7 +83,10 @@ fn a_change_with_no_notice_has_no_hand_off_line() {
 /// resolution.
 #[test]
 fn revoke_device_of_an_id_no_row_holds_is_refused_before_any_input_is_read() {
-    let (_directory, profile) = unpublished_profile();
+    // A profile whose first records a node confirmed: a command that talks to a node is refused
+    // for any other, before it resolves the id.
+    let account = account_with_one_device();
+    let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();

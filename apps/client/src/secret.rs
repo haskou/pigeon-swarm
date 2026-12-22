@@ -118,17 +118,21 @@ pub fn accept(entry: PasswordEntry) -> SecretText {
     entry.password
 }
 
-/// The characters of a seed group that the person writes down and types
-/// back. The one source of the number: the seed sheet of the port reads its
-/// groups by it, and tests hold the pattern of the field and the words of the
-/// screens to it.
+/// The characters of a seed group, without its check letter. The one source
+/// of the number: the seed sheet of the port reads its groups by it, and tests
+/// hold the pattern of the field and the words of the screens to it.
 pub const GROUP_CHARACTERS: usize = 4;
+
+/// The characters of a seed group with the check letter that follows them
+/// (ADR 0001 section 2.5.1).
+pub const GROUP_WITH_CHECK_LETTER: usize = GROUP_CHARACTERS + 1;
 
 /// The shape of a typed seed group. It says nothing about the seed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerShape {
-    /// Exactly four letters or digits.
-    FourCharacters,
+    /// Four letters or digits, or five: the group with or without its check
+    /// letter. Which of the two it was is not said.
+    WholeGroup,
     /// Anything else: another count, a space, a sign.
     Malformed,
 }
@@ -137,15 +141,17 @@ pub enum AnswerShape {
 /// seed. A malformed answer is not sent for the check: the check discards the
 /// seed on a wrong answer, and one slip of the finger must not cost a seed.
 ///
-/// The account library also takes the group with its check letter. The client
-/// asks for exactly the four characters the screen names, so it is stricter
-/// and never looser.
+/// The two forms are those the account library takes (ADR 0001 section 2.5.1).
+/// This rule is stricter than the library and never looser: the library also
+/// skips spaces and dashes (section 2.1.2 there), and here an answer that has
+/// one is not sent. Whether a check letter fits is not looked at here: a wrong
+/// one has the right shape, is sent, and counts as a wrong answer.
 #[must_use]
 pub fn answer_shape(answer: &SecretText) -> AnswerShape {
     let text = answer.as_str();
-    let four = text.len() == GROUP_CHARACTERS;
-    if four && text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        AnswerShape::FourCharacters
+    let whole = (GROUP_CHARACTERS..=GROUP_WITH_CHECK_LETTER).contains(&text.len());
+    if whole && text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        AnswerShape::WholeGroup
     } else {
         AnswerShape::Malformed
     }

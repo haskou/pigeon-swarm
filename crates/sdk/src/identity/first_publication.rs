@@ -3,48 +3,49 @@
 //! carries them (ADR 0014 section 2.4).
 //!
 //! Signing and sealing a batch of one-time prekeys takes seconds on a slow device, and a node
-//! drops a connection whose handshake outlasts its handshake timeout. So [`prepare`] builds,
-//! signs and keeps every record before the connection that sends them exists, and [`send`] only
-//! sends what `prepare` kept. A first connection that is closed at once proves, before anything
-//! is signed, that the node is reachable and is the peer its address names: the witness of the
-//! creation is spent only for a node that answered. The batch is signed for that peer id.
+//! drops a connection whose handshake outlasts its handshake timeout. So [`publish`] proves the
+//! node with a connection that it closes, then builds, signs and keeps every record in one
+//! transaction ([`keep_first_records`]), and only then dials the connection that sends. A first connection
+//! that is closed at once proves, before anything is signed, that the node is reachable and is
+//! the peer its address names: the witness of the creation is spent only for a node that
+//! answered. The batch is signed for that peer id. What leaves is read back from the profile
+//! ([`send_kept_first_records`]), the one sender of the first send and of the resend.
 //!
-//! [`prepare`]: DeviceIdentity::prepare_first_publication
-//! [`send`]: DeviceIdentity::send_first_publication
+//! [`publish`]: DeviceIdentity::publish
+//! [`keep_first_records`]: DeviceIdentity::keep_first_records
 
 use pigeon_core::registration::{DrawnPrekeys, FIRST_VERSION, FirstRecords, network_ids};
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch, RecordKind};
+use pigeon_proto::directory::RecordKind;
 
-use super::{AccountCreation, DeviceIdentity, PublishRequest, Published, custody_failure};
+use super::{
+    AccountCreation, DeviceIdentity, PublishRequest, Published,
+    kept_first_records::KeptFirstRecords,
+};
 use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     linking_code::check_node_address,
     node_address::check_addressed_peer,
     port::{DirectoryConnector, DirectoryNode},
-    profile::Profile,
+    profile::{
+        Profile,
+        pending_publication::{FirstKeep, PendingPublication},
+    },
+    registration::first_publication_failure,
 };
-
-/// What a first publication sends: public records and the signed batch, all already kept by the
-/// profile. The private prekeys are not in it: the profile holds their sealed copy.
-struct PreparedPublication {
-    account_id: [u8; 32],
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
-    device_bundle: DeviceBundle,
-    batch: PrekeyBatch,
-}
 
 impl DeviceIdentity {
     /// Opens a connection to the node of `request.node_address` and closes it, then signs and
-    /// keeps the first records, then connects again and sends them (`send_first_publication`).
+    /// keeps the first records, then connects again and sends the kept records.
     /// Nothing is signed while a connection is open, and a node that cannot be reached or is not
     /// the peer of its address costs nothing: the identity can publish at another node.
     ///
     /// # Errors
     /// [`SdkError`] when the address is not a node address, the node cannot be reached, proves
     /// another peer id than its address, refuses a record, or does not serve the records back.
+    /// [`SdkError::RegistrationClosed`] when the node takes no new account (the kept records stay
+    /// unconfirmed).
     /// For what is signed and kept between the two connections:
     /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
     /// creation witness (a recovered identity, or a publication that already
@@ -67,15 +68,12 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        let (_, peer_id) = check_node_address(&request.node_address)
-            .map_err(|_| TransportError::InvalidAddress)?;
-        let peer_id = peer_id.to_bytes();
+        let peer_id = addressed_peer_id(&request.node_address)?;
         drop(connect_to_peer(connector, &request.node_address, &peer_id).await?);
-        let prepared = self.prepare_first_publication(request, &peer_id, clock)?;
+        self.keep_first_records(request, &peer_id, clock)?;
+        let kept = KeptFirstRecords::load(&self.profile, &request.node_address)?;
         let mut directory = connect_to_peer(connector, &request.node_address, &peer_id).await?;
-        let published = self
-            .send_first_publication(&mut directory, prepared)
-            .await?;
+        let published = send_kept_first_records(&self.profile, &mut directory, kept, clock).await?;
         self.profile.remember_node(&request.node_address);
         Ok(published)
     }
@@ -94,8 +92,10 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        let prepared = self.prepare_first_publication(request, &directory.node_peer_id(), clock)?;
-        self.send_first_publication(directory, prepared).await
+        let peer_id = directory.node_peer_id();
+        self.keep_first_records(request, &peer_id, clock)?;
+        let kept = KeptFirstRecords::load_for_peer(&self.profile, &peer_id)?;
+        send_kept_first_records(&self.profile, directory, kept, clock).await
     }
 
     /// The refusals of the room and of a spent creation witness, then the drawing of the
@@ -113,17 +113,17 @@ impl DeviceIdentity {
         self.profile.draw_first_prekeys(room)
     }
 
-    /// Signs the first records and a batch for the node `node_peer_id`, and keeps them and the
-    /// private prekeys in the profile. Sends nothing.
+    /// Signs the first records and a batch for the node `node_peer_id`, and keeps them, the
+    /// private prekeys and the batch in the profile in one transaction. Sends nothing.
     ///
     /// # Errors
     /// The refusals of [`publish`](Self::publish) that come before the first request.
-    fn prepare_first_publication(
+    fn keep_first_records(
         &mut self,
         request: &PublishRequest,
         node_peer_id: &[u8],
         clock: &dyn Clock,
-    ) -> Result<PreparedPublication, SdkError> {
+    ) -> Result<(), SdkError> {
         let networks = network_ids(&request.networks)?;
         let drawn = self.draw_first_prekeys(request)?;
         // The one product call of `first_records`: the first list has
@@ -157,96 +157,115 @@ impl DeviceIdentity {
             FIRST_VERSION,
         )?;
         let account = self.account.account_id()?;
-        // Sealed and stored before the first byte leaves: a publication whose
-        // private keys are not kept would publish keys nobody can use. The
-        // ledger entry of the batch goes in the same transaction.
-        self.profile
-            .keep_first_keys(&private_prekeys, node_peer_id, &batch)
-            .map_err(custody_failure)?;
-        // The profile holds the sealed copy: this one is wiped before the first
-        // request, so none waits in memory for an answer.
-        drop(private_prekeys);
-        // The exact signed bytes are stored too: signatures are
-        // randomized, so records signed again at this version would be a fork
-        // that every receiver reports. What is handed out later is read back
-        // from the profile, never signed again.
-        self.profile.keep_created_records(
-            &account,
-            &identity_doc,
-            &device_list,
+        let pending = PendingPublication::new(
+            node_peer_id.to_vec(),
+            request.node_address.clone(),
+            device_bundle,
+            batch,
+        );
+        // Everything is sealed and stored in one transaction before the first byte leaves: a
+        // publication whose private keys are not kept would publish keys nobody can use, and a
+        // stop leaves all of it or none. The exact signed bytes are kept too: signatures are
+        // randomized, so records signed again at this version would be a fork that every
+        // receiver reports. What is sent is read back from the profile, never signed again.
+        self.profile.keep_first_publication(
+            &FirstKeep {
+                account_id: &account,
+                identity_doc: &identity_doc,
+                device_list: &device_list,
+                pending: &pending,
+                private_prekeys: &private_prekeys,
+            },
             &account_creation,
-        )?;
-        Ok(PreparedPublication {
-            account_id: *account.as_bytes(),
-            identity_doc,
-            device_list,
-            device_bundle,
-            batch,
-        })
+        )
+        // The profile holds the sealed copy: this one is wiped when the function returns, before
+        // the connection that sends is dialled, so none waits in memory for an answer.
     }
+}
 
-    /// Sends what `prepared` holds in the order of ADR 0014 section 2.4 and reads the two
-    /// records back.
-    ///
-    /// # Errors
-    /// [`SdkError::Transport`] if the node refuses or fails,
-    /// [`SdkError::NotServedBack`] if a record read back differs from the one published.
-    async fn send_first_publication<N: DirectoryNode>(
-        &self,
-        directory: &mut DirectoryClient<N>,
-        prepared: PreparedPublication,
-    ) -> Result<Published, SdkError> {
-        let PreparedPublication {
-            account_id,
-            identity_doc,
-            device_list,
-            device_bundle,
-            batch,
-        } = prepared;
-        // The order of ADR 0014 section 2.4: the bundle and the prekeys are
-        // accepted only after a `DeviceList` that lists the device. One
-        // refusal per send (ADR 0027 section 2.4).
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory
-            .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
-            .await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory
-            .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)
-            .await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory.publish_bundle(device_bundle, permit).await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        let receipt = directory.publish_prekeys(batch.clone(), permit).await?;
-        self.profile
-            .confirm_published_batch(&directory.node_peer_id(), &batch, receipt)
-            .map_err(custody_failure)?;
+/// Sends the first records the profile kept to `directory`, in the order of ADR 0014 section
+/// 2.4, and reads the two records back. The one sender of a first publication: the first send
+/// and the resend both call it. Nothing is signed here, whatever the node answers. Only after
+/// the read-back is the batch confirmed and the publication finished.
+///
+/// # Errors
+/// [`SdkError::RegistrationClosed`] when the node takes no new account (the kept records stay
+/// unconfirmed), [`SdkError::Transport`] if the node refuses for another reason or fails,
+/// [`SdkError::NotServedBack`] if a record
+/// read back differs from the one published, [`SdkError::OwnDeviceRemoved`] for a removed
+/// device, the errors of finishing the publication.
+pub(super) async fn send_kept_first_records<N: DirectoryNode>(
+    profile: &Profile,
+    directory: &mut DirectoryClient<N>,
+    kept: KeptFirstRecords,
+    clock: &dyn Clock,
+) -> Result<Published, SdkError> {
+    let KeptFirstRecords {
+        account_id,
+        identity_doc,
+        device_list,
+        bundle,
+        batch,
+        node_peer_id,
+    } = kept;
+    // The order of ADR 0014 section 2.4: the bundle and the prekeys are accepted only after a
+    // `DeviceList` that lists the device. One refusal per send (ADR 0027 section 2.4).
+    let permit = profile.refuse_sending_when_removed()?;
+    directory
+        .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
+        .await
+        .map_err(first_publication_failure)?;
+    let permit = profile.refuse_sending_when_removed()?;
+    directory
+        .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)
+        .await
+        .map_err(first_publication_failure)?;
+    let permit = profile.refuse_sending_when_removed()?;
+    directory
+        .publish_bundle(bundle, permit)
+        .await
+        .map_err(first_publication_failure)?;
+    let permit = profile.refuse_sending_when_removed()?;
+    let receipt = directory
+        .publish_prekeys(batch.clone(), permit)
+        .await
+        .map_err(first_publication_failure)?;
 
-        // The read-back compares and takes no bytes out: the first list was
-        // just kept, so nothing is observed from it.
-        if directory
-            .fetch_record(FetchKind::IdentityDoc, account_id)
+    // The read-back compares and takes no bytes out: the first list was just kept, so nothing
+    // is observed from it.
+    if directory
+        .fetch_record(FetchKind::IdentityDoc, account_id)
+        .await?
+        != identity_doc
+        || !directory
+            .fetch_device_list(account_id)
             .await?
-            != identity_doc
-            || !directory
-                .fetch_device_list(account_id)
-                .await?
-                .is(&device_list)
-        {
-            return Err(SdkError::NotServedBack);
-        }
-        Ok(Published {
-            account_id,
-            one_time_prekeys_stored: receipt.stored,
-            one_time_prekeys_rejected: receipt.rejected,
-        })
+            .is(&device_list)
+    {
+        return Err(SdkError::NotServedBack);
     }
+    profile.finish_first_publication(&node_peer_id, &batch, receipt, clock)?;
+    Ok(Published {
+        account_id,
+        one_time_prekeys_stored: receipt.stored,
+        one_time_prekeys_rejected: receipt.rejected,
+    })
+}
+
+/// The peer id a node address ends in: the one place the address of a first publication is
+/// parsed, for the first send and the resend.
+///
+/// # Errors
+/// [`TransportError::InvalidAddress`] when `address` is not a node address.
+pub(super) fn addressed_peer_id(address: &str) -> Result<Vec<u8>, TransportError> {
+    let (_, peer_id) = check_node_address(address).map_err(|_| TransportError::InvalidAddress)?;
+    Ok(peer_id.to_bytes())
 }
 
 /// Connects to `address` and refuses a connection that proves another peer id than `peer_id`, the
 /// one its address names: the one check of the peer, for the probe and for the connection that
 /// sends.
-async fn connect_to_peer<C: DirectoryConnector>(
+pub(super) async fn connect_to_peer<C: DirectoryConnector>(
     connector: &C,
     address: &str,
     peer_id: &[u8],

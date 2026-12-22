@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 
 use super::{
     CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS,
-    SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry,
-    every_state, gate, names, node_fault, node_form, node_reached, node_step, not_publishable,
-    opened, protect, protect_notices, protect_without_key_store, ready, ready_at, say, with_node,
+    SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, UNSENDABLE, check, create_failed,
+    created, entry, every_state, gate, names, node_fault, node_form, node_reached, node_step,
+    not_confirmed, opened, other_address, protect, protect_notices, protect_without_key_store,
+    ready, ready_at, say, unfinished_states, unsendable, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
@@ -19,21 +20,31 @@ use crate::model::first_run::{
     NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory,
     SeedShown, Session, Stage, Welcome,
 };
-use crate::port::doubles::{PLANTED_NODE_ID, different_node, group, node_address, reached_node};
+use crate::port::doubles::{
+    PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
+    reached_node,
+};
 use crate::port::first_run::{
     CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, ReachedNode, Tier,
+    ProtectRefusal, PublishFault, ReachedNode, Tier, Unsendable,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
     assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
     marked_parts, rule_body, without_comments,
 };
+use crate::text::Language;
 use crate::text::first_run as keys;
 
 /// The markup of the flow at `stage` with `session`.
 fn draw(stage: Stage, session: Session) -> String {
     Run::at(stage, session).html()
+}
+
+/// [`draw`] in `language`.
+fn draw_in(language: Language, stage: Stage, session: Session) -> String {
+    let catalogue = crate::test_probes::catalogue().0;
+    Run::in_language(stage, session, Script::all_good(), catalogue, language).html()
 }
 
 /// How the markup of the flow starts: its root and the top row.
@@ -298,7 +309,7 @@ fn existing_account_shows_the_two_ways_as_not_built() {
             "existing-restore",
             "existing-restore-marker",
             "Restore with your recovery seed",
-            "Use the 64 characters you wrote down when you made your account. Choose this if you no longer have another device.",
+            "Use the 16 groups you wrote down when you made your account, with or without the check letters. Choose this if you no longer have another device.",
             strings::RESTORE_FROM_SEED,
         ),
     ] {
@@ -1175,31 +1186,35 @@ fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
         16,
         "{html}"
     );
-    for (number, letter) in (1..=16).zip("abcdefghijklmnop".chars()) {
+    let planted = "abcdefghijklmnop"
+        .chars()
+        .zip(PLANTED_CHECK_LETTERS.chars());
+    for (number, (letter, check)) in (1..=16).zip(planted) {
         let data = letter.to_string().repeat(4);
         assert!(
             html.contains(&format!(
-                "<span class=\"seed-number\" aria-hidden=\"true\">{number}</span><span class=\"seed-chars\" aria-hidden=\"true\">{data}</span>"
+                "<span class=\"seed-number\" aria-hidden=\"true\">{number}</span><span class=\"seed-text\" aria-hidden=\"true\"><span class=\"seed-chars\">{data}</span><span class=\"seed-check\">{check}</span></span></li>"
             )),
             "group {number} in {html}"
         );
-        // The check letter of the library is not drawn.
+    }
+    // A screen reader hears each group one character at a time, and then its
+    // check letter, named as such.
+    for label in [
+        "Group 1: a, a, a, a, check letter: q",
+        "Group 11: k, k, k, k, check letter: zero",
+        "Group 12: letter l, letter l, letter l, letter l, check letter: one",
+        "Group 15: letter o, letter o, letter o, letter o, check letter: four",
+    ] {
         assert!(
-            !html.contains(&format!("{data}x")),
-            "group {number} in {html}"
+            html.contains(&format!("aria-label=\"{label}\"")),
+            "{label} in {html}"
         );
     }
-    // A screen reader hears each group one character at a time.
     assert!(
-        html.contains("aria-label=\"Group 1: a, a, a, a\""),
-        "{html}"
-    );
-    assert!(
-        html.contains("aria-label=\"Group 12: letter l, letter l, letter l, letter l\""),
-        "{html}"
-    );
-    assert!(
-        html.contains("aria-label=\"Group 15: letter o, letter o, letter o, letter o\""),
+        html.contains(
+            "</p><p class=\"check-letters\">The letter or digit in the box after each group is its check letter. Write it down too: it helps find a copying mistake. The seed works with or without these letters.</p><div class=\"seed\">"
+        ),
         "{html}"
     );
     assert!(
@@ -1289,10 +1304,36 @@ fn the_shown_seed_cannot_be_selected_or_dragged() {
         ],
         ".seed",
     );
-    for selector in [".seed-grid", ".seed-group", ".seed-number", ".seed-chars"] {
+    for selector in [
+        ".seed-grid",
+        ".seed-group",
+        ".seed-number",
+        ".seed-text",
+        ".seed-chars",
+        ".seed-check",
+    ] {
         let rule = rule(&sheet, selector);
         assert_sets_none(&rule, &["user-select", "-webkit-user-select"], selector);
     }
+}
+
+/// The check letter is set apart by a box of its own and a gap (SEC-03), not by
+/// a colour: it is drawn in the colour of the group.
+#[test]
+fn the_check_letter_stands_in_a_box_of_its_own() {
+    let sheet = sheet();
+    assert_declares(
+        &rule(&sheet, ".seed-text"),
+        &["display: flex", "gap: 5px"],
+        ".seed-text",
+    );
+    let boxed = rule(&sheet, ".seed-check");
+    assert_declares(
+        &boxed,
+        &["box-shadow: inset 0 0 0 1px var(--border-field)"],
+        ".seed-check",
+    );
+    assert_sets_none(&boxed, &["color", "background"], ".seed-check");
 }
 
 #[test]
@@ -1329,14 +1370,14 @@ fn check_asks_for_one_group_and_warns_before_the_answer() {
     );
     assert!(
         html.contains(
-            "<input id=\"field-group-answer\" class=\"field-input secret\" type=\"password\" name=\"group-answer\" placeholder=\"4 characters\" required=true minlength=\"4\" maxlength=\"4\" pattern=\"[0-9A-Za-z]{4}\""
+            "<input id=\"field-group-answer\" class=\"field-input secret\" type=\"password\" name=\"group-answer\" placeholder=\"4 or 5 characters\" required=true minlength=\"4\" pattern=\"[0-9A-Za-z]{4,5}\""
         ),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-group-answer\">{}</p>",
-            "4 letters or digits. Capital letters are fine."
+            "Type the 4 letters or digits of the group. You can add its check letter or leave it out. Capital letters are fine."
         )),
         "{html}"
     );
@@ -1388,9 +1429,12 @@ fn check_marks_an_answer_of_the_wrong_shape_and_shows_the_field_on_request() {
     );
     assert!(html.contains(">Hide</summary>"), "{html}");
     assert!(
-        html.contains("4 letters or digits. Capital letters are fine."),
+        html.contains(
+            "<p class=\"field-help\" id=\"help-group-answer\">That was not a whole group, so nothing was checked. Type its 4 letters or digits, with or without its check letter.</p>"
+        ),
         "{html}"
     );
+    assert!(!html.contains("Capital letters are fine."), "{html}");
     // The wrong answer is not brought back.
     assert!(!html.contains(" value=\""), "{html}");
 }
@@ -1553,6 +1597,8 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
         assert!(html.contains(&title("Choose a node")), "{html}");
         assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
         assert_notice(&html, strings::finishing::publish_fault(fault));
+        // No node has the account: it ends with the app.
+        assert_notice(&html, strings::finishing::KEEP_OPEN);
         // A node that takes no new accounts is not a mistake in the address:
         // the field is not drawn as refused, and the button asks for another
         // node.
@@ -1626,19 +1672,28 @@ fn a_failed_publication_shows_the_node_that_answered_and_lets_it_be_used() {
     assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeUse]));
 }
 
-/// The pieces a person could use to send the account again.
-const PUBLISH_ACTIONS: [&str; 5] = [
+/// The pieces a person could use to send an account to a node.
+const PUBLISH_ACTIONS: [&str; 7] = [
     "finishing-node-connect",
+    "finishing-send-again",
+    "finishing-other-address",
     "finishing-retry",
     "finishing-back-to-start",
     ">Connect<",
     ">Try again<",
 ];
 
+/// The close button of an account that is not finished, in the look `kind`.
+fn close_button(kind: &str) -> String {
+    format!(
+        "<button type=\"submit\" class=\"button {kind}\" form=\"finishing-close\" aria-disabled=\"true\" aria-describedby=\"marker-finishing-close\">Close Pigeon Swarm</button>"
+    )
+}
+
 #[test]
-fn an_account_signed_and_not_confirmed_offers_no_publish_action_for_any_fault() {
-    for fault in PUBLISH_FAULTS {
-        let html = draw(not_publishable(fault), created(Tier::SystemLogin));
+fn an_account_the_node_did_not_confirm_names_the_node_and_offers_two_ways_to_send_it() {
+    for fault in std::iter::once(None).chain(PUBLISH_FAULTS.map(Some)) {
+        let html = draw(not_confirmed(fault), created(Tier::SystemLogin));
         assert!(
             html.contains(&title("The node did not confirm your account")),
             "{fault:?}: {html}"
@@ -1647,28 +1702,259 @@ fn an_account_signed_and_not_confirmed_offers_no_publish_action_for_any_fault() 
             html.contains(&say(crate::text::first_run::not_publishable::BODY)),
             "{fault:?}: {html}"
         );
-        assert_notice(&html, strings::finishing::not_publishable_fault(fault));
-        assert_notice(&html, strings::finishing::KEEP_THE_SEED);
-        for action in PUBLISH_ACTIONS {
-            assert!(!html.contains(action), "{fault:?} {action}: {html}");
+        assert!(html.contains(NODE), "{fault:?}: {html}");
+        match fault {
+            Some(fault) => {
+                assert_notice(&html, strings::finishing::not_confirmed_fault(fault));
+            }
+            // Found by an unlock: nothing failed just now.
+            None => assert!(!html.contains("What happened"), "{html}"),
         }
-        assert!(!html.contains("<input"), "{fault:?}: {html}");
-        assert!(!html.contains(">Back<"), "{fault:?}: {html}");
-        assert!(!html.contains("step-line"), "{fault:?}: {html}");
-        // The one control is the close, which is not built yet.
-        assert_eq!(forms(&html), forms_of(&[Control::FinishingClose]));
+        assert_notice(&html, strings::finishing::KEEP_THE_SEED);
         assert!(
-            html.contains(
-                "<button type=\"submit\" class=\"button neutral\" form=\"finishing-close\" aria-disabled=\"true\" aria-describedby=\"marker-finishing-close\">Close Pigeon Swarm</button>"
-            ),
+            html.contains(&body("You can close Pigeon Swarm and try again later.")),
             "{fault:?}: {html}"
         );
-        assert_marker(&html, strings::finishing::CLOSE_APP);
-        assert_eq!(
-            marked_parts(&html),
-            parts_of(&[strings::finishing::CLOSE_APP])
+        assert!(
+            html.contains(&action(
+                "primary",
+                Control::FinishingSendAgain,
+                "Try this node again"
+            )),
+            "{fault:?}: {html}"
         );
+        assert!(
+            html.contains(&action(
+                "neutral",
+                Control::FinishingOtherAddress,
+                "This node has another address"
+            )),
+            "{fault:?}: {html}"
+        );
+        assert!(html.contains(&close_button("ghost")), "{fault:?}: {html}");
+        assert_eq!(
+            forms(&html),
+            forms_of(&[
+                Control::FinishingClose,
+                Control::FinishingOtherAddress,
+                Control::FinishingSendAgain,
+            ])
+        );
+        assert!(!html.contains("<input"), "{fault:?}: {html}");
+        assert_marker(&html, strings::finishing::CLOSE_APP);
     }
+}
+
+#[test]
+fn the_form_for_another_address_is_about_the_one_node() {
+    let html = draw(
+        other_address(node_form(NODE, NodePhase::Typing { problem: None })),
+        created(Tier::SystemLogin),
+    );
+    assert!(
+        html.contains(&title("This node has another address")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&body(
+            "Type the address this node has now. Your account can only go to this node."
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!("initial_value=\"{NODE}\"")),
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::FinishingNodeConnect, Control::FinishingAddressBack])
+    );
+    let refused = draw(
+        other_address(node_form(
+            NODE,
+            NodePhase::Typing {
+                problem: Some(NodeRefusal::IdChanged),
+            },
+        )),
+        created(Tier::SystemLogin),
+    );
+    assert!(
+        refused.contains("This is not the node of your account"),
+        "{refused}"
+    );
+    // The node that answered is the known one: its id is not compared again.
+    let reached = draw(
+        other_address(node_form(NODE, NodePhase::Reached(reached_node(NODE)))),
+        created(Tier::SystemLogin),
+    );
+    assert!(
+        reached.contains(&body(
+            "The node answered, and it is the one your account was set up for."
+        )),
+        "{reached}"
+    );
+    assert!(
+        !reached.contains(&say(crate::text::first_run::node::FIRST_TIME)),
+        "{reached}"
+    );
+    assert_eq!(marked_parts(&reached), BTreeSet::new());
+}
+
+#[test]
+fn a_send_under_way_says_what_it_does_and_offers_nothing() {
+    for (stage, sentence) in [
+        (
+            Finishing::SendingAgain {
+                node: node_address(NODE),
+            },
+            crate::text::first_run::finishing::PUBLISHING,
+        ),
+        (
+            Finishing::OpeningSent,
+            crate::text::first_run::finishing::OPENING,
+        ),
+    ] {
+        let html = draw(Stage::Finishing(stage), created(Tier::SystemLogin));
+        assert!(html.contains(&title("Finishing your account")), "{html}");
+        assert!(html.contains(&body(&say(sentence))), "{html}");
+        assert_eq!(forms(&html), forms_of(&[]));
+    }
+}
+
+#[test]
+fn an_account_that_cannot_be_sent_again_offers_no_send_and_says_why() {
+    let warning = say(crate::text::first_run::not_publishable::REMOVED_WARNING);
+    for why in UNSENDABLE {
+        let html = draw(unsendable(why), created(Tier::SystemLogin));
+        assert!(html.contains(NODE), "{why:?}: {html}");
+        let notice = strings::finishing::unsendable(why);
+        assert!(html.contains(&say(notice.title)), "{why:?}: {html}");
+        assert!(html.contains(&say(notice.text)), "{why:?}: {html}");
+        // Only a removed device says what a removal by someone else means.
+        assert_eq!(
+            html.contains(&warning),
+            why == Unsendable::DeviceRemoved,
+            "{why:?}: {html}"
+        );
+        assert_notice(&html, strings::finishing::KEEP_THE_SEED);
+        assert!(
+            !html.contains(&say(crate::text::first_run::not_publishable::LATER_TEXT)),
+            "{why:?}: {html}"
+        );
+        assert_only_the_close(&html);
+    }
+}
+
+#[test]
+fn an_account_that_was_never_signed_says_so_and_offers_nothing_to_send() {
+    let html = draw(
+        Stage::Finishing(Finishing::NeverSigned),
+        created(Tier::SystemLogin),
+    );
+    assert!(
+        html.contains(&title("This account was not finished")),
+        "{html}"
+    );
+    for text in [
+        keys::not_finished::TEXT,
+        keys::not_finished::SEED_TEXT,
+        keys::not_finished::BACKUP_TEXT,
+        keys::not_finished::FOLDER_TEXT,
+    ] {
+        assert!(html.contains(&body(&say(text))), "{html}");
+    }
+    assert_only_the_close(&html);
+}
+
+/// Checks that the page offers no way to send the account, and one control:
+/// the close, which is not built yet.
+#[track_caller]
+fn assert_only_the_close(html: &str) {
+    for action in PUBLISH_ACTIONS {
+        assert!(!html.contains(action), "{action}: {html}");
+    }
+    assert!(!html.contains("<input"), "{html}");
+    assert!(html.contains(&close_button("neutral")), "{html}");
+    assert_eq!(forms(html), forms_of(&[Control::FinishingClose]));
+    assert_marker(html, strings::finishing::CLOSE_APP);
+}
+
+/// What no screen of an account its node did not confirm may say: nobody knows
+/// what the node holds, and the account can go to that node only.
+const NOT_CONFIRMED_NEVER_SAYS: [(Language, &[&str]); 2] = [
+    (
+        Language::ENGLISH,
+        &[
+            " lost",
+            "is safe",
+            "exists",
+            "does not exist",
+            "nobody wrote",
+            "nobody has",
+            "nobody can",
+            "new account now",
+            "make a new account",
+            "another node",
+            "a different node",
+            "other node",
+        ],
+    ),
+    (
+        Language::SPANISH,
+        &[
+            "perdid",
+            "está a salvo",
+            "existe",
+            "nadie te",
+            "crea una cuenta nueva",
+            "crear una cuenta nueva",
+            "otro nodo",
+        ],
+    ),
+];
+
+/// What no screen of an account that was never signed may say: an older copy
+/// of the folder of a real account looks the same.
+const NEVER_SIGNED_NEVER_SAYS: [(Language, &[&str]); 2] = [
+    (
+        Language::ENGLISH,
+        &[
+            "worth nothing",
+            "worthless",
+            "throw",
+            "nobody",
+            "deleted",
+            "destroy",
+        ],
+    ),
+    (
+        Language::SPANISH,
+        &[
+            "no vale", "tira ", "tirar", "nadie", "borr", "elimin", "destru",
+        ],
+    ),
+];
+
+#[test]
+fn no_text_of_these_states_makes_a_forbidden_claim() {
+    let mut read = 0;
+    for (name, stage, session) in unfinished_states() {
+        let never = match &stage {
+            Stage::Finishing(Finishing::NeverSigned) => NEVER_SIGNED_NEVER_SAYS,
+            Stage::Finishing(_) => NOT_CONFIRMED_NEVER_SAYS,
+            other => panic!("not a state of an unfinished account: {other:?}"),
+        };
+        for (language, claims) in never {
+            let html = draw_in(language, stage.clone(), session.clone()).to_lowercase();
+            // The claim that is true of the never-signed state only as a
+            // possibility is the one its own text makes with "may".
+            for claim in claims {
+                assert!(!html.contains(claim), "{name}, {claim:?}: {html}");
+            }
+            read += 1;
+        }
+    }
+    assert!(read > 30, "{read}");
 }
 
 #[test]
@@ -2402,9 +2688,11 @@ fn every_marker_of_a_state_names_its_part() {
                 fault: CreateFault::Unclassified,
                 ..
             }) => parts_of(&[strings::MEMORY_MESSAGE]),
-            Stage::Finishing(Finishing::NotPublishable { .. }) => {
-                parts_of(&[strings::finishing::CLOSE_APP])
-            }
+            Stage::Finishing(
+                Finishing::NotConfirmed { form: None, .. }
+                | Finishing::Unsendable { .. }
+                | Finishing::NeverSigned,
+            ) => parts_of(&[strings::finishing::CLOSE_APP]),
             Stage::Names(Names {
                 phase:
                     NamesPhase::Editing {
@@ -2440,7 +2728,15 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
             Stage::SeedGate(_) | Stage::SeedShown(_) => Some("Step 3 of 5"),
             // A failed publication shows the node step again, outside the
             // count; after an unlock the node step is no step of the setup.
-            Stage::Finishing(Finishing::NodeFault { .. } | Finishing::NotPublishable { .. })
+            // An account that is not finished is outside the count too.
+            Stage::Finishing(
+                Finishing::NodeFault { .. }
+                | Finishing::NotConfirmed { .. }
+                | Finishing::SendingAgain { .. }
+                | Finishing::OpeningSent
+                | Finishing::Unsendable { .. }
+                | Finishing::NeverSigned,
+            )
             | Stage::Node(_)
             | Stage::Welcome(_)
             | Stage::ExistingAccount
@@ -2463,8 +2759,10 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
         let back = html.contains(">Back</button>");
         let expected = match stage {
             Stage::Protect(Protect::Editing(form)) => !form.offers_lower_tier(),
+            // The form for another address leads back to the account.
             Stage::ExistingAccount
             | Stage::Node(_)
+            | Stage::Finishing(Finishing::NotConfirmed { form: Some(_), .. })
             | Stage::Protect(Protect::Reading | Protect::Checking) => true,
             Stage::Welcome(_)
             | Stage::SeedGate(_)

@@ -33,11 +33,15 @@
 //!   the person names it before the app takes the account. After a lock the
 //!   window still holds its node, and the account goes straight to the app.
 //!   The hand-over waits on the gate in [`UnlockState::Opening`].
+//! - An account that is not finished is no fault and is not opened: it leads to
+//!   the screens of the finishing stage (`finishing::unfinished`).
 //! - The gate that follows a lock says so ([`super::LockNote`]); the note
 //!   stays until an unlock opens the account.
 
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings, welcome};
-use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked};
+use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, strings, welcome};
+use crate::port::first_run::{
+    MemorySize, OpenAppFault, Tier, Unfinished, UnlockFault, UnlockPolicy, Unlocked,
+};
 
 /// The unlock gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,9 @@ pub enum UnlockState {
         /// Why the last attempt did not open the account.
         problem: Option<Problem>,
     },
+    /// The password form after the node confirmed the account and the account
+    /// did not start: the screen says why the password is asked.
+    FormAfterSend,
     /// The password form after "Try anyway": the next submit is one attempt
     /// that runs the derivation with less free memory than it asks for. The
     /// password is typed again, as after Retry; the choice is for this one
@@ -100,6 +107,8 @@ pub enum UnlockState {
     KeyStoreAdapterFault,
     /// The key that protects the data is no longer on this computer.
     KeyLost,
+    /// A record of the account is stored and cannot be read.
+    Damaged,
     /// Another process has this profile open.
     OpenElsewhere,
     /// This build opens no account on this operating system.
@@ -147,6 +156,9 @@ pub enum UnlockEvent {
     ClosePressed,
     /// The backend opened the account, or could not.
     Answered(Result<Unlocked, UnlockFault>),
+    /// The password is right, and the account in the folder is not finished.
+    /// The protection is the one the opened account names.
+    FoundUnfinished(Unfinished, Tier),
     /// The backend handed the open account to the app, or could not.
     AppOpened(Result<(), OpenAppFault>),
 }
@@ -165,6 +177,7 @@ impl UnlockEvent {
             | Self::RaiseStarted
             | Self::BackPressed
             | Self::Answered(_)
+            | Self::FoundUnfinished(..)
             | Self::AppOpened(_) => false,
         }
     }
@@ -196,6 +209,7 @@ impl Unlock {
         matches!(
             self.state,
             UnlockState::Form { .. }
+                | UnlockState::FormAfterSend
                 | UnlockState::FormTryAnyway { .. }
                 | UnlockState::OpenElsewhere
                 | UnlockState::Unclassified
@@ -266,7 +280,7 @@ impl Unlock {
 /// The state that says what an unlock fault means. Every fault the account
 /// library does not tell apart and a busy worker read as one unclassified
 /// refusal.
-const fn after_fault(fault: UnlockFault) -> UnlockState {
+pub(super) const fn after_fault(fault: UnlockFault) -> UnlockState {
     match fault {
         UnlockFault::WrongPasswordOrFactor => UnlockState::Form {
             problem: Some(Problem::WrongPassword),
@@ -278,6 +292,7 @@ const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::KeyStoreTemporary => UnlockState::KeyStoreTemporary,
         UnlockFault::KeyStoreAdapterFault => UnlockState::KeyStoreAdapterFault,
         UnlockFault::KeyLost => UnlockState::KeyLost,
+        UnlockFault::Damaged => UnlockState::Damaged,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
         UnlockFault::TargetRefused => UnlockState::TargetRefused,
         UnlockFault::Busy | UnlockFault::Unclassified | UnlockFault::IncompleteCreation => {
@@ -365,6 +380,11 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 Err(fault) => to(after_fault(fault)),
             })
         }
+        UnlockEvent::FoundUnfinished(found, tier) if unlock.awaits_an_answer() => {
+            let mut held = session.unlocked();
+            held.tier = Some(tier);
+            Ok(finishing::unfinished(found, None, &held))
+        }
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::Opening => {
             Ok(to(match answer {
                 Ok(()) => UnlockState::Opened,
@@ -408,6 +428,7 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         | UnlockEvent::ClosePressed
         | UnlockEvent::RaiseStarted
         | UnlockEvent::Answered(_)
+        | UnlockEvent::FoundUnfinished(..)
         | UnlockEvent::AppOpened(_) => Err(Refusal::Unexpected),
     }
 }
@@ -418,12 +439,14 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
 pub const fn offers_restore(state: UnlockState) -> bool {
     match state {
         UnlockState::Form { .. }
+        | UnlockState::FormAfterSend
         | UnlockState::FormTryAnyway { .. }
         | UnlockState::MemoryShort { .. }
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
         | UnlockState::KeyStoreAdapterFault
         | UnlockState::KeyLost
+        | UnlockState::Damaged
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused
         | UnlockState::Unclassified => true,

@@ -20,7 +20,7 @@ use std::cell::RefCell;
 
 use dioxus::prelude::*;
 
-use crate::port::first_run::{SeedSheet, spell_group};
+use crate::port::first_run::{SeedSheet, spell_seed_group};
 use crate::text::spoken::SpokenWords;
 
 /// The place of the seed node. The root of the flow owns it.
@@ -59,22 +59,23 @@ impl SeedSlot {
     }
 }
 
-/// The node of one seed: its 16 groups in order, each with its number and its
-/// four characters.
+/// The node of one seed: its 16 groups in order, each with its number, its
+/// four characters and its check letter in a box of its own.
 ///
 /// Call it only inside the closure the backend hands the sheet to. It is one
 /// tree of plain elements and text: no child component (a prop would hold the
 /// text), no listener, and nothing is written anywhere else.
 ///
 /// For a screen reader each group is a tab stop named "Group n" with its
-/// characters spelled one by one; the visible text is hidden from it, and the
-/// grid is no live region, so a group is read only when it has the focus.
+/// characters spelled one by one and its check letter named as such; the
+/// visible text is hidden from it, and the grid is no live region, so a group is
+/// read only when it has the focus.
 /// `words` is the spoken table, formatted before the seed was revealed: the
 /// grid only picks from it, and each label carries the language of the table so
 /// that a table that fell back to English is read with English sounds.
 ///
-/// The check letter the account library gives after each group is not drawn:
-/// the person writes down and types back four characters.
+/// The check letter is the one the account library gave with the group. It is
+/// seed material like the group, so this node is the only place that shows it.
 pub(crate) fn seed_grid(sheet: &SeedSheet<'_>, words: &SpokenWords) -> Element {
     rsx! {
         ol { class: "seed-grid",
@@ -83,9 +84,12 @@ pub(crate) fn seed_grid(sheet: &SeedSheet<'_>, words: &SpokenWords) -> Element {
                     class: "seed-group",
                     tabindex: "0",
                     lang: words.language().tag(),
-                    "aria-label": "{words.group_label(group.number)}: {spell_group(group.data, words).as_str()}",
+                    "aria-label": "{words.group_label(group.number)}: {spell_seed_group(&group, words).as_str()}",
                     span { class: "seed-number", "aria-hidden": "true", "{group.number}" }
-                    span { class: "seed-chars", "aria-hidden": "true", "{group.data}" }
+                    span { class: "seed-text", "aria-hidden": "true",
+                        span { class: "seed-chars", "{group.data}" }
+                        span { class: "seed-check", "{group.check}" }
+                    }
                 }
             }
         }

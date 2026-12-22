@@ -773,7 +773,7 @@ wrote: the loser gets `BatchSequenceError::BatchSequenceChanged` and reads again
 have produced (format byte, exact length) and a node peer id of zero bytes
 or above `MAX_NODE_PEER_ID_BYTES` is refused before a name is built.
 
-**Recovery of a malformed record.** A record that the database returns and that is not exactly what the writer produces is replaced by the next refill to that node, and by nothing else. The new number is above the signed counter (`publication.signed.v1`), which is at or above every batch sequence this device ever signed for any node, because it is raised in the transaction that keeps a batch before the batch leaves. No number a node reports chooses it: a `STALE` floor only applies its window (rule (b)) above the counter. The replacement is a compare-and-swap of the malformed bytes, so a valid record is never replaced. When the counter record is missing or malformed too, or has no successor, nothing is written or signed. The keys held back for that node are retired and not offered. **Known limit (closed in milestone M2.3a):** creating an identity writes no counter; the first refill, prekey rotation or re-sign writes it. If the sequence record is malformed before that, the device cannot know what it signed, so refills at that node stay refused until that milestone gives a way back that never lowers a valid sequence.
+**Recovery of a malformed record.** A record that the database returns and that is not exactly what the writer produces is replaced by the next refill to that node, and by nothing else. The new number is above the signed counter (`publication.signed.v1`), which is at or above every batch sequence this device ever signed for any node, because it is raised in the transaction that keeps a batch before the batch leaves. No number a node reports chooses it: a `STALE` floor only applies its window (rule (b)) above the counter. The replacement is a compare-and-swap of the malformed bytes, so a valid record is never replaced. When the counter record is missing or malformed too, or has no successor, nothing is written or signed. The keys held back for that node are retired and not offered. Creating an identity writes the counter in the transaction that keeps the first batch, so the counter exists before the first refill.
 
 **Module notes: `crates/store/src/prekey_ids.rs`.**
 
@@ -1647,6 +1647,7 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   `STALE` answer to the bytes signed again is the same node fault. One path does it for the linking tail,
   `activate`, `finish` and `resume`. This exit never deletes the first refusal of the next bullet, so a kept node
   that answers `STALE` cannot restart its 24 hours.
+- **A first publication that no node confirmed.** The first publication keeps its IdentityDoc, its DeviceList, its signed bundle and batch (`publication.pending.v1`), the counter `publication.signed.v1`, the sealed private prekeys and the ledger entry in one transaction before the first request leaves, so a stop leaves all of them or none. The publication is confirmed when the node took the four messages and served the two records back; only then is the pending record deleted. Until then the device sends the same four messages again, only to the node whose peer id the batch is signed for, only when the user asks, after it checked that they verify for this account and device and that it holds the private half of every prekey in them. It signs nothing, whatever the node answers: the exits after `STALE` and to another node do not apply, because both need a list that a node serves. The kept records have no age limit; the static prekey pair rotates by its own rule at the first open after the confirmation. While the publication is unconfirmed the device sends no refill and rotates no prekey. **Open residual (availability, low):** a node that the batch is signed for and that never returns, or refuses for good, leaves that account unpublished. The bound is one new account with no contacts; when the node took the `IdentityDoc` and the `DeviceList`, restoring from the seed works. Milestone M2.8 closes it with a first publication signed for another node.
 - **A publication kept for a node that never returns (exit O1).** The batch is signed for one node (section 2.6.1 rule 3), so
   a call at another node is refused with no request, naming the node it was signed for and the time from which it
   moves. The first such refusal is stored once, `publication.first_refusal.v1` (`u8 format (1) || u64 BE Unix
@@ -1853,14 +1854,15 @@ another peer, ends the call before an id is drawn or a signature is made, and th
 node. (2) The network ids, the room under the cap of held one-time prekeys, the creation witness and the removed-device
 refusal are checked. (3) The ids of the batch are drawn and claimed in one durable store transaction (rule 4 of
 section 2.6: an id is durable before it is signed or sent). (4) The records and the batch are signed for the peer id
-the probe proved. (5) The private halves are sealed and the keys and records are kept. (6) A second connection proves
+the probe proved. (5) The records, the signed bundle and batch and the sealed private halves are kept in one transaction. (6) A second connection proves
 the same peer id again and is refused if it proves another. (7) The records are sent. (8) The two records are read
-back, and only then is the node kept as the node of the account (`Profile::remember_node`, which replaces a kept
-one; an inbox writes that record only when there is none, `Profile::remember_node_if_none`). The signing and sealing of
+back; only then is the batch confirmed in the ledger, the pending record deleted and the node kept as the node of the
+account (`Profile::remember_node`, which replaces a kept one, for a resend too; an inbox writes that record only when
+there is none, `Profile::remember_node_if_none`). The signing and sealing of
 a batch takes seconds on a slow device, and a node drops a connection whose handshake outlasts its handshake timeout
 (ADR 0021 section 2.14); the order keeps all of that work off an open connection, so the first request leaves right
 after the second dial, and the probe is the one extra handshake, once per identity. A node lost between the two
-connections leaves the records kept and the witness spent, as a failure after the first request does; a crash between
+connections leaves the records kept and the witness spent, as a failure after the first request does (the kept records are sent again, see below); a crash between
 (3) and (5) burns at most one batch of the 2^24 ids and the witness goes with the process. `publish_through` (tests
 only) takes the peer id from the connection it is given.
 
@@ -1874,6 +1876,8 @@ reports. The identity holds the `CreationWitness` of the confirmation (ADR 0001 
 takes it: a second call, or a call after a first one that failed once the witness was taken, ends in
 `SdkError::FirstRecordsAlreadySigned`, so one confirmation signs one first list. `publish` and `publish_through` take
 `&mut self` for that reason. After the node took the records they are read back to check that the node serves what it was given.
+A publication that failed after the keep is sent again by `resend_first_publication`, which takes no witness.
+`Profile::first_publication` tells at every open whether the first records were never signed, are unconfirmed or are confirmed; as far as this profile knows, a never-signed account is held by no node. A front end opens no mailbox and starts no linking before they are confirmed. For a front end that opens through `OpenedAccount::open_in` the types hold that: it answers a `ConfirmedProfile`, which alone starts a session, an `UnfinishedProfile`, which only gives its state and sends the kept records again, or `RestoreKeysNotPublished`, which holds no profile. The older opens and `Handle::spawn` are public, so the `clippy.toml` of the client, which bans them there, holds the rest (ADR 0028 section 2.9, "The start of a session").
 
 **`crates/sdk/src/recovery/publication.rs` (the tail of a recovery).**
 

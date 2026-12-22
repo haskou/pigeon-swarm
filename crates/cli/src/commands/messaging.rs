@@ -1017,10 +1017,15 @@ mod tests {
     /// node behind it.
     #[test]
     fn receive_refuses_an_expected_sender_card_without_a_file_and_writes_nothing() {
-        let (directory, profile) = crate::notice_support::unpublished_profile();
+        // A profile whose first records a node confirmed: a messenger is refused for any other.
+        let account = crate::notice_support::account_with_one_device();
+        let profile = crate::notice_support::reopen(
+            &account.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        );
         let args = ReceiveArgs {
-            card_out: directory.path().join("own.card"),
-            expect_sender: Some(directory.path().join("no-such.card")),
+            card_out: account.directory.path().join("own.card"),
+            expect_sender: Some(account.directory.path().join("no-such.card")),
             ..receive_args(false)
         };
         let input = read_input(&b""[..], false).unwrap();

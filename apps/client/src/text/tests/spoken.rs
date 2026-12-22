@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The spoken words of a seed and of an account number: fifteen closed words
-//! and sixteen labels, formatted from one language with no seed in the
-//! process.
+//! The spoken words of a seed and of an account number: fifteen closed words,
+//! the name of the check letter and sixteen labels, formatted from one language
+//! with no seed in the process.
 
 use crate::port::first_run::seed::spell_group;
 use crate::test_probes::english;
@@ -36,6 +36,24 @@ fn the_sixteen_labels_of_every_shipped_language_are_there_and_all_different() {
         assert!(labels.iter().all(|label| !label.is_empty()), "{language:?}");
         let different: std::collections::BTreeSet<_> = labels.iter().collect();
         assert_eq!(different.len(), 16, "{language:?}: {labels:?}");
+    }
+}
+
+#[test]
+fn the_check_letter_has_a_name_in_every_shipped_language() {
+    assert_eq!(words_of(Language::ENGLISH).check_letter(), "check letter");
+    assert_eq!(
+        words_of(Language::SPANISH).check_letter(),
+        "letra de control"
+    );
+    for language in Language::ALL {
+        let words = words_of(*language);
+        assert!(!words.check_letter().is_empty(), "{language:?}");
+        // It is told apart from every word a character is read as.
+        assert!(
+            !words.closed_words().contains(&words.check_letter()),
+            "{language:?}"
+        );
     }
 }
 

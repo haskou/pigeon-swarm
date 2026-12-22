@@ -28,7 +28,7 @@ use crate::model::first_run::{
     CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, NodeFormEvent, NodeSite,
     Outcome, ProtectEvent, ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
-use crate::port::first_run::{FirstRunBackend, SeedSheet, UnlockFault, UnlockPolicy, Unlocked};
+use crate::port::first_run::{FirstRunBackend, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy};
 use crate::secret::SecretText;
 
 /// The secret that travels with an effect.
@@ -100,6 +100,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::CancelSetup
         | Effect::CreateProfile(_)
         | Effect::Publish(_)
+        | Effect::SendAgain(_)
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
@@ -180,6 +181,9 @@ async fn perform(
         Effect::Publish(node) => Rest::Event(Event::Finishing(FinishingEvent::Published(
             backend.publish(&node).await,
         ))),
+        Effect::SendAgain(node) => Rest::Event(Event::Finishing(FinishingEvent::SentAgain(
+            backend.send_again(&node).await,
+        ))),
         Effect::OpenSession => Rest::Event(Event::Finishing(FinishingEvent::SessionOpened(
             backend.open_session().await,
         ))),
@@ -195,7 +199,7 @@ async fn perform(
         Effect::Unlock(policy) => match carried.take() {
             Carried::Password(password) => {
                 let answer = unlock_telling_the_raise(backend, password, policy, apply).await;
-                Rest::Event(Event::Unlock(UnlockEvent::Answered(answer)))
+                Rest::Event(Event::Unlock(unlock_event(answer)))
             }
             Carried::Nothing | Carried::Answer(_) => Rest::Done,
         },
@@ -213,6 +217,16 @@ async fn perform(
     }
 }
 
+/// The event of the answer of an unlock: an account that is not finished has an
+/// event of its own, so nothing takes it for an open one.
+fn unlock_event(answer: Result<UnlockAnswer, UnlockFault>) -> UnlockEvent {
+    match answer {
+        Ok(UnlockAnswer::Opened(unlocked)) => UnlockEvent::Answered(Ok(unlocked)),
+        Ok(UnlockAnswer::Unfinished { found, tier }) => UnlockEvent::FoundUnfinished(found, tier),
+        Err(fault) => UnlockEvent::Answered(Err(fault)),
+    }
+}
+
 /// The unlock, with the notice of the raise handed to `apply` when it comes
 /// before the answer. An answer that is ready wins over a notice that is ready
 /// at the same time.
@@ -221,7 +235,7 @@ async fn unlock_telling_the_raise(
     password: SecretText,
     policy: UnlockPolicy,
     apply: &mut dyn FnMut(Event) -> Outcome,
-) -> Result<Unlocked, UnlockFault> {
+) -> Result<UnlockAnswer, UnlockFault> {
     let mut unlock = backend.unlock(password, policy);
     let mut raise = backend.raise_started();
     let raised = std::future::poll_fn(|context| {

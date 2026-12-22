@@ -6,29 +6,37 @@
 //! used up the seed, so its way on is a new seed, where a new seed can help;
 //! where none can, the setup has ended and the way on is back to the start. A
 //! publication that failed before anything was signed asks for the node address
-//! again, with no way back: the account exists on this device. One that failed
-//! after the first records were signed offers no publish action, because none
-//! can succeed: the screen says what happened and ends the setup.
+//! again, with no way back: the account exists on this device, and it can be
+//! finished only while the app stays open, which the screen says.
+//!
+//! An account that its node did not confirm has a screen of its own, the same
+//! after a failed publication and after an unlock: it names the node, says
+//! what happened when that is known, and sends the kept records again on a
+//! press. Where no second send can succeed it offers none. An account that was
+//! never signed says so and offers nothing to send.
 
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::node::{NodeFormBody, RETRY_CONTROLS, shows_a_node};
+use super::node::{NodeFormBody, OTHER_ADDRESS_CONTROLS, RETRY_CONTROLS, shows_a_node};
 use super::protect::LowerTierDialog;
 use super::{Act, NoticeBox, Unbuilt};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::Opener;
+use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
+use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
 use crate::model::first_run::{Finishing, NodeForm};
-use crate::port::first_run::{CreateFault, PublishFault, SessionFault};
+use crate::port::first_run::{CreateFault, NodeAddress, PublishFault, SessionFault, Unsendable};
+use crate::text::UserText;
 use crate::text::common::words as common;
 use crate::text::first_run::{
-    check, finishing as key, node, not_publishable, protect, steps, unlock,
+    check, finishing as key, node, not_finished, not_publishable, protect, ready, steps, unlock,
 };
 use crate::text::{Key, NoArgs};
 
@@ -118,6 +126,7 @@ fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
                 GateText { text: words.plain(node::BODY) }
                 NoticeBox { notice: notices::publish_fault(fault) }
             }
+            NoticeBox { notice: notices::KEEP_OPEN }
             NodeFormBody {
                 form,
                 controls: RETRY_CONTROLS,
@@ -131,35 +140,154 @@ fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
 /// The id of the marker of "Close Pigeon Swarm".
 const CLOSE_MARKER: &str = "marker-finishing-close";
 
-/// The first records are signed and the node did not confirm them: what
-/// happened, that nothing was deleted, and that the recovery seed is to be
-/// kept. No address field, no "Connect", no "Try again" and no way back to the
-/// start: none of them can succeed.
+/// The node the kept records are signed for, as a row of facts. The address is
+/// a value and never part of a sentence.
 #[component]
-fn NotPublishable(fault: PublishFault) -> Element {
+fn SignedFor(node: NodeAddress) -> Element {
+    let words = texts();
+    rsx! {
+        Facts {
+            rows: vec![Fact::new(
+                words.plain(ready::NODE),
+                UserText::new(node.text().to_owned()),
+            )],
+        }
+    }
+}
+
+/// "Close Pigeon Swarm", with the marker that says it is not built yet.
+#[component]
+fn CloseApp(kind: ButtonKind) -> Element {
+    let words = texts();
+    rsx! {
+        ActionButton {
+            form: Control::FinishingClose.form(),
+            kind,
+            label: words.plain(unlock::CLOSE_APP_LABEL),
+            marker: Some(CLOSE_MARKER),
+        }
+        // Not built yet: close the app from this screen.
+        Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
+        Act { control: Control::FinishingClose }
+    }
+}
+
+/// The first records are signed and the node did not confirm them: the node,
+/// what happened when that is known, and the two ways to send them again. They
+/// are sent on the press only.
+#[component]
+fn NotConfirmed(fault: Option<PublishFault>, node: NodeAddress) -> Element {
     let words = texts();
     rsx! {
         GateCard { width: GateWidth::Regular,
             GateTitle { text: words.plain(not_publishable::TITLE) }
             GateText { text: words.plain(not_publishable::BODY) }
-            NoticeBox { notice: notices::not_publishable_fault(fault) }
+            SignedFor { node }
+            if let Some(fault) = fault {
+                NoticeBox { notice: notices::not_confirmed_fault(fault) }
+            }
             NoticeBox { notice: notices::KEEP_THE_SEED }
+            GateText { text: words.plain(not_publishable::LATER_TEXT) }
             Footer {
-                // Not built yet: close the app from this screen.
                 start: rsx! {
-                    Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
+                    CloseApp { kind: ButtonKind::Ghost }
                 },
                 end: rsx! {
                     ActionButton {
-                        form: Control::FinishingClose.form(),
+                        form: Control::FinishingOtherAddress.form(),
                         kind: ButtonKind::Neutral,
-                        label: words.plain(unlock::CLOSE_APP_LABEL),
-                        marker: Some(CLOSE_MARKER),
+                        label: words.plain(not_publishable::OTHER_ADDRESS),
+                    }
+                    ActionButton {
+                        form: Control::FinishingSendAgain.form(),
+                        kind: ButtonKind::Primary,
+                        label: words.plain(not_publishable::TRY_AGAIN),
                     }
                 },
             }
         }
-        Act { control: Control::FinishingClose }
+        Act { control: Control::FinishingOtherAddress }
+        Act { control: Control::FinishingSendAgain }
+    }
+}
+
+/// The form for another address of the node of the account.
+#[component]
+fn OtherAddress(form: NodeForm) -> Element {
+    let words = texts();
+    let reached = shows_a_node(&form);
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_publishable::OTHER_ADDRESS) }
+            if !reached {
+                GateText { text: words.plain(not_publishable::ADDRESS_BODY) }
+            }
+            NodeFormBody { form, controls: OTHER_ADDRESS_CONTROLS }
+        }
+        Act { control: Control::FinishingAddressBack }
+    }
+}
+
+/// The screen while the kept records are sent again and the account is opened
+/// after it: what it does, no control and no step of the setup.
+#[component]
+fn SendingAgain(sentence: Key<NoArgs>) -> Element {
+    let words = texts();
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_publishable::SENDING_TITLE) }
+            GateText { text: words.plain(sentence) }
+        }
+    }
+}
+
+/// The kept records can never be sent from this device again: why, and no way
+/// to send them. The screen of a removed device also says what it means when
+/// the person did not remove it.
+#[component]
+fn CannotBeSent(why: Unsendable, node: NodeAddress) -> Element {
+    let words = texts();
+    let notice = notices::unsendable(why);
+    let warning =
+        (why == Unsendable::DeviceRemoved).then(|| words.plain(not_publishable::REMOVED_WARNING));
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_publishable::TITLE) }
+            SignedFor { node }
+            Note {
+                kind: NoteKind::Danger,
+                title: words.plain(notice.title),
+                text: words.plain(notice.text),
+                more: warning,
+            }
+            NoticeBox { notice: notices::KEEP_THE_SEED }
+            Footer {
+                end: rsx! {
+                    CloseApp { kind: ButtonKind::Neutral }
+                },
+            }
+        }
+    }
+}
+
+/// An account that was never signed, as far as this device knows: what to keep
+/// and what to do now. Nothing here can be sent.
+#[component]
+fn NeverSigned() -> Element {
+    let words = texts();
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_finished::TITLE) }
+            GateText { text: words.plain(not_finished::TEXT) }
+            GateText { text: words.plain(not_finished::SEED_TEXT) }
+            GateText { text: words.plain(not_finished::BACKUP_TEXT) }
+            GateText { text: words.plain(not_finished::FOLDER_TEXT) }
+            Footer {
+                end: rsx! {
+                    CloseApp { kind: ButtonKind::Neutral }
+                },
+            }
+        }
     }
 }
 
@@ -197,7 +325,18 @@ pub fn FinishingView(state: Finishing) -> Element {
         Finishing::NodeFault { fault, form } => rsx! {
             NodeFault { fault, form }
         },
-        Finishing::NotPublishable { fault } => rsx! { NotPublishable { fault } },
+        Finishing::NotConfirmed {
+            fault,
+            node,
+            form: None,
+        } => rsx! { NotConfirmed { fault, node } },
+        Finishing::NotConfirmed {
+            form: Some(form), ..
+        } => rsx! { OtherAddress { form } },
+        Finishing::SendingAgain { .. } => rsx! { SendingAgain { sentence: key::PUBLISHING } },
+        Finishing::OpeningSent => rsx! { SendingAgain { sentence: key::OPENING } },
+        Finishing::Unsendable { why, node } => rsx! { CannotBeSent { why, node } },
+        Finishing::NeverSigned => rsx! { NeverSigned {} },
         Finishing::OpenFailed(fault) => rsx! { OpenFailed { fault } },
     }
 }

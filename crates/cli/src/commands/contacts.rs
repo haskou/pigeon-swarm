@@ -191,14 +191,19 @@ mod tests {
     /// and no node behind it, so a body that did nothing and said `Ok` fails.
     #[test]
     fn add_contact_refuses_a_card_path_without_a_file_and_writes_nothing() {
-        let (directory, profile) = crate::notice_support::unpublished_profile();
+        // A profile whose first records a node confirmed: a messenger is refused for any other.
+        let account = crate::notice_support::account_with_one_device();
+        let profile = crate::notice_support::reopen(
+            &account.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        );
         let args = AddContactArgs {
             dial: DialArgs::default(),
             profile: ProfileArgs {
-                profile: directory.path().join("offline.db"),
+                profile: account.first_profile.clone(),
                 password_file: None,
             },
-            card: directory.path().join("no-such.card"),
+            card: account.directory.path().join("no-such.card"),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()

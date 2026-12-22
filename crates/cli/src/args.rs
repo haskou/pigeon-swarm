@@ -176,6 +176,13 @@ pub enum Command {
     /// Opens no profile and reads no password. Writes nothing to disk and adds
     /// no peer anywhere: the ID is shown, never saved.
     NodeId(NodeIdArgs),
+    /// Send again the first records that `create-identity` signed and kept and that no node
+    /// confirmed.
+    ///
+    /// Signs nothing and reads no seed: the same signed bytes go to the node they are signed
+    /// for, after the profile checked that they are its own. Every other command that opens
+    /// such a profile stops and names this one.
+    ResendFirstPublication(ResendFirstPublicationArgs),
 }
 
 /// How a command that dials judges an address someone else wrote.
@@ -456,6 +463,19 @@ pub struct RevokeDeviceArgs {
     pub node: String,
     /// The device id (1 to 127) of the device to revoke.
     pub device: DeviceId,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
+}
+
+/// Arguments of `resend-first-publication`: the profile, and optionally another address of the
+/// node the kept records are signed for.
+#[derive(Debug)]
+pub struct ResendFirstPublicationArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Another address of the node the first records are signed for (a multiaddr ending in
+    /// `/p2p/<peer-id>`); without it, the address the first publication was made at.
+    pub node: Option<String>,
     /// How the addresses someone else wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,
 }

@@ -128,6 +128,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::OwnKeyStandby
         | SdkError::SeedUnreadable
         | SdkError::FirstRecordsAlreadySigned
+        | SdkError::FirstRecordsNotKept
+        | SdkError::KeptFirstRecordsDoNotMatch
         | SdkError::OwnDeviceRemoved
         | SdkError::PollIntervalBelowFloor { .. }
         | SdkError::NothingReceived

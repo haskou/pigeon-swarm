@@ -1540,7 +1540,7 @@ resolver or of the node: the person is shown only the node name and port that th
 | Destination refused | An address of the name is one that no node is dialled at (unspecified, multicast, broadcast), or, for an address that someone else wrote, one that the dial filter refuses under the setting. Nothing was dialled. |
 | Connection refused | Every address that was dialled answered that nothing accepts the connection. A mix of refusals and other failures is a connection failure with no state. |
 | Changed node id | The node at an address proved another id than the one that is pinned. On the first use of a typed node the id is learned, and a later connection that proves another id is refused: nothing is stored, the connection is not used, and the person accepts the new id or does not. The connector reports the same fact, for an address that holds its id, when the handshake proves another peer. |
-| Registration closed | The node answered `REGISTRATION_CLOSED` to the first registration of a mailbox of the device, on the authenticated connection. |
+| Registration closed | The node answered `REGISTRATION_CLOSED` to the first publication of an account or to the first registration of a mailbox of the device, on the authenticated connection. |
 
 A connection that fails in any other way is a connection failure with no state. Its cause names only
 the kind: no address gave a connection, the handshake failed, a limit of the client denied it, or the
@@ -1551,11 +1551,13 @@ with, no line of the transport libraries names an address that they dial
 ([log hygiene](../security/logging.md)). On the command line, `RUST_LOG` at `debug` or `trace` turns
 on lines of those libraries that do; the desktop client reads no `RUST_LOG`.
 
-Registration closed shows only after the attempt to join. The node answers it after the signature of
-the record is checked ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.3.1), so only a device
-that holds a validly signed record sees it, and there is no anonymous query of the policy of a node
-(that would tell anybody which nodes take new mailboxes). A mailbox that the node accepted before is
-not a join: its refusals stay transport answers.
+Registration closed shows only after the attempt to join. For a mailbox the node answers it after the
+signature of the record is checked ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.3.1), so only a
+device that holds a validly signed record sees it, and there is no anonymous query of that policy
+(that would tell anybody which nodes take new mailboxes). For an account the node answers before any
+signature check ([ADR 0014](../adr/0014-identity-record-transport.md) section 2.4.1), so whether a node takes new
+accounts is not secret. A mailbox that the node accepted before is not a join: its refusals stay
+transport answers.
 
 A typed host is lower-cased once when it is parsed, so letter case alone never gives two pins, and a
 host that ends in a number but is not a dotted IPv4 address (`127.1`, `0x7f.0.0.1`, `1.2.3`) is refused, because the

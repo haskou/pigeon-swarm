@@ -100,17 +100,19 @@ fn the_spoken_words_of_the_test_language_are_fifteen_words_and_sixteen_labels() 
 
 #[test]
 fn one_missing_spoken_word_makes_the_whole_table_english() {
-    let without = source()
-        .lines()
-        .filter(|line| !line.starts_with("first-run-spoken-seven"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let catalogue = probe::with_source(&without);
-    let page = crate::text::Texts::new(catalogue, Language::PROBE);
-    let words = SpokenWords::of(&page);
-    assert_eq!(words.language(), Language::ENGLISH);
-    assert_eq!(words, SpokenWords::of(&english()));
-    // The label element carries the language of the table, so a screen reader
-    // reads the English words with English sounds.
-    assert_eq!(words.language().tag(), "en");
+    for missing in ["first-run-spoken-seven", "first-run-spoken-check-letter"] {
+        let without = source()
+            .lines()
+            .filter(|line| !line.starts_with(missing))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let catalogue = probe::with_source(&without);
+        let page = crate::text::Texts::new(catalogue, Language::PROBE);
+        let words = SpokenWords::of(&page);
+        assert_eq!(words.language(), Language::ENGLISH, "{missing}");
+        assert_eq!(words, SpokenWords::of(&english()), "{missing}");
+        // The label element carries the language of the table, so a screen
+        // reader reads the English words with English sounds.
+        assert_eq!(words.language().tag(), "en", "{missing}");
+    }
 }

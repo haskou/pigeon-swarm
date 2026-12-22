@@ -54,6 +54,7 @@ pub(super) fn seed_shown_view(state: SeedShown, flow: Flow, seed: Option<Element
                     GateTitle { text: words.plain(key::TITLE) }
                     NoticeBox { notice: warning }
                     GateText { text: words.plain(key::SHOWN_BODY) }
+                    p { class: "check-letters", "{words.plain(key::CHECK_LETTERS)}" }
                     div { class: "seed", {seed} }
                     p { class: "look-alikes", "{words.plain(key::LOOK_ALIKES)}" }
                     form {

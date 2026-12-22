@@ -13,7 +13,7 @@
 //! decision.
 
 use pigeon_sdk::{
-    HandleError, ProfileError,
+    HandleError, ProfileError, UnfinishedState,
     error::{SdkError, TransportError},
     handle::PublicationState,
     node_address::{ConnectFailure, NodeAddressError, ReachError},
@@ -25,9 +25,9 @@ use pigeon_sdk::{
 
 use super::sdk_first_run::node::reached_of;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, DifferentNode, Findability, FirstRecords, IdOrigin,
-    LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal,
-    PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
+    CharacterPlace, CreateFault, DifferentNode, Findability, IdOrigin, LowerTierChoice, MemorySize,
+    NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault,
+    SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -346,24 +346,31 @@ pub(super) const fn publish_fault(error: &SdkError) -> PublishFault {
     }
 }
 
-/// What a failed publication left, from the answer of the account library
-/// whether the identity can still sign the first records.
-pub(super) const fn first_records(can_sign_first_records: bool) -> FirstRecords {
-    if can_sign_first_records {
-        FirstRecords::NotSigned
-    } else {
-        FirstRecords::Signed
+/// Why the kept first records were not confirmed by a send, from the state the
+/// account library read after it and the error of the send.
+///
+/// The state decides first: with no records on this device there is nothing to
+/// send. A second try is offered for every error but the ones it cannot get
+/// past, and "damaged" is said only of a record that cannot be read.
+pub(super) const fn send_again_fault(state: &UnfinishedState, error: &SdkError) -> SendAgainFault {
+    match state {
+        UnfinishedState::NotSigned => SendAgainFault::NeverSigned,
+        UnfinishedState::Unconfirmed { .. } => match error {
+            SdkError::OwnDeviceRemoved => SendAgainFault::Unsendable(Unsendable::DeviceRemoved),
+            SdkError::KeptFirstRecordsDoNotMatch => {
+                SendAgainFault::Unsendable(Unsendable::RecordsDoNotMatch)
+            }
+            SdkError::CustodyLedgerMalformed => SendAgainFault::Unsendable(Unsendable::Damaged),
+            _ => SendAgainFault::NotConfirmed(publish_fault(error)),
+        },
     }
 }
 
 /// Why the account was not opened.
-pub(super) const fn session_fault(error: &HandleError) -> SessionFault {
-    match error {
-        HandleError::OpenFailed(profile) => match key_store(profile) {
-            KeyStore::Temporary => SessionFault::KeyStoreTemporary,
-            KeyStore::Lost | KeyStore::NotTheCause => SessionFault::Unclassified,
-        },
-        _ => SessionFault::Unclassified,
+pub(super) const fn session_fault(error: &ProfileError) -> SessionFault {
+    match key_store(error) {
+        KeyStore::Temporary => SessionFault::KeyStoreTemporary,
+        KeyStore::Lost | KeyStore::NotTheCause => SessionFault::Unclassified,
     }
 }
 
@@ -376,10 +383,10 @@ pub(super) enum OpenKind {
     TargetRefused,
     /// The profile changed between the check and the open.
     IncompleteCreation,
+    /// A record of the profile is stored and cannot be read.
+    Damaged,
     /// Any other refusal of the open.
     Other,
-    /// The account library failed after the open, or before it began.
-    NotOpenFailed,
 }
 
 /// Why an unlock did not open the account, from the refusal the library names
@@ -401,19 +408,17 @@ pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> 
         }
         (Some(UnlockRefusal::AdapterFault), _) => UnlockFault::KeyStoreAdapterFault,
         (Some(UnlockRefusal::KeyLost), _) => UnlockFault::KeyLost,
-        (None, OpenKind::Other | OpenKind::NotOpenFailed) => UnlockFault::Unclassified,
+        (None, OpenKind::Other) => UnlockFault::Unclassified,
         (None, OpenKind::AlreadyOpen) => UnlockFault::OpenElsewhere,
         (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
         (None, OpenKind::IncompleteCreation) => UnlockFault::IncompleteCreation,
+        (None, OpenKind::Damaged) => UnlockFault::Damaged,
     }
 }
 
 /// Why an unlock did not open the account.
-pub(super) const fn unlock_fault(error: &HandleError) -> UnlockFault {
-    match error {
-        HandleError::OpenFailed(profile) => classify(profile.unlock_refusal(), open_kind(profile)),
-        _ => classify(None, OpenKind::NotOpenFailed),
-    }
+pub(super) const fn unlock_fault(error: &ProfileError) -> UnlockFault {
+    classify(error.unlock_refusal(), open_kind(error))
 }
 
 /// The kind of a refused open.
@@ -422,6 +427,7 @@ const fn open_kind(error: &ProfileError) -> OpenKind {
         ProfileError::AlreadyOpen => OpenKind::AlreadyOpen,
         ProfileError::TargetRefused(_) => OpenKind::TargetRefused,
         ProfileError::IncompleteCreation => OpenKind::IncompleteCreation,
+        ProfileError::StoredRecordMalformed(_) => OpenKind::Damaged,
         _ => OpenKind::Other,
     }
 }

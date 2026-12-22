@@ -9,13 +9,12 @@ use crate::model::first_run::strings;
 use crate::model::first_run::{
     Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeForm, NodeFormEvent,
     NodePhase, NodeSite, Protect, ProtectForm, Refusal, Reveal, SeedGate, SeedHistory, Stage,
-    Welcome,
-    finishing::{Offered, can_start_again, offered_after},
+    Unlock, UnlockState, Welcome, finishing::can_start_again,
 };
-use crate::port::doubles::{account_number, node_address, reached_node};
+use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, FirstRecords, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
-    PublishFault, SessionFault, Tier,
+    AfterPublish, CreateFault, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
+    PublishFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unsendable,
 };
 
 /// The finishing stage in `state`.
@@ -36,17 +35,54 @@ fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> 
     })
 }
 
-/// The publication that ended in `fault` and left `records`.
-const fn published_with(fault: PublishFault, records: FirstRecords) -> Event {
+/// The publication that ended in `fault` and left `left`.
+const fn published_with(fault: PublishFault, left: AfterPublish) -> Event {
     Event::Finishing(FinishingEvent::Published(Err(PublishFailure {
         fault,
-        records,
+        left,
     })))
 }
 
-/// The publication that ended with the first records signed.
-const fn not_publishable(fault: PublishFault) -> Stage {
-    at(Finishing::NotPublishable { fault })
+/// An account whose records are signed for [`NODE`] and not confirmed.
+fn left_not_confirmed() -> Unfinished {
+    Unfinished::NotConfirmed {
+        node: node_address(NODE),
+    }
+}
+
+/// The screen of [`left_not_confirmed`] after `fault`, with `form` open.
+fn not_confirmed(fault: Option<PublishFault>, form: Option<NodeForm>) -> Stage {
+    at(Finishing::NotConfirmed {
+        fault,
+        node: node_address(NODE),
+        form,
+    })
+}
+
+/// The state while the kept records go to `address`.
+fn sending_to(address: &str) -> Stage {
+    at(Finishing::SendingAgain {
+        node: node_address(address),
+    })
+}
+
+/// The answer of a send of the kept records.
+const fn sent(answer: Result<Tier, SendAgainFault>) -> Event {
+    Event::Finishing(FinishingEvent::SentAgain(answer))
+}
+
+/// An event of the open node form.
+const fn on_form(event: NodeFormEvent) -> Event {
+    Event::Finishing(FinishingEvent::Node(event))
+}
+
+/// The unlock gate in `state`, for an account protected by the system login.
+const fn unlock_gate(state: UnlockState) -> Stage {
+    Stage::Unlock(Unlock {
+        tier: Some(Tier::SystemLogin),
+        state,
+        revealed: false,
+    })
 }
 
 /// Every event a person can cause on the finishing stage.
@@ -59,6 +95,9 @@ fn person_events() -> Vec<FinishingEvent> {
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::BackToStartPressed,
         FinishingEvent::ClosePressed,
+        FinishingEvent::SendAgainPressed,
+        FinishingEvent::OtherAddressPressed,
+        FinishingEvent::AddressBackPressed,
         FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
             OTHER_NODE.to_owned(),
         ))),
@@ -73,8 +112,10 @@ fn answers() -> Vec<FinishingEvent> {
         FinishingEvent::Published(Ok(())),
         FinishingEvent::Published(Err(PublishFailure {
             fault: PublishFault::Unreachable,
-            records: FirstRecords::NotSigned,
+            left: AfterPublish::CanPublish,
         })),
+        FinishingEvent::SentAgain(Ok(Tier::PasswordOnly)),
+        FinishingEvent::SentAgain(Err(SendAgainFault::NeverSigned)),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::Node(NodeFormEvent::Reached(Ok(reached_node(OTHER_NODE)))),
@@ -88,7 +129,11 @@ const fn waits_for(state: &Finishing, event: &FinishingEvent) -> bool {
         (state, event),
         (Finishing::Creating, FinishingEvent::ProfileCreated(_))
             | (Finishing::Publishing, FinishingEvent::Published(_))
-            | (Finishing::Opening, FinishingEvent::SessionOpened(_))
+            | (
+                Finishing::Opening | Finishing::OpeningSent,
+                FinishingEvent::SessionOpened(_)
+            )
+            | (Finishing::SendingAgain { .. }, FinishingEvent::SentAgain(_))
     )
 }
 
@@ -283,35 +328,291 @@ fn a_published_account_is_opened() {
 }
 
 #[test]
-fn what_a_failed_publication_offers_follows_what_it_left_signed() {
-    assert_eq!(offered_after(FirstRecords::NotSigned), Offered::AnAddress);
+fn a_failed_publication_goes_on_from_what_the_disk_holds() {
+    for fault in PUBLISH_FAULTS {
+        let cases = [
+            // The address that was used, to try again or to change.
+            (
+                AfterPublish::CanPublish,
+                node_fault(fault, NODE, None),
+                Effect::None,
+            ),
+            (
+                AfterPublish::Unfinished(left_not_confirmed()),
+                not_confirmed(Some(fault), None),
+                Effect::None,
+            ),
+            (
+                AfterPublish::Unfinished(Unfinished::NeverSigned),
+                at(Finishing::NeverSigned),
+                Effect::None,
+            ),
+            // The node had confirmed it: the account is opened.
+            (
+                AfterPublish::Confirmed,
+                at(Finishing::OpeningSent),
+                Effect::OpenSession,
+            ),
+            // Nobody knows: the gate reads the folder again.
+            (
+                AfterPublish::NotRead(UnlockFault::Damaged),
+                unlock_gate(UnlockState::Damaged),
+                Effect::None,
+            ),
+            (
+                AfterPublish::NotRead(UnlockFault::Unclassified),
+                unlock_gate(UnlockState::Unclassified),
+                Effect::None,
+            ),
+        ];
+        for (left, stage, expected) in cases {
+            let mut flow = flow_with(
+                at(Finishing::Publishing),
+                with_node().tier_set(Tier::SystemLogin),
+            );
+            let effect = moved(&mut flow, published_with(fault, left.clone()));
+            assert_eq!(effect, expected, "{fault:?} {left:?}");
+            assert_eq!(flow.stage(), &stage, "{fault:?} {left:?}");
+        }
+    }
+}
+
+#[test]
+fn the_kept_records_go_out_on_the_press_only() {
+    // The press sends them to the address of the screen.
+    let mut flow = flow(not_confirmed(None, None));
     assert_eq!(
-        offered_after(FirstRecords::Signed),
-        Offered::NoPublishAction
+        moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::SendAgainPressed)
+        ),
+        Effect::SendAgain(node_address(NODE))
+    );
+    assert_eq!(flow.stage(), &sending_to(NODE));
+    // No other event of that screen sends anything.
+    for event in person_events().into_iter().chain(answers()) {
+        if event == FinishingEvent::SendAgainPressed {
+            continue;
+        }
+        let mut flow = flow_with(not_confirmed(None, None), with_node());
+        match flow.apply(Event::Finishing(event.clone())) {
+            crate::model::first_run::Outcome::Moved(effect) => {
+                assert_eq!(event, FinishingEvent::OtherAddressPressed);
+                assert_eq!(effect, Effect::None);
+            }
+            crate::model::first_run::Outcome::Refused(refusal) => {
+                let expected = if event == FinishingEvent::ClosePressed {
+                    Refusal::NotBuilt(strings::finishing::CLOSE_APP)
+                } else {
+                    Refusal::Unexpected
+                };
+                assert_eq!(refusal, expected, "{event:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_send_the_node_did_not_confirm_offers_both_ways_again_with_its_cause() {
+    for fault in PUBLISH_FAULTS {
+        let mut flow = flow(sending_to(NODE));
+        let effect = moved(&mut flow, sent(Err(SendAgainFault::NotConfirmed(fault))));
+        assert_eq!(effect, Effect::None, "no send by itself: {fault:?}");
+        assert_eq!(flow.stage(), &not_confirmed(Some(fault), None), "{fault:?}");
+    }
+}
+
+/// Checks that `stage` takes no press and no answer: nothing is sent, and the
+/// one control is the close, which is not built yet.
+#[track_caller]
+fn assert_offers_no_send(stage: &Stage) {
+    for event in person_events().into_iter().chain(answers()) {
+        let mut flow = flow_with(stage.clone(), with_node());
+        let expected = if event == FinishingEvent::ClosePressed {
+            Refusal::NotBuilt(strings::finishing::CLOSE_APP)
+        } else {
+            Refusal::Unexpected
+        };
+        assert_eq!(
+            refused(&mut flow, Event::Finishing(event.clone())),
+            expected,
+            "{stage:?} {event:?}"
+        );
+    }
+}
+
+/// Checks that the answer `why` of a send leads to a screen that offers none.
+#[track_caller]
+fn assert_a_send_ends_for_good(why: Unsendable) {
+    let mut flow = flow(sending_to(NODE));
+    let effect = moved(&mut flow, sent(Err(SendAgainFault::Unsendable(why))));
+    assert_eq!(effect, Effect::None, "nothing is removed: {why:?}");
+    let stage = at(Finishing::Unsendable {
+        why,
+        node: node_address(NODE),
+    });
+    assert_eq!(flow.stage(), &stage, "{why:?}");
+    assert_offers_no_send(&stage);
+}
+
+#[test]
+fn a_removed_device_offers_no_send() {
+    assert_a_send_ends_for_good(Unsendable::DeviceRemoved);
+}
+
+#[test]
+fn records_that_cannot_be_sent_any_more_offer_no_send() {
+    assert_a_send_ends_for_good(Unsendable::RecordsDoNotMatch);
+    assert_a_send_ends_for_good(Unsendable::Damaged);
+}
+
+#[test]
+fn a_never_signed_account_offers_no_send() {
+    let mut flow = flow(sending_to(NODE));
+    assert_eq!(
+        moved(&mut flow, sent(Err(SendAgainFault::NeverSigned))),
+        Effect::None
+    );
+    assert_eq!(flow.stage(), &at(Finishing::NeverSigned));
+    assert_offers_no_send(&at(Finishing::NeverSigned));
+}
+
+#[test]
+fn an_account_the_backend_no_longer_holds_asks_for_the_password_again() {
+    let mut flow = flow_with(sending_to(NODE), with_node().tier_set(Tier::SystemLogin));
+    assert_eq!(
+        moved(&mut flow, sent(Err(SendAgainFault::Closed))),
+        Effect::None
+    );
+    assert_eq!(
+        flow.stage(),
+        &unlock_gate(UnlockState::Form { problem: None })
+    );
+    assert_eq!(flow.session().node(), None);
+}
+
+#[test]
+fn a_confirmed_account_is_opened_and_keeps_the_node_it_was_sent_to() {
+    // After a restart the session knows no node: the one that confirmed the
+    // account is the one the names and the app use.
+    let mut flow = flow(sending_to(OTHER_NODE));
+    assert_eq!(
+        moved(&mut flow, sent(Ok(Tier::SystemLogin))),
+        Effect::OpenSession
+    );
+    assert_eq!(flow.stage(), &at(Finishing::OpeningSent));
+    assert_eq!(flow.session().tier(), Some(Tier::SystemLogin));
+    assert_eq!(flow.session().node(), Some(&node_address(OTHER_NODE)));
+    moved(
+        &mut flow,
+        Event::Finishing(FinishingEvent::SessionOpened(Ok(account_number(NUMBER)))),
+    );
+    assert!(matches!(flow.stage(), Stage::Names(_)));
+}
+
+#[test]
+fn a_confirmed_account_that_does_not_open_asks_for_the_password_and_says_why() {
+    for fault in SESSION_FAULTS {
+        let mut flow = flow_with(
+            at(Finishing::OpeningSent),
+            with_node().tier_set(Tier::SystemLogin),
+        );
+        let effect = moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::SessionOpened(Err(fault))),
+        );
+        assert_eq!(effect, Effect::None, "{fault:?}");
+        assert_eq!(flow.stage(), &unlock_gate(UnlockState::FormAfterSend));
+    }
+}
+
+#[test]
+fn another_address_of_the_same_node_is_checked_shown_saved_and_then_sent_to() {
+    // The node every test answer proves, at two addresses.
+    let kept = format!("/ip4/127.0.0.1/tcp/1/p2p/{PLANTED_NODE_ID}");
+    let moved_node = format!("/ip4/127.0.0.1/tcp/9/p2p/{PLANTED_NODE_ID}");
+    let state = |form| {
+        at(Finishing::NotConfirmed {
+            fault: Some(PublishFault::Unreachable),
+            node: node_address(&kept),
+            form,
+        })
+    };
+    let mut flow = flow(state(None));
+    assert_eq!(
+        moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::OtherAddressPressed)
+        ),
+        Effect::None
+    );
+    // The field starts with the address of the kept records.
+    assert_eq!(flow.stage(), &state(Some(node_form(&kept, None))));
+    let typed = NodeEntry::typed(moved_node.clone());
+    assert_eq!(
+        moved(&mut flow, on_form(NodeFormEvent::Submitted(typed.clone()))),
+        Effect::CheckNode(NodeSite::Retry, typed)
+    );
+    assert_eq!(
+        moved(
+            &mut flow,
+            on_form(NodeFormEvent::Reached(Ok(reached_node(&moved_node))))
+        ),
+        Effect::None
+    );
+    assert_eq!(
+        moved(&mut flow, on_form(NodeFormEvent::UsePressed)),
+        Effect::SaveNode(NodeSite::Retry, reached_node(&moved_node))
+    );
+    assert_eq!(
+        moved(&mut flow, on_form(NodeFormEvent::Saved(Ok(())))),
+        Effect::SendAgain(node_address(&moved_node))
+    );
+    assert_eq!(flow.stage(), &sending_to(&moved_node));
+}
+
+#[test]
+fn another_node_is_refused_on_the_form_before_anything_is_saved() {
+    let checking = NodeForm {
+        entry: NodeEntry::typed(OTHER_NODE.to_owned()),
+        phase: NodePhase::Checking,
+    };
+    let mut flow = flow(not_confirmed(None, Some(checking)));
+    assert_eq!(
+        moved(
+            &mut flow,
+            on_form(NodeFormEvent::Reached(Ok(reached_node(OTHER_NODE))))
+        ),
+        Effect::None
+    );
+    let refused_form = node_form(OTHER_NODE, Some(NodeRefusal::IdChanged));
+    assert_eq!(flow.stage(), &not_confirmed(None, Some(refused_form)));
+    // There is no node on the form to use.
+    assert_eq!(
+        refused(&mut flow, on_form(NodeFormEvent::UsePressed)),
+        Refusal::Unexpected
     );
 }
 
 #[test]
-fn every_fault_of_the_publication_is_offered_by_what_it_left_signed() {
-    for fault in PUBLISH_FAULTS {
-        for records in [FirstRecords::NotSigned, FirstRecords::Signed] {
-            let mut flow = flow_with(at(Finishing::Publishing), with_node());
-            let effect = moved(&mut flow, published_with(fault, records));
-            let (stage, expected) = match offered_after(records) {
-                // The address that was used, to try again or to change.
-                Offered::AnAddress => (node_fault(fault, NODE, None), Effect::None),
-                // The setup ends: the backend drops what it holds at once.
-                Offered::NoPublishAction => (not_publishable(fault), Effect::CancelSetup),
-            };
-            assert_eq!(effect, expected, "{fault:?} {records:?}");
-            assert_eq!(flow.stage(), &stage, "{fault:?} {records:?}");
-            if records == FirstRecords::Signed {
-                // The one effect is the cancel, which drops the password,
-                // the seed and the identity and deletes no file; nothing
-                // after it offers a publish.
-                assert_no_publish_action_is_taken(fault);
-            }
-        }
+fn back_from_the_other_address_shows_the_account_again_and_waits_for_a_check() {
+    let back = || Event::Finishing(FinishingEvent::AddressBackPressed);
+    let form = |phase| NodeForm {
+        entry: NodeEntry::typed(NODE.to_owned()),
+        phase,
+    };
+    let fault = Some(PublishFault::Refused);
+    for phase in [
+        NodePhase::Typing { problem: None },
+        NodePhase::Reached(reached_node(NODE)),
+    ] {
+        let mut flow = flow(not_confirmed(fault, Some(form(phase))));
+        assert_eq!(moved(&mut flow, back()), Effect::None);
+        assert_eq!(flow.stage(), &not_confirmed(fault, None));
+    }
+    for phase in [NodePhase::Checking, NodePhase::Saving(reached_node(NODE))] {
+        let mut flow = flow(not_confirmed(fault, Some(form(phase))));
+        assert_eq!(refused(&mut flow, back()), Refusal::Busy);
     }
 }
 
@@ -320,7 +621,7 @@ fn an_unreachable_node_before_signing_offers_this_node_and_another() {
     let mut flow = flow_with(at(Finishing::Publishing), with_node());
     let effect = moved(
         &mut flow,
-        published_with(PublishFault::Unreachable, FirstRecords::NotSigned),
+        published_with(PublishFault::Unreachable, AfterPublish::CanPublish),
     );
     assert_eq!(effect, Effect::None);
     assert_eq!(
@@ -373,24 +674,6 @@ fn an_unreachable_node_before_signing_offers_this_node_and_another() {
         ),
         Effect::CheckNode(NodeSite::Retry, other)
     );
-}
-
-/// The refusal of every press and answer that would send the account again.
-#[track_caller]
-fn assert_no_publish_action_is_taken(fault: PublishFault) {
-    for event in person_events().into_iter().chain(answers()) {
-        let mut flow = flow_with(not_publishable(fault), with_node());
-        let expected = if event == FinishingEvent::ClosePressed {
-            Refusal::NotBuilt(strings::finishing::CLOSE_APP)
-        } else {
-            Refusal::Unexpected
-        };
-        assert_eq!(
-            refused(&mut flow, Event::Finishing(event.clone())),
-            expected,
-            "{fault:?} {event:?}"
-        );
-    }
 }
 
 #[test]

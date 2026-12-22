@@ -12,9 +12,10 @@
 
 /// The classes of the elements whose text is data of a person or of an
 /// account, not words of the client.
-const DATA_CLASSES: [&str; 7] = [
+const DATA_CLASSES: [&str; 8] = [
     "avatar",
     "seed-chars",
+    "seed-check",
     "found-fingerprint",
     "card-text",
     "message-body",

@@ -7,7 +7,7 @@
 
 use pigeon_sdk::{UnlockBudget, new_device_draft::ProfileEnvironment};
 
-use super::Worker;
+use super::{Reach, Worker};
 use crate::backend::settings::{LibrarySettings, parse};
 
 #[test]
@@ -28,6 +28,7 @@ fn the_worker_keeps_the_unlock_budget_of_the_settings_file_not_the_default() {
         None,
         budget,
         ProfileEnvironment::for_open,
+        Reach::of_the_product(),
     );
 
     assert_eq!(worker.unlock_budget, budget);

@@ -4,7 +4,8 @@
 //! profiles (Argon2id at the test cost of the commands, `profile_environment`).
 //! The giving up of a leftover and of a stuck profile is in `settle_exits`,
 //! `send` in `send_to_a_card`, `resend` in `resend_queued`, the warning of
-//! `create-identity` about rejected prekeys in `prekey_warning`, the re-check of
+//! `create-identity` about rejected prekeys in `prekey_warning`, its failed first send in
+//! `first_send_failure`, the re-check of
 //! the own device list that `receive` drives in `receive_recheck`, the read of a
 //! message at its notice in `receive_notice`, and the rotation of the own
 //! mailbox that it drives in `receive_rotation`. The fixture is
@@ -378,6 +379,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
+mod first_send_failure;
 mod handoff;
 mod linking;
 mod linking_cancel;
@@ -385,6 +387,7 @@ mod linking_wait;
 mod prekey_warning;
 mod receive_notice;
 mod receive_recheck;
+mod resend_first_publication;
 mod resend_queued;
 mod seam;
 mod send_to_a_card;

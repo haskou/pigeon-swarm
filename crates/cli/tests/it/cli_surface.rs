@@ -38,9 +38,10 @@ const NODE_ADDRESS: &str =
 /// `publish-device-list` takes only the profile, the node and the password file),
 /// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
 /// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
-/// `node-id`, which takes one `name:port` and no flag, and `accept-invitation`, whose invitation is
-/// a path or `-` and never text.
-const COMMANDS: [&str; 16] = [
+/// `node-id`, which takes one `name:port` and no flag, `accept-invitation`, whose invitation is
+/// a path or `-` and never text, and `resend-first-publication`, which takes the profile and at
+/// most another address of the node, and no seed, device or password argument.
+const COMMANDS: [&str; 17] = [
     "send",
     "resend",
     "receive",
@@ -57,6 +58,7 @@ const COMMANDS: [&str; 16] = [
     "history-retention",
     "node-id",
     "accept-invitation",
+    "resend-first-publication",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -492,6 +494,31 @@ fn node_id_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `resend-first-publication`.
+fn resend_first_publication_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["resend-first-publication"],
+        vec!["resend-first-publication", "--profile", "p", "--seed", "x"],
+        vec![
+            "resend-first-publication",
+            "--profile",
+            "p",
+            "--device",
+            "1",
+        ],
+        vec!["resend-first-publication", "--profile", "p", "--node"],
+        vec![
+            "resend-first-publication",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--node",
+            NODE_ADDRESS,
+        ],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -523,6 +550,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(forget_key_store_attempts_refusals());
     cases.extend(history_refusals());
     cases.extend(node_id_refusals());
+    cases.extend(resend_first_publication_refusals());
     cases
 }
 

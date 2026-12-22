@@ -23,9 +23,9 @@ use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, MemorySize, NamesFault,
+    AfterPublish, CreateFault, DisplayName, Findability, FirstRunBackend, MemorySize, NamesFault,
     NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
-    SessionFault, Tier, UsernameText,
+    SessionFault, Tier, Unsendable, UsernameText,
 };
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -292,15 +292,81 @@ fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> 
     })
 }
 
-/// The publication that failed with `fault` after the first records were
-/// signed.
-const fn not_publishable(fault: PublishFault) -> Stage {
-    Stage::Finishing(Finishing::NotPublishable { fault })
+/// An account signed for [`NODE`] and not confirmed, after `fault`.
+fn not_confirmed(fault: Option<PublishFault>) -> Stage {
+    Stage::Finishing(Finishing::NotConfirmed {
+        fault,
+        node: node_address(NODE),
+        form: None,
+    })
 }
 
-/// The answer of a publication that failed with `fault` and left `records`.
-const fn publish_failure(fault: PublishFault, records: FirstRecords) -> PublishFailure {
-    PublishFailure { fault, records }
+/// The form for another address of the node of [`not_confirmed`].
+fn other_address(form: NodeForm) -> Stage {
+    Stage::Finishing(Finishing::NotConfirmed {
+        fault: None,
+        node: node_address(NODE),
+        form: Some(form),
+    })
+}
+
+/// An account whose records can never be sent again.
+fn unsendable(why: Unsendable) -> Stage {
+    Stage::Finishing(Finishing::Unsendable {
+        why,
+        node: node_address(NODE),
+    })
+}
+
+/// The answer of a publication that failed with `fault` and left `left`.
+const fn publish_failure(fault: PublishFault, left: AfterPublish) -> PublishFailure {
+    PublishFailure { fault, left }
+}
+
+/// Every state of an account that is not finished, but the ones of the form
+/// for another address.
+fn unfinished_states() -> Vec<(String, Stage, Session)> {
+    let mut all: Vec<(String, Stage, Session)> = std::iter::once(None)
+        .chain(PUBLISH_FAULTS.map(Some))
+        .map(|fault| (format!("not confirmed {fault:?}"), not_confirmed(fault)))
+        .chain(UNSENDABLE.map(|why| (format!("unsendable {why:?}"), unsendable(why))))
+        .chain([
+            (
+                "sending again".to_owned(),
+                Stage::Finishing(Finishing::SendingAgain {
+                    node: node_address(NODE),
+                }),
+            ),
+            (
+                "opening what was sent".to_owned(),
+                Stage::Finishing(Finishing::OpeningSent),
+            ),
+            (
+                "never signed".to_owned(),
+                Stage::Finishing(Finishing::NeverSigned),
+            ),
+        ])
+        .map(|(name, stage)| (name, stage, created(Tier::PasswordOnly)))
+        .collect();
+    for (name, phase) in [
+        ("typing", NodePhase::Typing { problem: None }),
+        (
+            "refused",
+            NodePhase::Typing {
+                problem: Some(NodeRefusal::IdChanged),
+            },
+        ),
+        ("checking", NodePhase::Checking),
+        ("reached", NodePhase::Reached(reached_node(NODE))),
+        ("saving", NodePhase::Saving(reached_node(NODE))),
+    ] {
+        all.push((
+            format!("other address {name}"),
+            other_address(node_form(NODE, phase)),
+            created(Tier::PasswordOnly),
+        ));
+    }
+    all
 }
 
 /// What a person typed on the names form.
@@ -565,12 +631,8 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
             node_fault(fault, NODE, None),
             created(Tier::PasswordOnly),
         ));
-        states.push((
-            format!("publish signed {fault:?}"),
-            not_publishable(fault),
-            created(Tier::PasswordOnly),
-        ));
     }
+    states.extend(unfinished_states());
     states.extend(node_form_states());
     for fault in SESSION_FAULTS {
         states.push((
@@ -679,6 +741,13 @@ const PUBLISH_FAULTS: [PublishFault; 6] = [
     PublishFault::RegistrationClosed,
 ];
 
+/// Every reason the kept records can never be sent again.
+const UNSENDABLE: [Unsendable; 3] = [
+    Unsendable::RecordsDoNotMatch,
+    Unsendable::DeviceRemoved,
+    Unsendable::Damaged,
+];
+
 /// Every fault of the open.
 const SESSION_FAULTS: [SessionFault; 2] =
     [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
@@ -756,6 +825,11 @@ fn the_lists_of_variants_hold_every_variant() {
             | PublishFault::NotServedBack
             | PublishFault::RegistrationClosed
             | PublishFault::Unclassified => {}
+        }
+    }
+    for why in UNSENDABLE {
+        match why {
+            Unsendable::RecordsDoNotMatch | Unsendable::DeviceRemoved | Unsendable::Damaged => {}
         }
     }
     for fault in SESSION_FAULTS {

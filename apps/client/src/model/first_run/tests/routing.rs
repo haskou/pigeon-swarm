@@ -18,9 +18,10 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, Findability, FirstRecords, GroupCheck, LowerTierChoice, MemorySize, NamesFault,
+    AfterPublish, CreateFault, Findability, GroupCheck, LowerTierChoice, MemorySize, NamesFault,
     NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SessionFault, Tier, UnlockFault, Unlocked,
+    PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unlocked,
+    Unsendable,
 };
 use crate::secret::{AnswerShape, PasswordVerdict};
 
@@ -161,9 +162,21 @@ fn late_stages() -> Vec<Stage> {
             fault: PublishFault::Unreachable,
             form: node_form(NODE, None),
         }),
-        Stage::Finishing(Finishing::NotPublishable {
-            fault: PublishFault::Refused,
+        not_confirmed(None),
+        not_confirmed(Some(node_form(NODE, None))),
+        not_confirmed(Some(NodeForm {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            phase: NodePhase::Checking,
+        })),
+        Stage::Finishing(Finishing::SendingAgain {
+            node: node_address(NODE),
         }),
+        Stage::Finishing(Finishing::OpeningSent),
+        Stage::Finishing(Finishing::Unsendable {
+            why: Unsendable::DeviceRemoved,
+            node: node_address(NODE),
+        }),
+        Stage::Finishing(Finishing::NeverSigned),
         Stage::Finishing(Finishing::OpenFailed(SessionFault::Unclassified)),
         Stage::Names(Names {
             phase: NamesPhase::Editing {
@@ -180,6 +193,15 @@ fn late_stages() -> Vec<Stage> {
         ready(ReadyPhase::Failed(OpenAppFault::Unclassified)),
         ready(ReadyPhase::Opened),
     ]
+}
+
+/// An account its node did not confirm, with `form` open.
+fn not_confirmed(form: Option<NodeForm>) -> Stage {
+    Stage::Finishing(Finishing::NotConfirmed {
+        fault: None,
+        node: node_address(NODE),
+        form,
+    })
 }
 
 /// The last screen of [`full_session`], at `phase`.
@@ -206,6 +228,7 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPasswordAfterOneAttempt),
         },
+        UnlockState::FormAfterSend,
         UnlockState::FormTryAnyway {
             needed: NEEDED,
             available: AVAILABLE,
@@ -223,6 +246,7 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::KeyStoreTemporary,
         UnlockState::KeyStoreAdapterFault,
         UnlockState::KeyLost,
+        UnlockState::Damaged,
         UnlockState::OpenElsewhere,
         UnlockState::TargetRefused,
         UnlockState::Unclassified,
@@ -267,6 +291,7 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockFault::KeyStoreTemporary,
         UnlockFault::KeyStoreAdapterFault,
         UnlockFault::KeyLost,
+        UnlockFault::Damaged,
         UnlockFault::OpenElsewhere,
         UnlockFault::TargetRefused,
         UnlockFault::IncompleteCreation,
@@ -284,6 +309,13 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockEvent::LinkPressed,
         UnlockEvent::ClosePressed,
         UnlockEvent::Answered(Ok(unlocked)),
+        UnlockEvent::FoundUnfinished(
+            Unfinished::NotConfirmed {
+                node: node_address(NODE),
+            },
+            Tier::PasswordOnly,
+        ),
+        UnlockEvent::FoundUnfinished(Unfinished::NeverSigned, Tier::PasswordOnly),
         UnlockEvent::AppOpened(Ok(())),
         UnlockEvent::AppOpened(Err(OpenAppFault::NotOpen)),
         UnlockEvent::AppOpened(Err(OpenAppFault::Unclassified)),
@@ -367,7 +399,7 @@ fn seed_events() -> Vec<Event> {
     ];
     all.extend(
         [
-            CheckEvent::Submitted(AnswerShape::FourCharacters),
+            CheckEvent::Submitted(AnswerShape::WholeGroup),
             CheckEvent::Submitted(AnswerShape::Malformed),
             CheckEvent::Checked(Ok(GroupCheck::Matched)),
             CheckEvent::Checked(Ok(GroupCheck::Mismatch)),
@@ -401,8 +433,10 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::Published(Ok(())),
         FinishingEvent::Published(Err(PublishFailure {
             fault: PublishFault::Unreachable,
-            records: FirstRecords::NotSigned,
+            left: AfterPublish::CanPublish,
         })),
+        FinishingEvent::SentAgain(Ok(Tier::PasswordOnly)),
+        FinishingEvent::SentAgain(Err(SendAgainFault::NeverSigned)),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::NewSeedPressed,
@@ -411,6 +445,9 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::LowerTierConfirmed,
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::ClosePressed,
+        FinishingEvent::SendAgainPressed,
+        FinishingEvent::OtherAddressPressed,
+        FinishingEvent::AddressBackPressed,
         FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
             OTHER_NODE.to_owned(),
         ))),
@@ -527,12 +564,47 @@ fn a_refused_event_changes_neither_the_stage_nor_the_session() {
 fn only_a_matched_group_on_the_check_leads_into_the_creation() {
     let matched = Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched)));
     let mut seen = 0;
+    let mut found = 0;
     for trial in trials() {
         let was_finishing = matches!(trial.before.stage(), Stage::Finishing(_));
         let is_finishing = matches!(trial.after.stage(), Stage::Finishing(_));
         if is_finishing && !was_finishing {
+            if matches!(trial.before.stage(), Stage::Unlock(_)) {
+                // The one other way in: an unlock that found an account that
+                // is not finished. It leads to its screen and starts nothing.
+                assert!(matches!(
+                    trial.event,
+                    Event::Unlock(UnlockEvent::FoundUnfinished(..))
+                ));
+                assert!(matches!(
+                    trial.after.stage(),
+                    Stage::Finishing(Finishing::NotConfirmed { .. } | Finishing::NeverSigned)
+                ));
+                assert_eq!(
+                    trial.outcome,
+                    Outcome::Moved(crate::model::first_run::Effect::None)
+                );
+                found += 1;
+                continue;
+            }
             assert!(matches!(trial.before.stage(), Stage::CheckNotes(_)));
             assert_eq!(trial.event, matched);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+    assert!(found > 0);
+}
+
+#[test]
+fn the_kept_records_are_sent_only_by_a_press_or_a_node_the_person_used() {
+    let mut seen = 0;
+    for trial in trials() {
+        if let Outcome::Moved(crate::model::first_run::Effect::SendAgain(_)) = trial.outcome {
+            assert_eq!(
+                trial.event,
+                Event::Finishing(FinishingEvent::SendAgainPressed)
+            );
             seen += 1;
         }
     }
@@ -593,7 +665,7 @@ fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Ready)),
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::EdgeSpace)),
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Mismatch)),
-        Event::Check(CheckEvent::Submitted(AnswerShape::FourCharacters)),
+        Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)),
         Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
         Event::Unlock(UnlockEvent::Submitted),
     ];

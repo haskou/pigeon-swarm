@@ -120,8 +120,14 @@ pub enum Control {
     FinishingNodeUse,
     /// Open failed: "Try again".
     FinishingRetry,
-    /// Account signed and not confirmed by the node: "Close Pigeon Swarm".
+    /// Account that is not finished: "Close Pigeon Swarm".
     FinishingClose,
+    /// Account not confirmed by the node: "Try this node again".
+    FinishingSendAgain,
+    /// Account not confirmed by the node: "This node has another address".
+    FinishingOtherAddress,
+    /// The form for another address of the node: "Back".
+    FinishingAddressBack,
     /// How people see you: "Done", with the names form.
     NamesDone,
     /// Account ready: "Open Pigeon Swarm".
@@ -144,7 +150,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 51] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -184,6 +190,9 @@ impl Control {
         Self::FinishingNodeUse,
         Self::FinishingRetry,
         Self::FinishingClose,
+        Self::FinishingSendAgain,
+        Self::FinishingOtherAddress,
+        Self::FinishingAddressBack,
         Self::NamesDone,
         Self::ReadyOpen,
         Self::UnlockSubmit,
@@ -238,6 +247,9 @@ impl Control {
             Self::FinishingNodeUse => "finishing-node-use",
             Self::FinishingRetry => "finishing-retry",
             Self::FinishingClose => "finishing-close",
+            Self::FinishingSendAgain => "finishing-send-again",
+            Self::FinishingOtherAddress => "finishing-other-address",
+            Self::FinishingAddressBack => "finishing-address-back",
             Self::NamesDone => "names-done",
             Self::ReadyOpen => "ready-open",
             Self::UnlockSubmit => "unlock-submit",
@@ -381,6 +393,9 @@ fn dispatch(
         | Control::FinishingNodeUse
         | Control::FinishingRetry
         | Control::FinishingClose
+        | Control::FinishingSendAgain
+        | Control::FinishingOtherAddress
+        | Control::FinishingAddressBack
         | Control::ReadyOpen
         | Control::UnlockRetry
         | Control::UnlockTryAnyway
@@ -444,6 +459,9 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
         // Not built yet: close the app from this screen.
         Control::FinishingClose => Event::Finishing(FinishingEvent::ClosePressed),
+        Control::FinishingSendAgain => Event::Finishing(FinishingEvent::SendAgainPressed),
+        Control::FinishingOtherAddress => Event::Finishing(FinishingEvent::OtherAddressPressed),
+        Control::FinishingAddressBack => Event::Finishing(FinishingEvent::AddressBackPressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),

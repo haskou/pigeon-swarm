@@ -146,13 +146,13 @@ pub enum SdkError {
     /// (ADR 0021 section 2.3). The node does not say why.
     #[error("the node refused the mailbox registration, also after a rotation")]
     RegistrationRefused,
-    /// The node answered `REGISTRATION_CLOSED` to the first registration of the mailbox at that
-    /// node: it takes no new mailbox from this device (its admission is closed, or the token the
-    /// device held is not one it accepts; a node says one answer for both). The answer came on
-    /// the authenticated connection, after the signature of the record was checked, so only a
-    /// device that tried to join sees it (ADR 0021 section 2.3.1); there is no query for it
-    /// before the attempt.
-    #[error("the node takes no new mailbox")]
+    /// The node answered `REGISTRATION_CLOSED` to the first publication of an account (its owner
+    /// takes no new account, ADR 0014 section 2.4.1; the kept records stay unconfirmed) or to the
+    /// first registration of a mailbox at that node (its admission is closed, or it does not
+    /// accept the token the device held: one answer for both, ADR 0021 section 2.3.1). For a
+    /// mailbox the answer follows the check of the signed record. For an account the node answers
+    /// before it checks a signature (ADR 0014 section 2.4.1), so this policy is not secret.
+    #[error("the node takes no new account or mailbox from this device: RegistrationClosed")]
     RegistrationClosed,
     /// A public invitation was refused by its reader: a cap, the canonical
     /// form, the shape of an entry or the expiry. The text says only that the
@@ -281,6 +281,17 @@ pub enum SdkError {
     /// 2.13). Nothing was signed or sent by the refused publication.
     #[error("the first records of this account were already signed in this run")]
     FirstRecordsAlreadySigned,
+    /// The profile keeps no first records to send again: its first records were
+    /// never signed, are confirmed already, or the profile was made by a
+    /// recovery or a linking (ADR 0014 section 2.9.1). Nothing was sent.
+    #[error("the profile keeps no first records to send again")]
+    FirstRecordsNotKept,
+    /// The kept first records do not match this profile: a record does not verify
+    /// for the account and device, the batch is not signed for the kept node, or
+    /// a private prekey it names is not held (ADR 0014 section 2.9.1). Also a
+    /// kept publication that does not decode. Nothing was sent.
+    #[error("the kept first records do not match this profile; nothing was sent")]
+    KeptFirstRecordsDoNotMatch,
     /// This device was removed from the account (the own key is revoked in
     /// the observed set, ADR 0027 section 2.4): it signs no `DeviceList` and
     /// sends nothing for the account. It keeps its data and can link again

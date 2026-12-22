@@ -48,6 +48,7 @@ fn opens_with(directory: &tempfile::TempDir, password: &str) -> bool {
     open_profile(
         &args(directory, None),
         &mut from_stdin(&format!("{password}\nm"), true),
+        Needs::ProfileOnly,
     )
     .is_ok()
 }
@@ -217,6 +218,7 @@ fn after_a_change_the_old_password_opens_nothing() {
     let refused = open_profile(
         &args(&directory, None),
         &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+        Needs::ProfileOnly,
     );
 
     assert!(is_wrong_password_or_factor(&refused));

@@ -4,9 +4,10 @@
 //! at its production cost, a real `SQLCipher` file) and read no seed. They make
 //! no profile: `create-identity` and `recover` do.
 //!
-//! Every run here fails on purpose at the contact card, which does not exist:
-//! that error comes after the profile was opened, so it proves how far the run
-//! got without needing a node.
+//! Every run here fails on purpose at the refusal of a profile that never signed
+//! its first records (these profiles are made without a node): that error comes
+//! after the profile was opened and before any connection or card, so it proves
+//! how far the run got without needing a node.
 //!
 //! The canary of the product cost is here too: a key file the binary writes
 //! carries the production Argon2id tuple, while the unit tests of the crate open
@@ -39,6 +40,8 @@ const PASSWORD: &str = "PROFILE-PASSWORD-MARKER correct horse";
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 const OTHER_SEED: &str = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// What the refusal of a profile that never signed its first records says.
+const NEVER_SIGNED: &str = "never signed its first records";
 const MISSING_CARD: &str = "/nonexistent/missing-profile-case.card";
 
 /// Makes the profile of the account of `SEED` under `PASSWORD` the way
@@ -95,10 +98,10 @@ fn assert_no_secret_in(output: &Output) {
     );
 }
 
-fn assert_reached_the_card(output: &Output) {
+fn assert_reached_the_refusal(output: &Output) {
     let stderr = stderr_of(output);
     assert!(!output.status.success());
-    assert!(stderr.contains(MISSING_CARD), "{stderr}");
+    assert!(stderr.contains(NEVER_SIGNED), "{stderr}");
     assert_no_secret_in(output);
 }
 
@@ -110,7 +113,7 @@ fn a_run_opens_a_made_profile_with_the_password_alone_and_creates_nothing() {
     made_profile(&profile);
     let stdin = format!("{PASSWORD}\nthe message");
 
-    assert_reached_the_card(&send(&profile, None, &stdin));
+    assert_reached_the_refusal(&send(&profile, None, &stdin));
     let mut names: Vec<_> = fs::read_dir(directory.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -123,7 +126,7 @@ fn a_run_opens_a_made_profile_with_the_password_alone_and_creates_nothing() {
         ["profile.db", "profile.db.lock", "profile.db.rootkey"]
     );
 
-    assert_reached_the_card(&send(&profile, None, &stdin));
+    assert_reached_the_refusal(&send(&profile, None, &stdin));
 }
 
 #[test]
@@ -156,12 +159,12 @@ fn a_line_shaped_like_a_seed_is_message_bytes_and_binds_nothing() {
 
     // The second line is a canonical seed of another account. `send` and
     // `receive` used to compare it with the profile's account; now it is part
-    // of the message and the run goes on to the card.
+    // of the message and the run goes on to the refusal of a profile that never signed.
     let output = send(&profile, None, &format!("{PASSWORD}\n{OTHER_SEED}\nm"));
 
     let stderr = stderr_of(&output);
     assert!(!output.status.success());
-    assert!(stderr.contains(MISSING_CARD), "{stderr}");
+    assert!(stderr.contains(NEVER_SIGNED), "{stderr}");
     log_forms::assert_no_leaks(
         &stderr,
         &[
@@ -182,10 +185,10 @@ fn the_password_can_come_from_a_file_instead_of_standard_input() {
     made_profile(&profile);
     let stdin = "the message";
 
-    assert_reached_the_card(&send(&profile, Some(&password_file), stdin));
+    assert_reached_the_refusal(&send(&profile, Some(&password_file), stdin));
     // The same profile opens with the password typed on standard input.
     let typed = format!("{PASSWORD}\n{stdin}");
-    assert_reached_the_card(&send(&profile, None, &typed));
+    assert_reached_the_refusal(&send(&profile, None, &typed));
 }
 
 /// Writes `PASSWORD` to `path` with the given mode.
@@ -266,7 +269,7 @@ fn neither_the_password_nor_the_seed_is_written_to_the_profile_files_in_the_clea
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
     made_profile(&profile);
-    assert_reached_the_card(&send(&profile, None, &format!("{PASSWORD}\nm")));
+    assert_reached_the_refusal(&send(&profile, None, &format!("{PASSWORD}\nm")));
 
     for entry in fs::read_dir(directory.path()).unwrap() {
         let bytes = fs::read(entry.unwrap().path()).unwrap();

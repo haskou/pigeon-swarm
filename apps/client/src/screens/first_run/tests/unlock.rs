@@ -9,11 +9,13 @@ use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{
-    LockNote, NodeFor, NodeForm, NodePhase, NodeStep, Problem, Session, Stage, Unlock, UnlockState,
+    Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, Problem, Session, Stage, Unlock,
+    UnlockState,
 };
 use crate::port::doubles::{Call, Script, account_number};
 use crate::port::first_run::{
-    MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished, UnlockAnswer, UnlockFault,
+    UnlockPolicy, Unlocked,
 };
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
@@ -60,6 +62,7 @@ fn states() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPasswordAfterOneAttempt),
         },
+        UnlockState::FormAfterSend,
         UnlockState::FormTryAnyway {
             needed: NEEDED,
             available: AVAILABLE,
@@ -77,6 +80,7 @@ fn states() -> Vec<UnlockState> {
         UnlockState::KeyStoreTemporary,
         UnlockState::KeyStoreAdapterFault,
         UnlockState::KeyLost,
+        UnlockState::Damaged,
         UnlockState::OpenElsewhere,
         UnlockState::TargetRefused,
         UnlockState::Unclassified,
@@ -137,7 +141,9 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
             BTreeSet::from([say(strings::unlock::OPEN_ON_THIS_SYSTEM.what)])
         }
         UnlockState::Form { .. }
+        | UnlockState::FormAfterSend
         | UnlockState::FormTryAnyway { .. }
+        | UnlockState::Damaged
         | UnlockState::Unlocking
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving
@@ -880,7 +886,7 @@ fn on_the_form(script: Script) -> Run {
 /// `script` with an unlock that answers `answer`.
 fn answering(answer: Result<Unlocked, UnlockFault>) -> Script {
     let mut script = Script::all_good();
-    script.unlock = answer;
+    script.unlock = answer.map(UnlockAnswer::Opened);
     script
 }
 
@@ -1281,10 +1287,10 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
 #[test]
 fn a_good_unlock_keeps_the_account_number_the_backend_read() {
     let mut script = Script::all_good();
-    script.unlock = Ok(Unlocked {
+    script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
         tier: Tier::SystemLogin,
-    });
+    }));
     let mut run = on_the_form(script);
     assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
     assert_eq!(
@@ -1292,4 +1298,62 @@ fn a_good_unlock_keeps_the_account_number_the_backend_read() {
         Some(&account_number("3MY6 0AH1 K2P9 ZZ7Q"))
     );
     assert_eq!(run.session().tier(), Some(Tier::SystemLogin));
+}
+
+#[test]
+fn an_unlock_that_finds_an_unfinished_account_leads_to_its_screen_and_opens_nothing() {
+    for (found, stage) in [
+        (
+            Unfinished::NotConfirmed {
+                node: super::node_address(NODE),
+            },
+            Finishing::NotConfirmed {
+                fault: None,
+                node: super::node_address(NODE),
+                form: None,
+            },
+        ),
+        (Unfinished::NeverSigned, Finishing::NeverSigned),
+    ] {
+        let mut script = Script::all_good();
+        script.unlock = Ok(UnlockAnswer::Unfinished {
+            found,
+            tier: Tier::PasswordOnly,
+        });
+        let mut run = on_the_form(script);
+        assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+        assert_eq!(run.stage(), Stage::Finishing(stage));
+        // The level is the one the opened account names, not the one the key
+        // file claimed before the password.
+        assert_eq!(run.session().tier(), Some(Tier::PasswordOnly));
+        // No session, no node question and no send without a press.
+        assert_eq!(
+            run.backend.calls(),
+            [Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked)]
+        );
+        assert_eq!(run.session().account_number(), None);
+        assert!(!run.html().contains(PLANTED));
+    }
+}
+
+#[test]
+fn the_form_after_a_send_says_the_node_confirmed_the_account_and_takes_the_password() {
+    let html = draw(None, UnlockState::FormAfterSend);
+    assert!(html.contains(&say(text::CONFIRMED.title)), "{html}");
+    assert!(html.contains(&say(text::CONFIRMED.text)), "{html}");
+    assert!(html.contains("type=\"password\""), "{html}");
+    let mut run = Run::at(gate(None, UnlockState::FormAfterSend), Session::new());
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked)]
+    );
+}
+
+#[test]
+fn a_damaged_account_says_so_and_asks_for_no_password() {
+    let html = draw(None, UnlockState::Damaged);
+    assert!(html.contains(&say(text::DAMAGED.title)), "{html}");
+    assert!(html.contains(&say(text::DAMAGED.text)), "{html}");
+    assert!(!html.contains("type=\"password\""), "{html}");
 }

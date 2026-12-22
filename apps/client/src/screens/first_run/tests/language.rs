@@ -127,4 +127,23 @@ fn the_seed_in_spanish_is_spoken_in_spanish_and_says_so() {
             .count(),
         16
     );
+    // The check letter is in its box and is said as such, with the words of the
+    // language, and one line says what the letters are for.
+    assert_eq!(html.matches("<span class=\"seed-check\">").count(), 16);
+    for label in [
+        "Grupo 1: a, a, a, a, letra de control: q",
+        "Grupo 6: f, f, f, f, letra de control: uve",
+        "Grupo 11: k, k, k, k, letra de control: cero",
+    ] {
+        assert!(
+            html.contains(&format!("aria-label=\"{label}\"")),
+            "{label} in {html}"
+        );
+    }
+    assert!(
+        html.contains(
+            "<p class=\"check-letters\">La letra o el dígito del recuadro que sigue a cada grupo es su letra de control. Apúntala también: ayuda a encontrar un error al copiar. La semilla funciona con esas letras o sin ellas.</p>"
+        ),
+        "{html}"
+    );
 }

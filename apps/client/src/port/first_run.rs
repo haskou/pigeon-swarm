@@ -31,7 +31,7 @@ pub use node::{
     CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend, NodeEntry,
     NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
-pub use seed::{SeedGroup, SeedSheet, spell_group};
+pub use seed::{SeedGroup, SeedSheet, spell_group, spell_seed_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
 /// UI and is not `Send`.
@@ -319,37 +319,85 @@ pub enum PublishFault {
     Unclassified,
 }
 
-/// Whether the first records of the account are signed when a publication
-/// ends in a fault. The creation witness signs them once; after that no
-/// publication of this identity can succeed, at any node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FirstRecords {
-    /// Nothing was signed: the identity can publish here again or at another
+/// An account in the folder that is not finished: its password opened it, and
+/// no node confirmed it. It is not a fault, and it never opens as a normal
+/// account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfinished {
+    /// The first records are signed and kept on this device, and the node they
+    /// are signed for did not confirm them. They can be sent to that node
+    /// again ([`FirstRunBackend::send_again`]).
+    NotConfirmed {
+        /// The address of the node the records are signed for.
+        node: NodeAddress,
+    },
+    /// As far as this device knows nothing was ever signed, and nothing can be
+    /// any more. An older copy of the folder of a published account reads the
+    /// same, so it does not say that no node has the account.
+    NeverSigned,
+}
+
+/// What a publication that failed left on this device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AfterPublish {
+    /// Nothing is signed: the identity can publish here again or at another
     /// node.
-    NotSigned,
-    /// The first records are signed and kept on this device. This identity
-    /// cannot publish again, also when the node did not take them.
-    Signed,
+    CanPublish,
+    /// The identity can sign no more. The account was opened again, and the
+    /// disk says that it is not finished.
+    Unfinished(Unfinished),
+    /// The identity can sign no more. The account was opened again, and the
+    /// disk says that the node confirmed it.
+    Confirmed,
+    /// The identity can sign no more, and the account could not be opened
+    /// again to read what the disk says.
+    NotRead(UnlockFault),
 }
 
 /// A publication that failed: the fault, and what it left on this device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishFailure {
     /// Why the node did not take the account.
     pub fault: PublishFault,
-    /// Whether the first records are signed. A backend that cannot tell says
-    /// [`FirstRecords::Signed`], the state that offers no publish action.
-    pub records: FirstRecords,
+    /// What is left. A backend that cannot tell says
+    /// [`AfterPublish::NotRead`], which offers no publish action.
+    pub left: AfterPublish,
 }
 
 impl PublishFailure {
     /// A publication whose outcome is not known: the worker ended or holds no
-    /// identity. It is taken as signed, because that state offers no publish
-    /// action that could fail the same way again.
+    /// identity. The next unlock reads what the folder holds.
     pub const UNKNOWN: Self = Self {
         fault: PublishFault::Unclassified,
-        records: FirstRecords::Signed,
+        left: AfterPublish::NotRead(UnlockFault::Unclassified),
     };
+}
+
+/// Why the kept first records can never be sent from this device again. A
+/// second try cannot succeed, so none is offered. Nothing is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsendable {
+    /// What this device keeps does not match the kept records any more. The
+    /// node may have the account.
+    RecordsDoNotMatch,
+    /// This device was removed from the account.
+    DeviceRemoved,
+    /// A stored record cannot be read.
+    Damaged,
+}
+
+/// Why the kept first records were not confirmed after they were sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendAgainFault {
+    /// The node did not confirm them, and they can be sent again.
+    NotConfirmed(PublishFault),
+    /// They can never be sent from this device again.
+    Unsendable(Unsendable),
+    /// This device holds no signed records, as [`Unfinished::NeverSigned`].
+    NeverSigned,
+    /// The backend no longer holds the account: the password opens it again.
+    /// The kept records are as they were.
+    Closed,
 }
 
 /// Why the account was not opened after it was published.
@@ -427,6 +475,20 @@ pub struct Unlocked {
     pub tier: Tier,
 }
 
+/// What the right password found in the folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockAnswer {
+    /// An account that its node confirmed: it is open.
+    Opened(Unlocked),
+    /// An account that is not finished: nothing of it runs.
+    Unfinished {
+        /// What is not finished about it.
+        found: Unfinished,
+        /// The protection the opened account names.
+        tier: Tier,
+    },
+}
+
 /// Why the account in the folder was not opened. A cause the account library
 /// does not tell apart from another is [`UnlockFault::Unclassified`], never a
 /// guess.
@@ -456,6 +518,8 @@ pub enum UnlockFault {
     /// An earlier creation in this folder stopped half way: the folder holds
     /// no account, and a new one can be made in it.
     IncompleteCreation,
+    /// A record of the account is stored and cannot be read.
+    Damaged,
     /// An unlock came while an account is already held.
     Busy,
     /// Anything else, and a worker that ended.
@@ -513,9 +577,16 @@ pub trait FirstRunBackend: NodeBackend {
     fn create_profile(&self, choice: LowerTierChoice) -> PortFuture<Result<Tier, CreateFault>>;
 
     /// Publishes the account on `node`. After a fault that left
-    /// [`FirstRecords::NotSigned`] it can be called again, here or at another
-    /// node; after [`FirstRecords::Signed`] no call can succeed.
+    /// [`AfterPublish::CanPublish`] it can be called again, here or at another
+    /// node; after any other no call can succeed.
     fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFailure>>;
+
+    /// Sends the kept first records of an account that is
+    /// [`Unfinished::NotConfirmed`] again, to the node they are signed for, at
+    /// the address `node`. Nothing is signed. On `Ok` the node confirmed them,
+    /// [`FirstRunBackend::open_session`] opens the account with no password,
+    /// and the answer is the protection the account names.
+    fn send_again(&self, node: &NodeAddress) -> PortFuture<Result<Tier, SendAgainFault>>;
 
     /// Opens the account for the calls of the last step and answers with its
     /// account number. The kept password is dropped when this succeeds.
@@ -545,12 +616,14 @@ pub trait FirstRunBackend: NodeBackend {
 
     /// Opens the account that is already in the folder under `password`. The
     /// password is dropped when the attempt ends, whatever came of it; it is
-    /// never kept for a later step. A failed attempt changes no file.
+    /// never kept for a later step. A failed attempt changes no file. An
+    /// account that is not finished is held and not opened: a second unlock is
+    /// [`UnlockFault::Busy`] until [`FirstRunBackend::cancel`].
     fn unlock(
         &self,
         password: SecretText,
         policy: UnlockPolicy,
-    ) -> PortFuture<Result<Unlocked, UnlockFault>>;
+    ) -> PortFuture<Result<UnlockAnswer, UnlockFault>>;
 
     /// Resolves when the unlock started last begins to improve the protection
     /// of the key (the raise of its parameters, which makes the rest of that

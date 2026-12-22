@@ -11,7 +11,7 @@ use crate::driver::Carried;
 use crate::model::first_run::{
     CheckNotes, MismatchStep, ProtectNotice, SeedGate, SeedHistory, SeedShown, Stage,
 };
-use crate::port::doubles::{Call, Script, group};
+use crate::port::doubles::{Call, PLANTED_CHECK_LETTERS, Script, group};
 use crate::port::first_run::{GroupCheck, LowerTierChoice, ProtectRefusal, SeedFault};
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::seed_slot::SeedSlot;
@@ -26,6 +26,9 @@ const OTHER_PASSWORD: &str = "planted-walrus-lantern-four";
 
 /// A planted group: four letters or digits that no text of the client holds.
 const ANSWER: &str = "Zq7J";
+
+/// The planted group with a check letter after it.
+const ANSWER_WITH_LETTER: &str = "Zq7Jw";
 
 /// The two fields of the protect form, with `password` and `repeat`.
 fn fields<'a>(password: &'a str, repeat: &'a str) -> [(&'static str, &'a str); 2] {
@@ -56,10 +59,20 @@ fn planted_groups() -> Vec<String> {
 }
 
 /// Checks that no group of the planted seed is in `text`.
-fn assert_no_seed(text: &str) {
+fn assert_no_group(text: &str) {
     for group in planted_groups() {
         assert!(!text.contains(&group), "the group {group} is in {text}");
     }
+}
+
+/// Checks that no group and no check letter of the planted seed is in `text`.
+fn assert_no_seed(text: &str) {
+    assert_no_group(text);
+    assert!(!text.contains("seed-check"), "a check letter is in {text}");
+    assert!(
+        !text.contains(PLANTED_CHECK_LETTERS),
+        "the check letters are in {text}"
+    );
 }
 
 // ---- the password ------------------------------------------------------------------
@@ -201,19 +214,94 @@ fn show_and_hide_carry_nothing_to_the_backend() {
 
 #[test]
 fn the_typed_group_reaches_the_backend_once_and_is_nowhere_else() {
-    let mut run = Run::at(check(), with_node());
-    assert!(run.submit(Control::CheckSubmit, &[("group-answer", ANSWER)]));
-    assert_eq!(
-        run.backend
-            .count(|call| matches!(call, Call::ConfirmGroup(_))),
-        1
-    );
-    assert_eq!(
-        run.backend.calls()[0],
-        Call::ConfirmGroup(ANSWER.to_owned())
-    );
-    assert!(matches!(run.stage(), Stage::Names(_)), "{:?}", run.stage());
-    assert_nowhere(&run, ANSWER);
+    // As typed: the four characters, or these and the check letter.
+    for typed in [ANSWER, ANSWER_WITH_LETTER] {
+        let mut run = Run::at(check(), with_node());
+        assert!(run.submit(Control::CheckSubmit, &[("group-answer", typed)]));
+        assert_eq!(
+            run.backend
+                .count(|call| matches!(call, Call::ConfirmGroup(_))),
+            1
+        );
+        assert_eq!(run.backend.calls()[0], Call::ConfirmGroup(typed.to_owned()));
+        assert!(matches!(run.stage(), Stage::Names(_)), "{:?}", run.stage());
+        assert_nowhere(&run, ANSWER);
+    }
+}
+
+#[test]
+fn the_check_letters_are_on_the_page_in_the_seed_node_and_nowhere_else() {
+    let mut run = Run::with_seed_shown(with_node());
+    let html = run.html();
+    let (before, rest) = html
+        .split_once("<ol class=\"seed-grid\">")
+        .expect("the seed is on the page");
+    let (grid, after) = rest.split_once("</ol>").expect("the grid ends");
+    let letters: String = grid
+        .split("<span class=\"seed-check\">")
+        .skip(1)
+        .filter_map(|rest| rest.split('<').next())
+        .collect();
+    assert_eq!(letters, PLANTED_CHECK_LETTERS);
+    assert_no_seed(before);
+    assert_no_seed(after);
+    assert_no_seed(&format!("{:?}", run.model()));
+    // They leave the page with their groups.
+    assert!(run.submit(Control::SeedContinue, &[("written-down", "yes")]));
+    assert!(matches!(run.stage(), Stage::CheckNotes(_)));
+    assert_no_seed(&run.html());
+}
+
+/// The text the webview keeps in the answer field of `html` when the person
+/// types `typed`, and whether that text makes the form valid, by the
+/// attributes the page draws: `maxlength` cuts what is typed, `minlength` and
+/// the pattern make the form invalid, and an invalid form is not submitted.
+fn typed_in_the_answer_field(html: &str, typed: &str) -> (String, bool) {
+    let field = html
+        .split("<input ")
+        .skip(1)
+        .filter_map(|rest| rest.split('>').next())
+        .find(|field| field.contains("name=\"group-answer\""))
+        .expect("the answer field is on the page");
+    let attribute = |name: &str| {
+        let (_, value) = field.split_once(&format!("{name}=\""))?;
+        value.split('"').next()
+    };
+    let number = |name: &str| attribute(name).map(|value| value.parse().expect("a number"));
+    let kept: String = typed
+        .chars()
+        .take(number("maxlength").unwrap_or(usize::MAX))
+        .collect();
+    let count = kept.chars().count();
+    assert_eq!(attribute("pattern"), Some("[0-9A-Za-z]{4,5}"), "{field}");
+    let fits = (4..=5).contains(&count) && kept.chars().all(|typed| typed.is_ascii_alphanumeric());
+    let valid = fits && number("minlength").is_none_or(|shortest| count >= shortest);
+    (kept, valid)
+}
+
+#[test]
+fn an_answer_with_a_doubled_key_stays_whole_keeps_check_off_and_reaches_no_backend() {
+    // Whether the form can be submitted, and the calls it then makes.
+    let answered = |typed: &str| {
+        let mut run = Run::at(check(), with_node());
+        let html = run.html();
+        // Check is drawn off while this form is invalid.
+        assert!(html.contains("class=\"stack gated\""), "{html}");
+        let (kept, valid) = typed_in_the_answer_field(&html, typed);
+        if valid {
+            assert!(run.submit(Control::CheckSubmit, &[("group-answer", &kept)]));
+        }
+        (kept, valid, run.backend.calls())
+    };
+    for typed in ["Zq7Jww", "ZZq7Jw", "Zq7JwZq7Jw"] {
+        assert_eq!(answered(typed), (typed.to_owned(), false, Vec::new()));
+    }
+    // The two forms of the group go through the same field and are sent.
+    for typed in [ANSWER, ANSWER_WITH_LETTER] {
+        let (kept, valid, calls) = answered(typed);
+        assert_eq!((kept, valid), (typed.to_owned(), true));
+        assert_eq!(calls.first(), Some(&Call::ConfirmGroup(typed.to_owned())));
+    }
 }
 
 #[test]
@@ -221,11 +309,14 @@ fn a_group_of_the_wrong_shape_is_not_checked_and_costs_no_seed() {
     for typed in [
         "",
         "abc",
-        "abcde",
+        "abcdef",
         "ab c",
         "ab-d",
         " abc",
         "abcd ",
+        "abcd-",
+        "abcd e",
+        "abcd-e",
         "ab\u{e9}",
         "\u{e9}\u{e9}",
     ] {
@@ -402,8 +493,9 @@ fn a_new_seed_is_a_new_call_and_replaces_the_one_before() {
         [Call::RevealSeed, Call::DiscardSeed, Call::RevealSeed]
     );
     let html = run.html();
-    assert_no_seed(&html);
-    assert_eq!(html.matches(">qqqq</span>").count(), 16, "{html}");
+    assert_no_group(&html);
+    let second = "<span class=\"seed-chars\">qqqq</span><span class=\"seed-check\">x</span>";
+    assert_eq!(html.matches(second).count(), 16, "{html}");
     assert_eq!(
         run.stage(),
         Stage::SeedShown(SeedShown::Shown {

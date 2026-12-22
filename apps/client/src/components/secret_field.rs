@@ -29,18 +29,23 @@ use crate::text::common::controls;
 
 /// The shape the webview checks before it lets the form submit. The check runs
 /// in the webview: no character crosses to the process for it.
+///
+/// No shape has a longest text for the webview to hold: a field with a
+/// `maxlength` drops the characters after it in silence, and what is left can
+/// have the right shape. The pattern refuses a text that is too long, whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretShape {
     /// A password: any text, not empty.
     Password,
-    /// The answer to the seed check: exactly four letters or digits.
+    /// The answer to the seed check: the four letters or digits of a group,
+    /// or these and its check letter.
     GroupAnswer,
 }
 
 impl SecretShape {
-    /// The exact length the webview asks for, if the shape has one.
+    /// The shortest text the webview lets through, if the shape has one.
     #[must_use]
-    pub const fn length(self) -> Option<&'static str> {
+    pub const fn shortest(self) -> Option<&'static str> {
         match self {
             Self::Password => None,
             Self::GroupAnswer => Some("4"),
@@ -52,7 +57,7 @@ impl SecretShape {
     pub const fn pattern(self) -> Option<&'static str> {
         match self {
             Self::Password => None,
-            Self::GroupAnswer => Some("[0-9A-Za-z]{4}"),
+            Self::GroupAnswer => Some("[0-9A-Za-z]{4,5}"),
         }
     }
 }
@@ -98,8 +103,7 @@ pub fn SecretField(
                     name,
                     placeholder,
                     required: true,
-                    minlength: shape.length(),
-                    maxlength: shape.length(),
+                    minlength: shape.shortest(),
                     pattern: shape.pattern(),
                     disabled: state.is_disabled(),
                     autocomplete: "off",

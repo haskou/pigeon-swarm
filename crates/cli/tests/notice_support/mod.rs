@@ -278,6 +278,86 @@ async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
     seed
 }
 
+/// A node that serves the first device of an account whose first publication was lost after the
+/// records were signed and kept: the node answered the probe and then stopped answering for the
+/// send. The profile is closed.
+pub struct LostFirstSend {
+    /// The node, running again; killed when this drops.
+    pub node: NodeProcess,
+    /// The address of the node, ending in `/p2p/<peer-id>`.
+    pub address: String,
+    /// The profile of the device: signed and kept, no node confirmed it.
+    pub profile: PathBuf,
+    /// The directory of the profile.
+    pub directory: tempfile::TempDir,
+}
+
+/// The clock of a signature that freezes `node` the first time it is read: the records are signed
+/// after the probe connection closed, so the connection that sends then meets a node that does not
+/// answer.
+pub struct FreezingClock {
+    node_process_id: u32,
+    frozen: std::sync::atomic::AtomicBool,
+}
+
+impl FreezingClock {
+    /// The clock that freezes `node` at its first reading.
+    pub fn of(node: &NodeProcess) -> Self {
+        Self {
+            node_process_id: node.process_id(),
+            frozen: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl pigeon_platform::clock::Clock for FreezingClock {
+    fn now(&self) -> std::time::SystemTime {
+        if !self.frozen.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let status = std::process::Command::new("kill")
+                .arg("-STOP")
+                .arg(self.node_process_id.to_string())
+                .status()
+                .expect("cannot run kill");
+            assert!(status.success(), "kill -STOP failed");
+        }
+        pigeon_platform::clock::Clock::now(&SystemClock)
+    }
+}
+
+/// Makes the first device the way `create-identity` does, and loses its first send after the
+/// records are signed and kept: [`new_identity`] under [`PASSWORD`], a first publication that ends
+/// in a failure of the send, and a node that answers again.
+pub fn lost_first_send() -> LostFirstSend {
+    lost_first_send_at(&[])
+}
+
+/// As [`lost_first_send`], at a node started with the `extra` flags.
+pub fn lost_first_send_at(extra: &[&str]) -> LostFirstSend {
+    let (node, address) = identity_node_with(extra);
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("lost.db");
+    let (mut identity, _seed) = new_identity(&profile);
+    let clock = FreezingClock::of(&node);
+    let lost = runtime().block_on(identity.publish(
+        &connector(),
+        &PublishRequest {
+            node_address: address.clone(),
+            networks: vec![NETWORK.to_vec()],
+            one_time_prekeys: PREKEYS,
+        },
+        &clock,
+    ));
+    assert!(lost.is_err(), "the first send must be lost");
+    node.resume();
+    drop(identity);
+    LostFirstSend {
+        node,
+        address,
+        profile,
+        directory,
+    }
+}
+
 /// Makes the first device of a new account the way `create-identity` does, up
 /// to the profile: the seed was shown and confirmed, the profile is on disk
 /// under [`PASSWORD`], and nothing was published.

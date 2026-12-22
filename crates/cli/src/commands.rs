@@ -47,9 +47,11 @@ mod recheck;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, resend, send};
 pub use node_id::node_id;
+mod resend_first_publication;
 mod resume;
 mod settle;
 mod sinks;
+pub use resend_first_publication::resend_first_publication;
 pub use resume::resume;
 pub use settle::{finish, give_up};
 

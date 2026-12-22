@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The owner thread: it opens the profile, builds the messenger over it and serves commands until
-//! shutdown, so neither `Profile` nor `Messenger` ever has to be `Send` (ADR 0028 section 2.9,
-//! "Thread").
+//! shutdown, so the `Messenger` never has to be `Send`, and the `Profile` only for the one move of
+//! `spawn_confirmed` (ADR 0028 section 2.9, "Thread").
 //!
-//! The profile opens here and never crosses a thread. The locals drop in the order the claims
-//! need: the session (receivers, re-check), the messenger with its connector, the profile with its
-//! key and file lock, then the runtime. A panic unwinds through the same order; its payload is
-//! neither logged nor returned (the process hook belongs to the binary). The end of the thread is
-//! signalled by the reaper that joins it (module `lifecycle`), never from inside.
+//! The profile opens here: the closure of [`Handle::spawn`](crate::Handle::spawn) builds it on
+//! this thread. [`Handle::spawn_confirmed`](crate::Handle::spawn_confirmed) hands over a profile
+//! opened elsewhere, which moves into this thread once and is a local of it from then on. The
+//! locals drop in the order the claims need: the session (receivers, re-check), the messenger with
+//! its connector, the profile with its key and file lock, then the runtime. A panic unwinds through
+//! the same order; its payload is neither logged nor returned (the process hook belongs to the
+//! binary). The end of the thread is signalled by the reaper that joins it (module `lifecycle`),
+//! never from inside.
 
 use std::sync::Arc;
 

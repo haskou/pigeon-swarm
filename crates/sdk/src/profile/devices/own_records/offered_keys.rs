@@ -327,6 +327,19 @@ impl Profile {
         identity_doc: &[u8],
         keep: ByteKeep<'_>,
     ) -> Result<(), SdkError> {
+        self.keep_byte_records_with(account_id, identity_doc, keep, |_| Ok(()))
+    }
+
+    /// As [`Self::keep_byte_records`], with `also` run inside the same
+    /// transaction after the records are stored: what must be kept with them or
+    /// not at all. When `also` fails nothing of the keep is written.
+    pub(in crate::profile) fn keep_byte_records_with(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        keep: ByteKeep<'_>,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), SdkError>,
+    ) -> Result<(), SdkError> {
         let held = self.load_held(account_id)?;
         let new = Self::verify_kept(account_id, identity_doc, keep.bytes(), &held)?;
         let mark = keep.mark();
@@ -338,6 +351,7 @@ impl Profile {
             let kept =
                 self.observe_bytes_kept(transaction, account_id, new.device_list_crypto(), keep)?;
             self.store_kept(transaction, &held, &new, &kept, mark, None)?;
+            also(transaction)?;
             Ok(kept.change)
         })?;
         self.report(change);

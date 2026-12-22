@@ -409,9 +409,9 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
 
     It does so for any element as soon as one element of the page listens for that kind of event, because listeners
     of bubbling events are attached to the root (`core.ts`). One key listener anywhere on a screen with a secret
-    field (a shortcut, Enter to submit, Escape to close) would send a 64-character seed as 64 requests of one key
-    each. So the page script of the copy (`handleEvent` in `vendor/dioxus-interpreter-js`, `src/ts/native.ts` and
-    its compiled `src/js/native.js`) drops every keyboard event whose key is not `Escape` before it serializes the
+    field (a shortcut, Enter to submit, Escape to close) would send a typed seed as one request for each key. So the
+    page script of the copy (`handleEvent` in `vendor/dioxus-interpreter-js`, `src/ts/native.ts` and its compiled
+    `src/js/native.js`) drops every keyboard event whose key is not `Escape` before it serializes the
     event and before any request: an Escape request carries no value. The key listeners of the client are the
     dialog and the Escape scope of the four screens of the setup that have a cancel control (seed gate, shown
     seed, check your notes, group that did not match), both in `components/dialog.rs`, the only file that may set
@@ -453,15 +453,33 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     "Not selectable" is behaviour of the webview: a render test sees the attribute or the class and not that Select
     All and Copy leave the seed out, so rule 28 checks it in a webview.
     While the seed is shown it is live in the node, in the page and in the helper processes of the webview; the
-    spelling for a screen reader is a wiping buffer of exact size (`spell_group`). Once dropped, every buffer of
-    this process that held it is zeroed (section 5.1); the page and the helpers are not (section 5.1).
+    spelling for a screen reader is a wiping buffer of exact size (`spell_seed_group`). Once dropped, every buffer
+    of this process that held it is zeroed (section 5.1); the page and the helpers are not (section 5.1).
+
+    The seed is drawn as its 16 groups of 4 characters, each followed by the check letter the library gave with it, in
+    a box of its own. The letters are seed material
+    ([ADR 0001 section 2.1.2](../adr/0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input)):
+    this rule covers them as it covers the groups, and the client computes none. The screen says that they help find a
+    copying mistake, and never that they make the seed stronger or repair a mistake (SEC-03). A screen reader says the
+    group and then its check letter, named as such (SEC-36).
+
+    The group the person types back is taken in the two forms of ADR 0001 section 2.5.1: its 4 characters, or these and
+    the check letter. Any other text (another length, a space, a sign) is refused by its shape before the seed is
+    asked, because the library discards the seed on a wrong answer (SEC-06). This is stricter than the library, which
+    skips spaces and dashes: `3my6-k` would match there and is not sent here. The field sets no maximum length,
+    because an answer cut by the webview can have the right shape: a longer one stays whole in the field and is not
+    sent. The shape says nothing about the seed: a check letter that does not fit has the right shape, is sent and
+    costs the seed. Every text about a typed seed says 16 groups, with or without the check letters, and gives no
+    number of characters for the whole (SEC-09).
 
     **Why:** the one-time display is the only exit of the seed in clear, and the text the UI renders is outside the
     control of the crypto crate.
 
     **Held by:** a render test (before "Show my seed" the output holds no seed text; after the view closes no state
-    holds it); a wiring test that `expose_for_display` is called once, from the "Show" handler; the webview run of
-    rule 28.
+    holds it; every group is followed by the letter of the library, and no other place of the page or of the model
+    holds the letters); a wiring test that `expose_for_display` is called once, from the "Show" handler; tests of
+    answers of 3, 4, 5 and 6 characters, with a space and with a sign, against the shape rule (`answer_shape`), the
+    submit and the library; a test over the texts of every language; the webview run of rule 28.
 
 ### 2.4 The settings file
 
@@ -707,6 +725,20 @@ folder without one.
     `apps/client/tests/sdk_backend.rs`), and the screen test that the refusal shows its own words
     (`each_fault_screen_shows_its_own_words`).
 
+23a. **An account that no node confirmed never opens as a normal account.** `backend/opening.rs` is the one place that
+opens a profile and starts a session. It translates the answer of the SDK, which reads the state from the profile
+first. Without a confirmation there is no session, no mailbox and no linking: the screen offers to send the kept
+records again to the node they are signed for, or says that the account was not finished. An unreadable state does not
+open. The client signs nothing here and removes nothing.
+
+**Why:** a message received or a device linked in this state ends the resend, and a person would use an account nobody
+can reach.
+
+**Held by:** the types of `pigeon_sdk` (ADR 0028 section 2.9), the bans in `apps/client/clippy.toml`, the tests of
+`backend/opening`, and the tests with real folders in `apps/client/tests/sdk_backend.rs`:
+`a_never_signed_account_starts_no_session_after_a_restart` and
+`an_account_no_node_confirmed_starts_no_session_after_a_restart_and_names_its_node`.
+
 24. **Two profiles share the key store of the operating system and never touch each other's items.** At tier T1
     both profiles use the same store, and each item name carries one of its store marks
     ([ADR 0008 section 2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port), "Prepare and the store
@@ -823,7 +855,7 @@ folder without one.
     then holds Undo, Redo, Cut, Copy, Paste and Select All only, also with a stored default that asks for
     Dictation. Writing Tools was not in the menu on this machine before or after (pinned, not observed).
 
-    **Why:** without the menu a user cannot paste a seed and would type 64 characters or give up on recovery.
+    **Why:** without the menu a user cannot paste a seed and would type its 16 groups by hand or give up on recovery.
 
     **Held by:** a wiring test that the menu the client installs holds the paste item and only the reviewed items; a
     manual step on macOS on the release build: read the Edit menu of the running app and compare it with the

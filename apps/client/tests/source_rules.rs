@@ -1217,6 +1217,30 @@ fn the_exit_ban_is_a_crate_entry() {
     );
 }
 
+#[test]
+fn the_opening_bans_are_crate_entries() {
+    // Every way to open a profile or to start a session that does not read the state of the
+    // first publication. A row that goes away fails here; a path that names nothing fails the
+    // test of the workspace configuration in `tools/guards/tests/clippy_bans.rs`.
+    let bans = [
+        "pigeon_sdk::handle::Handle::spawn",
+        "pigeon_sdk::messenger::Messenger::new",
+        "pigeon_sdk::profile::Profile::open_existing_in",
+        "pigeon_sdk::profile::Profile::open_existing_anyway_in",
+        "pigeon_sdk::profile::Profile::open_or_create",
+        "pigeon_sdk::profile::Profile::open_or_create_in",
+        "pigeon_sdk::profile::Profile::open_or_create_as_device_in",
+    ];
+    assert_eq!(block_bans("opening"), bans);
+    let below_the_marker = crate_bans();
+    for ban in bans {
+        assert!(
+            below_the_marker.iter().any(|row| row == ban),
+            "{ban} is not below the crate marker of disallowed-methods"
+        );
+    }
+}
+
 /// A folder of this test run under the build's own test folder, made empty and removed with
 /// the guard. It is made by hand so that this test unit loads no crate of the random generator.
 struct ProbeFolder(PathBuf);

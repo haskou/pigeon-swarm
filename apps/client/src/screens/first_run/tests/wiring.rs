@@ -5,21 +5,23 @@
 //! is stopped before the webview navigates.
 
 use super::{
-    CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, check, create_failed, created, entry, gate,
-    names, node_fault, node_reached, node_step, not_publishable, opened, protect,
-    protect_without_key_store, publish_failure, ready, ready_at, say, with_node,
+    CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, UNSENDABLE, check, create_failed, created,
+    entry, gate, names, node_fault, node_form, node_reached, node_step, not_confirmed, opened,
+    other_address, protect, protect_without_key_store, publish_failure, ready, ready_at, say,
+    unsendable, with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
-    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, Protect, ProtectForm, ProtectNotice,
-    ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Unlock,
-    Welcome,
+    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NodePhase, Protect, ProtectForm,
+    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
+    StartRefusal, Unlock, Welcome,
 };
-use crate::port::doubles::{Call, Script, account_number, group, node_address};
+use crate::port::doubles::{Call, PLANTED_NODE_ID, Script, account_number, group, node_address};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRecords, LowerTierChoice, NamesFault, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SessionFault, Tier,
+    AfterPublish, CreateFault, DisplayName, Findability, LowerTierChoice, NamesFault, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault, SessionFault, Tier,
+    Unfinished,
 };
 use crate::screens::first_run::handlers::Control;
 
@@ -713,27 +715,32 @@ fn connect_after_a_failed_publication_keeps_a_refused_address_in_the_field() {
 }
 
 #[test]
-fn a_publication_that_fails_after_signing_ends_the_setup_and_offers_no_publish_action() {
+fn a_publication_that_leaves_signed_records_shows_their_node_and_sends_nothing_alone() {
     for fault in PUBLISH_FAULTS {
         let mut run = Run::with(
             node_fault(PublishFault::Unreachable, NODE, None),
             created(Tier::SystemLogin),
-            script(|script| script.publish = Err(publish_failure(fault, FirstRecords::Signed))),
+            script(|script| {
+                script.publish = Err(publish_failure(
+                    fault,
+                    AfterPublish::Unfinished(Unfinished::NotConfirmed {
+                        node: node_address(NODE),
+                    }),
+                ));
+            }),
         );
         run.take_node_again(OTHER_NODE);
-        // The password, the seed and the identity go at once; nothing else is
-        // asked of the backend.
+        // Nothing else is asked of the backend until the person presses.
         assert_eq!(
             run.backend.calls(),
             [
                 Call::ReachNode(OTHER_NODE.to_owned()),
                 Call::SaveNode(OTHER_NODE.to_owned()),
                 Call::Publish(OTHER_NODE.to_owned()),
-                Call::Cancel,
             ],
             "{fault:?}"
         );
-        assert_eq!(run.stage(), not_publishable(fault), "{fault:?}");
+        assert_eq!(run.stage(), not_confirmed(Some(fault)), "{fault:?}");
         assert!(!run.html().contains("finishing-node-connect"), "{fault:?}");
     }
 }
@@ -745,7 +752,7 @@ fn a_publication_that_fails_before_signing_asks_the_backend_for_nothing_more() {
             node_fault(PublishFault::Unreachable, NODE, None),
             created(Tier::SystemLogin),
             script(|script| {
-                script.publish = Err(publish_failure(fault, FirstRecords::NotSigned));
+                script.publish = Err(publish_failure(fault, AfterPublish::CanPublish));
             }),
         );
         run.take_node_again(NODE);
@@ -764,13 +771,84 @@ fn a_publication_that_fails_before_signing_asks_the_backend_for_nothing_more() {
 }
 
 #[test]
-fn close_after_an_account_that_cannot_be_sent_again_does_nothing() {
-    for fault in PUBLISH_FAULTS {
-        let mut run = Run::at(not_publishable(fault), created(Tier::SystemLogin));
+fn close_on_an_account_that_is_not_finished_does_nothing() {
+    let stages = PUBLISH_FAULTS
+        .map(|fault| not_confirmed(Some(fault)))
+        .into_iter()
+        .chain(UNSENDABLE.map(unsendable))
+        .chain([Stage::Finishing(Finishing::NeverSigned)]);
+    for stage in stages {
+        let mut run = Run::at(stage.clone(), created(Tier::SystemLogin));
         // Not built yet: the control is marked and its form does nothing.
         assert_does_nothing(&mut run, Control::FinishingClose);
-        assert_eq!(run.backend.calls(), [], "{fault:?}");
+        assert_eq!(run.backend.calls(), [], "{stage:?}");
     }
+}
+
+#[test]
+fn try_this_node_again_sends_to_the_node_of_the_screen_and_opens_the_account() {
+    let mut run = Run::at(not_confirmed(None), Session::new());
+    assert!(run.press(Control::FinishingSendAgain));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SendAgain(NODE.to_owned()), Call::OpenSession]
+    );
+    assert_eq!(run.stage(), names(None, None));
+    assert_eq!(run.session().node(), Some(&node_address(NODE)));
+}
+
+#[test]
+fn a_send_that_fails_sends_nothing_more_until_the_next_press() {
+    let mut run = Run::with(
+        not_confirmed(None),
+        Session::new(),
+        script(|script| {
+            script.send_again = Err(SendAgainFault::NotConfirmed(PublishFault::Refused));
+        }),
+    );
+    assert!(run.press(Control::FinishingSendAgain));
+    assert_eq!(run.backend.calls(), [Call::SendAgain(NODE.to_owned())]);
+    assert_eq!(run.stage(), not_confirmed(Some(PublishFault::Refused)));
+    assert!(run.press(Control::FinishingSendAgain));
+    assert_eq!(run.backend.calls().len(), 2);
+}
+
+#[test]
+fn another_address_opens_the_form_and_back_closes_it() {
+    let mut run = Run::at(not_confirmed(None), Session::new());
+    assert!(run.press(Control::FinishingOtherAddress));
+    assert_eq!(
+        run.stage(),
+        other_address(node_form(NODE, NodePhase::Typing { problem: None }))
+    );
+    assert!(run.press(Control::FinishingAddressBack));
+    assert_eq!(run.stage(), not_confirmed(None));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn another_address_of_the_node_is_reached_used_and_sent_to() {
+    // The node every scripted answer proves, at two addresses.
+    let kept = format!("/dns4/node.test/tcp/4001/p2p/{PLANTED_NODE_ID}");
+    let moved_node = format!("/dns4/moved.test/tcp/4001/p2p/{PLANTED_NODE_ID}");
+    let stage = Stage::Finishing(Finishing::NotConfirmed {
+        fault: None,
+        node: node_address(&kept),
+        form: None,
+    });
+    let mut run = Run::at(stage, Session::new());
+    assert!(run.press(Control::FinishingOtherAddress));
+    run.take_node_again(&moved_node);
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::ReachNode(moved_node.clone()),
+            Call::SaveNode(moved_node.clone()),
+            Call::SendAgain(moved_node),
+            Call::OpenSession,
+        ]
+    );
+    assert_eq!(run.stage(), names(None, None));
 }
 
 #[test]

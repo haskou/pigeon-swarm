@@ -21,7 +21,7 @@ use super::{
     Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, DialArgs,
     ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs,
     ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
+    ResendFirstPublicationArgs, RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -107,6 +107,13 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             profile: profile(&mut matches)?,
         })),
         "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
+        "resend-first-publication" => Ok(Command::ResendFirstPublication(
+            ResendFirstPublicationArgs {
+                profile: profile(&mut matches)?,
+                node: optional::<String>(&mut matches, id::NODE)?,
+                dial: dial(&mut matches)?,
+            },
+        )),
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,

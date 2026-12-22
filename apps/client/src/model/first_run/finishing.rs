@@ -14,23 +14,32 @@
 //! step instead: nothing else has to change, and the password is typed again.
 //! A failed open can be tried again as it is: the profile is on this device.
 //!
-//! A failed publication offers only what can succeed ([`offered_after`]). The
-//! first records are signed once, by the creation witness, before the first
-//! request leaves. A fault before that (no node, a node that is not the peer
-//! of its address) spends nothing: the address field is offered again. A fault
-//! after it leaves the records signed and kept, and no publish of this
-//! identity can succeed at any node: the setup ends with the fault, the
-//! backend drops the password, the seed and the identity at once, and no
-//! publish action is offered.
+//! A failed publication offers only what can succeed. The first records are
+//! signed once, by the creation witness, before the first request leaves. A
+//! fault before that (no node, a node that is not the peer of its address)
+//! spends nothing: the address field is offered again. After it the backend
+//! opens the account again and says what the disk holds: an account that is
+//! not finished (`unfinished`), the same answer an unlock gives after a
+//! restart.
+//!
+//! An account that is not confirmed goes to one node only, the one its records
+//! are signed for. Its screen sends them again on a press and never alone, to
+//! the address it shows or to another address of the same node. A node that
+//! proves another id is refused on the form, before anything is saved; the
+//! account library refuses it again. An account that was never signed offers
+//! nothing to send.
 
-use super::node::{FormWork, NodeForm, NodeFormEvent, NodeSite};
+use super::node::{FormWork, NodeForm, NodeFormEvent, NodePhase, NodeSite};
 use super::strings;
+use super::unlock::after_fault;
 use super::{
-    Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, protect, seed,
+    Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, Unlock, UnlockState,
+    protect, seed,
 };
 use crate::port::first_run::{
-    AccountNumber, CreateFault, FirstRecords, LowerTierChoice, NodeEntry, ProtectRefusal,
-    PublishFailure, PublishFault, SessionFault, Tier,
+    AccountNumber, AfterPublish, CreateFault, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
+    ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier, Unfinished,
+    Unsendable,
 };
 
 /// The finishing stage.
@@ -57,35 +66,37 @@ pub enum Finishing {
         /// The node form: the field, the check and the save.
         form: NodeForm,
     },
-    /// The first records are signed and kept on this device, and the node did
-    /// not confirm them. No publish of this identity can succeed.
-    NotPublishable {
-        /// Why the node did not confirm the account.
-        fault: PublishFault,
+    /// The first records are signed and kept on this device, and the node they
+    /// are signed for did not confirm them. They can be sent to it again.
+    NotConfirmed {
+        /// Why the last send did not end with a confirmation; `None` when an
+        /// unlock found the account like this.
+        fault: Option<PublishFault>,
+        /// The address of the node the records are signed for.
+        node: NodeAddress,
+        /// The form for another address of the same node, when it is open.
+        form: Option<NodeForm>,
     },
+    /// The backend sends the kept records again.
+    SendingAgain {
+        /// The address they go to.
+        node: NodeAddress,
+    },
+    /// The node confirmed the records that were sent again; the backend opens
+    /// the account.
+    OpeningSent,
+    /// The kept records can never be sent from this device again.
+    Unsendable {
+        /// Why.
+        why: Unsendable,
+        /// The address of the node the records are signed for.
+        node: NodeAddress,
+    },
+    /// Nothing was signed for this account, as far as this device knows, and
+    /// nothing can be any more.
+    NeverSigned,
     /// The account was published and could not be opened.
     OpenFailed(SessionFault),
-}
-
-/// What the screen offers after a publication that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Offered {
-    /// The address field and "Connect": this node again, or another.
-    AnAddress,
-    /// No publish action: the setup ends with the fault.
-    NoPublishAction,
-}
-
-/// What can succeed after a failed publication that left `records`. The first
-/// records are signed once: while nothing is signed any address can be
-/// published to, whatever the fault was; once signed no publish of this
-/// identity can succeed, so none is offered.
-#[must_use]
-pub const fn offered_after(records: FirstRecords) -> Offered {
-    match records {
-        FirstRecords::NotSigned => Offered::AnAddress,
-        FirstRecords::Signed => Offered::NoPublishAction,
-    }
 }
 
 /// What can happen while the account is finished.
@@ -95,6 +106,8 @@ pub enum FinishingEvent {
     ProfileCreated(Result<Tier, CreateFault>),
     /// The backend published the account, or could not.
     Published(Result<(), PublishFailure>),
+    /// The node confirmed the records that were sent again, or did not.
+    SentAgain(Result<Tier, SendAgainFault>),
     /// The backend opened the account, or could not.
     SessionOpened(Result<AccountNumber, SessionFault>),
     /// "Show a new seed", after a creation that failed.
@@ -109,9 +122,17 @@ pub enum FinishingEvent {
     LowerTierCancelled,
     /// "Back to the start", after a creation that no new seed can follow.
     BackToStartPressed,
-    /// "Close Pigeon Swarm", after a publication that cannot be sent again.
+    /// "Close Pigeon Swarm", on the screens of an account that is not
+    /// finished.
     ClosePressed,
-    /// An event of the node form offered after a failed publication.
+    /// "Try this node again", for an account the node did not confirm.
+    SendAgainPressed,
+    /// "This node has another address".
+    OtherAddressPressed,
+    /// "Back", on the form for another address of the node.
+    AddressBackPressed,
+    /// An event of the node form: after a failed publication, or for another
+    /// address of the node.
     Node(NodeFormEvent),
 }
 
@@ -172,64 +193,69 @@ pub(super) fn route(stage: &Stage, session: &Session, event: FinishingEvent) -> 
 
 fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
     match state {
-        Finishing::Creating => match event {
-            FinishingEvent::ProfileCreated(result) => Ok(on_created(result, session)),
-            FinishingEvent::Published(_) | FinishingEvent::SessionOpened(_) => {
-                Err(Refusal::Unexpected)
-            }
-            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
-            FinishingEvent::NewSeedPressed
-            | FinishingEvent::RetryPressed
-            | FinishingEvent::LowerTierAsked
-            | FinishingEvent::LowerTierConfirmed
-            | FinishingEvent::LowerTierCancelled
-            | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
-        },
-        Finishing::Publishing => match event {
-            FinishingEvent::Published(result) => Ok(on_published(result, session)),
-            FinishingEvent::ProfileCreated(_) | FinishingEvent::SessionOpened(_) => {
-                Err(Refusal::Unexpected)
-            }
-            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
-            FinishingEvent::NewSeedPressed
-            | FinishingEvent::RetryPressed
-            | FinishingEvent::LowerTierAsked
-            | FinishingEvent::LowerTierConfirmed
-            | FinishingEvent::LowerTierCancelled
-            | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
-        },
-        Finishing::Opening => match event {
-            FinishingEvent::SessionOpened(result) => Ok(on_opened(result, session)),
-            FinishingEvent::ProfileCreated(_) | FinishingEvent::Published(_) => {
-                Err(Refusal::Unexpected)
-            }
-            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
-            FinishingEvent::NewSeedPressed
-            | FinishingEvent::RetryPressed
-            | FinishingEvent::LowerTierAsked
-            | FinishingEvent::LowerTierConfirmed
-            | FinishingEvent::LowerTierCancelled
-            | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
-        },
+        Finishing::Creating => {
+            let FinishingEvent::ProfileCreated(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_created(result, session))
+        }
+        Finishing::Publishing => {
+            let FinishingEvent::Published(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_published(result, session))
+        }
+        Finishing::Opening => {
+            let FinishingEvent::SessionOpened(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_opened(result, session))
+        }
+        Finishing::SendingAgain { node } => {
+            let FinishingEvent::SentAgain(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_sent_again(result, node, session))
+        }
+        Finishing::OpeningSent => {
+            let FinishingEvent::SessionOpened(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_sent_opened(result, session))
+        }
         Finishing::CreateFailed { fault, dialog } => {
             on_create_failed(*fault, *dialog, session, &event)
         }
         Finishing::NodeFault { fault, form } => on_node_fault(*fault, form, session, event),
-        Finishing::NotPublishable { .. } => on_not_publishable(&event),
+        Finishing::NotConfirmed { fault, node, form } => match form {
+            Some(form) => on_other_address(*fault, node, form, session, event),
+            None => on_not_confirmed(*fault, node, session, &event),
+        },
+        Finishing::Unsendable { .. } | Finishing::NeverSigned => Err(nothing_to_send(&event)),
         Finishing::OpenFailed(_) => on_open_failed(session, &event),
     }
 }
 
-/// What a node event gets while the backend works: a press waits, an answer
-/// nobody asked for is refused.
-const fn busy_or_unexpected(event: &NodeFormEvent) -> Refusal {
-    if event.is_a_press() {
-        Refusal::Busy
-    } else {
-        Refusal::Unexpected
+/// Why a state that waits for the backend refuses `event`: a press waits, an
+/// answer nobody asked for is refused.
+const fn while_working(event: &FinishingEvent) -> Refusal {
+    match event {
+        FinishingEvent::NewSeedPressed
+        | FinishingEvent::RetryPressed
+        | FinishingEvent::LowerTierAsked
+        | FinishingEvent::LowerTierConfirmed
+        | FinishingEvent::LowerTierCancelled
+        | FinishingEvent::BackToStartPressed
+        | FinishingEvent::ClosePressed
+        | FinishingEvent::SendAgainPressed
+        | FinishingEvent::OtherAddressPressed
+        | FinishingEvent::AddressBackPressed => Refusal::Busy,
+        FinishingEvent::Node(node) if node.is_a_press() => Refusal::Busy,
+        FinishingEvent::Node(_)
+        | FinishingEvent::ProfileCreated(_)
+        | FinishingEvent::Published(_)
+        | FinishingEvent::SentAgain(_)
+        | FinishingEvent::SessionOpened(_) => Refusal::Unexpected,
     }
 }
 
@@ -291,28 +317,193 @@ fn publishing(session: &Session) -> Next {
 }
 
 fn on_published(result: Result<(), PublishFailure>, session: &Session) -> Next {
+    let Err(PublishFailure { fault, left }) = result else {
+        return finishing(Finishing::Opening, session).then(Effect::OpenSession);
+    };
+    match left {
+        AfterPublish::CanPublish => finishing(
+            Finishing::NodeFault {
+                fault,
+                form: session.node().map_or_else(NodeForm::empty, |node| {
+                    NodeForm::typing(NodeEntry::from(node))
+                }),
+            },
+            session,
+        ),
+        AfterPublish::Unfinished(found) => unfinished(found, Some(fault), session),
+        AfterPublish::Confirmed => {
+            finishing(Finishing::OpeningSent, session).then(Effect::OpenSession)
+        }
+        // Nobody knows what the folder holds: the unlock gate reads it again.
+        // The setup is over: the backend kept nothing of it.
+        AfterPublish::NotRead(fault) => to_the_gate(after_fault(fault), session),
+    }
+}
+
+/// To the screen of an account that is not finished, found by an unlock or
+/// left by a publication that failed with `fault`.
+pub(super) fn unfinished(
+    found: Unfinished,
+    fault: Option<PublishFault>,
+    session: &Session,
+) -> Next {
+    match found {
+        Unfinished::NotConfirmed { node } => finishing(
+            Finishing::NotConfirmed {
+                fault,
+                node,
+                form: None,
+            },
+            session,
+        ),
+        Unfinished::NeverSigned => finishing(Finishing::NeverSigned, session),
+    }
+}
+
+/// To the unlock gate in the state `state`. Nothing of the setup is kept but
+/// the level of protection.
+fn to_the_gate(state: UnlockState, session: &Session) -> Next {
+    Next::to(
+        Stage::Unlock(Unlock::fresh(session.tier()).at(state)),
+        &Session::new(),
+    )
+}
+
+/// The records go to the node at `node` again. Only a press leads here.
+fn sending_again(node: &NodeAddress, session: &Session) -> Next {
+    finishing(Finishing::SendingAgain { node: node.clone() }, session)
+        .then(Effect::SendAgain(node.clone()))
+}
+
+fn on_sent_again(
+    result: Result<Tier, SendAgainFault>,
+    node: &NodeAddress,
+    session: &Session,
+) -> Next {
     match result {
-        Ok(()) => finishing(Finishing::Opening, session).then(Effect::OpenSession),
-        Err(failure) => match offered_after(failure.records) {
-            Offered::AnAddress => finishing(
-                Finishing::NodeFault {
-                    fault: failure.fault,
-                    form: session.node().map_or_else(NodeForm::empty, |node| {
-                        NodeForm::typing(NodeEntry::from(node))
-                    }),
-                },
-                session,
-            ),
-            // The setup ends: the password, the seed and the identity can
-            // never publish again, so they go now. No file is removed.
-            Offered::NoPublishAction => finishing(
-                Finishing::NotPublishable {
-                    fault: failure.fault,
-                },
-                session,
-            )
-            .then(Effect::CancelSetup),
-        },
+        Ok(tier) => {
+            // From here the flow shows the level the account names, not the
+            // one read before the password.
+            let mut session = session.clone();
+            session.tier = Some(tier);
+            session.node = Some(node.clone());
+            finishing(Finishing::OpeningSent, &session).then(Effect::OpenSession)
+        }
+        Err(SendAgainFault::NotConfirmed(fault)) => finishing(
+            Finishing::NotConfirmed {
+                fault: Some(fault),
+                node: node.clone(),
+                form: None,
+            },
+            session,
+        ),
+        Err(SendAgainFault::Unsendable(why)) => finishing(
+            Finishing::Unsendable {
+                why,
+                node: node.clone(),
+            },
+            session,
+        ),
+        Err(SendAgainFault::NeverSigned) => finishing(Finishing::NeverSigned, session),
+        Err(SendAgainFault::Closed) => to_the_gate(UnlockState::Form { problem: None }, session),
+    }
+}
+
+/// The account the node confirmed was opened, or was not: then the backend
+/// holds neither the account nor a password, so the unlock gate asks for it
+/// and says why.
+fn on_sent_opened(result: Result<AccountNumber, SessionFault>, session: &Session) -> Next {
+    match result {
+        Ok(number) => on_opened(Ok(number), session),
+        Err(SessionFault::KeyStoreTemporary | SessionFault::Unclassified) => {
+            to_the_gate(UnlockState::FormAfterSend, session)
+        }
+    }
+}
+
+fn on_not_confirmed(
+    fault: Option<PublishFault>,
+    node: &NodeAddress,
+    session: &Session,
+    event: &FinishingEvent,
+) -> Step {
+    match event {
+        FinishingEvent::SendAgainPressed => Ok(sending_again(node, session)),
+        FinishingEvent::OtherAddressPressed => Ok(finishing(
+            Finishing::NotConfirmed {
+                fault,
+                node: node.clone(),
+                form: Some(NodeForm::typing(NodeEntry::from(node))),
+            },
+            session,
+        )),
+        // Not built yet: close the app from this screen.
+        FinishingEvent::ClosePressed => Err(Refusal::NotBuilt(strings::finishing::CLOSE_APP)),
+        FinishingEvent::NewSeedPressed
+        | FinishingEvent::RetryPressed
+        | FinishingEvent::LowerTierAsked
+        | FinishingEvent::LowerTierConfirmed
+        | FinishingEvent::LowerTierCancelled
+        | FinishingEvent::BackToStartPressed
+        | FinishingEvent::AddressBackPressed
+        | FinishingEvent::Node(_)
+        | FinishingEvent::ProfileCreated(_)
+        | FinishingEvent::Published(_)
+        | FinishingEvent::SentAgain(_)
+        | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
+    }
+}
+
+/// The form for another address of the node `node`. The records are signed for
+/// that node, so one that proves another id is refused here, before anything
+/// is saved.
+fn on_other_address(
+    fault: Option<PublishFault>,
+    node: &NodeAddress,
+    form: &NodeForm,
+    session: &Session,
+    event: FinishingEvent,
+) -> Step {
+    let shown = |form| {
+        finishing(
+            Finishing::NotConfirmed {
+                fault,
+                node: node.clone(),
+                form,
+            },
+            session,
+        )
+    };
+    if event == FinishingEvent::AddressBackPressed {
+        return match form.phase {
+            NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
+            NodePhase::Typing { .. } | NodePhase::Reached(_) => Ok(shown(None)),
+        };
+    }
+    let FinishingEvent::Node(event) = event else {
+        return Err(Refusal::Unexpected);
+    };
+    let (form, work) = form.on(only_the_same_node(event, node))?;
+    let stay = shown(Some(form));
+    Ok(match work {
+        FormWork::Nothing => stay,
+        FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Retry, entry)),
+        FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Retry, node)),
+        FormWork::Accepted(reached) => sending_again(reached.address(), session),
+    })
+}
+
+/// `event`, where a node that proved another id than the one of `node` is a
+/// refusal of the form.
+fn only_the_same_node(event: NodeFormEvent, node: &NodeAddress) -> NodeFormEvent {
+    match event {
+        NodeFormEvent::Reached(Ok(reached)) if !node.is_of(reached.id()) => {
+            NodeFormEvent::Reached(Err(NodeRefusal::IdChanged))
+        }
+        NodeFormEvent::Reached(_)
+        | NodeFormEvent::Submitted(_)
+        | NodeFormEvent::UsePressed
+        | NodeFormEvent::Saved(_) => event,
     }
 }
 
@@ -362,10 +553,14 @@ fn on_create_failed(
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::BackToStartPressed
         | FinishingEvent::ClosePressed
+        | FinishingEvent::SendAgainPressed
+        | FinishingEvent::OtherAddressPressed
+        | FinishingEvent::AddressBackPressed
         | FinishingEvent::RetryPressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
+        | FinishingEvent::SentAgain(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }
@@ -394,22 +589,26 @@ fn on_node_fault(
     })
 }
 
-/// The screen offers no publish action. "Close Pigeon Swarm" is the one
-/// control, and it is not built yet.
-fn on_not_publishable(event: &FinishingEvent) -> Step {
+/// Why a screen with nothing to send refuses `event`. "Close Pigeon Swarm" is
+/// its one control, and it is not built yet.
+const fn nothing_to_send(event: &FinishingEvent) -> Refusal {
     match event {
         // Not built yet: close the app from this screen.
-        FinishingEvent::ClosePressed => Err(Refusal::NotBuilt(strings::finishing::CLOSE_APP)),
+        FinishingEvent::ClosePressed => Refusal::NotBuilt(strings::finishing::CLOSE_APP),
         FinishingEvent::NewSeedPressed
         | FinishingEvent::RetryPressed
         | FinishingEvent::LowerTierAsked
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
+        | FinishingEvent::SendAgainPressed
+        | FinishingEvent::OtherAddressPressed
+        | FinishingEvent::AddressBackPressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
-        | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
+        | FinishingEvent::SentAgain(_)
+        | FinishingEvent::SessionOpened(_) => Refusal::Unexpected,
     }
 }
 
@@ -424,9 +623,13 @@ fn on_open_failed(session: &Session, event: &FinishingEvent) -> Step {
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
         | FinishingEvent::ClosePressed
+        | FinishingEvent::SendAgainPressed
+        | FinishingEvent::OtherAddressPressed
+        | FinishingEvent::AddressBackPressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
+        | FinishingEvent::SentAgain(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }

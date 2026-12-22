@@ -65,6 +65,7 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
     ("devices", &[]),
     ("revoke-device", &["--node", NODE_ADDRESS, "--device", "2"]),
     ("publish-device-list", &["--node", NODE_ADDRESS]),
+    ("resend-first-publication", &[]),
     (
         "approve-link",
         &["--node", NODE_ADDRESS, "--network", NETWORK],

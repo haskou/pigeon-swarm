@@ -129,8 +129,9 @@ pub use identifiers::{
     RegistrationId, RemoteDevice, SafetyNumber, VerifiedDeviceList, VerifiedIdentityDoc,
 };
 pub use identity::{
-    AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,
-    PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
+    AccountCreation, Confirmation, ConfirmedIdentity, ConfirmedProfile, DeviceIdentity,
+    OpenedAccount, PendingIdentity, PublishRequest, Published, ReconcileError, Reconciled,
+    ResendOutcome, UnfinishedProfile, UnfinishedState, begin_identity,
 };
 pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
@@ -159,6 +160,7 @@ pub use profile::{
         AnswerError, ChangeId, NoticeAnswer, NoticeAnswerState, NoticeId, OwnDeviceEvent,
         OwnDeviceEvents, OwnDeviceNotice, OwnDeviceNoticeKind, StoredNotice,
     },
+    pending_publication::FirstPublication,
     prekeys::PublicationStatus,
 };
 pub use public_profile::{

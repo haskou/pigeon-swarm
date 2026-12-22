@@ -52,8 +52,8 @@ fn answer(revealed: bool, state: FieldState) -> String {
                 revealed,
                 reveal_name: msg("Show group"),
                 ontoggle: |()| {},
-                placeholder: msg("4 characters"),
-                help: msg("4 letters or digits. Capital letters are fine."),
+                placeholder: msg("4 or 5 characters"),
+                help: msg("Type the 4 letters or digits of the group."),
                 state,
             }
         }
@@ -114,26 +114,28 @@ fn a_password_has_no_shape_the_webview_checks() {
 }
 
 #[test]
-fn the_group_answer_is_exactly_four_letters_or_digits_for_the_webview() {
+fn the_group_answer_is_four_or_five_letters_or_digits_for_the_webview() {
     for revealed in [false, true] {
         let html = answer(revealed, FieldState::Ready);
         assert!(html.contains("minlength=\"4\""), "{html}");
-        assert!(html.contains("maxlength=\"4\""), "{html}");
-        assert!(html.contains("pattern=\"[0-9A-Za-z]{4}\""), "{html}");
+        // The field would cut a longer answer to one of the right shape.
+        assert!(!html.contains("maxlength"), "{html}");
+        assert!(html.contains("pattern=\"[0-9A-Za-z]{4,5}\""), "{html}");
     }
 }
 
 #[test]
-fn the_shape_the_webview_checks_is_the_group_length_of_the_seed() {
-    // The literals of the shape follow the one number of the seed group.
-    let characters = crate::secret::GROUP_CHARACTERS;
+fn the_shape_the_webview_checks_is_a_group_with_or_without_its_check_letter() {
+    // The literals of the shape follow the two numbers of the seed group.
+    let shortest = crate::secret::GROUP_CHARACTERS;
+    let longest = crate::secret::GROUP_WITH_CHECK_LETTER;
     assert_eq!(
-        SecretShape::GroupAnswer.length(),
-        Some(characters.to_string().as_str())
+        SecretShape::GroupAnswer.shortest(),
+        Some(shortest.to_string().as_str())
     );
     assert_eq!(
         SecretShape::GroupAnswer.pattern(),
-        Some(format!("[0-9A-Za-z]{{{characters}}}").as_str())
+        Some(format!("[0-9A-Za-z]{{{shortest},{longest}}}").as_str())
     );
 }
 
@@ -167,11 +169,11 @@ fn the_help_line_describes_the_input() {
     );
     assert!(
         html.contains(
-            "<p class=\"field-help\" id=\"help-group-answer\">4 letters or digits. Capital letters are fine.</p>"
+            "<p class=\"field-help\" id=\"help-group-answer\">Type the 4 letters or digits of the group.</p>"
         ),
         "{html}"
     );
-    assert!(html.contains("placeholder=\"4 characters\""), "{html}");
+    assert!(html.contains("placeholder=\"4 or 5 characters\""), "{html}");
 }
 
 #[test]

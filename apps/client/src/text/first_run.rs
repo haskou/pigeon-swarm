@@ -109,6 +109,10 @@ pub mod unlock {
         LOCKED_TITLE = "first-run-unlock-locked-title";
         LOCKED_TEXT = "first-run-unlock-locked-text";
         LOCKED_DRAFT = "first-run-unlock-locked-draft";
+        CONFIRMED_TITLE = "first-run-unlock-confirmed-title";
+        CONFIRMED_TEXT = "first-run-unlock-confirmed-text";
+        DAMAGED_TITLE = "first-run-unlock-damaged-title";
+        DAMAGED_TEXT = "first-run-unlock-damaged-text";
     }
 }
 
@@ -225,6 +229,7 @@ pub mod seed {
         COULD_NOT_MAKE_TITLE = "first-run-seed-could-not-make-title";
         COULD_NOT_MAKE_TEXT = "first-run-seed-could-not-make-text";
         SHOWN_BODY = "first-run-seed-shown-body";
+        CHECK_LETTERS = "first-run-seed-check-letters";
         LOOK_ALIKES = "first-run-seed-look-alikes";
         KEEP_OFFLINE_TITLE = "first-run-seed-keep-offline-title";
         KEEP_OFFLINE_TEXT = "first-run-seed-keep-offline-text";
@@ -246,6 +251,7 @@ pub mod check {
         TITLE = "first-run-check-title";
         ANSWER_HELP = "first-run-check-answer-help";
         ANSWER_PLACEHOLDER = "first-run-check-answer-placeholder";
+        ANSWER_MALFORMED = "first-run-check-answer-malformed";
         ONE_TRY_TITLE = "first-run-check-one-try-title";
         ONE_TRY_TEXT = "first-run-check-one-try-text";
         START_AGAIN = "first-run-check-start-again";
@@ -288,6 +294,8 @@ pub mod finishing {
         SESSION_TEMPORARY_TEXT = "first-run-finishing-session-temporary-text";
         SESSION_UNCLASSIFIED_TITLE = "first-run-finishing-session-unclassified-title";
         SESSION_UNCLASSIFIED_TEXT = "first-run-finishing-session-unclassified-text";
+        KEEP_OPEN_TITLE = "first-run-finishing-keep-open-title";
+        KEEP_OPEN_TEXT = "first-run-finishing-keep-open-text";
     }
 }
 
@@ -305,6 +313,35 @@ pub mod not_publishable {
         FAULT_UNKNOWN = "first-run-not-publishable-fault-unknown";
         SEED_TITLE = "first-run-not-publishable-seed-title";
         SEED_TEXT = "first-run-not-publishable-seed-text";
+        FAULT_ADDRESS = "first-run-not-publishable-fault-address";
+        CLOSED_TEXT = "first-run-not-publishable-closed-text";
+        LATER_TEXT = "first-run-not-publishable-later-text";
+        TRY_AGAIN = "first-run-not-publishable-try-again";
+        OTHER_ADDRESS = "first-run-not-publishable-other-address";
+        SENDING_TITLE = "first-run-not-publishable-sending-title";
+        UNSENDABLE_TITLE = "first-run-not-publishable-unsendable-title";
+        UNSENDABLE_TEXT = "first-run-not-publishable-unsendable-text";
+        REMOVED_TITLE = "first-run-not-publishable-removed-title";
+        REMOVED_TEXT = "first-run-not-publishable-removed-text";
+        REMOVED_WARNING = "first-run-not-publishable-removed-warning";
+        ADDRESS_BODY = "first-run-not-publishable-address-body";
+        ADDRESS_REACHED = "first-run-not-publishable-address-reached";
+        ADDRESS_WRONG_TITLE = "first-run-not-publishable-address-wrong-title";
+        ADDRESS_WRONG_TEXT = "first-run-not-publishable-address-wrong-text";
+        ADDRESS_REFUSED_TEXT = "first-run-not-publishable-address-refused-text";
+    }
+}
+
+/// The screen of an account that was never signed.
+pub mod not_finished {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-not-finished-title";
+        TEXT = "first-run-not-finished-text";
+        SEED_TEXT = "first-run-not-finished-seed-text";
+        BACKUP_TEXT = "first-run-not-finished-backup-text";
+        FOLDER_TEXT = "first-run-not-finished-folder-text";
     }
 }
 
@@ -357,8 +394,9 @@ pub mod ready {
 }
 
 /// The words a screen reader says for the characters of an account number or a
-/// seed, and the label of a group of the seed. They are the same for every
-/// seed, so they are formatted before any seed exists ([`crate::text::spoken`]).
+/// seed, the name of a check letter and the label of a group of the seed. They
+/// are the same for every seed, so they are formatted before any seed exists
+/// ([`crate::text::spoken`]).
 pub mod spoken {
     use crate::text::key::group;
 
@@ -378,6 +416,7 @@ pub mod spoken {
         LETTER_Y = "first-run-spoken-letter-y";
         LETTER_B = "first-run-spoken-letter-b";
         LETTER_V = "first-run-spoken-letter-v";
+        CHECK_LETTER = "first-run-spoken-check-letter";
         GROUP(Numbered) = "first-run-spoken-group";
     }
 }
@@ -404,6 +443,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     check::ALL,
     finishing::ALL,
     not_publishable::ALL,
+    not_finished::ALL,
     names::ALL,
     ready::ALL,
     spoken::ALL,

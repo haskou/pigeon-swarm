@@ -98,6 +98,10 @@ first-run-unlock-memory-short =
         [gigabytes] { $available_whole }.{ $available_tenth } GB
        *[megabytes] { $available_whole } MB
     } is free now. Close some apps and retry.
+first-run-unlock-confirmed-title = The node confirmed your account
+first-run-unlock-confirmed-text = Pigeon Swarm could not open it right away. Type your password to open it.
+first-run-unlock-damaged-title = Your account cannot be opened on this computer
+first-run-unlock-damaged-text = Something this computer keeps for it is damaged and cannot be read. Pigeon Swarm deleted nothing. Keep your recovery seed.
 
 ## Existing
 
@@ -106,7 +110,7 @@ first-run-existing-body = Choose how to bring your account here.
 first-run-existing-link-title = Link with another device
 first-run-existing-link-text = Scan a code with a device where you are already signed in. Nothing to type.
 first-run-existing-restore-title = Restore with your recovery seed
-first-run-existing-restore-text = Use the 64 characters you wrote down when you made your account. Choose this if you no longer have another device.
+first-run-existing-restore-text = Use the 16 groups you wrote down when you made your account, with or without the check letters. Choose this if you no longer have another device.
 
 ## Node
 
@@ -189,11 +193,11 @@ first-run-protect-show-repeat = Show repeated password
 first-run-seed-title = Your recovery seed
 first-run-seed-gate-body = This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can.
 first-run-seed-gate-point-private = Find a private place. Anyone who sees the seed can take over your account.
-first-run-seed-gate-point-paper = Have a pen and paper ready. You will write down 16 groups of 4 characters.
+first-run-seed-gate-point-paper = Have a pen and paper ready. You will write down 16 groups of 4 characters, each with its check letter. The seed works with or without these letters.
 first-run-seed-gate-point-once = You will see the seed once. It cannot be shown again.
 first-run-seed-show-my-seed = Show my seed
 first-run-seed-screen-reader-title = A screen reader will read the seed aloud
-first-run-seed-screen-reader-text = Each group is spoken one character at a time, saying zero and letter o, one and letter l. Check that nobody can hear it and that nothing is recording.
+first-run-seed-screen-reader-text = Each group is spoken one character at a time and then its check letter, saying zero and letter o, one and letter l. Check that nobody can hear it and that nothing is recording.
 first-run-seed-discarded-title = This will be a new seed
 first-run-seed-discarded-text = The last seed was discarded. Throw away the notes you made for it, because they will not work.
 first-run-seed-interrupted-title = Setup was interrupted
@@ -201,6 +205,7 @@ first-run-seed-interrupted-text = The last seed was discarded, so this is a new 
 first-run-seed-could-not-make-title = A seed could not be made
 first-run-seed-could-not-make-text = Try again.
 first-run-seed-shown-body = Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.
+first-run-seed-check-letters = The letter or digit in the box after each group is its check letter. Write it down too: it helps find a copying mistake. The seed works with or without these letters.
 first-run-seed-look-alikes = 0 is the number zero and o is a letter. 1 is the number one and l is a letter.
 first-run-seed-keep-offline-title = Keep it offline
 first-run-seed-keep-offline-text = Do not take a photo or screenshot, and do not save it in a file, an email or a cloud note. Anyone who has these characters has your account.
@@ -215,8 +220,9 @@ first-run-seed-keep-going = Keep going
 ## Check
 
 first-run-check-title = Check your notes
-first-run-check-answer-help = 4 letters or digits. Capital letters are fine.
-first-run-check-answer-placeholder = 4 characters
+first-run-check-answer-help = Type the 4 letters or digits of the group. You can add its check letter or leave it out. Capital letters are fine.
+first-run-check-answer-placeholder = 4 or 5 characters
+first-run-check-answer-malformed = That was not a whole group, so nothing was checked. Type its 4 letters or digits, with or without its check letter.
 first-run-check-one-try-title = If it does not match, you start again
 first-run-check-one-try-text = That seed is discarded and you get a new one to write down. Nothing is saved from it.
 first-run-check-start-again = Start again with a new seed
@@ -245,27 +251,53 @@ first-run-finishing-back-to-start = Back to the start
 first-run-finishing-unreachable-title = Cannot reach this node
 first-run-finishing-unreachable-text = The node did not answer, or it did not prove that it is the node of this address. Your account was not sent. Try again, or enter another node.
 first-run-finishing-address-refused-title = This node address cannot be used
-first-run-finishing-address-refused-text = Your account exists on this device. Check the address, or enter another node.
+first-run-finishing-address-refused-text = Your account was not sent. Check the address, or enter another node.
 first-run-finishing-closed-title = This node does not accept new accounts
 first-run-finishing-closed-text = The owner of the node has turned off new accounts. Choose another node to create your account. You can still add this node afterwards.
 first-run-finishing-publish-unclassified-title = Your account was not published
-first-run-finishing-publish-unclassified-text = Your account exists on this device. Try again, or enter another node.
+first-run-finishing-publish-unclassified-text = Your account was not sent. Try again, or enter another node.
 first-run-finishing-session-temporary-title = The key store is not available right now
 first-run-finishing-session-temporary-text = Unlock it and try again.
 first-run-finishing-session-unclassified-title = Your account could not be opened
 first-run-finishing-session-unclassified-text = Try again.
+first-run-finishing-keep-open-title = Keep Pigeon Swarm open
+first-run-finishing-keep-open-text = Your account has not been sent to a node yet. If you close Pigeon Swarm now, you cannot finish this account later. Keep the recovery seed you wrote down.
 
 ## Not published
 
 first-run-not-publishable-title = The node did not confirm your account
-first-run-not-publishable-body = Your account exists on this device and nothing was deleted. It was set up for this node, but the node did not confirm it. This device cannot send it again yet, and it cannot send it to a different node.
+first-run-not-publishable-body = Your account is not finished yet, and nothing was deleted. It was set up for the node shown here. You can use it only after this node confirms it.
 first-run-not-publishable-fault-title = What happened
-first-run-not-publishable-fault-refused = The node answered and refused your account.
+first-run-not-publishable-fault-refused = The node answered, but it did not accept what this device sent for your account.
 first-run-not-publishable-fault-connection-lost = Pigeon Swarm could not reach the node, or the node did not prove that it is the node of this address, before it confirmed your account.
-first-run-not-publishable-fault-not-served-back = Pigeon Swarm asked the node for your account to check it, and the node did not return it.
+first-run-not-publishable-fault-not-served-back = Pigeon Swarm asked the node for your account to check it, and the answer was not what this device had sent.
 first-run-not-publishable-fault-unknown = Pigeon Swarm could not confirm that the node took your account, and does not know why.
 first-run-not-publishable-seed-title = Keep your recovery seed
-first-run-not-publishable-seed-text = There is nothing more to do here for now. Keep your recovery seed somewhere safe and offline, then close Pigeon Swarm.
+first-run-not-publishable-seed-text = It belongs to this account. Keep it on paper and offline, where nobody else sees it.
+first-run-not-publishable-fault-address = Pigeon Swarm could not use the address of the node, so nothing was sent this time.
+first-run-not-publishable-closed-text = The owner of the node has turned off new accounts. Your account was set up for this node, so ask the owner to turn them on, then try this node again.
+first-run-not-publishable-later-text = You can close Pigeon Swarm and try again later.
+first-run-not-publishable-try-again = Try this node again
+first-run-not-publishable-other-address = This node has another address
+first-run-not-publishable-sending-title = Finishing your account
+first-run-not-publishable-unsendable-title = This account can no longer be sent from this computer
+first-run-not-publishable-unsendable-text = What this computer keeps is no longer enough to send it, so nothing was sent this time. Nothing was deleted.
+first-run-not-publishable-removed-title = This device was removed from your account
+first-run-not-publishable-removed-text = It can no longer send or use the account. Nothing was deleted.
+first-run-not-publishable-removed-warning = If you did not make this change, someone else has your recovery seed.
+first-run-not-publishable-address-body = Type the address this node has now. Your account can only go to this node.
+first-run-not-publishable-address-reached = The node answered, and it is the one your account was set up for.
+first-run-not-publishable-address-wrong-title = This is not the node of your account
+first-run-not-publishable-address-wrong-text = Nothing was sent to it. Check the address, or ask the owner of your node for it.
+first-run-not-publishable-address-refused-text = The node answered but would not let this device connect. Its owner may limit who can connect. Ask the owner.
+
+## Not finished
+
+first-run-not-finished-title = This account was not finished
+first-run-not-finished-text = As far as this computer knows, it was never sent to a node.
+first-run-not-finished-seed-text = Keep the recovery seed of that attempt, at least until your new account works.
+first-run-not-finished-backup-text = If this folder was put back from a backup, the account may already exist. Its seed is then what you need to get it back, so keep that seed.
+first-run-not-finished-folder-text = To make an account now, close Pigeon Swarm and start it with another profile folder.
 
 ## Names
 
@@ -322,6 +354,7 @@ first-run-spoken-letter-l = letter l
 first-run-spoken-letter-y = y
 first-run-spoken-letter-b = b
 first-run-spoken-letter-v = v
+first-run-spoken-check-letter = check letter
 first-run-spoken-group = Group { $number }
 
 ## Steps

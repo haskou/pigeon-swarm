@@ -169,6 +169,9 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
                 p { class: "for-assistive", "{words.plain(key::WRONG_PASSWORD)}" }
             }
         },
+        UnlockState::FormAfterSend => rsx! {
+            NoticeBox { notice: notices::CONFIRMED }
+        },
         UnlockState::FormTryAnyway { .. } => rsx! {
             Note {
                 kind: NoteKind::Warn,
@@ -205,6 +208,9 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         },
         UnlockState::KeyLost => rsx! {
             NoticeBox { notice: notices::LOST }
+        },
+        UnlockState::Damaged => rsx! {
+            NoticeBox { notice: notices::DAMAGED }
         },
         UnlockState::OpenElsewhere => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
@@ -262,7 +268,7 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         UnlockState::Improving | UnlockState::ImprovingAnyway => rsx! {
             progress { class: "meter", "aria-label": words.plain(key::IMPROVING) }
         },
-        UnlockState::OpenElsewhere => rsx! {
+        UnlockState::OpenElsewhere | UnlockState::FormAfterSend => rsx! {
             PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
         },
         UnlockState::Unclassified => rsx! {
@@ -283,7 +289,8 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         UnlockState::HandOverFailed => rsx! {
             Unbuilt { part: notices::WHY_NOT_HANDED, kind: MarkerKind::Panel }
         },
-        UnlockState::Opening | UnlockState::Opened => rsx! {},
+        // No password reads a record that is damaged: there is no form.
+        UnlockState::Damaged | UnlockState::Opening | UnlockState::Opened => rsx! {},
     };
     rsx! {
         {body}
@@ -379,11 +386,13 @@ fn fault_controls(state: UnlockState) -> Element {
             }
         },
         UnlockState::Form { .. }
+        | UnlockState::FormAfterSend
         | UnlockState::FormTryAnyway { .. }
         | UnlockState::Unlocking
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving
         | UnlockState::ImprovingAnyway
+        | UnlockState::Damaged
         | UnlockState::Opening
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused

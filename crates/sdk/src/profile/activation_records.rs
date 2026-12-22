@@ -237,6 +237,12 @@ impl Profile {
         self.database.put(name, value).unwrap();
     }
 
+    /// Removes the record under `name`, as a profile that never kept it lacks it.
+    #[cfg(test)]
+    pub(crate) fn forget_record(&self, name: &str) {
+        self.database.delete(name).unwrap();
+    }
+
     /// Plants the listing record of an activation at `version`.
     #[cfg(test)]
     pub(crate) fn plant_listing_seen_at_activation(&self, version: u64) {
@@ -246,7 +252,7 @@ impl Profile {
     /// Removes the listing record, as a profile no linking activated lacks it.
     #[cfg(test)]
     pub(crate) fn forget_listing_seen_at_activation(&self) {
-        self.database.delete(LISTED_RECORD).unwrap();
+        self.forget_record(LISTED_RECORD);
     }
 
     /// The bytes stored under `name`.

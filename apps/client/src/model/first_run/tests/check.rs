@@ -32,11 +32,11 @@ fn check_asked() -> Stage {
 }
 
 #[test]
-fn an_answer_of_four_characters_is_sent_for_the_check() {
+fn a_whole_group_is_sent_for_the_check() {
     let mut flow = flow(check(true, true));
     let effect = moved(
         &mut flow,
-        Event::Check(CheckEvent::Submitted(AnswerShape::FourCharacters)),
+        Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)),
     );
     assert_eq!(effect, Effect::ConfirmGroup);
     // The form is new: no problem, and the field is masked.
@@ -124,7 +124,7 @@ fn show_and_hide_switch_the_answer_field_and_keep_the_rest() {
 #[test]
 fn the_group_named_by_the_check_is_never_changed_by_an_event_of_the_check() {
     for event in [
-        CheckEvent::Submitted(AnswerShape::FourCharacters),
+        CheckEvent::Submitted(AnswerShape::WholeGroup),
         CheckEvent::Submitted(AnswerShape::Malformed),
         CheckEvent::RevealToggled,
     ] {
@@ -265,7 +265,7 @@ fn stop_setup_on_the_check_drops_the_setup_and_says_it_was_interrupted() {
 #[test]
 fn the_answers_of_the_step_are_refused_while_its_question_is_open() {
     for event in [
-        CheckEvent::Submitted(AnswerShape::FourCharacters),
+        CheckEvent::Submitted(AnswerShape::WholeGroup),
         CheckEvent::Submitted(AnswerShape::Malformed),
         CheckEvent::StartAgainPressed,
         CheckEvent::RevealToggled,

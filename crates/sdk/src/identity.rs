@@ -34,17 +34,23 @@ use crate::{
 };
 
 mod first_publication;
+mod first_resend;
+mod kept_first_records;
+mod opened_account;
 mod reconcile;
 mod revoke;
 
 pub(crate) use revoke::publish_revocation;
 
+pub use opened_account::{
+    ConfirmedProfile, OpenedAccount, ResendOutcome, UnfinishedProfile, UnfinishedState,
+};
 pub use reconcile::{ReconcileError, Reconciled};
 
 /// The witness that the list being kept is the first one of a new account:
 /// the one operation whose list may start the observed set of the profile
 /// (ADR 0027 section 2.6, "Account creation") and list this device's own key
-/// without a notice. Only `DeviceIdentity::prepare_first_publication` (the first publication of
+/// without a notice. Only `DeviceIdentity::keep_first_records` (the first publication of
 /// [`DeviceIdentity::publish`]) makes one, and nothing outside this module can: the field is
 /// private.
 pub struct AccountCreation(());
@@ -298,7 +304,7 @@ impl DeviceIdentity {
     clippy::needless_pass_by_value,
     reason = "a `map_err` function: the store error is moved out of the variant"
 )]
-fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
+pub(crate) fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
     match error {
         crate::profile::ProfileError::Store(StoreCause(store)) => {
             SdkError::Store(StoreCause(store))

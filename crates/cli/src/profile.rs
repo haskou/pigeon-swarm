@@ -15,7 +15,7 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Profile, ProfileError, RecoveryError,
+    FirstPublication, Profile, ProfileError, RecoveryError,
     new_device_draft::ProfileEnvironment,
     profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
 };
@@ -49,15 +49,19 @@ use crate::{
 /// The reporter is made here, before the profile moves into the vault: its
 /// first event is the report of the pending notices (ADR 0027 section 2.4).
 ///
+/// `needs` is what the command asks of the account of the profile; there is no default, so a
+/// new command chooses (see [`Needs`]).
+///
 /// # Errors
 /// [`CommandError::Profile`] for a wrong password, a path without a profile or
 /// a damaged profile (a missing record included); [`CommandError::File`] and
-/// [`CommandError::Input`] when the password file cannot be read.
+/// [`CommandError::Input`] when the password file cannot be read; the refusals of `needs`.
 pub fn open_profile(
     args: &ProfileArgs,
     input: &mut Input,
+    needs: Needs,
 ) -> Result<(Profile, NoticeReporter), CommandError> {
-    let profile = unlock_profile(args, input)?;
+    let profile = unlock_profile(args, input, needs)?;
     let notices = notice_reporter(&profile)?;
     Ok((profile, notices))
 }
@@ -68,7 +72,11 @@ pub fn open_profile(
 ///
 /// # Errors
 /// As [`open_profile`].
-pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, CommandError> {
+pub fn unlock_profile(
+    args: &ProfileArgs,
+    input: &mut Input,
+    needs: Needs,
+) -> Result<Profile, CommandError> {
     let from_file;
     let password: &[u8] = match &args.password_file {
         Some(path) => {
@@ -77,7 +85,7 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
         }
         None => input.password().ok_or(CommandError::NoPassword)?,
     };
-    let opened = open_with_password(&args.profile, password);
+    let opened = open_with_password(&args.profile, password, needs);
     input.wipe_password();
     opened
 }
@@ -86,9 +94,12 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
 /// profile that has one, and maps the refusals of the SDK to the errors of the
 /// commands. The one place a command opens a profile with a password it holds.
 ///
+/// Then it reads how far the first publication of the account came and acts on `needs`, in this
+/// one place: a command that is not told what it needs does not compile.
+///
 /// # Errors
 /// As [`unlock_profile`], less the password sources.
-fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
+fn open_with_password(path: &Path, password: &[u8], needs: Needs) -> Result<Profile, CommandError> {
     let opened = Profile::open_existing_in(path, password, &profile_environment());
     let profile = opened.map_err(|error| match error {
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
@@ -100,8 +111,58 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
     if let Some(note) = open_note(profile.protection().level()) {
         eprintln!("pigeon-cli: {note}");
     }
+    check_first_publication(&profile, needs)?;
     Ok(profile)
 }
+
+/// What a command asks of the account of the profile it opens, chosen at every open with no
+/// default (ADR 0014 section 2.13). The first publication is read from the profile, never from
+/// the node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    /// The command talks to a node (it sends, receives, links, signs or publishes): a profile
+    /// whose first records no node confirmed, or that never signed them, is refused at the open,
+    /// before any connection, and nothing is sent.
+    ConfirmedAccount,
+    /// The command reads or changes the profile and contacts no node: the profile opens, and one
+    /// line on standard error says that its first records are not confirmed.
+    ProfileOnly,
+    /// `resend-first-publication`: the profile opens as it is and the command reports the state
+    /// itself.
+    Resend,
+}
+
+/// Acts on `needs` for the state of the first publication of `profile`.
+fn check_first_publication(profile: &Profile, needs: Needs) -> Result<(), CommandError> {
+    let state = profile.first_publication()?;
+    match (needs, state) {
+        (Needs::Resend, _) | (_, FirstPublication::Confirmed) => Ok(()),
+        (Needs::ConfirmedAccount, FirstPublication::Unconfirmed { .. }) => {
+            Err(CommandError::FirstPublicationUnconfirmed)
+        }
+        (Needs::ConfirmedAccount, FirstPublication::NotSigned) => {
+            Err(CommandError::AccountNeverMade)
+        }
+        (Needs::ProfileOnly, FirstPublication::Unconfirmed { .. }) => {
+            eprintln!("pigeon-cli: {UNCONFIRMED_NOTE}");
+            Ok(())
+        }
+        (Needs::ProfileOnly, FirstPublication::NotSigned) => {
+            eprintln!("pigeon-cli: {NEVER_SIGNED_NOTE}");
+            Ok(())
+        }
+    }
+}
+
+/// The line of a command that opens a profile whose first records no node confirmed.
+const UNCONFIRMED_NOTE: &str = "the first records of this profile were signed and kept, but no \
+     node confirmed them: send them again with `resend-first-publication` and the same \
+     --profile; the commands that talk to a node refuse this profile until then";
+
+/// The line of a command that opens a profile that never signed its first records.
+const NEVER_SIGNED_NOTE: &str = "this profile never signed its first records, so, as far as this \
+     profile knows, no node holds this account: make an identity with `create-identity` on \
+     another --profile path; the commands that talk to a node refuse this profile";
 
 /// The environment of every profile entry this crate calls: the open of
 /// `open_with_password`, the check of [`new_profile_password`], the creation
@@ -452,6 +513,7 @@ mod tests {
         let (typed, _typed_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
         let typed_ids = (
@@ -463,6 +525,7 @@ mod tests {
         let (from_file, _file_notices) = open_profile(
             &args(&directory, Some(password_file)),
             &mut from_stdin("m", false),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
@@ -483,6 +546,7 @@ mod tests {
         let (opened, _notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
@@ -506,7 +570,7 @@ mod tests {
         let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
         let mut input = from_stdin(&format!("{PASSWORD}\n{other_seed}\nm"), true);
 
-        let opened = open_profile(&args(&directory, None), &mut input);
+        let opened = open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly);
 
         // The profile of SEED opens: nothing compared the second line with the
         // account, so it is no seed.
@@ -521,12 +585,14 @@ mod tests {
         let (_held, _held_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .unwrap();
 
         let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -543,7 +609,7 @@ mod tests {
         made_profile(&directory);
         let mut input = from_stdin(&format!("{PASSWORD}\nthe message"), true);
 
-        open_profile(&args(&directory, None), &mut input).unwrap();
+        open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly).unwrap();
 
         assert_eq!(input.password(), None);
         assert_eq!(input.message(), b"the message");
@@ -555,7 +621,7 @@ mod tests {
         made_profile(&directory);
         let mut input = from_stdin("not it\nm", true);
 
-        let error = open_profile(&args(&directory, None), &mut input)
+        let error = open_profile(&args(&directory, None), &mut input, Needs::ProfileOnly)
             .err()
             .unwrap();
 
@@ -570,6 +636,7 @@ mod tests {
         let error = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -708,6 +775,7 @@ mod tests {
             let opened = open_profile(
                 &args(&directory, Some(password_file.clone())),
                 &mut from_stdin("m", false),
+                Needs::ProfileOnly,
             )
             .err()
             .unwrap();
@@ -790,6 +858,7 @@ mod tests {
         let error = open_profile(
             &args(&directory, Some(missing.clone())),
             &mut from_stdin("m", false),
+            Needs::ProfileOnly,
         )
         .err()
         .unwrap();
@@ -803,9 +872,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
-        let error = open_profile(&args(&directory, None), &mut from_stdin("not it\nm", true))
-            .err()
-            .unwrap();
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin("not it\nm", true),
+            Needs::ProfileOnly,
+        )
+        .err()
+        .unwrap();
 
         assert!(matches!(error, CommandError::Profile(_)));
         assert_no_leaks(
@@ -818,9 +891,13 @@ mod tests {
     fn without_a_password_line_or_file_there_is_no_password() {
         let directory = tempfile::tempdir().unwrap();
 
-        let error = open_profile(&args(&directory, None), &mut from_stdin("m", false))
-            .err()
-            .unwrap();
+        let error = open_profile(
+            &args(&directory, None),
+            &mut from_stdin("m", false),
+            Needs::ProfileOnly,
+        )
+        .err()
+        .unwrap();
 
         assert!(matches!(error, CommandError::NoPassword));
     }

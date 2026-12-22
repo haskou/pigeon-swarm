@@ -22,25 +22,30 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
+use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
     Confirmation, PendingIdentity, begin_identity, new_device_draft::ProfileEnvironment,
+    port::DirectoryConnector,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
 
 use super::chat::ChatInbox;
+use super::connector::Connector;
 use super::mapping;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
-use super::worker::{Command, Worker};
+use super::worker::{Command, Reach, Worker};
 use crate::model::settings::Settings;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
     LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault,
     PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault,
-    SeedSheet, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
+    UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -98,9 +103,10 @@ impl std::error::Error for BackendStartError {
 }
 
 /// The values of a profile with no settings file, as the library types them.
-/// For the entries that serve no file: [`SdkFirstRunBackend::start`] and
-/// [`SdkFirstRunBackend::start_with_unlock_environment`]. The product starts
-/// through [`read_settings`].
+/// For the entries that serve no file: [`SdkFirstRunBackend::start`],
+/// [`SdkFirstRunBackend::start_with_unlock_environment`] and
+/// [`SdkFirstRunBackend::start_with_directories`]. The product starts through
+/// [`read_settings`].
 ///
 /// # Errors
 /// [`BackendStartError::Library`] when the library refuses a default.
@@ -176,7 +182,13 @@ impl SdkFirstRunBackend {
         library: LibrarySettings,
         chat: Option<ChatInbox>,
     ) -> Result<Self, BackendStartError> {
-        Self::start_all(profile_dir, library, chat, ProfileEnvironment::for_open)
+        Self::start_all(
+            profile_dir,
+            library,
+            chat,
+            ProfileEnvironment::for_open,
+            Reach::of_the_product(),
+        )
     }
 
     /// As [`Self::start`], with the environment the unlock opens the account
@@ -196,14 +208,43 @@ impl SdkFirstRunBackend {
             defaults_for_no_file()?,
             None,
             unlock_environment,
+            Reach::of_the_product(),
         )
     }
 
-    fn start_all(
+    /// As [`Self::start`], with the first publication sent, and sent again,
+    /// through `directories` at the time of `clock`: a test passes directories
+    /// in memory, so every answer of a node can be had with no node. The
+    /// product passes its one connector and the clock of the system. Which
+    /// account counts as confirmed is still decided by the account library,
+    /// from the profile. It serves no settings file: every value is a default.
+    ///
+    /// # Errors
+    /// [`BackendStartError`] when the runtime or the thread cannot start.
+    pub fn start_with_directories<D: DirectoryConnector + 'static>(
+        profile_dir: PathBuf,
+        directories: D,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, BackendStartError> {
+        Self::start_all(
+            profile_dir,
+            defaults_for_no_file()?,
+            None,
+            ProfileEnvironment::for_open,
+            Reach {
+                connector: Connector::new(),
+                directories,
+                clock,
+            },
+        )
+    }
+
+    fn start_all<D: DirectoryConnector + 'static>(
         profile_dir: PathBuf,
         library: LibrarySettings,
         chat: Option<ChatInbox>,
         unlock_environment: fn() -> ProfileEnvironment,
+        reach: Reach<D>,
     ) -> Result<Self, BackendStartError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -221,6 +262,7 @@ impl SdkFirstRunBackend {
                     chat,
                     library.unlock_budget,
                     unlock_environment,
+                    reach,
                 )
                 .run(&queue);
             })
@@ -386,9 +428,16 @@ impl FirstRunBackend for SdkFirstRunBackend {
         )
     }
 
+    fn send_again(&self, node: &NodeAddress) -> PortFuture<Result<Tier, SendAgainFault>> {
+        let node = node.text().to_owned();
+        self.ask(
+            |reply| Command::SendAgain { node, reply },
+            Err(SendAgainFault::Closed),
+        )
+    }
+
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
-        let answer = self.ask(Command::OpenSession, Err(SessionFault::Unclassified));
-        Box::pin(async move { answer.await.map(AccountNumber::new) })
+        self.ask(Command::OpenSession, Err(SessionFault::Unclassified))
     }
 
     fn publish_display_name(&self, name: &DisplayName) -> PortFuture<Result<(), NamesFault>> {
@@ -432,10 +481,10 @@ impl FirstRunBackend for SdkFirstRunBackend {
         &self,
         password: SecretText,
         policy: UnlockPolicy,
-    ) -> PortFuture<Result<Unlocked, UnlockFault>> {
+    ) -> PortFuture<Result<UnlockAnswer, UnlockFault>> {
         let (raise, raised) = unbounded_channel();
         *self.raise.borrow_mut() = Some(raised);
-        let answer = self.ask(
+        self.ask(
             |reply| Command::Unlock {
                 password,
                 policy,
@@ -443,13 +492,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
                 reply,
             },
             Err(UnlockFault::Unclassified),
-        );
-        Box::pin(async move {
-            answer.await.map(|(number, tier)| Unlocked {
-                account_number: AccountNumber::new(number),
-                tier,
-            })
-        })
+        )
     }
 
     fn raise_started(&self) -> PortFuture<()> {

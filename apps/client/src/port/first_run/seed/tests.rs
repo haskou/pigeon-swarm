@@ -3,7 +3,7 @@
 
 use std::fmt::{Debug, Display};
 
-use super::{SEED_GROUPS, SeedGroup, SeedSheet, spell_group};
+use super::{SEED_GROUPS, SeedGroup, SeedSheet, spell_group, spell_seed_group};
 use crate::test_probes::{english, implements};
 use crate::text::spoken::SpokenWords;
 
@@ -125,6 +125,43 @@ fn the_symbols_of_an_account_number_are_spelled_the_same_way() {
 #[test]
 fn an_empty_group_is_spelled_as_nothing() {
     assert_eq!(*spell_group("", &english_words()), "");
+}
+
+/// The group `data` with the check letter `check`, as a sheet gives it.
+const fn group<'a>(data: &'a str, check: &'a str) -> SeedGroup<'a> {
+    SeedGroup {
+        number: 7,
+        data,
+        check,
+    }
+}
+
+#[test]
+fn a_seed_group_is_spelled_with_its_check_letter_named_as_such() {
+    let words = english_words();
+    for (data, check, spoken) in [
+        ("hgc4", "a", "h, g, c, four, check letter: a"),
+        ("lmsc", "0", "letter l, m, s, c, check letter: zero"),
+        (
+            "0o1l",
+            "o",
+            "zero, letter o, one, letter l, check letter: letter o",
+        ),
+        ("aaaa", "l", "a, a, a, a, check letter: letter l"),
+    ] {
+        assert_eq!(*spell_seed_group(&group(data, check), &words), spoken);
+    }
+}
+
+#[test]
+fn a_spelled_seed_group_is_a_wiping_buffer_written_in_one_allocation() {
+    let long = SpokenWords::of(&crate::text::probe::texts());
+    for words in [english_words(), long] {
+        for (data, check) in [("3my6", "k"), ("0o1l", "0"), ("lmsc", "o")] {
+            let spelled: zeroize::Zeroizing<String> = spell_seed_group(&group(data, check), &words);
+            assert_eq!(spelled.capacity(), spelled.len(), "{data}");
+        }
+    }
 }
 
 #[test]

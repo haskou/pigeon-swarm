@@ -151,20 +151,22 @@ The accessible labels of the seed grid (`screens/first_run/seed_slot.rs`) and of
 (`ready.rs`) spell each character in words ("zero", "letter o"). The seed is a secret and must not enter the
 catalogue or the formatter, where the formatter, the logs and the catalogue test could hold it. So the words are
 closed and the same for every seed: the ten digit words, "letter o", "letter l", the words of the letters y, b
-and v and the sixteen labels "Group { $number }" (a number from 1 to 16, not secret) are messages of their own, and
-none of them holds a secret. A letter that a voice reads wrongly when it is bare has a word of its own in the
+and v, the name "check letter" and the sixteen labels "Group { $number }" (a number from 1 to 16, not secret) are
+messages of their own, and none of them holds a secret. The name comes before the check letter of a group and does
+not say which one it is. A letter that a voice reads wrongly when it is bare has a word of its own in the
 language where that happens: in Spanish a bare "y" is read as the conjunction, which sounds like the letter "i",
 and "b" and "v" sound the same in many voices, so they are spoken "i griega", "be" and "uve". English says those
 three letters bare, byte for byte as before.
 
 `SpokenWords::of` (`text/spoken.rs`) formats all of them at once, in a fixed order (the digits from zero, "letter
-o", "letter l", "y", "b", "v", then the groups from 1), from one language, into one value. The screen makes it
-before the call that reveals the seed (`driver::reveal`) and passes it to the seed grid and to the ready screen as a
-parameter, not as a value they read from a context later. `spell_group` only picks words from that value and joins
-them with its own separators, in a buffer of the exact size that wipes itself when it is dropped. No seed character,
-group or spoken form is ever an argument, a place, a key chosen at format time, a piece, a part, an input of the
-catalogue test or a log line, and no formatter call is made per character or per group. The seed node stays one tree
-of plain elements and text.
+o", "letter l", "y", "b", "v", the name of the check letter, then the groups from 1), from one language, into one
+value. The screen makes it before the call that reveals the seed (`driver::reveal`) and passes it to the seed grid
+and to the ready screen as a parameter, not as a value they read from a context later. `spell_group` (the number of
+the ready screen) and `spell_seed_group` (a group of the seed, the name of the check letter and that letter) only
+pick words from that value and join them with their own separators, in buffers of the exact size that wipe
+themselves when they are dropped. No seed character, group or spoken form is ever an argument, a place, a key
+chosen at format time, a piece, a part, an input of the catalogue test or a log line, and no formatter call is made
+per character or per group. The seed node stays one tree of plain elements and text.
 
 The whole table comes from one language. If one word has no message that formats in the language of the page, the
 whole table is the English one, `SpokenWords::language` says so, and each element that carries a label has the

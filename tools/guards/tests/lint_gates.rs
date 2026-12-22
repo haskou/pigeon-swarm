@@ -49,8 +49,6 @@ const OTHER_ENTRIES: [&str; 5] = [
     "disallowed_types",
 ];
 
-/// The fixture of the module-level gate of the state and verdict modules. It is no table entry:
-/// the `deny` sits in the module (the line of the module file), so the fixture carries it.
 const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 
 /// The files that carry the module-level `deny` of the state-table modules, exactly (spec 3.2.1). A
@@ -62,7 +60,7 @@ const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 /// a module outside this list: review holds that (`code-style.md`, "Device and grant states"). Error
 /// enums are not states: a catch-all over one inside these modules takes a reasoned `#[expect]` on
 /// its function.
-const STATE_TABLE_MODULES: [&str; 32] = [
+const STATE_TABLE_MODULES: [&str; 34] = [
     "crates/cli/src/commands/revoke_device/handoff.rs",
     "crates/core/src/contacts/trust.rs",
     "crates/core/src/grants/gate.rs",
@@ -80,6 +78,7 @@ const STATE_TABLE_MODULES: [&str; 32] = [
     "crates/proto/src/identity_records/device_fields.rs",
     "crates/proto/src/identity_records/layout.rs",
     "crates/sdk/src/contacts/record/revoked.rs",
+    "crates/sdk/src/identity/opened_account.rs",
     "crates/sdk/src/linking/new_device_side/new_device.rs",
     "crates/sdk/src/linking/new_device_side/new_device/ports/outcome.rs",
     "crates/sdk/src/new_device_draft.rs",
@@ -92,6 +91,7 @@ const STATE_TABLE_MODULES: [&str; 32] = [
     "crates/sdk/src/profile/devices/rotation_schedule.rs",
     "crates/sdk/src/profile/linking_route.rs",
     "crates/sdk/src/profile/pending_publication.rs",
+    "crates/sdk/src/profile/pending_publication/first_state.rs",
     "crates/sdk/src/profile/prekeys.rs",
     "crates/sdk/src/recovery.rs",
     "crates/store/src/device_state.rs",
@@ -103,7 +103,6 @@ const DENY_LINE: &str = "#![deny(clippy::wildcard_enum_match_arm)]";
 /// The codes under which the compiler and clippy report a lint name they do not know.
 const UNKNOWN_LINT_CODES: [&str; 3] = ["E0602", "unknown_lints", "clippy::unknown_clippy_lints"];
 
-/// The fixture that sits on every limit.
 const AT_LIMIT: &str = "at_limit";
 
 /// The threshold keys of the three lints in a `clippy.toml`.

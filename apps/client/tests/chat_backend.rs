@@ -4,8 +4,9 @@
 //! Without a node: the runtime starts with no account, refuses a start it has
 //! no account for, and its drop returns once its thread has ended.
 //!
-//! With a node (`#[ignore]`, run with `--ignored`): one account is made and
-//! published by the real first-run backend, handed to the chat runtime by
+//! With a node (`#[ignore]`, run with `--ignored`): one account is made by
+//! the real first-run backend and its first send is lost; after a restart it
+//! opens as not finished, is sent again, handed to the chat runtime by
 //! "Open Pigeon Swarm", and opened there; the shell reads its own name back.
 //! Two and three accounts add each other by card, by name and by full username,
 //! and compare their safety numbers through the account library. An account that
@@ -41,21 +42,23 @@ use pigeon_client::port::chat::{
 };
 use pigeon_client::port::devices::DeviceState;
 use pigeon_client::port::first_run::{
-    DisplayName, FirstRunBackend, OpenAppFault, ProfileStart, UnlockPolicy,
+    AfterPublish, DisplayName, FirstRunBackend, OpenAppFault, ProfileStart, PublishFailure,
+    PublishFault, SendAgainFault, Unfinished, UnlockAnswer, UnlockPolicy,
 };
 use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
 use pigeon_client::secret::SecretText;
 use pigeon_sdk::handle::{FullHandle, HandleSuffix};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
-use pigeon_sdk::{Profile, ProfileError};
+use pigeon_sdk::{OpenedAccount, ProfileError};
 use pigeon_test_support::files;
 
 mod support;
 
 use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
+use support::relay::Relay;
 use support::{
-    PASSWORD, add_by_card, block_on, block_on_for, card_of, create_and_publish, folder,
-    fresh_username, node_address, opened, start, use_node, wait_for_message,
+    PASSWORD, add_by_card, block_on, block_on_for, card_of, create, folder, fresh_username,
+    node_address, open_and_name, opened, start, use_node, wait_for_message,
 };
 
 /// Drops `backends` and gives how long the drop took.
@@ -103,12 +106,51 @@ fn starting_and_dropping_the_backends_touches_no_file() {
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the_node() {
+fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_account_on_the_node() {
     let node = node_address();
     let dir = folder();
-    let backends = start(dir.path());
     let username = fresh_username();
-    create_and_publish(&backends.first_run, &node, "Sam Rivera", &username);
+
+    // The node is reached through a relay that carries the connection that asks
+    // for its id and the one that proves it, and none after them: the records
+    // are signed and kept, and their send is lost.
+    let relay = Relay::to(&node, 2);
+    let first = start(dir.path());
+    let kept = create(&first.first_run, relay.address());
+    let lost = block_on(first.first_run.publish(&kept));
+    let not_confirmed = Unfinished::NotConfirmed { node: kept.clone() };
+    assert_eq!(
+        lost,
+        Err(PublishFailure {
+            fault: PublishFault::Unreachable,
+            left: AfterPublish::Unfinished(not_confirmed.clone()),
+        })
+    );
+    drop(first);
+    assert_lock_free(dir.path());
+
+    // The restart: the password finds the account not finished, names its node
+    // and opens nothing. Without the relay the kept address reaches no node.
+    drop(relay);
+    let backends = start(dir.path());
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    match block_on(backends.first_run.unlock(password, UnlockPolicy::Checked)) {
+        Ok(UnlockAnswer::Unfinished { found, .. }) => assert_eq!(found, not_confirmed),
+        other => panic!("not an unfinished account: {other:?}"),
+    }
+    assert_eq!(
+        block_on(backends.first_run.open_app()),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert_eq!(
+        block_on(backends.first_run.send_again(&kept)),
+        Err(SendAgainFault::NotConfirmed(PublishFault::Unreachable))
+    );
+    // Another address of the same node takes the kept records.
+    let node = use_node(&backends.first_run, &node);
+    let sent = block_on(backends.first_run.send_again(&node));
+    assert!(sent.is_ok(), "{sent:?}");
+    open_and_name(&backends.first_run, "Sam Rivera", &username);
 
     // "Open Pigeon Swarm": the account goes over; the first run holds none after it.
     assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
@@ -155,7 +197,7 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
             None => break,
             Some(Some(ChatEvent::Link(LinkState::Connected))) => {}
             Some(Some(ChatEvent::OwnNode { node, answer, .. })) => {
-                own_node.push((node.text().to_owned(), answer));
+                own_node.push((node, answer));
             }
             Some(event) => panic!("the inbox loop reported {event:?}"),
         }
@@ -773,10 +815,11 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
 /// a profile that does not open proves nothing about its lock.
 fn assert_lock_free(dir: &Path) {
     let database = dir.join(PROFILE_DATABASE_FILE);
-    match Profile::open_existing_in(
+    match OpenedAccount::open_in(
         &database,
         PASSWORD.as_bytes(),
         &ProfileEnvironment::for_open(),
+        None,
     ) {
         Ok(again) => drop(again),
         Err(ProfileError::AlreadyOpen) => panic!("the lock of the profile is still held"),

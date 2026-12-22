@@ -33,6 +33,7 @@ pub mod chat;
 mod connector;
 pub mod language;
 mod mapping;
+mod opening;
 pub mod sdk_first_run;
 pub mod settings;
 mod worker;

@@ -123,10 +123,18 @@ fn accept_gives_the_password_and_not_the_repeat() {
 }
 
 #[test]
-fn four_letters_or_digits_have_the_shape_of_a_group() {
-    assert_eq!(answer_shape(&secret("3my6")), AnswerShape::FourCharacters);
-    assert_eq!(answer_shape(&secret("ABCD")), AnswerShape::FourCharacters);
-    assert_eq!(answer_shape(&secret("0000")), AnswerShape::FourCharacters);
+fn four_letters_or_digits_are_a_whole_group() {
+    for typed in ["3my6", "ABCD", "0000"] {
+        assert_eq!(answer_shape(&secret(typed)), AnswerShape::WholeGroup);
+    }
+}
+
+#[test]
+fn a_group_with_its_check_letter_is_a_whole_group() {
+    // The letter can be a digit, and whether it fits is not looked at.
+    for typed in ["3my6k", "ABCDE", "00000", "3my6z"] {
+        assert_eq!(answer_shape(&secret(typed)), AnswerShape::WholeGroup);
+    }
 }
 
 #[test]
@@ -135,8 +143,8 @@ fn three_characters_are_malformed() {
 }
 
 #[test]
-fn five_characters_are_malformed() {
-    assert_eq!(answer_shape(&secret("3my6k")), AnswerShape::Malformed);
+fn six_characters_are_malformed() {
+    assert_eq!(answer_shape(&secret("3my6kk")), AnswerShape::Malformed);
 }
 
 #[test]
@@ -146,21 +154,25 @@ fn an_empty_answer_is_malformed() {
 
 #[test]
 fn a_space_makes_an_answer_malformed() {
-    assert_eq!(answer_shape(&secret("3m 6")), AnswerShape::Malformed);
-    assert_eq!(answer_shape(&secret(" 3my")), AnswerShape::Malformed);
+    for typed in ["3m 6", " 3my", "3my6 ", "3my k", "3my6 k"] {
+        assert_eq!(answer_shape(&secret(typed)), AnswerShape::Malformed);
+    }
 }
 
 #[test]
 fn a_sign_or_a_letter_outside_ascii_makes_an_answer_malformed() {
-    assert_eq!(answer_shape(&secret("3m-6")), AnswerShape::Malformed);
-    assert_eq!(answer_shape(&secret("3mé")), AnswerShape::Malformed);
-    assert_eq!(answer_shape(&secret("äbcd")), AnswerShape::Malformed);
+    for typed in ["3m-6", "3my6-", "3my_k", "3my6-k", "3mé", "äbcd", "äbc"] {
+        assert_eq!(answer_shape(&secret(typed)), AnswerShape::Malformed);
+    }
 }
 
 #[test]
 fn a_verdict_holds_no_character_of_the_secret() {
     let verdict = format!("{:?}", judge(&entry("zq9-planted", "zq9-planted")));
     assert_eq!(verdict, "Ready");
-    let shape = format!("{:?}", answer_shape(&secret("zq9x")));
-    assert_eq!(shape, "FourCharacters");
+    // Nor does it say which of the two forms was typed.
+    for typed in ["zq9x", "zq9xk"] {
+        let shape = format!("{:?}", answer_shape(&secret(typed)));
+        assert_eq!(shape, "WholeGroup");
+    }
 }

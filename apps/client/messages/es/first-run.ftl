@@ -98,6 +98,10 @@ first-run-unlock-memory-short =
         [gigabytes] { $available_whole },{ $available_tenth } GB
        *[megabytes] { $available_whole } MB
     }. Cierra algunas aplicaciones y reintenta.
+first-run-unlock-confirmed-title = El nodo confirmó tu cuenta
+first-run-unlock-confirmed-text = Pigeon Swarm no pudo abrirla en ese momento. Escribe tu contraseña para abrirla.
+first-run-unlock-damaged-title = Tu cuenta no se puede abrir en este ordenador
+first-run-unlock-damaged-text = Algo que este ordenador guarda de ella está dañado y no se puede leer. Pigeon Swarm no ha borrado nada. Conserva tu semilla de recuperación.
 
 ## Cuenta existente
 
@@ -106,7 +110,7 @@ first-run-existing-body = Elige cómo traer tu cuenta aquí.
 first-run-existing-link-title = Vincular con otro dispositivo
 first-run-existing-link-text = Escanea un código con un dispositivo donde ya hayas iniciado sesión. No hay nada que escribir.
 first-run-existing-restore-title = Restaurar con tu semilla de recuperación
-first-run-existing-restore-text = Usa los 64 caracteres que apuntaste al crear tu cuenta. Elige esta opción si ya no tienes otro dispositivo.
+first-run-existing-restore-text = Usa los 16 grupos que apuntaste al crear tu cuenta, con las letras de control o sin ellas. Elige esta opción si ya no tienes otro dispositivo.
 
 ## Nodo
 
@@ -189,11 +193,11 @@ first-run-protect-show-repeat = Mostrar la contraseña repetida
 first-run-seed-title = Tu semilla de recuperación
 first-run-seed-gate-body = Es la única forma de recuperar tu cuenta si pierdes todos tus dispositivos. Nosotros no podemos recuperarla por ti, y nadie más puede.
 first-run-seed-gate-point-private = Busca un lugar privado. Cualquiera que vea la semilla puede apoderarse de tu cuenta.
-first-run-seed-gate-point-paper = Ten a mano papel y bolígrafo. Vas a apuntar 16 grupos de 4 caracteres.
+first-run-seed-gate-point-paper = Ten a mano papel y bolígrafo. Vas a apuntar 16 grupos de 4 caracteres, cada uno con su letra de control. La semilla funciona con esas letras o sin ellas.
 first-run-seed-gate-point-once = Verás la semilla una sola vez. No se puede mostrar de nuevo.
 first-run-seed-show-my-seed = Mostrar mi semilla
 first-run-seed-screen-reader-title = Un lector de pantalla leerá la semilla en voz alta
-first-run-seed-screen-reader-text = Cada grupo se lee un carácter cada vez, diciendo cero y letra o, uno y letra ele. Comprueba que nadie pueda oírlo y que nada esté grabando.
+first-run-seed-screen-reader-text = Cada grupo se lee un carácter cada vez y después su letra de control, diciendo cero y letra o, uno y letra ele. Comprueba que nadie pueda oírlo y que nada esté grabando.
 first-run-seed-discarded-title = Esta será una semilla nueva
 first-run-seed-discarded-text = La última semilla se descartó. Tira las notas que hiciste para ella, porque no servirán.
 first-run-seed-interrupted-title = La configuración se interrumpió
@@ -201,6 +205,7 @@ first-run-seed-interrupted-text = La última semilla se descartó, así que esta
 first-run-seed-could-not-make-title = No se pudo crear una semilla
 first-run-seed-could-not-make-text = Inténtalo de nuevo.
 first-run-seed-shown-body = Apunta en papel los 16 grupos, en orden y tal como se muestran. Las letras son minúsculas.
+first-run-seed-check-letters = La letra o el dígito del recuadro que sigue a cada grupo es su letra de control. Apúntala también: ayuda a encontrar un error al copiar. La semilla funciona con esas letras o sin ellas.
 first-run-seed-look-alikes = 0 es el número cero y o es una letra. 1 es el número uno y l es una letra.
 first-run-seed-keep-offline-title = Guárdala sin conexión
 first-run-seed-keep-offline-text = No hagas una foto ni una captura de pantalla, y no la guardes en un archivo, un correo ni una nota en la nube. Quien tenga estos caracteres tiene tu cuenta.
@@ -215,8 +220,9 @@ first-run-seed-keep-going = Seguir
 ## Comprobación
 
 first-run-check-title = Comprueba tus notas
-first-run-check-answer-help = 4 letras o dígitos. Las mayúsculas valen.
-first-run-check-answer-placeholder = 4 caracteres
+first-run-check-answer-help = Escribe las 4 letras o dígitos del grupo. Puedes añadir su letra de control o no ponerla. Las mayúsculas valen.
+first-run-check-answer-placeholder = 4 o 5 caracteres
+first-run-check-answer-malformed = Eso no era un grupo completo, así que no se ha comprobado nada. Escribe sus 4 letras o dígitos, con su letra de control o sin ella.
 first-run-check-one-try-title = Si no coincide, empiezas de nuevo
 first-run-check-one-try-text = Esa semilla se descarta y recibes otra para apuntar. No se guarda nada de ella.
 first-run-check-start-again = Empezar de nuevo con una semilla nueva
@@ -245,24 +251,50 @@ first-run-finishing-back-to-start = Volver al principio
 first-run-finishing-unreachable-title = No se puede llegar a este nodo
 first-run-finishing-unreachable-text = El nodo no respondió, o no demostró que es el nodo de esta dirección. Tu cuenta no se envió. Inténtalo de nuevo o escribe la dirección de otro nodo.
 first-run-finishing-address-refused-title = Esta dirección de nodo no se puede usar
-first-run-finishing-address-refused-text = Tu cuenta existe en este dispositivo. Revisa la dirección o escribe la dirección de otro nodo.
+first-run-finishing-address-refused-text = Tu cuenta no se envió. Revisa la dirección o escribe la dirección de otro nodo.
 first-run-finishing-closed-title = Este nodo no acepta cuentas nuevas
 first-run-finishing-closed-text = El propietario del nodo ha desactivado las cuentas nuevas. Elige otro nodo para crear tu cuenta. Después todavía puedes añadir este nodo.
 first-run-finishing-publish-unclassified-title = Tu cuenta no se publicó
-first-run-finishing-publish-unclassified-text = Tu cuenta existe en este dispositivo. Inténtalo de nuevo o escribe la dirección de otro nodo.
+first-run-finishing-publish-unclassified-text = Tu cuenta no se envió. Inténtalo de nuevo o escribe la dirección de otro nodo.
 first-run-finishing-session-temporary-title = El almacén de claves no está disponible ahora mismo
 first-run-finishing-session-temporary-text = Desbloquéalo y vuelve a intentarlo.
 first-run-finishing-session-unclassified-title = No se pudo abrir tu cuenta
 first-run-finishing-session-unclassified-text = Inténtalo de nuevo.
+first-run-finishing-keep-open-title = No cierres Pigeon Swarm
+first-run-finishing-keep-open-text = Tu cuenta aún no se ha enviado a un nodo. Si cierras Pigeon Swarm ahora, no podrás terminar esta cuenta más tarde. Conserva la semilla de recuperación que apuntaste.
 first-run-not-publishable-title = El nodo no confirmó tu cuenta
-first-run-not-publishable-body = Tu cuenta existe en este dispositivo y no se ha borrado nada. Se preparó para este nodo, pero el nodo no la confirmó. Este dispositivo todavía no puede volver a enviarla, y no puede enviarla a otro nodo.
+first-run-not-publishable-body = Tu cuenta aún no está terminada, y no se ha borrado nada. Se preparó para el nodo que se muestra aquí. Solo podrás usarla cuando este nodo la confirme.
 first-run-not-publishable-fault-title = Qué ha pasado
-first-run-not-publishable-fault-refused = El nodo respondió y rechazó tu cuenta.
+first-run-not-publishable-fault-refused = El nodo respondió, pero no aceptó lo que este dispositivo envió de tu cuenta.
 first-run-not-publishable-fault-connection-lost = Pigeon Swarm no pudo llegar al nodo, o el nodo no demostró que es el nodo de esta dirección, antes de que confirmara tu cuenta.
-first-run-not-publishable-fault-not-served-back = Pigeon Swarm le pidió al nodo tu cuenta para comprobarla, y el nodo no la devolvió.
+first-run-not-publishable-fault-not-served-back = Pigeon Swarm le pidió al nodo tu cuenta para comprobarla, y la respuesta no fue lo que este dispositivo había enviado.
 first-run-not-publishable-fault-unknown = Pigeon Swarm no pudo confirmar que el nodo tomó tu cuenta, y no sabe por qué.
 first-run-not-publishable-seed-title = Guarda tu semilla de recuperación
-first-run-not-publishable-seed-text = Por ahora no hay nada más que hacer aquí. Guarda tu semilla de recuperación en un lugar seguro y sin conexión, y cierra Pigeon Swarm.
+first-run-not-publishable-seed-text = Es la semilla de esta cuenta. Guárdala en papel y sin conexión, donde no la vea otra persona.
+first-run-not-publishable-fault-address = Pigeon Swarm no pudo usar la dirección del nodo, así que esta vez no se envió nada.
+first-run-not-publishable-closed-text = El propietario del nodo ha desactivado las cuentas nuevas. Tu cuenta se preparó para este nodo, así que pídele que las active y prueba otra vez con este nodo.
+first-run-not-publishable-later-text = Puedes cerrar Pigeon Swarm e intentarlo de nuevo más tarde.
+first-run-not-publishable-try-again = Probar otra vez con este nodo
+first-run-not-publishable-other-address = Este nodo tiene otra dirección
+first-run-not-publishable-sending-title = Terminando tu cuenta
+first-run-not-publishable-unsendable-title = Esta cuenta ya no se puede enviar desde este ordenador
+first-run-not-publishable-unsendable-text = Lo que guarda este ordenador ya no basta para enviarla, así que esta vez no se envió nada. No se ha borrado nada.
+first-run-not-publishable-removed-title = Este dispositivo se quitó de tu cuenta
+first-run-not-publishable-removed-text = Ya no puede enviar ni usar la cuenta. No se ha borrado nada.
+first-run-not-publishable-removed-warning = Si tú no hiciste este cambio, otra persona tiene tu semilla de recuperación.
+first-run-not-publishable-address-body = Escribe la dirección que tiene ahora este nodo. Tu cuenta solo puede ir a este nodo.
+first-run-not-publishable-address-reached = El nodo respondió, y es el nodo para el que se preparó tu cuenta.
+first-run-not-publishable-address-wrong-title = Este no es el nodo de tu cuenta
+first-run-not-publishable-address-wrong-text = No se le ha enviado nada. Revisa la dirección, o pídesela al propietario de tu nodo.
+first-run-not-publishable-address-refused-text = El nodo respondió pero no dejó conectarse a este dispositivo. Su propietario puede limitar quién se conecta. Pregúntale.
+
+## Sin terminar
+
+first-run-not-finished-title = Esta cuenta no se terminó
+first-run-not-finished-text = Hasta donde sabe este ordenador, nunca se envió a un nodo.
+first-run-not-finished-seed-text = Conserva la semilla de recuperación de ese intento, al menos hasta que tu cuenta nueva funcione.
+first-run-not-finished-backup-text = Si esta carpeta se recuperó de una copia de seguridad, puede que la cuenta ya exista. En ese caso su semilla es lo que necesitas para recuperarla, así que consérvala.
+first-run-not-finished-folder-text = Para crear una cuenta ahora, cierra Pigeon Swarm y ábrelo con otra carpeta de perfil.
 
 ## Nombres
 
@@ -319,6 +351,7 @@ first-run-spoken-letter-l = letra ele
 first-run-spoken-letter-y = i griega
 first-run-spoken-letter-b = be
 first-run-spoken-letter-v = uve
+first-run-spoken-check-letter = letra de control
 first-run-spoken-group = Grupo { $number }
 
 ## Pasos

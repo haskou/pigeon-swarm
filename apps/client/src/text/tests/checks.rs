@@ -4,7 +4,7 @@
 
 use super::planted::{ENGLISH, keys};
 use crate::model::first_run::strings::{self, Notice};
-use crate::port::first_run::PublishFault;
+use crate::port::first_run::{PublishFault, Unsendable};
 use crate::text::check::{Problem, check};
 use crate::text::key::KeyInfo;
 use crate::text::{Language, all_keys, first_run, history, shell};
@@ -66,15 +66,27 @@ fn not_published_ids() -> Vec<&'static str> {
         strings::finishing::CLOSE_APP.what.id(),
     ];
     ids.extend(ids_of(strings::finishing::KEEP_THE_SEED));
+    ids.extend(ids_of(strings::finishing::KEEP_OPEN));
+    ids.extend(ids_of(strings::unlock::CONFIRMED));
+    ids.extend(first_run::not_publishable::ALL.iter().map(|key| key.id));
+    ids.extend(first_run::not_finished::ALL.iter().map(|key| key.id));
     for fault in [
         PublishFault::AddressRefused,
         PublishFault::Unreachable,
         PublishFault::Refused,
         PublishFault::NotServedBack,
+        PublishFault::RegistrationClosed,
         PublishFault::Unclassified,
     ] {
         ids.extend(ids_of(strings::finishing::publish_fault(fault)));
-        ids.extend(ids_of(strings::finishing::not_publishable_fault(fault)));
+        ids.extend(ids_of(strings::finishing::not_confirmed_fault(fault)));
+    }
+    for why in [
+        Unsendable::RecordsDoNotMatch,
+        Unsendable::DeviceRemoved,
+        Unsendable::Damaged,
+    ] {
+        ids.extend(ids_of(strings::finishing::unsendable(why)));
     }
     ids
 }

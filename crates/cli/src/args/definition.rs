@@ -21,7 +21,7 @@ use crate::hex::{self, HexError};
 mod credentials;
 use credentials::{change_password, forget_key_store_attempts, unlock};
 mod devices;
-use devices::{devices, publish_device_list, revoke_device};
+use devices::{devices, publish_device_list, resend_first_publication, revoke_device};
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod linking;
@@ -115,6 +115,7 @@ pub(super) fn cli() -> Command {
         .subcommand(approve_link())
         .subcommand(forget_key_store_attempts())
         .subcommand(node_id())
+        .subcommand(resend_first_publication())
 }
 
 /// `--allow-internal-addresses`, global: off unless the flag or its variable is set. It is read

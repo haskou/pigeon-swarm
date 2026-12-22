@@ -24,7 +24,7 @@
 
 use crate::port::first_run::{
     CharacterPlace, CreateFault, Findability, GroupAsked, IdOrigin, NamesFault, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, Unsendable,
 };
 use crate::text::arguments::{Amount, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
@@ -284,6 +284,14 @@ pub mod unlock {
         keys::unlock::ADAPTER_FAULT_TITLE,
         keys::unlock::ADAPTER_FAULT_TEXT,
     );
+    /// Not in the design. The notice over the password form after the node
+    /// confirmed the account and the account did not start.
+    pub const CONFIRMED: Notice =
+        Notice::info(keys::unlock::CONFIRMED_TITLE, keys::unlock::CONFIRMED_TEXT);
+    /// Not in the design. The notice of a stored record that cannot be read.
+    /// It says nothing about whether the account was finished.
+    pub const DAMAGED: Notice =
+        Notice::danger(keys::unlock::DAMAGED_TITLE, keys::unlock::DAMAGED_TEXT);
     /// Not in the design. The notice of a profile another process has open.
     pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
 
@@ -552,8 +560,9 @@ pub mod check {
 /// it shares with other screens, the other texts of this stage are not in it.
 pub mod finishing {
     use super::{
-        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, NO_KEY_STORE_NOW, NotBuilt, Notice,
-        OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED, keys,
+        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, NO_KEY_STORE_NOW, NodeRefusal, NotBuilt, Notice,
+        OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED,
+        Unsendable, keys, node,
     };
 
     /// What every failed creation says beside its cause: the confirmed seed
@@ -588,9 +597,16 @@ pub mod finishing {
         }
     }
 
-    /// The one unbuilt control of the screen of an account that cannot be
-    /// sent again: the same close as the unlock gate has.
+    /// The one unbuilt control of the screens of an account that is not
+    /// finished: the same close as the unlock gate has.
     pub const CLOSE_APP: NotBuilt = super::unlock::CLOSE_APP;
+
+    /// Beside the address form of an account that no node has: the account
+    /// cannot be finished once the app is closed.
+    pub const KEEP_OPEN: Notice = Notice::info(
+        keys::finishing::KEEP_OPEN_TITLE,
+        keys::finishing::KEEP_OPEN_TEXT,
+    );
 
     /// Why the account was not published, while nothing is signed and the
     /// address field is offered again. Each state says only what is known: a
@@ -622,28 +638,75 @@ pub mod finishing {
     }
 
     /// What happened, on the screen of an account that is signed and was not
-    /// confirmed. A refusal is named only when the node gave one; a lost
+    /// confirmed, and that can be sent to its node again. No text says what
+    /// the node holds. A refusal is named only when the node gave one; a lost
     /// connection is not called a refusal, and a cause the client cannot tell
     /// is not named.
     #[must_use]
-    pub const fn not_publishable_fault(fault: PublishFault) -> Notice {
+    pub const fn not_confirmed_fault(fault: PublishFault) -> Notice {
         let line = match fault {
-            PublishFault::Refused | PublishFault::RegistrationClosed => {
-                keys::not_publishable::FAULT_REFUSED
+            PublishFault::RegistrationClosed => {
+                return Notice::warn(
+                    keys::finishing::CLOSED_TITLE,
+                    keys::not_publishable::CLOSED_TEXT,
+                );
             }
+            PublishFault::Refused => keys::not_publishable::FAULT_REFUSED,
             PublishFault::Unreachable => keys::not_publishable::FAULT_CONNECTION_LOST,
             PublishFault::NotServedBack => keys::not_publishable::FAULT_NOT_SERVED_BACK,
-            // A refused address comes before the first records are signed, so
-            // this screen never holds it.
-            PublishFault::AddressRefused | PublishFault::Unclassified => {
-                keys::not_publishable::FAULT_UNKNOWN
-            }
+            PublishFault::AddressRefused => keys::not_publishable::FAULT_ADDRESS,
+            PublishFault::Unclassified => keys::not_publishable::FAULT_UNKNOWN,
         };
         Notice::danger(keys::not_publishable::FAULT_TITLE, line)
     }
 
-    /// What every account that cannot be sent again tells to do: nothing now,
-    /// and keep the recovery seed.
+    /// Why the kept records can never be sent from this device again. "Damaged"
+    /// is said only of a record that cannot be read.
+    #[must_use]
+    pub const fn unsendable(why: Unsendable) -> Notice {
+        match why {
+            Unsendable::RecordsDoNotMatch => Notice::danger(
+                keys::not_publishable::UNSENDABLE_TITLE,
+                keys::not_publishable::UNSENDABLE_TEXT,
+            ),
+            Unsendable::DeviceRemoved => Notice::danger(
+                keys::not_publishable::REMOVED_TITLE,
+                keys::not_publishable::REMOVED_TEXT,
+            ),
+            Unsendable::Damaged => super::unlock::DAMAGED,
+        }
+    }
+
+    /// The words for `refusal` of another address of the node of the account.
+    /// The account can go to that node only, so no text names another node.
+    #[must_use]
+    pub const fn other_address_feedback(refusal: &NodeRefusal) -> node::Feedback {
+        match refusal {
+            NodeRefusal::DifferentNode(_) | NodeRefusal::IdChanged => {
+                node::Feedback::Notice(Notice::danger(
+                    keys::not_publishable::ADDRESS_WRONG_TITLE,
+                    keys::not_publishable::ADDRESS_WRONG_TEXT,
+                ))
+            }
+            NodeRefusal::Refused => node::Feedback::Notice(Notice::danger(
+                keys::node::ERROR_REFUSED_TITLE,
+                keys::not_publishable::ADDRESS_REFUSED_TEXT,
+            )),
+            NodeRefusal::Malformed
+            | NodeRefusal::NoPeerId
+            | NodeRefusal::Name
+            | NodeRefusal::Port
+            | NodeRefusal::NoAddress
+            | NodeRefusal::LookupFailed
+            | NodeRefusal::DestinationRefused
+            | NodeRefusal::ConnectionRefused
+            | NodeRefusal::Unreachable
+            | NodeRefusal::NotSaved => node::feedback(refusal),
+        }
+    }
+
+    /// What every account that its node did not confirm tells to do: keep the
+    /// recovery seed.
     pub const KEEP_THE_SEED: Notice = Notice::info(
         keys::not_publishable::SEED_TITLE,
         keys::not_publishable::SEED_TEXT,

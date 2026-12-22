@@ -47,6 +47,7 @@ use crate::{
         PublishDeviceListArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
     },
     input::Input,
+    profile::Needs,
 };
 
 // The fixture of the notice tests, shared with `tests/notices.rs` (one copy, as
@@ -111,7 +112,8 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Recover(args) => recover(args),
         Command::Send(args) => {
             let mut input = read_input(&args.profile)?;
-            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            let (profile, mut notices) =
+                profile::open_profile(&args.profile, &mut input, Needs::ConfirmedAccount)?;
             // At unlock, before any network request (ADR 0027 section 2.4).
             notices.report();
             notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
@@ -121,16 +123,28 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Resend(args) => {
             let mut input = read_input(&args.profile)?;
-            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            let (profile, mut notices) =
+                profile::open_profile(&args.profile, &mut input, Needs::ConfirmedAccount)?;
             notices.report();
             notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
                 runtime()?.block_on(commands::resend(args, &profile))?;
                 Ok(())
             })
         }
+        Command::ResendFirstPublication(args) => {
+            let mut input = read_input(&args.profile)?;
+            let profile = profile::unlock_profile(&args.profile, &mut input, Needs::Resend)?;
+            let mut notices = profile::notice_reporter(&profile)?;
+            notices.report();
+            notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+                runtime()?.block_on(commands::resend_first_publication(args, &profile))?;
+                Ok(())
+            })
+        }
         Command::Receive(args) => {
             let mut input = read_input(&args.profile)?;
-            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            let (profile, mut notices) =
+                profile::open_profile(&args.profile, &mut input, Needs::ConfirmedAccount)?;
             notices.report();
             notices.around(|notices| -> Result<(), Box<dyn std::error::Error>> {
                 runtime()?.block_on(commands::receive(args, &input, &profile, notices))?;
@@ -140,7 +154,8 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::AcceptInvitation(args) => accept_invitation(args),
         Command::AddContact(args) => {
             let mut input = read_input(&args.profile)?;
-            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            let (profile, mut notices) =
+                profile::open_profile(&args.profile, &mut input, Needs::ConfirmedAccount)?;
             // At unlock, before any network request (ADR 0027 section 2.4).
             notices.report();
             notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
@@ -157,7 +172,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         }),
         Command::AnswerChange(args) => {
             let mut input = read_input(&args.profile)?;
-            let profile = profile::unlock_profile(&args.profile, &mut input)?;
+            let profile = profile::unlock_profile(&args.profile, &mut input, Needs::ProfileOnly)?;
             let mut notices = profile::notice_reporter(&profile)?;
             // The pending notices come before the output, the one being
             // answered included.
@@ -172,7 +187,8 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         }),
         Command::Devices(args) => {
             let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
-            let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+            let (profile, mut notices) =
+                open_for_devices(&args.profile, &mut stdin, Needs::ProfileOnly)?;
             notices.report();
             Ok(commands::list_devices(&profile)?)
         }
@@ -181,7 +197,8 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::LinkDevice(args) => Ok(commands::link_device(args)?),
         Command::ApproveLink(args) => {
             let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
-            let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+            let (profile, mut notices) =
+                open_for_devices(&args.profile, &mut stdin, Needs::ConfirmedAccount)?;
             notices.report();
             notices.around(|_| Ok(commands::approve_link(args, &profile, stdin)?))
         }
@@ -203,7 +220,7 @@ fn local_command(
     command: impl FnOnce(&pigeon_sdk::Profile) -> Result<(), commands::CommandError>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut input = read_input(args)?;
-    let profile = profile::unlock_profile(args, &mut input)?;
+    let profile = profile::unlock_profile(args, &mut input, Needs::ProfileOnly)?;
     let mut notices = profile::notice_reporter(&profile)?;
     notices.report();
     Ok(command(&profile)?)
@@ -218,6 +235,7 @@ fn local_command(
 fn open_for_devices(
     args: &ProfileArgs,
     stdin: &mut UnbufferedStdin,
+    needs: Needs,
 ) -> Result<(pigeon_sdk::Profile, notices::NoticeReporter), Box<dyn std::error::Error>> {
     profile::refuse_missing_profile(&args.profile)?;
     commands::check_password_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
@@ -230,7 +248,7 @@ fn open_for_devices(
         line.push(b'\n');
         input::read_input(line.as_slice(), true)?
     };
-    let profile = profile::unlock_profile(args, &mut input)?;
+    let profile = profile::unlock_profile(args, &mut input, needs)?;
     let notices = profile::notice_reporter(&profile)?;
     Ok((profile, notices))
 }
@@ -240,7 +258,8 @@ fn open_for_devices(
 /// a fresh password). The runtime starts only for the publication.
 fn revoke_device(args: &RevokeDeviceArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
-    let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+    let (profile, mut notices) =
+        open_for_devices(&args.profile, &mut stdin, Needs::ConfirmedAccount)?;
     notices.report();
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
         let runtime = runtime()?;
@@ -255,7 +274,8 @@ fn revoke_device(args: &RevokeDeviceArgs) -> Result<(), Box<dyn std::error::Erro
 /// only for the publication.
 fn publish_device_list(args: &PublishDeviceListArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
-    let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
+    let (profile, mut notices) =
+        open_for_devices(&args.profile, &mut stdin, Needs::ConfirmedAccount)?;
     notices.report();
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
         let runtime = runtime()?;
@@ -282,7 +302,7 @@ fn trust_command(
     profile::refuse_missing_profile(&args.profile.profile)?;
     let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
     let mut input = input::read_password_input(&mut stdin, args.profile.password_file.is_none())?;
-    let profile = profile::unlock_profile(&args.profile, &mut input)?;
+    let profile = profile::unlock_profile(&args.profile, &mut input, Needs::ProfileOnly)?;
     let mut notices = profile::notice_reporter(&profile)?;
     notices.report();
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
@@ -301,7 +321,8 @@ fn accept_invitation(args: &AcceptInvitationArgs) -> Result<(), Box<dyn std::err
     profile::refuse_missing_profile(&args.profile.profile)?;
     let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
     let mut input = input::read_password_only(&mut stdin, args.profile.password_file.is_none())?;
-    let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+    let (profile, mut notices) =
+        profile::open_profile(&args.profile, &mut input, Needs::ProfileOnly)?;
     notices.report();
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
         let mut output = std::io::stdout().lock();

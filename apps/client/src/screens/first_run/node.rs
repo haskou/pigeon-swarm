@@ -31,11 +31,11 @@ use crate::components::marker::MarkerKind;
 use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::node::{self as notices, Feedback};
-use crate::model::first_run::strings::{self, SetupStep};
+use crate::model::first_run::strings::{self, SetupStep, finishing};
 use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
 use crate::port::first_run::{IdOrigin, NodeEntry, NodeId, NodeRefusal, ReachedNode};
 use crate::text::common::words as common;
-use crate::text::first_run::{node as key, steps};
+use crate::text::first_run::{node as key, not_publishable, steps};
 use crate::text::spoken::SpokenWords;
 use crate::text::{Key, Message, NoArgs, UserText};
 
@@ -52,6 +52,17 @@ pub(crate) struct NodeControls {
     pub use_node: Control,
     /// "Back", where the form has a way back.
     pub back: Option<Control>,
+    /// Which node the form asks for: it picks the words.
+    pub asks_for: AsksFor,
+}
+
+/// Which node a form asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsksFor {
+    /// Any node the person chooses.
+    AnyNode,
+    /// Another address of the one node the account is set up for.
+    TheSameNode,
 }
 
 /// The controls of the node step.
@@ -59,6 +70,7 @@ pub(crate) const STEP_CONTROLS: NodeControls = NodeControls {
     connect: Control::NodeConnect,
     use_node: Control::NodeUse,
     back: Some(Control::NodeBack),
+    asks_for: AsksFor::AnyNode,
 };
 
 /// The controls of the retry after a publication that failed.
@@ -66,6 +78,16 @@ pub(crate) const RETRY_CONTROLS: NodeControls = NodeControls {
     connect: Control::FinishingNodeConnect,
     use_node: Control::FinishingNodeUse,
     back: None,
+    asks_for: AsksFor::AnyNode,
+};
+
+/// The controls of the form for another address of the node of an account that
+/// was not confirmed.
+pub(crate) const OTHER_ADDRESS_CONTROLS: NodeControls = NodeControls {
+    connect: Control::FinishingNodeConnect,
+    use_node: Control::FinishingNodeUse,
+    back: Some(Control::FinishingAddressBack),
+    asks_for: AsksFor::TheSameNode,
 };
 
 /// The field of a node form: what the person typed last, and under it the
@@ -160,7 +182,10 @@ fn TypingForm(
 ) -> Element {
     let flow = use_context::<Flow>();
     let words = texts();
-    let feedback = problem.as_ref().map(notices::feedback);
+    let feedback = problem.as_ref().map(|refusal| match controls.asks_for {
+        AsksFor::AnyNode => notices::feedback(refusal),
+        AsksFor::TheSameNode => finishing::other_address_feedback(refusal),
+    });
     let (notice, help) = match feedback {
         Some(Feedback::Notice(notice)) => (Some(notice), key::ADDRESS_HELP),
         Some(Feedback::Help(help)) => (None, help),
@@ -209,7 +234,14 @@ fn TypingForm(
 #[component]
 fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Element {
     let words = texts();
-    let compare = node.origin() == IdOrigin::Learned;
+    // The id of the node of the account is known: there is nothing to compare.
+    let (compare, reached) = match controls.asks_for {
+        AsksFor::AnyNode => (
+            node.origin() == IdOrigin::Learned,
+            notices::reached_text(node.origin()),
+        ),
+        AsksFor::TheSameNode => (false, not_publishable::ADDRESS_REACHED),
+    };
     let rows = vec![Fact::new(
         words.plain(key::FACT_NAME),
         UserText::new(node.name_and_port().to_owned()),
@@ -233,7 +265,7 @@ fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Eleme
                 rows: vec![id_ends(node.id())],
             }
         }
-        GateText { text: words.plain(notices::reached_text(node.origin())) }
+        GateText { text: words.plain(reached) }
         if compare {
             GateText { text: words.plain(key::FIRST_TIME) }
         }

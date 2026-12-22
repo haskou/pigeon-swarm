@@ -550,7 +550,7 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   as an argument, and the constructor reads both from the same `self`); a discarded refusal signs nothing (before this
   type the sites held a refusal and discarded it with `let _ =`; they call `permitted_signer()?` now, and a value
   that is dropped unused makes no signature); one refusal covers one signature. Where one flow signs twice
-  (`prepare_first_publication`, which `publish` calls, signs a bundle and a batch), the second signature
+  (`keep_first_records`, which `publish` calls, signs a bundle and a batch), the second signature
   calls `permitted_signer()` again: one more read of the observed set per signature, at most two per flow,
   local. `seal_from_device` and `bind_provisioning` read the
   refusal right before the binding they sign, so a device that learns of its removal during a send signs no further
@@ -560,8 +560,7 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   `PendingSeed::confirm` returns (ADR 0001 section 2.5), and passes it by value to `RecordSigner::first_device_list`, which refuses a witness of another account with
   `WrongAccount` before it signs, so the first list of an account is signed once per confirmation. `identity.rs` keeps
   the witness in an `Option` and takes it on the first publication: a first publication that fails after the take leaves
-  the identity unable to publish a first list again in that process (`FirstRecordsAlreadySigned`), and the user starts
-  over from the seed.
+  the identity unable to publish a first list again in that process (`FirstRecordsAlreadySigned`); the kept records are sent again without a witness (ADR 0014 section 2.9.1).
 - **A signed own list spends a unit of the grant of a gated act.** `RecordSigner::own_device_list` takes a
   `ListingUnit` by value and refuses a unit of another account (`WrongAccount`) before it signs. A grant and its units
   are typed by the act that made them, `ListingGrant<PasswordAct>` and `ListingGrant<TypedSeedAct>` (sealed markers of
@@ -1148,7 +1147,9 @@ runtime. The closure `open` runs on that thread and builds the `Profile` there, 
 password that `open` holds moves with it once, so the caller keeps it in a wiping type. Only the closure, the connector,
 the clock and the ends of the channels move, once, at spawn. The thread then makes the `Messenger` over the profile as
 a local of one function and keeps every `Receiver` in a `Session` that borrows it, so the borrow checker orders their
-drops and no `unsafe` and no self-referential type is needed.
+drops and no `unsafe` and no self-referential type is needed. `Handle::spawn_confirmed` is the start of a front end: it
+takes a `ConfirmedProfile` that was opened elsewhere (see "The start of a session"), which moves into the thread once
+inside the same `spawn` body.
 
 **Commands.** The `Handle` holds a bounded `mpsc::Sender` of a closed `Command` enum, and each command carries a oneshot
 for its reply. There is no accessor for the profile, the messenger or a receiver and no closure that runs on them, so the
@@ -1162,7 +1163,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name; `confirm_senders` takes a card the contact issued or a target (`MessagingTarget`, ADR 0021 section 2.16) |
 | `target_of_contact` | `Messenger::target_of_contact`: the target of a contact this profile holds, for the calls that take a card or a target; it reads the store only and dials no node, names `roles.named()` and no mailbox node (so a send to it never `Put`s, ADR 0021 section 2.16), and refuses an account the profile holds no contact for with `ProfileNotAContact` inside `HandleError::Sdk`. The target is public data with no `encode` |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name (`fetch_contact_profile` takes a card or a target); the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
-| `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the record `node.address.v1` in `SQLCipher`, the home of the node of the account: a caller that opens the account must take the node from here when there is one; a file outside the encrypted profile is not authenticated, so it may only give a start value to a profile that kept none. `keep_node` and the publication of the account (`DeviceIdentity::publish`) replace it; `publish_inbox` writes it only when there is no record, so opening an inbox never replaces the node a person chose, and a record that cannot be read stays as it was (layout: `u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
+| `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the record `node.address.v1` in `SQLCipher`, the home of the node of the account: a caller that opens the account must take the node from here when there is one; a file outside the encrypted profile is not authenticated, so it may only give a start value to a profile that kept none. `keep_node` and the publication of the account (`DeviceIdentity::publish`, `Profile::resend_first_publication`) replace it; `publish_inbox` writes it only when there is no record, so opening an inbox never replaces the node a person chose, and a record that cannot be read stays as it was (layout: `u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
 | `keep_node` | `Messenger::keep_node` with a `KnownNode` (an endpoint and a node id in the stored form; the type proves the form, not a handshake, so the caller keeps only a node whose id a handshake proved and that the person chose): replaces the record above, also a malformed one (`SdkError::NodeAddressMalformed`); it asks no node, and a failed write, or a stored row that fails its tag, is the error of the call and leaves the old record |
 | `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
 | `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
@@ -1423,7 +1424,23 @@ panic hook belongs to the binary (item 8 of section 3).
 
 **Spawn errors.** A `spawn` that fails after the thread started (`OpenFailed`, `Sdk`, `ActorPanicked` when `open` or the
 connector panics) waits for the thread to end before it returns, so the file lock is free when the error arrives. A caller
-that drops the spawn future leaves the thread to end by itself the same way.
+that drops the spawn future leaves the thread to end by itself the same way. `spawn_confirmed` has no `OpenFailed`: every
+refusal of an open came from `OpenedAccount::open_in` as a `ProfileError`, with the same unlock classes and the token of
+Try anyway. On `UsernameConfig`, `Sdk` and `ActorPanicked` the profile is gone and the lock is free; on `Spawn` it is free
+too, except when only the reaper thread could not start, and then it is free shortly after.
+
+**The start of a session.** A session starts only over a profile whose first publication is confirmed (ADR 0014 section
+2.13). The types hold that for a front end that opens through `OpenedAccount::open_in`; the older opens and
+`Handle::spawn` are public, so the bans of the client, named below, hold the rest. `OpenedAccount::open_in` opens a
+profile with the password alone and answers `Confirmed(ConfirmedProfile)`, `Unfinished(UnfinishedProfile)` (never signed, or signed and kept and unconfirmed)
+or `RestoreKeysNotPublished` (a listed restore whose keys are not published; no profile is kept), with no wildcard arm
+to write. `Handle::spawn_confirmed` takes only the first. None of the types lends a `Profile`, is built by hand, cloned
+or printed; the one maker of a `ConfirmedProfile` is the read of the state, for the open and for the resend that
+`UnfinishedProfile::resend` makes, which reads the state again after every answer. "Confirmed" speaks of the first
+publication only, not of the standing of the device. `Handle::spawn` and the older opens of `Profile` stay public for
+the end-to-end tests and for the command line, which builds a `Messenger` over a `Profile` and keeps its own check of the
+same state (`Profile::first_publication`); the client bans them in its `clippy.toml`. `MemoryDrafter::activate` gives a
+plain `Profile`, which starts through `spawn_confirmed` only after a new `OpenedAccount::open_in`.
 
 **The spawn bound.** `Handle::spawn` takes `C: NodeConnector + DirectoryConnector + LinkingConnector + 'static` and
 `F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static`. `link_offer` dials the node of a code and
@@ -1799,11 +1816,11 @@ under `crates/sdk/src/` unless they start with `crates/`.
 |---|---|---|---|---|
 | I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `device_bundle` |
 | I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs`, `build` | `linked_device_bundle` |
-| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity/first_publication.rs`, `prepare_first_publication` | `first_records` |
+| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity/first_publication.rs`, `keep_first_records` | `first_records` |
 | I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs`, `sign_publication` | `recovery_bundle` |
 | I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::sign_drawn_batch` over a `BatchSigner`) | `profile/pending_publication/new_batch.rs` | `prekey_batch` |
 | I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::sign_drawn_one_time_prekeys` over a `BatchSigner`) | `new_device_draft/publish/build.rs`, `build`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
-| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::sign_drawn_one_time_prekeys`) | `identity/first_publication.rs`, `prepare_first_publication`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
+| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::sign_drawn_one_time_prekeys`) | `identity/first_publication.rs`, `keep_first_records`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
 | I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`sign_drawn_one_time_prekeys`) | `recovery/publication.rs`, `sign_publication`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
 | I9 | `pigeon.session-binding.v1` | session binding to a contact device, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/devices/grants/send.rs`, `seal_content` | `seal_from_device` |
 | I10 | `pigeon.session-binding.v1` | the same, to a sibling device | `profile/sessions/device_send/own_account.rs`, `seal_and_commit_sibling` | `seal_from_device` |

@@ -4772,6 +4772,7 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-libp2p-client",
  "pigeon-platform",
+ "pigeon-proto",
  "pigeon-sdk",
  "pigeon-test-support",
  "qrcode",

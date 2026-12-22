@@ -87,8 +87,8 @@ use self::{
     wire::{Slot, Wire},
 };
 use crate::{
-    AsMessagingTarget, ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation,
-    RecheckSettings,
+    AsMessagingTarget, ConfirmedProfile, ContactCard, InboxOutcome, NetworkId, NodeRoles,
+    PendingRotation, RecheckSettings,
     error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -124,6 +124,9 @@ impl Handle {
     /// a thread. A password that `open` holds moves with it once, so the caller keeps it in a
     /// wiping type.
     ///
+    /// Nothing here reads whether the first publication of the account is confirmed: a front
+    /// end starts through [`Handle::spawn_confirmed`], which takes only the type that says so.
+    ///
     /// The bound names [`LinkingConnector`]: the commands `link_offer` and `link_apply_reply`
     /// dial the node of a code and the directory of step four with the one connector.
     ///
@@ -150,6 +153,34 @@ impl Handle {
         let mut runtime = tokio::runtime::Builder::new_current_thread();
         runtime.enable_all();
         Self::spawn_on(runtime, limits, clock, connector, open).await
+    }
+
+    /// Starts the owner thread over a profile that is already open and whose first publication is
+    /// confirmed: [`Handle::spawn`] with an opener that hands the profile over. This is the start a
+    /// front end uses; an [`UnfinishedProfile`](crate::UnfinishedProfile) or a restore whose keys
+    /// are not published has no way to it, so it does not compile.
+    ///
+    /// The profile was opened on the thread of the caller and moves into the owner thread once;
+    /// that thread ends before the error of any failed start arrives, so the lock of the profile
+    /// is free then, except in the one case named under Errors.
+    ///
+    /// # Errors
+    /// As [`Handle::spawn`], except [`HandleError::OpenFailed`], which cannot happen here: every
+    /// refusal of an open came from [`OpenedAccount::open_in`](crate::OpenedAccount::open_in) as a
+    /// [`ProfileError`]. On [`HandleError::UsernameConfig`], [`HandleError::Sdk`] and
+    /// [`HandleError::ActorPanicked`] the profile is gone and its lock is free; on
+    /// [`HandleError::Spawn`] it is free too, except when only the reaper thread could not start:
+    /// then it is free shortly after.
+    pub async fn spawn_confirmed<C>(
+        limits: HandleLimits,
+        clock: Arc<dyn Clock>,
+        connector: C,
+        profile: ConfirmedProfile,
+    ) -> Result<Self, HandleError>
+    where
+        C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+    {
+        Self::spawn(limits, clock, connector, move || Ok(profile.into_profile())).await
     }
 
     /// As [`Handle::spawn`] on the runtime `runtime` builds; the tests of this crate pass a runtime

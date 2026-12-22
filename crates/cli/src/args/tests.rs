@@ -16,7 +16,8 @@ use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, Retention
 use super::{
     AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
     Cli, Command, CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs,
-    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
+    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs,
+    SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -120,7 +121,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_twenty_one_commands() {
+fn the_program_has_exactly_the_twenty_two_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -147,6 +148,7 @@ fn the_program_has_exactly_the_twenty_one_commands() {
             "reconfirm",
             "recover",
             "resend",
+            "resend-first-publication",
             "revoke-device",
             "send",
             "unlock",
@@ -1702,10 +1704,58 @@ fn node_id_takes_no_profile_password_file_or_node_flag() {
     }
 }
 
+// ---- resend-first-publication -----------------------------------------------
+
+fn resend_first_publication(arguments: &[&str]) -> ResendFirstPublicationArgs {
+    match parse(arguments)
+        .expect("a valid `resend-first-publication`")
+        .command
+    {
+        Command::ResendFirstPublication(args) => args,
+        other => panic!("not a `resend-first-publication`: {other:?}"),
+    }
+}
+
+#[test]
+fn resend_first_publication_takes_the_profile_and_no_node_by_default() {
+    let args = resend_first_publication(&["resend-first-publication", "--profile", "p.db"]);
+
+    assert_eq!(args.profile.profile, std::path::PathBuf::from("p.db"));
+    assert_eq!(args.node, None);
+}
+
+#[test]
+fn resend_first_publication_takes_another_address_of_the_node_with_node() {
+    let args = resend_first_publication(&[
+        "resend-first-publication",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+    ]);
+
+    assert_eq!(args.node.as_deref(), Some(NODE));
+}
+
+#[test]
+fn resend_first_publication_refuses_a_missing_profile_and_a_seed_or_device_flag() {
+    assert_eq!(
+        refusal(&["resend-first-publication"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    for flag in ["--seed", "--device", "--accept-data-loss"] {
+        assert_eq!(
+            refusal(&["resend-first-publication", "--profile", "p.db", flag, "x"]).kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+}
+
 // ---- --allow-internal-addresses ---------------------------------------------
 
 /// A valid command line of each command that dials, without the switch.
-const DIALING_COMMANDS: [&[&str]; 10] = [
+const DIALING_COMMANDS: [&[&str]; 11] = [
     &[
         "send",
         "--profile",
@@ -1760,6 +1810,7 @@ const DIALING_COMMANDS: [&[&str]; 10] = [
         "42",
     ],
     &["publish-device-list", "--profile", "p.db", "--node", NODE],
+    &["resend-first-publication", "--profile", "p.db"],
     &["link-device", "--profile", "p.db", "--node", NODE],
     &[
         "approve-link",
@@ -1783,6 +1834,7 @@ fn third_party_of(command: &Command) -> ThirdPartyAddresses {
         Command::Recover(args) => args.dial.third_party,
         Command::RevokeDevice(args) => args.dial.third_party,
         Command::PublishDeviceList(args) => args.dial.third_party,
+        Command::ResendFirstPublication(args) => args.dial.third_party,
         Command::LinkDevice(args) => args.dial.third_party,
         Command::ApproveLink(args) => args.dial.third_party,
         other => panic!("`{other:?}` does not dial an address someone else wrote"),

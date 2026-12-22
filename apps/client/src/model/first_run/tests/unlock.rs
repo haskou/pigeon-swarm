@@ -51,6 +51,7 @@ fn with_a_form() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPasswordAfterOneAttempt),
         },
+        UnlockState::FormAfterSend,
         UnlockState::OpenElsewhere,
         UnlockState::Unclassified,
     ]

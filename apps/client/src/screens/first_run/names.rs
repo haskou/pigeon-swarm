@@ -102,13 +102,13 @@ pub fn NamesView(state: Names) -> Element {
                     state: field_state(busy, username_refused.is_some()),
                     required: true,
                 }
-                // Not built yet: show the full username, with the part the node
-                // adds to it. An inline marker, not a panel: with the banner of
-                // a password-only device "Done" stays in view in a window of
-                // 1440 by 900 (measured in WebKit). With a fault note as well,
-                // or on a system-login device with a refusal under the
-                // username, it does not: the window scrolls to "Done", and
-                // focus reaches it.
+                // Not built yet: show the full username, with the part after
+                // the #, which comes from the account. An inline marker, not a
+                // panel: with the banner of a password-only device "Done" stays
+                // in view in a window of 1440 by 900 (measured in WebKit). With
+                // a fault note as well, or on a system-login device with a
+                // refusal under the username, it does not: the window scrolls
+                // to "Done", and focus reaches it.
                 Unbuilt { part: strings::FULL_USERNAME }
                 div { class: "find",
                     p { class: "find-title", "{words.plain(key::FIND_TITLE)}" }

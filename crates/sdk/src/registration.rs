@@ -24,7 +24,7 @@ pub(crate) use rotation_retry::{RegisterKind, RotationRegisterOutcome, RotationR
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
 };
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::{directory::ErrorCode as DirectoryErrorCode, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::{
@@ -148,12 +148,37 @@ pub(crate) async fn ensure_registered_with<
 /// node accepted before is not a join, and its refusals stay transport answers.
 fn closed_at_join(error: SdkError, first_at_node: bool) -> SdkError {
     match error {
-        SdkError::Transport(TransportError::Rejected(ErrorCode::RegistrationClosed))
-            if first_at_node =>
-        {
+        SdkError::Transport(transport) if first_at_node && is_registration_closed(&transport) => {
             SdkError::RegistrationClosed
         }
         other => other,
+    }
+}
+
+/// Whether `error` is the answer `REGISTRATION_CLOSED` of a node, in either of the two forms it
+/// comes in: a mailbox answer ([`TransportError::Rejected`]) or a directory answer
+/// ([`TransportError::DirectoryRefused`]). The one test of the closed state, for the first
+/// registration of a mailbox and for the first publication of an account.
+pub(crate) const fn is_registration_closed(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::Rejected(ErrorCode::RegistrationClosed)
+            | TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::RegistrationClosed,
+                ..
+            }
+    )
+}
+
+/// `error` of a send of the first publication, as the error of the caller: the answer
+/// `REGISTRATION_CLOSED` is [`SdkError::RegistrationClosed`] (the node takes no new account), every
+/// other failure is the transport error it was. Nothing is signed or kept by this mapping: the
+/// state of the profile stays what it was.
+pub(crate) fn first_publication_failure(error: TransportError) -> SdkError {
+    if is_registration_closed(&error) {
+        SdkError::RegistrationClosed
+    } else {
+        SdkError::Transport(error)
     }
 }
 

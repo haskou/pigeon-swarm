@@ -29,6 +29,7 @@ Commands:
   approve-link               Send this account to a new device: paste its linking code, compare the check code, confirm with the password, then compare the account number
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
+  resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -68,6 +69,7 @@ Commands:
   approve-link               Send this account to a new device: paste its linking code, compare the check code, confirm with the password, then compare the account number
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
+  resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -114,6 +116,7 @@ Commands:
   approve-link               Send this account to a new device: paste its linking code, compare the check code, confirm with the password, then compare the account number
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
+  resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -171,6 +174,7 @@ Commands:
   approve-link               Send this account to a new device: paste its linking code, compare the check code, confirm with the password, then compare the account number
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
+  resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1941,6 +1945,108 @@ Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NET
 For more information, try '--help'.
 
 --- end ---
+=== pigeon-cli resend-first-publication
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli resend-first-publication --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication --help
+exit: 0
+--- stdout ---
+Send again the first records that `create-identity` signed and kept and that no node confirmed.
+
+Signs nothing and reads no seed: the same signed bytes go to the node they are signed for, on one connection, after the profile checked that they are its own. Every other command that opens such a profile stops and names this one. Opens the profile with the password alone, like `send`.
+
+Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          Another address of the node the first records are signed for: a multiaddr ending in `/p2p/<peer-id>` of that node. Without it, the address of the first publication
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli resend-first-publication -h
+exit: 0
+--- stdout ---
+Send again the first records that `create-identity` signed and kept and that no node confirmed
+
+Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    Another address of the node the first records are signed for: a multiaddr ending in `/p2p/<peer-id>` of that node. Without it, the address of the first publication
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help resend-first-publication
+exit: 0
+--- stdout ---
+Send again the first records that `create-identity` signed and kept and that no node confirmed.
+
+Signs nothing and reads no seed: the same signed bytes go to the node they are signed for, on one connection, after the profile checked that they are its own. Every other command that opens such a profile stops and names this one. Opens the profile with the password alone, like `send`.
+
+Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          Another address of the node the first records are signed for: a multiaddr ending in `/p2p/<peer-id>` of that node. Without it, the address of the first publication
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli resend-first-publication --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
 === pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
 exit: 2
 --- stdout ---
@@ -2670,6 +2776,65 @@ error: unexpected argument '--profile' found
   tip: to pass '--profile' as a value, use '-- --profile'
 
 Usage: pigeon-cli node-id <NAME:PORT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli resend-first-publication --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication --profile p --seed x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--seed' found
+
+Usage: pigeon-cli resend-first-publication --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication --profile p --device 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--device' found
+
+Usage: pigeon-cli resend-first-publication --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication --profile p --node
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: a value is required for '--node <NODE>' but none was supplied
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli resend-first-publication --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the argument '--node <NODE>' cannot be used multiple times
+
+Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
 
 For more information, try '--help'.
 

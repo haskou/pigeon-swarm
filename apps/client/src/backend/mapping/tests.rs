@@ -15,26 +15,27 @@ use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, Profile, ProfileError,
+    HandleError, Profile, ProfileError, UnfinishedState,
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
     node_address::{ConnectFailure, NodeAddressError, NodeEndpoint, ReachError},
     profile::{
-        FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, TierOffer, UnlockRefusal,
-        username::UsernameError,
+        FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, StoredRecord, TierOffer,
+        UnlockRefusal, username::UsernameError,
     },
 };
 
 use super::{
-    OpenKind, classify, confirm_fault, create_fault, endpoint_refusal, first_records,
-    first_run_choice, long_address_refusal, names_fault, offered_tier, profile_start,
-    protect_refusal, publication_state, publish_fault, reach_refusal, reveal_fault, session_fault,
+    OpenKind, classify, confirm_fault, create_fault, endpoint_refusal, first_run_choice,
+    long_address_refusal, names_fault, offered_tier, profile_start, protect_refusal,
+    publication_state, publish_fault, reach_refusal, reveal_fault, send_again_fault, session_fault,
     tier, unlock_fault,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, FirstRecords, LowerTierChoice, MemorySize, NamesFault, NodeRefusal,
-    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
+    CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, UnlockFault,
+    Unsendable,
 };
 
 /// A cause for a transport error.
@@ -575,10 +576,81 @@ fn a_publication_after_the_first_records_were_signed_is_unclassified() {
     );
 }
 
+/// The state of an account whose records are signed and not confirmed.
+fn unconfirmed() -> UnfinishedState {
+    UnfinishedState::Unconfirmed {
+        node_address: "/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test".to_owned(),
+    }
+}
+
 #[test]
-fn an_identity_that_can_sign_left_nothing_signed_and_any_other_left_it_signed() {
-    assert_eq!(first_records(true), FirstRecords::NotSigned);
-    assert_eq!(first_records(false), FirstRecords::Signed);
+fn a_send_that_can_be_tried_again_names_what_happened() {
+    let cases = [
+        (
+            SdkError::Transport(TransportError::InvalidAddress),
+            PublishFault::AddressRefused,
+        ),
+        (
+            SdkError::Transport(TransportError::connect(cause())),
+            PublishFault::Unreachable,
+        ),
+        (
+            SdkError::Transport(TransportError::TimedOut),
+            PublishFault::Unreachable,
+        ),
+        (
+            SdkError::Transport(TransportError::TimestampRefused { node_time_ms: 0 }),
+            PublishFault::Refused,
+        ),
+        (
+            SdkError::RegistrationClosed,
+            PublishFault::RegistrationClosed,
+        ),
+        (SdkError::NotServedBack, PublishFault::NotServedBack),
+        // The state still says the records are here: the button stays.
+        (SdkError::FirstRecordsNotKept, PublishFault::Unclassified),
+        (SdkError::NoNodeAddress, PublishFault::Unclassified),
+    ];
+    for (error, fault) in cases {
+        assert_eq!(
+            send_again_fault(&unconfirmed(), &error),
+            SendAgainFault::NotConfirmed(fault),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_send_that_can_never_succeed_is_told_apart_by_its_cause() {
+    for (error, why) in [
+        (SdkError::OwnDeviceRemoved, Unsendable::DeviceRemoved),
+        (
+            SdkError::KeptFirstRecordsDoNotMatch,
+            Unsendable::RecordsDoNotMatch,
+        ),
+        (SdkError::CustodyLedgerMalformed, Unsendable::Damaged),
+    ] {
+        assert_eq!(
+            send_again_fault(&unconfirmed(), &error),
+            SendAgainFault::Unsendable(why),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_device_that_holds_no_records_is_never_signed_whatever_the_error() {
+    for error in [
+        SdkError::FirstRecordsNotKept,
+        SdkError::NotServedBack,
+        SdkError::Transport(TransportError::TimedOut),
+    ] {
+        assert_eq!(
+            send_again_fault(&UnfinishedState::NotSigned, &error),
+            SendAgainFault::NeverSigned,
+            "{error:?}"
+        );
+    }
 }
 
 #[test]
@@ -596,7 +668,7 @@ fn any_other_error_of_the_publication_is_the_generic_state() {
 #[test]
 fn an_open_the_key_store_stops_is_temporary() {
     assert_eq!(
-        session_fault(&HandleError::OpenFailed(store_cannot_answer())),
+        session_fault(&store_cannot_answer()),
         SessionFault::KeyStoreTemporary
     );
 }
@@ -604,15 +676,7 @@ fn an_open_the_key_store_stops_is_temporary() {
 #[test]
 fn any_other_error_of_the_open_is_the_generic_state() {
     assert_eq!(
-        session_fault(&HandleError::OpenFailed(ProfileError::AlreadyOpen)),
-        SessionFault::Unclassified
-    );
-    assert_eq!(
-        session_fault(&HandleError::ActorPanicked),
-        SessionFault::Unclassified
-    );
-    assert_eq!(
-        session_fault(&HandleError::Spawn(cause())),
+        session_fault(&ProfileError::AlreadyOpen),
         SessionFault::Unclassified
     );
 }
@@ -675,11 +739,11 @@ fn any_other_error_of_the_names_is_the_generic_state() {
 
 /// Every kind of a failed open.
 const OPEN_KINDS: [OpenKind; 5] = [
+    OpenKind::Damaged,
     OpenKind::AlreadyOpen,
     OpenKind::TargetRefused,
     OpenKind::IncompleteCreation,
     OpenKind::Other,
-    OpenKind::NotOpenFailed,
 ];
 
 /// The refusals of an unlock that carry no value.
@@ -741,8 +805,8 @@ fn each_kind_with_no_refusal_gives_its_unlock_fault() {
             OpenKind::IncompleteCreation,
             UnlockFault::IncompleteCreation,
         ),
+        (OpenKind::Damaged, UnlockFault::Damaged),
         (OpenKind::Other, UnlockFault::Unclassified),
-        (OpenKind::NotOpenFailed, UnlockFault::Unclassified),
     ];
     for (kind, fault) in table {
         assert_eq!(classify(None, kind), fault, "{kind:?}");
@@ -752,7 +816,7 @@ fn each_kind_with_no_refusal_gives_its_unlock_fault() {
 #[test]
 fn an_unlock_on_a_profile_open_elsewhere_says_so() {
     assert_eq!(
-        unlock_fault(&HandleError::OpenFailed(ProfileError::AlreadyOpen)),
+        unlock_fault(&ProfileError::AlreadyOpen),
         UnlockFault::OpenElsewhere
     );
 }
@@ -760,9 +824,7 @@ fn an_unlock_on_a_profile_open_elsewhere_says_so() {
 #[test]
 fn an_unlock_this_build_does_not_run_is_target_refused() {
     assert_eq!(
-        unlock_fault(&HandleError::OpenFailed(ProfileError::TargetRefused(
-            TargetRefused
-        ))),
+        unlock_fault(&ProfileError::TargetRefused(TargetRefused)),
         UnlockFault::TargetRefused
     );
 }
@@ -770,7 +832,7 @@ fn an_unlock_this_build_does_not_run_is_target_refused() {
 #[test]
 fn an_unlock_the_key_store_stops_is_unclassified() {
     assert_eq!(
-        unlock_fault(&HandleError::OpenFailed(store_cannot_answer())),
+        unlock_fault(&store_cannot_answer()),
         UnlockFault::Unclassified
     );
 }
@@ -778,19 +840,31 @@ fn an_unlock_the_key_store_stops_is_unclassified() {
 #[test]
 fn an_unlock_that_finds_an_unfinished_creation_says_so() {
     assert_eq!(
-        unlock_fault(&HandleError::OpenFailed(ProfileError::IncompleteCreation)),
+        unlock_fault(&ProfileError::IncompleteCreation),
         UnlockFault::IncompleteCreation
     );
 }
 
 #[test]
 fn any_other_failure_of_an_unlock_is_unclassified() {
-    for error in [
-        HandleError::OpenFailed(ProfileError::PasswordEncoding),
-        HandleError::OpenFailed(ProfileError::RecordMissing),
-        HandleError::ActorPanicked,
-        HandleError::Spawn(cause()),
-    ] {
+    for error in [ProfileError::PasswordEncoding, ProfileError::RecordMissing] {
         assert_eq!(unlock_fault(&error), UnlockFault::Unclassified);
+    }
+}
+
+#[test]
+fn only_a_stored_record_that_cannot_be_read_is_called_damaged() {
+    assert_eq!(
+        unlock_fault(&ProfileError::StoredRecordMalformed(
+            StoredRecord::PendingPublication
+        )),
+        UnlockFault::Damaged
+    );
+    for error in [
+        ProfileError::RecordMissing,
+        ProfileError::IncompleteCreation,
+        ProfileError::AlreadyOpen,
+    ] {
+        assert_ne!(unlock_fault(&error), UnlockFault::Damaged, "{error:?}");
     }
 }

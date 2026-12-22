@@ -80,7 +80,7 @@ pub(in crate::profile) enum ByteKeep<'a> {
     /// before any baseline exists, take this form.
     Plain(&'a [u8]),
     /// The first list of a new account: its baseline observation, with the
-    /// own key listed. [`Profile::keep_created_records`] makes it, and it asks
+    /// own key listed. [`Profile::keep_created_records_with`] makes it, and it asks
     /// for the witness only account creation holds.
     Creation(&'a [u8]),
     /// The first keep of a recovery from the seed: stored with the

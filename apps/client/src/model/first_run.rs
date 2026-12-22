@@ -187,6 +187,9 @@ pub enum Effect {
     CreateProfile(LowerTierChoice),
     /// Publish the account on the node.
     Publish(NodeAddress),
+    /// Send the kept first records again, to the node they are signed for at
+    /// this address.
+    SendAgain(NodeAddress),
     /// Open the account for the last step.
     OpenSession,
     /// Publish the display name.

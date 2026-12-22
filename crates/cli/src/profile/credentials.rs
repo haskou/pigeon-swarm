@@ -74,7 +74,7 @@ pub fn unlock_command(
 ) -> Result<&'static str, CommandError> {
     refuse_missing_profile(&args.profile)?;
     let mut input = read_password_only(stdin, args.password_file.is_none())?;
-    let profile = super::unlock_profile(args, &mut input)?;
+    let profile = super::unlock_profile(args, &mut input, super::Needs::ProfileOnly)?;
     let mut notices = notice_reporter(&profile)?;
     notices.report();
     Ok(unlocked_line(profile.protection().level()))
@@ -123,7 +123,8 @@ pub fn change_password_command(
     refuse_missing_profile(&args.profile.profile)?;
     let current = existing_profile_password(&args.profile, stdin, notes)?;
     let new = new_password(args.new_password_file.as_deref(), stdin, notes)?;
-    let mut profile: Profile = open_with_password(&args.profile.profile, &current)?;
+    let mut profile: Profile =
+        open_with_password(&args.profile.profile, &current, super::Needs::ProfileOnly)?;
     profile.change_password(&current, &new)?;
     tracing::info!("password changed");
     Ok(())

@@ -63,7 +63,9 @@ impl DeviceIdentity {
 }
 
 mod creation_witness;
+mod first_resend;
 mod observation;
+mod opened_account;
 mod publish_order;
 mod removed;
 

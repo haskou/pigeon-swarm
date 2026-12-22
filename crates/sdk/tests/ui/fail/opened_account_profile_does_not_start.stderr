@@ -1,0 +1,11 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/opened_account_profile_does_not_start.rs:16:80
+   |
+16 |     let _ = Handle::spawn_confirmed(HandleLimits::default(), clock, connector, profile).await;
+   |             ----------------------- arguments to this function are incorrect   ^^^^^^^ expected `ConfirmedProfile`, found `Profile`
+   |
+note: associated function defined here
+  --> src/handle.rs
+   |
+   |     pub async fn spawn_confirmed<C>(
+   |                  ^^^^^^^^^^^^^^^

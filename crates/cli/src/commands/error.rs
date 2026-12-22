@@ -135,6 +135,52 @@ pub enum CommandError {
         /// The profile file.
         profile: PathBuf,
     },
+    /// A command that talks to a node found a profile whose first records were signed and kept
+    /// but that no node confirmed (`FirstPublication::Unconfirmed`). Nothing was sent.
+    #[error(
+        "the first records of this profile were signed and kept, but no node confirmed them, so \
+         this command cannot talk to a node yet: send them again with \
+         `resend-first-publication` (it signs nothing and sends the kept records to the node \
+         they are signed for), with the same --profile; nothing was sent"
+    )]
+    FirstPublicationUnconfirmed,
+    /// A command that talks to a node found a profile that never signed its first records
+    /// (`FirstPublication::NotSigned`). Nothing was sent.
+    #[error(
+        "this profile never signed its first records, so, as far as this profile knows, no node \
+         holds this account and this command cannot talk to a node with it; nothing was sent. \
+         Make an identity with `create-identity` on another --profile path"
+    )]
+    AccountNeverMade,
+    /// `create-identity` kept the first records of the identity at `profile` and the send did
+    /// not end in a read-back. `cause` is the failure of the send.
+    #[error(
+        "the first records of the profile at {profile} were signed and kept, but no node \
+         confirmed them: send them again with `resend-first-publication` and the same \
+         --profile, and do not make another identity; the send failed"
+    )]
+    FirstRecordsNotConfirmed {
+        /// The profile file the identity was made at.
+        profile: PathBuf,
+        /// What stopped the send.
+        #[source]
+        cause: SdkError,
+    },
+    /// `resend-first-publication` found a profile whose first publication a node confirmed
+    /// already. Nothing was sent.
+    #[error(
+        "the first records of this profile are confirmed by a node already, so there is nothing \
+         to send again; nothing was sent"
+    )]
+    FirstPublicationConfirmed,
+    /// `resend-first-publication` found a profile that never signed its first records. Nothing
+    /// was sent.
+    #[error(
+        "this profile never signed its first records, so there is nothing to send again and, as \
+         far as this profile knows, no node holds this account; nothing was sent. Make an \
+         identity with `create-identity` on another --profile path"
+    )]
+    FirstPublicationNotSigned,
     /// A command that opens a profile found none at its path. It is refused
     /// before the password is read, so nothing waited on standard input.
     #[error(

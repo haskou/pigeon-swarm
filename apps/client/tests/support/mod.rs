@@ -4,6 +4,7 @@
 //! node comes from the file named by [`NODE_FILE`].
 
 pub mod log;
+pub mod relay;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -130,6 +131,14 @@ pub fn create_and_publish(
     display: &str,
     username: &str,
 ) {
+    let node = create(first_run, node);
+    assert_eq!(block_on(first_run.publish(&node)), Ok(()));
+    open_and_name(first_run, display, username);
+}
+
+/// Makes an account with `first_run` up to its publication on `node`, and
+/// gives the address of the node.
+pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
     assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
     let node = use_node(first_run, node);
     let password = || SecretText::from_field(PASSWORD.to_owned());
@@ -153,7 +162,12 @@ pub fn create_and_publish(
     assert_eq!(first_run.confirm_group(answer), Ok(GroupCheck::Matched));
     let created = block_on(first_run.create_profile(choice));
     assert!(created.is_ok(), "{created:?}");
-    assert_eq!(block_on(first_run.publish(&node)), Ok(()));
+    node
+}
+
+/// Opens the account that the node of `first_run` confirmed, and publishes
+/// its display name `display` and its username `username`, findable by name.
+pub fn open_and_name(first_run: &SdkFirstRunBackend, display: &str, username: &str) {
     let opened = block_on(first_run.open_session());
     assert!(opened.is_ok(), "{opened:?}");
     let name = DisplayName::typed(display.to_owned());

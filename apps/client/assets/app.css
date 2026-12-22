@@ -102,6 +102,7 @@ input {
 .fact-key,
 .todo-panel-detail,
 .choice-text,
+.check-letters,
 .look-alikes {
   font: var(--type-support);
   color: var(--text-2);
@@ -339,7 +340,7 @@ input {
 }
 
 /* Off: a busy stage, or a gated form the webview holds back until its field is
-   valid (the tick under the seed, the four characters of the group). The other
+   valid (the tick under the seed, a whole group in the answer). The other
    forms keep their button on while they are empty, as the design draws them. */
 .button:disabled,
 .gated:invalid .button.primary:not([form]) {
@@ -1059,15 +1060,34 @@ input {
   box-shadow: inset 0 0 0 1px var(--border-soft);
 }
 
+.seed-text {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font: var(--type-code);
+  font-variant-numeric: slashed-zero;
+  color: var(--text-1);
+}
+
 .seed-number {
   font: var(--type-time);
   color: var(--text-3);
 }
 
+/* The group never shrinks beside its check letter. */
 .seed-chars {
-  font: var(--type-code);
-  font-variant-numeric: slashed-zero;
-  color: var(--text-1);
+  flex: none;
+}
+
+/* The check letter: its box and its place set it apart, not a colour. */
+.seed-check {
+  flex: none;
+  width: 20px;
+  height: 26px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--border-field);
+  text-align: center;
 }
 
 /* How people see you (CA-14): the choice of who can find the person. */

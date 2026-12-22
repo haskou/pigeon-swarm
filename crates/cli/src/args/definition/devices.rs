@@ -2,7 +2,7 @@
 //! The builders of `devices` and `revoke-device` (flow F07).
 //!
 
-use clap::{Arg, Command};
+use clap::{Arg, Command, value_parser};
 use pigeon_sdk::DeviceId;
 
 use super::{id, single_node, with_profile};
@@ -55,6 +55,32 @@ pub(super) fn publish_device_list() -> Command {
             "A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. \
              The kept device list is published there",
         ))
+}
+
+pub(super) fn resend_first_publication() -> Command {
+    device_profile(Command::new("resend-first-publication"))
+        .about(
+            "Send again the first records that `create-identity` signed and kept and that no \
+             node confirmed",
+        )
+        .long_about(
+            "Send again the first records that `create-identity` signed and kept and that no \
+             node confirmed.\n\nSigns nothing and reads no seed: the same signed bytes go to the \
+             node they are signed for, on one connection, after the profile checked that they \
+             are its own. Every other command that opens such a profile stops and names this \
+             one. Opens the profile with the password alone, like `send`.",
+        )
+        .arg(
+            Arg::new(id::NODE)
+                .long("node")
+                .value_name("NODE")
+                .help(
+                    "Another address of the node the first records are signed for: a multiaddr \
+                     ending in `/p2p/<peer-id>` of that node. Without it, the address of the \
+                     first publication",
+                )
+                .value_parser(value_parser!(String)),
+        )
 }
 
 /// Reads a device id: a number from 1 to 127.

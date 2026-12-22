@@ -10,10 +10,13 @@
 //! the identity of the new device and the open account. Each is dropped as
 //! soon as the flow no longer needs it, on a cancel, and when the worker ends.
 //!
-//! An unlock has a path of its own: its password moves into the call that
-//! opens the account and is gone when that call ends, and the account it
-//! opened waits in [`Unlocked`] until the app takes it with the node the
-//! person named, or until the person goes back and it is closed. The one-use
+//! An unlock has a path of its own: its password is gone when the open ends,
+//! and the account it opened waits in [`Unlocked`] until the app takes it with
+//! the node the person named, or until the person goes back and it is closed.
+//!
+//! An account that no node confirmed starts no session ([`opening`]). It waits
+//! in [`Custody`], open and with the lock of its folder, while its screen
+//! stands; no password is kept for it. The one-use
 //! choice of "Try anyway" that a refusal for memory gives waits in
 //! [`Custody`] until the next unlock takes it: that unlock spends it if the
 //! person asked for "Try anyway", and drops it otherwise.
@@ -22,10 +25,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
+use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    ConfirmedIdentity, DeviceIdentity, Handle, HandleError, HandleLimits, NodeRoles, Profile,
-    ProfileEdit, UnlockBudget, linking_code::CheckCode, new_device_draft::ProfileEnvironment,
-    profile::TryAnyway,
+    ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
+    UnfinishedProfile, UnlockBudget, new_device_draft::ProfileEnvironment,
+    port::DirectoryConnector, profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
@@ -33,13 +37,15 @@ use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
 use super::connector::Connector;
+use super::opening::{self, Found, NotStarted, Sent, Started};
 use super::sdk_first_run::node;
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
+use crate::port::first_run;
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
-    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SessionFault, Tier,
-    UnlockFault, UnlockPolicy,
+    AccountNumber, AfterPublish, CreateFault, Findability, LowerTierChoice, NamesFault, NodeEntry,
+    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode,
+    SavedNode, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -92,9 +98,15 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<(), PublishFailure>>,
     },
-    /// Open the account. The answer is its account number, as the library
-    /// writes it.
-    OpenSession(Sender<Result<String, SessionFault>>),
+    /// Send the kept first records of the held account again.
+    SendAgain {
+        /// The address, checked.
+        node: String,
+        /// Where the answer goes.
+        reply: Sender<Result<Tier, SendAgainFault>>,
+    },
+    /// Open the account. The answer is its account number.
+    OpenSession(Sender<Result<AccountNumber, SessionFault>>),
     /// Publish the display name.
     PublishDisplayName {
         /// The name as typed.
@@ -118,8 +130,8 @@ pub(super) enum Command {
     /// Cancel setup: drop everything that is held.
     Cancel(Sender<()>),
     /// Open the account that is already in the folder, under this password.
-    /// The answer is its account number, as the library writes it, and its
-    /// protection.
+    /// The answer is its account number and its protection, or what is not
+    /// finished about it.
     Unlock {
         /// The typed password.
         password: SecretText,
@@ -129,7 +141,7 @@ pub(super) enum Command {
         /// protection of the key.
         raise: UnboundedSender<()>,
         /// Where the answer goes.
-        reply: Sender<Result<(String, Tier), UnlockFault>>,
+        reply: Sender<Result<UnlockAnswer, UnlockFault>>,
     },
     /// Hand the unlocked account and this node to the chat runtime.
     OpenUnlocked {
@@ -145,15 +157,20 @@ pub(super) enum Command {
 /// What the worker holds between two calls.
 #[derive(Default)]
 struct Custody {
-    /// The password, from the protect step until the account is open. The
-    /// closure that opens the account takes a second handle of it across to
-    /// the owner thread of the library; the text is wiped when both are gone.
-    password: Option<Arc<SecretText>>,
+    /// The password, from the protect step until the account is open, or until
+    /// the disk says that it is not finished.
+    password: Option<SecretText>,
     /// The seed the person confirmed, until the creation takes it.
     confirmed: Option<Box<ConfirmedIdentity>>,
     /// The identity of the new device, from the creation until the account is
     /// opened. It holds the lock of the profile.
     identity: Option<DeviceIdentity>,
+    /// An account that no node confirmed, while its screen stands. It holds
+    /// the lock of the profile.
+    unfinished: Option<UnfinishedProfile>,
+    /// An account the node confirmed after its records were signed in an
+    /// earlier try, until its session starts. It holds the lock of the profile.
+    confirmed_late: Option<ConfirmedProfile>,
     /// The node the account was published on.
     node: Option<String>,
     /// The open account, for the last step.
@@ -174,8 +191,34 @@ struct Unlocked {
     own: AccountKey,
 }
 
+/// How the worker reaches nodes.
+pub(super) struct Reach<D> {
+    /// The connector of the library: the node the person types is typed here, and the library
+    /// holds a clone of the same connector, so it sees it.
+    pub(super) connector: Connector,
+    /// Where the first publication of an account is sent, and sent again. The
+    /// product passes a clone of `connector`; a test passes directories in
+    /// memory.
+    pub(super) directories: D,
+    /// The clock of the first publication.
+    pub(super) clock: Arc<dyn Clock>,
+}
+
+impl Reach<Connector> {
+    /// The one of the product: every dial goes through the one connector, at
+    /// the time of the system.
+    pub(super) fn of_the_product() -> Self {
+        let connector = Connector::new();
+        Self {
+            directories: connector.clone(),
+            connector,
+            clock: connector::clock(),
+        }
+    }
+}
+
 /// The state of the worker thread.
-pub(super) struct Worker {
+pub(super) struct Worker<D> {
     /// The runtime the calls of the library that talk to a node run on.
     runtime: Runtime,
     /// The profile folder.
@@ -191,9 +234,8 @@ pub(super) struct Worker {
     unlock_environment: fn() -> ProfileEnvironment,
     /// The account the unlock opened, until the app takes it.
     unlocked: Option<Unlocked>,
-    /// The connector of the library: the node the person types is typed here, and the library
-    /// holds a clone of the same connector, so it sees it.
-    connector: Connector,
+    /// How nodes are reached.
+    reach: Reach<D>,
     /// The way to the chat runtime, which takes the open account when the
     /// person opens the app; `None` for a worker with no app behind it.
     chat: Option<ChatInbox>,
@@ -216,7 +258,7 @@ fn environment(unlock_budget: UnlockBudget, choice: LowerTierChoice) -> ProfileE
     base_environment(unlock_budget).with_first_run_choice(mapping::first_run_choice(choice))
 }
 
-impl Worker {
+impl<D: DirectoryConnector> Worker<D> {
     /// A worker for the profile in `profile_dir`, whose database is
     /// `database`.
     pub(super) fn new(
@@ -226,6 +268,7 @@ impl Worker {
         chat: Option<ChatInbox>,
         unlock_budget: UnlockBudget,
         unlock_environment: fn() -> ProfileEnvironment,
+        reach: Reach<D>,
     ) -> Self {
         Self {
             runtime,
@@ -235,7 +278,7 @@ impl Worker {
             unlock_budget,
             unlock_environment,
             unlocked: None,
-            connector: Connector::new(),
+            reach,
             chat,
         }
     }
@@ -271,6 +314,7 @@ impl Worker {
                 answer(reply, node::save(&self.profile_dir, &node));
             }
             Command::Publish { node, reply } => answer(reply, self.publish(node)),
+            Command::SendAgain { node, reply } => answer(reply, self.send_again(node)),
             Command::OpenSession(reply) => answer(reply, self.open_session()),
             Command::PublishDisplayName { name, reply } => {
                 answer(reply, self.publish_display_name(name));
@@ -348,7 +392,7 @@ impl Worker {
             &environment(self.unlock_budget, choice),
         )
         .map_err(|error| mapping::protect_refusal(&error))?;
-        self.custody.password = Some(Arc::new(password));
+        self.custody.password = Some(password);
         Ok(())
     }
 
@@ -363,7 +407,7 @@ impl Worker {
         let password = self
             .custody
             .password
-            .clone()
+            .as_ref()
             .ok_or(CreateFault::Unclassified)?;
         let identity = confirmed
             .open_profile_in(
@@ -377,77 +421,139 @@ impl Worker {
         Ok(tier)
     }
 
-    /// Publishes the account. The identity is kept for the answer: a fault
-    /// before the first records are signed (no node, a node that is not the
-    /// peer of its address) leaves it able to publish here or at another node;
-    /// from the moment they are signed no second publish of this identity can
-    /// succeed, at any node, so the answer says which of the two states the
-    /// fault left.
+    /// Publishes the account. A fault before the first records are signed (no
+    /// node, a node that is not the peer of its address) leaves the identity
+    /// able to publish here or at another node, and it is kept. From the
+    /// moment they are signed this identity can publish no more: what is left
+    /// is read from the disk.
     fn publish(&mut self, node: String) -> Result<(), PublishFailure> {
-        let identity = self
-            .custody
-            .identity
-            .as_mut()
-            .ok_or(PublishFailure::UNKNOWN)?;
+        let Some(identity) = self.custody.identity.as_mut() else {
+            self.custody.password = None;
+            return Err(PublishFailure::UNKNOWN);
+        };
         let request = connector::publish_request(&node);
-        let clock = connector::clock();
-        self.connector.type_node(&node);
-        self.runtime
-            .block_on(identity.publish(&self.connector, &request, clock.as_ref()))
-            .map_err(|error| PublishFailure {
-                fault: mapping::publish_fault(&error),
-                records: mapping::first_records(identity.can_sign_first_records()),
-            })?;
-        self.custody.node = Some(node);
-        Ok(())
+        self.reach.connector.type_node(&node);
+        let published = self.runtime.block_on(identity.publish(
+            &self.reach.directories,
+            &request,
+            self.reach.clock.as_ref(),
+        ));
+        let Err(error) = published else {
+            self.custody.node = Some(node);
+            return Ok(());
+        };
+        let left = if identity.can_sign_first_records() {
+            AfterPublish::CanPublish
+        } else {
+            self.read_what_is_left(node)
+        };
+        Err(PublishFailure {
+            fault: mapping::publish_fault(&error),
+            left,
+        })
     }
 
-    /// Opens the account on the owner thread of the library and reads its
-    /// account number there. The identity is dropped first: it holds the lock
-    /// of the profile. The password is dropped once the account is open.
-    fn open_session(&mut self) -> Result<String, SessionFault> {
+    /// Opens the account again after a publication at `node` that failed and
+    /// can sign no more, and reads what the disk holds. The identity is
+    /// dropped first: it holds the lock of the profile. The password is
+    /// dropped after this one open, whatever it answers.
+    fn read_what_is_left(&mut self, node: String) -> AfterPublish {
+        self.custody.identity = None;
+        let Some(password) = self.custody.password.take() else {
+            return AfterPublish::NotRead(UnlockFault::Unclassified);
+        };
+        let environment = base_environment(self.unlock_budget);
+        let opened = opening::open(&self.database, &password, &environment, None);
+        drop(password);
+        match opened {
+            Ok(Found::Confirmed(profile)) => {
+                self.custody.confirmed_late = Some(profile);
+                self.custody.node = Some(node);
+                AfterPublish::Confirmed
+            }
+            Ok(Found::Unfinished { profile, state, .. }) => {
+                self.custody.unfinished = Some(profile);
+                AfterPublish::Unfinished(state)
+            }
+            Err(refused) => {
+                let fault = refused.unlock_fault();
+                self.custody.try_anyway = refused.try_anyway();
+                AfterPublish::NotRead(fault)
+            }
+        }
+    }
+
+    /// Sends the kept first records of the held account to `node` again. The
+    /// node is typed in the connector here and never before: only the press of
+    /// the person leads to it.
+    fn send_again(&mut self, node: String) -> Result<Tier, SendAgainFault> {
+        let profile = self
+            .custody
+            .unfinished
+            .take()
+            .ok_or(SendAgainFault::Closed)?;
+        self.reach.connector.type_node(&node);
+        let sent = opening::send_again(
+            &self.runtime,
+            &self.reach.directories,
+            self.reach.clock.as_ref(),
+            profile,
+            &node,
+        );
+        match sent {
+            Sent::Confirmed { profile, tier } => {
+                self.custody.confirmed_late = Some(profile);
+                self.custody.node = Some(node);
+                Ok(tier)
+            }
+            Sent::Unfinished { profile, fault } => {
+                self.custody.unfinished = Some(profile);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Starts the session of the account that was published: the one a late
+    /// confirmation left open, or the one in the folder, opened with the kept
+    /// password. The password is dropped once the session runs.
+    fn open_session(&mut self) -> Result<AccountNumber, SessionFault> {
         self.custody.identity = None;
         self.close_session();
-        let password = self
-            .custody
-            .password
-            .clone()
-            .ok_or(SessionFault::Unclassified)?;
-        let (number_out, number_in) = std::sync::mpsc::channel();
-        let database = self.database.clone();
-        let unlock_budget = self.unlock_budget;
-        let open = move || {
-            let profile = Profile::open_existing_in(
-                &database,
-                password.as_bytes(),
-                &base_environment(unlock_budget),
-            )?;
-            if let Some(read) = account_read(&profile) {
-                // The worker reads it after the open; a worker that is gone
-                // needs no number.
-                let _ = number_out.send(read);
-            }
-            Ok(profile)
+        let profile = match self.custody.confirmed_late.take() {
+            Some(profile) => profile,
+            None => self.open_published()?,
         };
-        let handle = self
-            .runtime
-            .block_on(Handle::spawn(
-                HandleLimits::default(),
-                connector::clock(),
-                self.connector.clone(),
-                open,
-            ))
-            .map_err(|error| mapping::session_fault(&error))?;
+        let started = opening::start(&self.runtime, &self.reach.connector, profile);
+        let Started {
+            handle,
+            number,
+            own,
+            ..
+        } = started.map_err(|NotStarted| SessionFault::Unclassified)?;
         self.custody.session = Some(handle);
-        let Ok((number, own)) = number_in.try_recv() else {
-            // An account whose number cannot be read is not shown as ready:
-            // no number is made up.
-            self.close_session();
-            return Err(SessionFault::Unclassified);
-        };
         self.custody.own = Some(own);
         self.custody.password = None;
         Ok(number)
+    }
+
+    /// Opens the account a publication confirmed, with the kept password. An
+    /// account the disk calls unfinished is closed again and the password goes:
+    /// the next unlock shows its screen.
+    fn open_published(&mut self) -> Result<ConfirmedProfile, SessionFault> {
+        let password = self
+            .custody
+            .password
+            .as_ref()
+            .ok_or(SessionFault::Unclassified)?;
+        let environment = base_environment(self.unlock_budget);
+        match opening::open(&self.database, password, &environment, None) {
+            Ok(Found::Confirmed(profile)) => Ok(profile),
+            Ok(Found::Unfinished { .. }) => {
+                self.custody.password = None;
+                Err(SessionFault::Unclassified)
+            }
+            Err(refused) => Err(refused.session_fault()),
+        }
     }
 
     /// The node roles of the node the account was published on.
@@ -521,20 +627,23 @@ impl Worker {
     /// `true` while this worker holds an open account or the lock of the
     /// profile, from either path.
     const fn holds_an_account(&self) -> bool {
-        self.unlocked.is_some() || self.custody.session.is_some() || self.custody.identity.is_some()
+        self.unlocked.is_some()
+            || self.custody.session.is_some()
+            || self.custody.identity.is_some()
+            || self.custody.unfinished.is_some()
+            || self.custody.confirmed_late.is_some()
     }
 
-    /// Opens the account in the folder on the owner thread of the library,
-    /// and reads its account number and protection there. The password moves
-    /// into the call that opens the account and is wiped when that call ends,
-    /// whatever came of it. A second unlock while an account is held is
-    /// refused, and the held account stays open.
+    /// Opens the account in the folder. The password is wiped when the open
+    /// ends, whatever came of it. A confirmed account starts its session; one
+    /// that is not finished is held for its screen. A second unlock while an
+    /// account is held is refused, and the held account stays as it is.
     fn unlock(
         &mut self,
         password: SecretText,
         policy: UnlockPolicy,
         raise: UnboundedSender<()>,
-    ) -> Result<(String, Tier), UnlockFault> {
+    ) -> Result<UnlockAnswer, UnlockFault> {
         // A choice kept from an earlier refusal is for the very next attempt
         // only: every unlock takes it, whatever it answers.
         let kept = self.custody.try_anyway.take();
@@ -553,64 +662,46 @@ impl Worker {
                 Some(token)
             }
         };
-        let (read_out, read_in) = std::sync::mpsc::channel();
-        let database = self.database.clone();
-        let unlock_environment = self.unlock_environment;
-        let unlock_budget = self.unlock_budget;
-        let open = move || {
-            // The library tells, with no value, when the raise of the key
-            // parameters starts.
-            let environment = unlock_environment()
-                .with_unlock_budget(unlock_budget)
-                .with_raise_starts(move || {
-                    // The screen may have stopped listening: nothing is lost.
-                    let _ = raise.send(());
-                });
-            let opened = match anyway {
-                Some(token) => Profile::open_existing_anyway_in(
-                    &database,
-                    password.as_bytes(),
-                    &environment,
-                    token,
-                ),
-                None => Profile::open_existing_in(&database, password.as_bytes(), &environment),
-            };
-            drop(password);
-            let profile = opened?;
-            if let Some((number, own)) = account_read(&profile) {
-                let tier = mapping::tier(profile.protection().level());
-                // The worker reads it after the open; a worker that is gone
-                // needs no number.
-                let _ = read_out.send((number, tier, own));
+        // The library tells, with no value, when the raise of the key
+        // parameters starts.
+        let environment = (self.unlock_environment)()
+            .with_unlock_budget(self.unlock_budget)
+            .with_raise_starts(move || {
+                // The screen may have stopped listening: nothing is lost.
+                let _ = raise.send(());
+            });
+        let opened = opening::open(&self.database, &password, &environment, anyway);
+        drop(password);
+        let profile = match opened {
+            Ok(Found::Confirmed(profile)) => profile,
+            Ok(Found::Unfinished {
+                profile,
+                state,
+                tier,
+            }) => {
+                self.custody.unfinished = Some(profile);
+                return Ok(UnlockAnswer::Unfinished { found: state, tier });
             }
-            Ok(profile)
-        };
-        let spawned = self.runtime.block_on(Handle::spawn(
-            HandleLimits::default(),
-            connector::clock(),
-            self.connector.clone(),
-            open,
-        ));
-        let handle = match spawned {
-            Ok(handle) => handle,
-            Err(error) => {
-                let fault = mapping::unlock_fault(&error);
-                if let HandleError::OpenFailed(profile) = error {
-                    // Only a refusal for memory leaves the choice; it waits
-                    // for the next submit.
-                    self.custody.try_anyway = profile.try_anyway();
-                }
+            Err(refused) => {
+                let fault = refused.unlock_fault();
+                // Only a refusal for memory leaves the choice; it waits for
+                // the next submit.
+                self.custody.try_anyway = refused.try_anyway();
                 return Err(fault);
             }
         };
-        let Ok((number, tier, own)) = read_in.try_recv() else {
-            // An account whose number cannot be read is not shown as open:
-            // no number is made up.
-            let _ = self.runtime.block_on(handle.close());
-            return Err(UnlockFault::Unclassified);
-        };
+        let Started {
+            handle,
+            number,
+            own,
+            tier,
+        } = opening::start(&self.runtime, &self.reach.connector, profile)
+            .map_err(|NotStarted| UnlockFault::Unclassified)?;
         self.unlocked = Some(Unlocked { handle, own });
-        Ok((number, tier))
+        Ok(UnlockAnswer::Opened(first_run::Unlocked {
+            account_number: number,
+            tier,
+        }))
     }
 
     /// Moves the unlocked account, its key and `node` to the chat runtime,
@@ -627,7 +718,7 @@ impl Worker {
         };
         // The account was opened before the person named the node: the library holds a clone of
         // this connector, and the node is typed in it from here on.
-        self.connector.type_node(&node);
+        self.reach.connector.type_node(&node);
         let taken = match chat.adopt(handle, node, own) {
             Ok(answer) => self.runtime.block_on(answer),
             Err(given_back) => {
@@ -659,8 +750,13 @@ impl Worker {
     }
 
     /// Closes the account the unlock opened and waits until its owner thread
-    /// ended.
+    /// ended. An account that is not finished is closed too.
+    ///
+    /// An account that a late send confirmed stays open in
+    /// `custody.confirmed_late`: only the start of its session, a cancel and
+    /// the end of the worker take it.
     fn close_unlocked(&mut self) {
+        self.custody.unfinished = None;
         if let Some(Unlocked { handle, .. }) = self.unlocked.take() {
             // As for the session: the account is closed either way.
             let _ = self.runtime.block_on(handle.close());
@@ -679,17 +775,6 @@ impl Worker {
 /// waiting: the answer is then dropped.
 fn answer<T>(reply: Sender<T>, value: T) {
     let _ = reply.send(value);
-}
-
-/// The account number of `profile`, as the library writes it, and the key of
-/// its account, or `None` when the profile cannot give its account.
-fn account_read(profile: &Profile) -> Option<(String, AccountKey)> {
-    let account = profile.device_account().ok()?;
-    let id = account.account_id().ok()?;
-    Some((
-        CheckCode::of(&id).to_display_text(),
-        AccountKey::new(*id.as_bytes()),
-    ))
 }
 
 #[cfg(test)]

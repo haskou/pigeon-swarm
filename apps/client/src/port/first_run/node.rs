@@ -26,6 +26,15 @@ impl NodeAddress {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// `true` when this is an address of the node `id`: the id at the end of
+    /// the stored form is `id`, all of it.
+    #[must_use]
+    pub fn is_of(&self, id: &NodeId) -> bool {
+        self.0
+            .rsplit_once("/p2p/")
+            .is_some_and(|(_, named)| named == id.text())
+    }
 }
 
 /// A node as the person typed it, not checked: `name:port`, or the long address

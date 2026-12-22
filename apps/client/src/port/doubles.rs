@@ -14,8 +14,8 @@ use crate::port::first_run::{
     AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, Findability,
     FirstRunBackend, GroupAsked, GroupCheck, IdOrigin, LowerTierChoice, NamesFault, NodeAddress,
     NodeBackend, NodeEntry, NodeId, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet, SessionFault,
-    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet, SendAgainFault,
+    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -75,16 +75,24 @@ pub(crate) fn reached_node(text: &str) -> ReachedNode {
 }
 
 /// A text with the form of a seed display, made for tests and derived from no
-/// key: group `n` is the `n`-th letter of the alphabet four times, then the
-/// check letter `x`.
+/// key: group `n` is the `n`-th letter of the alphabet four times, then its
+/// check letter, the `n`-th of [`PLANTED_CHECK_LETTERS`].
 pub(crate) fn planted_seed_text() -> String {
     let mut text = String::new();
-    for letter in "abcdefghijklmnop".chars() {
+    for (letter, check) in "abcdefghijklmnop"
+        .chars()
+        .zip(PLANTED_CHECK_LETTERS.chars())
+    {
         text.extend([letter; 4]);
-        text.push('x');
+        text.push(check);
     }
     text
 }
+
+/// The check letters of the planted seed, all different, so that a letter drawn
+/// at another group is seen. They are not those of the library: no code of the
+/// client works a check letter out.
+pub(crate) const PLANTED_CHECK_LETTERS: &str = "qrstuvwxyz012345";
 
 /// The seventh character of a password, as a refusal names it.
 pub(crate) const CHARACTER_SEVEN: CharacterPlace =
@@ -116,6 +124,8 @@ pub(crate) struct Script {
     pub(crate) create: Result<Tier, CreateFault>,
     /// The answer of `publish`.
     pub(crate) publish: Result<(), PublishFailure>,
+    /// The answer of `send_again`.
+    pub(crate) send_again: Result<Tier, SendAgainFault>,
     /// The answer of `open_session`.
     pub(crate) open: Result<AccountNumber, SessionFault>,
     /// The answer of `publish_display_name`.
@@ -125,7 +135,7 @@ pub(crate) struct Script {
     /// The answer of `open_app`.
     pub(crate) open_app: Result<(), OpenAppFault>,
     /// The answer of an unlock.
-    pub(crate) unlock: Result<Unlocked, UnlockFault>,
+    pub(crate) unlock: Result<UnlockAnswer, UnlockFault>,
     /// The answer of the hand-over after an unlock.
     pub(crate) open_unlocked: Result<(), OpenAppFault>,
     /// The unlock begins to improve the protection before it answers.
@@ -147,14 +157,15 @@ impl Script {
             confirm: Ok(GroupCheck::Matched),
             create: Ok(Tier::PasswordOnly),
             publish: Ok(()),
+            send_again: Ok(Tier::PasswordOnly),
             open: Ok(account_number("0000 0000 0000 0000")),
             display_name: Ok(()),
             username: Ok(()),
             open_app: Ok(()),
-            unlock: Ok(Unlocked {
+            unlock: Ok(UnlockAnswer::Opened(Unlocked {
                 account_number: account_number("0000 0000 0000 0000"),
                 tier: Tier::PasswordOnly,
-            }),
+            })),
             open_unlocked: Ok(()),
             raises: false,
         }
@@ -187,6 +198,8 @@ pub(crate) enum Call {
     CreateProfile(LowerTierChoice),
     /// `publish` with the node address.
     Publish(String),
+    /// `send_again` with the node address.
+    SendAgain(String),
     /// `open_session`.
     OpenSession,
     /// `publish_display_name` with the name.
@@ -334,7 +347,12 @@ impl FirstRunBackend for ScriptedBackend {
 
     fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFailure>> {
         self.record(Call::Publish(node.text().to_owned()));
-        self.answer(|script| script.publish)
+        self.answer(|script| script.publish.clone())
+    }
+
+    fn send_again(&self, node: &NodeAddress) -> PortFuture<Result<Tier, SendAgainFault>> {
+        self.record(Call::SendAgain(node.text().to_owned()));
+        self.answer(|script| script.send_again)
     }
 
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
@@ -375,7 +393,7 @@ impl FirstRunBackend for ScriptedBackend {
         &self,
         password: SecretText,
         policy: UnlockPolicy,
-    ) -> PortFuture<Result<Unlocked, UnlockFault>> {
+    ) -> PortFuture<Result<UnlockAnswer, UnlockFault>> {
         self.record(Call::Unlock(password.planted(), policy));
         let answer = self.script.borrow().unlock.clone();
         if self.script.borrow().raises {

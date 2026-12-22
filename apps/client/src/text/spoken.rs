@@ -3,8 +3,8 @@
 //! number, and the label of a group of the seed.
 //!
 //! The words are closed and the same for every seed: the ten digit words,
-//! "letter o", "letter l", the words of the letters y, b and v, and the sixteen
-//! labels "Group n". [`SpokenWords::of`]
+//! "letter o", "letter l", the words of the letters y, b and v, the name of the
+//! check letter, and the sixteen labels "Group n". [`SpokenWords::of`]
 //! formats all of them at once, in a fixed order, from one language, and
 //! nothing else formats a spoken word. The caller makes the table before the
 //! call that reveals a seed and hands it to the code that spells; that code
@@ -50,13 +50,14 @@ pub struct SpokenWords {
     letter_y: Message,
     letter_b: Message,
     letter_v: Message,
+    check_letter: Message,
     groups: Vec<Message>,
 }
 
 impl SpokenWords {
     /// Formats the whole table in the language of `texts`, in a fixed order:
     /// the digits from zero, "letter o", "letter l", the letters y, b and v,
-    /// then the groups from 1.
+    /// the name of the check letter, then the groups from 1.
     /// When one word has no message in that language the whole table is the
     /// English one.
     #[must_use]
@@ -87,6 +88,7 @@ impl SpokenWords {
         let letter_y = texts.strict(spoken::LETTER_Y)?;
         let letter_b = texts.strict(spoken::LETTER_B)?;
         let letter_v = texts.strict(spoken::LETTER_V)?;
+        let check_letter = texts.strict(spoken::CHECK_LETTER)?;
         let groups = (1..=u64::from(GROUPS))
             .map(|number| texts.strict_words(spoken::GROUP, &Numbered { number }))
             .collect::<Option<Vec<_>>>()?;
@@ -98,6 +100,7 @@ impl SpokenWords {
             letter_y,
             letter_b,
             letter_v,
+            check_letter,
             groups,
         })
     }
@@ -125,6 +128,7 @@ impl SpokenWords {
             letter_y: texts.plain(spoken::LETTER_Y),
             letter_b: texts.plain(spoken::LETTER_B),
             letter_v: texts.plain(spoken::LETTER_V),
+            check_letter: texts.plain(spoken::CHECK_LETTER),
             groups: (1..=u64::from(GROUPS))
                 .map(|number| texts.words(spoken::GROUP, &Numbered { number }))
                 .collect(),
@@ -167,6 +171,13 @@ impl SpokenWords {
         (word.as_str() != &*letter.encode_utf8(&mut bare)).then_some(word.as_str())
     }
 
+    /// What the check letter of a group is called, such as `check letter`. It
+    /// names the letter and holds none.
+    #[must_use]
+    pub fn check_letter(&self) -> &str {
+        self.check_letter.as_str()
+    }
+
     /// The label of the group `number`, from 1 to 16, such as `Group 3`; an
     /// empty text for a number outside that range.
     #[must_use]
@@ -177,8 +188,8 @@ impl SpokenWords {
             .map_or("", Message::as_str)
     }
 
-    /// The fifteen closed words, for a test that compares them: the digits
-    /// from zero, then the letters o, l, y, b and v.
+    /// The fifteen closed words of the characters, for a test that compares
+    /// them: the digits from zero, then the letters o, l, y, b and v.
     #[must_use]
     pub fn closed_words(&self) -> Vec<&str> {
         self.digits

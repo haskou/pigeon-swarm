@@ -22,11 +22,13 @@ use crate::profile::{ProfileError, StoredRecord};
 /// The layout version byte.
 pub(super) const FORMAT: u8 = 1;
 
-/// The longest node address the record keeps, in bytes of text. A node address is a multiaddr
-/// that fits 255 bytes in binary form
-/// ([`MAX_NODE_ADDRESS_BYTES`](crate::node_address::MAX_NODE_ADDRESS_BYTES));
-/// no textual multiaddr of such a value is longer than twice that, so 512
-/// bytes bound the record without refusing any address a node can be dialed at.
+/// The longest node address the record keeps, in bytes of text. A node address is a multiaddr of
+/// at most 255 bytes in binary form
+/// ([`MAX_NODE_ADDRESS_BYTES`](crate::node_address::MAX_NODE_ADDRESS_BYTES)); its text can be
+/// several times longer, because the name of a protocol is one or two bytes there. The addresses
+/// that a client dials (a name or an IP address, a TCP port or a UDP port with QUIC, and the
+/// `/p2p` id) take less than 300 bytes of text, so this bound refuses none of them. A longer text
+/// is refused before the record is written.
 pub(crate) const MAX_NODE_ADDRESS_TEXT_BYTES: usize = 512;
 
 /// The signed bundle and batch of a publication that was started, and the node
@@ -85,11 +87,14 @@ impl PendingPublication {
         &self.node_address
     }
 
-    /// The peer id of the node the batch is signed for, for a test that states
-    /// where a publication goes (the O1 decision reads the field in place).
-    #[cfg(test)]
+    /// The peer id of the node the batch is signed for.
     pub(crate) fn node_peer_id(&self) -> &[u8] {
         &self.node_peer_id
+    }
+
+    /// The signed bundle and batch, as they were kept.
+    pub(crate) const fn messages(&self) -> (&DeviceBundle, &PrekeyBatch) {
+        (&self.bundle, &self.batch)
     }
 
     /// Hands out the signed messages, for a test that compares them with what a

@@ -188,6 +188,7 @@ fn details(trust: Trust, number: Number, check: Check, name: &str) -> Shell {
         account: key(1),
         number,
         check,
+        ..Details::of(key(1))
     });
     shell
 }

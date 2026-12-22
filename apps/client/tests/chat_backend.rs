@@ -7,10 +7,10 @@
 //! With a node (`#[ignore]`, run with `--ignored`): one account is made and
 //! published by the real first-run backend, handed to the chat runtime by
 //! "Open Pigeon Swarm", and opened there; the shell reads its own name back.
-//! Two and three accounts add each other by card and by name, and compare
-//! their safety numbers through the account library. An account that wrote a
-//! message is closed, opened again by its password, given its node after the
-//! unlock, and reads the message back.
+//! Two and three accounts add each other by card, by name and by full username,
+//! and compare their safety numbers through the account library. An account that
+//! wrote a message is closed, opened again by its password, given its node after
+//! the unlock, and reads the message back.
 //! The address of the node comes from the file named by
 //! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
 //!
@@ -34,15 +34,21 @@ use std::time::{Duration, Instant};
 use pigeon_client::backend::Backends;
 use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
 use pigeon_client::port::chat::{
-    AccountKey, AddFault, AliasFault, ChatBackend, ChatEvent, DeleteFault, Delivery, Direction,
-    FindFault, Findable, LinkState, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
-    PastedCard, Route, SearchText, StartFault, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, ChatEvent, ContactsPort, DeleteFault, Delivery,
+    Direction, FindFault, Findable, Found, LinkState, ListFault, LocalNameText, MessageText,
+    NodeAnswer, NumberFault, PasteFault, PastedCard, Route, SearchText, SessionPort, StartFault,
+    StartReport, TalkPort, Trust, TypedNumber,
 };
 use pigeon_client::port::devices::DeviceState;
-use pigeon_client::port::first_run::{FirstRunBackend, OpenAppFault, ProfileStart, UnlockPolicy};
+use pigeon_client::port::first_run::{
+    DisplayName, FirstRunBackend, OpenAppFault, ProfileStart, UnlockPolicy,
+};
+use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
 use pigeon_client::secret::SecretText;
+use pigeon_sdk::handle::{FullHandle, HandleSuffix};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_sdk::{Profile, ProfileError};
+use pigeon_test_support::files;
 
 mod support;
 
@@ -85,7 +91,7 @@ fn open_app_with_no_open_account_hands_nothing_over() {
 
 /// How many entries `dir` holds.
 fn entry_count(dir: &Path) -> usize {
-    pigeon_test_support::files::read_dir(dir).map_or(usize::MAX, Iterator::count)
+    files::read_dir(dir).map_or(usize::MAX, Iterator::count)
 }
 
 #[test]
@@ -138,18 +144,23 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
         Ok(0)
     );
 
-    // The inbox loop runs: for several receive windows the runtime reports no
-    // outage and does not end. (A message received end to end is stage 3.)
-    let mut next = backends.chat.next_event();
-    let event = block_on_for(next.as_mut(), Duration::from_secs(8));
-    assert!(
-        matches!(
-            event,
-            None | Some(Some(ChatEvent::Link(LinkState::Connected)))
-        ),
-        "the inbox loop reported {event:?}"
-    );
-    drop(next);
+    // The inbox loop runs: for several receive windows the runtime names the
+    // own node once, reports no outage and does not end. (A message received
+    // end to end is stage 3.)
+    let mut own_node = Vec::new();
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match block_on_for(backends.chat.next_event(), left) {
+            None => break,
+            Some(Some(ChatEvent::Link(LinkState::Connected))) => {}
+            Some(Some(ChatEvent::OwnNode { node, answer, .. })) => {
+                own_node.push((node.text().to_owned(), answer));
+            }
+            Some(event) => panic!("the inbox loop reported {event:?}"),
+        }
+    }
+    assert_eq!(own_node, [(node, NodeAnswer::Itself)]);
 
     // The quit: the drop stops the inbox loop and the tick, stops the re-check
     // and closes the account before it returns.
@@ -220,17 +231,134 @@ fn two_people_add_each_other_by_card_and_the_library_compares_their_number() {
     assert_eq!(again.contact.trust, Trust::Verified);
 }
 
-#[test]
-#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn a_person_found_by_name_is_added_and_every_refusal_is_typed() {
-    let node = node_address();
-    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
-    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+/// The full username of the account `account`, which published `name`: the
+/// name and the suffix the library writes for the account.
+fn full_username(account: AccountKey, name: &str) -> String {
+    let any = format!("{name}#0000-0000-0000-0000");
+    let name = match FullHandle::parse(&any) {
+        Ok(full) => full.into_parts().0,
+        Err(error) => panic!("no username: {error:?}"),
+    };
+    let Some((suffix, _)) = account.bytes().split_first_chunk() else {
+        panic!("an account is shorter than a suffix");
+    };
+    FullHandle::new(name, HandleSuffix::from_bytes(*suffix)).to_string()
+}
 
-    let found = match block_on(cy.chat.search(&SearchText::new(ada_name.clone()))) {
+/// The accounts `backends` finds for `text`.
+fn search(backends: &Backends, text: &str) -> Vec<Found> {
+    match block_on(backends.chat.search(&SearchText::new(text.to_owned()))) {
         Ok(found) => found,
         Err(fault) => panic!("the search failed: {fault:?}"),
+    }
+}
+
+/// `backends` finds exactly `account` by the full username `full` and adds it.
+fn add_by_full_username(
+    backends: &Backends,
+    full: &str,
+    account: AccountKey,
+) -> Result<Added, AddFault> {
+    let found = search(backends, full);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].account, account);
+    block_on(backends.chat.add_found(account))
+}
+
+/// Locks the account of `backends` and opens it again on `node`, so nothing
+/// of its first session is left: what the shell shows then.
+fn locked_and_opened_again(backends: &Backends, node: &str) -> StartReport {
+    block_on(backends.chat.lock());
+    let _ = block_on(backends.first_run.profile_start());
+    let node = use_node(&backends.first_run, node);
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let unlocked = block_on(backends.first_run.unlock(password, UnlockPolicy::Checked));
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    assert_eq!(block_on(backends.first_run.open_unlocked(&node)), Ok(()));
+    match block_on(backends.chat.start()) {
+        Ok(report) => report,
+        Err(fault) => panic!("the account did not open again: {fault:?}"),
+    }
+}
+
+/// Checks what `ada`, whose full username is `ada_full`, sees when she adds
+/// `cy`, whose signed name draws nothing, by the full username of `cy_name`;
+/// the card of the add.
+fn cy_is_added_by_full_username(
+    ada: &Backends,
+    ada_full: &str,
+    cy: &Backends,
+    cy_name: &str,
+    node: &str,
+) -> Added {
+    let cy_key = own_account(cy);
+    // As a person pastes it: with the space and the line end around it.
+    let cy_full = full_username(cy_key, cy_name);
+    let added = match add_by_full_username(ada, &format!(" {cy_full}\r\n"), cy_key) {
+        Ok(added) => added,
+        Err(fault) => panic!("the holder of the full username was not added: {fault:?}"),
     };
+    assert_eq!(added.contact.account, cy_key);
+    assert_eq!(
+        added.username.as_ref().map(|name| name.text().to_owned()),
+        Some(cy_name.to_owned())
+    );
+    assert_eq!(added.contact.trust, Trust::NotVerified);
+    let expected = [(cy_key, Route::HeldOnly, Trust::NotVerified)];
+    assert_eq!(listed(ada), expected);
+    assert_eq!(listed_name(ada, cy_key).as_deref(), Some(cy_name));
+
+    // In a new session the row still shows the username, which only the
+    // library kept.
+    let report = locked_and_opened_again(ada, node);
+    let rows: Vec<_> = report
+        .contacts
+        .rows
+        .iter()
+        .map(|row| (row.account, row.name.text().to_owned()))
+        .collect();
+    assert_eq!(rows, [(cy_key, cy_name.to_owned())]);
+
+    // Cy, a contact already, is added again as one row: by a pasted card, whose
+    // answer names Cy as the list does, and by the full username.
+    let by_card = add_by_card(ada, &card_of(cy));
+    assert_eq!(by_card.contact.name.text(), cy_name);
+    assert_eq!(listed_name(ada, cy_key).as_deref(), Some(cy_name));
+    let expected = [(cy_key, Route::PeerCard, Trust::NotVerified)];
+    let again = add_by_full_username(ada, &cy_full.to_lowercase(), cy_key);
+    assert_eq!(again.map(|added| added.number), Ok(added.number.clone()));
+    assert_eq!(listed(ada), expected);
+
+    // The name of Cy with the part of another account is nobody, and the own
+    // full username is the own account, which is no contact.
+    let Some((_, ada_part)) = ada_full.split_once('#') else {
+        panic!("no full username");
+    };
+    assert_eq!(search(ada, &format!("{cy_name}#{ada_part}")), []);
+    let own = add_by_full_username(ada, ada_full, own_account(ada));
+    assert_eq!(own.err(), Some(AddFault::OwnAccount));
+    assert_eq!(listed(ada), expected);
+    added
+}
+
+/// The own account of `backends`.
+fn own_account(backends: &Backends) -> AccountKey {
+    match block_on(backends.chat.start()) {
+        Ok(report) => report.me.account,
+        Err(fault) => panic!("the own account was not read: {fault:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_typed() {
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    // A signed name that draws nothing is no name: Cy is known by the username.
+    let (_dir_c, cy, cy_name) = opened(&node, "\u{200b}");
+
+    // The spaces around a username are not part of it.
+    let found = search(&cy, &format!("  {ada_name}\n"));
     let one = found
         .iter()
         .find(|entry| entry.username.text() == ada_name)
@@ -247,15 +375,26 @@ fn a_person_found_by_name_is_added_and_every_refusal_is_typed() {
     assert_eq!(added.contact.trust, Trust::NotVerified);
     assert_eq!(added.number.groups().len(), 12);
     assert_eq!(listed_trust(&cy, one.account), Some(Trust::NotVerified));
-    // Ada computes the same number for Cy once she holds Cy too.
-    let cy_at_ada = add_by_card(&ada, &card_of(&cy));
+
+    // Ada adds Cy by the full username, and computes the same number.
+    let ada_full = full_username(one.account, &ada_name);
+    let cy_key = own_account(&cy);
+    let cy_at_ada = cy_is_added_by_full_username(&ada, &ada_full, &cy, &cy_name, &node);
     assert_eq!(cy_at_ada.number, added.number);
 
     // The refusals, each typed.
-    let full = SearchText::new(format!("{ada_name}#abcd"));
-    assert_eq!(block_on(cy.chat.search(&full)), Err(FindFault::FullHandle));
-    let bad = SearchText::new("Not A Name".to_owned());
-    assert_eq!(block_on(cy.chat.search(&bad)), Err(FindFault::Format));
+    let padded = format!("a{ada_full}{}", " ".repeat(128));
+    let misnamed = ada_full.replacen(&ada_name, "Not A Name", 1);
+    for (bad, fault) in [
+        ("Not A Name".to_owned(), FindFault::Format),
+        (padded, FindFault::Format),
+        (misnamed, FindFault::Format),
+        (format!("{ada_name}#abcd"), FindFault::Suffix),
+        (format!("{ada_full}#"), FindFault::Suffix),
+    ] {
+        let refused = block_on(cy.chat.search(&SearchText::new(bad.clone())));
+        assert_eq!(refused, Err(fault), "{bad:?}");
+    }
     let not_card = PastedCard::new("hello".to_owned());
     assert_eq!(
         block_on(cy.chat.read_card(&not_card)),
@@ -263,9 +402,9 @@ fn a_person_found_by_name_is_added_and_every_refusal_is_typed() {
     );
     let own = add_by_card_fault(&cy, &card_of(&cy));
     assert_eq!(own, AddFault::OwnAccount);
-    let never_read = cy_at_ada.contact.account;
+    // The last search of Ada found another account.
     assert_eq!(
-        block_on(ada.chat.add_found(never_read)).err(),
+        block_on(ada.chat.add_found(cy_key)).err(),
         Some(AddFault::Gone)
     );
 }
@@ -796,6 +935,9 @@ fn the_scan_finds_a_planted_text_and_a_long_hex_run_and_passes_a_clean_log() {
 /// Words that the people of these tests write and are called by.
 const MESSAGE: &str = "plantedmessage-7f3c1d-never-in-a-log";
 const REPLY: &str = "plantedreply-91ab44-never-in-a-log";
+/// A full username and a card text that nobody of these tests has.
+const FULL_USERNAME: &str = "plantedname#K7Q2-M9XD-3F6T-HW48";
+const CARD: &str = "PIGEON://CARD/080G2081040G2081040G2081040G2081040G2081040G2081040G20806420M0000430Z8D50CK0090804920081040G2081040G2081040G2081040G2081040G2081040G2081";
 const ADA: &str = "Plantedada Lovelace";
 const BRUNO: &str = "Plantedbruno Diaz";
 
@@ -807,10 +949,16 @@ fn refused_calls_with_planted_texts(log: &Log) {
     assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
     let search = block_on(backends.chat.search(&SearchText::new(MESSAGE.to_owned())));
     assert!(search.is_err(), "{search:?}");
-    let pasted = block_on(backends.chat.read_card(&PastedCard::new(REPLY.to_owned())));
-    assert!(pasted.is_err(), "{pasted:?}");
+    let full = SearchText::new(format!("{FULL_USERNAME}\n"));
+    let search = block_on(backends.chat.search(&full));
+    assert!(search.is_err(), "{search:?}");
+    for text in [REPLY.to_owned(), format!(" {CARD}\r\n")] {
+        let pasted = block_on(backends.chat.read_card(&PastedCard::new(text)));
+        assert!(pasted.is_err(), "{pasted:?}");
+    }
     drop(backends);
-    assert_eq!(leaks(&log.text(), &[MESSAGE, REPLY]), Vec::<String>::new());
+    let planted = [MESSAGE, REPLY, FULL_USERNAME, CARD];
+    assert_eq!(leaks(&log.text(), &planted), Vec::<String>::new());
 }
 
 #[test]
@@ -870,4 +1018,79 @@ fn the_log_the_client_installs_holds_nothing_two_people_wrote_or_were_called() {
 fn the_log_of_every_level_holds_nothing_two_people_wrote_or_were_called() {
     let log = install(Installed::Everything);
     two_people_write_and_the_log_holds_none_of_it(&log);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_person_publishes_the_own_profile_and_a_contact_reads_it_with_no_picture_bytes() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+
+    // The first run signed the name and no bio, and no picture.
+    let first = block_on(ada.chat.own_profile())
+        .expect("the own profile is read")
+        .expect("the first run published a profile");
+    assert_eq!(first.name.text(), "Ada Lovelace");
+    assert!(first.bio.is_empty());
+    assert_eq!(
+        (first.avatar, first.banner),
+        (PictureState::Absent, PictureState::Absent)
+    );
+
+    // An edit is published as typed, and the next read gives it back.
+    let typed = ProfileEntry {
+        name: DisplayName::typed("Ada King".to_owned()),
+        bio: BioText::typed("Analytical engines.\nTea.".to_owned()),
+    };
+    let saved = block_on(ada.chat.publish_profile(&typed)).expect("the edit is published");
+    assert_eq!(saved.name.text(), "Ada King");
+    assert_eq!(saved.bio.text(), "Analytical engines.\nTea.");
+    assert_eq!(block_on(ada.chat.own_profile()), Ok(Some(saved.clone())));
+
+    // A contact added by card reads the profile at the nodes of the card.
+    let ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
+    let ada_key = ada_at_bruno.contact.account;
+    let seen = block_on(bruno.chat.refresh_contact_profile(ada_key))
+        .expect("the profile of the contact is read")
+        .expect("the contact published one");
+    assert_eq!(seen.name.text(), "Ada King");
+    assert_eq!(seen.bio.text(), "Analytical engines.\nTea.");
+    assert_eq!(
+        (seen.avatar, seen.banner),
+        (PictureState::Absent, PictureState::Absent)
+    );
+    assert_eq!(
+        block_on(bruno.chat.contact_profile(ada_key)),
+        Ok(Some(seen))
+    );
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_bio_over_the_limit_is_refused_and_a_damaged_store_is_a_store_fault() {
+    let node = node_address();
+    let (dir, ada, _) = opened(&node, "Ada Lovelace");
+    let with_bio = |bio: String| ProfileEntry {
+        name: DisplayName::typed("Ada King".to_owned()),
+        bio: BioText::typed(bio),
+    };
+
+    // The account library refuses the text, and the profile stays as it was.
+    let before = block_on(ada.chat.own_profile()).expect("the own profile is read");
+    assert_eq!(
+        block_on(ada.chat.publish_profile(&with_bio("a".repeat(200)))),
+        Err(ProfileFault::Refused)
+    );
+    assert_eq!(block_on(ada.chat.own_profile()), Ok(before));
+
+    // The file of the open store is overwritten: its pages authenticate no more.
+    let database = dir.path().join(PROFILE_DATABASE_FILE);
+    let length = files::read(&database).expect("the store is a file").len();
+    files::write(&database, vec![0xA5; length]).expect("the store is overwritten");
+    assert_eq!(block_on(ada.chat.own_profile()), Err(ProfileFault::Store));
+    assert_eq!(
+        block_on(ada.chat.publish_profile(&with_bio("Tea.".to_owned()))),
+        Err(ProfileFault::Store)
+    );
 }

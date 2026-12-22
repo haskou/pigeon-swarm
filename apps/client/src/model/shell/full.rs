@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::conversation::{Composer, ComposerPhase};
+use super::pending::{Composer, ComposerPhase};
 use super::{SendTicket, Shell};
 use crate::port::chat::{AccountKey, SendFault};
 

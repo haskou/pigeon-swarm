@@ -8,8 +8,11 @@ use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::{self, Line, NOT_BUILT, PersonNotice};
 use crate::port::chat::{LinkState, StartFault};
 use crate::test_probes::{english, user};
-use crate::text::shell::{add as add_keys, chat as chat_keys, home, side};
-use crate::text::{Key, NoArgs, Part};
+use crate::text::shell::{
+    add as add_keys, chat as chat_keys, home, not_built as not_built_keys, notice as notice_keys,
+    side, trust as trust_keys,
+};
+use crate::text::{Key, KeyInfo, Named, NoArgs, Part};
 
 /// The sources of every word of the shell, the first run included.
 const ALL_SOURCES: [(&str, &str); 3] = [
@@ -173,7 +176,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 19);
+    assert_eq!(named.len(), 20);
 }
 
 #[test]
@@ -182,7 +185,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
     use crate::port::chat::{AddFault, CardFault, FindFault, PasteFault};
     let finds = [
         FindFault::Format,
-        FindFault::FullHandle,
+        FindFault::Suffix,
         FindFault::NotComplete,
         FindFault::Unreachable,
         FindFault::Refused,
@@ -247,6 +250,93 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
             "{fault:?} shares its title"
         );
     }
+}
+
+/// The values of the messages of the add flow (SEC-30 of the design notes):
+/// each message that takes one, with the names of its values. A `name` is a
+/// username or a name that the person typed or another person chose, and it is
+/// drawn isolated; a `count` is a number. No refusal takes a value.
+const ADD_FLOW_VALUES: [(&str, &[&str]); 22] = [
+    (add_keys::ADD_NAMED.id(), &["name"]),
+    (add_keys::NOT_UNIQUE.id(), &["name"]),
+    (add_keys::RESULT_LINE.id(), &["count", "name"]),
+    (trust_keys::NUMBER_WITH.id(), &["name"]),
+    (trust_keys::SAME_NUMBER.id(), &["name"]),
+    (trust_keys::TYPE_NUMBER.id(), &["name"]),
+    (trust_keys::KEYS_CHANGED_TITLE.id(), &["name"]),
+    (trust_keys::KEYS_CHANGED_VERIFIED_TEXT.id(), &["name"]),
+    (trust_keys::KEYS_CHANGED_NOT_VERIFIED_TEXT.id(), &["name"]),
+    (trust_keys::HOLD_BAR_TEXT.id(), &["name"]),
+    (trust_keys::COMPARE_ROW_VERIFY.id(), &["name"]),
+    (trust_keys::HELD_CONFIRM_ROW.id(), &["name"]),
+    (trust_keys::BLOCK.id(), &["name"]),
+    (trust_keys::DELETE.id(), &["name"]),
+    (trust_keys::COMPARE_TITLE.id(), &["name"]),
+    (trust_keys::COMPARE_INTRO.id(), &["name"]),
+    (trust_keys::VERIFIED_DONE.id(), &["name"]),
+    (trust_keys::MISMATCH_TITLE.id(), &["name"]),
+    (trust_keys::MISMATCH_TEXT.id(), &["name"]),
+    (trust_keys::NOT_A_CONTACT_TITLE.id(), &["name"]),
+    (trust_keys::NOT_A_CONTACT_TEXT.id(), &["name"]),
+    (trust_keys::NOT_CHANGED_TEXT.id(), &["name"]),
+];
+
+/// The messages the add flow draws from: its own, those of the trust in the
+/// contact it adds, the shared notices and the names of the parts not built.
+fn add_flow_messages() -> Vec<KeyInfo> {
+    [
+        add_keys::ALL,
+        trust_keys::ALL,
+        notice_keys::ALL,
+        not_built_keys::ALL,
+    ]
+    .concat()
+}
+
+/// The ids for which `messages` and `list` differ: a message whose values are
+/// not the ones the list gives it, and a listed one that is no message.
+fn off_the_list(messages: &[KeyInfo], list: &[(&'static str, &[&str])]) -> Vec<&'static str> {
+    let listed = |id: &str| list.iter().find(|row| row.0 == id).map(|row| row.1);
+    let differs = messages.iter().filter(|message| {
+        let values: Vec<&str> = message.declared.iter().map(|value| value.name).collect();
+        values != listed(message.id).unwrap_or_default()
+    });
+    let stray = list
+        .iter()
+        .filter(|row| messages.iter().all(|message| message.id != row.0));
+    differs
+        .map(|message| message.id)
+        .chain(stray.map(|row| row.0))
+        .collect()
+}
+
+#[test]
+fn every_message_of_the_add_flow_that_shows_a_value_is_on_the_list() {
+    assert_eq!(
+        off_the_list(&add_flow_messages(), &ADD_FLOW_VALUES),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn a_message_of_the_add_flow_that_is_missing_on_the_list_is_found() {
+    // The control of the test above: each row taken off the list, a new
+    // message with a value, a row with one value less and a stray row.
+    let messages = add_flow_messages();
+    for (place, (id, _)) in ADD_FLOW_VALUES.iter().enumerate() {
+        let mut list = ADD_FLOW_VALUES.to_vec();
+        list.remove(place);
+        assert_eq!(off_the_list(&messages, &list), [*id]);
+    }
+    let mut more = messages.clone();
+    more.push(KeyInfo::of::<Named>("planted"));
+    assert_eq!(off_the_list(&more, &ADD_FLOW_VALUES), ["planted"]);
+    let mut list = ADD_FLOW_VALUES.to_vec();
+    list[2].1 = &["count"];
+    assert_eq!(off_the_list(&messages, &list), [add_keys::RESULT_LINE.id()]);
+    list = ADD_FLOW_VALUES.to_vec();
+    list.push(("stray", &["name"]));
+    assert_eq!(off_the_list(&messages, &list), ["stray"]);
 }
 
 #[test]
@@ -537,8 +627,8 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
     use crate::port::chat::AddFault;
     use crate::port::first_run::Findability;
     use crate::text::first_run as keys;
-    // The built way to add someone is the contact card: no invite link, no
-    // QR code, and no search of a full username in this client.
+    // The built ways to add someone are a search by username or by full
+    // username and the contact card: no invite link, and no QR code to scan.
     assert_eq!(
         names::find_text(Findability::NotPublished).map(say),
         Some("People can still add you with your contact card.".to_owned())
@@ -581,4 +671,51 @@ fn an_entry_out_of_date_has_the_words_of_the_design() {
         text,
         "Search again. The person may have changed their username."
     );
+}
+
+#[test]
+fn every_fault_of_a_profile_has_the_notice_that_is_true_for_it() {
+    use super::profile::FAULTS;
+    use crate::model::shell::strings::profile::{read_fault, save_fault};
+    use crate::port::profile::ProfileFault;
+    use crate::text::profile::page;
+    use crate::text::shell::notice;
+    let device_removed = Notice::danger(
+        notice::OPEN_DEVICE_REMOVED_TITLE,
+        notice::OPEN_DEVICE_REMOVED_TEXT,
+    );
+    let own = |title, text| Notice::danger(title, text);
+    let mut saved = std::collections::BTreeSet::new();
+    for fault in FAULTS {
+        let (want_save, want_read) = match fault {
+            ProfileFault::Unreachable => (strings::TRANSPORT, None),
+            ProfileFault::Closed => (strings::CLOSED, Some(strings::CLOSED)),
+            ProfileFault::DeviceRemoved => (device_removed, Some(device_removed)),
+            ProfileFault::Refused => (own(page::SAVE_REFUSED_TITLE, page::SAVE_REFUSED_TEXT), None),
+            ProfileFault::Store => (own(page::SAVE_STORE_TITLE, page::SAVE_STORE_TEXT), None),
+            ProfileFault::Busy => (own(page::SAVE_BUSY_TITLE, page::SAVE_BUSY_TEXT), None),
+            ProfileFault::Stale => (
+                Notice::warn(page::SAVE_STALE_TITLE, page::SAVE_STALE_TEXT),
+                None,
+            ),
+            ProfileFault::NodeRefused => (
+                own(page::SAVE_NODE_REFUSED_TITLE, page::SAVE_NODE_REFUSED_TEXT),
+                None,
+            ),
+            ProfileFault::Unclassified => (
+                own(page::SAVE_UNCLASSIFIED_TITLE, page::SAVE_UNCLASSIFIED_TEXT),
+                None,
+            ),
+        };
+        assert_eq!(save_fault(fault), want_save, "{fault:?}");
+        // A read that failed says it could not be read, except for the faults
+        // the shell already words.
+        let want_read = want_read
+            .unwrap_or_else(|| Notice::danger(page::NOT_READ_TITLE, notice::TRY_AGAIN_TEXT));
+        assert_eq!(read_fault(fault), want_read, "{fault:?}");
+        saved.insert(say(want_save.title));
+    }
+    // The save the node refused and the unclassified one share one title; the
+    // rest differ.
+    assert_eq!(saved.len(), FAULTS.len() - 1);
 }

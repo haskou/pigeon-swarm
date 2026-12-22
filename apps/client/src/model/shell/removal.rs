@@ -7,6 +7,7 @@
 //! nothing and can still write. After it the home shows, and the list of
 //! contacts is read again.
 
+use super::conversation::Forget;
 use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, DeleteFault};
 
@@ -128,13 +129,6 @@ fn gone(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     if shows_it {
         next.main = Main::Home;
     }
-    next.composers.remove(&with);
-    next.pending.remove(&with);
-    next.local.remove(&with);
-    next.unplaced.remove(&with);
-    next.sends.remove(&with);
-    if next.deleted == Some(with) {
-        next.deleted = None;
-    }
+    next.forget_chat(with, Forget::Contact);
     next.reloading()
 }

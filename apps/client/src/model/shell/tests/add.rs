@@ -154,7 +154,9 @@ fn a_segment_while_a_call_runs_is_busy() {
 }
 
 #[test]
-fn a_search_runs_the_trimmed_name() {
+fn a_search_runs_the_text_as_it_was_typed() {
+    // The spaces go on too: the library reads a full username, and only the
+    // backend knows which text is one.
     for phase in [
         AddPhase::Idle,
         results(),
@@ -164,19 +166,21 @@ fn a_search_runs_the_trimmed_name() {
             fault: FindFault::Unreachable,
         },
     ] {
-        let mut shell = at(Way::Username, phase);
-        let event = user(UserEvent::SearchSubmitted(typed("  ana \n")));
-        assert_eq!(
-            moved(&mut shell, event),
-            ShellEffect::Search {
-                op: op(0),
-                typed: typed("ana")
-            }
-        );
-        assert_eq!(
-            shell.add.map(|flow| flow.phase),
-            Some(AddPhase::Searching(typed("ana"), op(0)))
-        );
+        for text in ["  ana \n", " Ana#k7q2-m9xd-3f6t-hw48\t", "a#b#c"] {
+            let mut shell = at(Way::Username, phase.clone());
+            let event = user(UserEvent::SearchSubmitted(typed(text)));
+            assert_eq!(
+                moved(&mut shell, event),
+                ShellEffect::Search {
+                    op: op(0),
+                    typed: typed(text)
+                }
+            );
+            assert_eq!(
+                shell.add.map(|flow| flow.phase),
+                Some(AddPhase::Searching(typed(text), op(0)))
+            );
+        }
     }
 }
 
@@ -241,7 +245,7 @@ fn a_search_that_found_nobody_says_so() {
 fn a_refused_search_keeps_its_fault() {
     for fault in [
         FindFault::Format,
-        FindFault::FullHandle,
+        FindFault::Suffix,
         FindFault::NotComplete,
         FindFault::Unreachable,
         FindFault::Refused,

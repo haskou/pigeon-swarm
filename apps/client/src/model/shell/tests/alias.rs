@@ -159,7 +159,7 @@ fn only_the_save_aliases_and_it_names_its_contact_and_the_alias_without_its_spac
     assert_eq!(
         effect,
         ShellEffect::SetAlias {
-            op: op(0),
+            op: op(1),
             with: key(1),
             name: typed("Mum"),
         }
@@ -168,7 +168,7 @@ fn only_the_save_aliases_and_it_names_its_contact_and_the_alias_without_its_spac
         shell.alias,
         Some(Alias::Saving {
             with: key(1),
-            op: op(0)
+            op: op(1)
         })
     );
 }
@@ -187,7 +187,7 @@ fn a_text_with_nothing_in_it_makes_no_call_and_says_so() {
             }),
             "{blank:?}"
         );
-        assert_eq!(shell.next_op, 0, "{blank:?}");
+        assert_eq!(shell.next_op, 1, "{blank:?}");
     }
 }
 

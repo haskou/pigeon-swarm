@@ -26,7 +26,7 @@ const STATES: [LinkState; 4] = [
     LinkState::Closed,
 ];
 
-fn started(answer: Result<crate::port::chat::StartReport, StartFault>) -> ShellEvent {
+pub(super) fn started(answer: Result<crate::port::chat::StartReport, StartFault>) -> ShellEvent {
     ShellEvent::Port(PortAnswer::Started(answer))
 }
 

@@ -13,6 +13,7 @@
 use dioxus::prelude::FormData;
 
 use super::forms;
+use super::profile::BIO;
 use crate::components::checkbox::TICKED;
 use crate::model::shell::{
     Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
@@ -20,8 +21,10 @@ use crate::model::shell::{
 use crate::port::chat::{
     AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, SearchText, TypedNumber,
 };
-use crate::port::first_run::NodeEntry;
+use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
+use crate::port::profile::{BioText, ProfileEntry};
+use crate::screens::first_run::forms::DISPLAY_NAME;
 use crate::text::Language;
 
 /// A control of the shell.
@@ -127,6 +130,8 @@ pub enum ShellControl {
     PageLanguage,
     /// "Nodes" in the menu of the settings.
     PageNodes,
+    /// "Nodes" on the banner that says another node answered.
+    BannerNodes,
     /// "Use another node as entry" on the Nodes page.
     NodeChange,
     /// "Back" and "Cancel" on the form of the Nodes page.
@@ -144,6 +149,20 @@ pub enum ShellControl {
     LinkDevice,
     /// "Remove" on the row of a device that is not this one.
     RemoveDevice,
+    /// "Edit profile" on the Account page.
+    ProfileEdit,
+    /// "Cancel" on the form that edits the profile.
+    ProfileCancel,
+    /// "Try again" on the Account page, after the profile could not be read.
+    ProfileRetry,
+    /// "Change banner" on the form that edits the profile.
+    ChangeBanner,
+    /// "Change picture" on the form that edits the profile.
+    ChangePicture,
+    /// "Remove picture" on the form that edits the profile.
+    RemovePicture,
+    /// "Change username" on the form that edits the profile.
+    ChangeUsername,
     /// The card of English on the language page.
     ChooseEnglish,
     /// The card of Spanish on the language page.
@@ -152,7 +171,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 53] = [
+    pub const FIXED: [Self; 61] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -196,6 +215,7 @@ impl ShellControl {
         Self::PagePrivacy,
         Self::PageLanguage,
         Self::PageNodes,
+        Self::BannerNodes,
         Self::NodeChange,
         Self::NodeLeave,
         Self::NodeUse,
@@ -204,6 +224,13 @@ impl ShellControl {
         Self::DevicesRetry,
         Self::LinkDevice,
         Self::RemoveDevice,
+        Self::ProfileEdit,
+        Self::ProfileCancel,
+        Self::ProfileRetry,
+        Self::ChangeBanner,
+        Self::ChangePicture,
+        Self::RemovePicture,
+        Self::ChangeUsername,
         Self::ChooseEnglish,
         Self::ChooseSpanish,
     ];
@@ -256,6 +283,7 @@ impl ShellControl {
             Self::PagePrivacy => Some("shell-page-privacy"),
             Self::PageLanguage => Some("shell-page-language"),
             Self::PageNodes => Some("shell-page-nodes"),
+            Self::BannerNodes => Some("shell-banner-nodes"),
             Self::NodeChange => Some("shell-node-change"),
             Self::NodeLeave => Some("shell-node-leave"),
             Self::NodeUse => Some("shell-node-use"),
@@ -264,6 +292,13 @@ impl ShellControl {
             Self::DevicesRetry => Some("shell-devices-retry"),
             Self::LinkDevice => Some("shell-devices-link"),
             Self::RemoveDevice => Some("shell-devices-remove"),
+            Self::ProfileEdit => Some("shell-profile-edit"),
+            Self::ProfileCancel => Some("shell-profile-cancel"),
+            Self::ProfileRetry => Some("shell-profile-retry"),
+            Self::ChangeBanner => Some("shell-profile-banner"),
+            Self::ChangePicture => Some("shell-profile-picture"),
+            Self::RemovePicture => Some("shell-profile-picture-remove"),
+            Self::ChangeUsername => Some("shell-profile-username"),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
@@ -298,6 +333,8 @@ pub enum FieldForm {
     /// The box of the question about the new node: ticked when the owner told
     /// the person that the id changed.
     UseNew,
+    /// The form that edits the own profile: the display name and the bio.
+    Profile,
 }
 
 /// The name of the radio group of the retention form.
@@ -322,6 +359,7 @@ impl FieldForm {
             Self::Keep => "shell-keep",
             Self::Node => "shell-node",
             Self::UseNew => "shell-node-confirm",
+            Self::Profile => "shell-profile",
         }
     }
 
@@ -337,6 +375,7 @@ impl FieldForm {
             Self::Keep => "count",
             Self::Node => "node",
             Self::UseNew => "ticked",
+            Self::Profile => DISPLAY_NAME,
         }
     }
 }
@@ -423,12 +462,16 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
         ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
         ShellControl::PageNodes => UserEvent::SettingsPagePressed(Page::Nodes),
+        ShellControl::BannerNodes => UserEvent::NodesPressed,
         ShellControl::NodeChange => UserEvent::NodeChangePressed,
         ShellControl::NodeLeave => UserEvent::NodeLeft,
         ShellControl::NodeUse => UserEvent::NodeUsePressed,
         ShellControl::NodeNew => UserEvent::NodeNewPressed,
         ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
         ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
+        ShellControl::ProfileEdit => UserEvent::ProfileEditPressed,
+        ShellControl::ProfileCancel => UserEvent::ProfileCancelled,
+        ShellControl::ProfileRetry => UserEvent::ProfileRetryPressed,
         // A choice of language goes through the place that keeps it first:
         // `choose_language` takes it.
         ShellControl::ChooseEnglish
@@ -443,6 +486,12 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::HeldConfirm
         // Not built yet: block a contact.
         | ShellControl::Block
+        // Not built yet: choose, change and remove a picture.
+        | ShellControl::ChangeBanner
+        | ShellControl::ChangePicture
+        | ShellControl::RemovePicture
+        // Not built yet: change the username.
+        | ShellControl::ChangeUsername
         // Not built yet: link a device, and remove one.
         | ShellControl::LinkDevice
         | ShellControl::RemoveDevice => return None,
@@ -506,6 +555,10 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
         FieldForm::UseNew => UserEvent::NodeNewConfirmed {
             ticked: text == TICKED,
         },
+        FieldForm::Profile => UserEvent::ProfileSubmitted(ProfileEntry {
+            name: DisplayName::typed(text),
+            bio: BioText::typed(forms::take(data, BIO)),
+        }),
     };
     apply(shell, event)
 }

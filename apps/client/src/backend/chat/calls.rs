@@ -16,6 +16,7 @@
 
 use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
+use super::list::stored_username;
 use super::session::{SharedState, key_of};
 use crate::port::chat::{AccountKey, ContactName};
 use crate::text::names::first_visible;
@@ -33,25 +34,27 @@ pub(super) fn roles_of(node: &str) -> Option<NodeRoles> {
     NodeRoles::choose(&[node.to_owned()]).ok()
 }
 
-/// The name the row of the contact `account` shows: see [`shown_name`]. The
-/// username is the one the person found it by in this session.
+/// The name the row of the contact `account` shows after its add: see
+/// [`shown_name`]. `added_by` is the username of an add by username, which the
+/// library stored with it; after any other add the stored one is read, and only
+/// when no signed name shows, since that reads the list.
 pub(super) async fn name_of(
-    shared: &SharedState,
     handle: &Handle,
-    key: AccountKey,
     account: &AccountId,
+    added_by: Option<&ContactName>,
     hex: &str,
 ) -> ContactName {
-    let username = shared
-        .borrow()
-        .session
-        .as_ref()
-        .and_then(|session| session.usernames.get(&key).cloned());
     let signed = match handle.contact_profile(account).await {
         Ok(Some(profile)) => Some(profile.display_name().to_owned()),
         Ok(None) | Err(_) => None,
     };
-    shown_name(signed.as_deref(), username.as_ref(), hex)
+    let signed_shows = signed.as_deref().and_then(first_visible).is_some();
+    let stored = if signed_shows || added_by.is_some() {
+        None
+    } else {
+        stored_username(handle, account).await
+    };
+    shown_name(signed.as_deref(), added_by.or(stored.as_ref()), hex)
 }
 
 /// The name a row shows: the name the contact signed, else the username it
@@ -158,7 +161,6 @@ pub(super) fn record_confirm(shared: &SharedState, key: AccountKey, outcome: Con
         session.accounts.record(key, outcome);
         if outcome == Confirm::OtherAccount {
             session.cards.remove(&key);
-            session.usernames.remove(&key);
         }
     }
 }

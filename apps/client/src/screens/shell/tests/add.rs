@@ -11,10 +11,12 @@ use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
 use crate::components::qr::path_data;
 use crate::model::shell::strings::{self, add as text_strings};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, Way};
+use crate::model::shell::{
+    AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, UserEvent, Way,
+};
 use crate::port::chat::{
-    AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
-    TypedNumber,
+    AddFault, Added, CardFault, CardText, ContactName, FindFault, PasteFault, PastedCard,
+    SearchText, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{ChatCall, ChatScript, added, card_found, found, key, number};
 use crate::port::first_run::Tier;
@@ -81,10 +83,13 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
     assert!(html.contains(&say(text::COPY_HINT)), "{html}");
     assert!(html.contains("<svg class=\"qr-tile\" "), "{html}");
     let marked = marked_parts(&html);
-    for part in [strings::FULL_HANDLE, strings::SCAN] {
-        let what = say(part.what);
-        assert!(marked.contains(what.as_str()), "{what}: {html}");
-    }
+    assert!(marked.contains(&say(strings::SCAN.what)), "{html}");
+    // The one field takes a full username too: nothing of the search is
+    // marked as not built.
+    assert!(
+        marked.iter().all(|part| !part.contains("username")),
+        "{marked:?}"
+    );
 }
 
 #[test]
@@ -96,7 +101,7 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         [
             ChatCall::NextEvent,
             ChatCall::OwnCard,
-            ChatCall::Search(typed("ana"))
+            ChatCall::Search(typed("  ana "))
         ]
     );
     let html = run.html();
@@ -150,6 +155,119 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
     );
 }
 
+/// A full username, as a person pastes it.
+const FULL_USERNAME: &str = " ana#K7Q2-M9XD-3F6T-HW48\n";
+
+#[test]
+fn the_search_field_takes_a_full_username_as_typed_and_adds_its_holder_as_any_result() {
+    let mut run = opened_flow();
+    run.chat.rewrite(|script| {
+        script.add = Ok(Added {
+            username: Some(ContactName::chosen("ana".to_owned())),
+            ..added(5, "ana")
+        });
+    });
+    assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
+    assert_eq!(
+        run.chat.calls().last(),
+        Some(&ChatCall::Search(typed(FULL_USERNAME)))
+    );
+    let html = run.html();
+    assert!(
+        html.contains("1 person named “<bdi>ana#K7Q2-M9XD-3F6T-HW48</bdi>” in the Public network."),
+        "{html}"
+    );
+    // The username alone is what anyone can take, not the full username.
+    assert!(
+        html.contains("Anyone can call themselves <bdi>ana</bdi>."),
+        "{html}"
+    );
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    assert!(run.chat.calls().contains(&ChatCall::AddFound(key(5))));
+    let html = run.html();
+    assert!(
+        html.contains("<p class=\"who-username\"><bdi>ana</bdi></p>"),
+        "{html}"
+    );
+    assert!(html.contains(&warn_chip("Not verified")), "{html}");
+}
+
+#[test]
+fn a_full_username_nobody_holds_says_that_no_one_has_it() {
+    let mut run = opened_flow();
+    run.chat.rewrite(|script| script.search = Ok(Vec::new()));
+    assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
+    let html = run.html();
+    assert!(html.contains(&say(text::NOT_FOUND)), "{html}");
+    assert!(html.contains("class=\"field error\""), "{html}");
+}
+
+#[test]
+fn the_own_full_username_finds_the_own_account_and_the_add_says_so() {
+    let mut run = opened_flow();
+    run.chat
+        .rewrite(|script| script.add = Err(AddFault::OwnAccount));
+    assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    let html = run.html();
+    let (title, words) = notice_said(text_strings::add_fault(AddFault::OwnAccount));
+    assert!(html.contains(&escaped(&title)), "{html}");
+    assert!(html.contains(&escaped(&words)), "{html}");
+}
+
+#[test]
+fn a_person_who_is_a_verified_contact_already_is_shown_as_verified_after_the_add() {
+    let mut held = added(5, "Ana");
+    held.contact.trust = Trust::Verified;
+    let mut run = opened_flow();
+    run.chat.rewrite(|script| script.add = Ok(held));
+    assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
+    assert!(run.page.submit(&found_form(0), &[]));
+    assert!(run.press(ShellControl::AddConfirm));
+    let html = run.html();
+    assert!(
+        html.contains("<span class=\"chip ok\">Verified</span>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_pasted_card_reaches_the_port_byte_for_byte_and_is_in_no_print() {
+    // The paste itself is the webview's: the page hears the submit only, and
+    // hands on what the field holds.
+    let card = "PIGEON://CARD/080G2081040G";
+    for pasted in [
+        card.to_owned(),
+        format!(" \t{card} \r\n"),
+        "PIGEON://CARD/080G\r\n2081\n\n 040G".to_owned(),
+        format!("\u{feff}{card}\u{a0}\u{2028}"),
+        format!("pigeon://card/080g\0{card}{card}"),
+    ] {
+        let mut run = opened_flow();
+        assert!(run.press(ShellControl::WayCard));
+        assert!(send(&mut run, FieldForm::Paste, &pasted));
+        let calls = run.chat.calls();
+        let Some(ChatCall::ReadCard(reached)) = calls.last() else {
+            panic!("the last call is no read of a card: {calls:?}");
+        };
+        assert_eq!(reached.as_text().as_bytes(), pasted.as_bytes());
+        let event = UserEvent::CardSubmitted(reached.clone());
+        for printed in [
+            format!("{calls:?}"),
+            format!("{event:#?}"),
+            format!("{:#?}", run.model()),
+            run.html(),
+        ] {
+            let printed = printed.to_lowercase();
+            for part in ["pigeon://", "080g", "040g"] {
+                assert!(!printed.contains(part), "{part}: {printed}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
     let mut run = opened_flow();
@@ -199,7 +317,7 @@ fn back_and_close_leave_without_a_call() {
 fn every_refused_search_has_its_own_words() {
     for fault in [
         FindFault::Format,
-        FindFault::FullHandle,
+        FindFault::Suffix,
         FindFault::NotComplete,
         FindFault::Unreachable,
         FindFault::Refused,
@@ -225,6 +343,29 @@ fn every_refused_search_has_its_own_words() {
     }
     let html = Run::at(flow(Way::Username, AddPhase::NotFound(typed("zed")))).html();
     assert!(html.contains(&say(text::NOT_FOUND)), "{html}");
+}
+
+#[test]
+fn a_wrong_part_after_the_sign_is_explained_and_a_wrong_name_keeps_its_help() {
+    let suffix = "The part after the # is not written correctly. It looks like K7Q2-M9XD-3F6T-HW48, never has I, L, O or U, and has no second #. Check it, or ask for it again.";
+    let name = "This is not a username. Lowercase letters, numbers, dot and underscore.";
+    for (text, fault, shown, absent) in [
+        ("ana#abcd", FindFault::Suffix, suffix, name),
+        ("ana#K7Q2#M9XD", FindFault::Suffix, suffix, name),
+        ("Not A Name", FindFault::Format, name, suffix),
+    ] {
+        let mut run = opened_flow();
+        run.chat.rewrite(|script| script.search = Err(fault));
+        assert!(send(&mut run, FieldForm::Search, text));
+        let html = run.html();
+        let help = format!(
+            "<p class=\"field-help\" id=\"help-{}\">{shown}</p>",
+            FieldForm::Search.field()
+        );
+        assert!(html.contains(&help), "{text}: {html}");
+        assert!(html.contains("class=\"field error\""), "{text}: {html}");
+        assert!(!html.contains(absent), "{text}: {html}");
+    }
 }
 
 #[test]

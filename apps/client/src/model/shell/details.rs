@@ -9,6 +9,7 @@ use super::alias::Unalias;
 use super::verify::Check;
 use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, NumberFault, SafetyNumber};
+use crate::port::profile::{ProfileFault, ProfileView};
 
 /// The details of the contact `account`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,24 @@ pub struct Details {
     pub number: Number,
     /// The comparison of the number.
     pub check: Check,
+    /// The profile of the contact.
+    pub profile: ContactProfile,
+}
+
+/// The profile of the contact of the details. It is shown only as the account
+/// library verified it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContactProfile {
+    /// Not asked for.
+    NotAsked,
+    /// The account library reads it, for the operation `op`.
+    Loading(Op),
+    /// The profile the library holds for the contact.
+    Held(ProfileView),
+    /// The library holds none.
+    None,
+    /// It could not be read.
+    Failed(ProfileFault),
 }
 
 /// The safety number of the details.
@@ -42,13 +61,24 @@ impl Details {
             account,
             number: Number::Hidden,
             check: Check::Idle,
+            profile: ContactProfile::NotAsked,
         }
     }
 }
 
-/// The row of a contact: its details. A row the list does not hold is
-/// refused.
+/// The row of a contact: its details, and the read of its profile. A row the
+/// list does not hold is refused.
 pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
+    let (next, effect) = open_unread(shell, account)?;
+    if next.main == shell.main {
+        return Ok((next, effect));
+    }
+    Ok(show(&next, account))
+}
+
+/// The details of a contact as [`open`] opens them, with no read of the
+/// profile: the caller asks for something else at the same time.
+pub(super) fn open_unread(shell: &Shell, account: AccountKey) -> Step {
     if !shell.holds(account) {
         return Err(Refusal::Unexpected);
     }
@@ -64,6 +94,51 @@ pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
                 running @ Unalias::Running { .. } => running,
                 Unalias::Idle | Unalias::Refused { .. } => Unalias::Idle,
             },
+            ..shell.clone()
+        },
+        ShellEffect::None,
+    ))
+}
+
+/// The details of `account` over `shell`, and the read of its profile. A
+/// contact whose card this session holds is asked at its nodes first; any
+/// other gives the profile the library already holds.
+pub(super) fn show(shell: &Shell, account: AccountKey) -> (Shell, ShellEffect) {
+    let mut next = shell.clone();
+    let op = next.take_op();
+    let fetch = next.row(account).is_some_and(|row| !row.is_held());
+    next.main = Main::Contact(Details {
+        profile: ContactProfile::Loading(op),
+        ..Details::of(account)
+    });
+    (next, ShellEffect::LoadContactProfile { op, account, fetch })
+}
+
+/// The answer of `contact_profile` or `fetch_contact_profile` of the
+/// operation `op` for the contact `account`.
+pub(super) fn profile_loaded(
+    shell: &Shell,
+    op: Op,
+    account: AccountKey,
+    answer: Result<Option<ProfileView>, ProfileFault>,
+) -> Step {
+    let Main::Contact(details) = &shell.main else {
+        return Err(Refusal::Unexpected);
+    };
+    if details.account != account || details.profile != ContactProfile::Loading(op) {
+        return Err(Refusal::Unexpected);
+    }
+    let profile = match answer {
+        Ok(Some(view)) => ContactProfile::Held(view),
+        Ok(None) => ContactProfile::None,
+        Err(fault) => ContactProfile::Failed(fault),
+    };
+    Ok((
+        Shell {
+            main: Main::Contact(Details {
+                profile,
+                ..details.clone()
+            }),
             ..shell.clone()
         },
         ShellEffect::None,

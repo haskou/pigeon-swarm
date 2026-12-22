@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The calls on the contacts.
+
+use super::{
+    AccountKey, AddFault, Added, AliasFault, CardFound, ContactPage, ContactsCursor, DeleteFault,
+    FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault, PastedCard, PortFuture,
+    SafetyNumber, SearchText, Trust, TypedNumber,
+};
+use crate::port::profile::{ProfileFault, ProfileView};
+
+/// What the shell asks of the contacts: the list, the ways to add one, the
+/// trust in its keys, its local name, its profile and its deletion.
+pub trait ContactsPort {
+    /// A page of the contact list the store holds. With `after` set, the page
+    /// that starts at that cursor; a cursor that is not the newest one gives
+    /// [`ListFault::Changed`]. With `after` unset, the list from its first
+    /// row, as many rows as `at_least` asks for when the list has so many and
+    /// one page otherwise.
+    fn contacts(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ContactPage, ListFault>>;
+
+    /// The accounts that published the username `typed`, or the accounts that
+    /// hold the full username `typed`, with the `#`, that the account library
+    /// reads as it was typed. Stores nothing; the runtime keeps the list for
+    /// [`ContactsPort::add_found`].
+    fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>>;
+
+    /// Adds the account `account` of the last search as a contact.
+    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
+
+    /// Reads the pasted text as a contact card. Stores nothing; the runtime
+    /// keeps the card for [`ContactsPort::add_card`].
+    fn read_card(&self, pasted: &PastedCard) -> PortFuture<Result<CardFound, PasteFault>>;
+
+    /// Adds the account `account` of the last card read as a contact.
+    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
+
+    /// The safety number of the own account and the contact `account`.
+    fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>>;
+
+    /// Compares `typed` with the safety number of the contact `account` and,
+    /// when it is that number, records the contact as verified. The answer
+    /// is the trust the account library stores after the call, read back.
+    fn verify(
+        &self,
+        account: AccountKey,
+        typed: &TypedNumber,
+    ) -> PortFuture<Result<Trust, NumberFault>>;
+
+    /// Deletes the contact `account` from this device: the contact, its keys,
+    /// its queued messages and the history of the chat with it. The contact
+    /// is told nothing, and can still write to this account.
+    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>>;
+
+    /// Gives the contact `account` the name `name`, which only this device
+    /// keeps: it is never published or sent, and the contact is told nothing.
+    /// The contact list shows it from the next read.
+    fn set_alias(
+        &self,
+        account: AccountKey,
+        name: &LocalNameText,
+    ) -> PortFuture<Result<(), AliasFault>>;
+
+    /// Removes the name the user gave the contact `account`: the contact is
+    /// shown by the name it chose again. A contact with no such name stays as
+    /// it is. The contact list shows it from the next read.
+    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>>;
+
+    /// The profile held for the contact `account`, verified again, or `None`
+    /// when none is held. Reads the store only.
+    fn contact_profile(
+        &self,
+        account: AccountKey,
+    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>>;
+
+    /// Asks the nodes of the card of the contact `account` for its profile,
+    /// holds it when the account library verified it, and gives the profile
+    /// held then. Only a contact whose card this session holds has nodes to
+    /// ask: for any other the answer is the held profile, as
+    /// [`ContactsPort::contact_profile`] gives it.
+    fn refresh_contact_profile(
+        &self,
+        account: AccountKey,
+    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>>;
+}

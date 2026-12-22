@@ -31,7 +31,7 @@ use crate::model::first_run::NodePhase;
 use crate::model::first_run::strings::node as notices;
 use crate::model::shell::strings::nodes as words_of;
 use crate::model::shell::strings::nodes::Chip as Tone;
-use crate::model::shell::strings::{NODES_ADMIN, NODES_BANNER, NODES_CLOSED, NODES_FILE};
+use crate::model::shell::strings::{NODES_ADMIN, NODES_CLOSED, NODES_FILE};
 use crate::model::shell::{NodeCheck, NodeEntryState, NodesPage, UseNew};
 use crate::port::first_run::{
     CONFIRM_ID_CHARACTERS, IdOrigin, NodeEntry, NodeRefusal, ReachedNode, SavedNode,
@@ -95,7 +95,6 @@ fn ListView(page: NodesPage) -> Element {
         }
         NoticeBox { notice: words_of::SWITCHING }
         Unbuilt { part: NODES_ADMIN }
-        Unbuilt { part: NODES_BANNER }
         Fixed { control: ShellControl::NodeChange }
         Fixed { control: ShellControl::NodeNew }
     }

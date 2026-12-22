@@ -7,7 +7,9 @@
 //! gives the one generic state of its call; a state is picked by variant only,
 //! and no text of an error is read.
 
-use pigeon_sdk::handle::{OutgoingTextError, PublicationState, TypedSafetyNumberError};
+use pigeon_sdk::handle::{
+    FullHandleError, OutgoingTextError, PublicationState, TypedSafetyNumberError,
+};
 use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
@@ -112,15 +114,29 @@ pub(super) const fn paste_fault(error: ContactCardError) -> PasteFault {
     }
 }
 
-/// Why a search by name gave no list.
+/// Why a search by username or by full username gave no list. A fault after
+/// the `#` is told apart, so the person looks at that part; any other text
+/// that is no username is a fault of its format.
 pub(super) const fn find_fault(error: &HandleError) -> FindFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => FindFault::Closed,
         HandleError::UsernameName(_) => FindFault::Format,
+        HandleError::FullHandle(refused) => full_username_fault(*refused),
         HandleError::Busy => FindFault::NotComplete,
         HandleError::Username(UsernameError::Transport(transport))
         | HandleError::Sdk(SdkError::Transport(transport)) => find_reach(transport),
         _ => FindFault::Unclassified,
+    }
+}
+
+/// Why a text is no full username. The library closes this list of reasons, so
+/// each is named here and a new one does not compile until it has its fault.
+const fn full_username_fault(refused: FullHandleError) -> FindFault {
+    match refused {
+        FullHandleError::BadTag | FullHandleError::SeveralSeparators => FindFault::Suffix,
+        FullHandleError::TooLong | FullHandleError::MissingTag | FullHandleError::Name(_) => {
+            FindFault::Format
+        }
     }
 }
 

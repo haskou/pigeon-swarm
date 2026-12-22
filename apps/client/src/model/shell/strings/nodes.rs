@@ -2,8 +2,9 @@
 //! The words of the Nodes page that depend on a state of the model: the chip
 //! of the entry node, the notices, and the help under the field.
 
-use crate::model::first_run::strings::{Notice, node::Feedback, node::feedback};
+use crate::model::first_run::strings::{Notice, Tone, node::Feedback, node::feedback};
 use crate::model::shell::nodes::Check;
+use crate::model::shell::strings::{Line, PersonNotice};
 use crate::port::first_run::{NodeEntry, NodeRefusal};
 use crate::text::shell::nodes as key;
 use crate::text::{Key, NoArgs};
@@ -49,6 +50,14 @@ pub const fn not_answering(check: &Check) -> Option<Notice> {
 
 /// The node that answered with another id than the one that was saved.
 pub const DIFFERENT: Notice = Notice::danger(key::DIFFERENT_TITLE, key::DIFFERENT_TEXT);
+
+/// The banner of every screen while another node answers for the saved one:
+/// its title names the name and port of the saved node.
+pub const BANNER: PersonNotice = PersonNotice::new(
+    Tone::Danger,
+    Line::Named(key::BANNER_TITLE),
+    Line::Plain(key::BANNER_TEXT),
+);
 
 /// The entry node is not shown: the settings file could not be read.
 pub const UNREADABLE: Notice = Notice::danger(key::UNREADABLE_TITLE, key::UNREADABLE_TEXT);

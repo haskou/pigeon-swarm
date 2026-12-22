@@ -87,7 +87,6 @@ pub mod not_built {
     use crate::text::key::group;
 
     group! {
-        FULL_HANDLE = "shell-not-built-full-handle";
         PUBLISH_FLOW = "shell-not-built-publish-flow";
         SETTINGS_PAGES = "shell-not-built-settings-pages";
         PREVIEWS = "shell-not-built-previews";
@@ -102,7 +101,6 @@ pub mod not_built {
         NODES_FILE = "shell-not-built-nodes-file";
         NODES_ADMIN = "shell-not-built-nodes-admin";
         NODES_CLOSED = "shell-not-built-nodes-closed";
-        NODES_BANNER = "shell-not-built-nodes-banner";
         LINK_DEVICE = "shell-not-built-link-device";
         REMOVE_DEVICE = "shell-not-built-remove-device";
         DEVICE_LINKED_NOTICE = "shell-not-built-device-linked-notice";
@@ -128,7 +126,7 @@ pub mod add {
         NOT_UNIQUE(Named) = "shell-add-not-unique";
         RESULT_LINE(CountedNamed) = "shell-add-result-line";
         FIND_FORMAT_HELP = "shell-add-find-format-help";
-        FIND_FULL_HANDLE_HELP = "shell-add-find-full-handle-help";
+        FIND_SUFFIX_HELP = "shell-add-find-suffix-help";
         FIND_NOT_COMPLETE_TITLE = "shell-add-find-not-complete-title";
         FIND_REFUSED_TITLE = "shell-add-find-refused-title";
         CARD_LABEL = "shell-add-card-label";
@@ -183,6 +181,7 @@ pub mod chat {
         COMPOSER_OFF = "shell-chat-composer-off";
         COMPARE_NUMBER = "shell-chat-compare-number";
         NOT_SAVED = "shell-chat-not-saved";
+        OTHER_DEVICES = "shell-chat-other-devices";
         WAITING = "shell-chat-waiting";
         SENT = "shell-chat-sent";
         SENDING = "shell-chat-sending";
@@ -396,6 +395,8 @@ pub mod nodes {
         OLD_MESSAGES_TEXT = "shell-nodes-old-messages-text";
         DIFFERENT_TITLE = "shell-nodes-different-title";
         DIFFERENT_TEXT = "shell-nodes-different-text";
+        BANNER_TITLE(Named) = "shell-nodes-banner-title";
+        BANNER_TEXT = "shell-nodes-banner-text";
         USE_NEW = "shell-nodes-use-new";
         USE_NEW_TITLE = "shell-nodes-use-new-title";
         USE_NEW_TEXT = "shell-nodes-use-new-text";

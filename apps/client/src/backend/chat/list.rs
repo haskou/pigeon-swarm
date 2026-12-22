@@ -10,6 +10,9 @@
 //!   [`ListFault::Changed`], and the caller reads from the first page again.
 //! - A refresh asks for at least as many rows as the person has scrolled to, so
 //!   a conversation of a contact on a later page stays in its row.
+//! - The username a contact was added by comes from the stored list alone, for
+//!   its row and for the answer of an add ([`stored_username`]), so both show it
+//!   after a restart too.
 //! - A contact the library lists with changed keys gets its trust read, since
 //!   the list does not say whether it was verified, and that decides whether
 //!   sending is paused. A contact with no card of its own is held only: this
@@ -18,15 +21,20 @@
 //!   the introduction queue (see `route_of`).
 
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
-use pigeon_sdk::{ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex};
+use pigeon_sdk::{
+    AccountId, ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex,
+};
 
 use super::calls::{base, names_of, shown_name};
 use super::mapping::{list_fault, listed_trust, trust};
 use super::session::{SharedState, key_of, route_of};
-use crate::port::chat::{AccountHex, ContactLine, ContactPage, ContactsCursor, ListFault, Trust};
+use crate::port::chat::{
+    AccountHex, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault, Trust,
+};
 
-/// How many times a first read starts again from the first page when the list
-/// changes under it, before it reports the list as unreadable.
+/// The most times a read starts again from the first page when the list changes
+/// under it. After that a first read of the rows reports the list as
+/// unreadable, and a read of one username gives none.
 const RESTARTS: usize = 3;
 
 /// Rows read, the count of unreadable contacts of the list, and where the next
@@ -133,6 +141,62 @@ async fn page_of(
     })
 }
 
+/// Where a contact is in the list, as one page of it says.
+enum Place<C> {
+    /// On the page, with the username it was added by, if any.
+    Here(Option<ContactName>),
+    /// Not on the page; the next one starts at the cursor.
+    Later(C),
+    /// Not in the list.
+    Nowhere,
+}
+
+/// The username the contact `account` was added by, as the library stores it.
+/// The library gives it in the list alone, so this reads pages until the one
+/// that holds the contact. A list that cannot be read gives none.
+pub(super) async fn stored_username(handle: &Handle, account: &AccountId) -> Option<ContactName> {
+    let size = page_size(MAX_CONTACT_LIST_PAGE_SIZE);
+    username_in(async |cursor| {
+        let page = handle
+            .contact_list(cursor, size)
+            .await
+            .map_err(|error| list_fault(&error))?;
+        let row = page.rows().iter().find(|row| row.account_id() == *account);
+        Ok(match (row, page.next_cursor()) {
+            (Some(row), _) => Place::Here(username_of(row)),
+            (None, Some(next)) => Place::Later(next),
+            (None, None) => Place::Nowhere,
+        })
+    })
+    .await
+}
+
+/// The username on the page that holds the contact, started again from the
+/// first page when the list changes under the read.
+async fn username_in<C>(
+    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Place<C>, ListFault>,
+) -> Option<ContactName> {
+    let mut cursor = None;
+    let mut restarts = 0;
+    loop {
+        match fetch(cursor).await {
+            Ok(Place::Here(username)) => return username,
+            Ok(Place::Later(next)) => cursor = Some(next),
+            Err(ListFault::Changed) if restarts < RESTARTS => {
+                restarts += 1;
+                cursor = None;
+            }
+            Ok(Place::Nowhere) | Err(_) => return None,
+        }
+    }
+}
+
+/// The username the contact of `row` was added by.
+fn username_of(row: &ContactRow) -> Option<ContactName> {
+    row.username()
+        .map(|username| ContactName::chosen(username.to_owned()))
+}
+
 /// The size of a page that reaches `at_least` rows in as few reads as the
 /// library allows: every read checks the whole list, whatever its size.
 fn page_size(at_least: usize) -> ContactListPageSize {
@@ -157,12 +221,14 @@ async fn line_of(
         None => changed_trust(handle, &account).await?,
     };
     let signed = row.has_display_name().then(|| row.name());
-    let username = {
-        let mut state = shared.borrow_mut();
-        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
-        session.accounts.hold(key, account);
-        session.usernames.get(&key).cloned()
-    };
+    let username = username_of(row);
+    shared
+        .borrow_mut()
+        .session
+        .as_mut()
+        .ok_or(ListFault::Unclassified)?
+        .accounts
+        .hold(key, account);
     let (name, chosen) = names_of(
         row.local_name(),
         shown_name(signed, username.as_ref(), &hex),
@@ -179,10 +245,7 @@ async fn line_of(
 
 /// The trust of a contact whose keys changed, read for the contact. A trust
 /// that cannot be read pauses sending: the safe side.
-async fn changed_trust(
-    handle: &Handle,
-    account: &pigeon_sdk::AccountId,
-) -> Result<Trust, ListFault> {
+async fn changed_trust(handle: &Handle, account: &AccountId) -> Result<Trust, ListFault> {
     match handle.contact_trust(account).await {
         Ok(read) => Ok(trust(Some(read))),
         Err(error) => match list_fault(&error) {

@@ -24,11 +24,11 @@ use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
+use crate::model::shell::strings::Line;
 use crate::model::shell::strings::add::{FindPlaced, find_fault, fingerprint, paste_fault};
-use crate::model::shell::strings::{FULL_HANDLE, Line};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, OwnCard, Way};
 use crate::port::chat::{Found, SearchText};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::first_run::NoticeBox;
 use crate::text::arguments::CountedNamed;
 use crate::text::common::words as common;
 use crate::text::shell::{add as text, trust};
@@ -179,7 +179,7 @@ fn Ways(way: Way) -> Element {
     }
 }
 
-/// The search by username in `phase`.
+/// The search by username or full username in `phase`.
 #[component]
 fn SearchPart(phase: AddPhase) -> Element {
     let desk = use_context::<Desk>();
@@ -215,8 +215,6 @@ fn SearchPart(phase: AddPhase) -> Element {
                 busy,
             }
         }
-        // Not built yet: the search by full username.
-        Unbuilt { part: FULL_HANDLE }
         if let Some(notice) = note {
             NoticeBox { notice }
         }
@@ -231,7 +229,13 @@ fn SearchPart(phase: AddPhase) -> Element {
 fn Results(typed: SearchText, found: Vec<Found>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let names = [UserText::new(typed.as_text().to_owned())];
+    let names = [UserText::new(typed.as_text().trim().to_owned())];
+    // Anyone can take the username alone; the part after the # of a full
+    // username comes from the account.
+    let shared = found.first().map_or_else(
+        || names[0].clone(),
+        |one| UserText::new(one.username.text().to_owned()),
+    );
     let count = u64::try_from(found.len()).unwrap_or(u64::MAX);
     rsx! {
         p { class: "add-count",
@@ -275,7 +279,7 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
             div { class: "note-words",
                 p { class: "note-title", "{words.plain(text::NOT_UNIQUE_TITLE)}" }
                 p { class: "note-text",
-                    LineView { line: Line::Named(text::NOT_UNIQUE), name: names[0].clone() }
+                    LineView { line: Line::Named(text::NOT_UNIQUE), name: shared }
                 }
             }
         }

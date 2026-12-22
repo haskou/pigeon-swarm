@@ -34,12 +34,13 @@ use crate::components::user_colour::UserColour;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::account::own_username;
-use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
+use crate::model::shell::{Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::screens::first_run::BackendHandle;
 use crate::shell_driver;
+use crate::text::UserText;
 use crate::text::shell::bar;
 
 pub mod account;
@@ -58,6 +59,7 @@ pub mod home;
 pub mod nodes;
 pub mod notices;
 pub mod parts;
+pub mod profile;
 pub mod settings;
 pub mod side;
 pub mod who_is_this;
@@ -211,9 +213,10 @@ pub fn ShellScreen(
 }
 
 /// The root of the shell over the model `shell`: one column that fills the
-/// window. At the top the banner of a device protected by its password alone
-/// (when there is one) and the development notice; under it the left bar,
-/// the side column and the main pane.
+/// window. At the top the banner of a device protected by its password alone,
+/// the banner of a saved node that another node answers for (each while it
+/// holds) and the development notice; under it the left bar, the side column
+/// and the main pane.
 #[component]
 pub fn ShellView(
     shell: Signal<Shell>,
@@ -280,6 +283,10 @@ pub fn ShellView(
     let details_row = open_row.and_then(|account| state.row(account).cloned());
     let covered = state.add.is_some();
     let behind_dialog = state.dialog_open();
+    let on_nodes = state
+        .settings
+        .as_ref()
+        .is_some_and(|settings| settings.page == Page::Nodes);
     let chatting = matches!(
         (&state.main, &details_row),
         (Main::Conversation(_), Some(_))
@@ -291,6 +298,13 @@ pub fn ShellView(
                 if let Some(notice) = banner {
                     TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
                 }
+                if let Some(name) = state.own_node.banner() {
+                    notices::OtherNodeBanner {
+                        name: UserText::new(name.to_owned()),
+                        way: !on_nodes,
+                        behind_dialog,
+                    }
+                }
                 DevBuildNotice {}
             }
             div { class: "shell-body",
@@ -300,6 +314,7 @@ pub fn ShellView(
                         devices: state.devices.clone(),
                         number: state.account_number.clone(),
                         username: own_username(state.me.as_ref()),
+                        profile: state.profile.clone(),
                         tier,
                     } }
                 } else {
@@ -340,6 +355,7 @@ pub fn ShellView(
                                 composer: state.composer(chat.with),
                                 emptied: state.deleted == Some(chat.with),
                                 awaiting: state.awaits_answer(),
+                                several_devices: state.active_devices.several(),
                                 chat,
                                 row,
                             }

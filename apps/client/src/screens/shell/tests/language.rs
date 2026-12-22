@@ -144,6 +144,7 @@ fn held_details_states() -> Vec<(String, Shell)> {
             account: key(1),
             number,
             check,
+            ..Details::of(key(1))
         }),
         ..open_with(me("Sam", "sam"), vec![held_only(1, "Ada")], 0)
     };
@@ -187,7 +188,7 @@ fn card_states() -> Vec<(String, Shell)> {
 }
 
 /// Every state of the shell, by name.
-fn every_state() -> Vec<(String, Shell)> {
+pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = vec![("opening".to_owned(), Shell::new())];
     states.extend(render::every_state());
     states.extend(conversation::every_state());

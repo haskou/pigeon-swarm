@@ -29,6 +29,7 @@ use crate::port::chat::{
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{AccountNumber, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
+use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::text::Language;
 
@@ -38,6 +39,7 @@ pub mod alias;
 pub mod card;
 pub mod contacts;
 pub mod conversation;
+pub mod delivery;
 pub mod details;
 pub mod devices;
 pub mod erase;
@@ -48,6 +50,9 @@ pub mod link;
 pub mod lock;
 pub mod nodes;
 pub mod op;
+pub mod own_node;
+pub mod pending;
+pub mod profile;
 pub mod qr;
 pub mod removal;
 pub mod strings;
@@ -61,12 +66,10 @@ pub use add::{AddFlow, AddPhase, AddStep, Way};
 pub use alias::{Alias, Unalias};
 pub use card::OwnCard;
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{
-    Composer, ComposerPhase, Conversation, Gate, LocalLine, Origin, Pending, RunSend, SendTicket,
-    Sends,
-};
-pub use details::{Details, Number};
-pub use devices::DevicesPage;
+pub use conversation::{Conversation, Gate, LocalLine};
+pub use delivery::{RunSend, Sends};
+pub use details::{ContactProfile, Details, Number};
+pub use devices::{ActiveDevices, DevicesPage};
 pub use erase::Erase;
 pub use full::Full;
 pub use keep::{Choice, Form, KeepPage, Read, Save};
@@ -74,6 +77,9 @@ pub use language::{Note as LanguageNote, Page};
 pub use link::Link;
 pub use nodes::{Check as NodeCheck, Entry as NodeEntryState, NodesPage, UseNew};
 pub use op::Op;
+pub use own_node::OwnNode;
+pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
+pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use verify::Check;
@@ -144,6 +150,14 @@ pub struct Shell {
     pub nodes: NodesPage,
     /// The Devices page of the settings: what it shows while it is open.
     pub devices: DevicesPage,
+    /// Whether another node answers at the address of the own saved node: the
+    /// banner of every screen.
+    pub own_node: OwnNode,
+    /// Whether the account has two or more active devices, for the
+    /// conversations.
+    pub active_devices: ActiveDevices,
+    /// The own profile of the Account page: what it shows while it is open.
+    pub profile: ProfilePage,
     /// The account number the first run gave this shell, for the Account page:
     /// `None` when the first run kept none.
     pub account_number: Option<AccountNumber>,
@@ -278,6 +292,9 @@ pub enum UserEvent {
     KeepCancelled,
     /// An item of the menu of the settings: its page opens.
     SettingsPagePressed(Page),
+    /// "Nodes" on the banner that says another node answered: the Nodes page
+    /// opens.
+    NodesPressed,
     /// "Use another node as entry" on the Nodes page: the form opens.
     NodeChangePressed,
     /// "Back" or "Cancel" on the form of the Nodes page.
@@ -298,6 +315,14 @@ pub enum UserEvent {
     },
     /// "Try again" on the Devices page, after the devices could not be read.
     DevicesRetryPressed,
+    /// "Edit profile" on the Account page: the form opens.
+    ProfileEditPressed,
+    /// "Cancel" on the form that edits the profile.
+    ProfileCancelled,
+    /// "Save" on the form that edits the profile, with the texts as typed.
+    ProfileSubmitted(ProfileEntry),
+    /// "Try again" on the Account page, after the profile could not be read.
+    ProfileRetryPressed,
     /// A language was chosen on the language page, and the place that keeps
     /// the choice answered: `kept` is whether the write worked.
     LanguageKept {
@@ -467,6 +492,30 @@ pub enum PortAnswer {
         op: Op,
         /// The devices of the account, or why not.
         answer: Result<Vec<DeviceRow>, DevicesFault>,
+    },
+    /// The answer of `own_profile` of the operation `op`.
+    ProfileLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The profile the account signed last, or why not.
+        answer: Result<Option<ProfileView>, ProfileFault>,
+    },
+    /// The answer of `publish_profile` of the operation `op`.
+    ProfilePublished {
+        /// The operation that asked.
+        op: Op,
+        /// The profile as the library keeps it now, or why not.
+        answer: Result<ProfileView, ProfileFault>,
+    },
+    /// The answer of `contact_profile` or `refresh_contact_profile` of the
+    /// operation `op` for the contact `account`.
+    ContactProfileLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+        /// The profile the library holds, none, or why not.
+        answer: Result<Option<ProfileView>, ProfileFault>,
     },
     /// The answer of `save_node` of the operation `op`.
     NodeSaved {
@@ -660,6 +709,31 @@ pub enum ShellEffect {
         /// The operation.
         op: Op,
     },
+    /// Read the own profile: the port call `own_profile`. The answer comes
+    /// back with `op`.
+    LoadProfile {
+        /// The operation.
+        op: Op,
+    },
+    /// Publish the next version of the own profile: the port call
+    /// `publish_profile`. The answer comes back with `op`.
+    PublishProfile {
+        /// The operation.
+        op: Op,
+        /// What the person typed.
+        entry: ProfileEntry,
+    },
+    /// Read the profile of a contact: the port call `contact_profile`, or
+    /// `refresh_contact_profile` when `fetch` is set. The answer comes back
+    /// with `op`.
+    LoadContactProfile {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+        /// Ask the nodes of the card of the contact first.
+        fetch: bool,
+    },
     /// Lock the app: the port call `lock`.
     Lock,
     /// The account is closed and the shell is the one of a new window: the
@@ -727,6 +801,9 @@ impl Shell {
             settings: None,
             nodes: NodesPage::closed(),
             devices: DevicesPage::Closed,
+            own_node: OwnNode::new(),
+            active_devices: ActiveDevices::new(),
+            profile: ProfilePage::closed(),
             account_number: None,
             locking: false,
         }
@@ -788,9 +865,9 @@ impl Shell {
             UserEvent::DetailsPressed => conversation::details(self),
             UserEvent::SendMessagePressed => conversation::send_message(self),
             UserEvent::OlderPressed => conversation::older(self),
-            UserEvent::SendSubmitted { to, text } => conversation::submit(self, to, &text),
-            UserEvent::RetryPressed(at) => conversation::retry(self, at),
-            UserEvent::RetryPendingPressed(ticket) => conversation::retry_pending(self, ticket),
+            UserEvent::SendSubmitted { to, text } => pending::submit(self, to, &text),
+            UserEvent::RetryPressed(at) => delivery::retry(self, at),
+            UserEvent::RetryPendingPressed(ticket) => pending::retry_pending(self, ticket),
             UserEvent::AddPressed => add::open(self),
             UserEvent::WayPressed(way) => add::way(self, way),
             UserEvent::SearchSubmitted(typed) => add::search(self, &typed),
@@ -823,6 +900,7 @@ impl Shell {
             UserEvent::KeepCancelled => keep::cancel(self),
             UserEvent::LockPressed => lock::press(self),
             UserEvent::SettingsPagePressed(page) => language::show(self, page),
+            UserEvent::NodesPressed => own_node::to_nodes(self),
             UserEvent::NodeChangePressed => nodes::change(self),
             UserEvent::NodeLeft => nodes::leave(self),
             UserEvent::NodeSubmitted(entry) => nodes::submit(self, entry),
@@ -831,6 +909,10 @@ impl Shell {
             UserEvent::NodeKeepPressed => nodes::keep_saved(self),
             UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
             UserEvent::DevicesRetryPressed => devices::retry(self),
+            UserEvent::ProfileEditPressed => profile::edit(self),
+            UserEvent::ProfileCancelled => profile::cancel(self),
+            UserEvent::ProfileSubmitted(entry) => profile::submit(self, &entry),
+            UserEvent::ProfileRetryPressed => profile::retry(self),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
         }
     }
@@ -866,9 +948,9 @@ impl Shell {
                 ticket,
                 answer,
                 ..
-            } => conversation::sent(self, to, text, ticket, answer),
+            } => delivery::sent(self, to, text, ticket, answer),
             PortAnswer::DeliveryRead { send, state } => {
-                Ok(conversation::delivery_read(self, send, state))
+                Ok(delivery::delivery_read(self, send, state))
             }
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
@@ -884,6 +966,13 @@ impl Shell {
             PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
             PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
             PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
+            PortAnswer::ProfileLoaded { op, answer } => profile::loaded(self, op, answer),
+            PortAnswer::ProfilePublished { op, answer } => profile::published(self, op, answer),
+            PortAnswer::ContactProfileLoaded {
+                op,
+                account,
+                answer,
+            } => details::profile_loaded(self, op, account, answer),
             PortAnswer::NodeSaved { op, answer } => nodes::saved(self, op, answer),
             PortAnswer::Locked => lock::locked(self),
         }
@@ -897,7 +986,12 @@ impl Shell {
             ChatEvent::ReceivedNotSaved { from, text } => {
                 Ok(conversation::received_not_saved(self, from, text))
             }
-            ChatEvent::Delivery { send, state } => Ok(conversation::delivery(self, send, state)),
+            ChatEvent::Delivery { send, state } => Ok(delivery::delivery(self, send, state)),
+            ChatEvent::OwnNode {
+                node,
+                name_and_port,
+                answer,
+            } => own_node::reported(self, node, name_and_port, answer),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }
     }

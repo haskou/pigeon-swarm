@@ -63,7 +63,6 @@ shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask
 
 ## What each marker of the shell says is not built yet
 
-shell-not-built-full-handle = Searching by full username
 shell-not-built-publish-flow = Publishing your username
 shell-not-built-settings-pages = Security and recovery, and your networks
 shell-not-built-previews = The last message and time of each chat
@@ -96,7 +95,7 @@ shell-add-result-line =
        *[other] { $count } people named “{ $name }” in the Public network. This search looks only in that network.
     }
 shell-add-find-format-help = This is not a username. Lowercase letters, numbers, dot and underscore.
-shell-add-find-full-handle-help = Search by the name before the #. Full usernames come later.
+shell-add-find-suffix-help = The part after the # is not written correctly. It looks like K7Q2-M9XD-3F6T-HW48, never has I, L, O or U, and has no second #. Check it, or ask for it again.
 shell-add-find-not-complete-title = The search did not finish.
 shell-add-find-refused-title = Your node did not answer the search.
 shell-add-card-label = Contact card
@@ -146,6 +145,7 @@ shell-chat-placeholder = Message { $name }
 shell-chat-composer-off = Sending is off for this chat
 shell-chat-compare-number = Compare number
 shell-chat-not-saved = Not saved on this device
+shell-chat-other-devices = Messages that you send from another of your devices are not shown here yet. Messages from before this device was added are not shown either.
 shell-chat-waiting = Waiting to send. It goes out as soon as a node is reachable.
 shell-chat-sent = Sent
 shell-chat-sending = Sending…
@@ -359,6 +359,8 @@ shell-nodes-old-messages-title = New messages keep going to your old node
 shell-nodes-old-messages-text = Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change.
 shell-nodes-different-title = A different node answered
 shell-nodes-different-text = This name answered with a different node ID from the one you saved, so Pigeon Swarm did not use it. The owner may have set the node up again, or someone else may be answering for this name. Ask the owner before you use it.
+shell-nodes-banner-title = A different node answered for { $name }
+shell-nodes-banner-text = Pigeon Swarm did not use it. Open Settings, Nodes.
 shell-nodes-use-new = Use the new node
 shell-nodes-use-new-title = Use the new node?
 shell-nodes-use-new-text = Only continue if the owner of the node told you that its ID changed. If someone else is answering for this name, they can see when and from which internet address you connect and can hold back your messages. They cannot read them.
@@ -368,7 +370,6 @@ shell-nodes-cancel = Cancel
 shell-not-built-nodes-file = Choosing the file that holds the address of a node
 shell-not-built-nodes-admin = Managing a node you run yourself
 shell-not-built-nodes-closed = Saying that a node takes no new accounts, when you choose it as your entry node
-shell-not-built-nodes-banner = Telling you on every screen, not only here, when a different node answers
 
 # The account and devices pages of the settings.
 shell-account-handle-label = Username

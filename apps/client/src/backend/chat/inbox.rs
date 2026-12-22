@@ -28,16 +28,17 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{InboxOutcome, NetworkId, NodeRoles};
+use pigeon_sdk::{HandleError, InboxOutcome, NetworkId, NodeRoles};
 use tokio::sync::Mutex;
 
 use super::account::Account;
 use super::mapping::{InboxError, inbox_error};
+use super::own_node;
 use super::session::{SharedState, key_of};
 use super::timing::{
     BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW, next_backoff,
 };
-use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
+use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText, NodeAnswer};
 
 /// What the loop reads with.
 pub(super) struct Reading<A: Account> {
@@ -60,6 +61,9 @@ pub(super) struct Reading<A: Account> {
 struct Link {
     /// The state the UI knows.
     told: LinkState,
+    /// The UI was told that another node answers at the address of the own
+    /// node, and not yet that the own node answers again.
+    another: bool,
 }
 
 impl Link {
@@ -68,6 +72,25 @@ impl Link {
         if self.told != state {
             self.told = state;
             shared.borrow().emit(ChatEvent::Link(state));
+        }
+    }
+
+    /// A read worked: the own node answered.
+    fn answered<A: Account>(&mut self, shared: &SharedState<A>) {
+        self.set(shared, LinkState::Connected);
+        if self.another {
+            self.another = false;
+            own_node::tell(shared, NodeAnswer::Itself);
+        }
+    }
+
+    /// A call to the own node failed with `error`: tells the UI when another
+    /// node answered in its place. It is told each time, not on a change only:
+    /// the UI may have dropped what it knew, and the pauses bound the events.
+    fn failed<A: Account>(&mut self, shared: &SharedState<A>, error: &HandleError) {
+        if own_node::another_answered(error) {
+            self.another = true;
+            own_node::tell(shared, NodeAnswer::Another);
         }
     }
 }
@@ -92,6 +115,7 @@ pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
     // The answer of the open told the UI that the link is up.
     let mut link = Link {
         told: LinkState::Connected,
+        another: false,
     };
     let mut backoff = BACKOFF_START;
     // A new inbox is opened once between two reads that worked: a node that
@@ -111,26 +135,29 @@ pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
             Ok(outcome) => {
                 backoff = BACKOFF_START;
                 republished = false;
-                link.set(&reading.shared, LinkState::Connected);
+                link.answered(&reading.shared);
                 deliver(&reading, outcome).await;
                 After::Again
             }
-            Err(error) => match inbox_error(&error) {
-                InboxError::UnknownReceiver if republished => {
-                    on_error(&mut reading, &mut link, &mut backoff, InboxError::Other).await
-                }
-                InboxError::UnknownReceiver => {
-                    republished = true;
-                    republish(&mut reading, &mut link).await
-                }
-                kind => {
-                    // A read that found the inbox empty found it known.
-                    if kind == InboxError::Idle {
-                        republished = false;
+            Err(error) => {
+                link.failed(&reading.shared, &error);
+                match inbox_error(&error) {
+                    InboxError::UnknownReceiver if republished => {
+                        on_error(&mut reading, &mut link, &mut backoff, InboxError::Other).await
                     }
-                    on_error(&mut reading, &mut link, &mut backoff, kind).await
+                    InboxError::UnknownReceiver => {
+                        republished = true;
+                        republish(&mut reading, &mut link).await
+                    }
+                    kind => {
+                        // A read that found the inbox empty found it known.
+                        if kind == InboxError::Idle {
+                            republished = false;
+                        }
+                        on_error(&mut reading, &mut link, &mut backoff, kind).await
+                    }
                 }
-            },
+            }
         };
         match after {
             After::Again => {}
@@ -156,7 +183,7 @@ async fn on_error<A: Account>(
     match error {
         InboxError::Idle => {
             *backoff = BACKOFF_START;
-            link.set(&reading.shared, LinkState::Connected);
+            link.answered(&reading.shared);
             After::Again
         }
         InboxError::Unreachable => {
@@ -186,13 +213,17 @@ async fn on_error<A: Account>(
 /// Opens a new inbox when the node no longer knows this one. An inbox that
 /// cannot open any more ends the loop: the account cannot be read.
 async fn republish<A: Account>(reading: &mut Reading<A>, link: &mut Link) -> After {
-    let Ok(rid) = reading
+    let opened = reading
         .account
         .publish_inbox(&reading.network, &reading.roles)
-        .await
-    else {
-        link.set(&reading.shared, LinkState::Closed);
-        return After::Stop;
+        .await;
+    let rid = match opened {
+        Ok(rid) => rid,
+        Err(error) => {
+            link.failed(&reading.shared, &error);
+            link.set(&reading.shared, LinkState::Closed);
+            return After::Stop;
+        }
     };
     reading.rid = rid;
     if let Some(session) = reading.shared.borrow_mut().session.as_mut() {

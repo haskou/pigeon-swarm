@@ -6,18 +6,20 @@
 //! in a text node or in the text of a name attribute is a text that did not go
 //! through the layer. What may hold such letters is not the words of the
 //! client: a text of a person (inside `bdi`, or in the elements of a message,
-//! an initial, a card, a fingerprint or the characters of a seed) and, in a name
-//! attribute, what sits between the two marks of an isolate.
+//! an initial, a card, a fingerprint, the text of a multi-line field or the
+//! characters of a seed) and, in a name attribute, what sits between the two
+//! marks of an isolate.
 
 /// The classes of the elements whose text is data of a person or of an
 /// account, not words of the client.
-const DATA_CLASSES: [&str; 6] = [
+const DATA_CLASSES: [&str; 7] = [
     "avatar",
     "seed-chars",
     "found-fingerprint",
     "card-text",
     "message-body",
     "code-value",
+    "field-text",
 ];
 
 /// The attributes whose value is read out or shown.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The add flow: find someone by username, or read the contact card they
-//! sent, see who it is, and only then add.
+//! The add flow: find someone by username or full username, or read the
+//! contact card they sent, see who it is, and only then add.
 //!
 //! Nothing is stored before "Add": a search and a pasted card are read, and
 //! choosing a result or reading a card shows who it is. "Add" is the one
@@ -16,7 +16,7 @@ use crate::port::chat::{
 /// The way the add flow takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
-    /// By username: a search by name.
+    /// By username, or by full username, in the one search field.
     Username,
     /// By the contact card the other person sent.
     Card,
@@ -40,7 +40,7 @@ pub enum AddPhase {
     Searching(SearchText, Op),
     /// The accounts the search found, never one preselected.
     Results {
-        /// The name searched.
+        /// The text searched, as typed.
         typed: SearchText,
         /// The accounts.
         found: Vec<Found>,
@@ -49,14 +49,14 @@ pub enum AddPhase {
     NotFound(SearchText),
     /// The search was refused.
     FindRefused {
-        /// The name searched.
+        /// The text searched, as typed.
         typed: SearchText,
         /// Why.
         fault: FindFault,
     },
     /// A result was chosen: who is this. Nothing is stored before "Add".
     Chosen {
-        /// The name searched.
+        /// The text searched, as typed.
         typed: SearchText,
         /// The accounts of the search, for "Back".
         found: Vec<Found>,
@@ -125,13 +125,6 @@ impl AddPhase {
             | Self::Added { .. } => false,
         }
     }
-}
-
-/// The text of a form without the spaces around it, or `None` when nothing
-/// is left.
-fn trimmed(text: &str) -> Option<String> {
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// This shell with the flow `flow`.
@@ -205,7 +198,12 @@ pub(super) fn search(shell: &Shell, typed: &SearchText) -> Step {
     if flow.way != Way::Username || !shows_form {
         return Err(Refusal::Unexpected);
     }
-    let typed = SearchText::new(trimmed(typed.as_text()).ok_or(Refusal::Empty)?);
+    // A blank search looks for nobody; any other text goes on as it was typed,
+    // for the library to read.
+    if typed.as_text().trim().is_empty() {
+        return Err(Refusal::Empty);
+    }
+    let typed = typed.clone();
     let mut next = shell.clone();
     let op = next.take_op();
     let next = with_flow(

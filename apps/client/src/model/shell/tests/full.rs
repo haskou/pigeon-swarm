@@ -2,7 +2,7 @@
 //! A send refused for want of room: the text goes back into the box with the
 //! notice of a full history, and nothing is lost.
 
-use super::conversation::{chatting, listed};
+use super::conversation::{chatting, holding, listed};
 use super::moved;
 use crate::model::shell::{
     Composer, ComposerPhase, Full, Origin, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
@@ -240,4 +240,23 @@ fn only_a_full_chat_deletes_the_open_chat_with_its_first_button() {
     assert!(Full::Chat.deletes_this_chat());
     assert!(!Full::Device.deletes_this_chat());
     assert!(!Full::Accept.deletes_this_chat());
+}
+
+#[test]
+fn room_made_lifts_the_notices_and_forgets_nothing_of_any_chat() {
+    let full = |shell: &Shell, byte: u8, phase: ComposerPhase| {
+        let mut shell = shell.clone();
+        let composer = Composer {
+            phase,
+            ..shell.composer(key(byte))
+        };
+        shell.composers.insert(key(byte), composer);
+        shell
+    };
+    let ready = holding(holding(with_ada(), 1), 2);
+    let ada_full = full(&ready, 1, ComposerPhase::Full(Full::Chat));
+    let both_full = full(&ada_full, 2, ComposerPhase::Full(Full::Device));
+    // For every chat, and for one chat only: the notice is all that goes.
+    assert_eq!(both_full.clone().with_room_made(None), ready);
+    assert_eq!(both_full.with_room_made(Some(key(2))), ada_full);
 }

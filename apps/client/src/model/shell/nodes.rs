@@ -13,7 +13,8 @@
 //!
 //! The settings file is read by the backend, and the entry node is the first
 //! node it names. Nothing here stores an id: a saved node is the one a
-//! [`ReachedNode`] of the backend names.
+//! [`ReachedNode`] of the backend names. What the page learns of the saved node
+//! also goes to the banner that says another node answered ([`super::OwnNode`]).
 
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::model::first_run::node::FormWork;
@@ -129,6 +130,7 @@ pub(super) fn read(shell: &Shell, op: Op, answer: Result<Option<SavedNode>, Node
                 op: probe,
                 entry: NodeEntry::from(node.address()),
             };
+            next.own_node.named(node.address());
             next.nodes.entry = Entry::Saved {
                 node,
                 check: Check::Checking(probe),
@@ -164,6 +166,9 @@ pub(super) fn probed(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRefu
         Err(refusal) => Check::NotAnswering(refusal),
     };
     let mut next = shell.clone();
+    if check == Check::Answered {
+        next.own_node.answered(node.address());
+    }
     next.nodes.entry = Entry::Saved {
         node: node.clone(),
         check,
@@ -256,11 +261,7 @@ fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
         FormWork::Accepted(node) => {
             next.nodes.change = None;
             next.nodes.form_op = None;
-            next.nodes.saved = true;
-            next.nodes.entry = Entry::Saved {
-                node: saved_of(&node),
-                check: Check::Answered,
-            };
+            next.now_saved(&node);
             ShellEffect::None
         }
     };
@@ -333,12 +334,8 @@ fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step 
     let mut next = shell.clone();
     match answer {
         Ok(()) => {
-            next.nodes.entry = Entry::Saved {
-                node: saved_of(dialog.different.answered_node()),
-                check: Check::Answered,
-            };
             next.nodes.dialog = None;
-            next.nodes.saved = true;
+            next.now_saved(dialog.different.answered_node());
         }
         Err(refusal) => {
             if let Some(open) = next.nodes.dialog.as_mut() {
@@ -348,6 +345,19 @@ fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step 
         }
     }
     Ok((next, ShellEffect::None))
+}
+
+impl Shell {
+    /// `node` was saved as the entry node: the list shows it and says so, and
+    /// no banner is left about the node before it.
+    fn now_saved(&mut self, node: &ReachedNode) {
+        self.nodes.saved = true;
+        self.nodes.entry = Entry::Saved {
+            node: saved_of(node),
+            check: Check::Answered,
+        };
+        self.own_node.saved(node.address());
+    }
 }
 
 /// The node as the settings file names it after `node` was saved.

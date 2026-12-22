@@ -24,6 +24,8 @@ mod list;
 mod mapping;
 mod naming;
 mod open;
+mod own_node;
+mod profile;
 mod removal;
 mod session;
 mod space;
@@ -43,13 +45,15 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use super::settings::LibrarySettings;
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatBackend,
-    ChatEvent, ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
-    PastedCard, PortFuture, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
-    StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
+    ContactPage, ContactsCursor, ContactsPort, DeleteFault, Delivery, FindFault, Found,
+    HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText,
+    MessageText, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber, SearchText,
+    SendFault, SendOutcome, SendRef, SessionPort, StartFault, StartReport, TalkPort, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use thread::ChatCommand;
 
@@ -175,7 +179,7 @@ impl SdkChatBackend {
     }
 }
 
-impl ChatBackend for SdkChatBackend {
+impl SessionPort for SdkChatBackend {
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
         self.ask(ChatCommand::Start, Err(StartFault::Closed))
     }
@@ -187,6 +191,41 @@ impl ChatBackend for SdkChatBackend {
         }))
     }
 
+    fn own_card(&self) -> PortFuture<Result<CardText, CardFault>> {
+        self.ask(ChatCommand::OwnCard, Err(CardFault::Closed))
+    }
+
+    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+        self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
+    }
+
+    fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
+        self.ask(ChatCommand::OwnProfile, Err(ProfileFault::Closed))
+    }
+
+    fn publish_profile(
+        &self,
+        entry: &ProfileEntry,
+    ) -> PortFuture<Result<ProfileView, ProfileFault>> {
+        let entry = entry.clone();
+        self.ask(
+            |reply| ChatCommand::PublishProfile(entry, reply),
+            Err(ProfileFault::Closed),
+        )
+    }
+
+    fn lock(&self) -> PortFuture<()> {
+        let events = Rc::clone(&self.events);
+        let locked = self.ask(ChatCommand::Lock, ());
+        Box::pin(async move {
+            locked.await;
+            // Every event of the closed account was sent before the answer.
+            drop_queued(&events);
+        })
+    }
+}
+
+impl ContactsPort for SdkChatBackend {
     fn contacts(
         &self,
         after: Option<ContactsCursor>,
@@ -196,10 +235,6 @@ impl ChatBackend for SdkChatBackend {
             |reply| ChatCommand::Contacts(after, at_least, reply),
             Err(ListFault::Closed),
         )
-    }
-
-    fn own_card(&self) -> PortFuture<Result<CardText, CardFault>> {
-        self.ask(ChatCommand::OwnCard, Err(CardFault::Closed))
     }
 
     fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>> {
@@ -251,39 +286,6 @@ impl ChatBackend for SdkChatBackend {
         )
     }
 
-    fn page(
-        &self,
-        account: AccountKey,
-        older: Option<HistoryPosition>,
-    ) -> PortFuture<Result<HistorySlice, HistoryFault>> {
-        self.ask(
-            |reply| ChatCommand::Page(account, older, reply),
-            Err(HistoryFault::Closed),
-        )
-    }
-
-    fn send(
-        &self,
-        account: AccountKey,
-        text: MessageText,
-    ) -> PortFuture<Result<SendOutcome, SendFault>> {
-        self.ask(
-            |reply| ChatCommand::Send(account, text, reply),
-            Err(SendFault::Closed),
-        )
-    }
-
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
-        self.ask(|reply| ChatCommand::Delivery(send, reply), None)
-    }
-
-    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
-        self.ask(
-            |reply| ChatCommand::DeleteHistory(account, reply),
-            Err(ClearFault::Closed),
-        )
-    }
-
     fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
         self.ask(
             |reply| ChatCommand::DeleteContact(account, reply),
@@ -310,6 +312,63 @@ impl ChatBackend for SdkChatBackend {
         )
     }
 
+    fn contact_profile(
+        &self,
+        account: AccountKey,
+    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
+        self.ask(
+            |reply| ChatCommand::ContactProfile(account, reply),
+            Err(ProfileFault::Closed),
+        )
+    }
+
+    fn refresh_contact_profile(
+        &self,
+        account: AccountKey,
+    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
+        self.ask(
+            |reply| ChatCommand::RefreshContactProfile(account, reply),
+            Err(ProfileFault::Closed),
+        )
+    }
+}
+
+impl TalkPort for SdkChatBackend {
+    fn page(
+        &self,
+        account: AccountKey,
+        older: Option<HistoryPosition>,
+    ) -> PortFuture<Result<HistorySlice, HistoryFault>> {
+        self.ask(
+            |reply| ChatCommand::Page(account, older, reply),
+            Err(HistoryFault::Closed),
+        )
+    }
+
+    fn send(
+        &self,
+        account: AccountKey,
+        text: MessageText,
+    ) -> PortFuture<Result<SendOutcome, SendFault>> {
+        self.ask(
+            |reply| ChatCommand::Send(account, text, reply),
+            Err(SendFault::Closed),
+        )
+    }
+
+    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
+        self.ask(|reply| ChatCommand::Delivery(send, reply), None)
+    }
+}
+
+impl HistoryPort for SdkChatBackend {
+    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
+        self.ask(
+            |reply| ChatCommand::DeleteHistory(account, reply),
+            Err(ClearFault::Closed),
+        )
+    }
+
     fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {
         self.ask(ChatCommand::HistorySpace, Err(SpaceFault::Closed))
     }
@@ -319,20 +378,6 @@ impl ChatBackend for SdkChatBackend {
             |reply| ChatCommand::SetKeep(keep, reply),
             Err(KeepFault::Closed),
         )
-    }
-
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
-        self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
-    }
-
-    fn lock(&self) -> PortFuture<()> {
-        let events = Rc::clone(&self.events);
-        let locked = self.ask(ChatCommand::Lock, ());
-        Box::pin(async move {
-            locked.await;
-            // Every event of the closed account was sent before the answer.
-            drop_queued(&events);
-        })
     }
 }
 

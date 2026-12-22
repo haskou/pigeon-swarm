@@ -23,7 +23,7 @@ use std::future::Future;
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, devices, list, naming, open, removal, space, talk, trust};
+use super::{adding, devices, list, naming, open, profile, removal, space, talk, trust};
 use crate::port::chat::{
     AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
     ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
@@ -32,6 +32,7 @@ use crate::port::chat::{
     Trust, TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// Where the answer of a call goes.
@@ -102,6 +103,14 @@ pub(super) enum ChatCommand {
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
     /// The port call `own_devices`.
     OwnDevices(Reply<Result<Vec<DeviceRow>, DevicesFault>>),
+    /// The port call `own_profile`.
+    OwnProfile(Reply<Result<Option<ProfileView>, ProfileFault>>),
+    /// The port call `publish_profile`.
+    PublishProfile(ProfileEntry, Reply<Result<ProfileView, ProfileFault>>),
+    /// The port call `contact_profile`.
+    ContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
+    /// The port call `refresh_contact_profile`.
+    RefreshContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
     /// The port call `lock`: stop everything and close the account, and keep
     /// the runtime for the next account.
     Lock(Reply<()>),
@@ -133,6 +142,10 @@ impl ChatCommand {
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
             | Self::OwnDevices(_)
+            | Self::OwnProfile(_)
+            | Self::PublishProfile(..)
+            | Self::ContactProfile(..)
+            | Self::RefreshContactProfile(..)
             | Self::Lock(_)
             | Self::Quit => None,
         }
@@ -259,6 +272,20 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::OwnDevices(reply) => spawn(shared, reply, |state| async move {
             devices::own_devices(&state).await
         }),
+        ChatCommand::OwnProfile(reply) => spawn(shared, reply, |state| async move {
+            profile::own_profile(&state).await
+        }),
+        ChatCommand::PublishProfile(entry, reply) => spawn(shared, reply, |state| async move {
+            profile::publish_profile(&state, &entry).await
+        }),
+        ChatCommand::ContactProfile(key, reply) => spawn(shared, reply, |state| async move {
+            profile::contact_profile(&state, key).await
+        }),
+        ChatCommand::RefreshContactProfile(key, reply) => {
+            spawn(shared, reply, |state| async move {
+                profile::refresh_contact_profile(&state, key).await
+            });
+        }
     }
     Served::Next
 }

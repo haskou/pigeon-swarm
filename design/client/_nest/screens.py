@@ -476,7 +476,7 @@ def contact_screens():
 def history(nudge=False):
     kids = [day("Thursday, 12 November"),
             message("them", "Alice Martin", "20:41", "Best pasta I had all year. Look at that sky on the way home", IMG(A + "photo-sunset.jpg", 300, 200, r=14, name="Photo")),
-            F("System", X("System line", {"Text": "Alice added a new device · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
+            F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
             day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please"),
             day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?", "I booked the table by the window."),
             message("me", "Sam Rivera", "17:55", "Yes! I am bringing the lemon pasta recipe"), message("them", "Alice Martin", "18:03", "See you at six"),
@@ -738,7 +738,7 @@ def mac_messages(*kids, top=False):
 
 def mac_history(shown="delivered"):
     return mac_messages(day("Thursday, 12 November"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
-                        F("System", X("System line", {"Text": "Alice added a new device · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
+                        F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
                         day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please"),
                         day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?", "I booked the table by the window."),
                         message("me", "Sam Rivera", "17:55", "Yes! The recipe is at cocina.example/lemon-pasta", delivery(shown)),
@@ -750,7 +750,7 @@ def older_history():
              message("me", "Sam Rivera", "19:10", "Yes, they are on the shelf by the door"), message("them", "Alice Martin", "19:11", "Perfect, thank you"),
              day("Tuesday, 10 November"), message("me", "Sam Rivera", "08:20", "Good morning. Coffee on Thursday?"), message("them", "Alice Martin", "08:41", "Yes, ten o’clock"),
              day("Thursday, 12 November"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
-             F("System", X("System line", {"Text": "Alice added a new device · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
+             F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
              day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please")]
     loading = F("Loading older", IC("clock", 14, "text/3"), T("Loading older messages…", "support", "text/3"), w="fill", main="center", gap=8, pad=(14, 0, 4, 0), cross="center")
     return mac_messages(loading, *older, top=True)

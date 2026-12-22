@@ -98,7 +98,9 @@ pub enum PendingMark {
 /// messages, oldest first, each with its delivery line; `composer` is the
 /// composer the shell keeps for the contact; `awaiting` says that the contact
 /// is held by username and has not written yet; `emptied` says that the
-/// history of the chat was just deleted from this device.
+/// history of the chat was just deleted from this device; `several_devices`
+/// says that the account has two or more active devices: the messages of the
+/// others are not shown here.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -109,6 +111,7 @@ pub fn ConversationView(
     composer: Composer,
     #[props(default)] emptied: bool,
     awaiting: bool,
+    #[props(default)] several_devices: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let words = texts();
@@ -178,6 +181,9 @@ pub fn ConversationView(
                         retry,
                     }
                 }
+            }
+            if several_devices {
+                p { class: "chat-empty", role: "note", "{words.plain(text::OTHER_DEVICES)}" }
             }
             ComposerArea { chat, composer, row, gate, name, awaiting, emptied: emptied && empty }
         }

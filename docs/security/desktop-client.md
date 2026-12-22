@@ -530,6 +530,18 @@ folder without one.
     never as the short text a person reads. The page draws the whole id (groups of four, monospace) wherever two ids
     are compared and the last five characters in the list.
 
+    **The banner (built).** While another node answers at the address of the node the runtime reads its inbox on,
+    every screen of the shell shows a notice with the saved name and port and a button to the Nodes page, which that
+    page itself does not draw. Two calls feed it, the opening of the inbox and each read of it: both dial that one
+    node and no other, and only the failure "the node proved another id" counts. The error of a send is never looked
+    at, because a send may dial the node of a contact. The banner changes no setting, moves no pin and has no close
+    button. It goes when the saved node answers again (the opening of the inbox, a read of it, or the check of the
+    Nodes page) and when the person saves another node; a report of a node that is not the one saved last is refused.
+    A save whose page was left before its answer is learned when the Nodes page opens again. The runtime stays on its
+    first node until the next start of the app, so a node saved meanwhile is watched from then on. A lock and an
+    unlock before that start put the runtime on the first node again in a new window state: until the Nodes page is
+    opened and reads the settings file, the banner can still name that earlier node.
+
     **Why:** another local user who can edit the file could point the client at a node of their own or change the
     unlock budget; and a pin that any path could replace would make the id a node proves worth nothing.
 
@@ -546,7 +558,13 @@ folder without one.
     (`apps/client/src/model/shell/tests/nodes.rs`), `the_node_that_answered_with_another_id_is_the_one_to_save_and_names_that_id`,
     `the_saved_node_at_the_same_name_and_port_must_prove_its_saved_id`, `a_refused_id_is_never_stored` and
     `a_typed_id_cannot_replace_the_saved_id_of_the_node_it_names`
-    (`apps/client/src/backend/sdk_first_run/node/tests.rs`), and `the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named`
+    (`apps/client/src/backend/sdk_first_run/node/tests.rs`); for the banner,
+    `no_other_failure_says_that_another_node_answered` (`apps/client/src/backend/chat/account/tests/own_node.rs`),
+    `a_send_to_a_contact_whose_node_was_not_reached_shows_no_banner`,
+    `saving_another_node_ends_the_banner_and_a_late_report_of_the_earlier_one_changes_nothing` and
+    `another_node_shows_the_banner_and_changes_nothing_else` (`apps/client/src/model/shell/tests/own_node.rs`) and
+    `every_screen_shows_the_banner_while_another_node_answers_and_none_does_before`
+    (`apps/client/src/screens/shell/tests/own_node.rs`); and `the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named`
     (`apps/client/tests/sdk_backend.rs`).
 
 20. **Every key is validated into a type before use, and nothing is clamped.** The file is read once at start,

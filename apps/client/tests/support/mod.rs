@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
 use pigeon_client::backend::{self, Backends};
-use pigeon_client::port::chat::{AccountKey, ChatBackend, ChatEvent, PastedCard};
+use pigeon_client::port::chat::{AccountKey, ChatEvent, ContactsPort, PastedCard, SessionPort};
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
     ProfileStart, ProtectRefusal, UsernameText,
@@ -216,7 +216,10 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
         match block_on_for(next.as_mut(), left) {
             Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
             Some(Some(
-                ChatEvent::Link(_) | ChatEvent::Delivery { .. } | ChatEvent::Received { .. },
+                ChatEvent::Link(_)
+                | ChatEvent::OwnNode { .. }
+                | ChatEvent::Delivery { .. }
+                | ChatEvent::Received { .. },
             )) => {}
             Some(Some(
                 other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),

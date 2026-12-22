@@ -151,7 +151,7 @@ fn only_the_confirmation_deletes_and_it_names_its_contact() {
     assert_eq!(
         effect,
         ShellEffect::DeleteContact {
-            op: op(0),
+            op: op(1),
             with: key(1)
         }
     );
@@ -159,7 +159,7 @@ fn only_the_confirmation_deletes_and_it_names_its_contact() {
         shell.removal,
         Some(Removal::Deleting {
             with: key(1),
-            op: op(0)
+            op: op(1)
         })
     );
 }

@@ -10,6 +10,7 @@ use crate::port::chat::{
     NumberFault, PasteFault, SendFault, StartFault, Trust,
 };
 use crate::port::devices::DevicesFault;
+use crate::port::profile::ProfileFault;
 use crate::port::space::{ClearFault, KeepFault};
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
@@ -85,7 +86,7 @@ every_variant!(NOT_DELIVERED_REASONS: NotDeliveredWhy = [
 
 every_variant!(FIND_FAULTS: FindFault = [
     FindFault::Format,
-    FindFault::FullHandle,
+    FindFault::Suffix,
     FindFault::NotComplete,
     FindFault::Unreachable,
     FindFault::Refused,
@@ -153,6 +154,18 @@ every_variant!(DEVICES_FAULTS: DevicesFault = [
     DevicesFault::Unclassified,
 ]);
 
+every_variant!(PROFILE_FAULTS: ProfileFault = [
+    ProfileFault::Refused,
+    ProfileFault::Stale,
+    ProfileFault::Unreachable,
+    ProfileFault::NodeRefused,
+    ProfileFault::DeviceRemoved,
+    ProfileFault::Store,
+    ProfileFault::Closed,
+    ProfileFault::Busy,
+    ProfileFault::Unclassified,
+]);
+
 every_variant!(FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
 
 every_variant!(TRUSTS: Trust = [
@@ -186,5 +199,6 @@ fn every_list_has_each_variant_once() {
     distinct(NUMBER_FAULTS);
     distinct(CARD_FAULTS);
     distinct(DEVICES_FAULTS);
+    distinct(PROFILE_FAULTS);
     distinct(TRUSTS);
 }

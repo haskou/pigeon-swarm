@@ -7,6 +7,10 @@
 //! nothing here compares a key or an id. A read that is not the one the page
 //! waits for is refused, so a late answer of an earlier read never replaces a
 //! newer one.
+//!
+//! An open conversation needs one fact of the same list: whether the account
+//! has two or more active devices ([`ActiveDevices`]). It is read each time a
+//! conversation opens, and taken from the page too.
 
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::devices::{DeviceRow, DeviceState, DevicesFault};
@@ -24,6 +28,56 @@ pub enum DevicesPage {
     Loaded(Vec<DeviceRow>),
     /// The devices could not be read.
     Failed(DevicesFault),
+}
+
+/// Whether the account has two or more active devices, as the last read said.
+/// A read that failed says no, so no conversation claims another device. A
+/// device linked or removed while a conversation stays open counts from the
+/// next opening of a conversation or of the Devices page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveDevices {
+    /// The read of an opened conversation that is awaited.
+    asked: Option<Op>,
+    /// Two or more devices of the account are active.
+    several: bool,
+}
+
+impl ActiveDevices {
+    /// Nothing was read yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            asked: None,
+            several: false,
+        }
+    }
+
+    /// Whether two or more devices of the account are active.
+    #[must_use]
+    pub const fn several(self) -> bool {
+        self.several
+    }
+
+    /// Takes what a read of the devices gave.
+    fn learn(&mut self, answer: &Result<Vec<DeviceRow>, DevicesFault>) {
+        self.several = answer.as_ref().is_ok_and(|rows| {
+            let active = rows.iter().filter(|row| row.state == DeviceState::Active);
+            active.count() > 1
+        });
+    }
+}
+
+impl Default for ActiveDevices {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A conversation opened: the devices are read for it.
+pub(super) fn ask(mut shell: Shell) -> (Shell, ShellEffect) {
+    let op = shell.take_op();
+    shell.active_devices.asked = Some(op);
+    (shell, ShellEffect::LoadDevices { op })
 }
 
 /// What a device row offers about removing the device.
@@ -81,13 +135,21 @@ pub(super) fn retry(shell: &Shell) -> Step {
     Ok(open(shell))
 }
 
-/// The answer of `own_devices` of the operation `op`.
+/// The answer of `own_devices` of the operation `op`: for an opened
+/// conversation, or for the page.
 pub(super) fn loaded(shell: &Shell, op: Op, answer: Result<Vec<DeviceRow>, DevicesFault>) -> Step {
+    if shell.active_devices.asked == Some(op) {
+        let mut next = shell.clone();
+        next.active_devices.asked = None;
+        next.active_devices.learn(&answer);
+        return Ok((next, ShellEffect::None));
+    }
     require_page(shell)?;
     if shell.devices != DevicesPage::Loading(op) {
         return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
+    next.active_devices.learn(&answer);
     next.devices = match answer {
         Ok(rows) => DevicesPage::Loaded(rows),
         Err(fault) => DevicesPage::Failed(fault),

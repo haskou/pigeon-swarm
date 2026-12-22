@@ -63,6 +63,10 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         ("open, unnamed".to_owned(), with_unnamed()),
         ("open, list fault".to_owned(), with_fault()),
         ("open, more contacts".to_owned(), with_more()),
+        (
+            "open, another node answered".to_owned(),
+            super::own_node::replaced(open_with_two()),
+        ),
     ];
     for &fault in START_FAULTS {
         states.push((format!("failed {fault:?}"), failed(fault)));

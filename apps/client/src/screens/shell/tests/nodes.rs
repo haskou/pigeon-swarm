@@ -366,7 +366,7 @@ const VOID: [&str; 6] = ["input", "br", "img", "hr", "meta", "link"];
 
 /// Whether the text at `at` lies inside an element that has the `inert`
 /// attribute.
-fn inside_inert(html: &str, at: usize) -> bool {
+pub(super) fn inside_inert(html: &str, at: usize) -> bool {
     let mut open: Vec<(String, bool)> = Vec::new();
     let mut rest = &html[..at];
     while let Some(start) = rest.find('<') {
@@ -530,10 +530,6 @@ fn each_refusal_of_the_form_is_a_notice_or_the_help_and_marks_the_field() {
 fn the_parts_that_are_not_built_are_marked() {
     let list = html_of(listed(NodeCheck::Answered));
     assert!(list.contains("Managing a node you run yourself"), "{list}");
-    assert!(
-        list.contains("Telling you on every screen, not only here, when a different node answers"),
-        "{list}"
-    );
     let open = html_of(form("", NodePhase::Typing { problem: None }));
     assert!(
         open.contains("Choosing the file that holds the address of a node"),

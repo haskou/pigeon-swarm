@@ -1,27 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the app shell needs from the chat runtime of the account backend.
 //!
-//! [`ChatBackend`] is the port. Its value types and its typed outcomes are
+//! [`ChatBackend`] is the port: the sum of [`SessionPort`], [`ContactsPort`],
+//! [`TalkPort`] and [`HistoryPort`]. Its value types and its typed outcomes are
 //! plain Rust of the client: no type of the account library, of the transport,
 //! of the async runtime or of the UI runtime is named here.
 //!
 //! The runtime runs on a thread of the backend. After the first run handed it
-//! the open account, [`ChatBackend::start`] opens the inbox and starts the
+//! the open account, [`SessionPort::start`] opens the inbox and starts the
 //! loop that reads it; what the loop finds comes out of
-//! [`ChatBackend::next_event`], one event at a time, in order.
+//! [`SessionPort::next_event`], one event at a time, in order.
 //!
 //! Text from the network (a display name, a message) is untrusted: a screen
 //! shows it as a text node only, and its `Debug` prints its length and never
 //! the text, so a stray `{:?}` writes no name and no message into a log.
 //!
-//! Each later call of the slice enters the trait in the step that builds it:
-//! the real backend never has a placeholder path.
+//! The real backend never has a placeholder path.
+
+mod contacts;
+mod history;
+mod session;
+mod talk;
 
 use std::fmt;
 
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::NodeAddress;
+
+pub use contacts::ContactsPort;
+pub use history::HistoryPort;
+pub use session::SessionPort;
+pub use talk::TalkPort;
+
 pub use crate::port::first_run::PortFuture;
-use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The account of a contact, as the account library identifies it: 32 bytes.
 /// Only a backend (and a test double) makes one; the UI never builds an
@@ -329,6 +339,15 @@ pub enum LinkState {
     Closed,
 }
 
+/// Which node answered at the address of the own node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeAnswer {
+    /// The own node: it proved the id it was saved with.
+    Itself,
+    /// Another node: it proved another id. It was not used.
+    Another,
+}
+
 /// Something the runtime found by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatEvent {
@@ -358,6 +377,16 @@ pub enum ChatEvent {
     },
     /// The link to the node changed.
     Link(LinkState),
+    /// A node answered at the address of the own node, the one the inbox is
+    /// read on. The node of a contact is never reported here.
+    OwnNode {
+        /// The own node, as it was saved: its address holds its id.
+        node: NodeAddress,
+        /// Its name and port, without the id.
+        name_and_port: String,
+        /// Which node answered.
+        answer: NodeAnswer,
+    },
 }
 
 /// The largest message the account library sends, in UTF-8 bytes. A backend
@@ -621,8 +650,8 @@ macro_rules! typed_text {
 }
 
 typed_text! {
-    /// A name to look up, as typed, without the spaces around it. Untrusted
-    /// when shown.
+    /// A username or a full username to look up, as typed. Untrusted when
+    /// shown.
     SearchText
 }
 
@@ -681,7 +710,7 @@ impl SafetyNumber {
     }
 }
 
-/// One account a search by name found. Not stored, not verified.
+/// One account a search found. Not stored, not verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     /// The account.
@@ -729,13 +758,15 @@ pub enum CardFault {
     Unclassified,
 }
 
-/// Why a search by name gave no list.
+/// Why a search by username or by full username gave no list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindFault {
-    /// The text is no username by the rules of usernames.
+    /// The text is no username and no full username by the rules of the
+    /// account library.
     Format,
-    /// A full username with the part after the `#`: not searchable yet.
-    FullHandle,
+    /// The part of a full username after its first `#` is not one: it is
+    /// written wrong, or it has a `#` too.
+    Suffix,
     /// The search did not finish.
     NotComplete,
     /// The node did not answer.
@@ -843,126 +874,13 @@ pub enum AliasFault {
     Unclassified,
 }
 
-/// What the app shell asks of the chat runtime.
+/// What the app shell asks of the chat runtime: the four ports in one.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
 /// a [`PortFuture`] has started its work when it returns.
-pub trait ChatBackend {
-    /// Opens the inbox of the account the first run handed over, reads the
-    /// person and the contacts, and starts the loop that reads the inbox. A
-    /// second call after a fault tries again; one after success starts nothing
-    /// twice and answers from fresh reads.
-    fn start(&self) -> PortFuture<Result<StartReport, StartFault>>;
+pub trait ChatBackend: SessionPort + ContactsPort + TalkPort + HistoryPort {}
 
-    /// The next event of the runtime, or `None` once the runtime ended. One
-    /// caller only.
-    fn next_event(&self) -> PortFuture<Option<ChatEvent>>;
-
-    /// A page of the contact list the store holds. With `after` set, the page
-    /// that starts at that cursor; a cursor that is not the newest one gives
-    /// [`ListFault::Changed`]. With `after` unset, the list from its first
-    /// row, as many rows as `at_least` asks for when the list has so many and
-    /// one page otherwise.
-    fn contacts(
-        &self,
-        after: Option<ContactsCursor>,
-        at_least: usize,
-    ) -> PortFuture<Result<ContactPage, ListFault>>;
-
-    /// The own contact card as text, to copy and send to someone.
-    fn own_card(&self) -> PortFuture<Result<CardText, CardFault>>;
-
-    /// The accounts that published the name `typed`. Stores nothing; the
-    /// runtime keeps the list for [`ChatBackend::add_found`].
-    fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>>;
-
-    /// Adds the account `account` of the last search as a contact.
-    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
-
-    /// Reads the pasted text as a contact card. Stores nothing; the runtime
-    /// keeps the card for [`ChatBackend::add_card`].
-    fn read_card(&self, pasted: &PastedCard) -> PortFuture<Result<CardFound, PasteFault>>;
-
-    /// Adds the account `account` of the last card read as a contact.
-    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
-
-    /// The safety number of the own account and the contact `account`.
-    fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>>;
-
-    /// Compares `typed` with the safety number of the contact `account` and,
-    /// when it is that number, records the contact as verified. The answer
-    /// is the trust the account library stores after the call, read back.
-    fn verify(
-        &self,
-        account: AccountKey,
-        typed: &TypedNumber,
-    ) -> PortFuture<Result<Trust, NumberFault>>;
-
-    /// One page of the conversation with the contact `account`: the newest
-    /// when `older` is `None`, else the messages before `older`.
-    fn page(
-        &self,
-        account: AccountKey,
-        older: Option<HistoryPosition>,
-    ) -> PortFuture<Result<HistorySlice, HistoryFault>>;
-
-    /// Sends `text` to the contact `account`.
-    fn send(
-        &self,
-        account: AccountKey,
-        text: MessageText,
-    ) -> PortFuture<Result<SendOutcome, SendFault>>;
-
-    /// The delivery state of the send `send` of this run as the runtime
-    /// holds it now, or `None` when the runtime does not follow it. It asks
-    /// the account library for nothing.
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>>;
-
-    /// Deletes the whole history of the chat with `account` from this device
-    /// only. The contact keeps its own copy and is told nothing; the chat and
-    /// the contact stay.
-    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>>;
-
-    /// Deletes the contact `account` from this device: the contact, its keys,
-    /// its queued messages and the history of the chat with it. The contact
-    /// is told nothing, and can still write to this account.
-    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>>;
-
-    /// Gives the contact `account` the name `name`, which only this device
-    /// keeps: it is never published or sent, and the contact is told nothing.
-    /// The contact list shows it from the next read.
-    fn set_alias(
-        &self,
-        account: AccountKey,
-        name: &LocalNameText,
-    ) -> PortFuture<Result<(), AliasFault>>;
-
-    /// Removes the name the user gave the contact `account`: the contact is
-    /// shown by the name it chose again. A contact with no such name stays as
-    /// it is. The contact list shows it from the next read.
-    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>>;
-
-    /// How full the history of this device is, and the retention that is set.
-    fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>>;
-
-    /// Sets the retention: `Some` keeps the newest messages of each chat and
-    /// deletes the older ones now and again later, `None` keeps every
-    /// message.
-    fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>>;
-
-    /// The devices of the own account, one row for each device key the account
-    /// library lists, with the state of each. Nothing is asked of the network.
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>>;
-
-    /// Locks the app: every call in flight is stopped, the loop that reads
-    /// the inbox and the re-check of the own device list stop, and the account
-    /// is closed and its lock on the profile is free when the answer comes.
-    /// The runtime stays, and holds no account until the first run hands one
-    /// over again. Events the old account queued and nobody read are dropped,
-    /// so none reaches the next one. A runtime that holds no account has
-    /// nothing to lock.
-    fn lock(&self) -> PortFuture<()>;
-}
+impl<T: SessionPort + ContactsPort + TalkPort + HistoryPort> ChatBackend for T {}
 
 #[cfg(test)]
 mod tests;

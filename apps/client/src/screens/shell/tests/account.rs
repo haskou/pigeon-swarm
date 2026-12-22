@@ -164,11 +164,14 @@ fn a_username_with_markup_is_shown_as_text_in_its_isolate() {
 }
 
 #[test]
-fn the_account_page_reads_nothing_from_the_port() {
+fn the_account_page_reads_only_the_profile_from_the_port() {
     let mut run = Run::at(settings_page(loaded(space(40, None))));
     assert!(run.press(ShellControl::PageAccount));
     assert_eq!(run.model().settings.expect("open").page, Page::Account);
-    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::OwnProfile]
+    );
 }
 
 #[test]

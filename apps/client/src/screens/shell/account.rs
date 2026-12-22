@@ -10,10 +10,12 @@
 use dioxus::prelude::*;
 
 use super::nodes::chip_kind;
+use super::profile::{EditView, ProfileHeader, form_open};
 use crate::components::chip::Chip;
 use crate::components::code_box::CodeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
+use crate::model::shell::ProfilePage;
 use crate::model::shell::account::OwnUsername;
 use crate::model::shell::strings::account::username_chip;
 use crate::port::first_run::AccountNumber;
@@ -23,10 +25,21 @@ use crate::text::first_run::ready as number_key;
 use crate::text::shell::account as key;
 use crate::text::spoken::SpokenWords;
 
-/// The page: the own username, then the account number.
+/// The page: the own profile, the own username, then the account number; or
+/// the form that edits the profile.
 #[component]
-pub fn AccountView(number: Option<AccountNumber>, username: OwnUsername) -> Element {
+pub fn AccountView(
+    number: Option<AccountNumber>,
+    username: OwnUsername,
+    profile: ProfilePage,
+) -> Element {
+    if form_open(&profile) {
+        return rsx! {
+            EditView { profile, username }
+        };
+    }
     rsx! {
+        ProfileHeader { read: profile.read }
         UsernameCard { username }
         NumberCard { number }
     }

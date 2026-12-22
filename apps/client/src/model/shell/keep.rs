@@ -10,12 +10,12 @@
 //! number the person typed and never a count of messages that will go: the
 //! library gives the size of the history in bytes only.
 //!
-//! The page reads the space once when it opens and again after a save. The
-//! choice and the number are read from the form when Save is pressed; a
+//! The page reads the space once when it first opens and again after a save.
+//! The choice and the number are read from the form when Save is pressed; a
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
 
-use super::{LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step};
+use super::{EditState, LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The number the field starts with when the retention is off.
@@ -40,6 +40,8 @@ pub struct KeepPage {
 /// The space and the retention, as the library gave them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
+    /// The privacy page was not opened yet, so nothing was asked.
+    NotAsked,
     /// They are being read, for the operation `op`.
     Loading(Op),
     /// They were read.
@@ -90,6 +92,17 @@ pub enum Save {
 }
 
 impl KeepPage {
+    /// The settings as they open at `page`, with the space not asked for.
+    pub(super) const fn unread(page: Page) -> Self {
+        Self {
+            read: Read::NotAsked,
+            form: None,
+            save: Save::Idle,
+            page,
+            language: LanguageNote::None,
+        }
+    }
+
     /// `true` while a dialog is open over the settings: the confirmation of a
     /// retention, or the question about a new node on the Nodes page. The one
     /// list of the dialogs of the settings, for the shell and for the page.
@@ -108,7 +121,7 @@ impl KeepPage {
         }
         let keep = match self.read {
             Read::Loaded(space) => space.keep,
-            Read::Loading(_) | Read::Failed(_) => None,
+            Read::NotAsked | Read::Loading(_) | Read::Failed(_) => None,
         };
         match keep {
             Some(keep) => Form {
@@ -169,16 +182,18 @@ pub(super) fn open(shell: &Shell) -> Step {
     if !shell.uncovered() {
         return Err(Refusal::Unexpected);
     }
+    Ok(privacy(shell, KeepPage::unread(Page::Privacy)))
+}
+
+/// `shell` with the settings `settings`, whose space is read now.
+pub(super) fn privacy(shell: &Shell, settings: KeepPage) -> (Shell, ShellEffect) {
     let mut next = shell.clone();
     let op = next.take_op();
     next.settings = Some(KeepPage {
         read: Read::Loading(op),
-        form: None,
-        save: Save::Idle,
-        page: Page::Privacy,
-        language: LanguageNote::None,
+        ..settings
     });
-    Ok((next, ShellEffect::LoadSpace { op }))
+    (next, ShellEffect::LoadSpace { op })
 }
 
 /// "Back to chats": the page closes. What was being saved is saved still.
@@ -186,13 +201,14 @@ pub(super) fn close(shell: &Shell) -> Step {
     if shell.settings.is_none() {
         return Err(Refusal::Unexpected);
     }
-    Ok((
-        Shell {
-            settings: None,
-            ..shell.clone()
-        },
-        ShellEffect::None,
-    ))
+    let mut next = Shell {
+        settings: None,
+        ..shell.clone()
+    };
+    if !matches!(next.profile.edit, EditState::Publishing { .. }) {
+        next.profile.edit = EditState::Closed;
+    }
+    Ok((next, ShellEffect::None))
 }
 
 /// The answer of `history_space` of the operation `op`.

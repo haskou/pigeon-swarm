@@ -75,6 +75,26 @@ async fn settings_answer(
             op,
             answer: backend.own_devices().await,
         }),
+        ShellEffect::LoadProfile { op } => Ok(PortAnswer::ProfileLoaded {
+            op,
+            answer: backend.own_profile().await,
+        }),
+        ShellEffect::PublishProfile { op, entry } => Ok(PortAnswer::ProfilePublished {
+            op,
+            answer: backend.publish_profile(&entry).await,
+        }),
+        ShellEffect::LoadContactProfile { op, account, fetch } => {
+            let answer = if fetch {
+                backend.refresh_contact_profile(account).await
+            } else {
+                backend.contact_profile(account).await
+            };
+            Ok(PortAnswer::ContactProfileLoaded {
+                op,
+                account,
+                answer,
+            })
+        }
         other => Err(other),
     }
 }
@@ -170,6 +190,9 @@ async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         ShellEffect::LoadSpace { .. }
         | ShellEffect::SetKeep { .. }
         | ShellEffect::LoadDevices { .. }
+        | ShellEffect::LoadProfile { .. }
+        | ShellEffect::PublishProfile { .. }
+        | ShellEffect::LoadContactProfile { .. }
         | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }
         | ShellEffect::ReadNode { .. }

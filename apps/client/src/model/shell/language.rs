@@ -9,7 +9,7 @@
 //! model; the page reads it from the words of the window, so a failed write
 //! cannot move the choice.
 
-use super::{Refusal, Shell, ShellEffect, Step, devices, nodes};
+use super::{Read, Refusal, Shell, ShellEffect, Step, devices, keep, nodes, profile};
 use crate::text::Language;
 
 /// The page of the settings that is open.
@@ -48,13 +48,25 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
             open.language = Note::None;
         }
     }
-    // The devices and the nodes are read each time their page is opened from
-    // another page, and a press on the page that is open changes nothing.
+    // The devices, the nodes and the profile are read each time their page
+    // is opened from another page, and a press on the page that is open
+    // changes nothing.
     if page == Page::Devices && settings.page != Page::Devices {
         return Ok(devices::open(&next));
     }
     if page == Page::Nodes && settings.page != Page::Nodes {
         return Ok(nodes::open(&next));
+    }
+    if page == Page::Account && settings.page != Page::Account {
+        return Ok(profile::open(&next));
+    }
+    // The settings may have opened at another page: the space is read when the
+    // privacy page is first opened.
+    if page == Page::Privacy
+        && let Some(open) = next.settings.clone()
+        && open.read == Read::NotAsked
+    {
+        return Ok(keep::privacy(&next, open));
     }
     Ok((next, ShellEffect::None))
 }

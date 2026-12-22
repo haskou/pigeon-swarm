@@ -50,13 +50,12 @@ pub(super) async fn delete_contact(
 }
 
 /// Lets go of everything the runtime kept in memory for `key`: the account
-/// held for the UI, the name it was found by, its card (issued, and the one
-/// read last), the end of its chat, its due resends and the sends of this run
-/// that were followed. The accounts of the last search are no contact state:
-/// they stay, so the person can add the contact again from them.
+/// held for the UI, its card (issued, and the one read last), the end of its
+/// chat, its due resends and the sends of this run that were followed. The
+/// accounts of the last search are no contact state: they stay, so the person
+/// can add the contact again from them.
 fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) {
     session.accounts.remove(&key);
-    session.usernames.remove(&key);
     session.cards.remove(&key);
     if session
         .last_card

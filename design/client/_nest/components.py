@@ -159,8 +159,8 @@ def define(d):
     d.component("Quote", [(None, F("", F("Bar", d=None, w=3, h=18, r=2, fill="border/strong"), IC("reply", 14, "text/3"), T("Sam", "support/strong", "text/2", name="Who"),
                                    T("This one? cocina.example/lemon-pasta", "support", "text/3", name="Text", w="fill", lines=1), w=420, gap=8, cross="center"))],
                 [("Who", "text", "Sam", "Who"), ("Text", "text", "This one?", "Text")], 40, y)
-    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T("Alice added a new device", "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
-                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", "Alice added a new device", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
+    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T("A device was added to Alice’s account", "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
+                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", "A device was added to Alice’s account", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
     y += 110
     d.component("Link card", [(None, F("", F("Thumb", d=None, w=76, h=76, r="radius/sm", fill="bg/raised", clip=True),
                                        F("Words", T("cocina.example", "time", "text/3", name="Site"), T("Lemon pasta in 20 minutes", "body/strong", "text/brand", name="Title", w="fill"),

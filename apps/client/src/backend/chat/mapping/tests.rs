@@ -5,7 +5,9 @@
 
 use std::io;
 
-use pigeon_sdk::handle::{PublicationState, TypedSafetyNumberError};
+use pigeon_sdk::handle::{
+    FullHandleError, HandleNameError, PublicationState, TypedSafetyNumberError,
+};
 use pigeon_sdk::profile::username::UsernameError;
 use pigeon_sdk::{
     ContactCardError, ContactTrust, ContactTrustState, HandleError,
@@ -227,6 +229,37 @@ fn an_address_refused_before_any_dial_is_unclassified() {
 #[test]
 fn a_full_queue_leaves_the_search_unfinished() {
     assert_eq!(find_fault(&HandleError::Busy), FindFault::NotComplete);
+}
+
+#[test]
+fn a_fault_after_the_sign_is_told_apart_from_a_text_that_is_no_username() {
+    let name = HandleNameError::InvalidCharacter;
+    let rows = [
+        (HandleError::UsernameName(name), FindFault::Format),
+        (
+            HandleError::FullHandle(FullHandleError::TooLong),
+            FindFault::Format,
+        ),
+        (
+            HandleError::FullHandle(FullHandleError::MissingTag),
+            FindFault::Format,
+        ),
+        (
+            HandleError::FullHandle(FullHandleError::Name(name)),
+            FindFault::Format,
+        ),
+        (
+            HandleError::FullHandle(FullHandleError::BadTag),
+            FindFault::Suffix,
+        ),
+        (
+            HandleError::FullHandle(FullHandleError::SeveralSeparators),
+            FindFault::Suffix,
+        ),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(find_fault(&error), fault, "{error:?}");
+    }
 }
 
 #[test]

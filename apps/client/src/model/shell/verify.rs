@@ -140,7 +140,7 @@ pub(super) fn open(shell: &Shell) -> Step {
     if shell.add.is_none()
         && let Main::Conversation(chat) = &shell.main
     {
-        let (details, _) = super::details::open(shell, chat.with)?;
+        let (details, _) = super::details::open_unread(shell, chat.with)?;
         return open(&details);
     }
     let place = place(shell).ok_or(Refusal::Unexpected)?;

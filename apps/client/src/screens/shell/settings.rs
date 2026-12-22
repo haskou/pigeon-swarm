@@ -19,6 +19,7 @@ use super::account::AccountView;
 use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
 use super::nodes::{NodesView, UseNewDialog, form_open};
+use super::profile::form_open as profile_form_open;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -32,7 +33,7 @@ use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
-    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, Read, Save,
+    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, ProfilePage, Read, Save,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
@@ -41,6 +42,7 @@ use crate::text::Language;
 use crate::text::UserText;
 use crate::text::arguments::{Figured, Limits, Percent};
 use crate::text::history::{erase, keep, settings as page};
+use crate::text::profile::page as profile_key;
 use crate::text::shell::language as choice;
 use crate::text::shell::nodes as node_key;
 
@@ -69,6 +71,8 @@ pub struct Pages {
     pub number: Option<AccountNumber>,
     /// The own username, for the Account page.
     pub username: OwnUsername,
+    /// The own profile, for the Account page.
+    pub profile: ProfilePage,
     /// The protection of this device, for the Devices page.
     pub tier: Option<Tier>,
 }
@@ -82,6 +86,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         devices,
         number,
         username,
+        profile,
         tier,
     } = pages;
     let words = texts();
@@ -93,6 +98,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     let page = settings.page;
     let question = nodes.dialog.clone();
     let title = match settings.page {
+        Page::Account if profile_form_open(&profile) => words.plain(profile_key::EDIT_TITLE),
         Page::Account => words.plain(page::MENU_ACCOUNT),
         Page::Devices => words.plain(page::MENU_DEVICES),
         Page::Privacy => words.plain(page::MENU_PRIVACY),
@@ -115,7 +121,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                 h1 { class: "settings-title", "{title}" }
                 match settings.page {
                     Page::Account => rsx! {
-                        AccountView { number, username }
+                        AccountView { number, username, profile }
                     },
                     Page::Devices => rsx! {
                         DevicesView { devices, tier }
@@ -294,7 +300,7 @@ fn Card(settings: KeepPage) -> Element {
 fn Meter(read: Read) -> Element {
     let words = texts();
     match read {
-        Read::Loading(_) => rsx! {
+        Read::NotAsked | Read::Loading(_) => rsx! {
             p { class: "meter-note", "{words.plain(keep::SPACE_LOADING)}" }
         },
         Read::Failed(_) => rsx! {

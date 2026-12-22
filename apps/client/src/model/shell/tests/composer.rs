@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The composer and the delivery line: what a send asks of the port, the
-//! refusals that ask for nothing, and the state under each own message.
+//! The composer: what a send asks of the port, the refusals that ask for
+//! nothing, and the rows of the sends that wait.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, op, refused, reload};
+use super::{moved, op, refused};
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Details, Gate, Main, Number, Origin, PortAnswer, Refusal,
-    RunSend, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
+    SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
-    ChatEvent, ContactPage, Delivery, Direction, HistoryFault, MAX_MESSAGE_BYTES, MessageText,
-    NotDeliveredWhy, Route, SendFault, SendOutcome, Trust,
+    ContactPage, HistoryFault, MAX_MESSAGE_BYTES, MessageText, Route, SendFault, SendOutcome, Trust,
 };
-use crate::port::doubles::chat::{at, contact, held_only, key, line, send_ref, sent_at, slice};
+use crate::port::doubles::chat::{contact, held_only, key, sent_at, slice};
 
 /// `text` as a message.
-fn text(text: &str) -> MessageText {
+pub(super) fn text(text: &str) -> MessageText {
     MessageText::new(text.to_owned())
 }
 
 /// The submit of `typed`.
-fn submit(typed: &str) -> ShellEvent {
+pub(super) fn submit(typed: &str) -> ShellEvent {
     ShellEvent::User(UserEvent::SendSubmitted {
         to: key(1),
         text: text(typed),
@@ -29,7 +28,7 @@ fn submit(typed: &str) -> ShellEvent {
 
 /// The ticket of the newest send that runs for `byte` in `shell`; a ticket
 /// nobody waits for when none runs.
-fn ticket(shell: &Shell, byte: u8) -> SendTicket {
+pub(super) fn ticket(shell: &Shell, byte: u8) -> SendTicket {
     shell
         .pending
         .get(&key(byte))
@@ -48,7 +47,7 @@ fn pending(shell: &Shell) -> Vec<(String, Option<SendFault>)> {
 
 /// The answer of a send of `typed` to `byte` started by `origin`, with the
 /// ticket of the send that runs for `byte` in `shell`.
-fn answer(
+pub(super) fn answer(
     shell: &Shell,
     byte: u8,
     typed: &str,
@@ -79,7 +78,7 @@ fn answer_with(
 /// Applies the answer of a send of `typed` to `byte` with the ticket of the
 /// send that runs for `byte`, which must be taken.
 #[track_caller]
-fn answered(
+pub(super) fn answered(
     shell: &mut Shell,
     byte: u8,
     typed: &str,
@@ -91,36 +90,20 @@ fn answered(
 }
 
 /// The composer of Ada in `shell`.
-fn composer(shell: &Shell) -> Composer {
+pub(super) fn composer(shell: &Shell) -> Composer {
     shell.composer(key(1))
 }
 
 /// The chat with Ada, empty.
-fn with_ada() -> Shell {
+pub(super) fn with_ada() -> Shell {
     chatting(listed(), 1, slice(vec![]))
 }
 
-/// The chat with Ada, after the sends of `typed`, each taken at the next
-/// place and answered with `delivery`.
-fn after_sends(sends: &[(&str, Delivery)]) -> Shell {
-    let mut shell = with_ada();
-    for (number, (typed, delivery)) in sends.iter().enumerate() {
-        let place = u64::try_from(number).unwrap_or(0);
-        moved(&mut shell, submit(typed));
-        let mut outcome = sent_at(place + 1, place, typed);
-        outcome.delivery = *delivery;
-        outcome.slice = slice(
-            (0..=place)
-                .map(|row| line(row, Direction::Sent, "x", 0))
-                .collect(),
-        );
-        answered(&mut shell, 1, typed, Origin::Typed, Ok(outcome));
-    }
-    shell
-}
-
 /// `shell` with the row of Ada changed by `change`.
-fn ada_row(mut shell: Shell, change: impl FnOnce(&mut crate::port::chat::ContactLine)) -> Shell {
+pub(super) fn ada_row(
+    mut shell: Shell,
+    change: impl FnOnce(&mut crate::port::chat::ContactLine),
+) -> Shell {
     if let Some(row) = shell
         .contacts
         .rows
@@ -354,31 +337,6 @@ fn too_long_counts_bytes_not_characters() {
 }
 
 #[test]
-fn a_sent_answer_keeps_the_send_at_its_place_and_shows_the_page() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    answered(
-        &mut shell,
-        1,
-        "hola",
-        Origin::Typed,
-        Ok(sent_at(3, 0, "hola")),
-    );
-    let chat = conversation(&shell);
-    assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
-    assert_eq!(composer(&shell).form, 1);
-    assert_eq!(chat.lines.len(), 1);
-    assert_eq!(
-        shell.sends.get(&key(1)).and_then(|sends| sends.get(&at(0))),
-        Some(&RunSend {
-            send: send_ref(3),
-            delivery: Delivery::Sent,
-            text: text("hola"),
-        })
-    );
-}
-
-#[test]
 fn a_refused_send_keeps_the_typed_text() {
     let mut shell = with_ada();
     moved(&mut shell, submit("hola"));
@@ -403,300 +361,14 @@ fn a_refused_send_keeps_the_typed_text() {
 }
 
 #[test]
-fn a_send_refused_as_paused_reads_the_list_again() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Err(SendFault::Paused));
-    assert_eq!(effect, reload(&shell));
-    assert!(shell.contacts.loading);
-}
-
-#[test]
-fn a_send_this_device_could_not_store_shows_as_a_line_of_this_session() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let outcome = SendOutcome {
-        row: None,
-        saved: false,
-        slice: slice(vec![]),
-        ..sent_at(4, 0, "hola")
-    };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    let local = &shell.local_of(key(1));
-    assert_eq!(local.len(), 1);
-    assert_eq!(local[0].direction, Direction::Sent);
-    assert_eq!(local[0].delivery, Some((send_ref(4), Delivery::Sent)));
-    // Its delivery changes with the runtime too.
-    moved(
-        &mut shell,
-        ShellEvent::Runtime(ChatEvent::Delivery {
-            send: send_ref(4),
-            state: Delivery::NotDelivered(NotDeliveredWhy::Expired),
-        }),
-    );
-    assert_eq!(
-        shell.local_of(key(1))[0].delivery,
-        Some((
-            send_ref(4),
-            Delivery::NotDelivered(NotDeliveredWhy::Expired)
-        ))
-    );
-}
-
-#[test]
-fn a_send_to_keys_that_changed_warns_and_stays_on() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let outcome = SendOutcome {
-        warned: true,
-        ..sent_at(1, 0, "hola")
-    };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    assert!(conversation(&shell).warned);
-    assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
-}
-
-#[test]
-fn retry_sends_the_text_of_that_row_and_keeps_its_state() {
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let mut shell = after_sends(&[("uno", failed)]);
-    let form = composer(&shell).form;
-    let effect = moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0))));
-    assert_eq!(
-        effect,
-        ShellEffect::Send {
-            to: key(1),
-            text: text("uno"),
-            origin: Origin::Retry,
-            ticket: ticket(&shell, 1),
-        }
-    );
-    // A retry draws no new form: what the person types meanwhile stays.
-    assert_eq!(composer(&shell).form, form);
-    let mut outcome = sent_at(9, 1, "uno");
-    outcome.slice = slice(vec![
-        line(0, Direction::Sent, "uno", 0),
-        line(1, Direction::Sent, "uno", 0),
-    ]);
-    answered(&mut shell, 1, "uno", Origin::Retry, Ok(outcome));
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(failed));
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
-    // A retry that fails hands no text back to the form.
-    moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0))));
-    answered(&mut shell, 1, "uno", Origin::Retry, Err(SendFault::NotSent));
-    let composer = &composer(&shell);
-    assert_eq!(composer.form, form);
-}
-
-#[test]
-fn a_second_retry_of_a_row_whose_retry_is_pending_sends_nothing() {
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let mut shell = after_sends(&[("uno", failed)]);
-    let effect = moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0))));
-    assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
-    // A double click, or a click while the retry still shows "Sending…":
-    // the contact gets the message once.
-    assert_eq!(
-        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
-        Refusal::Busy
-    );
-    assert!(shell.retrying(key(1), at(0)));
-    // The retry was refused: its failed row offers the next try, the row
-    // it came from does not.
-    answered(&mut shell, 1, "uno", Origin::Retry, Err(SendFault::NotSent));
-    assert_eq!(
-        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
-        Refusal::Busy
-    );
-    assert!(shell.retrying(key(1), at(0)));
-    // The retry went: the row it came from can be sent again.
-    let ticket = shell
-        .pending_shown(key(1))
-        .first()
-        .map(|row| row.ticket)
-        .expect("the failed retry row");
-    moved(
-        &mut shell,
-        ShellEvent::User(UserEvent::RetryPendingPressed(ticket)),
-    );
-    let mut outcome = sent_at(9, 1, "uno");
-    outcome.slice = slice(vec![
-        line(0, Direction::Sent, "uno", 0),
-        line(1, Direction::Sent, "uno", 0),
-    ]);
-    answered(&mut shell, 1, "uno", Origin::Retry, Ok(outcome));
-    assert!(!shell.retrying(key(1), at(0)));
-}
-
-#[test]
-fn retry_of_a_message_that_went_out_is_refused() {
-    let mut shell = after_sends(&[("uno", Delivery::Sent)]);
-    assert_eq!(
-        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
-        Refusal::Unexpected
-    );
-    assert_eq!(
-        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(7)))),
-        Refusal::Unexpected
-    );
-}
-
-#[test]
-fn retry_on_a_paused_contact_asks_for_no_effect() {
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let shell = after_sends(&[("uno", failed)]);
-    let mut shell = ada_row(shell, |row| row.trust = Trust::KeysChangedVerified);
-    assert_eq!(
-        refused(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(0)))),
-        Refusal::Paused
-    );
-}
-
-#[test]
-fn a_failed_send_keeps_not_delivered_after_a_later_send() {
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let shell = after_sends(&[("uno", failed), ("dos", Delivery::Sent)]);
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(failed));
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
-}
-
-#[test]
-fn sent_shows_under_the_newest_own_row_only() {
-    let shell = after_sends(&[
-        ("uno", Delivery::Sent),
-        ("dos", Delivery::Waiting),
-        ("tres", Delivery::Sent),
-    ]);
-    assert_eq!(shell.delivery_at(key(1), at(0)), None);
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Waiting));
-    assert_eq!(shell.delivery_at(key(1), at(2)), Some(Delivery::Sent));
-}
-
-#[test]
-fn sent_does_not_show_when_a_newer_own_row_is_of_an_earlier_run() {
-    // The newest own row is not a send of this run: no "Sent" anywhere.
-    let mut shell = after_sends(&[("uno", Delivery::Sent)]);
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![
-                line(0, Direction::Sent, "uno", 0),
-                line(1, Direction::Sent, "de otro día", 0),
-            ])),
-        }),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(0)), None);
-    assert_eq!(shell.delivery_at(key(1), at(1)), None);
-}
-
-#[test]
-fn rows_of_earlier_runs_show_no_line() {
-    let shell = chatting(
-        listed(),
-        1,
-        slice(vec![
-            line(0, Direction::Sent, "ayer", 0),
-            line(1, Direction::Received, "hola", 0),
-        ]),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(0)), None);
-    assert_eq!(shell.delivery_at(key(1), at(1)), None);
-}
-
-#[test]
-fn a_delivery_event_updates_the_send_of_another_chat() {
-    let mut shell = after_sends(&[("uno", Delivery::Waiting)]);
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
-    let effect = moved(
-        &mut shell,
-        ShellEvent::Runtime(ChatEvent::Delivery {
-            send: send_ref(1),
-            state: Delivery::Sent,
-        }),
-    );
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(
-        shell
-            .sends
-            .get(&key(1))
-            .and_then(|sends| sends.get(&at(0)))
-            .map(|send| send.delivery),
-        Some(Delivery::Sent)
-    );
-}
-
-#[test]
-fn a_delivery_of_no_send_of_this_run_changes_nothing() {
-    let mut shell = after_sends(&[("uno", Delivery::Waiting)]);
-    let before = shell.clone();
-    moved(
-        &mut shell,
-        ShellEvent::Runtime(ChatEvent::Delivery {
-            send: send_ref(77),
-            state: Delivery::Sent,
-        }),
-    );
-    assert_eq!(shell, before);
-}
-
-#[test]
-fn the_sends_outlive_a_switch_of_chat() {
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Revoked);
-    let mut shell = after_sends(&[("uno", failed)]);
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![line(0, Direction::Sent, "uno", 0)])),
-        }),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(failed));
-}
-
-#[test]
-fn a_send_answer_after_the_chat_switched_still_keeps_its_state() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
-    let before_main = shell.main.clone();
-    answered(
-        &mut shell,
-        1,
-        "hola",
-        Origin::Typed,
-        Ok(sent_at(2, 0, "hola")),
-    );
-    assert_eq!(shell.main, before_main);
-    assert!(
-        shell
-            .sends
-            .get(&key(1))
-            .is_some_and(|sends| sends.contains_key(&at(0)))
-    );
-    // A refusal nobody waits for any more is refused.
-    let mut later = shell.clone();
-    assert_eq!(
-        refused(
-            &mut later,
-            answer(&shell, 1, "x", Origin::Typed, Err(SendFault::NotSent))
-        ),
-        Refusal::Unexpected
-    );
-}
-
-#[test]
 fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
+    // The operation before it read the own devices for the conversation.
     let mut shell = ada_row(with_ada(), |row| row.trust = Trust::KeysChangedVerified);
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::ComparePressed));
     assert_eq!(
         effect,
         ShellEffect::LoadNumber {
-            op: op(0),
+            op: op(1),
             account: key(1)
         }
     );
@@ -704,8 +376,9 @@ fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
         shell.main,
         Main::Contact(Details {
             account: key(1),
-            number: Number::Loading(op(0)),
+            number: Number::Loading(op(1)),
             check: Check::Typing,
+            ..Details::of(key(1))
         })
     );
 }
@@ -792,25 +465,6 @@ fn a_send_refused_while_another_chat_is_open_waits_in_its_own_composer() {
 }
 
 #[test]
-fn a_send_not_stored_shows_its_line_after_the_chat_was_left_and_opened_again() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    moved(&mut shell, ShellEvent::User(UserEvent::DetailsPressed));
-    let outcome = SendOutcome {
-        row: None,
-        saved: false,
-        slice: slice(vec![]),
-        ..sent_at(4, 0, "hola")
-    };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    moved(&mut shell, ShellEvent::User(UserEvent::SendMessagePressed));
-    let local = shell.local_of(key(1));
-    assert_eq!(local.len(), 1);
-    assert_eq!(local[0].text, text("hola"));
-    assert_eq!(local[0].delivery, Some((send_ref(4), Delivery::Sent)));
-}
-
-#[test]
 fn an_answer_with_another_ticket_never_touches_the_send_that_runs() {
     let mut shell = with_ada();
     moved(&mut shell, submit("uno"));
@@ -844,131 +498,4 @@ fn an_answer_with_another_ticket_never_touches_the_send_that_runs() {
     assert_eq!(ticket(&shell, 1), second);
     assert_eq!(pending(&shell), [("dos".to_owned(), None)]);
     assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
-}
-
-#[test]
-fn a_delivery_event_that_came_before_the_send_answer_is_read_again() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    // The runtime says the send went out before its answer arrives: nobody
-    // knows that send yet.
-    let before = shell.clone();
-    moved(
-        &mut shell,
-        ShellEvent::Runtime(ChatEvent::Delivery {
-            send: send_ref(5),
-            state: Delivery::Sent,
-        }),
-    );
-    assert_eq!(shell, before);
-    let mut outcome = sent_at(5, 0, "hola");
-    outcome.delivery = Delivery::Waiting;
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    assert_eq!(effect, ShellEffect::ReadDelivery(send_ref(5)));
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(Delivery::Waiting));
-    let effect = moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::DeliveryRead {
-            send: send_ref(5),
-            state: Some(Delivery::Sent),
-        }),
-    );
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(Delivery::Sent));
-}
-
-#[test]
-fn a_final_send_answer_reads_nothing_again() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let effect = answered(
-        &mut shell,
-        1,
-        "hola",
-        Origin::Typed,
-        Ok(sent_at(5, 0, "hola")),
-    );
-    assert_eq!(effect, ShellEffect::None);
-}
-
-#[test]
-fn a_stored_send_whose_place_is_unknown_takes_the_newest_own_row_of_the_next_page() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let failed = Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
-    let outcome = SendOutcome {
-        row: None,
-        saved: true,
-        delivery: failed,
-        slice: slice(vec![]),
-        ..sent_at(6, 0, "hola")
-    };
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
-    assert!(conversation(&shell).loading_newest);
-    // Not a line of this session: the message is stored.
-    assert_eq!(shell.local_of(key(1)), []);
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![
-                line(0, Direction::Received, "hola Sam", 0),
-                line(1, Direction::Sent, "hola", 0),
-            ])),
-        }),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(failed));
-    assert!(shell.unplaced.is_empty());
-    // It can be sent again from its row.
-    assert!(matches!(
-        moved(&mut shell, ShellEvent::User(UserEvent::RetryPressed(at(1)))),
-        ShellEffect::Send { .. }
-    ));
-}
-
-#[test]
-fn a_stored_send_whose_place_is_unknown_waits_for_the_page_and_follows_its_delivery() {
-    let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let outcome = SendOutcome {
-        row: None,
-        saved: true,
-        delivery: Delivery::Waiting,
-        slice: slice(vec![]),
-        ..sent_at(7, 0, "hola")
-    };
-    // A state that may change is read first; the page comes after it.
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
-    assert_eq!(effect, ShellEffect::ReadDelivery(send_ref(7)));
-    let effect = moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::DeliveryRead {
-            send: send_ref(7),
-            state: Some(Delivery::Sent),
-        }),
-    );
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![line(0, Direction::Sent, "hola", 0)])),
-        }),
-    );
-    assert_eq!(shell.delivery_at(key(1), at(0)), Some(Delivery::Sent));
 }

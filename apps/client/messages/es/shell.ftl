@@ -63,7 +63,6 @@ shell-notice-unnamed-text = No se conserva cuando cierras la aplicación. Para h
 
 ## Lo que cada marca del shell dice que aún no está hecho
 
-shell-not-built-full-handle = Buscar por nombre de usuario completo
 shell-not-built-publish-flow = Publicar tu nombre de usuario
 shell-not-built-settings-pages = Seguridad y recuperación, y tus redes
 shell-not-built-previews = El último mensaje y la hora de cada chat
@@ -96,7 +95,7 @@ shell-add-result-line =
        *[other] { $count } personas llamadas “{ $name }” en la red Pública. Esta búsqueda mira solo en esa red.
     }
 shell-add-find-format-help = Esto no es un nombre de usuario. Letras minúsculas, números, punto y guion bajo.
-shell-add-find-full-handle-help = Busca por el nombre anterior al #. Los nombres de usuario completos llegarán más adelante.
+shell-add-find-suffix-help = La parte después de # no está bien escrita. Se parece a K7Q2-M9XD-3F6T-HW48, nunca lleva I, L, O ni U y no tiene otro #. Compruébala o pídela de nuevo.
 shell-add-find-not-complete-title = La búsqueda no terminó.
 shell-add-find-refused-title = Tu nodo no respondió a la búsqueda.
 shell-add-card-label = Tarjeta de contacto
@@ -146,6 +145,7 @@ shell-chat-placeholder = Mensaje para { $name }
 shell-chat-composer-off = El envío está desactivado en este chat
 shell-chat-compare-number = Comparar número
 shell-chat-not-saved = No guardado en este dispositivo
+shell-chat-other-devices = Los mensajes que envías desde otro de tus dispositivos todavía no se muestran aquí. Tampoco los anteriores a que añadieras este dispositivo.
 shell-chat-waiting = Esperando para enviar. Sale en cuanto se pueda llegar a un nodo.
 shell-chat-sent = Enviado
 shell-chat-sending = Enviando…
@@ -356,6 +356,8 @@ shell-nodes-old-messages-title = Los mensajes nuevos siguen yendo a tu nodo ante
 shell-nodes-old-messages-text = Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto. Tu nodo anterior guarda los mensajes solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo; tu cuenta y tu semilla de recuperación no cambian.
 shell-nodes-different-title = Respondió otro nodo
 shell-nodes-different-text = Este nombre respondió con un ID de nodo distinto del que guardaste, así que Pigeon Swarm no lo usó. El propietario puede haber vuelto a montar el nodo, o puede que otra persona responda por este nombre. Pregunta al propietario antes de usarlo.
+shell-nodes-banner-title = Respondió otro nodo en { $name }
+shell-nodes-banner-text = Pigeon Swarm no lo usó. Abre Ajustes, Nodos.
 shell-nodes-use-new = Usar el nodo nuevo
 shell-nodes-use-new-title = ¿Usar el nodo nuevo?
 shell-nodes-use-new-text = Continúa solo si el propietario del nodo te dijo que su ID cambió. Si otra persona responde por este nombre, puede ver cuándo y desde qué dirección de internet te conectas y puede retener tus mensajes. No puede leerlos.
@@ -365,7 +367,6 @@ shell-nodes-cancel = Cancelar
 shell-not-built-nodes-file = Elegir el archivo que contiene la dirección de un nodo
 shell-not-built-nodes-admin = Administrar un nodo que gestionas tú
 shell-not-built-nodes-closed = Avisar de que un nodo no acepta cuentas nuevas, cuando lo eliges como nodo de entrada
-shell-not-built-nodes-banner = Avisarte en cualquier pantalla, no solo aquí, cuando responde un nodo distinto
 
 # Las páginas de cuenta y dispositivos de los ajustes.
 shell-account-handle-label = Nombre de usuario

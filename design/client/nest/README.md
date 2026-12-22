@@ -42,6 +42,12 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   and the privacy setting (see "Message requests").
 - `Full history`: the notice of a full history, deleting the history of one
   chat, and how many messages each chat keeps (see "A full history").
+- `Device notices`: every change to the devices of the own account, the answers,
+  the bar over the open app, the unlock and the screen of a removed device, and
+  notices that cannot be read (see "Notices about the devices of the own
+  account").
+- `Contact devices`: the line in a chat when a device of the contact was
+  removed or added (see "A device of a contact was removed or added").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
   emoji, and the first-release frames (see "The first macOS release").
 - `Security`: chat details, verify, keys and devices, keys changed, three
@@ -77,7 +83,7 @@ states`, `Profile` and `Phone states`: refusals, waits, confirmations, key store
 and memory faults, the interrupted password change, the text code, the
 profile popover and the full profile. Each frame has a screen id (`CA-` first run, `UL-` unlock and restore, `LN-`/`LE-` linking,
 `RD-`/`DL-` devices, `SR-` security, `CP-` password, `SE-` seed exposure,
-`PF-` profile, `ND-` node; `M` on the phone).
+`PF-` profile, `ND-` node, `DN-` device notices; `M` on the phone).
 
 Not drawn, on purpose: the "scrolled to the bottom" duplicates (a FigCraft
 frame here grows with its content) and the profile popover inside a community
@@ -89,7 +95,7 @@ username design) is step 5, after the seed check.
 
 ## Security rules the frames follow
 
-The claims `SEC-01` to `SEC-52` in `NOTES.md`, section 1, bind the frames. The rules that
+The claims `SEC-01` to `SEC-60` in `NOTES.md`, section 1, bind the frames. The rules that
 decide how a frame is drawn:
 
 - **A secret is masked.** A field that takes the recovery seed (restore, check
@@ -105,6 +111,8 @@ decide how a frame is drawn:
   left while it works (replacing keys) has neither Back nor Cancel.
 - **The safe action comes first and has the focus** in a dialog that cannot be
   undone: Cancel in a removal or a confirmation, Keep going in the stop dialog.
+  A notice about the own devices is the exception: its heading has the focus,
+  so no key pressed by habit answers it or leaves it.
 - **A changed key says what is true.** The mark appears only when there is proof
   that the contact's old key signed conflicting keys, so the key may have been
   stolen or broken. Linking another device or restoring an account keeps the key and never causes it.
@@ -606,6 +614,298 @@ one file that holds Spanish. The build prints this table with
 | `HIST_KEEP_BODY` | Older messages in every chat are deleted from this device now, and again later to stay within this number. You cannot undo this. |
 | `HIST_KEEP_NOTE` | Nothing is deleted for the people you talk to. A chat with a message still waiting to be sent is left as it is until that message is sent. |
 | `HIST_KEEP_CONFIRM` | Delete older messages |
+
+## Notices about the devices of the own account
+
+Page `Device notices`, drawn by `_nest/notices.py`. The app shows every change to the devices of the
+own account that this device did not make itself, one by one, until the person answers it. A device that
+was removed from the account opens for reading only, and can delete the account data it holds. The rules
+come from ADR 0027, section 2.4. The frames are for the desktop client; the phone is not drawn. Like
+the rest of this file they have a dark look only.
+
+What each frame shows:
+
+| Frame | What it shows |
+| --- | --- |
+| `DN-01 a device was added` | The kind `DeviceAdded`. The whole window is one change: what happened, the fingerprint, when this device saw it, the sentence about the seed, the two answers and "Decide later". |
+| `DN-01b the answers are not ready yet` | The first 700 ms of every change, compared with `DN-01`: the same places, words and sizes, and the three buttons with an outline or plain words instead of their colours. |
+| `DN-02 a device was added and removed` | `DeviceAddedAndRemoved` for one device. |
+| `DN-02b several devices were added and removed` | The same kind as a count: there is no fingerprint to show, and the text says so. |
+| `DN-03 another device was removed` | `SiblingRemoved`. |
+| `DN-04 this device was removed` | `ThisDeviceRemoved`, after the unlock. |
+| `DN-05 another device may take this place` | `ThisDeviceDisplaced`. The fingerprint can be the one of either device, and the text says so. |
+| `DN-06 more changes than this device can list` | `ObservationFull`. No fingerprint. |
+| `DN-07 several at once, the removal first` | Four changes wait. One is drawn, the removal of this device first, with how many wait after it. |
+| `DN-08 one change with two parts` | One change that added a device and may displace this one. The part about this device is the heading and the first part. One answer covers both parts, so both are drawn. |
+| `DN-09 one change with many parts`, `DN-09b` in the smallest window | The parts scroll. The sentence about the seed and the answers stay in view, and the number of parts is in words. `DN-09b` shows the focus on the parts, after Tab. |
+| `DN-09c many parts, this device was removed` | The same with the removal of this device among the parts: it is the heading and the first part, never below the scroll. |
+| `DN-10 keyboard focus on the first answer` | The focus ring on "This was not me", the first answer in the tab order. |
+| `DN-11 saving the answer` | Every button is off until the answer is stored. |
+| `DN-12 the answer was not saved`, `DN-12b` not ready yet | The change stays and its buttons work again after the same 700 ms. The box with the fault moves the buttons down, so without the wait a double click could give the other answer. The guide does not open. |
+| `DN-13 the list changed` | The change on screen was replaced before the answer. The next one is drawn, with one line that asks to read it. |
+| `DN-14 after This was not me` | A short form of the guide for an exposed seed, opened only after the answer was stored. |
+| `DN-14b opened from the link` | The same screen from the link of a notice. Back returns to the notice, which still waits. |
+| `DN-15 bar over a chat`, `DN-15b` over the settings | The bar while the app is open. The draft and the open page stay as they are. |
+| `DN-16 bar, cannot be read` | The list could not be read while the app is open. The app goes on under the bar. |
+| `DN-17 unlock, this device was removed`, `DN-17b` with a lost draft | The unlock after the app locked because this device was removed. |
+| `DN-18 removed device`, `DN-18b` with a notice that waits | The first screen of a removed device, before any chat, with the way to the messages stored on it. |
+| `DN-18c removed device, the changes cannot be read` | The removal first, then a box that says there may be other changes. It does not stop the reading. |
+| `DN-19 cannot be read at the unlock`, `DN-19b` reading again | The list of changes cannot be read. The start waits: "Try again" and "Lock Pigeon Swarm". |
+| `DN-19c the state of this device cannot be read` | The same screen with words of its own. It wins when both cannot be read. While it reads again, "Try again" is off and keeps its words. |
+| `DN-20 the chats, for reading only` | What "Read the messages on this device" opens: the chats, no chat open yet. |
+| `DN-21 one chat`, `DN-21b` with a notice that waits | The history. A line of text stands where the composer was. |
+| `DN-22 a message that was never delivered` | An own message that waited or failed when the device was removed. It has no "Try again" and promises no sending. |
+| `DN-23 a chat with no messages`, `DN-23b` nothing is stored | The two empty cases. `DN-23b` speaks of chats and not of messages, because message requests may be stored. |
+| `DN-24 the messages cannot be read` | The history of one chat could not be read. The other chats stay open to the person. |
+| `DN-25 with the deletion of the account data` | `DN-18` with the offer to delete the account data on this device. |
+| `DN-26 delete the account data?` | The question. "Keep it" is first and has the focus. The delete button is off, because no password is typed. |
+| `DN-26b the question is not ready yet` | Its first 700 ms. |
+| `DN-26c the password is typed` | The delete button works. |
+| `DN-26d wrong password` | Nothing was closed and nothing deleted. The field is empty again and has the focus. |
+| `DN-26e a device is being linked` | The deletion is refused for now, as a line in the question. The sentence is not final, so it is not in the message table. |
+| `DN-27 deleting` | Nothing can be pressed until the answer comes. |
+| `DN-28 nothing was deleted, key store`, `DN-28c` no known reason | The first call was refused before anything was deleted. |
+| `DN-28b did not finish, open elsewhere` | Another window holds the folder when what is left is deleted. |
+| `DN-29 the deletion did not finish` | Files may be gone and files may be left, and the text says both. |
+| `DN-30 an entry in the key store is left`, `DN-30b` a small file, `DN-30c` a damaged file | The messages are deleted and something is left: the screen names it. |
+| `DN-31 the end, the first screen` | The first screen of the app, with one line that says what was deleted. |
+| `DN-32 a deletion that stopped half way`, `DN-32b` not ready yet | The start of the app in a folder with a key file and no messages. It asks before it deletes. |
+| `DN-32c after Keep it` | The same words, and only "Close Pigeon Swarm". |
+
+Rules of the frames:
+
+- **One change at a time.** The order is: a change that removed this device, then one that may displace
+  it, then the oldest. "3 more changes wait after this one" is above the heading. There is no control that
+  answers all of them.
+- **An answer covers the whole change**, so every part is on the page. No part is folded, cut or behind a
+  "show more". The parts have one order: this device removed, this device displaced, the full list, a
+  device added, added and removed again, another device removed. When this device was removed or may be
+  displaced, that is the heading, whatever else the change holds. The list of parts takes the focus, so
+  the arrow keys scroll it. When the card is taller than the window, for example at 200 % text, the whole card scrolls.
+- **Focus.** When a notice opens, or the next one replaces it, the focus goes to the heading. Enter and
+  Space do nothing there, so a key pressed by habit after the password never answers. Tab then goes to the
+  link, "This was not me", "I did this on another of my devices" and "Decide later". "This was not me" is
+  first because a wrong press there only opens the guide, and a wrong press on the other one hides a theft.
+- **A double click answers once.** The next change takes the same place, so the answers do nothing for
+  700 ms after they are drawn (`DN-01b`, `DN-12b`; the cases are in `NOTES.md`, SEC-59). The change can be read at once. Nothing moves and no text or
+  spinner appears; only the look of the buttons changes, with no animation. "Decide later" waits too, so
+  the three buttons have one rule. The link to the guide does not wait: it stores nothing.
+- **The two answers look the same:** same colour, same width. "Decide later" is a text button under a line,
+  the lightest control of the card.
+- **Escape does nothing in a notice,** and the notice has no close button. Escape on the screen of the
+  guide is Back when the link opened it, and nothing after an answer. The close button of the window
+  closes the app and stores no answer: the notice is first again at the next unlock.
+- **"Decide later" stores nothing.** At the unlock it opens the app with the bar over it; from the bar it
+  returns to the page the person left; on a removed device it opens `DN-18b`.
+- **The bar has no close button and no timeout,** and no page, dialog or flow covers it. It is a status for
+  assistive technology, read once when it appears or its number changes.
+- **A removal while the app is open has no notice of its own.** The app locks at once, over any page or
+  dialog, and the unlock says why (`DN-17`). The reason is kept in memory only: after a start of the app the
+  unlock has no such line, and the notice comes after the password.
+- **`DN-18` replaces the frame `RD-06`** ("this device was removed") in the desktop client. It names
+  nothing that has no button: no new link of this device, and no deletion before it is built. `DN-25` is
+  the same screen with the deletion.
+- **A removed device reads and does nothing else.** `DN-20` to `DN-24` have no search, no "new message", no
+  message requests, no contact details, no settings and no connection state, because each of them leads to
+  an action or speaks of the network. None of them is drawn as a button that is off. The list of chats, the
+  history and "Show older messages" stay. In the place of the composer there is a line of text; in the
+  place of the settings there is "Lock Pigeon Swarm". When message requests are stored, or cannot be counted,
+  a line under the chats says that they may be there and are not shown.
+- **The line about the removal is over every page of `DN-20` to `DN-24`,** with the sentence about the seed,
+  the link to the guide and "Back", which returns to `DN-18`. It cannot be closed. The bar of a notice that
+  waits is above it. Escape does nothing. "Lock Pigeon Swarm" is on `DN-18` and under the chats.
+- **The mark of a contact ("Verified") is the last one this device knew.** The line "Only you and this person
+  can read what happens here" is not shown on a removed device: somebody else may have the seed.
+- **The deletion is only on `DN-25`,** after the unlock and only when this device is known to be removed.
+  The question asks for the password again. The delete button is off until one is typed. Escape and the
+  close button mean "Keep it". The question says that the message requests go too, that Pigeon Swarm cannot
+  bring anything back, and that the settings file stays.
+- **A double click never deletes.** The two answers of a deletion are one under the other on the left, and
+  every button that opens the question is on the right, so the second press lands on no button. The answers
+  also wait 700 ms, as in a notice (`DN-26b`, `DN-32b`).
+- **"Nothing was deleted" has few cases:** a wrong password, a device that is being linked, and a refusal
+  of the first call before anything was touched. After a wrong password, or while a device is being linked,
+  the question stays open. After any other refusal the account is closed already, so `DN-28` has one button,
+  "Continue", which opens the unlock. Every other answer says "The deletion did not finish".
+- **"Try again" on `DN-28b` and `DN-29` reads the folder again.** Messages there: the unlock. Only the key
+  file there: the question `DN-32`. Nothing there: the first screen.
+- **The start of the app tells three folders apart:** nothing in it (the first screen), an account (the
+  unlock), and a key file without the file of the messages (`DN-32`). The last one can be a deletion that
+  stopped half way, or messages that somebody moved away, so the app asks and never deletes by itself. It
+  asks for no password there, because there may be none that opens anything. After "Keep it" the only way
+  is to close the app.
+- **Something left:** the screen names it, with "Try again" and "Continue"; a damaged file has only
+  "Continue", because trying again does not change it. "Continue" opens the first screen without the line of
+  `DN-31`, which is only for a deletion that left nothing.
+- **"After This was not me" until the full guide is built.** `DN-14` gives the facts that protect the person
+  and how to make a new account today. The marker sits only on the longer guide (`SE-01`). When `SE-01` is
+  built it replaces `DN-14` and `DN-14b`, and their messages go away.
+- **No device name.** A notice knows a kind, a fingerprint, a count and a time, and nothing that another
+  device wrote. So no text of a notice comes from the network. The fingerprint is always whole, 16 symbols,
+  in the code style, plain text that never opens anything.
+- **The time is the clock of this device** when it saw the change, and the label says so.
+- **Words that no text of these frames uses:** who or which device made the change, when it was made, that
+  the account is out of danger after "I did this", that somebody lost access after "This was not me", that
+  there are no changes, that messages were or were not read, that the account was deleted, or that an
+  answer reaches anybody. One sentence denies such a claim and is meant to: "Your old account is not
+  stopped".
+
+Messages. The key is the id in the catalogue of the client, `{ $count }` is a number the client fills in,
+and " / " separates the form for one from the form for the others. The Spanish text is in
+`design/client/_nest/msgreq_copy.py`. The build prints this table with
+`python3 -B design/client/_nest/notices.py`, and `build.py --spanish <folder>` draws every frame in Spanish.
+
+| Message | English |
+| --- | --- |
+| `notices-added-title` | A device was added to your account |
+| `notices-added-text` | An added device can send and receive messages as you. |
+| `notices-added-removed-title` | A device was added to your account and removed again |
+| `notices-added-removed-text` | This device saw the change only after the removal. Until the removal, that device could send and receive messages as you. |
+| `notices-added-removed-many-title` | { $count } device was added to your account and removed again / { $count } devices were added to your account and removed again |
+| `notices-added-removed-many-text` | This device knows only how many there were, not their fingerprints. Until the removal, an added device could send and receive messages as you. |
+| `notices-sibling-title` | Another device was removed from your account |
+| `notices-sibling-text` | To use that device with your account again, it has to be linked again. |
+| `notices-removed-text` | It can no longer send messages or get new ones. The removal deletes nothing on this device. |
+| `notices-removed-read` | Read the messages on this device |
+| `notices-displaced-title` | Another device may take this device's place |
+| `notices-displaced-text` | If it does, this device may no longer be able to send or receive messages for your account. The fingerprint below can be the one of the other device or of this one. |
+| `notices-full-title` | There are more device changes than this device can list |
+| `notices-full-text` | The list of changes on this device is full, and at least one change is missing from it. Your account may have a device that is not shown here. |
+| `notices-change-title` | The devices of your account changed |
+| `notices-parts` | This change has { $count } parts. Read all of them: your answer is for the whole change. |
+| `notices-more` | { $count } more change waits after this one / { $count } more changes wait after this one |
+| `notices-seen` | Seen on this device on |
+| `notices-seed-line` | If you did not make this change, someone else has your recovery seed. |
+| `notices-help-link` | What to do if your seed may be exposed |
+| `notices-question` | Did you make this change? |
+| `notices-not-mine` | This was not me |
+| `notices-mine` | I did this on another of my devices |
+| `notices-answer-note` | You cannot change your answer later. It stays on this device and changes nothing in your account. |
+| `notices-later` | Decide later |
+| `notices-later-note` | The notice stays and comes first again at the next unlock. |
+| `notices-saving` | Saving your answer |
+| `notices-not-saved-title` | Your answer was not saved |
+| `notices-not-saved-text` | The notice stays until an answer is saved. Answer again. If this keeps happening, check that this device has free space. |
+| `notices-changed` | The list of changes is different now. Read this one before you answer. |
+| `notices-bar` | { $count } change to the devices of your account waits for your answer. / { $count } changes to the devices of your account wait for your answer. |
+| `notices-bar-open` | View now |
+| `notices-unreadable-title` | The changes to your devices cannot be read |
+| `notices-unreadable-text` | A notice can say that a device was added to your account, or that this device was removed. Pigeon Swarm goes on only after it has read them. If this keeps happening, the data on this device may be damaged. |
+| `notices-unreadable-removed-text` | There may be other changes to your devices that cannot be shown now. |
+| `notices-reading` | Reading the notices |
+| `notices-help-saved` | Your answer is saved on this device. |
+| `notices-help-title` | If someone else has your recovery seed |
+| `notices-help-new-title` | Only a new account with a new seed protects you |
+| `notices-help-new-text` | Anyone who has your seed can use your account as you. Changing your password or removing a device does not end that. |
+| `notices-help-how-title` | How to make a new account |
+| `notices-help-how-text` | Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new folder, choose “Create a new account” and write down the new seed. Do not restore or link your old account: that would use the same seed again. |
+| `notices-help-old-title` | Your old account is not stopped |
+| `notices-help-old-text` | Whoever has the seed can still write to your contacts as you. Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one. |
+| `notices-not-built-help` | The full guide for a seed that may be exposed |
+| `first-run-unlock-removed-title` | This device was removed from your account. |
+| `first-run-unlock-removed-text` | Unlock to see the notice. |
+| `removed-read-bar` | This device was removed from your account. You can only read the messages stored on it. |
+| `removed-read-status` | Reading only |
+| `removed-read-pick` | Choose a chat to read it |
+| `removed-read-none-title` | There are no chats on this device |
+| `removed-read-none-text` | This device no longer gets new messages. |
+| `removed-read-requests` | Message requests may also be stored on this device. They are not shown here. |
+| `removed-state-title` | The state of this device cannot be read |
+| `removed-state-text` | Pigeon Swarm cannot tell whether this device still belongs to your account. It goes on only after it has read that. If this keeps happening, the data on this device may be damaged. |
+| `removed-delete-offer-title` | Account data on this device |
+| `removed-delete-offer-text` | You can delete it when you no longer need to read it. |
+| `removed-delete-action` | Delete the account data |
+| `removed-delete-title` | Delete the account data on this device? |
+| `removed-delete-body` | This deletes the messages, the message requests, the contacts and the keys of your account from this device. Pigeon Swarm cannot bring them back. |
+| `removed-delete-note` | This changes nothing in your account or on your other devices. The settings file stays here. It holds your language and the address of your node. |
+| `removed-delete-keep` | Keep it |
+| `removed-delete-busy-title` | Deleting the account data |
+| `removed-delete-busy-text` | Keep Pigeon Swarm open until this is done. |
+| `removed-delete-refused-title` | Nothing was deleted |
+| `removed-delete-partial-title` | The deletion did not finish |
+| `removed-delete-partial-text` | Some of the account data may be gone, and some may still be on this device. Try again. If this keeps happening, check that you can change the files in the profile folder. |
+| `removed-delete-left-title` | Something is left on this device |
+| `removed-delete-left-gone` | The files with your messages and your contacts were deleted from this device. |
+| `removed-delete-left-what` | What is left |
+| `removed-delete-left-entry` | An entry of this profile may still be in the key store of this computer. It holds no messages, and it opens nothing without the deleted files. |
+| `removed-delete-left-file` | A small file in the profile folder that says which key store was used. It holds no messages, and it opens nothing without the deleted files. |
+| `removed-delete-left-damaged` | A damaged file in the profile folder that Pigeon Swarm cannot use. An entry of this profile may still be in the key store of this computer. Trying again does not change this. To make a new account, use another profile folder. |
+| `removed-delete-done` | The account data was deleted from this device. |
+| `removed-stopped-title` | The account data in this folder is incomplete |
+| `removed-stopped-text` | The key file is here, but the file with the messages is not. A deletion that did not finish leaves this. If you moved the messages file away, this key file is the only one that opens it, and nothing can replace it. |
+| `removed-stopped-delete` | Delete what is left |
+
+## A device of a contact was removed or added
+
+Page `Contact devices`, drawn by `_nest/contact_devices.py`. When the list of a contact's devices loses
+or gains a device, the chat with that contact says so. The rules come from ADR 0011, section 2.6.4, merge
+list, point 6.6. The devices of the own account are another matter (the section above). An added
+device is drawn when the library reports it.
+
+| Frame | What it shows |
+| --- | --- |
+| `CD-01 one was removed` | The line at the end of the chat: what changed, what this device does now, and when it saw the change. The button that closes the line is not drawn in `CD-01` to `CD-03`. |
+| `CD-01b a message came after the line` | A new message goes under the line. The line does not move. |
+| `CD-01c no time is known` | A stored time is 0, because the clock could not be read. The sentence with the time is left out. |
+| `CD-02 several were removed` | One line with the number, and the time of the last removal. |
+| `CD-03 removed and added` | One line for each kind, each with its own number and time, the older one first. |
+| `CD-04 closed by a button` | The small button that closes the line, "Got it". |
+| `CD-04b two lines, keyboard focus` | Each line has its own button. The focus is on the first. |
+| `CD-04c not saved` | Closing the line failed. It stays and says so. |
+
+Rules of the lines:
+
+- **One line for each kind**, however many changes wait. The number of a removal is every removal that
+  waits: the notices that name a device and the count of the notice that names none. A line for each device
+  could fill the chat.
+- **The number is not a total.** It counts the device keys this device learned about since the last "Got it". A
+  phone that is linked again has a new key and counts again.
+- **A line stands at the end of the chat** when the chat opens, or when the change is learned while the chat is
+  open, so that it is seen. Later messages go under it. A change of the same kind that is learned while the
+  line is there changes its number and its time in place.
+- **It is quiet:** the device icon, grey text, no warning colour. Nothing has to be done about it. The list of
+  chats shows no mark for it, and it gives no notification.
+- **The time is the clock of this device** when it learned of the change, not when the change was made. The
+  client writes it after the sentence with `shell-time-day` and `shell-time-clock`. The sentence is left out
+  when any change in the number has no time (stored as 0), because the last one could then be another one.
+- **The mark of the contact does not change.** The identity key of the contact is the same, so the safety
+  number is the same: "Verified" stays, "Not verified" stays, and sending goes on. The line does not speak of
+  it, because the same chat can hold a changed key for another reason, and that has its own warning.
+- **Words the line never uses:** who made the change or why, when it was made, which device it was, that
+  messages were or were not read, that the contact is safe or in danger, how many devices there are now. It
+  does not say that earlier messages are gone: they stay.
+
+How a line ends (`CD-04`):
+
+- **The person presses "Got it".** Nothing else closes the line: no showing, scroll, focus or timeout, no Escape,
+  not leaving the chat, reading or sending a message, a lock, or closing the app. Only the deletion of the
+  contact or of its request takes it away too. A line that was not closed is there again after a restart,
+  with the same number and time. A closed line does not come back, and nothing keeps it.
+- **Each button closes its own line,** and only the changes that were in the drawn number. The app then
+  reads the list again and draws what is left, so a change learned in between stays.
+- **If the closing was not saved,** the line stays and says so (`CD-04c`). The app reads the list again before the
+  next press counts.
+- **Keyboard.** The buttons come after the messages and before the message box, the upper line first. Enter
+  and Space press them. After that the focus goes to the button of the other line, or to the message box.
+- **Screen reader.** The button is "Got it", described by the first sentence of its line.
+- **A double click closes one line.** A press counts only when it began 700 ms after the buttons last moved or
+  their number last changed, as in a notice about the own devices (`NOTES.md`, SEC-59): closing the lower
+  line moves the upper one into its place.
+
+Messages. `{ $name }` is the name the app shows for the contact, `{ $count }` is a number, and " / "
+separates the form for one from the form for the others. The Spanish text is in
+`design/client/_nest/msgreq_copy.py`. The build prints this table with
+`python3 -B design/client/_nest/contact_devices.py`.
+
+| Message | English |
+| --- | --- |
+| `shell-chat-device-removed` | A device was removed from { $name }’s account. / { $count } devices were removed from { $name }’s account. |
+| `shell-chat-device-removed-text` | Messages from that device are no longer accepted here. / Messages from those devices are no longer accepted here. |
+| `shell-chat-device-removed-seen` | Seen on this device on / The last removal was seen on this device on |
+| `shell-chat-device-added` | A device was added to { $name }’s account. / { $count } devices were added to { $name }’s account. |
+| `shell-chat-device-added-seen` | Seen on this device on / The last addition was seen on this device on |
+| `shell-chat-device-close` | Got it |
+| `shell-chat-device-close-failed` | This was not saved, so the line stays. Try again. |
 
 ## Keyboard and focus
 

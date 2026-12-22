@@ -19,9 +19,7 @@ use tokio::task::JoinHandle;
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::calls::Confirm;
-use crate::port::chat::{
-    AccountKey, ChatEvent, ContactName, ContactsCursor, Delivery, Route, SendRef,
-};
+use crate::port::chat::{AccountKey, ChatEvent, ContactsCursor, Delivery, Route, SendRef};
 
 /// The state of the runtime, shared by its tasks on its one thread.
 ///
@@ -108,9 +106,6 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_search: Vec<AccountHandle>,
     /// The card the person pasted last, read and not added yet.
     pub(super) last_card: Option<ContactCard>,
-    /// The usernames the contacts added by name were found by, in this
-    /// session: the name their row shows until they sign one.
-    pub(super) usernames: HashMap<AccountKey, ContactName>,
     /// The cards the contacts issued themselves, for the contacts added from
     /// a pasted card in this session. In memory only: never stored, never
     /// shown. A contact added by username has none.
@@ -161,7 +156,6 @@ impl<H: Account> ChatSession<H> {
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
-            usernames: HashMap::new(),
             cards: HashMap::new(),
             send_lock: Rc::new(Mutex::new(())),
             ends: HashMap::new(),

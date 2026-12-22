@@ -14,10 +14,10 @@ use crate::port::doubles::{PLANTED_NODE_ID, different_node, node_address, reache
 use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, SavedNode};
 
 /// The name and port of the entry node of the tests.
-const NAME: &str = "node.example.org:2049";
+pub(super) const NAME: &str = "node.example.org:2049";
 
 /// The stored address of the entry node of the tests.
-const STORED: &str =
+pub(super) const STORED: &str =
     "/dns/node.example.org/tcp/2049/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// The id another node answers with.
@@ -34,7 +34,7 @@ fn port(answer: PortAnswer) -> ShellEvent {
 }
 
 /// The entry node the settings file names.
-fn saved() -> SavedNode {
+pub(super) fn saved() -> SavedNode {
     SavedNode::new(
         node_address(STORED),
         NAME.to_owned(),
@@ -62,7 +62,7 @@ fn nodes_page(saved: Option<SavedNode>) -> (Shell, ShellEffect) {
 }
 
 /// As [`nodes_page`], over the shell `start`.
-fn nodes_page_over(start: Shell, saved: Option<SavedNode>) -> (Shell, ShellEffect) {
+pub(super) fn nodes_page_over(start: Shell, saved: Option<SavedNode>) -> (Shell, ShellEffect) {
     let mut shell = start;
     moved(&mut shell, user(UserEvent::SettingsPressed));
     let read = moved(
@@ -86,7 +86,7 @@ fn probed(answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>) -> S
 }
 
 /// As [`probed`], over the shell `start`.
-fn probed_over(
+pub(super) fn probed_over(
     start: Shell,
     answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>,
 ) -> Shell {
@@ -121,6 +121,28 @@ fn submit(shell: &mut Shell, typed: &str) -> ShellEffect {
         shell,
         user(UserEvent::NodeSubmitted(NodeEntry::typed(typed.to_owned()))),
     )
+}
+
+/// The Nodes page of `shell`, with no form open: the node `typed` is typed,
+/// reached, used and saved.
+pub(super) fn use_typed(shell: &mut Shell, typed: &str) {
+    open_form(shell);
+    let reach = submit(shell, typed);
+    moved(
+        shell,
+        port(PortAnswer::NodeReached {
+            op: op_of(&reach),
+            answer: Ok(reached_node(typed)),
+        }),
+    );
+    let save = moved(shell, user(UserEvent::NodeUsePressed));
+    moved(
+        shell,
+        port(PortAnswer::NodeSaved {
+            op: op_of(&save),
+            answer: Ok(()),
+        }),
+    );
 }
 
 #[test]

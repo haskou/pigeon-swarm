@@ -10,6 +10,7 @@
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
+use crate::text::profile::not_built as profile_not_built;
 use crate::text::shell::{home, link, not_built, notice};
 use crate::text::{Key, Named, NoArgs};
 
@@ -23,6 +24,7 @@ pub mod delete;
 pub mod history;
 pub mod language;
 pub mod nodes;
+pub mod profile;
 pub mod trust;
 
 /// One line of a notice or a row: a message with no name, or one with the
@@ -139,12 +141,6 @@ pub fn unreadable(count: usize) -> Counted {
     }
 }
 
-/// A search by the full username, with the part after the `#`: the account
-/// library has no reader for that part yet.
-pub const FULL_HANDLE: NotBuilt = NotBuilt {
-    what: not_built::FULL_HANDLE,
-};
-
 /// "Publish my username".
 pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
     what: not_built::PUBLISH_FLOW,
@@ -203,13 +199,6 @@ pub const NODES_CLOSED: NotBuilt = NotBuilt {
     what: not_built::NODES_CLOSED,
 };
 
-/// Saying on every screen, not only on the Nodes page, that a different node
-/// answered: the state comes from the chat runtime, which does not report it
-/// to the shell yet.
-pub const NODES_BANNER: NotBuilt = NotBuilt {
-    what: not_built::NODES_BANNER,
-};
-
 /// Linking a new device to the account, on the Devices page.
 pub const LINK_DEVICE: NotBuilt = NotBuilt {
     what: not_built::LINK_DEVICE,
@@ -227,9 +216,23 @@ pub const DEVICE_LINKED_NOTICE: NotBuilt = NotBuilt {
     what: not_built::DEVICE_LINKED_NOTICE,
 };
 
+/// Choosing, changing and removing a picture of the own profile.
+pub const UPLOAD_PICTURE: NotBuilt = NotBuilt {
+    what: profile_not_built::CHOOSE_PICTURE,
+};
+
+/// Showing the picture of a profile: the client never decodes a picture.
+pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
+    what: profile_not_built::RECEIVED_PICTURE,
+};
+
+/// "Change username" on the form that edits the profile.
+pub const CHANGE_USERNAME: NotBuilt = NotBuilt {
+    what: profile_not_built::CHANGE_USERNAME,
+};
+
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 19] = [
-    FULL_HANDLE,
+pub const NOT_BUILT: [NotBuilt; 20] = [
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
     chat::DELIVERED,
@@ -244,8 +247,10 @@ pub const NOT_BUILT: [NotBuilt; 19] = [
     NODES_FILE,
     NODES_ADMIN,
     NODES_CLOSED,
-    NODES_BANNER,
     LINK_DEVICE,
     REMOVE_DEVICE,
     DEVICE_LINKED_NOTICE,
+    UPLOAD_PICTURE,
+    RECEIVED_PICTURE,
+    CHANGE_USERNAME,
 ];

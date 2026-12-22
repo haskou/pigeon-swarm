@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notices of the main pane: an open that failed, and the messages from
-//! senders this device cannot name yet.
+//! The notices of the shell: an open that failed and the messages from senders
+//! this device cannot name yet, in the main pane; and the banner of every
+//! screen while another node answers for the saved one.
 
 use dioxus::prelude::*;
 
 use super::Fixed;
 use super::handlers::ShellControl;
+use super::parts::PersonNote;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
+use crate::components::dialog::inert;
 use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
 use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
+use crate::model::shell::strings::nodes::BANNER;
 use crate::model::shell::strings::{REQUESTS, UNNAMED, start_fault};
 use crate::port::chat::MessageText;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::UserText;
 use crate::text::common::words;
+use crate::text::history::settings::MENU_NODE;
 
 /// The notice of an open that failed, with "Try again" where a new open can
 /// mend it.
@@ -35,6 +40,29 @@ pub fn OpenNotice(link: Link) -> Element {
                     label: texts().plain(words::TRY_AGAIN),
                 }
                 Fixed { control: ShellControl::RetryStart }
+            }
+        }
+    }
+}
+
+/// The banner of every screen while another node answers at `name`, the name
+/// and port of the saved node. It has no close control. `way` says whether it
+/// has the button to the Nodes page: not on that page itself. While a dialog
+/// is open the button takes no focus and no press.
+#[component]
+pub fn OtherNodeBanner(name: UserText, way: bool, behind_dialog: bool) -> Element {
+    rsx! {
+        div { class: "tier-banner",
+            PersonNote { notice: BANNER, name }
+            if way {
+                div { class: "actions", "inert": inert(behind_dialog),
+                    ActionButton {
+                        form: ShellControl::BannerNodes.form().unwrap_or_default(),
+                        kind: ButtonKind::Neutral,
+                        label: texts().plain(MENU_NODE),
+                    }
+                    Fixed { control: ShellControl::BannerNodes }
+                }
             }
         }
     }

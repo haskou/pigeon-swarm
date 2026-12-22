@@ -21,17 +21,21 @@ use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::Chip;
 use crate::components::dialog::use_return;
 use crate::components::texts::texts;
-use crate::components::untrusted::Untrusted;
+use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
+use crate::model::shell::strings::RECEIVED_PICTURE;
 use crate::model::shell::strings::alias::remove_fault;
 use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
+use crate::model::shell::strings::profile::read_fault;
 use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
 use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line};
-use crate::model::shell::{Check, Details, Number, Unalias};
+use crate::model::shell::{Check, ContactProfile, Details, Number, Unalias};
 use crate::port::chat::{ContactLine, Trust};
+use crate::port::profile::PictureState;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::history::erase;
+use crate::text::profile::page as profile_key;
 use crate::text::shell::alias;
 use crate::text::shell::trust as key;
 use crate::text::{Key, Named, NoArgs, UserText};
@@ -85,7 +89,37 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool, unalias: U
                         Unbuilt { part: HELD_PROFILE }
                     }
                 }
+                ProfileCard { profile: details.profile.clone() }
                 Body { details, name, chosen, trust: row.trust, held }
+            }
+        }
+    }
+}
+
+/// The profile of the contact, as the account library verified it: the bio as
+/// text, and a marker when the profile holds a picture, which the client never
+/// draws. Nothing while it is read, or when the library holds none.
+#[component]
+fn ProfileCard(profile: ContactProfile) -> Element {
+    match profile {
+        ContactProfile::NotAsked | ContactProfile::None => rsx! {},
+        ContactProfile::Loading(_) => rsx! {
+            p { class: "details-loading", "{texts().plain(profile_key::LOADING)}" }
+        },
+        ContactProfile::Failed(fault) => rsx! {
+            NoticeBox { notice: read_fault(fault) }
+        },
+        ContactProfile::Held(view) => {
+            let picture = matches!(view.avatar, PictureState::Present)
+                || matches!(view.banner, PictureState::Present);
+            rsx! {
+                if !view.bio.is_empty() {
+                    MessageBody { text: UserText::new(view.bio.text().to_owned()) }
+                }
+                if picture {
+                    // Not built yet: show the picture of a profile.
+                    Unbuilt { part: RECEIVED_PICTURE }
+                }
             }
         }
     }

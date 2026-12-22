@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat port that add a contact: the own card, the search by
-//! name, the read of a pasted card, and the two adds.
+//! username or full username, the read of a pasted card, and the two adds.
 //!
 //! Nothing the UI hands back is trusted as an account: a search keeps the
 //! entries it found and a read keeps the card it read, and an add names one
@@ -17,7 +17,7 @@
 //! it.
 
 use pigeon_sdk::messenger::AddedContact;
-use pigeon_sdk::profile::username::AccountHandle;
+use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
 use pigeon_sdk::{ContactCard, Handle, LocalContactName, NodeRoles, lowercase_hex};
 
 use super::super::connector;
@@ -42,22 +42,57 @@ pub(super) async fn own_card(shared: &SharedState) -> Result<CardText, CardFault
     Ok(CardText::new(card.to_text()))
 }
 
-/// The port call `search`. A full username, with the part after the `#`, is
-/// not searched: the library has no parser of that part yet.
+/// What a search asks the library for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked<'a> {
+    /// The holder of a full username, as typed: the one reader of that form
+    /// is the library.
+    Full(&'a str),
+    /// The accounts of a username, without the spaces around it.
+    Name(&'a str),
+}
+
+/// What the search `typed` asks for: only a full username has a `#`.
+fn asked_of(typed: &SearchText) -> Asked<'_> {
+    let text = typed.as_text();
+    if text.contains('#') {
+        Asked::Full(text)
+    } else {
+        Asked::Name(text.trim())
+    }
+}
+
+/// The accounts that hold a full username now. An account that withdrew it is
+/// not one: nobody has that username, and the library adds no such account.
+fn holders(lookup: HandleLookup) -> Vec<AccountHandle> {
+    let HandleLookup::Accounts(accounts) = lookup else {
+        return Vec::new();
+    };
+    accounts
+        .into_iter()
+        .filter_map(|account| match account {
+            LookedUp::Found(entry) => Some(entry),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The port call `search`.
 pub(super) async fn search(
     shared: &SharedState,
     typed: &SearchText,
 ) -> Result<Vec<Found>, FindFault> {
-    if typed.as_text().contains('#') {
-        return Err(FindFault::FullHandle);
-    }
     let (handle, node) = base(shared).ok_or(FindFault::Closed)?;
     let network = connector::public_network().ok_or(FindFault::Unclassified)?;
     let roles = roles_of(&node).ok_or(FindFault::Unclassified)?;
-    let entries = handle
-        .search_usernames(&network, &roles, typed.as_text())
-        .await
-        .map_err(|error| find_fault(&error))?;
+    let entries = match asked_of(typed) {
+        Asked::Full(text) => handle
+            .find_full_handle(&network, &roles, text)
+            .await
+            .map(holders),
+        Asked::Name(name) => handle.search_usernames(&network, &roles, name).await,
+    }
+    .map_err(|error| find_fault(&error))?;
     let found = entries.iter().map(found_of).collect();
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.last_search = entries;
@@ -144,11 +179,8 @@ pub(super) async fn add_found(shared: &SharedState, key: AccountKey) -> Result<A
     };
     fetch_name(&base.handle, None).await;
     let username = ContactName::chosen(entry.name.as_str().to_owned());
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.usernames.insert(key, username.clone());
-    }
     let route = route_of(shared, key);
-    finish(shared, &base.handle, key, &added, Some(username), route).await
+    finish(&base.handle, key, &added, Some(username), route).await
 }
 
 /// The port call `add_card`: the account `key` of the last card read.
@@ -171,7 +203,7 @@ pub(super) async fn add_card(shared: &SharedState, key: AccountKey) -> Result<Ad
     };
     fetch_name(&base.handle, Some(&card)).await;
     let route = route_of(shared, key);
-    finish(shared, &base.handle, key, &added, None, route).await
+    finish(&base.handle, key, &added, None, route).await
 }
 
 /// Keeps the contact the library just added under `key`, with the card it
@@ -203,10 +235,9 @@ async fn hold(
 }
 
 /// The answer of an add: the row of the contact with the name the list shows
-/// for it (the name of the user first, else the name it signed or was found
-/// by), the trust the library stores now, and the safety number.
+/// for it (the name of the user first, else the name it signed or the username
+/// it was added by), the trust the library stores now, and the safety number.
 async fn finish(
-    shared: &SharedState,
     handle: &Handle,
     key: AccountKey,
     added: &AddedContact,
@@ -221,7 +252,7 @@ async fn finish(
         .await
         .map_or_else(|_| trust_read(added.trust()), trust_read);
     let hex = lowercase_hex(account.as_bytes());
-    let known = name_of(shared, handle, key, &account, &hex).await;
+    let known = name_of(handle, &account, username.as_ref(), &hex).await;
     // A contact held already may carry a name of the user's own: the card
     // shows the name the list shows.
     let local = handle.contact_local_name(&account).await.ok().flatten();

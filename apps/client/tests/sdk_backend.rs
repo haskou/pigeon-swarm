@@ -24,7 +24,7 @@ use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{
     PROFILE_DATABASE_FILE, SdkFirstRunBackend, stored_node,
 };
-use pigeon_client::port::chat::ChatBackend;
+use pigeon_client::port::chat::HistoryPort;
 use pigeon_client::port::first_run::{
     CharacterPlace, CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend,
     GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry,

@@ -15,7 +15,7 @@ use crate::backend::chat::account::Account;
 use crate::backend::chat::adding::card_of_text;
 use crate::backend::chat::adding::tests::CARD_TEXT;
 use crate::backend::chat::session::{ChatSession, SendTrack};
-use crate::port::chat::{AccountKey, ContactName, DeleteFault, Delivery, SendRef};
+use crate::port::chat::{AccountKey, DeleteFault, Delivery, SendRef};
 
 #[test]
 fn a_closed_account_is_closed() {
@@ -122,9 +122,6 @@ fn card_of(byte: u8) -> ContactCard {
 /// A session that holds `contact` in every map a deletion lets go of.
 fn hold(session: &mut ChatSession<Idle>, contact: u8) {
     let key = key(contact);
-    session
-        .usernames
-        .insert(key, ContactName::chosen(format!("contact-{contact}")));
     session.cards.insert(key, card_of(contact));
     session.ends.insert(key, 5);
     session.resend_due.insert(key);
@@ -146,7 +143,6 @@ fn a_deleted_contact_leaves_no_trace_in_memory_and_the_others_stay() {
     hold(&mut session, 2);
     session.last_card = Some(card_of(1));
     forget(&mut session, key(1));
-    assert_eq!(session.usernames.keys().collect::<Vec<_>>(), [&key(2)]);
     assert_eq!(session.cards.keys().collect::<Vec<_>>(), [&key(2)]);
     assert_eq!(session.ends.keys().collect::<Vec<_>>(), [&key(2)]);
     assert_eq!(session.resend_due.iter().collect::<Vec<_>>(), [&key(2)]);

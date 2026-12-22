@@ -130,7 +130,9 @@ fn a_chat_row_opens_the_conversation_of_its_contact_and_reads_its_newest_page() 
         [
             ChatCall::NextEvent,
             ChatCall::Page(crate::port::doubles::chat::key(1), None),
+            ChatCall::OwnDevices,
             ChatCall::Page(crate::port::doubles::chat::key(2), None),
+            ChatCall::OwnDevices,
         ]
     );
     let html = run.html();

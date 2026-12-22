@@ -7,6 +7,8 @@
 //! The tests run on a paused clock: time moves only when every task waits, so
 //! each instant is exact and no load of the host changes a result.
 
+mod own_node;
+
 use std::future::Future;
 use std::time::Duration;
 

@@ -2,7 +2,7 @@
 //! Deleting the history of one chat: the list, the confirmation, the call,
 //! and what shows after it. Nothing is deleted before the confirmation.
 
-use super::conversation::{chatting, conversation, listed};
+use super::conversation::{chatting, conversation, holding, listed};
 use super::{moved, op, refused};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, PortAnswer, Refusal, Shell, ShellEffect,
@@ -295,6 +295,24 @@ fn a_deletion_that_worked_makes_room_so_every_notice_of_a_full_history_goes() {
             .map(crate::port::chat::MessageText::as_text),
         Some("kept")
     );
+}
+
+#[test]
+fn a_deletion_forgets_the_sends_and_the_lines_of_that_chat_and_keeps_what_was_typed() {
+    let (shell, op) = deleting();
+    let mut shell = holding(holding(shell, 1), 2);
+    let before = shell.clone();
+    moved(&mut shell, deleted(op, 1, Ok(())));
+    assert!(!shell.sends.contains_key(&key(1)));
+    assert!(!shell.unplaced.contains_key(&key(1)));
+    assert!(!shell.local.contains_key(&key(1)));
+    // The text in the box and the text of the failed row are not history.
+    assert_eq!(shell.composers, before.composers);
+    assert_eq!(shell.pending, before.pending);
+    // Nothing of the chat with Bruno goes.
+    assert_eq!(shell.sends.get(&key(2)), before.sends.get(&key(2)));
+    assert_eq!(shell.unplaced.get(&key(2)), before.unplaced.get(&key(2)));
+    assert_eq!(shell.local.get(&key(2)), before.local.get(&key(2)));
 }
 
 #[test]

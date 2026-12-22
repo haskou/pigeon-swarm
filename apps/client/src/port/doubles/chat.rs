@@ -7,23 +7,36 @@
 //! calls it saw. When it is dropped it says so in a [`DropRecord`], with the
 //! number of calls it had seen by then, so a test can prove that no call came
 //! after the drop.
+//!
+//! A double made by [`ChatDouble::bounded`] also keeps the messages of each
+//! chat and refuses a send once a chat is full, as the account library does.
+
+mod contacts;
+mod history;
+mod kept;
+mod session;
+mod talk;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::port::chat::{
-    AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
-    ChatBackend, ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault,
-    FindFault, Findable, Found, ListFault, LocalNameText, Me, NumberFault, PasteFault, PastedCard,
-    PortFuture, SafetyNumber, SearchText, StartFault, StartReport, Trust, TypedNumber,
+    AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
+    ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found,
+    ListFault, LocalNameText, Me, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
+    StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
     SendFault, SendOutcome, SendRef,
 };
 use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
+use crate::port::profile::{
+    PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
+};
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
+use kept::KeptChats;
 
 /// The account key with every byte `byte`.
 pub(crate) const fn key(byte: u8) -> AccountKey {
@@ -161,6 +174,17 @@ pub(crate) fn device(digit: u8, state: DeviceState, this_device: bool) -> Device
     }
 }
 
+/// A published profile with no picture, named `name`, with the bio `bio`.
+pub(crate) fn profile(name: &str, bio: &str) -> ProfileView {
+    ProfileView {
+        name: ProfileName::new(name.to_owned()),
+        bio: ProfileBio::new(bio.to_owned()),
+        avatar: PictureState::Absent,
+        banner: PictureState::Absent,
+        published: true,
+    }
+}
+
 /// What a [`ChatDouble`] answers.
 #[derive(Debug, Clone)]
 pub(crate) struct ChatScript {
@@ -208,6 +232,12 @@ pub(crate) struct ChatScript {
     pub(crate) keep: Result<(), KeepFault>,
     /// The answer of `own_devices`.
     pub(crate) devices: Result<Vec<DeviceRow>, DevicesFault>,
+    /// The answer of `own_profile`.
+    pub(crate) own_profile: Result<Option<ProfileView>, ProfileFault>,
+    /// The answer of `publish_profile`.
+    pub(crate) published: Result<ProfileView, ProfileFault>,
+    /// The answer of `contact_profile` and `refresh_contact_profile`.
+    pub(crate) contact_profile: Result<Option<ProfileView>, ProfileFault>,
 }
 
 impl ChatScript {
@@ -241,6 +271,9 @@ impl ChatScript {
             }),
             keep: Ok(()),
             devices: Ok(vec![device(1, DeviceState::Active, true)]),
+            own_profile: Ok(Some(profile("Sam Rivera", "Coffee, long walks."))),
+            published: Ok(profile("Sam Rivera", "Coffee, long walks.")),
+            contact_profile: Ok(None),
         }
     }
 }
@@ -288,6 +321,14 @@ pub(crate) enum ChatCall {
     SetKeep(Option<KeepNewest>),
     /// `own_devices`.
     OwnDevices,
+    /// `own_profile`.
+    OwnProfile,
+    /// `publish_profile`, with what was typed.
+    PublishProfile(ProfileEntry),
+    /// `contact_profile`, with the account.
+    ContactProfile(AccountKey),
+    /// `refresh_contact_profile`, with the account.
+    RefreshContactProfile(AccountKey),
     /// `lock`.
     Lock,
 }
@@ -310,6 +351,10 @@ pub(crate) struct ChatDouble {
     calls: Rc<RefCell<Vec<ChatCall>>>,
     /// Where the drop is recorded.
     record: Rc<DropRecord>,
+    /// The chats it keeps, when it has a bound. They answer the reads, the
+    /// sends, the deletions of the history and the space it takes in the place
+    /// of the script.
+    kept: Option<KeptChats>,
 }
 
 impl ChatDouble {
@@ -319,12 +364,26 @@ impl ChatDouble {
             script: RefCell::new(script),
             calls: Rc::new(RefCell::new(Vec::new())),
             record: Rc::new(DropRecord::default()),
+            kept: None,
         }
     }
 
     /// A double whose runtime opens with no contact.
     pub(crate) fn opened() -> Self {
         Self::new(ChatScript::opened())
+    }
+
+    /// A double whose runtime opens with no contact and whose chats hold at
+    /// most `bound` messages each; the chat with `account` holds `held`.
+    pub(crate) fn bounded(bound: usize, account: AccountKey, held: usize) -> Self {
+        let mut double = Self::opened();
+        double.kept = Some(KeptChats::with(bound, account, held));
+        double
+    }
+
+    /// How many messages the chat with `account` holds: none without a bound.
+    pub(crate) fn held(&self, account: AccountKey) -> usize {
+        self.kept.as_ref().map_or(0, |kept| kept.held(account))
     }
 
     /// Changes the script.
@@ -356,159 +415,5 @@ impl Drop for ChatDouble {
     fn drop(&mut self) {
         self.record.dropped.set(true);
         self.record.calls_at_drop.set(self.calls.borrow().len());
-    }
-}
-
-impl ChatBackend for ChatDouble {
-    fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
-        self.record(ChatCall::Start);
-        let script = self.script.borrow();
-        if script.hold_start {
-            return Box::pin(std::future::pending());
-        }
-        Box::pin(std::future::ready(script.start.clone()))
-    }
-
-    fn next_event(&self) -> PortFuture<Option<ChatEvent>> {
-        self.record(ChatCall::NextEvent);
-        let mut script = self.script.borrow_mut();
-        match script.events.pop_front() {
-            Some(event) => Box::pin(std::future::ready(Some(event))),
-            None if script.hold => Box::pin(std::future::pending()),
-            None => Box::pin(std::future::ready(None)),
-        }
-    }
-
-    fn contacts(
-        &self,
-        after: Option<ContactsCursor>,
-        at_least: usize,
-    ) -> PortFuture<Result<ContactPage, ListFault>> {
-        self.record(ChatCall::Contacts(after, at_least));
-        let answer = self.script.borrow().contacts.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn own_card(&self) -> PortFuture<Result<CardText, CardFault>> {
-        self.record(ChatCall::OwnCard);
-        let answer = self.script.borrow().card.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>> {
-        self.record(ChatCall::Search(typed.clone()));
-        let answer = self.script.borrow().search.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
-        self.record(ChatCall::AddFound(account));
-        let answer = self.script.borrow().add.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn read_card(&self, pasted: &PastedCard) -> PortFuture<Result<CardFound, PasteFault>> {
-        self.record(ChatCall::ReadCard(pasted.clone()));
-        let answer = self.script.borrow().read.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
-        self.record(ChatCall::AddCard(account));
-        let answer = self.script.borrow().add.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>> {
-        self.record(ChatCall::SafetyNumber(account));
-        let answer = self.script.borrow().number.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn verify(
-        &self,
-        account: AccountKey,
-        typed: &TypedNumber,
-    ) -> PortFuture<Result<Trust, NumberFault>> {
-        self.record(ChatCall::Verify(account, typed.clone()));
-        let answer = self.script.borrow().verify;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn page(
-        &self,
-        account: AccountKey,
-        older: Option<HistoryPosition>,
-    ) -> PortFuture<Result<HistorySlice, HistoryFault>> {
-        self.record(ChatCall::Page(account, older));
-        let answer = self.script.borrow().page.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn send(
-        &self,
-        account: AccountKey,
-        text: MessageText,
-    ) -> PortFuture<Result<SendOutcome, SendFault>> {
-        self.record(ChatCall::Send(account, text));
-        let answer = self.script.borrow().send.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
-        self.record(ChatCall::Delivery(send));
-        let answer = self.script.borrow().delivery;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
-        self.record(ChatCall::DeleteHistory(account));
-        let answer = self.script.borrow().delete;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
-        self.record(ChatCall::DeleteContact(account));
-        let answer = self.script.borrow().delete_contact;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn set_alias(
-        &self,
-        account: AccountKey,
-        name: &LocalNameText,
-    ) -> PortFuture<Result<(), AliasFault>> {
-        self.record(ChatCall::SetAlias(account, name.clone()));
-        let answer = self.script.borrow().alias;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>> {
-        self.record(ChatCall::ClearAlias(account));
-        let answer = self.script.borrow().unalias;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {
-        self.record(ChatCall::HistorySpace);
-        let answer = self.script.borrow().space;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
-        self.record(ChatCall::SetKeep(keep));
-        let answer = self.script.borrow().keep;
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
-        self.record(ChatCall::OwnDevices);
-        let answer = self.script.borrow().devices.clone();
-        Box::pin(std::future::ready(answer))
-    }
-
-    fn lock(&self) -> PortFuture<()> {
-        self.record(ChatCall::Lock);
-        Box::pin(std::future::ready(()))
     }
 }

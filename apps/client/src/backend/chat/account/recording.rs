@@ -55,6 +55,8 @@ struct State {
     rotation_work: Cell<Duration>,
     /// Opening an inbox fails.
     publish_refused: Cell<bool>,
+    /// The error of the next opening of an inbox, once.
+    next_publish: RefCell<Option<HandleError>>,
 }
 
 /// The recording double. Clones share what it saw.
@@ -77,6 +79,11 @@ impl Recording {
     /// Every opening of an inbox fails from now on.
     pub(super) fn refuse_publish(&self) {
         self.0.publish_refused.set(true);
+    }
+
+    /// The next opening of an inbox fails with `error`, and only that one.
+    pub(super) fn fail_next_publish(&self, error: HandleError) {
+        *self.0.next_publish.borrow_mut() = Some(error);
     }
 
     /// Every call so far, in order.
@@ -144,8 +151,11 @@ impl Account for Recording {
     ) -> impl Future<Output = Result<u8, HandleError>> {
         self.record(Call::PublishInbox);
         let refused = self.0.publish_refused.get();
+        let failure = self.0.next_publish.borrow_mut().take();
         async move {
-            if refused {
+            if let Some(error) = failure {
+                Err(error)
+            } else if refused {
                 Err(HandleError::Busy)
             } else {
                 Ok(INBOX)

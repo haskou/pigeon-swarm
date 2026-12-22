@@ -46,13 +46,11 @@ fn the_number_stays_when_the_settings_open_and_the_account_page_is_chosen() {
     let number = account_number("4HTD 9P2K XW6M R3QA");
     let mut shell = listed().with_account_number(Some(number.clone()));
     moved(&mut shell, user(UserEvent::SettingsPressed));
-    let before = shell.next_op;
     let effect = moved(
         &mut shell,
         user(UserEvent::SettingsPagePressed(Page::Account)),
     );
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell.next_op, before);
+    assert!(matches!(effect, ShellEffect::LoadProfile { .. }));
     assert_eq!(shell.account_number, Some(number));
     assert_eq!(
         shell.settings.map(|settings| settings.page),

@@ -41,7 +41,7 @@ pub enum FindPlaced {
 pub const fn find_fault(fault: FindFault) -> FindPlaced {
     match fault {
         FindFault::Format => FindPlaced::Help(add::FIND_FORMAT_HELP),
-        FindFault::FullHandle => FindPlaced::Help(add::FIND_FULL_HANDLE_HELP),
+        FindFault::Suffix => FindPlaced::Help(add::FIND_SUFFIX_HELP),
         FindFault::NotComplete | FindFault::Unclassified => FindPlaced::Note(Notice::warn(
             add::FIND_NOT_COMPLETE_TITLE,
             notice::TRY_AGAIN_TEXT,

@@ -15,16 +15,18 @@ use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
-    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, Pending,
-    RunSend, SendTicket, Shell,
+    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, Outcome,
+    Pending, PortAnswer, RunSend, SendTicket, Shell, ShellEffect, ShellEvent,
 };
 use crate::port::chat::{
     ContactLine, ContactName, Delivery, Direction, HistoryFault, MAX_MESSAGE_BYTES, MessageText,
     NotDeliveredWhy, SendFault, Trust,
 };
+use crate::port::devices::DeviceState;
 use crate::port::doubles::chat::{
-    ChatCall, at, contact, held_only, key, line, me, number, send_ref, sent_at,
+    ChatCall, at, contact, device, held_only, key, line, me, number, send_ref, sent_at, slice,
 };
+use crate::port::first_run::Tier;
 use crate::screens::shell::FixedOffset;
 use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
@@ -33,6 +35,7 @@ use crate::test_probes::{
     assert_takes_nothing_from_outside, classes_of, has_rule_for, marked_parts, rule_body,
     without_comments,
 };
+use crate::text::Language;
 use crate::text::shell::chat;
 
 /// 12 November 2026, 09:05 UTC, in milliseconds.
@@ -233,6 +236,39 @@ fn states_of_every_variant() -> Vec<(String, Shell)> {
     states
 }
 
+/// The conversation of [`talking`] opened and read, on an account whose devices
+/// are in `states`, this one first.
+fn on_devices(states: &[DeviceState]) -> Shell {
+    let rows = (1..)
+        .zip(states)
+        .map(|(digit, state)| device(digit, *state, digit == 1))
+        .collect();
+    let mut shell = talking();
+    let Main::Conversation(chat) = &mut shell.main else {
+        panic!("a conversation");
+    };
+    let lines = std::mem::take(&mut chat.lines).into_values().collect();
+    chat.loading_newest = true;
+    let page = PortAnswer::PageLoaded {
+        with: key(1),
+        older: None,
+        answer: Ok(slice(lines)),
+    };
+    let Outcome::Moved(ShellEffect::LoadDevices { op }) = shell.apply(ShellEvent::Port(page))
+    else {
+        panic!("the devices are not read");
+    };
+    let loaded = PortAnswer::DevicesLoaded {
+        op,
+        answer: Ok(rows),
+    };
+    assert_eq!(
+        shell.apply(ShellEvent::Port(loaded)),
+        Outcome::Moved(ShellEffect::None)
+    );
+    shell
+}
+
 /// Every state of a conversation, by name.
 pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = vec![
@@ -246,6 +282,10 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         ),
         ("talking".to_owned(), talking()),
         ("three sends".to_owned(), three_sends()),
+        (
+            "talking, with another device".to_owned(),
+            on_devices(&[DeviceState::Active, DeviceState::Active]),
+        ),
         (
             "sending".to_owned(),
             pending(three_sends(), 0, "fourth", None),
@@ -314,14 +354,20 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
 }
 
 #[test]
-fn chat_details_opens_the_details_of_the_contact_with_no_call() {
+fn chat_details_opens_the_details_of_the_contact_and_reads_only_its_profile() {
     let mut run = Run::at(talking());
     assert!(run.press(ShellControl::ChatDetails));
     assert_eq!(
         run.model().main,
-        Main::Contact(crate::model::shell::Details::of(key(1)))
+        Main::Contact(crate::model::shell::Details {
+            profile: crate::model::shell::ContactProfile::None,
+            ..crate::model::shell::Details::of(key(1))
+        })
     );
-    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::RefreshContactProfile(key(1))]
+    );
     assert!(
         run.html()
             .contains("<h2 class=\"details-name\"><bdi>Ada</bdi></h2>"),
@@ -1486,4 +1532,49 @@ fn an_empty_conversation_shows_the_intro_card() {
     }
     let talking = Run::at(talking()).html();
     assert!(!talking.contains("intro-card"), "{talking}");
+}
+
+// ---- the messages of another own device ------------------------------------
+
+/// The line about the messages of the other devices, in each language.
+const OTHER_DEVICES: [(Language, &str); 2] = [
+    (
+        Language::ENGLISH,
+        "Messages that you send from another of your devices are not shown here yet. Messages from before this device was added are not shown either.",
+    ),
+    (
+        Language::SPANISH,
+        "Los mensajes que envías desde otro de tus dispositivos todavía no se muestran aquí. Tampoco los anteriores a que añadieras este dispositivo.",
+    ),
+];
+
+/// `shell` drawn in `language`, with the messages of the client.
+fn drawn_in(shell: Shell, language: Language) -> String {
+    Run::in_language(
+        shell,
+        super::held(),
+        Some(Tier::SystemLogin),
+        UtcOffset::UTC,
+        crate::test_probes::catalogue().0,
+        language,
+    )
+    .html()
+}
+
+#[test]
+fn with_two_active_devices_the_chat_says_what_it_does_not_show() {
+    for (language, line) in OTHER_DEVICES {
+        let shell = on_devices(&[DeviceState::Active, DeviceState::Active]);
+        let html = drawn_in(shell, language);
+        assert_eq!(html.matches(line).count(), 1, "{language:?}: {html}");
+    }
+}
+
+#[test]
+fn with_one_active_device_the_chat_says_nothing_of_other_devices() {
+    for (language, line) in OTHER_DEVICES {
+        let html = drawn_in(on_devices(&[DeviceState::Active]), language);
+        assert!(html.contains("class=\"conversation\""), "{html}");
+        assert!(!html.contains(line), "{language:?}: {html}");
+    }
 }

@@ -4,8 +4,8 @@
 
 use super::{moved, op, refused, reload, report};
 use crate::model::shell::{
-    AddFlow, AddPhase, Check, Details, Main, Number, Op, PortAnswer, Refusal, Shell, ShellEffect,
-    ShellEvent, UserEvent, Way,
+    AddFlow, AddPhase, Check, ContactProfile, Details, Main, Number, Op, PortAnswer, Refusal,
+    Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{ContactPage, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{added, contact, key, number};
@@ -48,6 +48,7 @@ fn details(number: Number, check: Check) -> Shell {
             account: key(1),
             number,
             check,
+            ..Details::of(key(1))
         }),
         ..open()
     }
@@ -82,11 +83,19 @@ fn check_of(shell: &Shell) -> Check {
 }
 
 #[test]
-fn a_row_opens_the_details_of_its_contact_with_nothing_computed() {
+fn a_row_opens_the_details_of_its_contact_and_only_reads_its_profile() {
     let mut shell = open();
     let effect = moved(&mut shell, user(UserEvent::ContactPressed(key(1))));
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell.main, Main::Contact(Details::of(key(1))));
+    let ShellEffect::LoadContactProfile { op, .. } = effect else {
+        panic!("no read of the profile in {effect:?}");
+    };
+    assert_eq!(
+        shell.main,
+        Main::Contact(Details {
+            profile: ContactProfile::Loading(op),
+            ..Details::of(key(1))
+        })
+    );
 }
 
 #[test]
@@ -135,6 +144,7 @@ fn verify_in_the_details_computes_the_number_and_opens_the_form() {
                 account: key(1),
                 number: Number::Loading(op(0)),
                 check: Check::Typing,
+                ..Details::of(key(1))
             })
         );
     }
@@ -167,6 +177,7 @@ fn the_number_computed_is_shown_and_one_nobody_asked_for_is_refused() {
             account: key(1),
             number: Number::Shown(number()),
             check: Check::Typing,
+            ..Details::of(key(1))
         })
     );
     assert_eq!(

@@ -144,6 +144,7 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
                 account: key(1),
                 number: Number::Shown(number()),
                 check,
+                ..Details::of(key(1))
             });
             Run::at(shell).html()
         });

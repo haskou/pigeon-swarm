@@ -21,8 +21,10 @@ use super::calls::{base, roles_of};
 use super::list::read_contacts;
 use super::mapping::{findable, start_fault};
 use super::session::SharedState;
-use super::{inbox, tick};
-use crate::port::chat::{AccountKey, ContactName, ListFault, Me, StartFault, StartReport};
+use super::{inbox, own_node, tick};
+use crate::port::chat::{
+    AccountKey, ContactName, ListFault, Me, NodeAnswer, StartFault, StartReport,
+};
 
 /// The port call `start`.
 pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFault> {
@@ -89,7 +91,8 @@ async fn recheck<A: Account>(
     Ok(())
 }
 
-/// The inbox: the one this account opened already, or a new one.
+/// The inbox: the one this account opened already, or a new one. A new one
+/// tells the UI which node answered.
 async fn open_inbox<A: Account>(
     shared: &SharedState<A>,
     account: &A,
@@ -104,10 +107,16 @@ async fn open_inbox<A: Account>(
     if let Some(rid) = held {
         return Ok(rid);
     }
-    let rid = account
-        .publish_inbox(network, roles)
-        .await
-        .map_err(|error| start_fault(&error))?;
+    let rid = match account.publish_inbox(network, roles).await {
+        Ok(rid) => rid,
+        Err(error) => {
+            if own_node::another_answered(&error) {
+                own_node::tell(shared, NodeAnswer::Another);
+            }
+            return Err(start_fault(&error));
+        }
+    };
+    own_node::tell(shared, NodeAnswer::Itself);
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.rid = Some(rid);
     }

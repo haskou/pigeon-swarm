@@ -2,15 +2,19 @@
 //! The conversation: how it opens, how its pages fill it, what the runtime
 //! changes in it, and how it closes.
 
+use std::collections::BTreeMap;
+
 use super::{moved, refused, reload};
 use crate::model::shell::{
-    AddFlow, AddPhase, Check, Conversation, Details, Main, PortAnswer, Refusal, Shell, ShellEffect,
+    AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactProfile, Conversation, Details,
+    LocalLine, Main, Origin, Pending, PortAnswer, Refusal, RunSend, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
+    ChatEvent, ContactPage, Delivery, Direction, HistoryFault, HistorySlice, LinkState,
+    MessageText, SendFault,
 };
-use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, slice};
+use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, send_ref, slice};
 
 /// An open shell whose side column holds Ada (1) and Bruno (2).
 pub(super) fn listed() -> Shell {
@@ -46,6 +50,51 @@ pub(super) fn conversation(shell: &Shell) -> &Conversation {
         Main::Conversation(conversation) => conversation,
         Main::Home | Main::Contact(_) => panic!("no conversation is open: {:?}", shell.main),
     }
+}
+
+/// `shell` with one of everything it can keep for the chat with `byte`: a
+/// send at its place, one whose place is not known, a line of this session,
+/// a failed row, and a composer with a text in its box.
+pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
+    let text = |text: &str| MessageText::new(text.to_owned());
+    let run = |number: u64, typed: &str| RunSend {
+        send: send_ref(number),
+        delivery: Delivery::Waiting,
+        text: text(typed),
+    };
+    shell
+        .sends
+        .insert(key(byte), BTreeMap::from([(at(0), run(1, "placed"))]));
+    shell.unplaced.insert(key(byte), vec![run(2, "not placed")]);
+    shell.local.insert(
+        key(byte),
+        vec![LocalLine {
+            direction: Direction::Received,
+            text: text("not stored"),
+            delivery: None,
+        }],
+    );
+    shell.pending.insert(
+        key(byte),
+        vec![Pending {
+            ticket: SendTicket::new(u64::from(byte)),
+            origin: Origin::Typed,
+            text: text("not sent"),
+            after: Some(at(0)),
+            known: true,
+            source: None,
+            failed: Some(SendFault::NotSent),
+        }],
+    );
+    shell.composers.insert(
+        key(byte),
+        Composer {
+            phase: ComposerPhase::Ready,
+            form: 4,
+            refill: Some(text("typed")),
+        },
+    );
+    shell
 }
 
 /// The page answer for `byte`.
@@ -92,8 +141,17 @@ fn the_row_of_the_open_chat_reads_nothing_again() {
 fn chat_details_opens_the_details_of_the_contact_of_the_chat() {
     let mut shell = chatting(listed(), 2, slice(vec![]));
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::DetailsPressed));
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell.main, Main::Contact(Details::of(key(2))));
+    let ShellEffect::LoadContactProfile { op, account, fetch } = effect else {
+        panic!("no read of the profile in {effect:?}");
+    };
+    assert_eq!((account, fetch), (key(2), true));
+    assert_eq!(
+        shell.main,
+        Main::Contact(Details {
+            profile: ContactProfile::Loading(op),
+            ..Details::of(key(2))
+        })
+    );
 }
 
 #[test]

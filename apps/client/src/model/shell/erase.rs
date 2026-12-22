@@ -8,6 +8,7 @@
 //! conversation of that chat opens, empty, with the text that was typed for it
 //! still in its box; a deletion asked from the details stays on the details.
 
+use super::conversation::Forget;
 use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::AccountKey;
 use crate::port::space::ClearFault;
@@ -172,10 +173,7 @@ pub(super) fn deleted(
 fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone().with_room_made(None);
     next.erase = None;
-    next.deleted = Some(with);
-    next.sends.remove(&with);
-    next.unplaced.remove(&with);
-    next.local.remove(&with);
+    next.forget_chat(with, Forget::History);
     if matches!(&next.main, Main::Contact(details) if details.account == with) {
         return (next, ShellEffect::None);
     }

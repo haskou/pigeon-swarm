@@ -28,6 +28,7 @@ pub(super) fn details(trust: Trust, number: Number, check: Check) -> Shell {
             account: key(1),
             number,
             check,
+            ..Details::of(key(1))
         }),
         ..open_with(me("Sam", "sam"), vec![ada(trust)], 0)
     }
@@ -115,7 +116,11 @@ fn send_a_message_opens_the_conversation_and_reads_its_newest_page() {
     assert_eq!(chat.with, key(1));
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::Page(key(1), None)]
+        [
+            ChatCall::NextEvent,
+            ChatCall::Page(key(1), None),
+            ChatCall::OwnDevices
+        ]
     );
 }
 

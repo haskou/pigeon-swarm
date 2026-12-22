@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::{SdkChatBackend, drop_queued};
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{ChatBackend, ChatEvent, ListFault, MessageText, StartFault};
+use crate::port::chat::{ChatEvent, ContactsPort, ListFault, MessageText, SessionPort, StartFault};
 use crate::port::doubles::block_on;
 use crate::test_probes::implements;
 

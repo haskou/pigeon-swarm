@@ -62,7 +62,20 @@ fn a_creation_clears_an_incomplete_creation_and_creates() {
                     "{case}: the old item is retired"
                 );
             }
-            assert!(open_on(&store, &path).is_ok(), "{case}");
+            // A recovery's profile that kept no list opens for the recovery only.
+            let reopened = if recovery {
+                with_key_store(&store, || {
+                    Profile::open_unconfirmed_with_seed(
+                        &path,
+                        PASSWORD.as_bytes(),
+                        &seed,
+                        &crate::profile::environment::ProfileEnvironment::for_open(),
+                    )
+                })
+            } else {
+                open_on(&store, &path)
+            };
+            assert!(reopened.is_ok(), "{case}: {:?}", reopened.err());
         }
     }
 }

@@ -5,6 +5,7 @@
 //! moves the records between them and the database.
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
@@ -281,7 +282,7 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<ReadContact, SdkError> {
-        self.settle_answers(source, account_id, answers, None)
+        self.settle_answers(source, account_id, answers, None, None)
     }
 
     /// Adds the contact the answers of a card's nodes prove: as
@@ -294,6 +295,28 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<StoredContact, SdkError> {
+        self.add_contact_answered(account_id, answers, None)
+    }
+
+    /// As [`Profile::add_contact_from_answers`] for the account of an entry a username lookup
+    /// found: the contact is also labelled with `username`, the name of that entry, in the same
+    /// write (a held contact is written again only when its label differs). A refused add stores
+    /// no label. The label is not an identity: the account is the one the answers prove.
+    pub(crate) fn add_contact_from_entry_answers(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+        username: &HandleName,
+    ) -> Result<StoredContact, SdkError> {
+        self.add_contact_answered(account_id, answers, Some(username))
+    }
+
+    fn add_contact_answered(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+        username: Option<&HandleName>,
+    ) -> Result<StoredContact, SdkError> {
         let add_correspondent =
             |writes: &Transaction<'_>| correspondents::add_in(writes, account_id);
         self.settle_answers(
@@ -301,8 +324,23 @@ impl Profile {
             account_id,
             answers,
             Some(&add_correspondent),
+            username,
         )
         .map(|stored| stored.contact)
+    }
+
+    /// The username of the contact `account_id`, read from the contact record with no signature
+    /// check, or `None` for a contact that has none and for an account with no contact.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a record the store cannot read (`ContactMalformed` for a stored
+    /// name that is not canonical).
+    pub(crate) fn contact_username(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<Option<HandleName>, SdkError> {
+        Ok(contacts::load(&self.database, account_id)?
+            .and_then(|record| record.username().cloned()))
     }
 
     /// The decision and the store behind both: folds `answers`, stores what
@@ -316,6 +354,7 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         when_accepted: Option<TransactionWrites<'_>>,
+        username: Option<&HandleName>,
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
@@ -335,13 +374,24 @@ impl Profile {
                     Err(other) => return Err(other.into()),
                 },
             };
+            // A held contact that the answers leave as it is, added again by another username, is
+            // written with the new label.
+            let folded = match (folded, held.and_then(|held| held.relabelled_by(username))) {
+                (Folded::Unchanged, Some(contact)) => Folded::Changed {
+                    contact: Box::new(contact),
+                    refusal: None,
+                },
+                (folded, _) => folded,
+            };
             let (contact, refusal) = match folded {
                 Folded::Changed { contact, refusal } => {
                     let contact = match &deleted {
                         Some(deleted) => contact.with_deleted_revocations(deleted)?,
                         None => *contact,
                     };
-                    (Box::new(contact), refusal)
+                    // A refused add keeps no label: only what the answers taught is stored.
+                    let label = username.filter(|_| refusal.is_none());
+                    (Box::new(contact.labelled(label)), refusal)
                 }
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;

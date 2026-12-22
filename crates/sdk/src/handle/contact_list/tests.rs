@@ -36,6 +36,7 @@ fn listed(account_id: CryptoAccountId, name: Option<&str>) -> ListedContact {
         account_id,
         display_name: name.map(str::to_owned),
         local_name: None,
+        username: None,
         trust: ContactTrust::default(),
     }
 }
@@ -144,6 +145,40 @@ fn a_local_name_does_not_make_a_contact_with_no_name_of_its_own_look_named() {
     assert_eq!(row.local_name(), Some("Mum"));
     assert!(!row.has_display_name());
     assert_eq!(row.name(), lowercase_hex(accounts()[0].as_bytes()));
+}
+
+#[test]
+fn a_row_gives_the_username_the_contact_was_added_by_and_none_for_another_contact() {
+    let [first, second, ..] = accounts();
+
+    let by_username = ContactRow::of(ListedContact {
+        username: Some("bob.b".to_owned()),
+        ..listed(first, None)
+    });
+
+    assert_eq!(by_username.username(), Some("bob.b"));
+    assert!(!by_username.has_display_name());
+    assert_eq!(by_username.name(), lowercase_hex(first.as_bytes()));
+    assert_eq!(ContactRow::of(listed(second, None)).username(), None);
+}
+
+#[test]
+fn the_username_of_a_contact_does_not_change_the_order_of_the_rows() {
+    let [first, second, ..] = accounts();
+
+    let page = page_of(vec![
+        ListedContact {
+            username: Some("aaa".to_owned()),
+            ..listed(first, Some("zulu"))
+        },
+        ListedContact {
+            username: Some("zzz".to_owned()),
+            ..listed(second, Some("alpha"))
+        },
+    ]);
+
+    let order: Vec<&str> = page.rows().iter().map(ContactRow::name).collect();
+    assert_eq!(order, ["alpha", "zulu"]);
 }
 
 #[test]

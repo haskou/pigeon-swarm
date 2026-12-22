@@ -10,8 +10,9 @@ use pigeon_store::error::{ContactError, StoreError};
 #[test]
 fn a_record_that_is_not_what_the_store_writes_is_malformed() {
     let (alice, pin) = account_of(ALICE_SEED);
-    let edits: [(&str, Edit); 9] = [
-        ("unknown format", |record| record[0] = 6),
+    let edits: [(&str, Edit); 10] = [
+        ("unknown format", |record| record[0] = 7),
+        ("format 5, before the username", |record| record[0] = 5),
         ("format 1, before the checkpoint", |record| record[0] = 1),
         ("format 2, never assigned", |record| record[0] = 2),
         ("format 3, before the checkpoint", |record| record[0] = 3),
@@ -22,7 +23,7 @@ fn a_record_that_is_not_what_the_store_writes_is_malformed() {
         ("trailing byte", |record| record.push(0)),
         ("empty", Vec::clear),
         ("record length over the cap", |record| {
-            let length_at = 1 + 8 + 8 + 8 + 4 + PQ_PUBLIC_KEY_LEN;
+            let length_at = 1 + 8 + 8 + 8 + 4 + 1 + PQ_PUBLIC_KEY_LEN;
             record[length_at..length_at + 4].copy_from_slice(
                 &u32::try_from(MAX_SIGNED_RECORD_BYTES + 1)
                     .unwrap()

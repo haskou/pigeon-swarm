@@ -29,7 +29,8 @@ use pigeon_fuzz::outcome_oracle::{
 use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
 use pigeon_fuzz::sasl::{self, SaslReading};
 use pigeon_fuzz::script::{
-    FIXED_TAG, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, NEW_WITNESS, WITNESS, WITNESS_SERVICE,
+    FIXED_TAG, FURTHER_TAGS, MARK_PATHS, MARK_SERVICE, MARKER_VALUE, NEW_WITNESS, WITNESS,
+    WITNESS_SERVICE,
 };
 use pigeon_fuzz::script::{Knobs, Operation, Script};
 use pigeon_fuzz::seeds;
@@ -828,7 +829,7 @@ fn the_pin_does_not_outlive_its_operation() {
 }
 
 #[test]
-fn prepare_takes_the_smallest_mark_and_reads_none_past_the_cap() {
+fn prepare_takes_the_smallest_mark_and_refuses_only_locked_marks() {
     let prepared = exec(&input(PREPARE, HONEST, 3, &[]));
     let Outcome::Prepared(Ok(locator)) = &prepared.outcome else {
         panic!("{:?}", prepared.outcome)
@@ -836,20 +837,6 @@ fn prepare_takes_the_smallest_mark_and_reads_none_past_the_cap() {
     assert_eq!(
         &locator[LOCATOR_PREFIX.len() + 32..LOCATOR_PREFIX.len() + 104],
         FIXED_TAG.as_bytes()
-    );
-    let four = (
-        vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
-        no_paths(),
-    );
-    let capped = exec(&input(PREPARE, 2, 0, &reply(&four)));
-    assert_eq!(
-        error_of(&capped),
-        Some(temporary(TemporaryReason::Unclassified))
-    );
-    assert_eq!(
-        capped.transcript.exchanges.len(),
-        2,
-        "no mark read past the cap"
     );
     let locked_only = exec(&input(
         PREPARE,
@@ -1081,8 +1068,114 @@ fn calls_after_step_two(executed: &Executed) -> usize {
     executed.transcript.exchanges.len().saturating_sub(2)
 }
 
-// Case 56: after the listing of every mark, prepare
-// sends only what `check_mark_counts` allows, and O2 refuses anything else.
+/// The bytes of a prepared locator that hold its store tag.
+const STORE_TAG_OF_A_LOCATOR: std::ops::Range<usize> = LOCATOR_PREFIX.len() + BOOT_TAG_LENGTH
+    ..LOCATOR_PREFIX.len() + BOOT_TAG_LENGTH + STORE_TAG_LENGTH;
+
+/// `executed` with a prepared name whose store tag is `tag`.
+fn named_under(mut executed: Executed, tag: &str) -> Executed {
+    let Outcome::Prepared(Ok(locator)) = &mut executed.outcome else {
+        panic!("{:?}", executed.outcome)
+    };
+    locator[STORE_TAG_OF_A_LOCATOR].copy_from_slice(tag.as_bytes());
+    executed
+}
+
+/// The honest prepare over three marks, made one over a store that lists four unlocked marks and a
+/// locked one: the fourth holds the smallest tag of the store and is not read, and the name takes
+/// the smallest tag of the three before it.
+fn prepared_over_four_marks() -> Executed {
+    let [smallest, second, third] = MARK_PATHS;
+    let listing = (
+        vec![path(third), path(second), path(third), path(smallest)],
+        vec![path("/m/locked")],
+    );
+    let mut executed = exec(&input(PREPARE, HONEST, 3, &[]));
+    let [hello, search, _, read_second, read_third] = executed.transcript.exchanges.as_slice()
+    else {
+        panic!("Hello, the mark search and three mark reads")
+    };
+    let search = answered(search, SECRET_SERVICE_NAME, |call| {
+        Message::method_return(&call.header())
+            .sender(":1.7")
+            .build(&listing)
+    });
+    executed.transcript.exchanges = vec![
+        hello.clone(),
+        search,
+        read_third.clone(),
+        read_second.clone(),
+        read_third.clone(),
+    ];
+    named_under(executed, FURTHER_TAGS[0])
+}
+
+/// More marks than are read refuse nothing: three reads and the smallest tag of those three pass,
+/// and O7 refuses the smaller tag of the unread mark and a larger tag that was read.
+#[test]
+fn a_prepare_over_more_marks_than_it_reads_passes_only_with_the_smallest_tag_it_read() {
+    let passed = reply_target::judge(&prepared_over_four_marks());
+    assert!(passed.is_ok(), "{passed:?}");
+    for other_tag in [FIXED_TAG, FURTHER_TAGS[1]] {
+        let planted = named_under(prepared_over_four_marks(), other_tag);
+        assert_breaches(&planted, "O7");
+    }
+}
+
+/// The adapter reads the first mark of a listing of four, where nothing but a listing that is
+/// undecodable or locked only stops it. The bus answers nothing after the injected listing.
+#[test]
+fn prepare_reads_the_first_listed_mark_of_four() {
+    let four = (
+        vec![path("/m/d"), path("/m/a"), path("/m/c"), path("/m/b")],
+        no_paths(),
+    );
+    let executed = exec(&input(PREPARE, 2, 0, &reply(&four)));
+    let after: Vec<(&str, &str)> = executed
+        .transcript
+        .exchanges
+        .iter()
+        .skip(2)
+        .map(|exchange| (exchange.call.member.as_str(), exchange.call.path.as_str()))
+        .collect();
+    assert_eq!(after, [("Get", "/m/d")]);
+}
+
+/// O2 and O7 each refuse a fourth mark read, O7 refuses a name made after fewer reads than the
+/// listing allows, and O2 refuses a new mark while one is listed.
+#[test]
+fn a_prepare_over_four_marks_that_reads_four_or_two_or_adds_one_is_a_breach() {
+    let prepared = prepared_over_four_marks();
+    let mut fourth = prepared
+        .transcript
+        .exchanges
+        .last()
+        .expect("the third mark read")
+        .clone();
+    MARK_PATHS[0].clone_into(&mut fourth.call.path);
+    let mut four_reads = prepared.transcript.exchanges.clone();
+    four_reads.push(fourth);
+    let mut planted = prepared_over_four_marks();
+    planted.transcript.exchanges.clone_from(&four_reads);
+    assert_breaches(&planted, "O2");
+    let four_reads_verdict =
+        outcome_verdict(Operation::Prepare, &prepared, four_reads, &prepared.outcome);
+    assert_high(four_reads_verdict, "O7", "4 mark reads");
+    let mut two_reads = prepared_over_four_marks();
+    two_reads.transcript.exchanges.pop();
+    assert_breaches(&two_reads, "O7");
+
+    let new_mark = exec(&input(PREPARE, HONEST, 0, &[]));
+    let mut adds_one = prepared_over_four_marks();
+    adds_one
+        .transcript
+        .exchanges
+        .extend(new_mark.transcript.exchanges.into_iter().skip(2));
+    assert_breaches(&adds_one, "O2");
+}
+
+// Case 56: after a listing that `marks_to_read` refuses, prepare
+// sends nothing, and O2 refuses anything else.
 #[test]
 fn prepare_walks_only_the_calls_the_mark_listing_allows() {
     let new_mark = exec(&input(PREPARE, HONEST, 0, &[]));
@@ -1103,20 +1196,6 @@ fn prepare_walks_only_the_calls_the_mark_listing_allows() {
         .clone();
     let listings = [
         ("locked only", reply(&(no_paths(), vec![path("/m/a")]))),
-        (
-            "four unlocked",
-            reply(&(
-                vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
-                no_paths(),
-            )),
-        ),
-        (
-            "two unlocked and two locked",
-            reply(&(
-                vec![path("/m/a"), path("/m/b")],
-                vec![path("/m/c"), path("/m/d")],
-            )),
-        ),
         ("undecodable", reply(&"not a listing")),
     ];
     for (shape, bytes) in listings {

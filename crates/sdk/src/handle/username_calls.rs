@@ -127,9 +127,10 @@ impl Handle {
         })
     }
 
-    /// The username this device published in `network`, how findable it is, from when it may
-    /// be renamed and from when it is renewed, or `None` before the first publication:
-    /// [`Profile::own_username`]. Reads the store only; no node is asked.
+    /// The username this device published in `network`, how findable it is, the full username
+    /// (`None` while the name is not published), from when it may be renamed and from when it is
+    /// renewed, or `None` before the first publication: [`Profile::own_username`]. Reads the
+    /// store only; no node is asked and the seed is not unsealed.
     ///
     /// [`Profile::own_username`]: crate::Profile::own_username
     pub fn username_status(

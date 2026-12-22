@@ -3,7 +3,9 @@
 //! and `DeviceList` bytes the profile last accepted (spec section 3.1, ADR 0014 section 2.9).
 //!
 //! One record per account, `contact.v1.<account id>`, holds the pin, the records, the revoked
-//! keys, the reload guard and the checkpoint: written together or not at all. The store keeps
+//! keys, the reload guard, the checkpoint and the username the contact was added by, if any:
+//! written together or not at all. The username is a label (the contact stays pinned to its
+//! account), stored as a canonical name and read back as one. The store keeps
 //! the bytes and verifies no signature; the caller derives each version from verified bytes and
 //! re-verifies what it reads back. A revoked set over [`MAX_REVOKED_KEYS`] is refused whole,
 //! never trimmed. [`replace`] is a compare-and-swap on `expected`
@@ -19,6 +21,7 @@ mod tombstone;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::hex;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
@@ -97,6 +100,9 @@ pub struct ContactRecord {
     device_list: SignedRecord,
     /// The revoked keys, the reload guard and the checkpoint, with the account they belong to.
     state: StoredReloadState,
+    /// The username the account showed when the contact was added by it; a label, never an
+    /// identity (the contact stays pinned to its account).
+    username: Option<HandleName>,
 }
 
 impl ContactRecord {
@@ -114,7 +120,17 @@ impl ContactRecord {
             identity_doc,
             device_list,
             state: StoredReloadState::empty(account_id, &StoreCharter::mint()),
+            username: None,
         }
+    }
+
+    /// This contact with `username` as the name its account showed when it was added by
+    /// username (`None` removes it). The type holds a canonical name of at most
+    /// `MAX_HANDLE_NAME_BYTES`, so the store writes nothing else; [`load`] checks the same again.
+    #[must_use]
+    pub fn with_username(mut self, username: Option<HandleName>) -> Self {
+        self.username = username;
+        self
     }
 
     /// This contact with `state` as its revoked keys, reload guard and checkpoint (see the module
@@ -150,6 +166,13 @@ impl ContactRecord {
     #[must_use]
     pub const fn device_list(&self) -> &SignedRecord {
         &self.device_list
+    }
+
+    /// The username the contact was added by, or `None` for a contact added any other way.
+    /// A label that the account showed once: it is never looked up again and never trusted.
+    #[must_use]
+    pub const fn username(&self) -> Option<&HandleName> {
+        self.username.as_ref()
     }
 
     /// The revoked device keys, in ascending key order; empty for most

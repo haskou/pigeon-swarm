@@ -30,20 +30,25 @@ impl WindowFailure for Failure {
     }
 }
 
+/// The marks to read are the first ones listed, by the counts of the unlocked and the locked list.
 #[test]
-fn the_mark_counts_are_capped_before_any_mark_is_read() {
-    assert_eq!(check_mark_counts(0, 0), Ok(()));
-    assert_eq!(check_mark_counts(STORE_MARK_CAP, 0), Ok(()));
-    assert_eq!(check_mark_counts(STORE_MARK_CAP + 1, 0), Err(UNCLASSIFIED));
-    assert_eq!(check_mark_counts(STORE_MARK_CAP, 1), Err(UNCLASSIFIED));
-    assert_eq!(check_mark_counts(usize::MAX, usize::MAX), Err(UNCLASSIFIED));
-}
-
-#[test]
-fn marks_only_in_the_locked_list_are_store_locked() {
-    assert_eq!(check_mark_counts(0, 1), Err(STORE_LOCKED));
-    assert_eq!(check_mark_counts(1, 1), Ok(()));
-    assert_eq!(presence_of_a_mark(0, 1), Err(STORE_LOCKED));
+fn marks_to_read_gives_at_most_three_and_refuses_only_locked_marks() {
+    let listed = ["d", "a", "c", "b"];
+    let rows = [
+        (0, 0, Ok(0)),
+        (0, 1, Err(STORE_LOCKED)),
+        (1, 1, Ok(1)),
+        (2, 2, Ok(2)),
+        (3, 0, Ok(3)),
+        (4, 0, Ok(3)),
+    ];
+    for (unlocked, locked, read) in rows {
+        assert_eq!(
+            marks_to_read(&listed[..unlocked], locked),
+            read.map(|count| &listed[..count]),
+            "{unlocked} unlocked, {locked} locked"
+        );
+    }
 }
 
 #[test]
@@ -55,6 +60,7 @@ fn a_create_needs_the_mark_of_its_name_here() {
 #[test]
 fn a_mark_is_here_only_when_the_exact_search_finds_it_unlocked() {
     assert_eq!(presence_of_a_mark(0, 0), Ok(false));
+    assert_eq!(presence_of_a_mark(0, 1), Err(STORE_LOCKED));
     assert_eq!(presence_of_a_mark(1, 0), Ok(true));
     assert_eq!(presence_of_a_mark(2, 1), Ok(true));
 }

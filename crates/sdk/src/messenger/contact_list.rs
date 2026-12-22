@@ -16,7 +16,11 @@
 //!
 //! The name the user gave a contact is read from its own row of the profile file and shown apart
 //! from the display name; a row that does not read back leaves the contact listed with no local
-//! name, and a failure of the database is the error of the whole list.
+//! name, and a failure of the database is the error of the whole list. The username a contact was
+//! added by is read from its contact record, with no signature check, and is a label: the list
+//! never looks it up again. A contact record that does not read back (a stored name that is not
+//! canonical, a record held beside a tombstone) leaves the contact out and counted, like a trust
+//! record that does not.
 //!
 //! The trust state is read from the trust record of the account. A malformed one is never read
 //! as "not verified": that contact is left out and counted, as one whose contact record names no
@@ -34,8 +38,8 @@ use crate::{
 };
 
 /// One contact of the list: its account, the display name of its verified profile, the name the
-/// user gave it and its trust state. It names a contact of the user, so it has no `Debug`, `Clone`,
-/// `Display` or `Serialize`.
+/// user gave it, the username it was added by and its trust state. It names a contact of the
+/// user, so it has no `Debug`, `Clone`, `Display` or `Serialize`.
 pub(crate) struct ListedContact {
     /// The account, as the stored contact names it.
     pub(crate) account_id: AccountId,
@@ -46,6 +50,9 @@ pub(crate) struct ListedContact {
     /// The name the user gave the contact, as the profile file keeps it; `None` when the user gave
     /// none or the stored name does not read back.
     pub(crate) local_name: Option<String>,
+    /// The username the contact was added by, as the contact record keeps it; `None` for a
+    /// contact added any other way.
+    pub(crate) username: Option<String>,
     /// The trust state the profile stores for the contact.
     pub(crate) trust: ContactTrust,
 }
@@ -56,8 +63,8 @@ pub(crate) struct ContactListing {
     /// The contacts, ascending by the bytes of their account.
     pub(crate) contacts: Vec<ListedContact>,
     /// The contacts left out, by the record that could not be read: a contact record that names
-    /// no account (of an accepted correspondent: the contact of a stranger is never read), a
-    /// malformed correspondent or trust record.
+    /// no account or does not read back (of an accepted correspondent: the contact of a stranger
+    /// is never read), a malformed correspondent or trust record.
     pub(crate) unreadable: usize,
 }
 
@@ -84,26 +91,32 @@ const fn is_database_failure(error: &SdkError) -> bool {
 }
 
 /// The listing of the accepted `accounts`, each with the trust state `trust_of` reads, the name
-/// `name_of` reads and the name of the user `local_name_of` reads; `skipped` contacts were left
-/// out before. The one place that says what the read of one contact does to the list: a trust
-/// state that cannot be read leaves the contact out and counts it, a name that cannot be read
-/// leaves the row with no name, a local name that cannot be read leaves the row with no local
-/// name, and a failure of the database in any read is the error of the whole listing.
+/// `name_of` reads, the name of the user `local_name_of` reads and the username `username_of`
+/// reads; `skipped` contacts were left out before. The one place that says what the read of one
+/// contact does to the list: a trust state or a username that cannot be read leaves the contact
+/// out and counts it (the contact record it comes from does not read back), a name or a local
+/// name that cannot be read leaves the row without it, and a failure of the database in any read
+/// is the error of the whole listing.
 ///
 /// # Errors
-/// The first error of `trust_of`, `name_of` or `local_name_of` that is a failure of the database
-/// ([`is_database_failure`]).
+/// The first error of `trust_of`, `name_of`, `local_name_of` or `username_of` that is a failure
+/// of the database ([`is_database_failure`]).
 fn listing_of(
     accounts: Vec<AccountId>,
     skipped: usize,
     mut trust_of: impl FnMut(&AccountId) -> Result<ContactTrust, SdkError>,
     mut name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
     mut local_name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut username_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
 ) -> Result<ContactListing, SdkError> {
     let mut unreadable = skipped;
     let mut contacts = Vec::with_capacity(accounts.len());
     for account_id in accounts {
         let Some(trust) = of_one_contact(trust_of(&account_id))? else {
+            unreadable += 1;
+            continue;
+        };
+        let Some(username) = of_one_contact(username_of(&account_id))? else {
             unreadable += 1;
             continue;
         };
@@ -113,6 +126,7 @@ fn listing_of(
             account_id,
             display_name,
             local_name,
+            username,
             trust,
         });
     }
@@ -143,6 +157,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     .profile
                     .contact_local_name(account_id)?
                     .map(LocalName::into_string))
+            },
+            |account_id| {
+                Ok(self
+                    .profile
+                    .contact_username(account_id)?
+                    .map(|name| name.as_str().to_owned()))
             },
         )
     }

@@ -20,8 +20,9 @@ use super::seam::{KeychainCalls, KeychainFile, Kind, StoredValue};
 use super::worker::{Bounds, Calls, run_bounded};
 use crate::keystore::t1_name::{BootTag, ItemName, StoreTag};
 use crate::keystore::t1_verdicts::{
-    MarkRead, check_mark_counts, mark_required, presence_of_a_mark, read_answer_on_proven_absence,
-    removal_on_proven_absence, takes_the_closing_read, verdict_of_the_window,
+    MarkRead, STORE_MARKS_READ, mark_required, marks_to_read, presence_of_a_mark,
+    read_answer_on_proven_absence, removal_on_proven_absence, takes_the_closing_read,
+    verdict_of_the_window,
 };
 use crate::keystore::{
     Availability, FactorSourceError, HardwareInput, KeyLocator, KeyLossReason, PreparedLocator,
@@ -197,7 +198,8 @@ where
 }
 
 /// See [`crate::keystore::FactorSource::prepare_locator`]: a new name of the boot `boot` for the
-/// store that answers, under its smallest mark or a new one.
+/// store that answers, under the smallest of the marks it reads, or under a new mark when the
+/// store lists none.
 pub(super) fn prepare_locator<Keychain, Open>(
     bounds: Bounds,
     open: Open,
@@ -213,9 +215,9 @@ where
         if session.lock_state()? == LockState::Locked {
             return Err(STORE_LOCKED);
         }
-        let marks = session.listed(Kind::Mark, None, STORE_MARK_LIMIT)?;
-        check_mark_counts(marks.len(), 0).map_err(CallFailure::Answered)?;
-        let tags = marks
+        let marks = session.listed(Kind::Mark, None, STORE_MARKS_READ)?;
+        let tags = marks_to_read(&marks, 0)
+            .map_err(CallFailure::Answered)?
             .iter()
             .map(|account| StoreTag::from_attribute(account).ok_or(CallFailure::UNCLASSIFIED))
             .collect::<Result<Vec<_>, _>>()?;
@@ -231,9 +233,6 @@ where
         ItemName::prepared(boot, &store).to_locator(),
     )))
 }
-
-/// The mark search asks for one more than the cap, so a store above it is seen.
-const STORE_MARK_LIMIT: usize = crate::keystore::t1_verdicts::STORE_MARK_CAP + 1;
 
 /// See [`crate::keystore::FactorSource::create`]: the value under exactly the recorded name. A
 /// name that is not canonical or of another boot is refused before any call. The worker owns its

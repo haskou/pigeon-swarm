@@ -22,6 +22,7 @@ mod replacement;
 mod revoked_keys;
 mod stored_account_ids;
 mod support;
+mod username;
 
 /// The lookup of one held contact by the account bytes a card claims.
 mod held_claim;

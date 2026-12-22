@@ -30,7 +30,9 @@ mod over_cap;
 mod removed;
 mod resend;
 mod room;
+mod seed;
 mod stale_node;
+mod unfinished;
 
 use super::*;
 use crate::{

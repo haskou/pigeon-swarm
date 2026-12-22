@@ -3,7 +3,7 @@
 //! logs every call, with short bounds.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -14,6 +14,12 @@ use crate::keystore::{KeyLossReason, Removal};
 const SHORT: Bounds = Bounds {
     call: Duration::from_millis(300),
     operation: Duration::from_millis(1_500),
+};
+
+/// Bounds that no wait of a test on another thread can pass.
+const PATIENT: Bounds = Bounds {
+    call: Duration::from_secs(30),
+    operation: Duration::from_secs(60),
 };
 
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
@@ -46,23 +52,49 @@ struct Store {
 }
 
 #[derive(Clone)]
-struct Fake(Arc<Mutex<Store>>);
+struct Fake {
+    store: Arc<Mutex<Store>>,
+    /// Where a search of every mark that listed none waits before it answers, outside the lock
+    /// of the store: operations that meet here all listed an empty store.
+    after_an_empty_listing: Option<Arc<Barrier>>,
+}
 
 impl Fake {
     fn new() -> Self {
-        Self(Arc::new(Mutex::new(Store {
-            interaction_allowed: false,
-            file: KeychainFile::Regular,
-            unlocked: true,
-            items: BTreeMap::new(),
-            listed_as: None,
-            log: Vec::new(),
-            hook: None,
-        })))
+        Self {
+            store: Arc::new(Mutex::new(Store {
+                interaction_allowed: false,
+                file: KeychainFile::Regular,
+                unlocked: true,
+                items: BTreeMap::new(),
+                listed_as: None,
+                log: Vec::new(),
+                hook: None,
+            })),
+            after_an_empty_listing: None,
+        }
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
-        self.0.lock().expect("the fake store")
+        self.store.lock().expect("the fake store")
+    }
+
+    /// The same store, where `count` operations wait for each other after an empty mark listing.
+    fn meeting_after_an_empty_listing(&self, count: usize) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            after_an_empty_listing: Some(Arc::new(Barrier::new(count))),
+        }
+    }
+
+    /// The accounts of the marks in the store, sorted.
+    fn marks(&self) -> Vec<String> {
+        self.store()
+            .items
+            .keys()
+            .filter(|(service, _)| *service == Kind::Mark.service())
+            .map(|(_, account)| account.clone())
+            .collect()
     }
 
     fn opener(&self) -> impl FnOnce() -> Self + Send + 'static {
@@ -123,6 +155,7 @@ impl KeychainCalls for Fake {
         })
     }
 
+    /// Lists in descending order, so the first account listed is not the smallest one.
     fn accounts(
         &self,
         kind: Kind,
@@ -133,13 +166,19 @@ impl KeychainCalls for Fake {
         let listed: Vec<String> = store
             .items
             .keys()
+            .rev()
             .filter(|(service, name)| {
                 *service == kind.service() && account.is_none_or(|wanted| wanted == name)
             })
             .map(|(_, name)| store.listed_as.clone().unwrap_or_else(|| name.clone()))
             .take(limit)
             .collect();
+        drop(store);
         if listed.is_empty() {
+            if let (Kind::Mark, None, Some(barrier)) = (kind, account, &self.after_an_empty_listing)
+            {
+                barrier.wait();
+            }
             Err(CallFailure::Status(ITEM_NOT_FOUND))
         } else {
             Ok(listed)
@@ -257,16 +296,145 @@ fn two_prepares_never_return_the_same_name() {
     assert_eq!(names.len(), 50);
 }
 
+/// A canonical mark tag that sorts as `number`.
+fn numbered_tag(number: usize) -> StoreTag {
+    StoreTag::from_attribute(&format!("{number:072}")).expect("a canonical tag")
+}
+
+/// Asserts that a value stored under `locator` reads back.
+fn assert_stores_and_reads(fake: &Fake, locator: &KeyLocator) {
+    let created = create(SHORT, fake.opener(), || Ok(this_boot()), locator, &value());
+    assert_eq!(created, Ok(()));
+    let (answer, out) = read(fake, locator);
+    assert_eq!(answer, Ok(T1Value::LEN));
+    assert_eq!(out.bytes(), &[0x5a; T1Value::LEN]);
+}
+
+/// Four set-ups that all listed an empty store each add a mark. Each name is valid under its own
+/// mark, and the next set-up names under one of them and adds none.
 #[test]
-fn a_store_above_the_mark_cap_or_with_a_bad_mark_is_unclassified() {
+fn creations_that_all_listed_an_empty_store_each_store_under_a_valid_mark() {
     let fake = Fake::new();
-    for tag in 0..4 {
-        fake.put(Kind::Mark, &format!("{tag:072}"), &[]);
+    let meeting = fake.meeting_after_an_empty_listing(4);
+    let locators: Vec<KeyLocator> = std::thread::scope(|scope| {
+        let creations: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    prepare_locator(PATIENT, meeting.opener(), &this_boot())
+                        .expect("a name is prepared")
+                        .into_locator()
+                })
+            })
+            .collect();
+        creations
+            .into_iter()
+            .map(|creation| creation.join().expect("a creation does not panic"))
+            .collect()
+    });
+    let mut tags: Vec<String> = locators
+        .iter()
+        .map(|locator| name_of(locator).store_tag().as_str().to_owned())
+        .collect();
+    tags.sort();
+    assert_eq!(fake.marks().len(), 4, "every creation listed no mark");
+    assert_eq!(tags, fake.marks(), "each name is under its own mark");
+    for locator in &locators {
+        assert_stores_and_reads(&fake, locator);
     }
+
+    let next = prepared(&fake);
+
+    assert_stores_and_reads(&fake, &next);
+    assert!(tags.contains(&name_of(&next).store_tag().as_str().to_owned()));
+    assert_eq!(fake.marks(), tags, "no mark is added or replaced");
+    assert!(!fake.log().contains(&Call::Delete(Kind::Mark)));
+}
+
+/// Three marks are read, in the order listed, and the name takes the smallest of them: here the
+/// smallest mark of the store is listed last and is not read. The set-up asks for one listing and
+/// changes no mark.
+#[test]
+fn a_store_with_more_marks_than_are_read_names_under_a_listed_one_and_adds_none() {
+    for count in [4, 9] {
+        let fake = Fake::new();
+        for number in 0..count {
+            fake.put(Kind::Mark, numbered_tag(number).as_str(), &[]);
+        }
+        let marks = fake.marks();
+
+        let locator = prepared(&fake);
+
+        assert_eq!(name_of(&locator).store_tag(), numbered_tag(count - 3));
+        assert_eq!(
+            fake.log(),
+            [Call::Interaction, Call::Status, Call::Accounts(Kind::Mark)]
+        );
+        assert_stores_and_reads(&fake, &locator);
+        assert_eq!(fake.marks(), marks, "{count} marks stay as they are");
+    }
+}
+
+/// Every mark of a store proves it equally, whatever their number; a tag that is no mark here is
+/// the one of another store.
+#[test]
+fn a_lost_item_under_each_of_four_marks_is_key_loss_beside_its_witness() {
+    let fake = Fake::new();
+    for number in 0..4 {
+        fake.put(Kind::Mark, numbered_tag(number).as_str(), &[]);
+    }
+    for number in 0..4 {
+        let name = ItemName::prepared(&this_boot(), &numbered_tag(number));
+        let locator = KeyLocator::new(name.to_locator());
+        assert_stores_and_reads(&fake, &locator);
+        fake.store()
+            .items
+            .remove(&(Kind::Item.service(), name.as_str().to_owned()));
+        assert_eq!(
+            read(&fake, &locator).0,
+            Err(FactorSourceError::KeyLost(KeyLossReason::KeyMissing)),
+            "mark {number}"
+        );
+    }
+    let elsewhere = ItemName::prepared(&this_boot(), &numbered_tag(4));
+    assert_eq!(
+        read(&fake, &KeyLocator::new(elsewhere.to_locator())).0,
+        Err(FactorSourceError::Temporary(TemporaryReason::AnotherStore))
+    );
+}
+
+/// A mark whose create passed its bound may still land: that set-up fails for now, and the next
+/// one names under the late mark.
+#[test]
+fn a_mark_that_lands_after_the_bound_is_used_by_the_next_creation() {
+    let fake = Fake::new();
+    let (creating, started) = std::sync::mpsc::channel();
+    fake.plant(move |_, call| {
+        if *call == Call::Create(Kind::Mark) {
+            creating.send(()).expect("the test waits for the create");
+            sleep(SHORT.call * 2);
+        }
+        None
+    });
     assert_eq!(
         prepare_locator(SHORT, fake.opener(), &this_boot()).err(),
-        Some(UNCLASSIFIED)
+        Some(FactorSourceError::Temporary(
+            TemporaryReason::ServiceInterrupted
+        ))
     );
+    started.recv().expect("the mark create started");
+    // The create holds the lock of the store until its mark is in, so this waits for it.
+    let landed = fake.marks();
+    assert_eq!(landed.len(), 1, "the mark landed late");
+
+    let locator = prepared(&fake);
+
+    assert_eq!(name_of(&locator).store_tag().as_str(), landed[0]);
+    assert_stores_and_reads(&fake, &locator);
+    assert_eq!(fake.marks(), landed);
+}
+
+#[test]
+fn a_store_with_a_bad_mark_is_unclassified_and_a_locked_one_is_store_locked() {
     let fake = Fake::new();
     fake.put(Kind::Mark, "not a tag", &[]);
     assert_eq!(

@@ -106,9 +106,15 @@ impl Profile {
         let account_id = key.check_open_account(&database, source.caller())?;
         // Before anything else is read or drawn: a profile that is not yet a
         // usable identity opens for the recovery that made it and for nobody
-        // else.
-        if mode != OpenMode::OpenUnconfirmed {
-            own_records::listing::refuse_unconfirmed_listing(&database)?;
+        // else. `CreateNew` is that recovery, at the profile it just made: it
+        // refuses a path that holds one.
+        match mode {
+            OpenMode::OpenUnconfirmed | OpenMode::CreateNew => {}
+            OpenMode::OpenOrCreate
+            | OpenMode::OpenExisting
+            | OpenMode::OpenExistingTryingAnyway => {
+                own_records::listing::refuse_unconfirmed_listing(&database)?;
+            }
         }
         let device_id = device_id::check_held(&database, requested)?;
         let device = key.load_or_create_device_state(&database)?;

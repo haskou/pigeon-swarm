@@ -12,6 +12,9 @@
 # of that binary. With `--client` the tests are the `#[ignore]` tests of that binary of `pigeon-client`
 # (apps/client/tests): they spawn no node, so this script starts one and hands them its address in
 # the file named by `PIGEON_CLIENT_NODE_FILE`.
+# The test files (profiles, databases, the node of `--client`) are written on the tmpfs of ./dev, `/tmp-tests`
+# (docs/dev.md "./dev"), not on the container disk, so no test file waits for an fsync to a disk. The build
+# of the node before them stays on the disk.
 # It runs inside the ./dev container, so it needs Docker and nothing else: the test spawns the
 # real `pigeon-node` (or, with `--client`, this script does), so the run builds that node first
 # (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and hands the test its
@@ -51,6 +54,8 @@ elif [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1
 command='
 just node-prebuild || exit
 export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+[ -d /tmp-tests ] || { echo "sdk_flow.sh: /tmp-tests (the tmpfs of ./dev) is missing" >&2; exit 1; }
+export TMPDIR=/tmp-tests
 ignored=
 if [ -n "$3" ]; then
     # two tests at a time: the node keeps its default of 2 concurrent publishes per source prefix, and every test

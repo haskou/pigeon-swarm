@@ -14,12 +14,14 @@
 //! A contact is also added from an entry a username lookup found ([`Messenger::add_contact_from_entry`]): the
 //! entry names an account and no node, so the one node of the directory role of the caller is
 //! asked, and the same answer path and the same checks decide: the entry is a claim, as a card is.
+//! The name of the entry is kept with the contact as a label (`StoredContact::username`): the
+//! contact is the account the answers prove, never the name.
 //!
 //! A new contact is unverified; a held one keeps its trust state, which only verify and reconfirm
 //! change ([`AddedContact::trust`]). No log line or error carries a card byte, address or account
 //! id. Further reasoning: ADR 0021 section 2.15.
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, handle::name::HandleName};
 
 use super::{Messenger, send::resolve_claimed_account};
 use crate::identifiers::AccountId as SdkAccountId;
@@ -102,7 +104,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// when the number cannot be derived.
     pub async fn add_contact(&self, card: &ContactCard) -> Result<AddedContact, SdkError> {
         let addresses: Vec<&str> = card.node_addresses().collect();
-        self.add_claimed(card.account_bytes(), &addresses).await
+        self.add_claimed(card.account_bytes(), &addresses, None)
+            .await
     }
 
     /// Adds the account `entry` names as a contact, as [`add_contact`](Self::add_contact) adds
@@ -119,15 +122,18 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         entry: &AccountHandle,
         roles: &NodeRoles,
     ) -> Result<AddedContact, SdkError> {
-        self.add_claimed(&entry.account_id, &[roles.named()]).await
+        self.add_claimed(&entry.account_id, &[roles.named()], Some(&entry.name))
+            .await
     }
 
     /// The add of the account `claimed`, asked of the nodes at `addresses` in card order: the one
-    /// path of a card and of an entry.
+    /// path of a card and of an entry. `username` is the name of the entry, kept with the contact
+    /// as a label; a card has none.
     async fn add_claimed(
         &self,
         claimed: &[u8; 32],
         addresses: &[&str],
+        username: Option<&HandleName>,
     ) -> Result<AddedContact, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
         let nodes = CardNodes::of(addresses)?;
@@ -141,9 +147,15 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 )
             })
             .collect();
-        let contact = self
-            .profile
-            .add_contact_from_answers(&account_id, &served)?;
+        let contact = match username {
+            Some(username) => {
+                self.profile
+                    .add_contact_from_entry_answers(&account_id, &served, username)?
+            }
+            None => self
+                .profile
+                .add_contact_from_answers(&account_id, &served)?,
+        };
         // A call of the safety number of this crate (the other is the verify of
         // `Profile::verify_contact`): after the commit, from the stored (verified)
         // keys of the contact and the own keys of the seed.

@@ -305,7 +305,7 @@ fn a_stored_record_of_the_retired_format_two_does_not_load() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     super::damage_stored_record(&profile, |record| {
-        assert_eq!(record[0], 5);
+        assert_eq!(record[0], 6);
         record[0] = 2;
     });
     drop(profile);

@@ -16,25 +16,25 @@ use crate::keystore::{FactorSourceError, KeyLossReason, Removal, TemporaryReason
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
 
-/// The most marks a store may hold before `prepare` refuses (spec section 3.15.5, Prepare and
-/// the store mark). Derived from the five call bounds of an operation (spec section 3.15.5,
-/// Bounds): the handshake or the status read and the mark search leave three calls to read the
-/// tags of the marks. The Linux store-mark test pins it to the deadline.
-pub(super) const STORE_MARK_CAP: usize = 3;
+/// The most marks `prepare` reads (ADR 0008 section 2.7, Prepare and the store mark): the five
+/// call bounds of an operation leave three calls after the handshake or the status read and the
+/// mark search. It bounds the reads, never the marks a store may hold. The Linux store-mark test
+/// pins it to the deadline.
+pub(super) const STORE_MARKS_READ: usize = 3;
 
-/// The counts of the mark search, checked before any mark is read: more than
-/// [`STORE_MARK_CAP`] in all is unclassified, marks only in the locked list are store locked.
-pub(super) const fn check_mark_counts(
-    unlocked: usize,
+/// The listed marks whose tags `prepare` reads: the first [`STORE_MARKS_READ`] unlocked ones. An
+/// empty slice means that the store has no mark, the one case in which `prepare` creates one.
+/// Every unlocked mark proves its store equally, so their number refuses nothing.
+///
+/// # Errors
+///
+/// `Temporary(StoreLocked)` when the store lists marks and all of them are locked.
+pub(super) fn marks_to_read<Mark>(
+    unlocked: &[Mark],
     locked: usize,
-) -> Result<(), FactorSourceError> {
-    if unlocked.saturating_add(locked) > STORE_MARK_CAP {
-        return Err(UNCLASSIFIED);
-    }
-    if unlocked == 0 && locked > 0 {
-        return Err(STORE_LOCKED);
-    }
-    Ok(())
+) -> Result<&[Mark], FactorSourceError> {
+    presence_of_a_mark(unlocked.len(), locked)?;
+    Ok(unlocked.get(..STORE_MARKS_READ).unwrap_or(unlocked))
 }
 
 /// The answer of the exact mark search: here when unlocked; only locked is the answer the user

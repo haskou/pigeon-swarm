@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands on usernames (spec 3.6.4 and 3.6.5): each calls the one method of the library it
 //! stands for. The publication and the reads are the calls of the [`Profile`](crate::Profile)
-//! over the directory node of the roles (`roles.named()`, class N, ADR 0021 section 2.13), with
-//! the account of this device, which the thread unseals for the call and never hands out; the
-//! add of a contact from an entry is the call of the [`Messenger`](crate::Messenger).
+//! over the directory node of the roles (`roles.named()`, class N, ADR 0021 section 2.13). Only
+//! the publication and the renewal sign, so only they unseal the account of this device, for the
+//! call, and never hand it out; the find, the search and the status read the store or a node and
+//! unseal nothing. The add of a contact from an entry is the call of the
+//! [`Messenger`](crate::Messenger).
 //!
 //! A command carries a network, roles, a canonical name and what the user wants, and answers with
 //! the typed outcome of the library: no key, signer or account crosses the queue, and an error
@@ -285,7 +287,7 @@ where
     /// The store record of `network` as a view, with the rename time that
     /// [`Profile::publish_username`] enforces ([`Profile::rename_available_at`]) and the time
     /// from which the name is renewed ([`Profile::renewal_due_at`]).
-    fn read_username_status(
+    pub(in crate::handle) fn read_username_status(
         &self,
         network: &NetworkId,
     ) -> Result<Option<UsernameStatus>, HandleError> {
@@ -298,7 +300,12 @@ where
         };
         let rename_at = self.profile.rename_available_at(&own, &self.usernames)?;
         let renewal_at = self.profile.renewal_due_at(&own, &self.usernames)?;
-        Ok(UsernameStatus::of(&own, rename_at, renewal_at))
+        Ok(UsernameStatus::of(
+            &own,
+            self.profile.account_id(),
+            rename_at,
+            renewal_at,
+        ))
     }
 
     /// Looks up `name#suffix`: [`Profile::lookup_handle`].

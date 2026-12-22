@@ -7,6 +7,7 @@ mod compaction;
 mod contact_add;
 mod fixture;
 mod revoked_keys;
+mod username;
 
 use std::path::PathBuf;
 

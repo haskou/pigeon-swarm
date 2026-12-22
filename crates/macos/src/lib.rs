@@ -20,6 +20,7 @@
 pub mod acl;
 pub mod boot_session;
 pub mod keychain;
+pub mod language;
 pub mod user;
 
 #[cfg(target_os = "macos")]

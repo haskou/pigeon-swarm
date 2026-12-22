@@ -467,16 +467,17 @@ Rules:
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of section 2.10, and stores no T1
   item. It returns the name as a `PreparedLocator` (there is no caller-supplied locator); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty
-  secret; it holds no secret, protects no wrap, and Pigeon never deletes it. `prepare` searches the marks service-wide:
-  more than `STORE_MARK_CAP` = 3 marks (the handshake and the mark search leave three of the
-  five call bounds to read tags; a test in `keystore/secret_service/store_mark.rs` pins the cap to the deadline) (locked and unlocked together) is `Temporary(Unclassified)` before any mark is read,
-  marks only in the locked list are `Temporary(StoreLocked)`, two or more unlocked marks (a race, a late landing) are all
-  valid and the name takes the smallest tag, and with no mark `prepare` creates one in the default collection. At most
+  secret; it holds no secret and protects no wrap. `prepare` searches the marks service-wide. Marks only in the locked
+  list are `Temporary(StoreLocked)`. With unlocked marks it reads the tags of at most `STORE_MARKS_READ` = 3 of them,
+  in the order listed, and the name takes the smallest tag it read; the number of marks refuses nothing. With no mark
+  it creates one in the default collection. Every unlocked mark proves its store equally, so creations that all found
+  an empty store each leave a valid mark. Pigeon never deletes one: another creation may already have recorded a name
+  under it. A mark is created only after an empty search, so the number stops growing once one is visible. At most
   five calls: the handshake, the mark search, then the tags of the marks or `OpenSession`, `ReadAlias` and the mark's
-  `CreateItem`. The mark tells a provider swap from a loss: a name prepared in another store is never key loss and its
-  absence never final here. A store with more than three marks refuses every new T1 set-up for good
-  (marks grow only by blind creates after an empty search: a mark `CreateItem` that lands late, a race of two
-  profiles); reads and removals do not depend on the cap, the exact mark search has none (LOW).
+  `CreateItem`; the handshake and the mark search leave three of the five call bounds to read tags, and a test in
+  `keystore/secret_service/store_mark.rs` pins `STORE_MARKS_READ` to the deadline. The mark tells a provider swap from
+  a loss: a name prepared in another store is never key loss and its absence never final here. Reads and removals
+  search the exact tag of the name, whatever the number of marks.
 - **The type chain:** `prepare_locator` returns a `PreparedLocator`,
   made only by a T1 adapter of `platform` (no public constructor in a product build, no `Clone`, `Copy` or `Default`);
   every T0 adapter and the absent source answer `Temporary(WrongAdapter)` and do no I/O. `KeyFiles::record_attempt(&mut
@@ -1626,9 +1627,9 @@ is `Temporary(AnotherStore)`, not key loss, and a removal is pending, not final.
 - A mark has exactly the attributes `service = pigeon-swarm-store` and
   `store = <tag>`, the constant label `MARK_LABEL`, and an empty secret.
 - Pigeon never deletes a mark. Two or more marks after a race or a late landing
-  are all valid; a new name takes the smallest tag.
-- At most `STORE_MARK_CAP` marks are read: more is `Temporary(Unclassified)`
-  before any of them is read. A mark only in a locked collection is
+  are all valid, and their number refuses nothing.
+- At most `STORE_MARKS_READ` marks are read, in the order listed; a new name
+  takes the smallest tag read. A mark only in a locked collection is
   `Temporary(StoreLocked)`.
 
 **Module notes: `crates/platform/src/keystore/secret_service/witness.rs`.**
@@ -1850,9 +1851,9 @@ Negative / accepted:
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
   stays the secondary action of 2.3 rule 1. *State:* closed on 2026-12-21 (milestone MMAC). A proven absence in a
   store without the mark of the name has its own reason, `Temporary(AnotherStore)`, set in one place for the Linux and
-  the macOS adapter (`t1_verdicts::read_answer_on_proven_absence`), so the unlock can tell the user that the key store
-  answering is not the one the profile was set up with, keep the retry first and offer the restore from the seed;
-  it is never key loss, retires no record and carries no tag, name or byte. A store with the mark and without the
+  the macOS adapter (`t1_verdicts::read_answer_on_proven_absence`), so the unlock refuses with a case of its own
+  (`UnlockRefusal::AnotherKeyStore`) and can tell the user that the key store answering is not the one the
+  profile was set up with, keep the retry first and offer the restore from the seed; it is never key loss, retires no record and carries no tag, name or byte. A store with the mark and without the
   witness stays `Temporary(Unclassified)` (row R-A), and a switch the two mark reads tell apart stays
   `Temporary(Unclassified)`. The reason is read from the opening mark read: a read with no mark there takes no closing
   read and adds no call, so a switch after that read to a store with the mark and without the item still reads
@@ -1865,8 +1866,11 @@ Negative / accepted:
   `a_stale_copy_without_the_witness_reads_temporary_not_key_lost`
   (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`);
   `an_absence_in_a_keychain_without_the_mark_of_the_name_is_another_store`
-  (`crates/platform/src/keystore/keychain/mac_tests.rs`, on a Mac); `every_temporary_reason_but_the_adapter_faults_is_temporary`
-  and `only_a_refusal_for_memory_gives_a_try_anyway_token` (`crates/sdk/src/profile/key_protection/class/tests.rs`).
+  (`crates/platform/src/keystore/keychain/mac_tests.rs`, on a Mac); `a_store_without_the_mark_of_the_profile_is_another_key_store`,
+  `every_temporary_reason_without_a_class_of_its_own_is_temporary` (the other reasons)
+  and `only_a_refusal_for_memory_gives_a_try_anyway_token` (`crates/sdk/src/profile/key_protection/class/tests.rs`);
+  `an_unlock_that_another_key_store_answered_is_its_own_refusal_and_changes_no_file`
+  (`crates/sdk/src/profile/tests/unlock_refusal.rs`).
   A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (section 2.7, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of

@@ -968,6 +968,12 @@ The seed is never an argument, never in the environment and never in the log.
 
 ### A recovery that stopped half way
 
+A recovery that stopped before the device's `DeviceList` was kept, for example by a
+power loss, sent nothing. `send`, `receive` and the other commands refuse that
+profile. Run `recover --finish` or `recover --give-up` on it: once the list the node
+serves shows that this device is not in it, the profile is removed, and you run a
+plain `recover` again on the same path.
+
 Once the device's `DeviceList` is kept in the profile, a node may already hold it.
 If the recovery then stops (the node refuses the list, does not answer, does not
 serve it back, or refuses the bundle), the profile stays on disk. While the node

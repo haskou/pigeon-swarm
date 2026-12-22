@@ -362,10 +362,6 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
 /// The seed of the second profile of the two-profile tests.
 const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
-/// The most store marks a store may hold before it refuses a new set-up
-/// (ADR 0008 section 2.7, "Prepare and the store mark").
-const STORE_MARK_CAP: usize = 3;
-
 /// Creates a T1 profile at `database` for `seed` and gives the item name its
 /// locator holds. The profile is closed again.
 fn create_t1_with(database: &Path, seed: &[u8; 64]) -> Vec<u8> {
@@ -434,9 +430,10 @@ fn two_first_run_set_ups_at_once_on_one_keyring_both_make_a_t1_profile() {
     assert_ne!(one_name, other_name);
     assert_eq!(items_of(&one_name).len(), 1);
     assert_eq!(items_of(&other_name).len(), 1);
-    // A race may leave two marks; both are valid and the cap is not passed.
+    // Each set-up adds at most one mark, and only when it listed none (ADR 0008
+    // section 2.7, "Prepare and the store mark"); both marks are valid.
     let marks = control(&["marks"]).lines().count();
-    assert!((1..=STORE_MARK_CAP).contains(&marks), "{marks} store marks");
+    assert!((1..=2).contains(&marks), "{marks} store marks");
     for database in [&one_db, &other_db] {
         let reopened = open(database).expect("each profile opens after the race");
         assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);

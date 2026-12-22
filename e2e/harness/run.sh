@@ -21,9 +21,9 @@
 #                        image from an older tree is refused (exit 2)
 #   E2E_ALLOW_STALE_IMAGES=1  with E2E_SKIP_BUILD=1: run such images with a warning
 #   E2E_F01_PREFIX=pigeon-f01  name prefix of the containers, volumes and network of
-#                        the F01 flow (see e2e/flows/f01_create_identity/run.sh)
+#                        the F01 flow (see e2e/flows/f01_create_identity/solo.sh)
 #   E2E_F08_PREFIX=pigeon-f08  the same for the F08a flow (see
-#                        e2e/flows/f08a_recover_identity/run.sh); it must differ
+#                        e2e/flows/f08a_recover_identity/solo.sh); it must differ
 #                        from the F01 prefix
 #   E2E_KEEP=1           leave the stack up (and the volumes) for debugging
 #   E2E_IMAGE=pigeon-node:e2e   tag of the node image
@@ -427,6 +427,10 @@ log "artifacts: $ART (pcap: $ART/capture.pcap)"
 
 # ------------------------------------------------------------- teardown ----
 if [ "$FAILS" -ne 0 ]; then log "FAILED: $FAILS check(s)"; exit 1; fi
+# F01 and F08a have no runner of their own in the e2e host step: a green harness must hold both.
+if [ "$MODE" != real ]; then log "mode $MODE: the F01 and F08a flows were not run"
+elif ck_flows_ran "$ART" "$MODE"; then pass "the F01 and F08a flows ran and were scanned (mode $MODE)"
+else log "FAILED: the F01 or F08a flow, or its canary scan, did not run (no node.stdout or scan result in $ART/f01 or $ART/f08)"; exit 1; fi
 if [ "${E2E_KEEP:-0}" != 1 ]; then
   trap - EXIT
   dc down -v --remove-orphans -t 10 >"$ART/teardown.log" 2>&1 || { fail "teardown failed"; exit 1; }

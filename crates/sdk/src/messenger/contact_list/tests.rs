@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use pigeon_crypto::{account::AccountId, error::RecordError, mothers, work_count};
+use pigeon_crypto::{
+    account::AccountId, error::RecordError, handle::name::HandleName, mothers, work_count,
+};
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     contacts::SignedRecord,
@@ -165,6 +167,72 @@ fn checks_of_a_listing(scene: &Scene, net: &ProfileNet) -> (u32, u32) {
         work.classical_signature_checks,
         work.post_quantum_signature_checks,
     )
+}
+
+/// The account of `seed` added from the entry of a username lookup that named it `username`.
+fn added_by_username(scene: &Scene, seed: &[u8; 64], username: &str) -> Peer {
+    let peer = Peer::new(seed);
+    let (doc, list) = (
+        peer.identity_doc(),
+        peer.device_list(1, &peer.first_devices()),
+    );
+    scene
+        .profile
+        .add_contact_from_entry_answers(
+            &peer.account_id(),
+            &[(doc.as_slice(), list.as_slice())],
+            &HandleName::normalize(username).unwrap(),
+        )
+        .unwrap();
+    peer
+}
+
+/// The username the listing gives for `peer`.
+fn username_of(listing: &ContactListing, peer: &Peer) -> Option<String> {
+    listing
+        .contacts
+        .iter()
+        .find(|contact| contact.account_id == peer.account_id())
+        .expect("the contact is listed")
+        .username
+        .clone()
+}
+
+#[test]
+fn a_contact_added_by_username_lists_it_and_a_contact_added_by_card_lists_none() {
+    let (scene, net) = (scene(), ProfileNet::default());
+    let bob = added_by_username(&scene, mothers::provisioning_b(), "bob.b");
+    let carol = added(&scene, mothers::provisioning_c());
+
+    let listing = listing(&scene, &net);
+
+    assert_eq!(username_of(&listing, &bob), Some("bob.b".to_owned()));
+    assert_eq!(username_of(&listing, &carol), None);
+    assert_eq!(listing.unreadable, 0);
+}
+
+#[test]
+fn a_contact_whose_stored_username_is_not_canonical_has_no_row_and_is_counted() {
+    let (scene, net) = (scene(), ProfileNet::default());
+    let bob = added_by_username(&scene, mothers::provisioning_b(), "bob.b");
+    let carol = added_by_username(&scene, mothers::provisioning_c(), "carol");
+    scene
+        .profile
+        .plant_contact_username_for_tests(&bob.account_id(), b"Bob");
+
+    let listing = listing(&scene, &net);
+
+    assert_eq!(listed_accounts(&listing), [carol.account_id()]);
+    assert_eq!(listing.unreadable, 1);
+}
+
+#[test]
+fn a_username_costs_no_signature_check_in_the_listing() {
+    let (scene, net) = (scene(), ProfileNet::default());
+    added_by_username(&scene, mothers::provisioning_b(), "bob.b");
+    added(&scene, mothers::provisioning_c());
+
+    assert_eq!(checks_of_a_listing(&scene, &net), (0, 0));
 }
 
 #[test]
@@ -363,6 +431,7 @@ fn a_failure_of_the_database_in_the_read_of_a_trust_state_is_the_error_of_the_li
         },
         |_| Ok(None),
         |_| Ok(None),
+        |_| Ok(None),
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -384,6 +453,7 @@ fn a_failure_of_the_database_in_the_read_of_a_name_is_the_error_of_the_list() {
                 Ok(Some("a name".to_owned()))
             }
         },
+        |_| Ok(None),
         |_| Ok(None),
     );
 
@@ -407,6 +477,7 @@ fn a_failure_of_the_database_in_the_read_of_a_local_name_is_the_error_of_the_lis
                 Ok(Some("mum".to_owned()))
             }
         },
+        |_| Ok(None),
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -429,6 +500,7 @@ fn a_local_name_that_does_not_read_back_leaves_the_row_with_no_local_name_and_is
                 Ok(Some("mum".to_owned()))
             }
         },
+        |_| Ok(None),
     )
     .unwrap();
 
@@ -455,9 +527,90 @@ fn the_contacts_that_were_left_out_before_the_reads_stay_in_the_count() {
         |_| Ok(ContactTrust::default()),
         |_| Ok(None),
         |_| Ok(None),
+        |_| Ok(None),
     )
     .unwrap();
 
     assert_eq!(listed.contacts.len(), 2);
     assert_eq!(listed.unreadable, 3);
+}
+
+#[test]
+fn a_failure_of_the_database_in_the_read_of_a_username_is_the_error_of_the_list() {
+    let accounts = two_accounts();
+    let second = accounts[1];
+
+    let listed = listing_of(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
+        |_| Ok(None),
+        |account| {
+            if *account == second {
+                Err(backend_fault())
+            } else {
+                Ok(Some("alice".to_owned()))
+            }
+        },
+    );
+
+    assert_eq!(listed.err(), Some(backend_fault()));
+}
+
+#[test]
+fn a_username_that_does_not_read_back_leaves_the_contact_out_and_counts_it() {
+    let accounts = two_accounts();
+    let second = accounts[1];
+
+    let listed = listing_of(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
+        |_| Ok(None),
+        |account| {
+            if *account == second {
+                Err(store(StoreError::Contact(ContactError::ContactMalformed)))
+            } else {
+                Ok(Some("alice".to_owned()))
+            }
+        },
+    )
+    .unwrap();
+
+    let usernames: Vec<Option<&str>> = listed
+        .contacts
+        .iter()
+        .map(|contact| contact.username.as_deref())
+        .collect();
+    assert_eq!(usernames, [Some("alice")]);
+    assert_eq!(listed.unreadable, 1);
+}
+
+#[test]
+fn a_contact_held_beside_its_tombstone_is_left_out_and_counted_not_listed_without_a_username() {
+    let accounts = two_accounts();
+    let second = accounts[1];
+
+    let listed = listing_of(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
+        |_| Ok(None),
+        |account| {
+            if *account == second {
+                Err(store(StoreError::Contact(
+                    ContactError::ContactTombstoneMalformed,
+                )))
+            } else {
+                Ok(None)
+            }
+        },
+    )
+    .unwrap();
+
+    assert_eq!(listed.contacts.len(), 1);
+    assert_eq!(listed.unreadable, 1);
 }

@@ -23,7 +23,7 @@ fn revoked_keys_load_back_after_a_restart() {
     assert!(loaded == held);
     assert_eq!(loaded.revoked_keys().len(), 2);
     assert!(keys.iter().all(|key| loaded.revoked_keys().contains(key)));
-    assert_eq!(stored_format(&profile, &alice), 5);
+    assert_eq!(stored_format(&profile, &alice), 6);
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn a_contact_with_no_revoked_key_is_stored_in_the_one_format() {
     )
     .unwrap();
 
-    assert_eq!(stored_format(&profile, &alice), 5);
+    assert_eq!(stored_format(&profile, &alice), 6);
 }
 
 #[test]

@@ -66,8 +66,9 @@ const SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
-/// The most marks `prepare` reads (ADR 0008 section 2.7, `STORE_MARK_CAP`).
-pub const STORE_MARK_CAP: usize = 3;
+/// The most marks `prepare` reads, however many the store lists (ADR 0008 section 2.7,
+/// `STORE_MARKS_READ`).
+pub const STORE_MARKS_READ: usize = 3;
 /// The most repeats of the first call of an operation (ADR 0008 section 2.7, `RACE_REPEATS`): three
 /// sends in all.
 pub const RACE_REPEATS: usize = 2;

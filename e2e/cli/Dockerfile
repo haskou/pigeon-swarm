@@ -27,7 +27,7 @@ RUN apt-get update \
       perl \
  && rm -rf /var/lib/apt/lists/*
 
-ARG CARGO_BUILD_JOBS=4
+ARG CARGO_BUILD_JOBS=8
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
     CARGO_TERM_COLOR=never \
     RUSTUP_AUTO_INSTALL=0 \

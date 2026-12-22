@@ -68,8 +68,8 @@ impl Profile {
     }
 
     /// Opens the profile of an interrupted recovery at `database_path`, which
-    /// must be there, also when its listing is unconfirmed (nothing is created
-    /// otherwise, `KeyFileError::NoProfile`). Only the recovery that made the
+    /// must be there, also when its listing is unconfirmed or it kept no list
+    /// (nothing is created otherwise, `KeyFileError::NoProfile`). Only the recovery that made the
     /// profile calls it, to finish, give up or resume it, in the environment
     /// the recovery began in.
     pub(crate) fn open_unconfirmed_with_seed(

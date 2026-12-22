@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use super::witness::{take_the_witness_search, walk_the_witness_removal};
 use super::{
     COLLECTION_INTERFACE, Expected, ITEM_INTERFACE, MarkEnd, NameSearch, SERVICE_INTERFACE,
-    SERVICE_PATH, STORE_MARK_CAP, Walk, created_without_prompt, decoded_path,
+    SERVICE_PATH, STORE_MARKS_READ, Walk, created_without_prompt, decoded_path,
     deleted_without_prompt, every_mark_search, is_an_unknown_method_error, is_canonical_store_tag,
     is_get, is_open_session, is_read_alias, is_search, mark_end, mark_search, name_search,
     name_search_of, returned, witness_search,
@@ -36,14 +36,14 @@ pub(super) fn walk_available(walk: &mut Walk<'_>) -> Result<(), Breach> {
 }
 
 /// What the decoded listing of every mark allows next (`store_mark.rs`, `store_tag_for_a_new_name` and
-/// `check_mark_counts`): a new mark only after an empty listing, the reads of the unlocked marks only
-/// when 1 to [`STORE_MARK_CAP`] are listed in all and at least one is unlocked, nothing else.
+/// `t1_verdicts::marks_to_read`): a new mark only after an empty listing, the reads of the first
+/// [`STORE_MARKS_READ`] unlocked marks when at least one is unlocked, nothing else.
 enum MarkListing {
     /// `([], [])`: `OpenSession`, `ReadAlias` and the `CreateItem` of a new mark may follow.
     Empty,
-    /// The unlocked marks, in the order listed: their `Get Item.Attributes` may follow.
+    /// The first unlocked marks, in the order listed: their `Get Item.Attributes` may follow.
     Readable(Vec<String>),
-    /// Undecodable, over the cap, or locked marks only: no call may follow.
+    /// Undecodable, or locked marks only: no call may follow.
     Refused,
 }
 
@@ -54,12 +54,13 @@ fn mark_listing(search: &Exchange) -> MarkListing {
     if unlocked.is_empty() && locked.is_empty() {
         return MarkListing::Empty;
     }
-    if unlocked.is_empty() || unlocked.len().saturating_add(locked.len()) > STORE_MARK_CAP {
+    if unlocked.is_empty() {
         return MarkListing::Refused;
     }
     MarkListing::Readable(
         unlocked
             .iter()
+            .take(STORE_MARKS_READ)
             .map(|path| path.as_str().to_owned())
             .collect(),
     )

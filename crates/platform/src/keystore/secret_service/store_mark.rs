@@ -8,10 +8,10 @@
 //! - A mark has exactly `service = pigeon-swarm-store`, `store = <tag>`, the
 //!   label [`MARK_LABEL`] and an empty secret; it holds no secret and protects
 //!   no wrap.
-//! - Pigeon never deletes a mark; with several, a new name takes the smallest
-//!   tag.
-//! - At most `STORE_MARK_CAP` marks are read (module `t1_verdicts`): more is
-//!   `Temporary(Unclassified)`; a locked-only mark is `Temporary(StoreLocked)`.
+//! - Pigeon never deletes a mark: another creation may have recorded a name
+//!   under it. The number of marks refuses nothing.
+//! - A new name takes the smallest tag of the at most `STORE_MARKS_READ` marks
+//!   read (module `t1_verdicts`); a locked-only mark is `Temporary(StoreLocked)`.
 //!
 //! Notes: ADR 0008 section 2.10.2, `secret_service/store_mark.rs`.
 
@@ -29,9 +29,7 @@ use super::service_calls::{
     open_plain_session, property, search_by,
 };
 use crate::keystore::t1_name::{MARK_LABEL, MARK_SERVICE as MARK_SERVICE_VALUE};
-#[cfg(test)]
-use crate::keystore::t1_verdicts::STORE_MARK_CAP;
-use crate::keystore::t1_verdicts::check_mark_counts;
+use crate::keystore::t1_verdicts::marks_to_read;
 
 /// The attribute that holds the tag of a mark.
 const STORE_ATTRIBUTE: &str = "store";
@@ -49,8 +47,8 @@ fn mark_attributes(tag: &StoreTag) -> HashMap<&str, &str> {
     ])
 }
 
-/// The store tag a new name prepared in `boot` takes: the smallest mark of this
-/// store, or a new mark when there is none. At most five calls without
+/// The store tag a new name prepared in `boot` takes: the smallest mark read in
+/// this store, or a new mark when it lists none. At most five calls without
 /// the first-call race answer: the handshake, the mark search, then either the tags
 /// of at most three marks, or `OpenSession`, `ReadAlias` and the `CreateItem` of the
 /// new mark. A mark search that races the record of its caller is sent again at
@@ -59,7 +57,7 @@ pub(super) async fn store_tag_for_a_new_name(
     bus: &Bus,
     boot: &BootTag,
 ) -> Result<StoreTag, BusFailure> {
-    let marks = marks_of_this_store(bus).await?;
+    let marks = tags_of_the_marks_to_read(bus).await?;
     if let Some(smallest) = marks.into_iter().min() {
         return Ok(smallest);
     }
@@ -81,12 +79,13 @@ pub(super) fn mark_required(here: bool) -> Result<(), BusFailure> {
     crate::keystore::t1_verdicts::mark_required(here).map_err(BusFailure::Answered)
 }
 
-/// The tags of every unlocked mark, once the counts passed [`check_mark_counts`].
-async fn marks_of_this_store(bus: &Bus) -> Result<Vec<StoreTag>, BusFailure> {
+/// The tags of the marks that [`marks_to_read`] picks from the mark search; none
+/// when the store lists no mark.
+async fn tags_of_the_marks_to_read(bus: &Bus) -> Result<Vec<StoreTag>, BusFailure> {
     let (unlocked, locked) = search_by(bus, &every_mark()).await?;
-    check_mark_counts(unlocked.len(), locked.len()).map_err(BusFailure::Answered)?;
-    let mut tags = Vec::with_capacity(unlocked.len());
-    for mark in &unlocked {
+    let marks = marks_to_read(&unlocked, locked.len()).map_err(BusFailure::Answered)?;
+    let mut tags = Vec::with_capacity(marks.len());
+    for mark in marks {
         tags.push(tag_of(bus, mark).await?);
     }
     Ok(tags)
@@ -126,12 +125,13 @@ mod tests {
     use pigeon_secret_bus::{CALL_BOUND, OPERATION_DEADLINE};
 
     use super::*;
+    use crate::keystore::t1_verdicts::STORE_MARKS_READ;
 
-    /// `prepare` reads at most every mark after the
-    /// handshake and the mark search, so the cap cannot drift from the deadline.
+    /// `prepare` reads the marks after the handshake and the mark search, so the
+    /// number it reads cannot drift from the deadline.
     #[test]
-    fn the_mark_cap_fills_the_deadline_after_the_handshake_and_the_mark_search() {
-        let calls_of_prepare = u32::try_from(STORE_MARK_CAP + 2).expect("a small cap");
+    fn the_mark_reads_fill_the_deadline_after_the_handshake_and_the_mark_search() {
+        let calls_of_prepare = u32::try_from(STORE_MARKS_READ + 2).expect("a small number");
         assert_eq!(CALL_BOUND * calls_of_prepare, OPERATION_DEADLINE);
     }
 

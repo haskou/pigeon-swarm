@@ -190,6 +190,7 @@ pub(super) const fn protect_refusal(error: &ProfileError) -> ProtectRefusal {
             Some(
                 UnlockRefusal::WrongPasswordOrFactor
                 | UnlockRefusal::Temporary
+                | UnlockRefusal::AnotherKeyStore
                 | UnlockRefusal::AdapterFault
                 | UnlockRefusal::KeyLost,
             )
@@ -245,6 +246,7 @@ pub(super) const fn create_fault(error: &ProfileError) -> CreateFault {
             Some(
                 UnlockRefusal::WrongPasswordOrFactor
                 | UnlockRefusal::Temporary
+                | UnlockRefusal::AnotherKeyStore
                 | UnlockRefusal::AdapterFault
                 | UnlockRefusal::KeyLost,
             )
@@ -394,7 +396,9 @@ pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> 
             UnlockFault::MemoryShort { needed, available }
         }
         (Some(UnlockRefusal::AllocFailed), _) => UnlockFault::AllocFailed,
-        (Some(UnlockRefusal::Temporary), _) => UnlockFault::KeyStoreTemporary,
+        (Some(UnlockRefusal::Temporary | UnlockRefusal::AnotherKeyStore), _) => {
+            UnlockFault::KeyStoreTemporary
+        }
         (Some(UnlockRefusal::AdapterFault), _) => UnlockFault::KeyStoreAdapterFault,
         (Some(UnlockRefusal::KeyLost), _) => UnlockFault::KeyLost,
         (None, OpenKind::Other | OpenKind::NotOpenFailed) => UnlockFault::Unclassified,

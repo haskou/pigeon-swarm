@@ -109,6 +109,7 @@ pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
 /// [`Profile::keep_admission_token`].
 pub const MAX_INVITATION_TEXT_BYTES: usize = pigeon_proto::invitation::MAX_TEXT_BYTES;
 
+pub use pigeon_proto::identity_records::{MAX_BIO_CHARS, MAX_DISPLAY_NAME_BYTES};
 pub use pigeon_proto::invitation::holds_invitation_prefix;
 
 pub use contact_card::{ContactCard, ContactCardError};
@@ -146,8 +147,9 @@ pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_crypto::random::check_generator;
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
-    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, Profile, ProfileError, RetentionError,
-    RetentionSetting, RotationDelay, RotationDelayError, StoredNode, UserAuthorization,
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, Profile, ProfileError, RestoreStanding,
+    RetentionError, RetentionSetting, RotationDelay, RotationDelayError, StoredNode,
+    UserAuthorization,
     contact_device_notices::{
         ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
     },
@@ -162,7 +164,9 @@ pub use profile::{
 pub use public_profile::{
     ContactProfileFetch, OwnProfile, PictureView, ProfileEdit, ProfilePicture, PublicProfile,
 };
-pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
+pub use recovery::{
+    FindRefused, Recovered, RecoveryCandidate, RecoveryError, RecoverySeed, begin_recovery,
+};
 pub use registration::{PendingRotation, RotationRetryCause};
 pub use revocation::{RevocationError, Revoked};
 pub use size_class::SizeClass;

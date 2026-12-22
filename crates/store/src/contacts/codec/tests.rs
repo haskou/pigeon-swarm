@@ -2,7 +2,9 @@
 //! The layout of a contact record: each field reads back, and each field the
 //! encoder would not write is refused by `decode` alone.
 
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::mothers::device_auth_public_key;
+use pigeon_proto::handle_entry::{MAX_HANDLE_NAME_BYTES, MIN_HANDLE_NAME_BYTES};
 
 use super::super::revoked::RevokedKey;
 use super::*;
@@ -88,6 +90,91 @@ fn a_record_decodes_to_what_was_encoded_in_the_one_format() {
     assert!(decoded.reload_state().guard().is_none());
 }
 
+/// Where the username length sits.
+const USERNAME_LENGTH_AT: usize = FLOOR_AT + VERSION_LEN + LENGTH_LEN;
+
+fn named(text: &str) -> ContactRecord {
+    record(3, 5).with_username(Some(HandleName::normalize(text).expect("a canonical name")))
+}
+
+#[test]
+fn a_username_is_written_after_the_two_records_behind_its_length_and_reads_back() {
+    let original = named("alice.b_2");
+    let bytes = encoded(&original);
+    assert_eq!(bytes[USERNAME_LENGTH_AT], 9);
+    let name_at = HEADER_LEN + KEY_COUNT_LEN + 40 + 30;
+    assert_eq!(&bytes[name_at..name_at + 9], b"alice.b_2");
+    let decoded = decodes_back(&original);
+    assert_eq!(
+        decoded.username().map(HandleName::as_str),
+        Some("alice.b_2")
+    );
+}
+
+#[test]
+fn a_record_without_a_username_has_a_zero_length_and_no_bytes() {
+    let bytes = encoded(&record(3, 5));
+    assert_eq!(bytes[USERNAME_LENGTH_AT], 0);
+    assert_eq!(decodes_back(&record(3, 5)).username(), None);
+    assert_eq!(bytes.len(), encoded(&named("abc")).len() - 3);
+}
+
+#[test]
+fn a_zero_length_name_with_no_bytes_is_the_only_encoding_of_no_username() {
+    let mut bytes = encoded(&named("abc"));
+    // The same record with the length byte 0 and its three bytes left in place.
+    bytes[USERNAME_LENGTH_AT] = 0;
+    malformed(&bytes);
+}
+
+#[test]
+fn a_username_of_each_length_from_the_minimum_to_the_cap_reads_back() {
+    for length in MIN_HANDLE_NAME_BYTES..=MAX_HANDLE_NAME_BYTES {
+        let text = "a".repeat(length);
+        assert_eq!(
+            decodes_back(&named(&text))
+                .username()
+                .map(HandleName::as_str),
+            Some(text.as_str())
+        );
+    }
+}
+
+#[test]
+fn a_username_over_the_cap_is_refused_even_when_all_its_bytes_are_there() {
+    let longest = "a".repeat(MAX_HANDLE_NAME_BYTES);
+    let mut bytes = encoded(&named(&longest));
+    // One more name byte behind the 24 and a length byte that counts it: the bytes are all there,
+    // only the cap refuses them.
+    let name_at = HEADER_LEN + KEY_COUNT_LEN + 40 + 30;
+    bytes.insert(name_at + MAX_HANDLE_NAME_BYTES, b'a');
+    bytes[USERNAME_LENGTH_AT] = u8::try_from(MAX_HANDLE_NAME_BYTES + 1).expect("fits");
+    malformed(&bytes);
+}
+
+#[test]
+fn a_username_length_byte_that_does_not_match_the_bytes_is_refused() {
+    for length in [4_u8, 6] {
+        let mut bytes = encoded(&named("alice"));
+        bytes[USERNAME_LENGTH_AT] = length;
+        malformed(&bytes);
+    }
+}
+
+#[test]
+fn a_username_that_is_not_canonical_is_refused_not_normalised() {
+    for name in ["Alice", "al", "alice@x", "alice.", "1lice"] {
+        let mut bytes = encoded(&named("alice"));
+        let name_at = HEADER_LEN + KEY_COUNT_LEN + 40 + 30;
+        let mut tail = bytes.split_off(name_at + 5);
+        bytes.truncate(name_at);
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.append(&mut tail);
+        bytes[USERNAME_LENGTH_AT] = u8::try_from(name.len()).expect("short");
+        malformed(&bytes);
+    }
+}
+
 #[test]
 fn a_trailing_byte_makes_the_record_malformed() {
     let mut bytes = encoded(&record(1, 1));
@@ -122,7 +209,7 @@ fn records_of_the_largest_length_read_back() {
 
 #[test]
 fn every_format_byte_but_the_one_this_build_writes_is_refused() {
-    for format in [0, 1, 2, 3, 4, 6, u8::MAX] {
+    for format in [0, 1, 2, 3, 4, 5, 7, u8::MAX] {
         for mut bytes in [encoded(&record(1, 2)), encoded(&with_revoked(2))] {
             bytes[0] = format;
             malformed(&bytes);

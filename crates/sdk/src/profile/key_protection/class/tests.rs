@@ -32,16 +32,14 @@ const REFUSALS: [SetUpRefusal; 5] = [
     SetUpRefusal::StaleT1Locator,
 ];
 
-/// Every temporary reason of the key store but the two of an adapter fault. A
-/// store without the mark of the profile's store (`AnotherStore`) is among them:
-/// retry first, never key loss and no Try anyway (ADR 0008 section 3).
-const TEMPORARY: [TemporaryReason; 7] = [
+/// Every temporary reason of the key store but the three with a class of their
+/// own: the two of an adapter fault and `AnotherStore`.
+const TEMPORARY: [TemporaryReason; 6] = [
     TemporaryReason::StoreLocked,
     TemporaryReason::Busy,
     TemporaryReason::PermissionDenied,
     TemporaryReason::ServiceUnavailable,
     TemporaryReason::ServiceInterrupted,
-    TemporaryReason::AnotherStore,
     TemporaryReason::Unclassified,
 ];
 
@@ -84,6 +82,10 @@ fn every_lower_error() -> Vec<(ProfileError, Option<UnlockRefusal>)> {
         (
             factor(FactorError::Temporary(TemporaryReason::WrongAdapter)),
             Some(UnlockRefusal::AdapterFault),
+        ),
+        (
+            factor(FactorError::Temporary(TemporaryReason::AnotherStore)),
+            Some(UnlockRefusal::AnotherKeyStore),
         ),
         (
             key_file(KeyFileError::KeyStoreNotReady),
@@ -163,8 +165,16 @@ fn a_failed_allocation_is_its_own_class() {
 /// An unclassified failure of the key store is temporary, never key loss (ADR
 /// 0008 section 2.3 rule 1), and so is a key store that is not ready.
 #[test]
-fn every_temporary_reason_but_the_adapter_faults_is_temporary() {
+fn every_temporary_reason_without_a_class_of_its_own_is_temporary() {
     assert_class(Some(UnlockRefusal::Temporary), TEMPORARY.len() + 1);
+}
+
+/// A store without the mark of the profile's store is told apart from a store
+/// that cannot answer: retry first, never key loss and no Try anyway (ADR 0008
+/// section 3).
+#[test]
+fn a_store_without_the_mark_of_the_profile_is_another_key_store() {
+    assert_class(Some(UnlockRefusal::AnotherKeyStore), 1);
 }
 
 #[test]
@@ -182,17 +192,22 @@ fn every_other_error_is_no_refusal_of_an_unlock() {
     assert_class(None, 18);
 }
 
-/// The key-store class is read from the refusal: temporary for `Temporary`
-/// and `AdapterFault`, key loss for `KeyLost`, none for the rest; a T1 set-up
+/// The key-store class is read from the refusal: temporary for `Temporary`,
+/// `AnotherKeyStore` and `AdapterFault`, key loss for `KeyLost`, none for the rest; a T1 set-up
 /// refused before a write is temporary and no refusal of an unlock.
 #[test]
 fn the_key_store_class_agrees_with_the_refusal_for_every_lower_error() {
     for (error, refusal) in every_lower_error() {
         let expected = match (&error, refusal) {
-            (ProfileError::KeyStoreSetUp(_), None) => Some(KeyStoreClass::Temporary),
-            (_, Some(UnlockRefusal::Temporary | UnlockRefusal::AdapterFault)) => {
-                Some(KeyStoreClass::Temporary)
-            }
+            (ProfileError::KeyStoreSetUp(_), None)
+            | (
+                _,
+                Some(
+                    UnlockRefusal::Temporary
+                    | UnlockRefusal::AnotherKeyStore
+                    | UnlockRefusal::AdapterFault,
+                ),
+            ) => Some(KeyStoreClass::Temporary),
             (_, Some(UnlockRefusal::KeyLost)) => Some(KeyStoreClass::KeyLost),
             (
                 _,

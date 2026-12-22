@@ -7,7 +7,7 @@
 - Custom construction: **yes, one, not cryptographic.** The cut of a message at the places of the names (section 2.4)
   is ours; no library does it. It is the reason a name from another person cannot change a message.
 - Spec: rule 10 of `docs/security/desktop-client.md` (untrusted text is rendered as text) and rules 36 and 37 there
-  (the client reads no environment variable; the window title is one message that takes no value).
+  (the client reads the environment only in its start-up guard; the window title is one message that takes no value).
 - Related: ADR 0004 section 6 item 5 (the direct dependency and the packages it adds), ADR 0011 section 2.6 (names
   are isolated), ADR 0007 (the UI runtime).
 - Date: 2026-12-13
@@ -138,11 +138,12 @@ language is shown in English, and one that fails in English is shown as its key 
 unwraps.
 
 The window starts in the language of the `language` key of the settings file when it has one; else in that of the
-system when it is Spanish or English (the first non-empty of `LC_ALL`, `LC_MESSAGES` and `LANG`, only its language
-part, in a value of at most 64 bytes); else in English. A system language is never written to the file. The settings
-page changes the language with one tap and no Save: the place that keeps the choice (the settings file) writes it
-first, and only a write that worked changes the language of the window, so a failed write leaves the window in the
-language it had and the page says so.
+system when it is Spanish or English; else in English. The language of the system is the first usable name of the
+list of preferred languages on macOS (`preferred_ui_languages` of `pigeon-platform`); where the list has no usable
+name (always off macOS) it is the first non-empty of `LC_ALL`, `LC_MESSAGES` and `LANG`. Only the language part counts, in a value of at most 64 bytes.
+A system language is never written to the file. The settings page changes the language with one tap and no Save: the
+place that keeps the choice (the settings file) writes it first, and only a write that worked changes the language of
+the window, so a failed write leaves the window in the language it had and the page says so.
 
 ### 2.7 The spoken seed
 
@@ -251,9 +252,9 @@ and an override draws the page of the plain name.
 
 ## 5. Not decided here
 
-- **The system language off Linux.** The start reads the environment, which is the system language on Linux only;
-  macOS and Windows need a function of `pigeon-platform`. An unknown system language falls to English; an unknown
-  value of the setting is a typed error.
+- **The system language on Windows.** The start reads the environment, which is not the system language on Windows;
+  Windows needs its list behind `preferred_ui_languages` of `pigeon-platform`, as macOS has. An unknown system
+  language falls to English; an unknown value of the setting is a typed error.
 - **Other calendars and digit sets.** The library has no date formatting and formats numbers without grouping or a
   decimal comma. `icu_datetime` was measured (17 new packages with data for two languages) and is reopened when a
   shipped language needs another calendar or digit set.

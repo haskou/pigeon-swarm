@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use pigeon_core::full_handle::FullHandle;
 use pigeon_core::handle_publication::{
     HandleStep, IndexKeys, PublicationRefusal, PublicationState, sign_step,
 };
@@ -25,19 +26,25 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{Home, PASSWORD, network, roles, runtime, start_with, within},
+    fixture::{Home, PASSWORD, network, roles, runtime, start, start_with, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
 use crate::{
-    Profile,
+    Messenger, Profile,
     error::SdkError,
-    handle::{Handle, HandleError, HandleLimits, UsernameStatus},
+    handle::{
+        Handle, HandleError, HandleLimits, UsernameStatus, lifecycle::lifecycle, session::Session,
+        shared::SharedConnector,
+    },
     identifiers::AccountId,
     new_device_draft::ProfileEnvironment,
-    profile::username::{
-        AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameConfig, UsernameError,
-        UsernameOutcome,
+    profile::{
+        test_mailboxes::damage_the_stored_seed,
+        username::{
+            AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameConfig, UsernameError,
+            UsernameOutcome,
+        },
     },
     test_profile_net::Peer,
 };
@@ -409,6 +416,92 @@ async fn the_status_reads_the_store_and_asks_no_node() {
         let requests = scene.script.names.requests();
         status(&scene).await;
         assert_eq!(scene.script.names.requests(), requests);
+    }))
+    .await;
+}
+
+/// The status gives the full username of the account while the name is published, and none once
+/// it is withdrawn (the case table is in the tests of `UsernameStatus`).
+#[tokio::test]
+async fn the_status_gives_the_full_username_of_the_account_while_the_name_is_published() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let suffix = HandleSuffix::of(&own_id(&scene));
+        publish(&scene, "alice", PublicationState::FullHandleOnly)
+            .await
+            .unwrap();
+
+        let held = status(&scene).await.unwrap();
+
+        let full = held
+            .full_username
+            .expect("a published name finds the account");
+        let typed = FullHandle::parse(&full.to_string()).unwrap();
+        assert_eq!(typed.name().as_str(), "alice");
+        assert_eq!(
+            typed.suffix(),
+            &suffix,
+            "the text reads back to the own suffix"
+        );
+
+        publish(&scene, "alice", PublicationState::NotPublished)
+            .await
+            .unwrap();
+        let withdrawn = status(&scene).await.unwrap();
+
+        assert_eq!(withdrawn.name.as_str(), "alice");
+        assert_eq!(
+            withdrawn.full_username, None,
+            "a withdrawn name finds nobody"
+        );
+    }))
+    .await;
+}
+
+/// A status read opens no seed: with the sealed seed of the profile damaged after the messenger
+/// opened it, the read still gives the name and the full username of the own account. The control
+/// is that the profile cannot open the seed any more.
+#[tokio::test]
+async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
+    Box::pin(within(async {
+        let (home, script) = (Home::new(), Script::new());
+        script.serve_names();
+        let handle = start(&home, &script).await;
+        handle
+            .publish_username(
+                &network(b"public"),
+                &roles(),
+                "alice",
+                PublicationState::FullHandleOnly,
+            )
+            .await
+            .unwrap();
+        handle.close().await.unwrap();
+        let profile = home.reopened().await;
+        let connector = SharedConnector::new(Net(Arc::clone(&script)));
+        let messenger = Messenger::new(connector.clone(), &profile, Arc::new(SystemClock)).unwrap();
+        let (_shared, shutdown, _end) = lifecycle();
+        let session = Session::new(
+            &messenger,
+            &profile,
+            connector,
+            shutdown,
+            UsernameConfig::standard().unwrap(),
+        );
+
+        damage_the_stored_seed(&profile);
+        let status = session
+            .read_username_status(&network(b"public"))
+            .unwrap()
+            .expect("a name is published");
+
+        assert!(
+            profile.device_account().is_err(),
+            "control: the seed does not open"
+        );
+        assert_eq!(status.name.as_str(), "alice");
+        let full = status.full_username.expect("a published name is findable");
+        assert_eq!(full.suffix(), &HandleSuffix::of(profile.account_id()));
     }))
     .await;
 }

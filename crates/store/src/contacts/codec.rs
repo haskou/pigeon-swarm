@@ -7,8 +7,10 @@ use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
+use pigeon_proto::handle_entry::MAX_HANDLE_NAME_BYTES;
 use pigeon_store_charter::StoreCharter;
 
 use super::checkpoint::KeyAddedAt;
@@ -20,9 +22,9 @@ use crate::error::ContactError;
 use crate::error::StoreError;
 
 /// The one format byte this build writes and reads: the checkpoint, the
-/// revoked keys and the optional reload guard, every held key with its
-/// `added_at`. No other byte is read (no earlier layout is kept).
-const FORMAT: u8 = 5;
+/// revoked keys, the optional reload guard (every held key with its `added_at`)
+/// and the optional username. No other byte is read (no earlier layout is kept).
+const FORMAT: u8 = 6;
 /// The guard byte of a record with no reload guard.
 const NO_GUARD: u8 = 0;
 /// The guard byte of a record whose allowed and pinned pairs follow.
@@ -30,6 +32,9 @@ const GUARD: u8 = 1;
 /// Width of the revoked key count and of the pinned pair count.
 #[cfg(test)]
 const KEY_COUNT_LEN: usize = 2;
+/// Width of the username length (at most `MAX_HANDLE_NAME_BYTES`, so one byte).
+#[cfg(test)]
+const USERNAME_LENGTH_LEN: usize = 1;
 /// Width of the allowed pair count (at most 127, so one byte).
 #[cfg(test)]
 const ALLOWED_COUNT_LEN: usize = 1;
@@ -43,9 +48,10 @@ const LENGTH_LEN: usize = 4;
 #[cfg(test)]
 const ENTRY_LEN: usize = 1 + KEY_LEN + VERSION_LEN;
 /// Bytes before the revoked key count: format, both versions, the floor, the
-/// compacted count, the pin, both lengths.
+/// compacted count, the username length, the pin, both lengths.
 #[cfg(test)]
-const HEADER_LEN: usize = 1 + 3 * VERSION_LEN + LENGTH_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
+const HEADER_LEN: usize =
+    1 + 3 * VERSION_LEN + LENGTH_LEN + USERNAME_LENGTH_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
 
 /// The sets a stored record holds, as `(allowed, pinned)` pairs of a reload guard.
 type GuardRows = (Vec<ReloadPair>, Vec<ReloadPair>);
@@ -63,6 +69,7 @@ pub(super) struct Rows {
     revoked: Vec<ReloadPair>,
     guard: Option<GuardRows>,
     added_at: Vec<KeyAddedAt>,
+    username: Option<HandleName>,
 }
 
 impl Rows {
@@ -71,14 +78,15 @@ impl Rows {
     /// # Errors
     ///
     /// [`ContactError::ContactMalformed`] for a record that is not exactly the layout (a format
-    /// byte, a length or a count over its cap, a key that is not canonical, a byte missing or
-    /// left over).
+    /// byte, a length or a count over its cap, a key or a username that is not canonical, a
+    /// byte missing or left over).
     pub(super) fn read(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
         let doc_version = reader.u64().map_err(layout)?;
         let list_version = reader.u64().map_err(layout)?;
         let floor = reader.u64().map_err(layout)?;
         let compacted_count = reader.u32().map_err(layout)?;
+        let username_len = read_username_length(&mut reader)?;
         let identity_pq =
             IdentityPqPublicKey::from_bytes(reader.take(PQ_PUBLIC_KEY_LEN).map_err(layout)?)
                 .map_err(|_| malformed())?;
@@ -91,6 +99,7 @@ impl Rows {
             list_version,
             reader.take(list_len).map_err(layout)?.to_vec(),
         )?;
+        let username = read_username(&mut reader, username_len)?;
         let mut added_at = Vec::new();
         let revoked = read_entries(&mut reader, revoked_count, &mut added_at)?;
         let guard = match reader.u8().map_err(layout)? {
@@ -108,6 +117,7 @@ impl Rows {
             revoked,
             guard,
             added_at,
+            username,
         })
     }
 
@@ -145,6 +155,7 @@ impl Rows {
             identity_doc: self.identity_doc,
             device_list: self.device_list,
             state,
+            username: self.username,
         })
     }
 }
@@ -163,6 +174,9 @@ pub(super) struct RowFields<'a> {
     pub(super) revoked: &'a [Entry],
     /// The allowed and the pinned entries of the guard, `None` for a record with no guard.
     pub(super) guard: Option<(&'a [Entry], &'a [Entry])>,
+    /// The username bytes as the row holds them: a state made by the store holds a canonical
+    /// name, a planted row may hold any bytes.
+    pub(super) username: &'a [u8],
 }
 
 impl RowFields<'_> {
@@ -175,6 +189,7 @@ impl RowFields<'_> {
         out.put_u64(list.version);
         out.put_u64(self.floor);
         out.put_u32(self.compacted_count);
+        out.put_u8(u8_length(self.username));
         out.put(self.identity_pq.as_bytes());
         // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
         // `SignedRecord::new`), which fits a `u32`.
@@ -183,6 +198,7 @@ impl RowFields<'_> {
         out.put_u16(u16_count(self.revoked.len()));
         out.put(&doc.bytes);
         out.put(&list.bytes);
+        out.put(self.username);
         put_entries(&mut out, self.revoked);
         if let Some((allowed, pinned)) = self.guard {
             out.put_u8(GUARD);
@@ -232,6 +248,7 @@ impl ContactRecord {
             guard: guard
                 .as_ref()
                 .map(|(allowed, pinned)| (allowed.as_slice(), pinned.as_slice())),
+            username: self.username.as_ref().map_or(&[], HandleName::as_bytes),
         }
         .write()
     }
@@ -267,6 +284,8 @@ pub struct PlantedRow {
     pub revoked: Vec<Entry>,
     /// The allowed and pinned entries of the guard, `None` for a row with no guard.
     pub guard: Option<(Vec<Entry>, Vec<Entry>)>,
+    /// The bytes the row holds as the username, empty for a row with none; not checked.
+    pub username: Vec<u8>,
 }
 
 #[cfg(feature = "test-support")]
@@ -292,6 +311,10 @@ impl PlantedRow {
             guard: state
                 .guard()
                 .map(|guard| (entries(guard.allowed()), entries(guard.pinned()))),
+            username: record
+                .username
+                .as_ref()
+                .map_or_else(Vec::new, |name| name.as_bytes().to_vec()),
         }
     }
 
@@ -308,6 +331,7 @@ impl PlantedRow {
                 .guard
                 .as_ref()
                 .map(|(allowed, pinned)| (allowed.as_slice(), pinned.as_slice())),
+            username: &self.username,
         }
         .write()
     }
@@ -323,6 +347,12 @@ fn u32_length(bytes: &[u8]) -> u32 {
     u32::try_from(bytes.len()).unwrap_or(u32::MAX)
 }
 
+/// The length of the username bytes, at most `MAX_HANDLE_NAME_BYTES` (a canonical name), which
+/// fits a `u8`; a planted row may hold more, and the length then saturates.
+fn u8_length(bytes: &[u8]) -> u8 {
+    u8::try_from(bytes.len()).unwrap_or(u8::MAX)
+}
+
 /// A count of pairs that is at most 1024 (checked by the set that holds them),
 /// which fits a `u16`.
 fn u16_count(count: usize) -> u16 {
@@ -336,6 +366,31 @@ fn read_length(reader: &mut RecordReader<'_>) -> Result<usize, StoreError> {
         return Err(malformed());
     }
     Ok(length)
+}
+
+/// The stored length of the username, checked against the cap of a canonical name before
+/// anything is read with it; 0 is no username.
+fn read_username_length(reader: &mut RecordReader<'_>) -> Result<usize, StoreError> {
+    let length = usize::from(reader.u8().map_err(layout)?);
+    if length > MAX_HANDLE_NAME_BYTES {
+        return Err(malformed());
+    }
+    Ok(length)
+}
+
+/// The username of `length` bytes, which must be one canonical name (never normalised, ADR 0030
+/// section 1); none for length 0.
+fn read_username(
+    reader: &mut RecordReader<'_>,
+    length: usize,
+) -> Result<Option<HandleName>, StoreError> {
+    if length == 0 {
+        return Ok(None);
+    }
+    let bytes = reader.take(length).map_err(layout)?;
+    HandleName::from_canonical(bytes)
+        .map(Some)
+        .map_err(|_| malformed())
 }
 
 /// A two-byte count of at most `cap`, checked before anything is read with it.

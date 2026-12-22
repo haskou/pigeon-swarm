@@ -35,6 +35,7 @@ mod startup;
 pub mod target_gate;
 pub mod terminal;
 pub mod timer;
+pub mod ui_language;
 pub mod utc_offset;
 
 #[cfg(any(test, feature = "test-support"))]

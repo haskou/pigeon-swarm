@@ -4,7 +4,7 @@
 # it. A real `pigeon-node` container that takes new identities, and the real
 # `pigeon-cli create-identity` in another container on the same network.
 #
-# Sourced by run.sh of this directory and by e2e/harness/run.sh; it
+# Sourced by solo.sh of this directory and by e2e/harness/run.sh; it
 # needs `log`, `pass`, `fail`, `die`, `ART`, `ROOT` and the functions of
 # e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
 # selftest.sh). The flow owns its own network, volumes and containers, all

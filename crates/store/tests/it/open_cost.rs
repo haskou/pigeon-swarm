@@ -1081,7 +1081,7 @@ fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() 
 /// measured at these figures: a red test below means a codec maximum (the contact record, the
 /// signed record, `SESSION_BYTES_BOUND`, the device notices) changed, so measure the open cost
 /// again with the ignored tests and update the ADR before changing the figure here.
-const WORST_REQUEST_BYTES: usize = 510_555;
+const WORST_REQUEST_BYTES: usize = 510_556;
 const FULL_LIST_BYTES: usize = 10_416;
 
 /// The bytes of the names and the bytes of the values of the rows `names` of `database`.

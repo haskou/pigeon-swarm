@@ -14,7 +14,7 @@
 # It needs Docker and nothing else of the harness (like F01 and F08a, whose
 # parsers, image builder, capture sidecar and canary scan it reuses). It builds
 # three images from this tree: the node, the cli and the test tool
-# (tool.Dockerfile; never a product image).
+# (tool.Dockerfile, which starts from the builder stage of the cli image; never a product image).
 #
 # Environment (the variables of F01 apply; the prefix has its own name):
 #   E2E_F09_PREFIX=pigeon-f09   name prefix of every container, volume and
@@ -25,7 +25,7 @@
 #   E2E_F09_TOOL_IMAGE          the tool image (default <prefix>-tool:e2e).
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
-#   e2e/flows/f01_create_identity/run.sh.
+#   e2e/flows/f01_create_identity/solo.sh.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 # The harness self-test and its planted-bug control run first, then the parsers' self-tests (docker-free).
 set -eu
@@ -83,6 +83,7 @@ teardown() {
   rc=$(trap_exit_status "$rc")
   f09_cleanup_extra || true
   f01_cleanup || true
+  f09_remove_builder_image || true
   stale_sweep - "$F01_PREFIX" || log "F09: the sweep left resources (reason above)"
   exit "$rc"
 }
@@ -97,9 +98,10 @@ f09_tool_image_prepare
 f09_run
 f09_scan
 f09_cleanup_extra || fail "F09: cleanup left resources of this run (reason above)"
+f09_remove_builder_image || fail "F09: cleanup left the builder image tag (reason above)"
 f01_cleanup || fail "F09: cleanup left resources of this run (reason above)"
 fl9_left=$(f09_leftover_count) || fl9_left=unknown
-if [ "$fl9_left" = 0 ]; then pass "F09: no container, volume or network of the run is left"
+if [ "$fl9_left" = 0 ]; then pass "F09: no container, volume, network or builder image tag of the run is left"
 else fail "F09: $fl9_left resource(s) of the run are left"; fi
 trap - EXIT
 if [ "$FAILS" -gt 0 ]; then

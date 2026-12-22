@@ -274,7 +274,14 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
         identity_of_bytes(SEED)
     );
     drop(profile);
-    let reopened = open_password_only(&path, PASSWORD.as_bytes()).unwrap();
+    // No list was kept yet, so only the recovery opens it.
+    let reopened = Profile::open_unconfirmed_with_seed(
+        &path,
+        PASSWORD.as_bytes(),
+        &seed,
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
     assert_eq!(reopened.device_id().get(), 2);
 }
 

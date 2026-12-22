@@ -13,6 +13,7 @@
 use std::io::Write;
 
 use pigeon_platform::Hardening;
+use pigeon_platform::ui_language::preferred_ui_languages;
 use thiserror::Error;
 
 use crate::text::Language;
@@ -60,14 +61,33 @@ const MAX_LOCALE_BYTES: usize = 64;
 
 /// The language the window starts in: the one the person chose and the
 /// settings file keeps (`saved`), else that of the system when it is a
-/// language the client ships, else English. The locale names are read from
-/// the environment in the order of the standard (`LC_ALL`, `LC_MESSAGES`,
-/// `LANG`), only when nothing is saved, and none of them is shown or kept. A
-/// value that is not text or is longer than 64 bytes counts as empty, and only
-/// a language the client ships is ever the result.
+/// language the client ships, else English.
+///
+/// The system is asked only when nothing is saved. On macOS its list of
+/// preferred languages decides; where that list has no usable name (always off
+/// macOS), the locale names of the environment do, in the order of the
+/// standard (`LC_ALL`, `LC_MESSAGES`, `LANG`). None of these names is shown or
+/// kept. A value that is not text or is longer than 64 bytes counts as empty,
+/// and only a language the client ships is ever the result.
 #[must_use]
 pub fn start_language(saved: Option<Language>) -> Language {
+    let saved = saved_or_preferred(saved, preferred_ui_languages);
     start_language_from(saved, |name| std::env::var(name).ok())
+}
+
+/// The saved language, else the one the list of `preferred` names picks. The
+/// first name that is not empty decides, also when the client does not ship
+/// its language; with no such name there is no answer, and the environment is
+/// asked next.
+fn saved_or_preferred(
+    saved: Option<Language>,
+    preferred: impl FnOnce() -> Vec<String>,
+) -> Option<Language> {
+    saved.or_else(|| {
+        let mut names = preferred();
+        names.retain(|name| !name.is_empty() && name.len() <= MAX_LOCALE_BYTES);
+        (!names.is_empty()).then(|| Language::from_locales(names.iter().map(String::as_str)))
+    })
 }
 
 /// [`start_language`] over `variable`, which reads one environment variable.
@@ -195,6 +215,68 @@ mod tests {
         assert_eq!(read, Language::SPANISH);
         assert_eq!(skipped, Language::SPANISH);
         assert_eq!(alone, Language::ENGLISH);
+    }
+
+    /// What the list `names` of the system picks when nothing is saved.
+    fn preferred(names: &[&str]) -> Option<Language> {
+        saved_or_preferred(None, || {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        })
+    }
+
+    #[test]
+    fn the_first_preferred_language_of_the_system_decides() {
+        assert_eq!(preferred(&["es-ES", "en-GB"]), Some(Language::SPANISH));
+        assert_eq!(preferred(&["en-GB", "es-ES"]), Some(Language::ENGLISH));
+        assert_eq!(preferred(&["es-419"]), Some(Language::SPANISH));
+    }
+
+    #[test]
+    fn a_first_preferred_language_the_client_does_not_ship_is_english() {
+        assert_eq!(preferred(&["fr-FR", "es-ES"]), Some(Language::ENGLISH));
+        assert_eq!(preferred(&["zh-Hans-CN"]), Some(Language::ENGLISH));
+    }
+
+    #[test]
+    fn a_list_with_no_usable_name_leaves_the_choice_to_the_environment() {
+        let over = format!("es-{}", "x".repeat(MAX_LOCALE_BYTES - 2));
+        assert_eq!(over.len(), MAX_LOCALE_BYTES + 1);
+
+        assert_eq!(preferred(&[]), None);
+        assert_eq!(preferred(&[""]), None);
+        assert_eq!(preferred(&[&over]), None);
+        // The name after a skipped one decides.
+        assert_eq!(preferred(&[&over, "en-GB"]), Some(Language::ENGLISH));
+        assert_eq!(preferred(&["", "es-ES"]), Some(Language::SPANISH));
+
+        let from_environment = start_language_from(preferred(&[]), |name| {
+            (name == "LANG").then(|| "es_ES.UTF-8".into())
+        });
+        assert_eq!(from_environment, Language::SPANISH);
+    }
+
+    #[test]
+    fn a_preferred_name_of_exactly_the_limit_is_read() {
+        let at_limit = format!("es-{}", "x".repeat(MAX_LOCALE_BYTES - 3));
+        assert_eq!(at_limit.len(), MAX_LOCALE_BYTES);
+
+        assert_eq!(preferred(&[&at_limit]), Some(Language::SPANISH));
+    }
+
+    #[test]
+    fn the_preferred_language_wins_over_the_environment() {
+        let language = start_language_from(preferred(&["es-ES"]), |_| Some("en_US.UTF-8".into()));
+
+        assert_eq!(language, Language::SPANISH);
+    }
+
+    #[test]
+    fn with_a_saved_language_the_system_is_not_asked() {
+        let language = saved_or_preferred(Some(Language::ENGLISH), || {
+            panic!("the list of the system was read")
+        });
+
+        assert_eq!(language, Some(Language::ENGLISH));
     }
 
     #[test]

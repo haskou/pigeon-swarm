@@ -64,9 +64,10 @@ pub enum ProfileError {
     IncompleteCreation,
     /// The profile is the one a recovery from the seed made, kept after a
     /// `DeviceList` of its own may have reached a node, with no verified served
-    /// list showing the device yet (ADR 0025 section 2.8.4, point 1). Not a
-    /// usable identity: no send, receive, linking or revocation. Finish or give
-    /// up the recovery.
+    /// list showing the device yet (ADR 0025 section 2.8.4, point 1), or the one
+    /// of a recovery that ended before it kept a `DeviceList`: no node lists the
+    /// device, and finishing removes the profile. Not a usable identity: no
+    /// send, receive, linking or revocation. Finish or give up the recovery.
     #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
     ListingUnconfirmed,
     /// A node answered `STALE` to a resent bundle or batch and no signature of

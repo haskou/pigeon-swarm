@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs flow F01 on its own (it needs Docker and nothing else of the harness):
 #
-#   e2e/flows/f01_create_identity/run.sh
+#   e2e/flows/f01_create_identity/solo.sh
 #
 # e2e/harness/run.sh runs the same flow (flow.sh) after the skeleton flow.
 #

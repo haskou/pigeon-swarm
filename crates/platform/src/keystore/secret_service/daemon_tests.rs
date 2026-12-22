@@ -1505,7 +1505,7 @@ fn prepare_sends_at_most_four_calls_after_the_handshake() {
     call_seam::start_recording();
     let _first = a_prepared_locator();
     let with_a_new_mark = call_seam::take_the_recorded_calls();
-    for _ in 1..RULED_MARK_CAP {
+    for _ in 1..RULED_MARKS_READ {
         SESSION.plant_mark(LOGIN, StoreTag::new_unique(&this_boot()).as_str());
     }
     call_seam::start_recording();
@@ -1552,35 +1552,49 @@ fn an_owner_that_leaves_inside_available_is_temporary_not_absent() {
     );
 }
 
-/// The mark cap, written out so that the test does not
-/// move with a change of `store_mark::STORE_MARK_CAP`.
-const RULED_MARK_CAP: usize = 3;
+/// The most marks `prepare` reads, written out so that the tests do not move
+/// with a change of `t1_verdicts::STORE_MARKS_READ`.
+const RULED_MARKS_READ: usize = 3;
 
-/// A store may hold three marks;
-/// a fourth refuses a new name from the count of the search, before any
-/// `Properties.Get` of a mark is sent, and changes nothing.
+/// Three marks of other set-ups land between the empty mark search of a set-up
+/// and its own mark, as when all of them listed an empty store. The store then
+/// holds more marks than are read: the first name is valid under its own mark, and
+/// the next `prepare` reads three marks, names under a listed one and changes no
+/// mark.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn a_store_with_more_marks_than_the_cap_refuses_prepare_before_any_get() {
+fn a_store_with_more_marks_than_are_read_prepares_after_three_gets() {
     require_the_session();
     SESSION.start_keyring();
-    for _ in 0..RULED_MARK_CAP {
-        SESSION.plant_mark(LOGIN, StoreTag::new_unique(&this_boot()).as_str());
-    }
-    let _at_the_cap = a_prepared_locator();
-    SESSION.plant_mark(LOGIN, StoreTag::new_unique(&this_boot()).as_str());
-    call_seam::plant_pause_before("Get", || {});
-
-    assert_eq!(
-        os_keychain_source_ungated().prepare_locator().err(),
-        Some(UNCLASSIFIED)
-    );
-
+    let mut planted: Vec<StoreTag> = (0..RULED_MARKS_READ)
+        .map(|_| StoreTag::new_unique(&this_boot()))
+        .collect();
+    let landing = planted.clone();
+    call_seam::plant_pause_before("OpenSession", move || {
+        for tag in &landing {
+            SESSION.plant_mark(LOGIN, tag.as_str());
+        }
+    });
+    let raced = a_prepared_locator();
     assert!(
-        call_seam::take_the_unrun_pause(),
-        "a mark was read past the cap"
+        !call_seam::take_the_unrun_pause(),
+        "the marks never landed after the empty search"
     );
-    assert_eq!(SESSION.marks().0.len(), RULED_MARK_CAP + 1);
+    planted.push(name_in(&raced).store_tag());
+    let marks = SESSION.marks();
+    assert_eq!(marks.0.len(), RULED_MARKS_READ + 1);
+
+    call_seam::start_recording();
+    let next = a_prepared_locator();
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(calls, ["SearchItems", "Get", "Get", "Get"]);
+    assert!(planted.contains(&name_in(&next).store_tag()));
+    for name in [&raced, &next] {
+        store_value(name, MARKER_VALUE).expect("the store takes the value");
+        assert_eq!(read_back(name), MARKER_VALUE);
+    }
+    assert_eq!(SESSION.marks(), marks, "no mark is added or deleted");
 }
 
 /// A store that holds marks, none of them the mark of the

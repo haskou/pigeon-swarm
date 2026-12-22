@@ -58,8 +58,8 @@ impl RecoveryCandidate {
     /// [`RecoveryError::ListingNotConfirmed`] when the node's list does not
     /// name this device as the only non-revoked holder of its id (it is
     /// missing, revoked, a standby key beside another, or the id is held by a
-    /// larger key); [`RecoveryError::PublicationForAnotherNode`] inside the
-    /// 24 hours;
+    /// larger key), or when the profile kept no list of its own;
+    /// [`RecoveryError::PublicationForAnotherNode`] inside the 24 hours;
     /// [`RecoveryError::Sdk`] for a profile that published already
     /// (`PrivatePrekeysAlreadyHeld`), a removed device, the transport, the
     /// bundle and the prekeys.
@@ -80,7 +80,11 @@ impl RecoveryCandidate {
         if !profile.made_by_recovery()? {
             return Err(RecoveryError::NotARecoveryLeftover);
         }
-        if !profile.listing_confirmable(&self.account_id, self.list.list())? {
+        // A profile that kept no list sent none, so no list confirms it, and it
+        // would open for nobody after its keys were published.
+        if !profile.has_kept_records()?
+            || !profile.listing_confirmable(&self.account_id, self.list.list())?
+        {
             return Err(RecoveryError::ListingNotConfirmed);
         }
         // Before the listing is confirmed and before any connection: a profile

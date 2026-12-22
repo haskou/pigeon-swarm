@@ -1591,11 +1591,11 @@ worktree and the main checkout of a gate alike): one e2e on the daemon at a time
 step waits for the lock and never shares or skips. The lock guards the shared e2e resources while a runner uses them and no longer: the command takes it twice, once for every
 runner but F06 (phase `main`) and once for F06 (phase `f06`), and between the two it holds none, because F06 first waits for the gate run's own container (hours of mutants) and a lock held
 through that wait kept the e2e step of every other run waiting. Each phase checks the tree hash at its start and at its end. The step refuses, exit 1, when `../scratch` or the artifacts folder is missing. Every runner runs, by glob, with no name list and no
-skip list, each exactly once (scope `all`): the harness (skeleton, F01, F08a), then each `e2e/flows/*/run.sh` (F01, F04, F05, F06, F08a, F09; a repeated flow is allowed), in glob
+skip list, each exactly once (scope `all`): the harness (skeleton, F01, F08a), then each `e2e/flows/*/run.sh` (F04, F05, F06, F09, ...; the own entries of F01 and F08a are named `solo.sh`, so the glob never lists them, and the harness ends red when F01 or F08a, or the result file of its last canary scan, is missing in a real-mode run: `ck_flows_ran` in `e2e/harness/checks.sh`), in glob
 order except that F06 (`f06_link_device`) comes last. The order is one pure function, `gs_e2e_runner_order <runner>...` in `tools/dev/guards-select.sh` (the scope is the variable `GS_E2E_SCOPE`, never an argument, because `ci-job.sh` is read from the base commit and calls it with runners only: `client` keeps only the F34 runner, unset or any other value keeps every runner, and the step refuses, exit 1, when it keeps none), which the command sources (the
 runners are tree scripts that run on the host already: no new trust) after the start hash check; the step prints `e2e host step: scope <scope>, runners <n>: <names>` before the first
-runner, and a tree with no F06 folder is not an error and drops no runner. F06 is last because it is the only runner that waits for the gate run, with no lock held: F08a and F09
-(about 4.5 minutes) run while the gate run is still going, so they are off the critical path.
+runner, and a tree with no F06 folder is not an error and drops no runner. F06 is last because it is the only runner that waits for the gate run, with no lock held: every other runner
+runs while the gate run is still going, so they are off the critical path.
 `env -i` with an allow list: a runner gets no variable of the maintainer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
 `E2E_ALLOW_STALE_IMAGES`, `E2E_NODE_MODE`, `E2E_NODES`, `E2E_KEEP`, `E2E_CAPTURE_GRACE`, `E2E_HEALTH_DISABLE`, `E2E_DHT_*`, `E2E_SUBNET`,
 `E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` other than the one kept below, and every other name stay out). Kept: `PATH` (the tools) and `HOME`
@@ -1606,7 +1606,7 @@ variables of the command itself. The private tags (`pigeon-node:psNNN-e2e`, `pig
 (`pigeon-psNNN-<flow>`) keep the images and containers of two trees apart. The image builds have no shared target cache (the
 `/build/target` BuildKit cache mounts, shared by every checkout through a fixed id, let cargo reuse crates another tree compiled and gave a
 false green), so each build compiles the dependency closure of its own tree in its layer; only the content-keyed registry and git download
-caches are shared. A build after a source change compiles the whole closure: measured on the 16-thread dev box, 2.0 minutes for the node image and 2.6 for the cli and the F09 tool image. The artifacts (logs, pcap, snapshots) go to `scratch/e2e-psNNN/`, never into the tree. The
+caches are shared. A build after a source change compiles the whole closure: measured on the 16-thread dev box, 2.0 minutes for the node image at 4 cargo jobs (the cli image builds with 8). The F09 tool image starts from the builder stage of the cli image (tagged `pigeon-psNNN-f09-tool:builder` by the F09 runner, which removes the tag in its own cleanup), so its own cargo call compiles only what the cli build did not. The artifacts (logs, pcap, snapshots) go to `scratch/e2e-psNNN/`, never into the tree. The
 step only reads the tree: the hash at its start and end must both equal `HASH`, or the step is void and exits 1 (any edit of the tree during the
 run voids it, and so does one after). The evidence for the gate report is, per runner, the `exit` line (its last log line) and the
 `built from this tree (inputs sha256` or `building` line: never a full log. The F06 runner is `./dev` on the volume of the run (it builds the node and runs
@@ -1617,8 +1617,10 @@ recreate `/target/prebuilt` or swap test binaries on the volume of a mutant scop
 A red runner is a red step, and the gate run it belongs to is red: rerun the gate run (never one runner alone); an edit of
 the tree needs a new gate run. When the gate run ends red, the job stops the runner loop (no further runner starts, the running one
 ends with its own teardown) and waits for that runner, bounded at 15 minutes. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
-`pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-<name>` and `pigeon-<name>-e2e-other`. The gate runs the same command;
+`pigeon-secret-service:psNNN-e2e`, `pigeon-psNNN-f09-tool:e2e` and, after a step killed before its trap ran, `pigeon-psNNN-f09-tool:builder` (the F09 runner removes that tag itself; the stale sweep removes no image) with the volumes `pigeon-target-<name>` and `pigeon-<name>-e2e-other`. The gate runs the same command;
 `just e2e` and each `run.sh` alone take no selector and run what they run.
+
+Anything that creates a container from a cli, node or tool image beside a run (a hash check with `docker create`) uses `docker rm -v`, and every `docker run` uses `--rm`: the images declare `VOLUME`, so a `docker rm` without `-v` leaves anonymous volumes, and the harness of a run in its step fails on a new dangling volume. Check `docker volume ls -qf dangling=true` afterwards.
 
 A cancelled or killed step (no trap ran) never turns the next one red: the harness runner (`e2e/harness/run.sh`, `stale_sweep` in `e2e/harness/stale.sh`) first
 removes the containers, volumes and networks that carry the compose label of its fixed project `pigeon-e2e` or that are named by the prefixes of the harness (`pigeon-e2e-`,
@@ -2438,7 +2440,7 @@ image first). Outputs land in `e2e/artifacts/<run>/` (pcap, logs, the full
 `docker build --progress=plain` log, and the stderr of every guarded
 command; `E2E_ARTIFACTS=<dir>` moves them). Only one e2e run at a time (fixed
 project, network and subnet). `just e2e` runs the harness only (skeleton, F01, F08a); the e2e host step of "Group run" runs every runner
-(F04, F05, F06 and F09 have only their own `run.sh`) and is the e2e step of a gate run and of the gate.
+(F04, F05, F06 and F09 have only their own `run.sh`; F01 and F08a run inside the harness, their `solo.sh` runs one flow by hand) and is the e2e step of a gate run and of the gate.
 
 ### Platform run network
 

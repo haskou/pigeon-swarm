@@ -7,7 +7,7 @@
 # conflict, a taken device id, a node that holds no device list) stay in
 # crates/libp2p-client/tests/it/recovery.rs, run by `cargo nextest run -p pigeon-libp2p-client --test it -E 'test(/^recovery::/)'`.
 #
-#   e2e/flows/f08a_recover_identity/run.sh
+#   e2e/flows/f08a_recover_identity/solo.sh
 #
 # It needs Docker and nothing else of the harness (like F01, whose parsers, image
 # builder, capture sidecar and canary scan it reuses: see flow.sh).
@@ -20,7 +20,7 @@
 #                               hand.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
-#   e2e/flows/f01_create_identity/run.sh.
+#   e2e/flows/f01_create_identity/solo.sh.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 # The harness self-test and its planted-bug control run first, then the parsers' self-tests (docker-free).
 set -eu

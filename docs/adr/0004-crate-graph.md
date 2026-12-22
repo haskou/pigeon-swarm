@@ -128,7 +128,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-proto` | — | Leaf: wire types shared by node and client (section 13.1); they must compile everywhere with no logic below them. |
 | `pigeon-platform` | `pigeon-win32` | Wraps the Win32 `unsafe` calls (owner-only check, console input, dump control, memory probe, durable rename) in its own ports; the only dependent of the Win32 leaf (section 11). |
 | `pigeon-win32` | — | Leaf: one of the two crates with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
-| `pigeon-platform` | `pigeon-macos` | Calls the Keychain of the macOS T1 adapter through the safe typed functions of the macOS leaf and keeps every decision; the only dependent of the macOS leaf (section 15). |
+| `pigeon-platform` | `pigeon-macos` | Calls the Keychain of the macOS T1 adapter, the ACL judge and the list of preferred languages through the safe typed functions of the macOS leaf and keeps every decision; the only dependent of the macOS leaf (section 15). |
 | `pigeon-macos` | — | Leaf: the other crate with `unsafe_code = "deny"`, every macOS call behind a safe typed function; depends on no internal crate (section 15). |
 | `pigeon-platform` | `pigeon-fsio` | Makes its raw file and clock calls (the exclusive owner-only create and the keep of a new file, the mode setters, the durability barrier, the lock sidecars of a database and of the data directory, the data directory, the no-follow open of a node key file, the system time) through the purpose-typed functions of the leaf and re-exports none of its items; the only dependent of the leaf (section 13.3, "The file and clock leaf crate"). |
 | `pigeon-fsio` | — | Leaf: the raw file and clock calls behind functions whose argument types carry the policy; depends on no internal crate and holds platform `cfg` (section 13.3, "The file and clock leaf crate"). |
@@ -670,7 +670,7 @@ crates/
   core       account, device, network and sync logic as pure rules over values: no I/O and no ports (ADR 0028 section 2.4)
   platform   per-platform adapters: keystore, key files, data directory, clocks and timer, locked memory. With its leaves `win32`, `macos`, `fsio` and `secret-bus`, the ONLY place with platform cfg
   win32      the one crate with Win32 `unsafe` calls, behind safe typed functions; a leaf, `platform` is its only dependent (section 11)
-  macos      the one crate with macOS `unsafe` calls (the Keychain of the T1 adapter), behind safe typed functions; a leaf, `platform` is its only dependent (section 15)
+  macos      the one crate with macOS `unsafe` calls (the Keychain of the T1 adapter, the extended ACLs, the preferred languages), behind safe typed functions; a leaf, `platform` is its only dependent (section 15)
   fsio       the raw file and clock calls of `platform` behind purpose-typed functions; a leaf, `platform` is its only dependent (section 13.3)
   secret-bus the checked D-Bus connection of the Secret Service adapter of `platform`, Linux only; a leaf, `platform` is its only dependent (section 13.3)
   image      pure-Rust image codec; built: the received simple-lossy-WebP check and decode, not built yet: PNG and JPEG decode and the encoders (ADR 0017 sections 2.2 and 2.3); depends on no internal crate
@@ -1065,9 +1065,13 @@ sets `unsafe_code = "forbid"`. The decision is a second unsafe leaf, on the patt
    (`ACL_MAX_ENTRIES`), and an unknown tag, a failed entry read or a longer list is an error. The clear sets an empty
    ACL on a descriptor. Every ACL the system returns is freed once, on every path. `pigeon-platform` decides what
    passes (`owner_only`: any allow entry and every error are refused, deny entries pass).
+9. **The preferred languages** (`src/sys/language.rs`, module `language`). `CFLocaleCopyPreferredLanguages` of
+   `core-foundation-sys` gives the languages of the user for the first start of the desktop client. At most the first
+   8 names are read, each copied into a buffer of 64 bytes; a longer name and an entry that is no text are left out.
+   No name is logged or kept. `pigeon-platform` hands the list out (`preferred_ui_languages`); the client maps it.
 
 **Consequences.** A Linux run proves the portable half; the macOS row of the `clippy` recipe type-checks and lints the
 macOS half, tests included, without running it. The real-keychain tests run on a Mac.
 
 **Source.** The macOS SDK headers `SecKeychain.h`, `SecKeychainItem.h`, `SecItem.h`, `SecAccess.h`, `SecACL.h`,
-`SecBase.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.
+`SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.

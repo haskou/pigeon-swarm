@@ -226,6 +226,8 @@ fn accept_routed(
         identity_doc_bytes: doc.bytes,
         device_list: list.list,
         device_list_bytes: list.bytes,
+        // The label of a held contact outlives every record accepted for it.
+        username: held.and_then(|held| held.username_crypto().cloned()),
     };
     Ok(Acceptance {
         contact,

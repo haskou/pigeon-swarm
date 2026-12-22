@@ -125,6 +125,11 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
     );
+    assert_eq!(
+        scene.profile.contact_username(&bob.account_id()).unwrap(),
+        None,
+        "a card carries no username"
+    );
     let expected = SafetyNumber::between(&scene.keys(), &bob.keys()).unwrap();
     assert_eq!(added.safety_number().digits(), expected.digits());
     let from_bobs_side = SafetyNumber::between(&bob.keys(), &scene.keys()).unwrap();
@@ -517,6 +522,11 @@ async fn a_found_entry_becomes_a_contact_through_the_checks_of_a_card() {
             .profile
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
+    );
+    assert_eq!(
+        scene.profile.contact_username(&bob.account_id()).unwrap(),
+        Some(HandleName::from_canonical(b"bob").unwrap()),
+        "the name of the entry is kept as the label of the contact"
     );
     let bob_account = *bob.account_id().as_bytes();
     assert_eq!(

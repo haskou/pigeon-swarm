@@ -1058,6 +1058,34 @@ for tr_shell in $trap_ran; do
   expect_ok "trap: selftest.sh abort names the unbound variable under $tr_shell" grep -q -E 'unbound variable|parameter not set' "$CAN_TMP/st-abort-$tr_shell.err"
 done
 
+# ck_flows_ran: F01 and F08a run inside the harness, so a green harness must hold both and the result file of the last
+# scan of each (F01: scan-disk.txt, F08a: scan-traffic.txt).
+grp flows_ran
+FR_DIR=$CAN_TMP/flows-ran
+# fr_flow <case> <flow folder> <scan result file>...: the files of a flow that ran, under the case folder.
+fr_flow() { fr_case=$1; fr_dir=$2; shift 2; mkdir -p "$FR_DIR/$fr_case/$fr_dir"; : >"$FR_DIR/$fr_case/$fr_dir/node.stdout"; for fr_f in "$@"; do : >"$FR_DIR/$fr_case/$fr_dir/$fr_f"; done; }
+mkdir -p "$FR_DIR/none" "$FR_DIR/empty/f01" "$FR_DIR/empty/f08"
+fr_flow both f01 scan-disk.txt; fr_flow both f08 scan-traffic.txt
+fr_flow f01only f01 scan-disk.txt
+fr_flow f08only f08 scan-traffic.txt
+fr_flow noscan1 f01; fr_flow noscan1 f08 scan-traffic.txt
+fr_flow noscan8 f01 scan-disk.txt; fr_flow noscan8 f08
+fr_flow wrongscan f01 scan-traffic.txt; fr_flow wrongscan f08 scan-disk.txt
+expect_ok   "flows_ran both flows and their scans, real" ck_flows_ran "$FR_DIR/both" real
+expect_ok   "flows_ran stub runs no flow"         ck_flows_ran "$FR_DIR/none" stub
+expect_fail "flows_ran real, no flow ran"         ck_flows_ran "$FR_DIR/none" real
+expect_fail "flows_ran real, only F01"            ck_flows_ran "$FR_DIR/f01only" real
+expect_fail "flows_ran real, only F08a"           ck_flows_ran "$FR_DIR/f08only" real
+expect_fail "flows_ran real, F01 has no scan result"   ck_flows_ran "$FR_DIR/noscan1" real
+expect_fail "flows_ran real, F08a has no scan result"  ck_flows_ran "$FR_DIR/noscan8" real
+expect_fail "flows_ran real, the scan results of the other flow" ck_flows_ran "$FR_DIR/wrongscan" real
+expect_fail "flows_ran real, folders without the files" ck_flows_ran "$FR_DIR/empty" real
+expect_fail "flows_ran real, folder is a file"    ck_flows_ran "$FR_DIR/both/f01/node.stdout" real
+expect_fail "flows_ran empty folder name"         ck_flows_ran "" real
+expect_fail "flows_ran missing folder"            ck_flows_ran "$FR_DIR/missing" real
+expect_fail "flows_ran unknown mode"              ck_flows_ran "$FR_DIR/both" ""
+expect_fail "flows_ran unknown mode name"         ck_flows_ran "$FR_DIR/both" fake
+
 # ------------------------------------------------------------------ result ----
 if [ "$CONTROL" = 0 ]; then
   if [ "$BAD" -ne 0 ]; then echo "selftest: $BAD wrong case(s), $PASSED ok" >&2; leave 1; fi

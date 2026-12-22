@@ -586,11 +586,14 @@ folder without one.
     ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). Nothing that
     rule 36 forbids. No environment variable sets or overrides a setting. The one environment read besides the
     refusal of the webview switches (rule 36) is the locale: `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order, read
-    in `startup.rs` only when the file names no language. The first one that is not empty decides, only its language
+    in `startup.rs` only when the file names no language. On macOS the list of preferred languages of the system comes
+    before them: `startup.rs` asks `pigeon-platform` for it (`ui_language`), also only when the file names no
+    language, and reads the variables only when the list has no usable name. At most the first eight entries of the
+    list are read. In the list and in the variables alike the first name that is not empty decides, only its language
     part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
-    empty and the next variable decides; any other language falls to English. It never overrides a saved language, and
-    it is never shown, kept or sent; the file is written only by the language page and by the node pages of rule 19.
-    The language is no protection switch: it changes words only.
+    empty and the next one decides; any other language falls to English. Neither source overrides a saved language,
+    and no name of either is shown, kept or sent; the file is written only by the language page and by the node pages
+    of rule 19. The language is no protection switch: it changes words only.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
@@ -598,7 +601,14 @@ folder without one.
     that the client reads the environment in two places only, both in `startup.rs`: the refusal of the webview
     switches and the locale (`the_client_reads_the_environment_only_in_its_start_up_guard`); the tests that a saved
     language wins over every locale, that the locale picks only `"en"` or `"es"` and that a value over 64 bytes counts
-    as empty (`startup::tests`, `text::tests::spanish`); the source rule that the files of the settings
+    as empty (`startup::tests`, `text::tests::spanish`); the tests of the macOS list: its first usable name decides
+    (`the_first_preferred_language_of_the_system_decides`,
+    `a_first_preferred_language_the_client_does_not_ship_is_english`), it goes before the environment
+    (`the_preferred_language_wins_over_the_environment`), without a usable name the environment decides
+    (`a_list_with_no_usable_name_leaves_the_choice_to_the_environment`), it is not read when a language is saved
+    (`with_a_saved_language_the_system_is_not_asked`), and its two bounds hold in `pigeon-macos`
+    (`only_the_first_eight_entries_are_read`,
+    `a_name_of_exactly_the_limit_is_kept_and_one_byte_more_is_left_out`); the source rule that the files of the settings
     hold no conditional compilation but the declaration of their tests, so no build that exists only for tests gives
     a value (`no_setting_is_set_by_the_environment_or_by_a_test_only_path`).
 
@@ -644,13 +654,13 @@ folder without one.
     (`each_fault_screen_shows_its_own_words`).
 
 24. **Two profiles share the key store of the operating system and never touch each other's items.** At tier T1
-    both profiles use the same store and the same store mark
+    both profiles use the same store, and each item name carries one of its store marks
     ([ADR 0008 section 2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port), "Prepare and the store
     mark"). The attempt list of a profile names only its own items, and a clean-up removes only names on that list,
     never by a search of the service, by age or by pattern
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). Two first-run set-ups at
-    the same time must both succeed: two marks made by such a race are both valid, and a store with more than three
-    marks refuses new set-ups (ADR 0008 section 2.7).
+    the same time must both succeed: the marks made by such a race are all valid, and their number refuses no later
+    set-up (ADR 0008 section 2.7).
     The T1 adapter for the macOS Keychain is built, and its item rules ran on a real Mac; its unlock, lock and upgrade
     paths did not (section 1, "macOS"). ADR 0008 has no text for item names and the store mark on macOS (open
     decision 10).

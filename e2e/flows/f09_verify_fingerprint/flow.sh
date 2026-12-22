@@ -55,6 +55,8 @@ F09_VOLUME2="$F01_PREFIX-data2"
 F09_SHARE="$F01_PREFIX-share"
 F09_TOOL="$F01_PREFIX-tool"
 F09_TOOL_IMAGE="${E2E_F09_TOOL_IMAGE:-$F01_PREFIX-tool:e2e}"
+# The builder stage of the cli image (e2e/cli/Dockerfile), tagged for the build of the tool image to start from it; removed by f09_remove_builder_image.
+F09_BUILDER_IMAGE="$F01_PREFIX-tool:builder"
 # The address of node2 once it runs (node1's is F01_ADDR).
 F09_ADDR2=""
 F09_NODE_ADDR=""
@@ -136,8 +138,11 @@ f09_tool_image_prepare() {
     else die "image $F09_TOOL_IMAGE was not built from this tree (label '$fi9_label', tree $fi9_digest): rebuild without E2E_SKIP_BUILD=1"; fi
     return 0
   fi
+  log "building $F09_BUILDER_IMAGE (stage builder of e2e/cli/Dockerfile, the layers of the cli build; full log: $ART/build-builder.log)"
+  docker build --progress=plain --target builder -f e2e/cli/Dockerfile -t "$F09_BUILDER_IMAGE" . >"$ART/build-builder.log" 2>&1 \
+    || { tail -n 150 "$ART/build-builder.log" >&2; die "builder image build failed (last 150 lines above, full log $ART/build-builder.log)"; }
   log "building $F09_TOOL_IMAGE (e2e/flows/f09_verify_fingerprint/tool.Dockerfile; full log: $ART/build-tool.log)"
-  docker build --progress=plain --label "$F01_LABEL_KEY=$fi9_digest" -f e2e/flows/f09_verify_fingerprint/tool.Dockerfile -t "$F09_TOOL_IMAGE" . >"$ART/build-tool.log" 2>&1 \
+  docker build --progress=plain --label "$F01_LABEL_KEY=$fi9_digest" --build-arg "BUILDER_IMAGE=$F09_BUILDER_IMAGE" -f e2e/flows/f09_verify_fingerprint/tool.Dockerfile -t "$F09_TOOL_IMAGE" . >"$ART/build-tool.log" 2>&1 \
     || { tail -n 150 "$ART/build-tool.log" >&2; die "tool image build failed (last 150 lines above, full log $ART/build-tool.log)"; }
   f01_digest_unchanged "$fi9_digest" "$F09_TOOL_IMAGE"
 }
@@ -346,8 +351,16 @@ f09_cleanup_extra() {
   return "$ce9_rc"
 }
 
+# f09_remove_builder_image: removes the tag of the builder image, when it exists.
+# Called by the exit trap too, so a failed build leaves no tag. Returns 1 when the removal failed.
+f09_remove_builder_image() {
+  rb9_ids=$(docker images -q "$F09_BUILDER_IMAGE") || { log "F09 cleanup: cannot list images (reason above)"; return 1; }
+  if [ -z "$rb9_ids" ]; then return 0; fi
+  docker rmi "$F09_BUILDER_IMAGE" >/dev/null || { log "F09 cleanup: could not remove image $F09_BUILDER_IMAGE"; return 1; }
+}
+
 # f09_leftover_count: how many names of this run still exist, F01's count plus
-# the ones F09 added. A failing docker call returns 2.
+# the ones F09 added (the builder image tag included). A failing docker call returns 2.
 f09_leftover_count() {
   lc9_count=$(f01_leftover_count) || return 2
   lc9_containers=$(docker ps -a --format '{{.Names}}') || return 2
@@ -358,6 +371,8 @@ f09_leftover_count() {
   for lc9_name in "$F09_VOLUME2" "$F09_SHARE"; do
     if f01_listed "$lc9_volumes" "$lc9_name"; then lc9_count=$((lc9_count + 1)); fi
   done
+  lc9_images=$(docker images -q "$F09_BUILDER_IMAGE") || return 2
+  if [ -n "$lc9_images" ]; then lc9_count=$((lc9_count + 1)); fi
   printf '%s\n' "$lc9_count"
 }
 

@@ -409,6 +409,27 @@ its batch is signed for that node only, so another node refuses it with nothing 
 refusal a resume at another node signs a fresh batch for it, after a list that node serves names K′ as the active holder
 of its id (section 9.9, recovery, point 2 case 4; ADR 0014 section 2.9, exit O1).
 
+A recovery can also end before the first keep, by a power loss or a killed process, with the profile complete on disk. Then
+no node lists K′ and nobody can reach the device, so that profile must not open as an account either: **every ordinary
+open of a profile that a recovery made (`recovery.made.v1`) and that kept no `DeviceList` is refused with the same error
+as an unconfirmed one** (`ProfileError::ListingUnconfirmed`). Only the recovery opens it. The finishing removes it when a
+verified served list does not list K′, and a resume of it is refused before any request, since no list it sent can
+confirm it. A first device and a linked device also keep no list for a while; they carry no recovery mark and open as
+before. A profile whose listing is confirmed and whose bundle and one-time prekeys are not published does open, and
+`Profile::restore_standing` tells it from a complete one, so that a client goes on with the resume. Tests
+(`crates/sdk/src/recovery/tests/unfinished.rs`):
+`a_recovered_profile_that_kept_no_list_is_refused_by_every_ordinary_open`,
+`finishing_a_recovered_profile_that_kept_no_list_removes_it`,
+`a_resume_of_a_profile_that_kept_no_list_sends_nothing`,
+`a_first_device_and_a_linked_device_without_own_records_still_open` and
+`a_listed_profile_without_published_keys_says_so_and_a_complete_one_does_not`.
+
+One case has no way out on its own path: a copy of the profile files taken between the creation and the first keep, put
+back after a node listed K′. The copy says that no list was kept while the served list holds K′, so the open, the resume,
+the finishing and the giving up all refuse, and the files stay (test
+`a_recovery_leftover_whose_key_the_node_lists_is_kept`). It fails closed, and the copy holds no user data. The user
+recovers on another path and revokes K′ from there or from any other device of the account.
+
 #### 2.8.5 The new device after the reply
 
 The 12-minute wait is LV12 (section 7), counted on the suspend-counting monotonic clock of the process: `SuspendCountingClock::process()` returns the one clock of the process (its origin is made once and `start` is private), so the deadline of the wait, those of the existing device (LV10, LV13) and every other reader are taken on one origin and a deadline taken on one reader is comparable with another. The new device holds the account's secrets in memory only until it is
@@ -1701,7 +1722,7 @@ Every change of the state of a device or of a write grant is one row of the tabl
 | `unconfirmed` | The own key K′ of a recovery profile, from its first publish request until a served list settles it; the profile does not open as a `DeviceIdentity` (section 9.9, recovery point 1). | the unconfirmed mark of the own records |
 | `active` | K is the largest key of its id that is not revoked in the held list (ADR 0011 point 4) and, for the own account, the observed set does not hold K as revoked (ADR 0027 §2.1). | computed on every read |
 | `standby` | K is not revoked and a larger key that is not revoked holds its id; it is valid for nothing (ADR 0011 point 4). | computed on every read |
-| `pinned` | Contacts only: a live key of the joined list that the newest list omits or lists under another id; it holds no id (ADR 0011 points 3 and 5). | the contact record (store format 5) |
+| `pinned` | Contacts only: a live key of the joined list that the newest list omits or lists under another id; it holds no id (ADR 0011 points 3 and 5). | the contact record (store format 6) |
 | `revoked` | A verified `DeviceList` of any version revoked K, by a tombstone or implied by a floor (K omitted, its `added_at` below the floor, ADR 0011 point 7.2); K is never valid again, under any id (ADR 0011 points 1 and 6.8). | the held list, the own observed set, the contact's revoked set, the node's join |
 | `removed` | D's own key is revoked in its own observed set: D signs nothing and sends nothing for the account except the seal, and keeps its data (ADR 0027 §2.4). | the own observed set |
 

@@ -20,7 +20,7 @@
 # Environment: E2E_M2_PREFIX (default pigeon-m2: `pigeon-`, then lower-case
 # letters, digits and hyphens, 30 characters at most), E2E_SKIP_BUILD=1,
 # E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE, E2E_ARTIFACTS, E2E_RUN_ID,
-# E2E_CAPTURE_GRACE, as in e2e/flows/f01_create_identity/run.sh.
+# E2E_CAPTURE_GRACE, as in e2e/flows/f01_create_identity/solo.sh.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 set -eu
 

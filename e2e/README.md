@@ -25,9 +25,9 @@ warm, plus the flows.
 | Flow | Script | What it runs |
 | --- | --- | --- |
 | `skeleton` | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
-| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
-| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
-| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/solo.sh` (alone, Docker only) |
+| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/solo.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
+| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, which starts from the builder stage of the cli image, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
 | F06 | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
 | F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
 | F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
@@ -38,7 +38,7 @@ warm, plus the flows.
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
-`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06 and F07
+`flows/f08a_recover_identity/solo.sh` runs it alone (Docker only). F06 and F07
 (`flows/f06_link_device`, `flows/f07_revoke_device`) are cargo tests with their
 own `run.sh`, not part of `harness/run.sh`; each `run.sh` runs its SDK test through
 `harness/sdk_flow.sh` (in `./dev`) and then its `cli.sh` on the host (Docker and python3), and fails when
@@ -123,8 +123,9 @@ network whose rotation is not finished.
 
 ## Flow F01: create an identity, capture its traffic
 
-`flows/f01_create_identity/run.sh` runs the flow alone; `harness/run.sh` runs the
-same functions. The flow is split by responsibility, all in
+`flows/f01_create_identity/solo.sh` runs the flow alone; `harness/run.sh` runs the
+same functions. The entry is not named `run.sh`, so the e2e host step (the harness and every
+`flows/*/run.sh`) does not run the flow twice; the harness ends red when F01 or F08a, or the result file of its last canary scan, is missing. The flow is split by responsibility, all in
 `flows/f01_create_identity/` and all sourced by `flow.sh` (functions only):
 `flow.sh` (names, the CLI runs, the node, `f01_run`, `f01_cleanup`,
 `f01_leftover_count`), `setup.sh` (self-test gate, preflight, images),

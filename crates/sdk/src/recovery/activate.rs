@@ -87,8 +87,11 @@ impl RecoveryCandidate {
     /// profile would list a key without a holder. A new recovery on that path
     /// then fails with `ProfileError::AlreadyExists`; the next start runs
     /// [`finish`](Self::finish) (the listing is unconfirmed) or
-    /// [`resume`](Self::resume) (it is confirmed and the bundle is missing),
-    /// and the profile cannot be opened as an identity until then.
+    /// [`resume`](Self::resume) (it is confirmed and the bundle is missing).
+    /// While the listing is unconfirmed the profile cannot be opened as an
+    /// identity; once it is confirmed it opens, and
+    /// [`Profile::restore_standing`](crate::Profile::restore_standing) says
+    /// that its keys are not published.
     ///
     /// # One caller per path
     /// The profile is created exclusively: a path that holds a profile is

@@ -66,6 +66,7 @@ impl StoredContact {
             identity_doc_bytes: record.identity_doc().bytes().to_vec(),
             device_list,
             device_list_bytes: record.device_list().bytes().to_vec(),
+            username: record.username().cloned(),
         })
     }
 
@@ -106,7 +107,8 @@ impl StoredContact {
             SignedRecord::new(self.identity_doc.version(), self.identity_doc_bytes.clone())?,
             SignedRecord::new(self.device_list.version(), self.device_list_bytes.clone())?,
         )
-        .with_reload_state(state)?;
+        .with_reload_state(state)?
+        .with_username(self.username.clone());
         revoked::ensure_rebuilds(&self.device_list, newest, record.reload_state())?;
         Ok(record)
     }

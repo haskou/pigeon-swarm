@@ -39,6 +39,7 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::send::ContentKind;
+pub use self::devices::recovery_mark::RestoreStanding;
 pub use self::devices::removal_preview::RemovalPreview;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{

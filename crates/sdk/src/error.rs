@@ -25,7 +25,8 @@ pub(crate) use cause::from_lower;
 pub use cause::{
     AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, IdentityKeyCause, KdfCause,
     LinkingBundleCause, PasswordCause, PeerBundleCause, ProfileRecordCause, ProtectionCause,
-    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
+    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause,
+    SeedRefusalKind, StoreCause,
 };
 pub use pigeon_new_device::{TransportCause, TransportError};
 

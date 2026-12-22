@@ -97,11 +97,14 @@ use crate::{
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, ProfileError},
 };
-pub use pigeon_core::handle_publication::PublicationState;
+pub use pigeon_core::full_handle::{FullHandle, FullHandleError};
+pub use pigeon_core::handle_publication::{PublicationRefusal, PublicationState};
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
-pub use pigeon_crypto::handle::index_key::HandleSuffix;
+pub use pigeon_crypto::handle::index_key::{HandleSuffix, IndexKind};
+pub use pigeon_crypto::handle::name::HandleNameError;
+pub use pigeon_proto::directory::{HandlePublishOutcome, HandleRefusedStep};
 
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.
 const OWNER_THREAD_NAME: &str = "pigeon-sdk-owner";

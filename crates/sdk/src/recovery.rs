@@ -3,8 +3,9 @@
 //! and 3.5; ADR 0011 section 2.6; ADR 0014 sections 2.4 and 2.9; ADR 0025 A9).
 //!
 //! Two steps, in this order, so a mistyped seed leaves nothing behind:
-//! 1. [`begin_recovery`] derives the account from the typed seed, fetches and verifies its
-//!    `IdentityDoc` and `DeviceList` and writes nothing to disk. A typo ends in
+//! 1. [`RecoverySeed::parse`] derives the account from the typed seed with no network, and
+//!    [`RecoverySeed::find`] fetches and verifies its `IdentityDoc` and `DeviceList`; neither writes
+//!    to disk ([`begin_recovery`] is both in one call). A typo ends in
 //!    [`RecoveryError::NoIdentity`]; a missing `DeviceList` is refused
 //!    ([`RecoveryError::DeviceListMissing`]): no device id can be chosen safely.
 //! 2. [`RecoveryCandidate::activate`] makes the profile with the lowest free id of the verified
@@ -31,6 +32,7 @@ mod gate;
 mod listing;
 mod publication;
 mod resume;
+mod seed;
 
 #[cfg(test)]
 mod tests;
@@ -72,3 +74,4 @@ pub use candidate::{RecoveryCandidate, begin_recovery, begin_recovery_in};
 pub use error::RecoveryError;
 pub use finish::{Finish, Removal, StuckExit};
 pub use gate::GateResult;
+pub use seed::{FindRefused, RecoverySeed};

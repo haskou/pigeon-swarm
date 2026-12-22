@@ -3,6 +3,9 @@
 //! to show, its trust state and its account, sorted by name and read page by page (ADR 0028
 //! section 2.9).
 //!
+//! Besides the names, a row carries the username the contact was added by, when it was added by
+//! one ([`ContactRow::username`]).
+//!
 //! The types here are the sdk's own. A page holds the contact graph of the user and the names the
 //! contacts chose, so it is classed secret: no `Debug`, `Display`, `Clone` or `Serialize`, and no
 //! log line prints it. A name is untrusted text: the signature of its profile says that the
@@ -144,6 +147,7 @@ pub struct ContactRow {
     account_id: AccountId,
     name: ShownName,
     local_name: Option<String>,
+    username: Option<String>,
     trust: ContactTrustState,
 }
 
@@ -189,6 +193,19 @@ impl ContactRow {
         self.local_name.as_deref()
     }
 
+    /// The username the contact was added by, as a canonical name (3 to 24 characters of `a-z`,
+    /// `0-9`, `_` and `.`), or `None` for a contact added any other way. It is the name the
+    /// account showed in the lookup that added it: it is never looked up again, so it can be out
+    /// of date (the account may have renamed or withdrawn it since), and it is a label and never
+    /// an identity: the contact is its account ([`ContactRow::account_id`]), and the name
+    /// does not say that the account is the person it names. The bare name is not unique: several
+    /// contacts can carry the same username, and a front end tells them apart by the suffix of
+    /// their account id.
+    #[must_use]
+    pub fn username(&self) -> Option<&str> {
+        self.username.as_deref()
+    }
+
     /// The trust state of the contact, read when the page was made: what the trust record of
     /// its account stores. It does not say that this call checked the stored keys of the contact.
     /// The list checks them only on the way to a name, so a contact with no held profile gets no
@@ -205,6 +222,7 @@ impl ContactRow {
         Self {
             name: ShownName::of(listed.display_name, &account_id),
             local_name: listed.local_name,
+            username: listed.username,
             account_id,
             trust: ContactTrustState::of(listed.trust),
         }
@@ -349,17 +367,20 @@ impl Handle {
     /// **Cost.** It asks no node. Each call checks the signatures of the stored records and of
     /// the held profile of every contact that has a profile, of the whole list and not only of
     /// the page, on the owner thread; a contact with no held profile costs none. The name the
-    /// user gave a contact is one more row read for each contact, with no signature check. The
-    /// cost of a call does not depend on the page size, so a walk of the whole list pays it once
-    /// a page: a larger page is fewer reads (ADR 0028 section 2.9, "Values", has the measured
-    /// cost).
+    /// user gave a contact is one more row read for each contact, and so is the contact record
+    /// that holds its username (one read and decode of the record, with a held profile or not),
+    /// both with no signature check. The cost of a call does not depend on the page size, so a
+    /// walk of the whole list pays it once a page: a larger page is fewer reads (ADR 0028 section
+    /// 2.9, "Values", has the cost: measured before the read of the username, which adds at most
+    /// 0.3 ms a contact, computed).
     ///
     /// # Errors
     /// The future gives [`HandleError::ContactListChanged`] for a cursor that was made at another
     /// order of the list, and [`HandleError::Sdk`] when the database fails. Damage to the stored
-    /// records of one contact is not an error. A contact record, an acceptance record or a trust
-    /// record that is not in the form the store writes leaves the contact out, and the page
-    /// counts it ([`ContactListPage::unreadable`]). A held profile that is malformed or does not
+    /// records of one contact is not an error. A contact record (also one whose stored username
+    /// is not canonical), an acceptance record or a trust record that is not in the form the
+    /// store writes leaves the contact out, and the page counts it
+    /// ([`ContactListPage::unreadable`]). A held profile that is malformed or does not
     /// verify, and a contact record that no longer verifies, keep the row and take its name: it
     /// shows the fallback ([`ContactRow::trust`] says what its trust state then means).
     pub fn contact_list(

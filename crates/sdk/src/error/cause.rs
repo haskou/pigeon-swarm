@@ -112,6 +112,52 @@ pub struct RegistrationCause(pub(crate) MailboxRegistrationError);
 #[error(transparent)]
 pub struct SeedCause(pub(crate) SeedError);
 
+/// The kind of a refused seed, one text of the client each. It carries positions
+/// and group numbers only, never a character of the typed text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the kinds of a refused seed, each its own text; the client must see a new one at compile time"
+)]
+pub enum SeedRefusalKind {
+    /// Fewer than 64 seed characters.
+    TooShort,
+    /// More than 80 seed characters, or a text over the input limit.
+    TooLong,
+    /// More than 64 and fewer than 80 seed characters: neither the plain form
+    /// nor the one with check letters.
+    BetweenForms,
+    /// The first character that a seed cannot hold.
+    Character {
+        /// Its position in the typed text, separators included, counted in
+        /// characters from 0.
+        index: usize,
+    },
+    /// The check letters fail in these groups, numbered from 1 as the paper
+    /// shows them.
+    Groups(Vec<usize>),
+    /// A refusal that a typed seed never gives.
+    Other,
+}
+
+impl SeedCause {
+    /// The kind of this refusal. The client picks its text from it, never from
+    /// the message.
+    #[must_use]
+    pub fn kind(&self) -> SeedRefusalKind {
+        match self.0 {
+            SeedError::TooShort => SeedRefusalKind::TooShort,
+            SeedError::TooLong => SeedRefusalKind::TooLong,
+            SeedError::BetweenForms => SeedRefusalKind::BetweenForms,
+            SeedError::InvalidCharacter { index } => SeedRefusalKind::Character { index },
+            SeedError::CheckMismatch { groups } => {
+                SeedRefusalKind::Groups(groups.indexes().map(|index| index + 1).collect())
+            }
+            SeedError::WrongLength => SeedRefusalKind::Other,
+        }
+    }
+}
+
 /// Why the profile could not give or take its records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]

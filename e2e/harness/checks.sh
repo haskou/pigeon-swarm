@@ -230,6 +230,26 @@ ck_count_ok() {
   [ "$1" -eq "$2" ]
 }
 
+# ck_flows_ran <artifacts dir> <mode>: the F01 and F08a flows that the harness runs
+# in place of their own runners ran and were scanned. A flow writes the node
+# standard output into its artifacts folder while it runs, and its canary scan
+# writes the result file of its last place (F01: `disk`, F08a: `traffic`) when it
+# ends, so a harness that skipped a flow or its scan lacks one of the files.
+# Mode `stub` runs no flow and passes; any other mode, an empty folder name and a
+# flow folder without those files fail.
+ck_flows_ran() {
+  case "${2:-}" in
+    real) ;;
+    stub) return 0 ;;
+    *) return 1 ;;
+  esac
+  [ -n "${1:-}" ] || return 1
+  [ -f "$1/f01/node.stdout" ] || return 1
+  [ -f "$1/f01/scan-disk.txt" ] || return 1
+  [ -f "$1/f08/node.stdout" ] || return 1
+  [ -f "$1/f08/scan-traffic.txt" ] || return 1
+}
+
 # ck_volume_names_ok <raw `docker volume ls -q` text>: every non-blank line is a
 # valid docker volume name ([A-Za-z0-9][A-Za-z0-9_.-]*). Anything else (an error
 # message that reached stdout, a name with a glob character or a space) fails:

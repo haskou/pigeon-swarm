@@ -58,7 +58,7 @@
 #                               pigeon-<card>-... when you run it by hand.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
-#   e2e/flows/f01_create_identity/run.sh.
+#   e2e/flows/f01_create_identity/solo.sh.
 # The functions are in flow.sh (runners, node, account, begin and end), link.sh
 # (the linking and the device checks) and scan.sh (the canary scan) of this
 # directory; F07's cli.sh sources the same three files.

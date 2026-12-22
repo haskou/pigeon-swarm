@@ -113,7 +113,9 @@ pub enum RecoveryError {
     #[error("this profile was not made by a recovery; it is not removed")]
     NotARecoveryLeftover,
     /// The profile kept no `DeviceList` of its own, but the list a node serves
-    /// lists its key. Nothing it kept explains that, so it is not removed.
+    /// lists its key. Nothing it kept explains that, so it is not removed. A
+    /// copy of the files made before the first list was kept can cause it: the
+    /// way out is a recovery on another path, which revokes the listed key.
     #[error("the node lists the key of a profile that kept no list; it is not removed")]
     LeftoverIsListed,
     /// The profile's listing is not unconfirmed: the node already showed the

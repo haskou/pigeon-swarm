@@ -78,6 +78,16 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    - the one table of log caps of the binaries (`log_caps`): each dependency target held at a ceiling (one whose events can carry a
      secret or that a peer can make loud), its highest level and why; the node and the CLI turn it into their filter, and the table itself
      needs no logging dependency.
+   - the one write to the system pasteboard (`clipboard`, Linux only, under the feature `pasteboard`): `write_public_text` puts a public
+     text value (a node ID) on the pasteboard through `arboard` (exact pin, no default feature: no image data and no Wayland
+     data-control backend, so only the X11 and XWayland backend is built) and calls `Clipboard::set_text` only. The pasteboard is never read,
+     cleared or given anything but text, and the text is never logged or kept in the error (`ClipboardFault` holds no data). Only
+     the caller can keep a secret out: it passes public values only. The call blocks (a socket connect and write under the process
+     lock), so it does not run on a UI thread; the text stays in process memory until another program takes the selection or the
+     process ends; after the X server is lost every later write fails until the process restarts. The feature follows the rule of
+     `tokio-timer` (section 4 item 5): `arboard` is an optional dependency, and only `apps/client` enables the feature, so `arboard`
+     and the X11 libraries are in no other closure (the node, the CLI, `crypto`, the fuzz targets); the tests of `platform` build the
+     module without it. Reading the pasteboard needs its own decision.
 
    The test-support helpers are compiled only under `cfg(test)` or the `test-support` feature, which other
    crates enable from `[dev-dependencies]` only (`tools/guards` rule `platform-test-support`), and

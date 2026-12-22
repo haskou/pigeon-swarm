@@ -38,7 +38,6 @@ use super::add::AddPhase;
 use super::contacts::heard_from;
 use super::details::Details;
 use super::full::Full;
-use super::keep::Save;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
@@ -422,19 +421,20 @@ impl Shell {
     }
 
     /// `true` while a dialog is open over the shell: the add flow, the
-    /// deletion of a history or of a contact, the alias of a contact, or the
-    /// confirmation of the retention on the settings page.
+    /// deletion of a history or of a contact, the alias of a contact, or a
+    /// dialog of the settings ([`super::KeepPage::dialog_open`]): the
+    /// confirmation of the retention or the question about a new node.
     #[must_use]
     pub const fn dialog_open(&self) -> bool {
-        let confirming = match &self.settings {
-            Some(settings) => matches!(settings.save, Save::Confirming(_)),
+        let in_settings = match &self.settings {
+            Some(settings) => settings.dialog_open(&self.nodes),
             None => false,
         };
         self.add.is_some()
             || self.erase.is_some()
             || self.removal.is_some()
             || self.alias.is_some()
-            || confirming
+            || in_settings
     }
 
     /// Whether the person may act on a conversation now: not while a dialog

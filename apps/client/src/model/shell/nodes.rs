@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The Nodes page of the settings: the entry node of the account, checked once
+//! when the page opens, and the way to use another node.
+//!
+//! The page reuses the node form of the first run ([`NodeForm`]): the node is
+//! typed as a name and port, or pasted as a long address, reached, shown with
+//! the id its handshake proved, and saved only when the person chooses it. The
+//! one difference is the node that answers for the saved name with another id
+//! than the one that was saved: it is shown beside the saved one, and the
+//! person may use it only after saying that the owner told them the id
+//! changed. The node that is then saved is the one that was shown, never
+//! whatever answers next.
+//!
+//! The settings file is read by the backend, and the entry node is the first
+//! node it names. Nothing here stores an id: a saved node is the one a
+//! [`ReachedNode`] of the backend names.
+
+use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
+use crate::model::first_run::node::FormWork;
+use crate::model::first_run::{self, NodeForm, NodeFormEvent, NodePhase};
+use crate::port::first_run::{DifferentNode, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
+
+/// What the Nodes page shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodesPage {
+    /// The entry node of the account.
+    pub entry: Entry,
+    /// The form to use another node, when it is open over the list.
+    pub change: Option<NodeForm>,
+    /// The operation whose answer the form waits for.
+    pub form_op: Option<Op>,
+    /// A node was saved from the form: the list says so.
+    pub saved: bool,
+    /// The question that asks whether to use the node that answered with
+    /// another id.
+    pub dialog: Option<UseNew>,
+}
+
+/// The entry node of the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// The settings file is read, for the operation `op`.
+    Reading(Op),
+    /// The settings file names no node.
+    NoNode,
+    /// The settings file could not be read, or names a node that is not in the
+    /// stored form.
+    Unreadable(NodeRefusal),
+    /// The node the settings file names, and what asking it found.
+    Saved {
+        /// The node, with the id it was saved with.
+        node: SavedNode,
+        /// What asking it found.
+        check: Check,
+    },
+}
+
+/// What asking the entry node found. The ask is made once, when the page
+/// opens, and again only when the page is opened again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    /// The node is asked, for the operation `op`.
+    Checking(Op),
+    /// The node answered with the id that was saved.
+    Answered,
+    /// A node answered with another id than the one that was saved. Nothing
+    /// was changed; the person chooses.
+    Different(DifferentNode),
+    /// The node was not reached, or refused. The reason is told apart.
+    NotAnswering(NodeRefusal),
+}
+
+/// The question "Use the new node?" over the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UseNew {
+    /// The node that answered, with the saved id it answered against.
+    pub different: DifferentNode,
+    /// The node is being saved, for the operation `op`.
+    pub saving: Option<Op>,
+    /// Why the node was not saved.
+    pub problem: Option<NodeRefusal>,
+}
+
+impl NodesPage {
+    /// The page while it is not open: it shows nothing and waits for nothing.
+    #[must_use]
+    pub const fn closed() -> Self {
+        Self {
+            entry: Entry::NoNode,
+            change: None,
+            form_op: None,
+            saved: false,
+            dialog: None,
+        }
+    }
+
+    /// The page as it opens: the settings file is read for `op`.
+    const fn opening(op: Op) -> Self {
+        Self {
+            entry: Entry::Reading(op),
+            change: None,
+            form_op: None,
+            saved: false,
+            dialog: None,
+        }
+    }
+}
+
+/// The page of nodes opens, from the menu: the settings file is read.
+pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
+    let mut next = shell.clone();
+    let op = next.take_op();
+    next.nodes = NodesPage::opening(op);
+    (next, ShellEffect::ReadNode { op })
+}
+
+/// The answer of `saved_node` of the operation `op`: the entry node, and the
+/// first ask of it.
+pub(super) fn read(shell: &Shell, op: Op, answer: Result<Option<SavedNode>, NodeRefusal>) -> Step {
+    require_page(shell)?;
+    if shell.nodes.entry != Entry::Reading(op) {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    let effect = match answer {
+        Ok(Some(node)) => {
+            let probe = next.take_op();
+            let ask = ShellEffect::ProbeNode {
+                op: probe,
+                entry: NodeEntry::from(node.address()),
+            };
+            next.nodes.entry = Entry::Saved {
+                node,
+                check: Check::Checking(probe),
+            };
+            ask
+        }
+        Ok(None) => {
+            next.nodes.entry = Entry::NoNode;
+            ShellEffect::None
+        }
+        Err(refusal) => {
+            next.nodes.entry = Entry::Unreadable(refusal);
+            ShellEffect::None
+        }
+    };
+    Ok((next, effect))
+}
+
+/// The answer of `reach_node` for the saved entry node, of the operation `op`.
+/// The node was asked with the id it was saved with, so another id is told
+/// apart from a node that did not answer.
+pub(super) fn probed(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRefusal>) -> Step {
+    require_page(shell)?;
+    let Entry::Saved { node, check } = &shell.nodes.entry else {
+        return Err(Refusal::Unexpected);
+    };
+    if *check != Check::Checking(op) {
+        return Err(Refusal::Unexpected);
+    }
+    let check = match answer {
+        Ok(_) => Check::Answered,
+        Err(NodeRefusal::DifferentNode(different)) => Check::Different(different),
+        Err(refusal) => Check::NotAnswering(refusal),
+    };
+    let mut next = shell.clone();
+    next.nodes.entry = Entry::Saved {
+        node: node.clone(),
+        check,
+    };
+    Ok((next, ShellEffect::None))
+}
+
+/// "Use another node as entry": the form opens with an empty field.
+pub(super) fn change(shell: &Shell) -> Step {
+    require_page(shell)?;
+    if shell.nodes.change.is_some() || shell.nodes.dialog.is_some() {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    next.nodes.change = Some(NodeForm::empty());
+    next.nodes.saved = false;
+    Ok((next, ShellEffect::None))
+}
+
+/// "Back" or "Cancel" on the form: the list is shown again. Refused while the
+/// backend works on the form.
+pub(super) fn leave(shell: &Shell) -> Step {
+    require_page(shell)?;
+    let Some(form) = &shell.nodes.change else {
+        return Err(Refusal::Unexpected);
+    };
+    if matches!(form.phase, NodePhase::Checking | NodePhase::Saving(_)) {
+        return Err(Refusal::Busy);
+    }
+    let mut next = shell.clone();
+    next.nodes.change = None;
+    next.nodes.form_op = None;
+    Ok((next, ShellEffect::None))
+}
+
+/// The form is submitted with the typed node.
+pub(super) fn submit(shell: &Shell, entry: NodeEntry) -> Step {
+    on_form(shell, NodeFormEvent::Submitted(entry))
+}
+
+/// "Save and use this node" on the node that was reached.
+pub(super) fn use_node(shell: &Shell) -> Step {
+    on_form(shell, NodeFormEvent::UsePressed)
+}
+
+/// The answer of `reach_node` of the operation `op` for the form.
+pub(super) fn reached(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRefusal>) -> Step {
+    require_op(shell, op)?;
+    on_form(shell, NodeFormEvent::Reached(answer))
+}
+
+/// The answer of `save_node` of the operation `op` for the form.
+pub(super) fn saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step {
+    if shell.nodes.dialog.is_some() {
+        return dialog_saved(shell, op, answer);
+    }
+    require_op(shell, op)?;
+    on_form(shell, NodeFormEvent::Saved(answer))
+}
+
+/// One event of the form, and the effect it asks for.
+fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
+    require_page(shell)?;
+    let form = shell.nodes.change.as_ref().ok_or(Refusal::Unexpected)?;
+    let (form, work) = form.on(event).map_err(|refusal| match refusal {
+        first_run::Refusal::Busy => Refusal::Busy,
+        first_run::Refusal::WrongStage
+        | first_run::Refusal::Unexpected
+        | first_run::Refusal::NotAcknowledged
+        | first_run::Refusal::NotBuilt(_) => Refusal::Unexpected,
+    })?;
+    let mut next = shell.clone();
+    let effect = match work {
+        FormWork::Nothing => {
+            next.nodes.change = Some(form);
+            ShellEffect::None
+        }
+        FormWork::Check(entry) => {
+            let op = next.take_op();
+            next.nodes.change = Some(form);
+            next.nodes.form_op = Some(op);
+            ShellEffect::ReachNode { op, entry }
+        }
+        FormWork::Save(node) => {
+            let op = next.take_op();
+            next.nodes.change = Some(form);
+            next.nodes.form_op = Some(op);
+            ShellEffect::SaveNode { op, node }
+        }
+        FormWork::Accepted(node) => {
+            next.nodes.change = None;
+            next.nodes.form_op = None;
+            next.nodes.saved = true;
+            next.nodes.entry = Entry::Saved {
+                node: saved_of(&node),
+                check: Check::Answered,
+            };
+            ShellEffect::None
+        }
+    };
+    Ok((next, effect))
+}
+
+/// "Use the new node" on the node that answered with another id: the question
+/// opens, with the box not ticked.
+pub(super) fn ask_new(shell: &Shell) -> Step {
+    require_page(shell)?;
+    let Entry::Saved {
+        check: Check::Different(different),
+        ..
+    } = &shell.nodes.entry
+    else {
+        return Err(Refusal::Unexpected);
+    };
+    if shell.nodes.dialog.is_some() || shell.nodes.change.is_some() {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    next.nodes.dialog = Some(UseNew {
+        different: different.clone(),
+        saving: None,
+        problem: None,
+    });
+    next.nodes.saved = false;
+    Ok((next, ShellEffect::None))
+}
+
+/// "Keep the saved ID", the cross, the backdrop or Escape: the question closes
+/// and nothing changes. Refused while the node is being saved.
+pub(super) fn keep_saved(shell: &Shell) -> Step {
+    let dialog = open_dialog(shell)?;
+    if dialog.saving.is_some() {
+        return Err(Refusal::Busy);
+    }
+    let mut next = shell.clone();
+    next.nodes.dialog = None;
+    Ok((next, ShellEffect::None))
+}
+
+/// "Use the new node" in the question. `ticked` says whether the person ticked
+/// the box that says the owner told them the new id: without it nothing is
+/// saved. The node that was shown is the one that is saved.
+pub(super) fn confirm_new(shell: &Shell, ticked: bool) -> Step {
+    let dialog = open_dialog(shell)?;
+    if dialog.saving.is_some() {
+        return Err(Refusal::Busy);
+    }
+    if !ticked {
+        return Err(Refusal::Unexpected);
+    }
+    let node = dialog.different.answered_node().clone();
+    let mut next = shell.clone();
+    let op = next.take_op();
+    if let Some(open) = next.nodes.dialog.as_mut() {
+        open.saving = Some(op);
+        open.problem = None;
+    }
+    Ok((next, ShellEffect::SaveNode { op, node }))
+}
+
+/// The answer of `save_node` for the question.
+fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step {
+    let dialog = open_dialog(shell)?;
+    if dialog.saving != Some(op) {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    match answer {
+        Ok(()) => {
+            next.nodes.entry = Entry::Saved {
+                node: saved_of(dialog.different.answered_node()),
+                check: Check::Answered,
+            };
+            next.nodes.dialog = None;
+            next.nodes.saved = true;
+        }
+        Err(refusal) => {
+            if let Some(open) = next.nodes.dialog.as_mut() {
+                open.saving = None;
+                open.problem = Some(refusal);
+            }
+        }
+    }
+    Ok((next, ShellEffect::None))
+}
+
+/// The node as the settings file names it after `node` was saved.
+fn saved_of(node: &ReachedNode) -> SavedNode {
+    SavedNode::new(
+        node.address().clone(),
+        node.name_and_port().to_owned(),
+        node.id().clone(),
+    )
+}
+
+/// The question, when it is open.
+fn open_dialog(shell: &Shell) -> Result<&UseNew, Refusal> {
+    require_page(shell)?;
+    shell.nodes.dialog.as_ref().ok_or(Refusal::Unexpected)
+}
+
+/// Whether the Nodes page is the page of the settings that is open.
+fn require_page(shell: &Shell) -> Result<(), Refusal> {
+    match &shell.settings {
+        Some(page) if page.page == Page::Nodes => Ok(()),
+        Some(_) | None => Err(Refusal::Unexpected),
+    }
+}
+
+/// Whether `op` is the operation the form waits for.
+fn require_op(shell: &Shell, op: Op) -> Result<(), Refusal> {
+    if shell.nodes.form_op == Some(op) {
+        Ok(())
+    } else {
+        Err(Refusal::Unexpected)
+    }
+}

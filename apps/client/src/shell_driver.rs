@@ -11,105 +11,41 @@ use std::rc::Rc;
 
 use crate::model::shell::{Outcome, PortAnswer, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
+use crate::port::first_run::NodeBackend;
 
 /// Performs `first` and every effect that follows it, until the model has
 /// nothing more to do or refuses an answer.
 pub async fn run(
     mut apply: impl FnMut(ShellEvent) -> Outcome,
     backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
     first: ShellEffect,
 ) {
     let mut effect = first;
     loop {
         let answer = match effect {
             ShellEffect::None | ShellEffect::ReturnToUnlock { .. } => return,
-            ShellEffect::Start => PortAnswer::Started(backend.start().await),
-            ShellEffect::LoadContacts { keep } => {
-                PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)
-            }
-            ShellEffect::LoadMoreContacts(cursor) => {
-                PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
-            }
-            ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
-            ShellEffect::Search { op, typed } => PortAnswer::Searched {
+            ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
                 op,
-                answer: backend.search(&typed).await,
+                answer: nodes.saved_node().await,
             },
-            ShellEffect::ReadCard { op, pasted } => PortAnswer::CardRead {
+            ShellEffect::ProbeNode { op, entry } => PortAnswer::NodeProbed {
                 op,
-                answer: backend.read_card(&pasted).await,
+                answer: nodes.reach_node(&entry).await,
             },
-            ShellEffect::AddFound { op, account } => PortAnswer::Added {
+            ShellEffect::ReachNode { op, entry } => PortAnswer::NodeReached {
                 op,
-                answer: backend.add_found(account).await,
+                answer: nodes.reach_node(&entry).await,
             },
-            ShellEffect::AddCard { op, account } => PortAnswer::Added {
+            ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
                 op,
-                answer: backend.add_card(account).await,
+                answer: nodes.save_node(&node).await,
             },
-            ShellEffect::LoadNumber { op, account } => PortAnswer::NumberLoaded {
-                op,
-                account,
-                answer: backend.safety_number(account).await,
-            },
-            ShellEffect::Verify { op, account, typed } => PortAnswer::Verified {
-                op,
-                account,
-                answer: backend.verify(account, &typed).await,
-            },
-            ShellEffect::LoadPage { with, older } => PortAnswer::PageLoaded {
-                with,
-                older,
-                answer: backend.page(with, older).await,
-            },
-            ShellEffect::Send {
-                to,
-                text,
-                origin,
-                ticket,
-            } => PortAnswer::Sent {
-                to,
-                answer: backend.send(to, text.clone()).await,
-                text,
-                origin,
-                ticket,
-            },
-            ShellEffect::ReadDelivery(send) => PortAnswer::DeliveryRead {
-                send,
-                state: backend.delivery(send).await,
-            },
-            ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
-                op,
-                with,
-                answer: backend.delete_history(with).await,
-            },
-            ShellEffect::DeleteContact { op, with } => PortAnswer::ContactDeleted {
-                op,
-                with,
-                answer: backend.delete_contact(with).await,
-            },
-            ShellEffect::SetAlias { op, with, name } => PortAnswer::AliasSet {
-                op,
-                with,
-                answer: backend.set_alias(with, &name).await,
-            },
-            ShellEffect::ClearAlias { op, with } => PortAnswer::AliasCleared {
-                op,
-                with,
-                answer: backend.clear_alias(with).await,
-            },
-            ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
-                op,
-                answer: backend.history_space().await,
-            },
-            ShellEffect::SetKeep { op, keep } => PortAnswer::KeepSet {
-                op,
-                keep,
-                answer: backend.set_keep(keep).await,
-            },
-            ShellEffect::Lock => {
-                backend.lock().await;
-                PortAnswer::Locked
+            other => {
+                let Some(answer) = chat_answer(&*backend, other).await else {
+                    return;
+                };
+                answer
             }
         };
         match apply(ShellEvent::Port(answer)) {
@@ -119,13 +55,119 @@ pub async fn run(
     }
 }
 
+/// The answer of the chat port to `effect`, or `None` for an effect that the
+/// chat port does not perform.
+async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<PortAnswer> {
+    let answer = match effect {
+        ShellEffect::Start => PortAnswer::Started(backend.start().await),
+        ShellEffect::LoadContacts { keep } => {
+            PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)
+        }
+        ShellEffect::LoadMoreContacts(cursor) => {
+            PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
+        }
+        ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
+        ShellEffect::Search { op, typed } => PortAnswer::Searched {
+            op,
+            answer: backend.search(&typed).await,
+        },
+        ShellEffect::ReadCard { op, pasted } => PortAnswer::CardRead {
+            op,
+            answer: backend.read_card(&pasted).await,
+        },
+        ShellEffect::AddFound { op, account } => PortAnswer::Added {
+            op,
+            answer: backend.add_found(account).await,
+        },
+        ShellEffect::AddCard { op, account } => PortAnswer::Added {
+            op,
+            answer: backend.add_card(account).await,
+        },
+        ShellEffect::LoadNumber { op, account } => PortAnswer::NumberLoaded {
+            op,
+            account,
+            answer: backend.safety_number(account).await,
+        },
+        ShellEffect::Verify { op, account, typed } => PortAnswer::Verified {
+            op,
+            account,
+            answer: backend.verify(account, &typed).await,
+        },
+        ShellEffect::LoadPage { with, older } => PortAnswer::PageLoaded {
+            with,
+            older,
+            answer: backend.page(with, older).await,
+        },
+        ShellEffect::Send {
+            to,
+            text,
+            origin,
+            ticket,
+        } => PortAnswer::Sent {
+            to,
+            answer: backend.send(to, text.clone()).await,
+            text,
+            origin,
+            ticket,
+        },
+        ShellEffect::ReadDelivery(send) => PortAnswer::DeliveryRead {
+            send,
+            state: backend.delivery(send).await,
+        },
+        ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
+            op,
+            with,
+            answer: backend.delete_history(with).await,
+        },
+        ShellEffect::DeleteContact { op, with } => PortAnswer::ContactDeleted {
+            op,
+            with,
+            answer: backend.delete_contact(with).await,
+        },
+        ShellEffect::SetAlias { op, with, name } => PortAnswer::AliasSet {
+            op,
+            with,
+            answer: backend.set_alias(with, &name).await,
+        },
+        ShellEffect::ClearAlias { op, with } => PortAnswer::AliasCleared {
+            op,
+            with,
+            answer: backend.clear_alias(with).await,
+        },
+        ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
+            op,
+            answer: backend.history_space().await,
+        },
+        ShellEffect::SetKeep { op, keep } => PortAnswer::KeepSet {
+            op,
+            keep,
+            answer: backend.set_keep(keep).await,
+        },
+        ShellEffect::Lock => {
+            backend.lock().await;
+            PortAnswer::Locked
+        }
+        ShellEffect::None
+        | ShellEffect::ReturnToUnlock { .. }
+        | ShellEffect::ReadNode { .. }
+        | ShellEffect::ProbeNode { .. }
+        | ShellEffect::ReachNode { .. }
+        | ShellEffect::SaveNode { .. } => return None,
+    };
+    Some(answer)
+}
+
 /// Hands every event of the chat runtime to the model, in order, and performs
 /// what each one asks before the next is read. Ends when the runtime has
 /// ended.
-pub async fn pump(mut apply: impl FnMut(ShellEvent) -> Outcome, backend: Rc<dyn ChatBackend>) {
+pub async fn pump(
+    mut apply: impl FnMut(ShellEvent) -> Outcome,
+    backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
+) {
     while let Some(event) = backend.next_event().await {
         if let Outcome::Moved(effect) = apply(ShellEvent::Runtime(event)) {
-            run(&mut apply, Rc::clone(&backend), effect).await;
+            run(&mut apply, Rc::clone(&backend), Rc::clone(&nodes), effect).await;
         }
     }
 }

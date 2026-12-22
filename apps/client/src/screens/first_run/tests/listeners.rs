@@ -254,6 +254,7 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
         .find_map(|call| match call {
             Call::CreateProfile(choice) => Some(choice),
             Call::ProfileStart
+            | Call::SavedNode
             | Call::ReachNode(_)
             | Call::SaveNode(_)
             | Call::ProtectionOffer

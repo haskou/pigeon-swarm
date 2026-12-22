@@ -10,6 +10,7 @@
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
 
+use pigeon_client::port::first_run::NodeBackend as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -261,13 +262,13 @@ fn a_typed_text_that_is_no_node_is_refused_by_its_rule_before_any_node_is_asked(
 }
 
 #[test]
-fn a_node_that_nothing_answers_is_unreachable_and_nothing_is_saved() {
+fn a_port_nothing_listens_on_is_a_refused_connection_and_nothing_is_saved() {
     let dir = folder();
     let backend = start(dir.path());
     for typed in [NODE, "127.0.0.1:1"] {
         assert_eq!(
             block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()))),
-            Err(NodeRefusal::Unreachable),
+            Err(NodeRefusal::ConnectionRefused),
             "{typed:?}"
         );
     }

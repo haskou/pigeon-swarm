@@ -9,7 +9,7 @@
 //! model; the page reads it from the words of the window, so a failed write
 //! cannot move the choice.
 
-use super::{Refusal, Shell, ShellEffect, Step};
+use super::{Refusal, Shell, ShellEffect, Step, nodes};
 use crate::text::Language;
 
 /// The page of the settings that is open.
@@ -19,6 +19,8 @@ pub enum Page {
     Privacy,
     /// The language page.
     Language,
+    /// The nodes of the account, and the way to use another.
+    Nodes,
 }
 
 /// What the language page says of the last choice.
@@ -41,6 +43,11 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
         if page == Page::Language && settings.page != Page::Language {
             open.language = Note::None;
         }
+    }
+    // The nodes are read each time the page is opened from another page, and a
+    // press on the page that is open changes nothing.
+    if page == Page::Nodes && settings.page != Page::Nodes {
+        return Ok(nodes::open(&next));
     }
     Ok((next, ShellEffect::None))
 }

@@ -99,6 +99,10 @@ pub mod not_built {
         HELD_CONFIRM = "shell-not-built-held-confirm";
         HELD_PROFILE = "shell-not-built-held-profile";
         DELIVERED = "shell-not-built-delivered";
+        NODES_FILE = "shell-not-built-nodes-file";
+        NODES_ADMIN = "shell-not-built-nodes-admin";
+        NODES_CLOSED = "shell-not-built-nodes-closed";
+        NODES_BANNER = "shell-not-built-nodes-banner";
     }
 }
 
@@ -347,6 +351,57 @@ pub mod language {
     }
 }
 
+/// The Nodes page of the settings.
+pub mod nodes {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "shell-nodes-title";
+        INTRO = "shell-nodes-intro";
+        ENTRY_TITLE = "shell-nodes-entry-title";
+        CHIP_CONNECTED = "shell-nodes-chip-connected";
+        CHIP_CHECKING = "shell-nodes-chip-checking";
+        CHIP_NOT_ANSWERING = "shell-nodes-chip-not-answering";
+        CHIP_DIFFERENT = "shell-nodes-chip-different";
+        NO_NODE = "shell-nodes-no-node";
+        UNREADABLE_TITLE = "shell-nodes-unreadable-title";
+        UNREADABLE_TEXT = "shell-nodes-unreadable-text";
+        SAVED_ID = "shell-nodes-saved-id";
+        ANSWERED_ID = "shell-nodes-answered-id";
+        NEW_ID = "shell-nodes-new-id";
+        USE_ANOTHER = "shell-nodes-use-another";
+        OTHERS_TITLE = "shell-nodes-others-title";
+        OTHERS_NONE = "shell-nodes-others-none";
+        KEEP = "shell-nodes-keep";
+        SWITCHING_TITLE = "shell-nodes-switching-title";
+        SWITCHING_TEXT = "shell-nodes-switching-text";
+        SAVED_TITLE = "shell-nodes-saved-title";
+        SAVED_TEXT = "shell-nodes-saved-text";
+        CHANGE_INTRO = "shell-nodes-change-intro";
+        NEW_TITLE = "shell-nodes-new-title";
+        BOX_HELP = "shell-nodes-box-help";
+        BOX_HELP_EMPTY = "shell-nodes-box-help-empty";
+        BOX_HELP_FULL = "shell-nodes-box-help-full";
+        CHECK = "shell-nodes-check";
+        CHECK_AGAIN = "shell-nodes-check-again";
+        STAYING_TITLE = "shell-nodes-staying-title";
+        STAYING_TEXT = "shell-nodes-staying-text";
+        CHECKING_TITLE = "shell-nodes-checking-title";
+        CHECKING_TEXT = "shell-nodes-checking-text";
+        SAVE = "shell-nodes-save";
+        OLD_MESSAGES_TITLE = "shell-nodes-old-messages-title";
+        OLD_MESSAGES_TEXT = "shell-nodes-old-messages-text";
+        DIFFERENT_TITLE = "shell-nodes-different-title";
+        DIFFERENT_TEXT = "shell-nodes-different-text";
+        USE_NEW = "shell-nodes-use-new";
+        USE_NEW_TITLE = "shell-nodes-use-new-title";
+        USE_NEW_TEXT = "shell-nodes-use-new-text";
+        USE_NEW_CONFIRM(Named) = "shell-nodes-use-new-confirm";
+        KEEP_SAVED = "shell-nodes-keep-saved";
+        CANCEL = "shell-nodes-cancel";
+    }
+}
+
 /// The keys of every group of this file.
 pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     bar::ALL,
@@ -362,4 +417,5 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     alias::ALL,
     time::ALL,
     language::ALL,
+    nodes::ALL,
 ];

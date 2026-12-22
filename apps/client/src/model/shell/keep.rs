@@ -15,7 +15,7 @@
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
 
-use super::{LanguageNote, Op, Page, Refusal, Shell, ShellEffect, Step};
+use super::{LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The number the field starts with when the retention is off.
@@ -90,6 +90,15 @@ pub enum Save {
 }
 
 impl KeepPage {
+    /// `true` while a dialog is open over the settings: the confirmation of a
+    /// retention, or the question about a new node on the Nodes page. The one
+    /// list of the dialogs of the settings, for the shell and for the page.
+    #[must_use]
+    pub const fn dialog_open(&self, nodes: &NodesPage) -> bool {
+        matches!(self.save, Save::Confirming(_))
+            || (matches!(self.page, Page::Nodes) && nodes.dialog.is_some())
+    }
+
     /// What the form shows now: what Save sent last, else what the library
     /// holds, else the choice that keeps everything.
     #[must_use]

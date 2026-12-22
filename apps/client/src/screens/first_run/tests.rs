@@ -670,12 +670,13 @@ const CREATE_FAULTS: [CreateFault; 8] = [
 ];
 
 /// Every fault of the publication.
-const PUBLISH_FAULTS: [PublishFault; 5] = [
+const PUBLISH_FAULTS: [PublishFault; 6] = [
     PublishFault::Unreachable,
     PublishFault::Refused,
     PublishFault::AddressRefused,
     PublishFault::NotServedBack,
     PublishFault::Unclassified,
+    PublishFault::RegistrationClosed,
 ];
 
 /// Every fault of the open.
@@ -753,6 +754,7 @@ fn the_lists_of_variants_hold_every_variant() {
             | PublishFault::Refused
             | PublishFault::AddressRefused
             | PublishFault::NotServedBack
+            | PublishFault::RegistrationClosed
             | PublishFault::Unclassified => {}
         }
     }

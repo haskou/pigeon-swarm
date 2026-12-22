@@ -11,7 +11,7 @@ use pigeon_sdk::error::TransportError;
 use pigeon_sdk::node_address::{KnownNode, NodeEndpoint};
 use pigeon_sdk::port::{NodeProbe, ProbedNode};
 
-use super::{reach, save};
+use super::{reach, save, saved};
 use crate::backend::settings;
 use crate::port::doubles::block_on;
 use crate::port::first_run::{IdOrigin, NodeEntry, NodeRefusal, ReachedNode};
@@ -296,4 +296,49 @@ fn a_node_is_not_saved_over_a_settings_file_that_breaks_a_rule() {
     .expect("planted");
 
     assert_eq!(save(&profile.dir, &node), Err(NodeRefusal::NotSaved));
+}
+
+#[test]
+fn the_node_that_answered_with_another_id_is_the_one_to_save_and_names_that_id() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    let refusal = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect_err("refused");
+
+    let NodeRefusal::DifferentNode(different) = refusal else {
+        panic!("not a different node: {refusal:?}");
+    };
+    let node = different.answered_node();
+    assert_eq!(node.id().text(), OTHER_ID);
+    assert_eq!(node.address().text(), long(BY_NAME, OTHER_ID));
+    // Saving it is the person's choice: nothing was written by the refusal.
+    assert_eq!(listed(&profile), [long(BY_NAME, ID)]);
+    save(&profile.dir, node).expect("saved");
+    assert_eq!(listed(&profile)[0], long(BY_NAME, OTHER_ID));
+}
+
+#[test]
+fn the_saved_node_is_the_first_of_the_file_with_its_name_port_and_whole_id() {
+    let profile = profile_with(&[long(BY_NAME, ID), long(BY_NUMBER, OTHER_ID)]);
+
+    let node = saved(&profile.dir).expect("read").expect("a node");
+
+    assert_eq!(node.address().text(), long(BY_NAME, ID));
+    assert_eq!(node.name_and_port(), NAME_AND_PORT);
+    assert_eq!(node.id().text(), ID);
+}
+
+#[test]
+fn a_file_with_no_node_has_no_saved_node() {
+    assert_eq!(saved(&profile().dir), Ok(None));
+}
+
+#[test]
+fn a_node_in_the_file_that_is_not_in_the_stored_form_is_refused() {
+    let profile = profile();
+    update_settings_file(&profile.dir, |_current| {
+        Ok::<_, ()>(b"node_addresses = [\"not a node\"]\n".to_vec())
+    })
+    .expect("planted");
+
+    assert_eq!(saved(&profile.dir), Err(NodeRefusal::Malformed));
 }

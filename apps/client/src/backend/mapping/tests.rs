@@ -19,7 +19,7 @@ use pigeon_sdk::{
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
-    node_address::{NodeEndpoint, ReachError},
+    node_address::{ConnectFailure, NodeAddressError, NodeEndpoint, ReachError},
     profile::{
         FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, TierOffer, UnlockRefusal,
         username::UsernameError,
@@ -211,6 +211,41 @@ fn the_failures_of_the_connection_that_reached_no_node_are_told_apart() {
     for (error, expected) in cases {
         assert_eq!(reach_refusal(ReachError::Transport(error), None), expected);
     }
+}
+
+#[test]
+fn each_failure_the_library_tells_apart_is_its_own_refusal_of_the_node() {
+    let cases = [
+        (ConnectFailure::DnsLookupFailed, NodeRefusal::LookupFailed),
+        (
+            ConnectFailure::DestinationRefused,
+            NodeRefusal::DestinationRefused,
+        ),
+        (
+            ConnectFailure::ConnectionRefused,
+            NodeRefusal::ConnectionRefused,
+        ),
+        (ConnectFailure::NodeIdChanged, NodeRefusal::IdChanged),
+    ];
+    for (failure, expected) in cases {
+        assert_eq!(
+            reach_refusal(ReachError::Connect(failure), None),
+            expected,
+            "{failure:?}"
+        );
+    }
+}
+
+#[test]
+fn a_node_whose_address_with_its_id_is_over_the_cap_is_a_refused_name() {
+    assert_eq!(
+        reach_refusal(ReachError::Address(NodeAddressError::AddressTooLong), None),
+        NodeRefusal::Name
+    );
+    assert_eq!(
+        endpoint_refusal(NodeAddressError::AddressTooLong),
+        NodeRefusal::Name
+    );
 }
 
 #[test]
@@ -521,6 +556,14 @@ fn records_that_are_not_served_back_are_their_own_state() {
     assert_eq!(
         publish_fault(&SdkError::NotServedBack),
         PublishFault::NotServedBack
+    );
+}
+
+#[test]
+fn a_node_that_refuses_new_accounts_is_its_own_state() {
+    assert_eq!(
+        publish_fault(&SdkError::RegistrationClosed),
+        PublishFault::RegistrationClosed
     );
 }
 

@@ -110,15 +110,9 @@ pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
 };
 
-/// The part of the settings that changes the node later: its page of nodes.
-pub const NODE_SETTINGS: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_SETTINGS,
-};
-
-/// Saying when a node takes no new accounts, when a name is not found and when
-/// a node refuses the person: the library cannot tell these apart yet.
-pub const NODE_STATES: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_STATES,
+/// The one-press copy of a node ID, beside the whole ID that is shown.
+pub const NODE_COPY: NotBuilt = NotBuilt {
+    what: keys::not_built::NODE_COPY,
 };
 
 /// The message for not enough memory, with its second try.
@@ -349,9 +343,19 @@ pub mod node {
                 keys::node::ERROR_PORT_TITLE,
                 keys::node::ERROR_PORT_TEXT,
             )),
-            NodeRefusal::NoAddress => Feedback::Notice(Notice::danger(
+            // A name that was not found and an address the transport refused
+            // say the same to the person: the name does not lead to a node.
+            NodeRefusal::NoAddress | NodeRefusal::LookupFailed => Feedback::Notice(Notice::danger(
                 keys::node::ERROR_NO_ADDRESS_TITLE,
                 keys::node::ERROR_NO_ADDRESS_TEXT,
+            )),
+            NodeRefusal::DestinationRefused => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_DESTINATION_TITLE,
+                keys::node::ERROR_DESTINATION_TEXT,
+            )),
+            NodeRefusal::ConnectionRefused => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_CONNECTION_TITLE,
+                keys::node::ERROR_CONNECTION_TEXT,
             )),
             NodeRefusal::Refused => Feedback::Notice(Notice::danger(
                 keys::node::ERROR_REFUSED_TITLE,
@@ -361,10 +365,12 @@ pub mod node {
                 keys::node::ERROR_UNREACHABLE_TITLE,
                 keys::node::ERROR_UNREACHABLE_TEXT,
             )),
-            NodeRefusal::DifferentNode(_) => Feedback::Notice(Notice::danger(
-                keys::node::ERROR_OTHER_ID_TITLE,
-                keys::node::ERROR_OTHER_ID_TEXT,
-            )),
+            NodeRefusal::DifferentNode(_) | NodeRefusal::IdChanged => {
+                Feedback::Notice(Notice::danger(
+                    keys::node::ERROR_OTHER_ID_TITLE,
+                    keys::node::ERROR_OTHER_ID_TEXT,
+                ))
+            }
             NodeRefusal::NotSaved => Feedback::Notice(Notice::danger(
                 keys::node::ERROR_NOT_SAVED_TITLE,
                 keys::node::ERROR_NOT_SAVED_TEXT,
@@ -603,6 +609,9 @@ pub mod finishing {
                 keys::finishing::ADDRESS_REFUSED_TITLE,
                 keys::finishing::ADDRESS_REFUSED_TEXT,
             ),
+            PublishFault::RegistrationClosed => {
+                Notice::warn(keys::finishing::CLOSED_TITLE, keys::finishing::CLOSED_TEXT)
+            }
             PublishFault::Refused | PublishFault::NotServedBack | PublishFault::Unclassified => {
                 Notice::danger(
                     keys::finishing::PUBLISH_UNCLASSIFIED_TITLE,
@@ -619,7 +628,9 @@ pub mod finishing {
     #[must_use]
     pub const fn not_publishable_fault(fault: PublishFault) -> Notice {
         let line = match fault {
-            PublishFault::Refused => keys::not_publishable::FAULT_REFUSED,
+            PublishFault::Refused | PublishFault::RegistrationClosed => {
+                keys::not_publishable::FAULT_REFUSED
+            }
             PublishFault::Unreachable => keys::not_publishable::FAULT_CONNECTION_LOST,
             PublishFault::NotServedBack => keys::not_publishable::FAULT_NOT_SERVED_BACK,
             // A refused address comes before the first records are signed, so

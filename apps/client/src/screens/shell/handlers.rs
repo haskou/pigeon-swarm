@@ -2,9 +2,10 @@
 //! The controls of the shell and what each one does.
 //!
 //! A control without a field is the submit button of a form with no field,
-//! so a press carries nothing and the handler reads no form data. The six
+//! so a press carries nothing and the handler reads no form data. The eight
 //! forms with a field (the search, the pasted card, the typed number, the
-//! alias of a contact, the composer, the retention) are read once, by name,
+//! alias of a contact, the composer, the retention, the typed node and the
+//! box of the new node) are read once, by name,
 //! through `values()`. A control of a part that is not built yet does nothing:
 //! its marker says that it is not built. The contact a row stands for is held
 //! here, in the control, never in the page.
@@ -12,12 +13,14 @@
 use dioxus::prelude::FormData;
 
 use super::forms;
+use crate::components::checkbox::TICKED;
 use crate::model::shell::{
     Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
     AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, SearchText, TypedNumber,
 };
+use crate::port::first_run::NodeEntry;
 use crate::port::language::LanguageStore;
 use crate::text::Language;
 
@@ -118,6 +121,19 @@ pub enum ShellControl {
     PagePrivacy,
     /// "Language" in the menu of the settings.
     PageLanguage,
+    /// "Nodes" in the menu of the settings.
+    PageNodes,
+    /// "Use another node as entry" on the Nodes page.
+    NodeChange,
+    /// "Back" and "Cancel" on the form of the Nodes page.
+    NodeLeave,
+    /// "Save and use this node" on the node that was reached.
+    NodeUse,
+    /// "Use the new node" on the entry node that answered with another id.
+    NodeNew,
+    /// "Keep the saved ID", the cross and the backdrop of the question about
+    /// the new node.
+    NodeKeep,
     /// The card of English on the language page.
     ChooseEnglish,
     /// The card of Spanish on the language page.
@@ -126,7 +142,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 42] = [
+    pub const FIXED: [Self; 48] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -167,6 +183,12 @@ impl ShellControl {
         Self::KeepCancel,
         Self::PagePrivacy,
         Self::PageLanguage,
+        Self::PageNodes,
+        Self::NodeChange,
+        Self::NodeLeave,
+        Self::NodeUse,
+        Self::NodeNew,
+        Self::NodeKeep,
         Self::ChooseEnglish,
         Self::ChooseSpanish,
     ];
@@ -216,6 +238,12 @@ impl ShellControl {
             Self::KeepCancel => Some("shell-keep-cancel"),
             Self::PagePrivacy => Some("shell-page-privacy"),
             Self::PageLanguage => Some("shell-page-language"),
+            Self::PageNodes => Some("shell-page-nodes"),
+            Self::NodeChange => Some("shell-node-change"),
+            Self::NodeLeave => Some("shell-node-leave"),
+            Self::NodeUse => Some("shell-node-use"),
+            Self::NodeNew => Some("shell-node-new"),
+            Self::NodeKeep => Some("shell-node-keep"),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
@@ -245,6 +273,11 @@ pub enum FieldForm {
     /// The message history card of the settings: the radio choice and the
     /// number of messages each chat keeps.
     Keep,
+    /// The node typed on the Nodes page.
+    Node,
+    /// The box of the question about the new node: ticked when the owner told
+    /// the person that the id changed.
+    UseNew,
 }
 
 /// The name of the radio group of the retention form.
@@ -267,6 +300,8 @@ impl FieldForm {
             Self::Alias => "shell-alias-form",
             Self::Message(_) => "shell-message",
             Self::Keep => "shell-keep",
+            Self::Node => "shell-node",
+            Self::UseNew => "shell-node-confirm",
         }
     }
 
@@ -280,6 +315,8 @@ impl FieldForm {
             Self::Alias => "name",
             Self::Message(_) => "text",
             Self::Keep => "count",
+            Self::Node => "node",
+            Self::UseNew => "ticked",
         }
     }
 }
@@ -363,6 +400,12 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::KeepCancel => UserEvent::KeepCancelled,
         ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
         ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
+        ShellControl::PageNodes => UserEvent::SettingsPagePressed(Page::Nodes),
+        ShellControl::NodeChange => UserEvent::NodeChangePressed,
+        ShellControl::NodeLeave => UserEvent::NodeLeft,
+        ShellControl::NodeUse => UserEvent::NodeUsePressed,
+        ShellControl::NodeNew => UserEvent::NodeNewPressed,
+        ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
         // A choice of language goes through the place that keeps it first:
         // `choose_language` takes it.
         ShellControl::ChooseEnglish
@@ -432,6 +475,10 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
         FieldForm::Keep => UserEvent::KeepSubmitted {
             choice: choice_of(&forms::take(data, KEEP_CHOICE)),
             typed: text,
+        },
+        FieldForm::Node => UserEvent::NodeSubmitted(NodeEntry::typed(text)),
+        FieldForm::UseNew => UserEvent::NodeNewConfirmed {
+            ticked: text == TICKED,
         },
     };
     apply(shell, event)

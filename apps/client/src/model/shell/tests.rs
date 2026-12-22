@@ -14,6 +14,7 @@ mod keep;
 mod language;
 mod link;
 mod lock;
+mod nodes;
 mod pending;
 mod qr;
 mod removal;

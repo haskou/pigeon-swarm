@@ -38,8 +38,8 @@ use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{
     CreateFault, Findability, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
-    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SessionFault, Tier, UnlockFault,
-    UnlockPolicy,
+    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SessionFault, Tier,
+    UnlockFault, UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -69,6 +69,8 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<Tier, CreateFault>>,
     },
+    /// Read the entry node the settings file names.
+    SavedNode(Sender<Result<Option<SavedNode>, NodeRefusal>>),
     /// Reach the node the person typed and learn its id.
     ReachNode {
         /// What the person typed.
@@ -263,6 +265,7 @@ impl Worker {
             Command::CreateProfile { choice, reply } => {
                 answer(reply, self.create_profile(choice));
             }
+            Command::SavedNode(reply) => answer(reply, node::saved(&self.profile_dir)),
             Command::ReachNode { entry, reply } => answer(reply, self.reach_node(&entry)),
             Command::SaveNode { node, reply } => {
                 answer(reply, node::save(&self.profile_dir, &node));

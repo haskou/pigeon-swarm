@@ -16,17 +16,18 @@ use pigeon_sdk::{
     HandleError, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
-    node_address::{NodeAddressError, ReachError},
+    node_address::{ConnectFailure, NodeAddressError, ReachError},
     profile::{
         FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProtectionLevel,
         TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
     },
 };
 
+use super::sdk_first_run::node::reached_of;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, DifferentNode, Findability, FirstRecords, LowerTierChoice,
-    MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault,
-    SeedFault, SessionFault, Tier, UnlockFault,
+    CharacterPlace, CreateFault, DifferentNode, Findability, FirstRecords, IdOrigin,
+    LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal,
+    PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -101,6 +102,7 @@ pub(super) const fn endpoint_refusal(error: NodeAddressError) -> NodeRefusal {
         | NodeAddressError::PortOutOfRange => NodeRefusal::Port,
         NodeAddressError::EmptyHost
         | NodeAddressError::HostTooLong
+        | NodeAddressError::AddressTooLong
         | NodeAddressError::HostCharacter
         | NodeAddressError::EmptyLabel => NodeRefusal::Name,
         _ => NodeRefusal::Malformed,
@@ -109,13 +111,18 @@ pub(super) const fn endpoint_refusal(error: NodeAddressError) -> NodeRefusal {
 
 /// Why the node was not reached. `named` is the id the handshake had to prove,
 /// when one was named: the answer that another node proved a different id is
-/// only possible then, and it carries both ids whole.
+/// only possible then, and it carries both ids whole, with the node that
+/// answered so that a person who was shown it can choose it.
 ///
-/// The learning connection answers with the failures of the transport, which
-/// do not say whether the node took new accounts: that state has no source
-/// here.
+/// The failures the connection tells apart each have a state of their own: a
+/// name that was not found, a destination no node is dialled at, a connection
+/// nothing accepts, and a node that proved another id. The learning
+/// connection does not say whether the node took new accounts: that is known
+/// only after the first publication at the node ([`publish_fault`]).
 pub(super) fn reach_refusal(error: ReachError, named: Option<&str>) -> NodeRefusal {
     match error {
+        ReachError::Connect(failure) => connect_refusal(failure),
+        ReachError::Address(error) => endpoint_refusal(error),
         ReachError::Transport(transport) => match reach(&transport) {
             Reach::AddressRefused => NodeRefusal::NoAddress,
             Reach::Unreachable => NodeRefusal::Unreachable,
@@ -123,15 +130,25 @@ pub(super) fn reach_refusal(error: ReachError, named: Option<&str>) -> NodeRefus
         },
         ReachError::DifferentNodeAnswered(different) => {
             named.map_or(NodeRefusal::Refused, |named| {
-                // The node the handshake proved is only read: nothing is stored
-                // from it, and it is not offered for any later call.
-                let answered = different.accept_new_id();
+                // The node the handshake proved is only read here. It is saved
+                // only if the person is shown its id and chooses it.
                 NodeRefusal::DifferentNode(DifferentNode::new(
                     NodeId::new(named.to_owned()),
-                    NodeId::new(answered.peer_id().to_string()),
+                    reached_of(&different.accept_new_id(), IdOrigin::Learned),
                 ))
             })
         }
+        _ => NodeRefusal::Unreachable,
+    }
+}
+
+/// The state of a connection that failed for a reason the library tells apart.
+const fn connect_refusal(failure: ConnectFailure) -> NodeRefusal {
+    match failure {
+        ConnectFailure::DnsLookupFailed => NodeRefusal::LookupFailed,
+        ConnectFailure::DestinationRefused => NodeRefusal::DestinationRefused,
+        ConnectFailure::ConnectionRefused => NodeRefusal::ConnectionRefused,
+        ConnectFailure::NodeIdChanged => NodeRefusal::IdChanged,
         _ => NodeRefusal::Unreachable,
     }
 }
@@ -322,6 +339,7 @@ pub(super) const fn publish_fault(error: &SdkError) -> PublishFault {
             Reach::Refused => PublishFault::Refused,
         },
         SdkError::NotServedBack => PublishFault::NotServedBack,
+        SdkError::RegistrationClosed => PublishFault::RegistrationClosed,
         _ => PublishFault::Unclassified,
     }
 }

@@ -5,7 +5,7 @@
 
 use pigeon_crypto::log_forms::Watched;
 
-use super::{FORMAT, RECORD_NAME, StoredNode};
+use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, RECORD_NAME, StoredNode};
 use crate::{
     error::SdkError,
     profile::{Profile, environment::ProfileEnvironment, tests::log_capture::Capture},
@@ -252,4 +252,51 @@ fn no_log_prints_the_node_address_or_its_peer_id() {
         Watched::text("the peer id", &fixed_peer_id(1).to_string()),
         Watched::bytes("the address bytes", &binary(&address(1))),
     ]);
+}
+
+/// The text of the DNS address, with a host of `host` letters, that ends in
+/// the peer id of `index`.
+fn dns_address(host: usize, index: u8) -> String {
+    format!(
+        "/dns/{}/tcp/1/p2p/{}",
+        "a".repeat(host),
+        fixed_peer_id(index)
+    )
+}
+
+/// The letters of the host of the address of [`MAX_NODE_ADDRESS_BYTES`] bytes
+/// in the form of [`dns_address`]: the address is 43 bytes besides the letters
+/// of a host of 128 letters or more, whose length takes two bytes.
+const HOST_AT_CAP: usize = MAX_NODE_ADDRESS_BYTES - 43;
+
+#[test]
+fn a_node_address_of_the_cap_is_kept_and_read_back_and_one_byte_more_is_refused() {
+    let at_cap = dns_address(HOST_AT_CAP, 3);
+    let over = dns_address(HOST_AT_CAP + 1, 3);
+    let bytes = |text: &str| text.parse::<multiaddr::Multiaddr>().unwrap().len();
+    assert_eq!(bytes(&at_cap), MAX_NODE_ADDRESS_BYTES);
+    assert_eq!(bytes(&over), MAX_NODE_ADDRESS_BYTES + 1);
+    let disk = disk();
+    disk.profile.remember_node(&at_cap);
+    assert_eq!(
+        disk.stored().map(|record| record[1] as usize),
+        Some(MAX_NODE_ADDRESS_BYTES)
+    );
+    let read = disk.profile.stored_node().unwrap().unwrap();
+    assert_eq!(read.address().to_string(), at_cap);
+
+    assert!(StoredNode::from_text(&over).is_none());
+    let refused = disk.reopened();
+    refused.profile.remember_node(&over);
+    assert_eq!(
+        refused
+            .profile
+            .stored_node()
+            .unwrap()
+            .unwrap()
+            .address()
+            .to_string(),
+        at_cap,
+        "the node over the cap left the kept one as it was"
+    );
 }

@@ -35,8 +35,7 @@ pub mod not_built {
         LINK_DEVICE = "first-run-not-built-link-device";
         RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
-        NODE_SETTINGS = "first-run-not-built-node-settings";
-        NODE_STATES = "first-run-not-built-node-states";
+        NODE_COPY = "first-run-not-built-node-copy";
         MEMORY_MESSAGE = "first-run-not-built-memory-message";
         FULL_USERNAME = "first-run-not-built-full-username";
         USERNAME_REFUSALS = "first-run-not-built-username-refusals";
@@ -166,6 +165,11 @@ pub mod node {
         ERROR_UNREACHABLE_TEXT = "first-run-node-error-unreachable-text";
         ERROR_OTHER_ID_TITLE = "first-run-node-error-other-id-title";
         ERROR_OTHER_ID_TEXT = "first-run-node-error-other-id-text";
+        ERROR_DESTINATION_TITLE = "first-run-node-error-destination-title";
+        ERROR_DESTINATION_TEXT = "first-run-node-error-destination-text";
+        ERROR_CONNECTION_TITLE = "first-run-node-error-connection-title";
+        ERROR_CONNECTION_TEXT = "first-run-node-error-connection-text";
+        CHOOSE_ANOTHER = "first-run-node-choose-another";
         ERROR_NOT_SAVED_TITLE = "first-run-node-error-not-saved-title";
         ERROR_NOT_SAVED_TEXT = "first-run-node-error-not-saved-text";
     }
@@ -276,6 +280,8 @@ pub mod finishing {
         UNREACHABLE_TEXT = "first-run-finishing-unreachable-text";
         ADDRESS_REFUSED_TITLE = "first-run-finishing-address-refused-title";
         ADDRESS_REFUSED_TEXT = "first-run-finishing-address-refused-text";
+        CLOSED_TITLE = "first-run-finishing-closed-title";
+        CLOSED_TEXT = "first-run-finishing-closed-text";
         PUBLISH_UNCLASSIFIED_TITLE = "first-run-finishing-publish-unclassified-title";
         PUBLISH_UNCLASSIFIED_TEXT = "first-run-finishing-publish-unclassified-text";
         SESSION_TEMPORARY_TITLE = "first-run-finishing-session-temporary-title";

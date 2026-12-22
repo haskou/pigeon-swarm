@@ -22,6 +22,12 @@ impl Op {
     pub const fn new(number: u64) -> Self {
         Self(number)
     }
+
+    /// The number, for a test that needs another one.
+    #[cfg(test)]
+    pub(crate) const fn value(self) -> u64 {
+        self.0
+    }
 }
 
 impl Shell {

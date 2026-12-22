@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The settings pages: the privacy page with its message history card, and the
-//! language page.
+//! The settings pages: the privacy page with its message history card, the
+//! language page and the Nodes page (`nodes`).
 //!
-//! Two pages exist, Privacy and Language; the other pages of the menu are one
-//! not-built marker. The card shows how full the history is, and one form
-//! with the choice (keep every message, or the newest ones of each chat) and
-//! the number. The form is read when Save is pressed, so a number out of range
-//! is refused on the page, under the field, and nothing is asked of the
+//! Three pages exist, Privacy, Language and Nodes; the other pages of the menu
+//! are one not-built marker. The card shows how full the history is, and one
+//! form with the choice (keep every message, or the newest ones of each chat)
+//! and the number. The form is read when Save is pressed, so a number out of
+//! range is refused on the page, under the field, and nothing is asked of the
 //! account library. A retention that deletes messages asks first.
 //!
 //! The number field is hidden by the style sheet while "Keep every message"
@@ -15,6 +15,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
+use super::nodes::{NodesView, UseNewDialog, form_open};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -26,7 +27,7 @@ use crate::components::texts::texts;
 use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
-use crate::model::shell::{Choice, KeepPage, LanguageNote, Page, Read, Save};
+use crate::model::shell::{Choice, KeepPage, LanguageNote, NodesPage, Page, Read, Save};
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::Language;
@@ -34,6 +35,7 @@ use crate::text::UserText;
 use crate::text::arguments::{Figured, Limits, Percent};
 use crate::text::history::{erase, keep, settings as page};
 use crate::text::shell::language as choice;
+use crate::text::shell::nodes as node_key;
 
 /// The space used from which the meter turns orange: the person is told in
 /// colour and in words that the history is nearly full.
@@ -51,19 +53,24 @@ const LIMITS: Limits = Limits {
 /// The settings page over the whole shell, with the state `settings` of its
 /// pages.
 #[component]
-pub fn SettingsPage(settings: KeepPage) -> Element {
+pub fn SettingsPage(settings: KeepPage, nodes: NodesPage) -> Element {
     let words = texts();
     let confirming = match settings.save {
         Save::Confirming(keep) => Some(keep.rows()),
         Save::Idle | Save::Saving { .. } | Save::Saved(_) | Save::Failed(_) => None,
     };
+    let behind_dialog = settings.dialog_open(&nodes);
+    let page = settings.page;
+    let question = nodes.dialog.clone();
     let title = match settings.page {
         Page::Privacy => words.plain(page::MENU_PRIVACY),
         Page::Language => words.plain(choice::PAGE_TITLE),
+        Page::Nodes if form_open(&nodes) => words.plain(node_key::USE_ANOTHER),
+        Page::Nodes => words.plain(node_key::TITLE),
     };
     rsx! {
         div { class: "settings",
-            aside { class: "settings-menu", "inert": inert(confirming.is_some()),
+            aside { class: "settings-menu", "inert": inert(behind_dialog),
                 Menu { current: settings.page }
                 Button {
                     kind: ButtonKind::Ghost,
@@ -72,7 +79,7 @@ pub fn SettingsPage(settings: KeepPage) -> Element {
                 }
                 Fixed { control: ShellControl::SettingsBack }
             }
-            main { class: "settings-main", "inert": inert(confirming.is_some()),
+            main { class: "settings-main", "inert": inert(behind_dialog),
                 h1 { class: "settings-title", "{title}" }
                 match settings.page {
                     Page::Privacy => rsx! {
@@ -81,10 +88,20 @@ pub fn SettingsPage(settings: KeepPage) -> Element {
                     Page::Language => rsx! {
                         LanguageCard { note: settings.language }
                     },
+                    Page::Nodes => rsx! {
+                        NodesView { page: nodes }
+                    },
                 }
             }
             if let Some(count) = confirming {
                 Confirm { count }
+            }
+            // Beside the page it covers, never inside it: what is inert takes
+            // no press, no focus and no key.
+            if page == Page::Nodes {
+                if let Some(question) = question {
+                    UseNewDialog { question }
+                }
             }
         }
     }
@@ -95,7 +112,7 @@ pub fn SettingsPage(settings: KeepPage) -> Element {
 fn Menu(current: Page) -> Element {
     let words = texts();
     let others = [page::MENU_ACCOUNT, page::MENU_DEVICES, page::MENU_SECURITY];
-    let last = [page::MENU_NETWORKS, page::MENU_NODE];
+    let last = [page::MENU_NETWORKS];
     rsx! {
         nav { class: "settings-items",
             p { class: "settings-heading", "{words.plain(choice::MENU_HEADING)}" }
@@ -129,9 +146,15 @@ fn Menu(current: Page) -> Element {
                     "{words.plain(item)}"
                 }
             }
+            PageItem {
+                label: words.plain(page::MENU_NODE),
+                control: ShellControl::PageNodes,
+                on: current == Page::Nodes,
+            }
         }
         Fixed { control: ShellControl::PagePrivacy }
         Fixed { control: ShellControl::PageLanguage }
+        Fixed { control: ShellControl::PageNodes }
     }
 }
 

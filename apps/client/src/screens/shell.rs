@@ -35,8 +35,9 @@ use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
-use crate::port::first_run::Tier;
+use crate::port::first_run::{NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
+use crate::screens::first_run::BackendHandle;
 use crate::shell_driver;
 use crate::text::shell::bar;
 
@@ -51,6 +52,7 @@ pub mod forms;
 pub mod handlers;
 pub mod history;
 pub mod home;
+pub mod nodes;
 pub mod notices;
 pub mod parts;
 pub mod settings;
@@ -157,12 +159,24 @@ fn applier(
     }
 }
 
+/// The node backend of the window: the one of the first run, which keeps
+/// serving the node calls after the account is open. A window without one
+/// (a screen drawn on its own) asks no node: every call answers that the node
+/// is not reached.
+fn nodes_of(handle: Option<BackendHandle>) -> Rc<dyn NodeBackend> {
+    handle.map_or_else(
+        || Rc::new(NoNodes) as Rc<dyn NodeBackend>,
+        |handle| handle.0 as Rc<dyn NodeBackend>,
+    )
+}
+
 /// Runs `effect`, and what follows it, as a task of the scope that calls
 /// this: the root of the shell.
 fn perform(
     shell: Signal<Shell>,
     on_locked: Callback<LockNote>,
     backend: &Rc<dyn ChatBackend>,
+    nodes: &Rc<dyn NodeBackend>,
     effect: ShellEffect,
 ) {
     if effect == ShellEffect::None {
@@ -171,6 +185,7 @@ fn perform(
     spawn(shell_driver::run(
         applier(shell, on_locked),
         Rc::clone(backend),
+        Rc::clone(nodes),
         effect,
     ));
 }
@@ -200,18 +215,24 @@ pub fn ShellView(
     let mut shell = shell;
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
+    let nodes = nodes_of(try_use_context::<BackendHandle>());
     let languages = try_use_context::<LanguageHandle>().map_or_else(
         || Rc::new(RunOnlyLanguage) as Rc<dyn LanguageStore>,
         |handle| handle.0,
     );
     use_hook({
         let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
         move || {
             // The account opens once, when the shell is first drawn.
             if shell.peek().link == Link::Opening {
-                perform(shell, on_locked, &backend, Shell::first_effect());
+                perform(shell, on_locked, &backend, &nodes, Shell::first_effect());
             }
-            spawn(shell_driver::pump(applier(shell, on_locked), backend));
+            spawn(shell_driver::pump(
+                applier(shell, on_locked),
+                backend,
+                nodes,
+            ));
         }
     });
     // Which control opened the open dialog, so the focus goes back to it.
@@ -219,6 +240,7 @@ pub fn ShellView(
     use_context_provider(|| focus);
     let press = use_callback({
         let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
         move |control: ShellControl| {
             focus.pressed(control.form());
             if let Some(language) = handlers::language_of(control) {
@@ -229,13 +251,13 @@ pub fn ShellView(
                 return;
             }
             let effect = handlers::handle(control, &mut shell.write());
-            perform(shell, on_locked, &backend, effect);
+            perform(shell, on_locked, &backend, &nodes, effect);
         }
     });
     let submit = use_callback(move |(form, data): (FieldForm, Rc<FormData>)| {
         focus.pressed(Some(form.form()));
         let effect = handlers::submit(form, &data, &mut shell.write());
-        perform(shell, on_locked, &backend, effect);
+        perform(shell, on_locked, &backend, &nodes, effect);
     });
     use_context_provider(|| Desk { press, submit });
 
@@ -265,7 +287,7 @@ pub fn ShellView(
             }
             div { class: "shell-body",
                 if let Some(settings) = state.settings.clone() {
-                    settings::SettingsPage { settings }
+                    settings::SettingsPage { settings, nodes: state.nodes.clone() }
                 } else {
                 // Everything behind a dialog is inert: no focus, no press.
                 div { class: "shell-columns", "inert": inert(behind_dialog),

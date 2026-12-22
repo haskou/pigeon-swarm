@@ -27,6 +27,7 @@ use crate::port::chat::{
     PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
     StartReport, Trust, TypedNumber,
 };
+use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::text::Language;
 
@@ -42,6 +43,7 @@ pub mod keep;
 pub mod language;
 pub mod link;
 pub mod lock;
+pub mod nodes;
 pub mod op;
 pub mod qr;
 pub mod removal;
@@ -66,6 +68,7 @@ pub use full::Full;
 pub use keep::{Choice, Form, KeepPage, Read, Save};
 pub use language::{Note as LanguageNote, Page};
 pub use link::Link;
+pub use nodes::{Check as NodeCheck, Entry as NodeEntryState, NodesPage, UseNew};
 pub use op::Op;
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
@@ -133,6 +136,8 @@ pub struct Shell {
     pub deleted: Option<AccountKey>,
     /// The settings page, over the whole shell.
     pub settings: Option<KeepPage>,
+    /// The Nodes page of the settings: what it shows while it is open.
+    pub nodes: NodesPage,
     /// The account is being locked: every press is refused until the answer.
     pub locking: bool,
 }
@@ -264,6 +269,24 @@ pub enum UserEvent {
     KeepCancelled,
     /// An item of the menu of the settings: its page opens.
     SettingsPagePressed(Page),
+    /// "Use another node as entry" on the Nodes page: the form opens.
+    NodeChangePressed,
+    /// "Back" or "Cancel" on the form of the Nodes page.
+    NodeLeft,
+    /// The form of the Nodes page, with the node as typed.
+    NodeSubmitted(NodeEntry),
+    /// "Save and use this node", on the node that was reached.
+    NodeUsePressed,
+    /// "Use the new node", on the entry node that answered with another id.
+    NodeNewPressed,
+    /// "Keep the saved ID", the cross, the backdrop or Escape of the question.
+    NodeKeepPressed,
+    /// "Use the new node" in the question, and whether the box that says the
+    /// owner told the new id was ticked.
+    NodeNewConfirmed {
+        /// The box was ticked.
+        ticked: bool,
+    },
     /// A language was chosen on the language page, and the place that keeps
     /// the choice answered: `kept` is whether the write worked.
     LanguageKept {
@@ -403,6 +426,36 @@ pub enum PortAnswer {
         op: Op,
         /// The space and the retention, or why not.
         answer: Result<Space, SpaceFault>,
+    },
+    /// The answer of `saved_node` of the operation `op`.
+    NodeRead {
+        /// The operation that asked.
+        op: Op,
+        /// The entry node, or why not.
+        answer: Result<Option<SavedNode>, NodeRefusal>,
+    },
+    /// The answer of `reach_node` of the operation `op`, asked of the saved
+    /// entry node when the page opened.
+    NodeProbed {
+        /// The operation that asked.
+        op: Op,
+        /// The node that answered, or why not.
+        answer: Result<ReachedNode, NodeRefusal>,
+    },
+    /// The answer of `reach_node` of the operation `op`, asked of the node
+    /// typed in the form.
+    NodeReached {
+        /// The operation that asked.
+        op: Op,
+        /// The node that answered, or why not.
+        answer: Result<ReachedNode, NodeRefusal>,
+    },
+    /// The answer of `save_node` of the operation `op`.
+    NodeSaved {
+        /// The operation that asked.
+        op: Op,
+        /// Done, or why the node was not saved.
+        answer: Result<(), NodeRefusal>,
     },
     /// The answer of `lock`: the account is closed.
     Locked,
@@ -554,6 +607,35 @@ pub enum ShellEffect {
         /// The setting: `None` keeps every message.
         keep: Option<KeepNewest>,
     },
+    /// Read the entry node of the settings file: the port call `saved_node`.
+    ReadNode {
+        /// The operation.
+        op: Op,
+    },
+    /// Ask the saved entry node for its id: the port call `reach_node`. The
+    /// answer comes back with `op`.
+    ProbeNode {
+        /// The operation.
+        op: Op,
+        /// The saved node, in the stored form that names its id.
+        entry: NodeEntry,
+    },
+    /// Reach the node typed in the form: the port call `reach_node`. The
+    /// answer comes back with `op`.
+    ReachNode {
+        /// The operation.
+        op: Op,
+        /// What the person typed.
+        entry: NodeEntry,
+    },
+    /// Save the node that was reached: the port call `save_node`. The answer
+    /// comes back with `op`.
+    SaveNode {
+        /// The operation.
+        op: Op,
+        /// The node the person was shown.
+        node: ReachedNode,
+    },
     /// Lock the app: the port call `lock`.
     Lock,
     /// The account is closed and the shell is the one of a new window: the
@@ -619,6 +701,7 @@ impl Shell {
             unalias: Unalias::Idle,
             deleted: None,
             settings: None,
+            nodes: NodesPage::closed(),
             locking: false,
         }
     }
@@ -705,6 +788,13 @@ impl Shell {
             UserEvent::KeepCancelled => keep::cancel(self),
             UserEvent::LockPressed => lock::press(self),
             UserEvent::SettingsPagePressed(page) => language::show(self, page),
+            UserEvent::NodeChangePressed => nodes::change(self),
+            UserEvent::NodeLeft => nodes::leave(self),
+            UserEvent::NodeSubmitted(entry) => nodes::submit(self, entry),
+            UserEvent::NodeUsePressed => nodes::use_node(self),
+            UserEvent::NodeNewPressed => nodes::ask_new(self),
+            UserEvent::NodeKeepPressed => nodes::keep_saved(self),
+            UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
         }
     }
@@ -754,6 +844,10 @@ impl Shell {
             PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
             PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
+            PortAnswer::NodeRead { op, answer } => nodes::read(self, op, answer),
+            PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
+            PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
+            PortAnswer::NodeSaved { op, answer } => nodes::saved(self, op, answer),
             PortAnswer::Locked => lock::locked(self),
         }
     }

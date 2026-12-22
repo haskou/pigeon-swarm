@@ -2,13 +2,14 @@
 //! The node the account was last published on or reached for its inbox, kept in
 //! the profile so a restart does not ask for it again.
 //!
-//! One record, `node.address.v1`, in the `SQLCipher` database: `u8 format (1) ||
-//! u8 length || multiaddr bytes`. The reader refuses what the writer would not
-//! write (another format byte, a length that does not match the record, bytes
-//! after the address) and any address that is not a canonical node address
-//! (`linking_code::canonical_address`: 1 to 255 bytes, one encoding, ending in
-//! `/p2p/<peer id>`, ADR 0025 section 2.4, value LV6). A damaged record is an
-//! error, never "no node", and nothing is rewritten over it by a read.
+//! One record, `node.address.v1`, in the `SQLCipher` database: `u8 format (1)
+//! || u8 length || multiaddr bytes`. The reader refuses what the writer would
+//! not write (another format byte, a length that does not match the record,
+//! bytes after the address) and any address that is not a canonical node
+//! address (`linking_code::canonical_address`: 1 to [`MAX_NODE_ADDRESS_BYTES`]
+//! bytes, one encoding, ending in `/p2p/<peer id>`, ADR 0025 section 2.4, value
+//! LV6). A damaged record is an error, never "no node", and nothing is
+//! rewritten over it by a read.
 //! The record is a plain value in the profile and no log line prints it:
 //! [`StoredNode`] hides the address in `Debug` and the errors name none.
 
@@ -23,6 +24,7 @@ use super::Profile;
 use crate::{
     error::SdkError,
     linking_code::{canonical_address, check_node_address},
+    node_address::MAX_NODE_ADDRESS_BYTES,
 };
 
 /// The name of the record in the database.
@@ -30,6 +32,11 @@ const RECORD_NAME: &str = "node.address.v1";
 
 /// The layout version byte.
 const FORMAT: u8 = 1;
+
+// The length of the address is one byte of the record, so the cap of a node
+// address, the one bound of the contact card, the linking code and this
+// record, must fit in it.
+const _: () = assert!(MAX_NODE_ADDRESS_BYTES <= u8::MAX as usize);
 
 /// A node address of the canonical form: the multiaddr and the peer id it ends
 /// in. Built from a text only through [`StoredNode::from_text`] and read from
@@ -42,8 +49,9 @@ pub struct StoredNode {
 }
 
 impl StoredNode {
-    /// The node of `text`, or `None` unless `text` is a multiaddr of 1 to 255
-    /// bytes in canonical form whose last component is `/p2p/<peer id>`.
+    /// The node of `text`, or `None` unless `text` is a multiaddr of 1 to
+    /// [`MAX_NODE_ADDRESS_BYTES`] bytes in canonical form whose last component
+    /// is `/p2p/<peer id>`.
     #[must_use]
     pub fn from_text(text: &str) -> Option<Self> {
         let (address, peer_id) = check_node_address(text).ok()?;

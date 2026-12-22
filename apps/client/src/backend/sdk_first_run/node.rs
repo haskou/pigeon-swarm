@@ -8,16 +8,16 @@
 //! different one is refused, never stored. The only call that writes a node is
 //! [`save`], and it is given a [`ReachedNode`].
 
-use std::net::Ipv4Addr;
 use std::path::Path;
 
-use pigeon_sdk::node_address::{KnownNode, NodeEndpoint, reach_node};
+use pigeon_sdk::node_address::{KnownNode, NodeEndpoint, SHORT_ID_CHARACTERS, reach_node};
 use pigeon_sdk::port::NodeProbe;
 
 use crate::backend::mapping;
 use crate::backend::settings;
 use crate::port::first_run::{
-    DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal, ReachedNode,
+    CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal,
+    ReachedNode, SavedNode,
 };
 
 /// What the person typed, once its form was checked.
@@ -27,6 +27,10 @@ enum Typed {
     /// The long address that names the id the node must prove.
     Known(KnownNode),
 }
+
+// The characters the question about a new node id names are the characters of
+// the id that the library gives a person to compare.
+const _: () = assert!(CONFIRM_ID_CHARACTERS == SHORT_ID_CHARACTERS);
 
 /// The node of a long address, with the refusal that says what it lacks.
 fn long_address(text: &str) -> Result<KnownNode, NodeRefusal> {
@@ -38,7 +42,7 @@ fn long_address(text: &str) -> Result<KnownNode, NodeRefusal> {
 fn typed_form(entry: &NodeEntry) -> Result<Typed, NodeRefusal> {
     // White space around a pasted address is not part of it.
     let text = entry.text().trim();
-    if text.starts_with('/') {
+    if entry.is_long_address() {
         long_address(text).map(Typed::Known)
     } else {
         NodeEndpoint::parse(text)
@@ -94,26 +98,52 @@ pub(in crate::backend) async fn reach<P: NodeProbe>(
         .await
         .map_err(|error| mapping::reach_refusal(error, named_text.as_deref()))?;
     let known = reached.known();
-    let proved = known.peer_id().to_string();
-    // A long address names an id of its own: the node that answered must be that
-    // one, also when the settings file pins another id at the same name.
+    // A long address names an id of its own: the node that answered must be
+    // that one, also when the settings file pins another id at the same name.
     if let Some(typed) = &typed_id
         && typed.peer_id() != known.peer_id()
     {
         return Err(NodeRefusal::DifferentNode(DifferentNode::new(
             NodeId::new(typed.peer_id().to_string()),
-            NodeId::new(proved),
+            reached_of(known, IdOrigin::Learned),
         )));
     }
-    // A host of four numbers is an internet address; anything else is a name.
-    let by_name = endpoint.host().parse::<Ipv4Addr>().is_err();
-    Ok(ReachedNode::new(
+    Ok(reached_of(known, origin))
+}
+
+/// The node `known` as the port shows it: the stored address, the name and
+/// port, the id and where the id was named. Nothing is asked or stored.
+pub(in crate::backend) fn reached_of(known: &KnownNode, origin: IdOrigin) -> ReachedNode {
+    ReachedNode::new(
         NodeAddress::checked(known.address()),
-        endpoint.to_string(),
-        NodeId::new(proved),
+        known.endpoint().to_string(),
+        NodeId::new(known.peer_id().to_string()),
         origin,
-        by_name,
-    ))
+        known.endpoint().is_name(),
+    )
+}
+
+/// The node the settings file of `profile_dir` names first: the entry node,
+/// with the id it was saved with. `None` when the file names none. No node is
+/// asked.
+///
+/// # Errors
+/// [`NodeRefusal::Malformed`] when the settings file cannot be used or names a
+/// node that is not in the stored form.
+pub(in crate::backend) fn saved(profile_dir: &Path) -> Result<Option<SavedNode>, NodeRefusal> {
+    let loaded = settings::load(profile_dir).map_err(|_| NodeRefusal::Malformed)?;
+    loaded
+        .node_addresses()
+        .first()
+        .map(|text| {
+            let known = long_address(text)?;
+            Ok(SavedNode::new(
+                NodeAddress::checked(known.address()),
+                known.endpoint().to_string(),
+                NodeId::new(known.peer_id().to_string()),
+            ))
+        })
+        .transpose()
 }
 
 /// The node of an address that is already in the stored form, as the settings

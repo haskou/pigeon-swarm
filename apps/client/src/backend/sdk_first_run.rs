@@ -38,9 +38,9 @@ use super::worker::{Command, Worker};
 use crate::model::settings::Settings;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault, PortFuture,
-    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SeedFault, SeedSheet, SessionFault,
-    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault,
+    PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault,
+    SeedSheet, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -300,13 +300,9 @@ impl SdkFirstRunBackend {
     }
 }
 
-impl FirstRunBackend for SdkFirstRunBackend {
-    fn profile_start(&self) -> PortFuture<ProfileStart> {
-        self.ask(Command::ProfileStart, ProfileStart::Unclassified)
-    }
-
-    fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {
-        self.ask(Command::ProtectionOffer, Err(ProtectRefusal::Unclassified))
+impl NodeBackend for SdkFirstRunBackend {
+    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
+        self.ask(Command::SavedNode, Err(NodeRefusal::Unreachable))
     }
 
     fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
@@ -323,6 +319,16 @@ impl FirstRunBackend for SdkFirstRunBackend {
             |reply| Command::SaveNode { node, reply },
             Err(NodeRefusal::NotSaved),
         )
+    }
+}
+
+impl FirstRunBackend for SdkFirstRunBackend {
+    fn profile_start(&self) -> PortFuture<ProfileStart> {
+        self.ask(Command::ProfileStart, ProfileStart::Unclassified)
+    }
+
+    fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {
+        self.ask(Command::ProtectionOffer, Err(ProtectRefusal::Unclassified))
     }
 
     fn set_password(

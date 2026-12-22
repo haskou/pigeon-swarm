@@ -173,7 +173,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 12);
+    assert_eq!(named.len(), 16);
 }
 
 #[test]

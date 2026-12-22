@@ -476,7 +476,8 @@ caller (`apps/client/src/backend/settings.rs`). The file is read once at start (
 account worker builds, the re-check minutes into the re-check of the own device list, the history page size into
 every page read and send, and the language into the start of the window. A refused folder, file or value stops the
 start with the error text of rule 20. The language page writes the language through
-`SettingsLanguage` (`apps/client/src/backend/language.rs`). The reader and the writer answer `Unsupported` before any
+`SettingsLanguage` (`apps/client/src/backend/language.rs`). The first run and the Nodes page of the settings read and
+write `node_addresses` through `apps/client/src/backend/settings.rs` and `apps/client/src/backend/sdk_first_run/node.rs`. The reader and the writer answer `Unsupported` before any
 file call off unix; on Linux and macOS they judge the folder and the file by the mode bits, and on macOS also refuse
 an extended ACL allow entry on the folder, its ancestors, its entries or the file, and write a new file only in a
 folder without one.
@@ -504,21 +505,49 @@ folder without one.
     reading it whole.
 
     `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so the write goes
-    through `pigeon-platform`, and the client writes only the key `language`. A write reads the current file under the
-    same judgement and refuses it whole when it breaks a rule of rule 20 (no repair), sets only that key, renders the
-    table again, checks that the result reads back as the same values with the new language, and refuses more than
-    16 KiB before any temporary is created. A rewrite keeps every value and drops the comments. The bytes go to an
+    through `pigeon-platform`, and the client writes only two keys: `language` (the language page) and
+    `node_addresses` (the first run and the Nodes page). The Nodes page reads the entry node the same way, through
+    `read_settings_file`, and never opens the file itself. A write reads the current file under the same judgement and
+    refuses it whole when it breaks a rule of rule 20 (no repair), sets only its key, renders the table again, checks
+    that the result reads back as the same values with the new value, and refuses more than 16 KiB before any
+    temporary is created. A new node goes first in `node_addresses`, replaces any address of the same name and port,
+    and is refused (the file stays as it is) when the list would hold more than four; no address is dropped to make
+    room. A rewrite keeps every value and drops the comments. The bytes go to an
     exclusive owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the
     folder is synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write:
     the file holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second
     instance cannot reach the settings (the profile lock stops it at open, rule 22).
 
+    **The node page and the pin (rules R1 to R4).** The first node of `node_addresses` is the entry node, and its
+    `/p2p/<peer id>` is the pin: a node that answers at the saved name and port must prove that id.
+    R1: the only way to replace a pin is the question "Use the new node?" of the Nodes page; it pins exactly the id
+    that was shown in the question (the node that answered, kept in the state of the page, never a second answer),
+    its Keep button holds the focus when it opens, Escape and closing mean "Keep the saved ID", and the Use button
+    is refused, by the form and again by the model, unless the box naming the end of the new id is ticked. R2: the write goes through `pigeon-platform` as
+    above. R3: no other path moves a pin: a node typed at the saved name and port is asked with the saved id and a
+    different answer is shown and never stored; a first-run or typed long address names the id the node must prove;
+    only a name and port the file does not know learn their id from the node. R4: ids are compared as peer id values,
+    never as the short text a person reads. The page draws the whole id (groups of four, monospace) wherever two ids
+    are compared and the last five characters in the list.
+
     **Why:** another local user who can edit the file could point the client at a node of their own or change the
-    unlock budget.
+    unlock budget; and a pin that any path could replace would make the id a node proves worth nothing.
 
     **Held by:** the tests of `crates/platform/src/key_files/settings_file/tests.rs` (wrong mode, wrong owner, a
     symlink valid or dangling, a hard link, a pipe, a folder open to others, the size limit at and beyond its edge, a
-    refused file never composed over, the round trip of the language key); the clippy ban list (a guard rule, built).
+    refused file never composed over, the round trip of the language key); the clippy ban list (a guard rule, built);
+    for the question, `the_question_lies_outside_every_inert_element_and_keep_has_the_focus`,
+    `keeping_the_saved_id_gives_the_focus_back_to_the_button_that_opened_the_question` and
+    `escape_closes_each_dialog_and_no_other_key_does` (the question is one of its dialogs)
+    (`apps/client/src/screens/shell/tests/nodes.rs`, `apps/client/src/screens/shell/tests/dialogs.rs`), and
+    `nothing_is_sent_retried_or_opened_behind_an_open_dialog`
+    (`apps/client/src/model/shell/tests/dialog.rs`); for the pin, `the_node_that_is_saved_is_the_one_that_was_shown_in_the_question`,
+    `the_new_node_is_not_used_unless_the_box_was_ticked` and `keeping_the_saved_id_closes_the_question_and_changes_nothing`
+    (`apps/client/src/model/shell/tests/nodes.rs`), `the_node_that_answered_with_another_id_is_the_one_to_save_and_names_that_id`,
+    `the_saved_node_at_the_same_name_and_port_must_prove_its_saved_id`, `a_refused_id_is_never_stored` and
+    `a_typed_id_cannot_replace_the_saved_id_of_the_node_it_names`
+    (`apps/client/src/backend/sdk_first_run/node/tests.rs`), and `the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named`
+    (`apps/client/tests/sdk_backend.rs`).
 
 20. **Every key is validated into a type before use, and nothing is clamped.** The file is read once at start,
     before any value is used. An unknown key, a repeated key, a value of the wrong kind and a value outside its
@@ -534,11 +563,13 @@ folder without one.
     | `unlock_budget_ms` | `UnlockBudget::new` | 250 to 3000 ms | 1000 ms ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)) |
     | `recheck_min_minutes` and `recheck_max_minutes` | `RecheckSettings::new` | each 5 to 45 minutes, minimum not above maximum | 15 and 45 minutes ([ADR 0027 section 10](../adr/0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)) |
     | `history_page_size` | `HistoryPageSize::new` | 1 to 100 | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) |
-    | `node_addresses` | `check_node_address` of the SDK | 1 to 4 distinct addresses, each a canonical multiaddr of 1 to 255 bytes whose last component is `/p2p/<peer id>` | none |
+    | `node_addresses` | `KnownNode::parse` of the SDK (`apps/client/src/backend/settings.rs`) | 1 to 4 distinct addresses, each exactly the text `KnownNode::address` writes: `/dns/<name>` or `/ip4/<address>`, `/tcp/<port>`, `/p2p/<peer id>` and nothing else, a name of at most 253 bytes in lower case, and at most `MAX_NODE_ADDRESS_BYTES` (255) bytes in binary form | none |
     | `language` | `Language` of `apps/client/src/model/settings.rs` | the string `"en"` or `"es"`, exactly: no trim, no case folding, no alias, no region | none: with no key the client uses the system language, and the system language never overrides a key that is present |
 
     The upper end of the re-check is the widest interval that ADR 0027 states, so a setting can only tighten it. Only
-    `language` is written by the client; every other key is changed by hand.
+    `language` and `node_addresses` are written by the client; every other key is changed by hand. The stored form of
+    a node keeps its `/p2p/<peer id>`: a text without it, in another order, with a component more, or that does not
+    read back as the same text is refused whole, so one node has one text.
 
     **Why:** a silent clamp or default hides a wrong file, and a value used before validation is an unchecked input.
 
@@ -558,8 +589,8 @@ folder without one.
     in `startup.rs` only when the file names no language. The first one that is not empty decides, only its language
     part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
     empty and the next variable decides; any other language falls to English. It never overrides a saved language, and
-    it is never shown, kept or sent; the file is written only by the language page. The language is no protection
-    switch: it changes words only.
+    it is never shown, kept or sent; the file is written only by the language page and by the node pages of rule 19.
+    The language is no protection switch: it changes words only.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
@@ -1036,12 +1067,13 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    for the key listeners of the dialog and of the Escape scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a
    selection and the Escape filter. Not measured: WebKitGTK, and the Escape filter on either webview.
 8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
-   client writes only `language`, through `pigeon-platform`. The file is read once at start
+   client writes only `language` and `node_addresses`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
    the history page size and the re-check bounds reach the library calls, and the language the file names is the
    language the window opens in (with no key: the language of the system when it is Spanish or English, else
    English). The language page writes the key before the window changes language, and a failed write keeps the
-   language in use (`apps/client/src/backend/language.rs`). `node_addresses` is validated and not used yet.
+   language in use (`apps/client/src/backend/language.rs`). The first run and the Nodes page of the settings read and write `node_addresses`
+   (rule 19); the chat runtime still opens with the node the window held when it started.
    The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
    `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
    `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.

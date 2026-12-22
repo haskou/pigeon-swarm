@@ -19,10 +19,10 @@ use crate::model::first_run::{
     NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory,
     SeedShown, Session, Stage, Welcome,
 };
-use crate::port::doubles::{PLANTED_NODE_ID, group, node_address, reached_node};
+use crate::port::doubles::{PLANTED_NODE_ID, different_node, group, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, DifferentNode, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, Tier,
+    CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFault, ReachedNode, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
@@ -393,16 +393,7 @@ fn node_asks_for_the_name_and_port() {
         )),
         "{html}"
     );
-    assert_marker(&html, strings::NODE_STATES);
-    assert_marker(&html, strings::NODE_SETTINGS);
-    assert_eq!(
-        marked_parts(&html),
-        parts_of(&[
-            strings::NODE_DISCOVERY,
-            strings::NODE_STATES,
-            strings::NODE_SETTINGS
-        ])
-    );
+    assert_eq!(marked_parts(&html), parts_of(&[strings::NODE_DISCOVERY]));
 }
 
 #[test]
@@ -460,10 +451,11 @@ fn node_says_in_a_box_why_a_node_was_not_reached() {
         NodeRefusal::NoAddress,
         NodeRefusal::Refused,
         NodeRefusal::Unreachable,
-        NodeRefusal::DifferentNode(DifferentNode::new(
-            NodeId::new("12D3KooWNamedNode".to_owned()),
-            NodeId::new("12D3KooWAnsweredNode".to_owned()),
-        )),
+        NodeRefusal::DifferentNode(different_node("12D3KooWNamedNode", "12D3KooWAnsweredNode")),
+        NodeRefusal::LookupFailed,
+        NodeRefusal::DestinationRefused,
+        NodeRefusal::ConnectionRefused,
+        NodeRefusal::IdChanged,
         NodeRefusal::NotSaved,
     ] {
         let html = draw(node_step(NODE, Some(refusal.clone())), Session::new());
@@ -500,9 +492,10 @@ fn node_that_answered_shows_its_name_and_port_and_the_whole_id_to_compare() {
         html.contains(&action("ghost", Control::NodeBack, "Back")),
         "{html}"
     );
-    // No field and no discovery marker: the node is shown, not asked for.
+    // No field and no discovery marker: the node is shown, not asked for; only
+    // the Copy button of its ID is not built.
     assert!(!html.contains("<input"), "{html}");
-    assert_eq!(marked_parts(&html), BTreeSet::new());
+    assert_eq!(marked_parts(&html), parts_of(&[strings::NODE_COPY]));
     assert_eq!(
         forms(&html),
         forms_of(&[Control::NodeUse, Control::NodeBack])
@@ -1560,10 +1553,15 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
         assert!(html.contains(&title("Choose a node")), "{html}");
         assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
         assert_notice(&html, strings::finishing::publish_fault(fault));
+        // A node that takes no new accounts is not a mistake in the address:
+        // the field is not drawn as refused, and the button asks for another
+        // node.
+        let closed = fault == PublishFault::RegistrationClosed;
+        let field = if closed { "field" } else { "field error" };
         assert!(
-            html.contains(
-                "<form id=\"finishing-node-connect\" class=\"stack\"><div class=\"field error\">"
-            ),
+            html.contains(&format!(
+                "<form id=\"finishing-node-connect\" class=\"stack\"><div class=\"{field}\">"
+            )),
             "{html}"
         );
         assert!(
@@ -1574,7 +1572,12 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
             html.contains("The owner of the node can give you the name and port."),
             "{html}"
         );
-        assert!(html.contains(&main_button("Connect")), "{html}");
+        let button = if closed {
+            "Choose another node"
+        } else {
+            "Connect"
+        };
+        assert!(html.contains(&main_button(button)), "{html}");
         assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeConnect]));
         assert!(!html.contains("step-line"), "{fault:?}: {html}");
         assert!(!html.contains(">Back<"), "{fault:?}: {html}");
@@ -2386,13 +2389,15 @@ fn every_marker_of_a_state_names_its_part() {
                     NodePhase::Reached(_) | NodePhase::Saving(_)
                 ) =>
             {
-                BTreeSet::new()
+                parts_of(&[strings::NODE_COPY])
             }
-            Stage::Node(_) => parts_of(&[
-                strings::NODE_DISCOVERY,
-                strings::NODE_STATES,
-                strings::NODE_SETTINGS,
-            ]),
+            Stage::Node(_) => parts_of(&[strings::NODE_DISCOVERY]),
+            // The node that answered is shown whole beside its Copy button.
+            Stage::Finishing(Finishing::NodeFault { form, .. })
+                if matches!(form.phase, NodePhase::Reached(_) | NodePhase::Saving(_)) =>
+            {
+                parts_of(&[strings::NODE_COPY])
+            }
             Stage::Finishing(Finishing::CreateFailed {
                 fault: CreateFault::Unclassified,
                 ..

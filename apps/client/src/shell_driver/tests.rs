@@ -12,10 +12,11 @@ use crate::port::chat::{
     CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
     MessageText, PastedCard, SearchText, StartFault, Trust, TypedNumber,
 };
-use crate::port::doubles::block_on;
 use crate::port::doubles::chat::{
     ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number,
 };
+use crate::port::doubles::{ScriptedBackend, block_on};
+use crate::port::first_run::NodeBackend;
 
 /// An `apply` that answers each event with the next outcome of `answers`
 /// (nothing to do once they are used up) and keeps what it saw.
@@ -36,6 +37,11 @@ fn port(double: &Rc<ChatDouble>) -> Rc<dyn ChatBackend> {
     Rc::clone(double) as Rc<dyn ChatBackend>
 }
 
+/// The node backend of a test that asks no node.
+fn nodes() -> Rc<dyn NodeBackend> {
+    Rc::new(ScriptedBackend::all_good())
+}
+
 #[test]
 fn start_calls_the_port_once_and_hands_its_answer_to_the_model() {
     let double = Rc::new(ChatDouble::opened());
@@ -43,6 +49,7 @@ fn start_calls_the_port_once_and_hands_its_answer_to_the_model() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::Start,
     ));
     assert_eq!(double.calls(), [ChatCall::Start]);
@@ -62,6 +69,7 @@ fn a_failed_start_is_handed_over_as_it_came() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::Start,
     ));
     assert_eq!(
@@ -85,6 +93,7 @@ fn load_contacts_calls_the_port_once() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::LoadContacts { keep: 3 },
     ));
     assert_eq!(double.calls(), [ChatCall::Contacts(None, 3)]);
@@ -108,6 +117,7 @@ fn load_more_contacts_asks_for_the_page_after_its_cursor() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::LoadMoreContacts(cursor),
     ));
     assert_eq!(double.calls(), [ChatCall::Contacts(Some(cursor), 0)]);
@@ -129,6 +139,7 @@ fn a_chain_runs_until_the_model_has_nothing_left_to_do() {
     block_on(run(
         scripted(&seen, answers),
         port(&double),
+        nodes(),
         ShellEffect::Start,
     ));
     assert_eq!(
@@ -146,6 +157,7 @@ fn a_refused_answer_ends_the_chain() {
     block_on(run(
         scripted(&seen, answers),
         port(&double),
+        nodes(),
         ShellEffect::Start,
     ));
     assert_eq!(double.calls(), [ChatCall::Start]);
@@ -158,6 +170,7 @@ fn nothing_to_do_calls_nothing() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::None,
     ));
     assert_eq!(double.calls(), []);
@@ -176,7 +189,7 @@ fn the_pump_hands_every_event_over_in_order_and_ends_with_the_runtime() {
     ];
     double.rewrite(|script| script.events = events.clone().into());
     let seen = RefCell::new(Vec::new());
-    block_on(pump(scripted(&seen, vec![]), port(&double)));
+    block_on(pump(scripted(&seen, vec![]), port(&double), nodes()));
     assert_eq!(seen.into_inner(), events.map(ShellEvent::Runtime).to_vec());
     // Three events, then the `None` of a runtime that ended.
     assert_eq!(double.calls(), vec![ChatCall::NextEvent; 4]);
@@ -192,7 +205,7 @@ fn an_event_that_asks_for_an_effect_has_it_performed_before_the_next_event() {
     double.rewrite(|script| script.events = events.into());
     let seen = RefCell::new(Vec::new());
     let answers = vec![Outcome::Moved(ShellEffect::LoadContacts { keep: 1 })];
-    block_on(pump(scripted(&seen, answers), port(&double)));
+    block_on(pump(scripted(&seen, answers), port(&double), nodes()));
     assert_eq!(
         double.calls(),
         [
@@ -209,7 +222,7 @@ fn an_event_that_asks_for_an_effect_has_it_performed_before_the_next_event() {
 fn one(effect: ShellEffect) -> (Vec<ChatCall>, Vec<ShellEvent>) {
     let double = Rc::new(ChatDouble::opened());
     let seen = RefCell::new(Vec::new());
-    block_on(run(scripted(&seen, vec![]), port(&double), effect));
+    block_on(run(scripted(&seen, vec![]), port(&double), nodes(), effect));
     (double.calls(), seen.into_inner())
 }
 
@@ -311,6 +324,7 @@ fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::LoadPage {
             with: key(1),
             older: Some(at(4)),
@@ -331,6 +345,7 @@ fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::LoadPage {
             with: key(1),
             older: None,
@@ -357,6 +372,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::Send {
             to: key(2),
             text: text.clone(),
@@ -380,6 +396,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::Send {
             to: key(2),
             text: text.clone(),
@@ -409,6 +426,7 @@ fn a_delivery_read_asks_the_port_once_and_hands_back_its_state() {
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
+        nodes(),
         ShellEffect::ReadDelivery(send_ref(3)),
     ));
     assert_eq!(double.calls(), [ChatCall::Delivery(send_ref(3))]);
@@ -432,7 +450,7 @@ fn a_delivery_event_reaches_the_model_through_the_pump() {
     };
     double.rewrite(|script| script.events.push_back(event.clone()));
     let seen = RefCell::new(Vec::new());
-    block_on(pump(scripted(&seen, vec![]), port(&double)));
+    block_on(pump(scripted(&seen, vec![]), port(&double), nodes()));
     assert_eq!(seen.into_inner(), [ShellEvent::Runtime(event)]);
 }
 
@@ -448,6 +466,7 @@ fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_re
             })],
         ),
         port(&double),
+        nodes(),
         ShellEffect::Lock,
     ));
     assert_eq!(double.calls(), [ChatCall::Lock]);

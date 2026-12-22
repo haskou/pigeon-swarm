@@ -27,7 +27,10 @@ use crate::secret::SecretText;
 pub mod node;
 pub mod seed;
 
-pub use node::{DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal, ReachedNode};
+pub use node::{
+    CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend, NodeEntry,
+    NodeId, NodeRefusal, ReachedNode, SavedNode,
+};
 pub use seed::{SeedGroup, SeedSheet, spell_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
@@ -305,6 +308,10 @@ pub enum PublishFault {
     /// The node answered and refused: it rejected a record, the directory
     /// refused it, or the clock of the node disagreed. It gives no reason.
     Refused,
+    /// The node answered that it takes no new accounts: its owner turned off
+    /// new accounts, or the account has no admission it accepts. The node says
+    /// one answer for both. Only the first publication at a node can tell.
+    RegistrationClosed,
     /// The node did not serve the records back as they were published.
     NotServedBack,
     /// Anything else: an answer the client cannot read, a fault of this device
@@ -460,28 +467,9 @@ pub enum UnlockFault {
 /// One backend serves one flow, on the thread of the UI. A call that returns a
 /// [`PortFuture`] has started its work when it returns: the order of the calls
 /// is the order of the work.
-pub trait FirstRunBackend {
+pub trait FirstRunBackend: NodeBackend {
     /// What the profile folder holds.
     fn profile_start(&self) -> PortFuture<ProfileStart>;
-
-    /// Reaches the node the person typed. The typed form is checked first and
-    /// a refused form contacts nothing; then the node is asked for its id,
-    /// which its handshake proves. A node the settings file already pins at the
-    /// same name and port must prove that id, and any other is refused. The
-    /// settings file is not changed.
-    ///
-    /// # Errors
-    /// [`NodeRefusal`]: the form is not a node, the node was not reached, or
-    /// it proved another id than the one named.
-    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>>;
-
-    /// Saves the node a handshake proved as the entry node of the profile, in
-    /// the settings file. The one call that changes a saved node.
-    ///
-    /// # Errors
-    /// [`NodeRefusal::NotSaved`] when the file or its folder was refused or
-    /// could not be written. The file is unchanged then.
-    fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
 
     /// Checks that a profile can be made under `password`, before any seed is
     /// shown. On `Ok` the backend keeps the password, in a type that wipes it,

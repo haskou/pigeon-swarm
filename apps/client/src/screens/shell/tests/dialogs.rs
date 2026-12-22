@@ -58,6 +58,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ),
         ("alias", after(details, UserEvent::AliasPressed)),
         ("retention", confirming()),
+        ("use the new node", super::nodes::at_question()),
     ]
 }
 

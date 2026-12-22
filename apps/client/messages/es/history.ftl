@@ -66,5 +66,5 @@ history-settings-menu-devices = Dispositivos
 history-settings-menu-security = Seguridad y recuperación
 history-settings-menu-privacy = Privacidad
 history-settings-menu-networks = Mis redes
-history-settings-menu-node = Nodo
+history-settings-menu-node = Nodos
 history-settings-back = Volver a los chats

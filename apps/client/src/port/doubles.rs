@@ -11,11 +11,11 @@ use std::cell::RefCell;
 use std::num::NonZeroUsize;
 
 use crate::port::first_run::{
-    AccountNumber, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
-    GroupAsked, GroupCheck, IdOrigin, LowerTierChoice, NamesFault, NodeAddress, NodeEntry, NodeId,
-    NodeRefusal, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
-    ReachedNode, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
-    UsernameText,
+    AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, Findability,
+    FirstRunBackend, GroupAsked, GroupCheck, IdOrigin, LowerTierChoice, NamesFault, NodeAddress,
+    NodeBackend, NodeEntry, NodeId, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
+    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet, SessionFault,
+    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -38,6 +38,29 @@ pub(crate) fn node_address(text: &str) -> NodeAddress {
 
 /// The node id a double proves: made for tests, the id of no node.
 pub(crate) const PLANTED_NODE_ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// A node that answered with the id `answered` where the id `named` was named,
+/// for a test of a refusal that carries both.
+pub(crate) fn different_node(named: &str, answered: &str) -> DifferentNode {
+    DifferentNode::new(
+        NodeId::new(named.to_owned()),
+        ReachedNode::new(
+            node_address(&format!(
+                "/dns/{NODE_ANSWERED_NAME_HOST}/tcp/2049/p2p/{answered}"
+            )),
+            NODE_ANSWERED_NAME.to_owned(),
+            NodeId::new(answered.to_owned()),
+            IdOrigin::Learned,
+            true,
+        ),
+    )
+}
+
+/// The name and port the node of [`different_node`] answers at.
+pub(crate) const NODE_ANSWERED_NAME: &str = "node.example.org:2049";
+
+/// The host the node of [`different_node`] answers at.
+const NODE_ANSWERED_NAME_HOST: &str = "node.example.org";
 
 /// The node at `text` as a backend would give it after a handshake that proved
 /// [`PLANTED_NODE_ID`] and that no id named before.
@@ -73,6 +96,8 @@ pub(crate) const CHARACTER_SEVEN: CharacterPlace =
 pub(crate) struct Script {
     /// The answer of `profile_start`.
     pub(crate) start: ProfileStart,
+    /// The answer of `saved_node`: the entry node the settings file names.
+    pub(crate) saved_node: Result<Option<SavedNode>, NodeRefusal>,
     /// The refusal of `reach_node`, or `None` to reach the node typed.
     pub(crate) node: Option<NodeRefusal>,
     /// The refusal of `save_node`, or `None` to save the node.
@@ -112,6 +137,7 @@ impl Script {
     pub(crate) fn all_good() -> Self {
         Self {
             start: ProfileStart::Fresh,
+            saved_node: Ok(None),
             node: None,
             node_save: None,
             offer: Ok(Tier::PasswordOnly),
@@ -141,6 +167,8 @@ impl Script {
 pub(crate) enum Call {
     /// `profile_start`.
     ProfileStart,
+    /// `saved_node`.
+    SavedNode,
     /// `reach_node` with the typed text.
     ReachNode(String),
     /// `save_node` with the stored address of the node.
@@ -234,10 +262,10 @@ impl ScriptedBackend {
     }
 }
 
-impl FirstRunBackend for ScriptedBackend {
-    fn profile_start(&self) -> PortFuture<ProfileStart> {
-        self.record(Call::ProfileStart);
-        self.answer(|script| script.start)
+impl NodeBackend for ScriptedBackend {
+    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
+        self.record(Call::SavedNode);
+        self.answer(|script| script.saved_node.clone())
     }
 
     fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
@@ -255,6 +283,13 @@ impl FirstRunBackend for ScriptedBackend {
             Some(refusal) => Err(refusal.clone()),
             None => Ok(()),
         })
+    }
+}
+
+impl FirstRunBackend for ScriptedBackend {
+    fn profile_start(&self) -> PortFuture<ProfileStart> {
+        self.record(Call::ProfileStart);
+        self.answer(|script| script.start)
     }
 
     fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {

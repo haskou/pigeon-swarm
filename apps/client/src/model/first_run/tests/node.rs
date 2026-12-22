@@ -6,11 +6,13 @@ use crate::model::first_run::{
     Effect, Event, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep,
     Protect, Refusal, Session, Stage, Unlock, UnlockState, Welcome,
 };
-use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
-use crate::port::first_run::{DifferentNode, NodeEntry, NodeId, NodeRefusal, Tier};
+use crate::port::doubles::{
+    PLANTED_NODE_ID, account_number, different_node, node_address, reached_node,
+};
+use crate::port::first_run::{NodeEntry, NodeRefusal, Tier};
 
 /// Every refusal of a typed node.
-fn every_refusal() -> [NodeRefusal; 9] {
+fn every_refusal() -> [NodeRefusal; 13] {
     [
         NodeRefusal::Malformed,
         NodeRefusal::NoPeerId,
@@ -19,10 +21,14 @@ fn every_refusal() -> [NodeRefusal; 9] {
         NodeRefusal::NoAddress,
         NodeRefusal::Refused,
         NodeRefusal::Unreachable,
-        NodeRefusal::DifferentNode(DifferentNode::new(
-            NodeId::new(PLANTED_NODE_ID.to_owned()),
-            NodeId::new("12D3KooWOtherNodeOfATestNotTheNamedOne".to_owned()),
+        NodeRefusal::DifferentNode(different_node(
+            PLANTED_NODE_ID,
+            "12D3KooWOtherNodeOfATestNotTheNamedOne",
         )),
+        NodeRefusal::LookupFailed,
+        NodeRefusal::DestinationRefused,
+        NodeRefusal::ConnectionRefused,
+        NodeRefusal::IdChanged,
         NodeRefusal::NotSaved,
     ]
 }

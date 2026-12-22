@@ -5,6 +5,7 @@
 
 use super::conversation::{chatting, listed};
 use super::keep::{page, save};
+use super::nodes::{another_node, question_over};
 use super::{moved, refused};
 use crate::model::shell::{Choice, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent};
 use crate::port::chat::{Direction, MessageText};
@@ -45,6 +46,8 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
     moved(&mut alias, user(UserEvent::AliasPressed));
     let mut keep = page(None);
     moved(&mut keep, save(Choice::Newest, "1,000"));
+    // Settings over the chat with Ada, so a send behind the question is refused.
+    let node = question_over(with_ada(), &another_node());
     vec![
         ("add", add),
         ("erase this chat", erase),
@@ -52,6 +55,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("delete contact", removal),
         ("alias", alias),
         ("retention", keep),
+        ("use the new node", node),
     ]
 }
 

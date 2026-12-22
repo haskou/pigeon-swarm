@@ -12,10 +12,10 @@ use crate::model::first_run::strings::{
     step_line, tier_notice, unlock, welcome,
 };
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
-use crate::port::doubles::group;
+use crate::port::doubles::{different_node, group};
 use crate::port::first_run::{
-    CreateFault, DifferentNode, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
 };
 use crate::test_probes::english;
 use crate::text::first_run as keys;
@@ -57,7 +57,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 12] = [
+const NOT_BUILT: [NotBuilt; 11] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
@@ -65,8 +65,7 @@ const NOT_BUILT: [NotBuilt; 12] = [
     strings::LINK_DEVICE,
     strings::RESTORE_FROM_SEED,
     strings::NODE_DISCOVERY,
-    strings::NODE_SETTINGS,
-    strings::NODE_STATES,
+    strings::NODE_COPY,
     strings::MEMORY_MESSAGE,
     strings::FULL_USERNAME,
     strings::USERNAME_REFUSALS,
@@ -204,10 +203,9 @@ fn every_other_refusal_of_a_node_has_a_notice_of_its_own() {
         NodeRefusal::NoAddress,
         NodeRefusal::Refused,
         NodeRefusal::Unreachable,
-        NodeRefusal::DifferentNode(DifferentNode::new(
-            NodeId::new("12D3KooWNamed".to_owned()),
-            NodeId::new("12D3KooWAnswered".to_owned()),
-        )),
+        NodeRefusal::DifferentNode(different_node("12D3KooWNamed", "12D3KooWAnswered")),
+        NodeRefusal::DestinationRefused,
+        NodeRefusal::ConnectionRefused,
         NodeRefusal::NotSaved,
     ] {
         let node::Feedback::Notice(notice) = node::feedback(&refusal) else {

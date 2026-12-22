@@ -21,6 +21,7 @@ pub mod chat;
 pub mod delete;
 pub mod history;
 pub mod language;
+pub mod nodes;
 pub mod trust;
 
 /// One line of a notice or a row: a message with no name, or one with the
@@ -185,8 +186,31 @@ pub const BLOCK: NotBuilt = NotBuilt {
     what: not_built::BLOCK,
 };
 
+/// Choosing the file that holds the address of a node, on the Nodes page.
+pub const NODES_FILE: NotBuilt = NotBuilt {
+    what: not_built::NODES_FILE,
+};
+
+/// Managing a node the person runs, on the Nodes page.
+pub const NODES_ADMIN: NotBuilt = NotBuilt {
+    what: not_built::NODES_ADMIN,
+};
+
+/// Saying that a node takes no new accounts, when the person chooses it as
+/// entry node: that is known only after joining it, which the page does not do.
+pub const NODES_CLOSED: NotBuilt = NotBuilt {
+    what: not_built::NODES_CLOSED,
+};
+
+/// Saying on every screen, not only on the Nodes page, that a different node
+/// answered: the state comes from the chat runtime, which does not report it
+/// to the shell yet.
+pub const NODES_BANNER: NotBuilt = NotBuilt {
+    what: not_built::NODES_BANNER,
+};
+
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 12] = [
+pub const NOT_BUILT: [NotBuilt; 16] = [
     FULL_HANDLE,
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
@@ -199,4 +223,8 @@ pub const NOT_BUILT: [NotBuilt; 12] = [
     PREVIEWS,
     UNREADABLE_RESET,
     REQUESTS,
+    NODES_FILE,
+    NODES_ADMIN,
+    NODES_CLOSED,
+    NODES_BANNER,
 ];

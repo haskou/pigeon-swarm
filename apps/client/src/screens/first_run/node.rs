@@ -95,6 +95,9 @@ fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
 /// The node form in the phase it is in. `children` is drawn under the notice of
 /// a refusal, above the field. `failed` draws the field as refused.
 ///
+/// `another` names the button "Choose another node", for a node that takes no
+/// new accounts: the person is not asked to connect to it again.
+///
 /// A phase that waits for the backend draws the field as it was, with its
 /// button busy; a refusal never draws a node.
 #[component]
@@ -102,11 +105,20 @@ pub(crate) fn NodeFormBody(
     form: NodeForm,
     controls: NodeControls,
     #[props(default)] failed: bool,
+    #[props(default)] another: bool,
     children: Element,
 ) -> Element {
     match form.phase {
         NodePhase::Typing { problem } => rsx! {
-            TypingForm { entry: form.entry, problem, controls, failed, checking: false, {children} }
+            TypingForm {
+                entry: form.entry,
+                problem,
+                controls,
+                failed,
+                another,
+                checking: false,
+                {children}
+            }
         },
         NodePhase::Checking => rsx! {
             TypingForm {
@@ -114,6 +126,7 @@ pub(crate) fn NodeFormBody(
                 problem: None,
                 controls,
                 failed,
+                another,
                 checking: true,
                 {children}
             }
@@ -141,6 +154,7 @@ fn TypingForm(
     problem: Option<NodeRefusal>,
     controls: NodeControls,
     failed: bool,
+    another: bool,
     checking: bool,
     children: Element,
 ) -> Element {
@@ -156,7 +170,13 @@ fn TypingForm(
     let submit_button = rsx! {
         Button {
             kind: ButtonKind::Primary,
-            label: if checking { words.plain(key::CHECKING_BUTTON) } else { words.plain(key::CONNECT) },
+            label: if checking {
+                words.plain(key::CHECKING_BUTTON)
+            } else if another {
+                words.plain(key::CHOOSE_ANOTHER)
+            } else {
+                words.plain(key::CONNECT)
+            },
             busy: checking,
         }
     };
@@ -207,21 +227,10 @@ fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Eleme
         }
         Facts { rows }
         if compare {
-            NodeIdBox { id: node.id().clone() }
+            NodeIdBox { id: node.id().clone(), label: words.plain(key::ID_LABEL) }
         } else {
             Facts {
-                rows: vec![
-                    Fact::new(
-                        words.plain(key::ID_LABEL),
-                        UserText::new(
-                            format!(
-                                "{}{}",
-                                words.plain(key::ID_ENDS),
-                                node.id().ending(ID_LABEL_CHARACTERS),
-                            ),
-                        ),
-                    ),
-                ],
+                rows: vec![id_ends(node.id())],
             }
         }
         GateText { text: words.plain(notices::reached_text(node.origin())) }
@@ -254,20 +263,36 @@ fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Eleme
     }
 }
 
-/// The whole id of a node, in groups of four, in the code face.
+/// The row that names a node id by its end, to label a node that was already
+/// compared.
+pub(crate) fn id_ends(id: &NodeId) -> Fact {
+    let words = texts();
+    Fact::new(
+        words.plain(key::ID_LABEL),
+        UserText::new(format!(
+            "{}{}",
+            words.plain(key::ID_ENDS),
+            id.ending(ID_LABEL_CHARACTERS)
+        )),
+    )
+}
+
+/// The whole id of a node, in groups of four, in the code face, under `label`.
 #[component]
-fn NodeIdBox(id: NodeId) -> Element {
+pub(crate) fn NodeIdBox(id: NodeId, label: Message) -> Element {
     let words = texts();
     let spoken_words = SpokenWords::of(&words);
     let grouped = id.grouped();
     rsx! {
         CodeBox {
-            label: words.plain(key::ID_LABEL),
+            label,
             value: UserText::new(grouped.clone()),
             spoken: UserText::new(spoken(&grouped, &spoken_words)),
             spoken_lang: spoken_words.language().tag(),
             help: Message::empty(),
         }
+        // Not built yet: the Copy button of the design.
+        Unbuilt { part: strings::NODE_COPY }
     }
 }
 
@@ -296,8 +321,6 @@ pub fn NodeView(state: NodeStep) -> Element {
                 // design, a node found on the local network. The app does not
                 // look for nodes on the local network yet.
                 Unbuilt { part: strings::NODE_DISCOVERY, kind: MarkerKind::Panel }
-                Unbuilt { part: strings::NODE_STATES, kind: MarkerKind::Panel }
-                Unbuilt { part: strings::NODE_SETTINGS, kind: MarkerKind::Panel }
             }
         }
         if let Some(back) = STEP_CONTROLS.back {

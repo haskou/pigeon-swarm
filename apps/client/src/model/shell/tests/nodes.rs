@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The Nodes page of the settings: the entry node read and asked once when the
+//! page opens, the form to use another node, and the question that asks
+//! whether to use a node that answered with another id.
+
+use super::conversation::listed;
+use super::{moved, refused};
+use crate::model::first_run::{NodeForm, NodePhase};
+use crate::model::shell::{
+    NodeCheck, NodeEntryState, Op, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
+    UserEvent,
+};
+use crate::port::doubles::{PLANTED_NODE_ID, different_node, node_address, reached_node};
+use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, SavedNode};
+
+/// The name and port of the entry node of the tests.
+const NAME: &str = "node.example.org:2049";
+
+/// The stored address of the entry node of the tests.
+const STORED: &str =
+    "/dns/node.example.org/tcp/2049/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// The id another node answers with.
+const OTHER: &str = "12D3KooWOtherNodeOfATestNotTheSavedOne";
+
+/// The press of `event`.
+fn user(event: UserEvent) -> ShellEvent {
+    ShellEvent::User(event)
+}
+
+/// The answer `answer`.
+fn port(answer: PortAnswer) -> ShellEvent {
+    ShellEvent::Port(answer)
+}
+
+/// The entry node the settings file names.
+fn saved() -> SavedNode {
+    SavedNode::new(
+        node_address(STORED),
+        NAME.to_owned(),
+        NodeId::new(PLANTED_NODE_ID.to_owned()),
+    )
+}
+
+/// The operation `effect` carries.
+#[track_caller]
+fn op_of(effect: &ShellEffect) -> Op {
+    let (ShellEffect::ReadNode { op }
+    | ShellEffect::ProbeNode { op, .. }
+    | ShellEffect::ReachNode { op, .. }
+    | ShellEffect::SaveNode { op, .. }) = effect
+    else {
+        panic!("no operation in {effect:?}");
+    };
+    *op
+}
+
+/// The settings, opened on the Nodes page: the file is read, and the answer
+/// names `saved`. Gives the shell and the effect that asks the node.
+fn nodes_page(saved: Option<SavedNode>) -> (Shell, ShellEffect) {
+    nodes_page_over(listed(), saved)
+}
+
+/// As [`nodes_page`], over the shell `start`.
+fn nodes_page_over(start: Shell, saved: Option<SavedNode>) -> (Shell, ShellEffect) {
+    let mut shell = start;
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    let read = moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Nodes)),
+    );
+    assert!(matches!(read, ShellEffect::ReadNode { .. }), "{read:?}");
+    let effect = moved(
+        &mut shell,
+        port(PortAnswer::NodeRead {
+            op: op_of(&read),
+            answer: Ok(saved),
+        }),
+    );
+    (shell, effect)
+}
+
+/// The Nodes page after the entry node answered with `answer`.
+fn probed(answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>) -> Shell {
+    probed_over(listed(), answer)
+}
+
+/// As [`probed`], over the shell `start`.
+fn probed_over(
+    start: Shell,
+    answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>,
+) -> Shell {
+    let (mut shell, ask) = nodes_page_over(start, Some(saved()));
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeProbed {
+            op: op_of(&ask),
+            answer,
+        }),
+    );
+    shell
+}
+
+/// What asking the entry node found.
+#[track_caller]
+fn check_of(shell: &Shell) -> NodeCheck {
+    let NodeEntryState::Saved { check, .. } = &shell.nodes.entry else {
+        panic!("no saved node: {:?}", shell.nodes.entry);
+    };
+    check.clone()
+}
+
+/// The form to use another node, open on the page of `shell`.
+fn open_form(shell: &mut Shell) {
+    moved(shell, user(UserEvent::NodeChangePressed));
+}
+
+/// The form submitted with `typed`: the effect that reaches the node.
+fn submit(shell: &mut Shell, typed: &str) -> ShellEffect {
+    moved(
+        shell,
+        user(UserEvent::NodeSubmitted(NodeEntry::typed(typed.to_owned()))),
+    )
+}
+
+#[test]
+fn the_page_reads_the_entry_node_and_asks_it_once_with_the_id_it_was_saved_with() {
+    let (shell, ask) = nodes_page(Some(saved()));
+    let ShellEffect::ProbeNode { entry, .. } = &ask else {
+        panic!("{ask:?}");
+    };
+    // The saved node is asked as the long address that names its id, so the
+    // answer of another node is told apart from no answer.
+    assert_eq!(entry.text(), STORED);
+    assert!(matches!(
+        check_of(&shell),
+        NodeCheck::Checking(op) if op == op_of(&ask)
+    ));
+}
+
+#[test]
+fn a_settings_file_with_no_node_asks_nothing() {
+    let (shell, effect) = nodes_page(None);
+    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(shell.nodes.entry, NodeEntryState::NoNode);
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_says_so_and_asks_nothing() {
+    let mut shell = listed();
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    let read = moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Nodes)),
+    );
+    let effect = moved(
+        &mut shell,
+        port(PortAnswer::NodeRead {
+            op: op_of(&read),
+            answer: Err(NodeRefusal::Malformed),
+        }),
+    );
+    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(
+        shell.nodes.entry,
+        NodeEntryState::Unreadable(NodeRefusal::Malformed)
+    );
+}
+
+#[test]
+fn the_page_is_read_again_only_when_it_is_opened_from_another_page() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    let again = moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Nodes)),
+    );
+    assert_eq!(again, ShellEffect::None);
+    moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Privacy)),
+    );
+    let reopened = moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Nodes)),
+    );
+    assert!(matches!(reopened, ShellEffect::ReadNode { .. }));
+}
+
+#[test]
+fn an_answer_with_the_saved_id_is_connected() {
+    let shell = probed(Ok(reached_node(NAME)));
+    assert_eq!(check_of(&shell), NodeCheck::Answered);
+}
+
+#[test]
+fn every_way_the_entry_node_does_not_answer_is_told_apart() {
+    let refusals = [
+        NodeRefusal::LookupFailed,
+        NodeRefusal::DestinationRefused,
+        NodeRefusal::ConnectionRefused,
+        NodeRefusal::IdChanged,
+        NodeRefusal::Refused,
+        NodeRefusal::Unreachable,
+    ];
+    for refusal in refusals {
+        let shell = probed(Err(refusal.clone()));
+        assert_eq!(check_of(&shell), NodeCheck::NotAnswering(refusal));
+    }
+}
+
+#[test]
+fn the_chip_of_the_entry_node_says_what_the_notice_says() {
+    use crate::model::shell::strings::nodes::{Chip, chip};
+    use crate::text::shell::nodes as key;
+    let different = different_node(PLANTED_NODE_ID, OTHER);
+    let rows = [
+        (
+            NodeCheck::Checking(Op::new(1)),
+            Chip::Quiet,
+            key::CHIP_CHECKING,
+        ),
+        (NodeCheck::Answered, Chip::Good, key::CHIP_CONNECTED),
+        (
+            NodeCheck::Different(different),
+            Chip::Bad,
+            key::CHIP_DIFFERENT,
+        ),
+        // The id changed: a node answered, with another id.
+        (
+            NodeCheck::NotAnswering(NodeRefusal::IdChanged),
+            Chip::Bad,
+            key::CHIP_DIFFERENT,
+        ),
+        (
+            NodeCheck::NotAnswering(NodeRefusal::ConnectionRefused),
+            Chip::Bad,
+            key::CHIP_NOT_ANSWERING,
+        ),
+        (
+            NodeCheck::NotAnswering(NodeRefusal::Unreachable),
+            Chip::Bad,
+            key::CHIP_NOT_ANSWERING,
+        ),
+    ];
+    for (check, tone, label) in rows {
+        assert_eq!(chip(&check), (tone, label), "{check:?}");
+    }
+}
+
+#[test]
+fn a_node_that_answers_with_another_id_is_shown_and_nothing_is_saved() {
+    let different = different_node(PLANTED_NODE_ID, OTHER);
+    let shell = probed(Err(NodeRefusal::DifferentNode(different.clone())));
+    assert_eq!(check_of(&shell), NodeCheck::Different(different));
+    assert!(!shell.nodes.saved);
+}
+
+#[test]
+fn an_answer_of_an_operation_that_is_not_waiting_is_refused() {
+    let (mut shell, ask) = nodes_page(Some(saved()));
+    let stale = Op::new(op_of(&ask).value().wrapping_add(100));
+    let refusal = refused(
+        &mut shell,
+        port(PortAnswer::NodeProbed {
+            op: stale,
+            answer: Ok(reached_node(NAME)),
+        }),
+    );
+    assert_eq!(refusal, Refusal::Unexpected);
+}
+
+#[test]
+fn the_form_opens_empty_and_closes_with_back() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    assert_eq!(shell.nodes.change, Some(NodeForm::empty()));
+    moved(&mut shell, user(UserEvent::NodeLeft));
+    assert_eq!(shell.nodes.change, None);
+}
+
+#[test]
+fn a_typed_node_is_reached_shown_and_saved_only_when_the_person_uses_it() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    let reach = submit(&mut shell, "other.example.org:2049");
+    let ShellEffect::ReachNode { op, entry } = &reach else {
+        panic!("{reach:?}");
+    };
+    assert_eq!(entry.text(), "other.example.org:2049");
+    assert!(matches!(
+        shell.nodes.change.as_ref().map(|form| &form.phase),
+        Some(NodePhase::Checking)
+    ));
+    let reached = reached_node("other.example.org:2049");
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeReached {
+            op: *op,
+            answer: Ok(reached.clone()),
+        }),
+    );
+    assert!(matches!(
+        shell.nodes.change.as_ref().map(|form| &form.phase),
+        Some(NodePhase::Reached(_))
+    ));
+    // Nothing is saved yet: the entry node is still the old one.
+    assert!(matches!(
+        &shell.nodes.entry,
+        NodeEntryState::Saved { node, .. } if node.name_and_port() == NAME
+    ));
+    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let ShellEffect::SaveNode { op, node } = &save else {
+        panic!("{save:?}");
+    };
+    assert_eq!(node, &reached);
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeSaved {
+            op: *op,
+            answer: Ok(()),
+        }),
+    );
+    assert_eq!(shell.nodes.change, None);
+    assert!(shell.nodes.saved);
+    assert!(matches!(
+        &shell.nodes.entry,
+        NodeEntryState::Saved { node, check: NodeCheck::Answered }
+            if node.name_and_port() == "other.example.org:2049"
+                && node.address() == reached.address()
+                && node.id() == reached.id()
+    ));
+}
+
+#[test]
+fn a_refusal_keeps_the_typed_text_and_says_why() {
+    // The form is the one of the first run: the table of what each refusal
+    // does is tested there; this proves the page wires the answer to it.
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    let reach = submit(&mut shell, "typed.example.org:1");
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeReached {
+            op: op_of(&reach),
+            answer: Err(NodeRefusal::ConnectionRefused),
+        }),
+    );
+    let form = shell.nodes.change.expect("the form stays open");
+    assert_eq!(form.entry.text(), "typed.example.org:1");
+    assert_eq!(
+        form.phase,
+        NodePhase::Typing {
+            problem: Some(NodeRefusal::ConnectionRefused)
+        }
+    );
+}
+
+#[test]
+fn a_node_that_cannot_be_written_stays_on_the_form_and_the_entry_node_is_unchanged() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    let reach = submit(&mut shell, "other.example.org:2049");
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeReached {
+            op: op_of(&reach),
+            answer: Ok(reached_node("other.example.org:2049")),
+        }),
+    );
+    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeSaved {
+            op: op_of(&save),
+            answer: Err(NodeRefusal::NotSaved),
+        }),
+    );
+    assert!(!shell.nodes.saved);
+    assert_eq!(
+        shell.nodes.change.map(|form| form.phase),
+        Some(NodePhase::Typing {
+            problem: Some(NodeRefusal::NotSaved)
+        })
+    );
+    assert!(matches!(
+        &shell.nodes.entry,
+        NodeEntryState::Saved { node, .. } if node.name_and_port() == NAME
+    ));
+}
+
+#[test]
+fn the_form_is_busy_while_the_node_is_asked_and_cannot_be_left() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    submit(&mut shell, "other.example.org:2049");
+    assert_eq!(
+        refused(&mut shell, user(UserEvent::NodeLeft)),
+        Refusal::Busy
+    );
+    assert_eq!(
+        refused(
+            &mut shell,
+            user(UserEvent::NodeSubmitted(NodeEntry::typed(
+                "again:1".to_owned()
+            )))
+        ),
+        Refusal::Busy
+    );
+}
+
+#[test]
+fn the_answer_of_another_operation_does_not_land_on_the_form() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    open_form(&mut shell);
+    let reach = submit(&mut shell, "other.example.org:2049");
+    let stale = Op::new(op_of(&reach).value().wrapping_add(100));
+    assert_eq!(
+        refused(
+            &mut shell,
+            port(PortAnswer::NodeReached {
+                op: stale,
+                answer: Ok(reached_node("other.example.org:2049")),
+            })
+        ),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn a_press_of_the_form_with_no_form_open_is_refused() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    for event in [UserEvent::NodeUsePressed, UserEvent::NodeLeft] {
+        assert_eq!(refused(&mut shell, user(event)), Refusal::Unexpected);
+    }
+}
+
+/// The page with the question about the new node open, and the node that
+/// answered.
+fn question() -> (Shell, crate::port::first_run::DifferentNode) {
+    let different = different_node(PLANTED_NODE_ID, OTHER);
+    let shell = question_over(listed(), &different);
+    (shell, different)
+}
+
+/// The shell `start` with the settings open on the Nodes page and the question
+/// about the node `different` open.
+pub(super) fn question_over(
+    start: Shell,
+    different: &crate::port::first_run::DifferentNode,
+) -> Shell {
+    let mut shell = probed_over(start, Err(NodeRefusal::DifferentNode(different.clone())));
+    moved(&mut shell, user(UserEvent::NodeNewPressed));
+    shell
+}
+
+/// The node of the question of the tests, for the lists of dialogs.
+pub(super) fn another_node() -> crate::port::first_run::DifferentNode {
+    different_node(PLANTED_NODE_ID, OTHER)
+}
+
+#[test]
+fn the_question_opens_only_on_a_node_that_answered_with_another_id() {
+    let (mut shell, _) = nodes_page(Some(saved()));
+    assert_eq!(
+        refused(&mut shell, user(UserEvent::NodeNewPressed)),
+        Refusal::Unexpected
+    );
+    let mut answered = probed(Ok(reached_node(NAME)));
+    assert_eq!(
+        refused(&mut answered, user(UserEvent::NodeNewPressed)),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn the_new_node_is_not_used_unless_the_box_was_ticked() {
+    let (mut shell, _) = question();
+    let refusal = refused(
+        &mut shell,
+        user(UserEvent::NodeNewConfirmed { ticked: false }),
+    );
+    assert_eq!(refusal, Refusal::Unexpected);
+}
+
+#[test]
+fn keeping_the_saved_id_closes_the_question_and_changes_nothing() {
+    let (mut shell, different) = question();
+    moved(&mut shell, user(UserEvent::NodeKeepPressed));
+    assert_eq!(shell.nodes.dialog, None);
+    assert_eq!(check_of(&shell), NodeCheck::Different(different));
+    assert!(!shell.nodes.saved);
+}
+
+#[test]
+fn the_node_that_is_saved_is_the_one_that_was_shown_in_the_question() {
+    let (mut shell, different) = question();
+    let save = moved(
+        &mut shell,
+        user(UserEvent::NodeNewConfirmed { ticked: true }),
+    );
+    let ShellEffect::SaveNode { op, node } = &save else {
+        panic!("{save:?}");
+    };
+    // The id that was shown, never whatever answers next.
+    assert_eq!(node, different.answered_node());
+    assert_eq!(node.id().text(), OTHER);
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeSaved {
+            op: *op,
+            answer: Ok(()),
+        }),
+    );
+    assert_eq!(shell.nodes.dialog, None);
+    assert!(shell.nodes.saved);
+    assert!(matches!(
+        &shell.nodes.entry,
+        NodeEntryState::Saved { node, check: NodeCheck::Answered } if node.id().text() == OTHER
+    ));
+}
+
+#[test]
+fn a_new_node_that_cannot_be_written_leaves_the_question_open_with_the_reason() {
+    let (mut shell, different) = question();
+    let save = moved(
+        &mut shell,
+        user(UserEvent::NodeNewConfirmed { ticked: true }),
+    );
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeSaved {
+            op: op_of(&save),
+            answer: Err(NodeRefusal::NotSaved),
+        }),
+    );
+    let open = shell.nodes.dialog.as_ref().expect("the question stays");
+    assert_eq!(open.problem, Some(NodeRefusal::NotSaved));
+    assert_eq!(open.saving, None);
+    assert_eq!(check_of(&shell), NodeCheck::Different(different));
+}
+
+#[test]
+fn the_question_is_busy_while_the_node_is_saved() {
+    let (mut shell, _) = question();
+    moved(
+        &mut shell,
+        user(UserEvent::NodeNewConfirmed { ticked: true }),
+    );
+    for event in [
+        UserEvent::NodeKeepPressed,
+        UserEvent::NodeNewConfirmed { ticked: true },
+    ] {
+        assert_eq!(refused(&mut shell, user(event)), Refusal::Busy);
+    }
+}

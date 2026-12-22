@@ -108,6 +108,9 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
 fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
     let words = texts();
     let reached = shows_a_node(&form);
+    // A node that takes no new accounts is not a failure of the address: the
+    // field is drawn as it was, and the button asks for another node.
+    let closed = fault == PublishFault::RegistrationClosed;
     rsx! {
         GateCard { width: GateWidth::Regular,
             GateTitle { text: words.plain(node::TITLE) }
@@ -118,7 +121,8 @@ fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
             NodeFormBody {
                 form,
                 controls: RETRY_CONTROLS,
-                failed: true,
+                failed: !closed,
+                another: closed,
             }
         }
     }

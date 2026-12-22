@@ -22,7 +22,7 @@ use crate::port::chat::{
     StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{ChatDouble, key, sent_at, slice};
-use crate::port::doubles::{block_on, chat::contact};
+use crate::port::doubles::{ScriptedBackend, block_on, chat::contact};
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// A chat port whose chats hold at most `bound` messages each. Everything but
@@ -244,6 +244,7 @@ impl Session {
         block_on(run(
             |event| self.shell.borrow_mut().apply(event),
             port,
+            Rc::new(ScriptedBackend::all_good()),
             effect,
         ));
     }

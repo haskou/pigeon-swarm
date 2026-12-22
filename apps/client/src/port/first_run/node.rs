@@ -7,6 +7,8 @@
 //! ([`ReachedNode`]); no id is ever read from a message, a record or the typed
 //! name. Only a backend makes a [`ReachedNode`].
 
+use super::PortFuture;
+
 /// A node address the account library accepted: the stored form of a node, its
 /// name and port and `/p2p/<node id>`. Public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +45,14 @@ impl NodeEntry {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    /// Whether the person typed a long address (it starts with `/`, after any
+    /// white space around it) and not a `name:port`. This only tells which of
+    /// the two forms to check; the library alone decides what is accepted.
+    #[must_use]
+    pub fn is_long_address(&self) -> bool {
+        self.0.trim().starts_with('/')
+    }
 }
 
 impl From<&NodeAddress> for NodeEntry {
@@ -52,6 +62,11 @@ impl From<&NodeAddress> for NodeEntry {
         Self(address.0.clone())
     }
 }
+
+/// The characters at the end of a new node id that the question about using it
+/// names. The account library holds the same number as the least that cannot
+/// be ground by an impostor; the backend refuses to build if the two differ.
+pub const CONFIRM_ID_CHARACTERS: usize = 16;
 
 /// The id of a node: the text of its peer id, all of it. Public data. Two ids
 /// are the same node when the values are equal; the screens never compare a
@@ -179,14 +194,14 @@ impl ReachedNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DifferentNode {
     named: NodeId,
-    answered: NodeId,
+    answered: ReachedNode,
 }
 
 impl DifferentNode {
     /// The node whose id was `named` (typed in a long address, or saved) and
-    /// that answered as `answered`.
+    /// that answered as `answered`, a node its handshake proved.
     #[must_use]
-    pub(crate) const fn new(named: NodeId, answered: NodeId) -> Self {
+    pub(crate) const fn new(named: NodeId, answered: ReachedNode) -> Self {
         Self { named, answered }
     }
 
@@ -199,7 +214,107 @@ impl DifferentNode {
     /// The id that answered.
     #[must_use]
     pub const fn answered(&self) -> &NodeId {
+        self.answered.id()
+    }
+
+    /// The node that answered, with the id its handshake proved: the only node
+    /// the person can choose to use instead of the one that was named, and
+    /// only after being shown its id.
+    #[must_use]
+    pub const fn answered_node(&self) -> &ReachedNode {
         &self.answered
+    }
+}
+
+/// The node of the profile as its settings file names it: where it is and the
+/// id it was pinned with. Nothing asked the node; the id is the one that was
+/// saved. Public data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedNode {
+    address: NodeAddress,
+    name_and_port: String,
+    id: NodeId,
+}
+
+impl SavedNode {
+    /// The saved node at `name_and_port`, stored as `address`, pinned to `id`.
+    #[must_use]
+    pub(crate) const fn new(address: NodeAddress, name_and_port: String, id: NodeId) -> Self {
+        Self {
+            address,
+            name_and_port,
+            id,
+        }
+    }
+
+    /// The stored address: the name and port with the id.
+    #[must_use]
+    pub const fn address(&self) -> &NodeAddress {
+        &self.address
+    }
+
+    /// The name and port, without the id.
+    #[must_use]
+    pub fn name_and_port(&self) -> &str {
+        &self.name_and_port
+    }
+
+    /// The id the node was saved with.
+    #[must_use]
+    pub const fn id(&self) -> &NodeId {
+        &self.id
+    }
+}
+
+/// What the node of the account asks of the backend, for the node step of the
+/// first run and for the node page of the settings: one set of calls and one
+/// model, so a node is reached and saved the same way from both.
+pub trait NodeBackend {
+    /// The node the settings file of the profile names first: the entry node.
+    /// `None` when the file names none. The node is not asked; the id is the
+    /// one that was saved.
+    ///
+    /// # Errors
+    /// [`NodeRefusal::Malformed`] when the file names a node that is not in the
+    /// stored form.
+    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>>;
+
+    /// Reaches the node the person typed. The typed form is checked first and
+    /// a refused form contacts nothing; then the node is asked for its id,
+    /// which its handshake proves. A node the settings file already pins at the
+    /// same name and port must prove that id, and any other is refused. The
+    /// settings file is not changed.
+    ///
+    /// # Errors
+    /// [`NodeRefusal`]: the form is not a node, the node was not reached, or
+    /// it proved another id than the one named.
+    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>>;
+
+    /// Saves the node a handshake proved as the entry node of the profile, in
+    /// the settings file. The one call that changes a saved node.
+    ///
+    /// # Errors
+    /// [`NodeRefusal::NotSaved`] when the file or its folder was refused or
+    /// could not be written. The file is unchanged then.
+    fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
+}
+
+/// The node backend of a window that has none: every call answers that no node
+/// is reached and nothing is saved.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoNodes;
+
+impl NodeBackend for NoNodes {
+    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
+        Box::pin(std::future::ready(Err(NodeRefusal::Unreachable)))
+    }
+
+    fn reach_node(&self, _typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+        Box::pin(std::future::ready(Err(NodeRefusal::Unreachable)))
+    }
+
+    fn save_node(&self, _node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
+        Box::pin(std::future::ready(Err(NodeRefusal::NotSaved)))
     }
 }
 
@@ -217,8 +332,21 @@ pub enum NodeRefusal {
     Name,
     /// The port is missing, is not a number, or is not between 1 and 65535.
     Port,
-    /// The name led to no address that a node can be at. No node was asked.
+    /// The transport refused the address before it dialled. No node was
+    /// asked.
     NoAddress,
+    /// The name could not be looked up, or it led to no usable address.
+    LookupFailed,
+    /// The name led to an address that no node is dialled at (an address that
+    /// is not one of a node, such as one that only names this computer or a
+    /// whole network). Nothing was sent.
+    DestinationRefused,
+    /// Every address of the name answered that nothing accepts the
+    /// connection: the node is not running there, or the port is wrong.
+    ConnectionRefused,
+    /// The connection proved another id than the one the address names. The
+    /// transport does not hand over the id that answered.
+    IdChanged,
     /// The node answered and refused: it rejected the connection or the
     /// request.
     Refused,

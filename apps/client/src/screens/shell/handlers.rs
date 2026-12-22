@@ -117,6 +117,10 @@ pub enum ShellControl {
     /// The cross, the backdrop and "Cancel" of the confirmation of the
     /// retention.
     KeepCancel,
+    /// "My account" in the menu of the settings.
+    PageAccount,
+    /// "Devices" in the menu of the settings.
+    PageDevices,
     /// "Privacy" in the menu of the settings.
     PagePrivacy,
     /// "Language" in the menu of the settings.
@@ -134,6 +138,12 @@ pub enum ShellControl {
     /// "Keep the saved ID", the cross and the backdrop of the question about
     /// the new node.
     NodeKeep,
+    /// "Try again" on the Devices page, after the devices could not be read.
+    DevicesRetry,
+    /// "Link a device" on the Devices page.
+    LinkDevice,
+    /// "Remove" on the row of a device that is not this one.
+    RemoveDevice,
     /// The card of English on the language page.
     ChooseEnglish,
     /// The card of Spanish on the language page.
@@ -142,7 +152,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 48] = [
+    pub const FIXED: [Self; 53] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -181,6 +191,8 @@ impl ShellControl {
         Self::SettingsBack,
         Self::KeepConfirm,
         Self::KeepCancel,
+        Self::PageAccount,
+        Self::PageDevices,
         Self::PagePrivacy,
         Self::PageLanguage,
         Self::PageNodes,
@@ -189,6 +201,9 @@ impl ShellControl {
         Self::NodeUse,
         Self::NodeNew,
         Self::NodeKeep,
+        Self::DevicesRetry,
+        Self::LinkDevice,
+        Self::RemoveDevice,
         Self::ChooseEnglish,
         Self::ChooseSpanish,
     ];
@@ -236,6 +251,8 @@ impl ShellControl {
             Self::SettingsBack => Some("shell-settings-back"),
             Self::KeepConfirm => Some("shell-keep-confirm"),
             Self::KeepCancel => Some("shell-keep-cancel"),
+            Self::PageAccount => Some("shell-page-account"),
+            Self::PageDevices => Some("shell-page-devices"),
             Self::PagePrivacy => Some("shell-page-privacy"),
             Self::PageLanguage => Some("shell-page-language"),
             Self::PageNodes => Some("shell-page-nodes"),
@@ -244,6 +261,9 @@ impl ShellControl {
             Self::NodeUse => Some("shell-node-use"),
             Self::NodeNew => Some("shell-node-new"),
             Self::NodeKeep => Some("shell-node-keep"),
+            Self::DevicesRetry => Some("shell-devices-retry"),
+            Self::LinkDevice => Some("shell-devices-link"),
+            Self::RemoveDevice => Some("shell-devices-remove"),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
@@ -398,6 +418,8 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::SettingsBack => UserEvent::SettingsClosed,
         ShellControl::KeepConfirm => UserEvent::KeepConfirmed,
         ShellControl::KeepCancel => UserEvent::KeepCancelled,
+        ShellControl::PageAccount => UserEvent::SettingsPagePressed(Page::Account),
+        ShellControl::PageDevices => UserEvent::SettingsPagePressed(Page::Devices),
         ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
         ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
         ShellControl::PageNodes => UserEvent::SettingsPagePressed(Page::Nodes),
@@ -406,6 +428,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::NodeUse => UserEvent::NodeUsePressed,
         ShellControl::NodeNew => UserEvent::NodeNewPressed,
         ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
+        ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
         // A choice of language goes through the place that keeps it first:
         // `choose_language` takes it.
         ShellControl::ChooseEnglish
@@ -419,7 +442,10 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         // Not built yet: confirm a contact held by username.
         | ShellControl::HeldConfirm
         // Not built yet: block a contact.
-        | ShellControl::Block => return None,
+        | ShellControl::Block
+        // Not built yet: link a device, and remove one.
+        | ShellControl::LinkDevice
+        | ShellControl::RemoveDevice => return None,
     };
     Some(event)
 }

@@ -16,10 +16,10 @@
 //!
 //! The log tests at the end send real messages through the node and read what
 //! the client logged: the log of the client holds no message text, no name, no
-//! card and no key, and no run of 64 or more hex digits, the shape of a card or
-//! a key. They install the global subscriber, so each runs in a process of its
-//! own (nextest starts one per test); `cargo test` in one process is not
-//! supported for them.
+//! card text (nothing that starts with `PIGEON://CARD/`) and no key, and no run
+//! of 64 or more hex digits, the shape of a key. They install the global
+//! subscriber, so each runs in a process of its own (nextest starts one per
+//! test); `cargo test` in one process is not supported for them.
 //!
 //! The node of the tests with a node is started by `e2e/harness/sdk_flow.sh
 //! --client` (flow F34), which gives it the busy request rate and room for the
@@ -38,6 +38,7 @@ use pigeon_client::port::chat::{
     FindFault, Findable, LinkState, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
     PastedCard, Route, SearchText, StartFault, Trust, TypedNumber,
 };
+use pigeon_client::port::devices::DeviceState;
 use pigeon_client::port::first_run::{FirstRunBackend, OpenAppFault, ProfileStart, UnlockPolicy};
 use pigeon_client::secret::SecretText;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
@@ -121,6 +122,15 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
     assert_eq!(report.me.findable, Findable::ByName);
     assert_eq!(report.contacts.rows.len(), 0);
     assert_eq!(report.contacts.unreadable, 0);
+    // The devices of a new account: this device is the one active key, and its
+    // fingerprint is four groups of four symbols apart by a dash.
+    let devices = block_on(backends.chat.own_devices()).expect("the devices are read");
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert!(devices[0].this_device, "{devices:?}");
+    assert_eq!(devices[0].state, DeviceState::Active);
+    let groups: Vec<&str> = devices[0].fingerprint.text().split('-').collect();
+    assert_eq!(groups.len(), 4, "{devices:?}");
+    assert!(groups.iter().all(|group| group.len() == 4), "{devices:?}");
     // A second start keeps the inbox it has.
     assert!(block_on(backends.chat.start()).is_ok());
     assert_eq!(
@@ -779,6 +789,8 @@ fn the_scan_finds_a_planted_text_and_a_long_hex_run_and_passes_a_clean_log() {
     assert_eq!(leaks("a line with marker in it", &["marker"]).len(), 1);
     assert_eq!(leaks(&format!("card {hex}"), &["marker"]).len(), 1);
     assert_eq!(leaks(&format!("card {}", &hex[1..]), &["marker"]).len(), 0);
+    assert_eq!(leaks("card PIGEON://CARD/080G in it", &["marker"]).len(), 1);
+    assert_eq!(leaks("card PIGEON://INVITE/080G", &["marker"]).len(), 0);
 }
 
 /// Words that the people of these tests write and are called by.

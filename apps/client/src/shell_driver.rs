@@ -55,9 +55,37 @@ pub async fn run(
     }
 }
 
+/// The answer of the calls of the settings pages that the chat port serves, or
+/// the effect itself when it is none of them.
+async fn settings_answer(
+    backend: &dyn ChatBackend,
+    effect: ShellEffect,
+) -> Result<PortAnswer, ShellEffect> {
+    match effect {
+        ShellEffect::LoadSpace { op } => Ok(PortAnswer::SpaceLoaded {
+            op,
+            answer: backend.history_space().await,
+        }),
+        ShellEffect::SetKeep { op, keep } => Ok(PortAnswer::KeepSet {
+            op,
+            keep,
+            answer: backend.set_keep(keep).await,
+        }),
+        ShellEffect::LoadDevices { op } => Ok(PortAnswer::DevicesLoaded {
+            op,
+            answer: backend.own_devices().await,
+        }),
+        other => Err(other),
+    }
+}
+
 /// The answer of the chat port to `effect`, or `None` for an effect that the
 /// chat port does not perform.
 async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<PortAnswer> {
+    let effect = match settings_answer(backend, effect).await {
+        Ok(answer) => return Some(answer),
+        Err(effect) => effect,
+    };
     let answer = match effect {
         ShellEffect::Start => PortAnswer::Started(backend.start().await),
         ShellEffect::LoadContacts { keep } => {
@@ -134,20 +162,15 @@ async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             with,
             answer: backend.clear_alias(with).await,
         },
-        ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
-            op,
-            answer: backend.history_space().await,
-        },
-        ShellEffect::SetKeep { op, keep } => PortAnswer::KeepSet {
-            op,
-            keep,
-            answer: backend.set_keep(keep).await,
-        },
         ShellEffect::Lock => {
             backend.lock().await;
             PortAnswer::Locked
         }
-        ShellEffect::None
+        // Answered by `settings_answer` above.
+        ShellEffect::LoadSpace { .. }
+        | ShellEffect::SetKeep { .. }
+        | ShellEffect::LoadDevices { .. }
+        | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }
         | ShellEffect::ReadNode { .. }
         | ShellEffect::ProbeNode { .. }

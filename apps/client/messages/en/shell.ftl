@@ -65,7 +65,7 @@ shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask
 
 shell-not-built-full-handle = Searching by full username
 shell-not-built-publish-flow = Publishing your username
-shell-not-built-settings-pages = Your account, devices, security and networks
+shell-not-built-settings-pages = Security and recovery, and your networks
 shell-not-built-previews = The last message and time of each chat
 shell-not-built-unreadable-reset = Resetting an unreadable contact
 shell-not-built-requests = Message requests
@@ -369,3 +369,27 @@ shell-not-built-nodes-file = Choosing the file that holds the address of a node
 shell-not-built-nodes-admin = Managing a node you run yourself
 shell-not-built-nodes-closed = Saying that a node takes no new accounts, when you choose it as your entry node
 shell-not-built-nodes-banner = Telling you on every screen, not only here, when a different node answers
+
+# The account and devices pages of the settings.
+shell-account-handle-label = Username
+shell-account-handle-none = No username published
+shell-account-handle-by-name = Anyone can find you by this name
+shell-account-handle-full-only = Only people with your full username can find you
+shell-account-handle-withdrawn = Not published
+shell-account-number-missing = Your account number is not available right now. Lock Pigeon Swarm and unlock it again to see it.
+shell-devices-intro = These devices can use your account. Each one keeps its key in a different way.
+shell-devices-loading = Reading your devices
+shell-devices-empty = No devices are listed for your account on this device yet.
+shell-devices-this-device = This device
+shell-devices-fingerprint = Fingerprint
+shell-devices-state-standby = Standby
+shell-devices-state-revoked = Revoked
+shell-devices-state-removed = Removed
+shell-devices-remove-here = To remove this device, use another linked device.
+shell-devices-remove = Remove
+shell-devices-link = Link a device
+shell-devices-not-read-title = Your devices could not be read
+shell-devices-store-text = Pigeon Swarm could not read the data kept on this device. Try again. If this keeps happening, check that this device has free space.
+shell-not-built-link-device = Linking a new device
+shell-not-built-remove-device = Removing a device
+shell-not-built-device-linked-notice = The notice that a new device was linked to your account

@@ -15,6 +15,7 @@ use crate::text::{Key, Named, NoArgs};
 
 use super::Link;
 
+pub mod account;
 pub mod add;
 pub mod alias;
 pub mod chat;
@@ -149,8 +150,8 @@ pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
     what: not_built::PUBLISH_FLOW,
 };
 
-/// The settings pages beside the privacy page: account, devices, security,
-/// networks and node.
+/// The settings pages that are not built yet: security and recovery, and
+/// networks.
 pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
     what: not_built::SETTINGS_PAGES,
 };
@@ -209,8 +210,25 @@ pub const NODES_BANNER: NotBuilt = NotBuilt {
     what: not_built::NODES_BANNER,
 };
 
+/// Linking a new device to the account, on the Devices page.
+pub const LINK_DEVICE: NotBuilt = NotBuilt {
+    what: not_built::LINK_DEVICE,
+};
+
+/// Removing a device of the account, on the Devices page.
+pub const REMOVE_DEVICE: NotBuilt = NotBuilt {
+    what: not_built::REMOVE_DEVICE,
+};
+
+/// The notice that a new device was linked to the account: the account
+/// library does not say when a device was linked, so no row can be marked as
+/// new.
+pub const DEVICE_LINKED_NOTICE: NotBuilt = NotBuilt {
+    what: not_built::DEVICE_LINKED_NOTICE,
+};
+
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 16] = [
+pub const NOT_BUILT: [NotBuilt; 19] = [
     FULL_HANDLE,
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
@@ -227,4 +245,7 @@ pub const NOT_BUILT: [NotBuilt; 16] = [
     NODES_ADMIN,
     NODES_CLOSED,
     NODES_BANNER,
+    LINK_DEVICE,
+    REMOVE_DEVICE,
+    DEVICE_LINKED_NOTICE,
 ];

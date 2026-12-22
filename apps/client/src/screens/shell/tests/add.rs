@@ -163,7 +163,7 @@ fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
     assert!(send(&mut run, FieldForm::Paste, "02ab\n"));
     assert_eq!(
         run.chat.calls().last(),
-        Some(&ChatCall::ReadCard(PastedCard::new("02ab".to_owned())))
+        Some(&ChatCall::ReadCard(PastedCard::new("02ab\n".to_owned())))
     );
     let html = run.html();
     assert!(html.contains(&say(text::CARD_FOR)), "{html}");

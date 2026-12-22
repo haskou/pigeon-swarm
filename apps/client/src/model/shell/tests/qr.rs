@@ -5,11 +5,17 @@
 
 use crate::model::shell::{Qr, QrMatrix};
 
-/// The bytes of the largest card of the account library and the hex digits of
-/// its text; the account library names the bound and
-/// `backend/chat/card_text/tests.rs` holds this one to it.
-const LARGEST_CARD_BYTES: usize = 1062;
-const LARGEST_CARD_DIGITS: usize = 2 * LARGEST_CARD_BYTES;
+/// The prefix and the longest size of the text form of a card; the account
+/// library names both and `backend/chat/adding/tests.rs` holds these two to it.
+const CARD_TEXT_PREFIX: &str = "PIGEON://CARD/";
+const MAX_CARD_TEXT_BYTES: usize = 1714;
+
+/// The symbols of the text form of a card: upper-case Crockford base32.
+const SYMBOLS: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The modules on a side of the smallest code that holds the longest card text
+/// at the level of the client (M): version 28, 4 x 28 + 17.
+const LARGEST_CARD_CODE_SIDE: usize = 129;
 
 /// The pixels of one module in the picture the decoder reads.
 const SCALE: usize = 4;
@@ -52,42 +58,51 @@ fn read_modules(side: usize, dark: &[bool]) -> Option<Vec<u8>> {
         .map(|data| data.payload)
 }
 
-/// A card text of `bytes` bytes: lowercase hex of bytes that vary, as the
-/// account library writes a card.
-fn card_text_of(bytes: usize) -> String {
-    (0..bytes)
-        .flat_map(|index| {
-            let byte = u32::try_from(index * 7 % 251).unwrap_or_default();
-            [byte >> 4, byte & 15]
-        })
-        .filter_map(|digit| char::from_digit(digit, 16))
-        .collect()
+/// A card text of the largest size the library writes: the prefix and symbols
+/// that vary, as a card of four long addresses is written.
+fn largest_card_text() -> String {
+    let symbols = SYMBOLS
+        .chars()
+        .cycle()
+        .skip(5)
+        .step_by(7)
+        .take(MAX_CARD_TEXT_BYTES - CARD_TEXT_PREFIX.len());
+    CARD_TEXT_PREFIX.chars().chain(symbols).collect()
 }
 
 #[test]
 fn the_code_of_a_short_card_text_reads_back_as_that_text() {
-    let text = "02ab";
+    let text = "PIGEON://CARD/080G2081040G";
     let matrix = QrMatrix::of(text).expect("a short text fits");
     assert_eq!(read_back(&matrix), Some(text.as_bytes().to_vec()));
 }
 
 #[test]
 fn the_code_of_the_largest_card_text_reads_back_as_that_text() {
-    let text = card_text_of(LARGEST_CARD_BYTES);
-    assert_eq!(text.len(), LARGEST_CARD_DIGITS);
+    let text = largest_card_text();
+    assert_eq!(text.len(), MAX_CARD_TEXT_BYTES);
     let matrix = QrMatrix::of(&text).expect("the largest card fits");
     assert_eq!(read_back(&matrix), Some(text.into_bytes()));
 }
 
 #[test]
+fn the_code_of_the_largest_card_text_has_the_side_of_its_text_form() {
+    // The upper-case text goes in the alphanumeric mode of the code: 1714 symbols are 9444 bits,
+    // 1181 bytes, which version 28 holds at level M (1193 data bytes) and version 27 does not (1128).
+    let matrix = QrMatrix::of(&largest_card_text()).expect("the largest card fits");
+    assert_eq!(matrix.side(), LARGEST_CARD_CODE_SIDE);
+    assert_eq!(matrix.modules().len(), LARGEST_CARD_CODE_SIDE.pow(2));
+}
+
+#[test]
 fn the_code_of_one_text_never_reads_back_as_another() {
-    let matrix = QrMatrix::of("02ab").expect("a short text fits");
-    assert_ne!(read_back(&matrix), Some(b"02ac".to_vec()));
+    let matrix = QrMatrix::of("PIGEON://CARD/080G").expect("a short text fits");
+    assert_ne!(read_back(&matrix), Some(b"PIGEON://CARD/080H".to_vec()));
 }
 
 #[test]
 fn a_code_with_a_damaged_data_area_does_not_read_back_as_the_text() {
-    let text = card_text_of(LARGEST_CARD_BYTES);
+    let text = largest_card_text();
     let matrix = QrMatrix::of(&text).expect("the largest card fits");
     let side = matrix.side();
     // The data area behind the three finder squares and the format bits: far

@@ -115,7 +115,7 @@ fn ChangeButton() -> Element {
 }
 
 /// The chip kind of a state.
-const fn chip_kind(tone: Tone) -> ChipKind {
+pub(super) const fn chip_kind(tone: Tone) -> ChipKind {
     match tone {
         Tone::Good => ChipKind::Ok,
         Tone::Quiet => ChipKind::Line,

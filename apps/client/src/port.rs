@@ -8,6 +8,7 @@
 //! screen.
 
 pub mod chat;
+pub mod devices;
 pub mod first_run;
 pub mod language;
 pub mod space;

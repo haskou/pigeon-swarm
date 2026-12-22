@@ -424,7 +424,7 @@ fn an_address_attribute_is_set_only_where_it_is_a_constant_of_the_program() {
     assert_eq!(
         links,
         ["app.rs"],
-        "href is the link of the two style sheets"
+        "href is the link of the three style sheets"
     );
     let images = offenders(&sources, |source| sets_attribute(&source.code, "src"));
     assert_eq!(images, ["components/logo.rs"], "src is the embedded logo");
@@ -612,9 +612,10 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
             || panic!("{talk} is missing"),
             |source| squeezed(&source.code),
         );
-    for name in ["ContactCard::new(", "ContactCard::decode("] {
-        assert!(!talk_code.contains(name), "{talk} names {name}");
-    }
+    assert!(
+        !talk_code.contains("ContactCard::new("),
+        "{talk} names ContactCard::new"
+    );
     // A card is a target only when the contact issued it; any other contact has the target
     // the library makes of it.
     for name in [
@@ -675,12 +676,12 @@ fn a_card_kept_outside_the_add_flow_is_found_and_the_two_homes_are_not() {
 
 #[test]
 fn each_call_of_the_add_flow_has_one_home_in_the_backend() {
-    // A pasted card is read by the library in one place, the own card is made in one, the
+    // A pasted card text is read by the library in one place, the own card is made in one, the
     // confirm and the fetch of a profile take a target in one, and a typed number
     // reaches the library in one.
     let sources = sources();
     for (call, home) in [
-        ("ContactCard::decode(", "backend/chat/card_text.rs"),
+        ("ContactCard::from_text(", "backend/chat/adding.rs"),
         (".contact_card(", "backend/chat/adding.rs"),
         (".search_usernames(", "backend/chat/adding.rs"),
         (".add_contact(", "backend/chat/adding.rs"),
@@ -1193,6 +1194,11 @@ fn the_card_constructor_is_banned_by_path_and_no_call_is_allowed_by_a_suppressio
         bans.iter()
             .any(|ban| ban == "pigeon_sdk::contact_card::ContactCard::new"),
         "ContactCard::new is not banned"
+    );
+    assert!(
+        bans.iter()
+            .any(|ban| ban == "pigeon_sdk::contact_card::ContactCard::decode"),
+        "ContactCard::decode is not banned: a card is read from its text only"
     );
     let sources = sources();
     let found = offenders(&sources, |source| {

@@ -11,14 +11,15 @@ use pigeon_sdk::handle::{OutgoingTextError, PublicationState, TypedSafetyNumberE
 use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
-    ContactTrust, ContactTrustState, DeliveryState, DroppedReason, FailedReason, HandleError,
+    ContactCardError, ContactTrust, ContactTrustState, DeliveryState, DroppedReason, FailedReason,
+    HandleError,
     error::{SdkError, TransportError, TrustError},
 };
 
 use super::super::mapping::{Reach, reach};
 use crate::port::chat::{
     AddFault, CardFault, Delivery, FindFault, Findable, HistoryFault, ListFault, NotDeliveredWhy,
-    NumberFault, SendFault, StartFault, Trust,
+    NumberFault, PasteFault, SendFault, StartFault, Trust,
 };
 
 /// Why the inbox did not open.
@@ -89,6 +90,25 @@ pub(super) const fn card_fault(error: &HandleError) -> CardFault {
         },
         HandleError::Sdk(SdkError::IntroNodeLacksKeys) => CardFault::Refused,
         _ => CardFault::Unclassified,
+    }
+}
+
+/// Why the account library did not read a pasted text as a contact card. The
+/// three refusals of the text form (prefix, symbol, canonical encoding) are
+/// text that is no card; the address faults (`InvalidAddressLength`,
+/// `InvalidAddress`, `DuplicateNode`) and any variant the library adds are an
+/// address that cannot be used.
+pub(super) const fn paste_fault(error: ContactCardError) -> PasteFault {
+    match error {
+        ContactCardError::TooLarge => PasteFault::TooLarge,
+        ContactCardError::Truncated => PasteFault::Truncated,
+        ContactCardError::UnknownVersion => PasteFault::UnknownVersion,
+        ContactCardError::InvalidCount => PasteFault::InvalidCount,
+        ContactCardError::TrailingBytes => PasteFault::TrailingBytes,
+        ContactCardError::WrongPrefix
+        | ContactCardError::InvalidSymbol
+        | ContactCardError::InvalidEncoding => PasteFault::NotACard,
+        _ => PasteFault::Unusable,
     }
 }
 

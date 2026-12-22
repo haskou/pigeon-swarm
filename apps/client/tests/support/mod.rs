@@ -188,7 +188,7 @@ pub fn card_of(backends: &Backends) -> String {
 
 /// `backends` reads the pasted `card` and adds its account; the account.
 pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat::Added {
-    let pasted = PastedCard::new(format!("  {card}\n"));
+    let pasted = PastedCard::new(format!("{card}\r\n"));
     let read = match block_on(backends.chat.read_card(&pasted)) {
         Ok(read) => read,
         Err(fault) => panic!("the card was not read: {fault:?}"),

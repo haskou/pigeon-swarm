@@ -18,7 +18,7 @@ use crate::text::shell::side;
 /// Presses `control` and checks that it changed nothing: the page, the model
 /// and the calls of the port are as before, and the page did not navigate.
 #[track_caller]
-fn assert_does_nothing(run: &mut Run, control: ShellControl) {
+pub(super) fn assert_does_nothing(run: &mut Run, control: ShellControl) {
     let (html, model, calls) = (run.html(), run.model(), run.chat.calls());
     assert!(run.press(control), "the submit must not leave the page");
     assert_eq!(run.html(), html);

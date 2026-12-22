@@ -19,6 +19,7 @@
 
 use std::fmt;
 
+use crate::port::devices::{DeviceRow, DevicesFault};
 pub use crate::port::first_run::PortFuture;
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
@@ -948,6 +949,10 @@ pub trait ChatBackend {
     /// deletes the older ones now and again later, `None` keeps every
     /// message.
     fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>>;
+
+    /// The devices of the own account, one row for each device key the account
+    /// library lists, with the state of each. Nothing is asked of the network.
+    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>>;
 
     /// Locks the app: every call in flight is stopped, the loop that reads
     /// the inbox and the re-check of the own device list stop, and the account

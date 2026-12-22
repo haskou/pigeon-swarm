@@ -237,8 +237,8 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    Built in the copy: the route answers only the files of `Config::with_embedded_assets`, a closed list whose bytes
    are part of the program (`EmbeddedAsset`), compares the path as written, takes `GET` with no query, opens no
    file, and sends `X-Content-Type-Options: nosniff` and no `Access-Control-Allow-Origin` (`embedded_asset` in
-   `src/protocol.rs`). The resolver crate is no longer a dependency. The client lists three files (`ASSETS` in
-   `apps/client/src/app.rs`).
+   `src/protocol.rs`). The resolver crate is no longer a dependency. The client lists six files: three style sheets, the logo and two
+   fonts (`ASSETS` in `apps/client/src/app.rs`).
 
    **Why:** if the route served any readable file, `'self'` in the policy of rule 4 would name every file the user
    can read. One injected `script` element that names a file at a known path would pass `script-src 'self'` and run
@@ -254,7 +254,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    its content type, `nosniff`, no `Access-Control-Allow-Origin`), and
    `no_file_outside_the_list_is_answered_temp_profile_dot_dot_or_symlink` covers a file in a temporary directory, a
    file of a profile directory, a symlink to `/etc/hosts`, `../..`, `%2e%2e`, `%2E%2E`, encoded slashes and
-   `/etc/passwd`. The client test `the_page_may_load_three_files_and_no_other`.
+   `/etc/passwd`. The client test `the_page_may_load_six_files_and_no_other`.
    A webview run in which a planted `script` element that names a file outside
    the bundle does not run. WKWebView: manual step.
 

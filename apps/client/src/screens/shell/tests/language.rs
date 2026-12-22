@@ -301,6 +301,39 @@ fn every_screen_of_the_shell_shows_no_english_in_spanish() {
     }
 }
 
+/// The state called `name` among `states`.
+fn state_named(states: Vec<(String, Shell)>, name: &str) -> Shell {
+    match states.into_iter().find(|(state, _)| state == name) {
+        Some((_, shell)) => shell,
+        None => panic!("no state called {name}"),
+    }
+}
+
+#[test]
+fn the_account_and_devices_pages_speak_spanish() {
+    let account = in_spanish(
+        state_named(super::account::states(), "account by name"),
+        Tier::SystemLogin,
+    );
+    assert!(account.contains("El número de tu cuenta"), "{account}");
+    assert!(account.contains("Nombre de usuario"), "{account}");
+    assert!(
+        account.contains("Cualquiera puede encontrarte con este nombre"),
+        "{account}"
+    );
+    let devices = in_spanish(
+        state_named(super::devices::states(), "devices listed"),
+        Tier::SystemLogin,
+    );
+    assert!(
+        devices.contains("Estos dispositivos pueden usar tu cuenta."),
+        "{devices}"
+    );
+    assert!(devices.contains("Este dispositivo"), "{devices}");
+    assert!(devices.contains("Vincular un dispositivo"), "{devices}");
+    assert!(devices.contains("Quitar"), "{devices}");
+}
+
 #[test]
 fn the_banner_of_a_device_with_a_password_only_shows_no_english_in_spanish() {
     let english = Run::with(open(), waiting(), Some(Tier::PasswordOnly)).html();

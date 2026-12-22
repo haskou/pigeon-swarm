@@ -33,14 +33,16 @@ use crate::components::texts::{set_language, texts};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
+use crate::model::shell::account::own_username;
 use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
-use crate::port::first_run::{NoNodes, NodeBackend, Tier};
+use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::screens::first_run::BackendHandle;
 use crate::shell_driver;
 use crate::text::shell::bar;
 
+pub mod account;
 pub mod add_modal;
 pub mod alias_modal;
 pub mod card_column;
@@ -48,6 +50,7 @@ pub mod compare;
 pub mod conversation;
 pub mod delete_modal;
 pub mod details;
+pub mod devices;
 pub mod forms;
 pub mod handlers;
 pub mod history;
@@ -192,11 +195,16 @@ fn perform(
 
 /// The shell from its start, over the chat backend of the root context.
 /// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone. `on_locked` runs once the account is
-/// locked and the model holds nothing of it.
+/// protected by its password alone and for the Devices page. `number` is the
+/// account number the first run gave, for the Account page. `on_locked` runs
+/// once the account is locked and the model holds nothing of it.
 #[component]
-pub fn ShellScreen(tier: Option<Tier>, #[props(default)] on_locked: Callback<LockNote>) -> Element {
-    let shell = use_signal(Shell::new);
+pub fn ShellScreen(
+    tier: Option<Tier>,
+    #[props(default)] number: Option<AccountNumber>,
+    #[props(default)] on_locked: Callback<LockNote>,
+) -> Element {
+    let shell = use_signal(|| Shell::new().with_account_number(number));
     rsx! {
         ShellView { shell, tier, on_locked }
     }
@@ -287,7 +295,13 @@ pub fn ShellView(
             }
             div { class: "shell-body",
                 if let Some(settings) = state.settings.clone() {
-                    settings::SettingsPage { settings, nodes: state.nodes.clone() }
+                    settings::SettingsPage { settings, pages: settings::Pages {
+                        nodes: state.nodes.clone(),
+                        devices: state.devices.clone(),
+                        number: state.account_number.clone(),
+                        username: own_username(state.me.as_ref()),
+                        tier,
+                    } }
                 } else {
                 // Everything behind a dialog is inert: no focus, no press.
                 div { class: "shell-columns", "inert": inert(behind_dialog),

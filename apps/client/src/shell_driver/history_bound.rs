@@ -21,6 +21,7 @@ use crate::port::chat::{
     NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
     StartFault, StartReport, Trust, TypedNumber,
 };
+use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::doubles::chat::{ChatDouble, key, sent_at, slice};
 use crate::port::doubles::{ScriptedBackend, block_on, chat::contact};
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
@@ -204,6 +205,10 @@ impl ChatBackend for Bounded {
 
     fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
         self.plain.set_keep(keep)
+    }
+
+    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+        self.plain.own_devices()
     }
 
     fn lock(&self) -> PortFuture<()> {

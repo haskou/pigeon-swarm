@@ -103,6 +103,9 @@ pub mod not_built {
         NODES_ADMIN = "shell-not-built-nodes-admin";
         NODES_CLOSED = "shell-not-built-nodes-closed";
         NODES_BANNER = "shell-not-built-nodes-banner";
+        LINK_DEVICE = "shell-not-built-link-device";
+        REMOVE_DEVICE = "shell-not-built-remove-device";
+        DEVICE_LINKED_NOTICE = "shell-not-built-device-linked-notice";
     }
 }
 
@@ -402,6 +405,41 @@ pub mod nodes {
     }
 }
 
+/// The account page of the settings.
+pub mod account {
+    use crate::text::key::group;
+
+    group! {
+        HANDLE_LABEL = "shell-account-handle-label";
+        HANDLE_NONE = "shell-account-handle-none";
+        HANDLE_BY_NAME = "shell-account-handle-by-name";
+        HANDLE_FULL_ONLY = "shell-account-handle-full-only";
+        HANDLE_WITHDRAWN = "shell-account-handle-withdrawn";
+        NUMBER_MISSING = "shell-account-number-missing";
+    }
+}
+
+/// The devices page of the settings.
+pub mod devices {
+    use crate::text::key::group;
+
+    group! {
+        INTRO = "shell-devices-intro";
+        LOADING = "shell-devices-loading";
+        EMPTY = "shell-devices-empty";
+        THIS_DEVICE = "shell-devices-this-device";
+        FINGERPRINT = "shell-devices-fingerprint";
+        STATE_STANDBY = "shell-devices-state-standby";
+        STATE_REVOKED = "shell-devices-state-revoked";
+        STATE_REMOVED = "shell-devices-state-removed";
+        REMOVE_HERE = "shell-devices-remove-here";
+        REMOVE = "shell-devices-remove";
+        LINK = "shell-devices-link";
+        NOT_READ_TITLE = "shell-devices-not-read-title";
+        STORE_TEXT = "shell-devices-store-text";
+    }
+}
+
 /// The keys of every group of this file.
 pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     bar::ALL,
@@ -418,4 +456,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     time::ALL,
     language::ALL,
     nodes::ALL,
+    account::ALL,
+    devices::ALL,
 ];

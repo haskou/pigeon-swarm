@@ -399,7 +399,11 @@ pub(super) fn paste(shell: &Shell, pasted: &PastedCard) -> Step {
     if flow.way != Way::Card || !shows_form {
         return Err(Refusal::Unexpected);
     }
-    let pasted = PastedCard::new(trimmed(pasted.as_text()).ok_or(Refusal::Empty)?);
+    // A blank paste is no card; any other text goes on as it was pasted, for the library to read.
+    if pasted.as_text().trim().is_empty() {
+        return Err(Refusal::Empty);
+    }
+    let pasted = PastedCard::new(pasted.as_text().to_owned());
     let mut next = shell.clone();
     let op = next.take_op();
     let next = with_flow(

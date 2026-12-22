@@ -373,7 +373,9 @@ fn add_confirmed_with_nothing_chosen_is_refused() {
 }
 
 #[test]
-fn a_pasted_card_is_read_and_nothing_is_stored() {
+fn a_pasted_card_is_read_as_pasted_and_nothing_is_stored() {
+    // The text reaches the port with its blanks: the library reads the card text, and its size
+    // limit and its one canonical spelling see what was pasted.
     let mut shell = at(Way::Card, AddPhase::Idle);
     let event = user(UserEvent::CardSubmitted(PastedCard::new(
         "\n 02ab \n".to_owned(),
@@ -382,7 +384,7 @@ fn a_pasted_card_is_read_and_nothing_is_stored() {
         moved(&mut shell, event),
         ShellEffect::ReadCard {
             op: op(0),
-            pasted: PastedCard::new("02ab".to_owned())
+            pasted: PastedCard::new("\n 02ab \n".to_owned())
         }
     );
     assert_eq!(

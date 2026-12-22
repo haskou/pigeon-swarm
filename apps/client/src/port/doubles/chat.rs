@@ -22,6 +22,7 @@ use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
     SendFault, SendOutcome, SendRef,
 };
+use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The account key with every byte `byte`.
@@ -143,6 +144,23 @@ pub(crate) fn added(byte: u8, name: &str) -> Added {
     }
 }
 
+/// The fingerprint of the tests whose four groups are `digit` written four
+/// times: `1111-1111-1111-1111` for 1.
+pub(crate) fn fingerprint(digit: u8) -> DeviceFingerprintText {
+    let group = digit.to_string().repeat(4);
+    DeviceFingerprintText::new(format!("{group}-{group}-{group}-{group}"))
+}
+
+/// A device row with the fingerprint of `digit` in `state`, `this_device` or
+/// not.
+pub(crate) fn device(digit: u8, state: DeviceState, this_device: bool) -> DeviceRow {
+    DeviceRow {
+        fingerprint: fingerprint(digit),
+        state,
+        this_device,
+    }
+}
+
 /// What a [`ChatDouble`] answers.
 #[derive(Debug, Clone)]
 pub(crate) struct ChatScript {
@@ -188,6 +206,8 @@ pub(crate) struct ChatScript {
     pub(crate) space: Result<Space, SpaceFault>,
     /// The answer of `set_keep`.
     pub(crate) keep: Result<(), KeepFault>,
+    /// The answer of `own_devices`.
+    pub(crate) devices: Result<Vec<DeviceRow>, DevicesFault>,
 }
 
 impl ChatScript {
@@ -220,6 +240,7 @@ impl ChatScript {
                 keep: None,
             }),
             keep: Ok(()),
+            devices: Ok(vec![device(1, DeviceState::Active, true)]),
         }
     }
 }
@@ -265,6 +286,8 @@ pub(crate) enum ChatCall {
     HistorySpace,
     /// `set_keep`, with the setting.
     SetKeep(Option<KeepNewest>),
+    /// `own_devices`.
+    OwnDevices,
     /// `lock`.
     Lock,
 }
@@ -475,6 +498,12 @@ impl ChatBackend for ChatDouble {
     fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
         self.record(ChatCall::SetKeep(keep));
         let answer = self.script.borrow().keep;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+        self.record(ChatCall::OwnDevices);
+        let answer = self.script.borrow().devices.clone();
         Box::pin(std::future::ready(answer))
     }
 

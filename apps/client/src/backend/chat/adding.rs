@@ -24,8 +24,7 @@ use super::super::connector;
 use super::calls::{
     Confirm, base, confirm_held, fetch_name, name_of, names_of, record_confirm, roles_of,
 };
-use super::card_text;
-use super::mapping::{add_fault, card_fault, find_fault, trust_read};
+use super::mapping::{add_fault, card_fault, find_fault, paste_fault, trust_read};
 use super::session::{SharedState, key_of, route_of};
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ContactLine,
@@ -40,7 +39,7 @@ pub(super) async fn own_card(shared: &SharedState) -> Result<CardText, CardFault
         .contact_card(&roles)
         .await
         .map_err(|error| card_fault(&error))?;
-    Ok(CardText::new(card_text::encode(&card)))
+    Ok(CardText::new(card.to_text()))
 }
 
 /// The port call `search`. A full username, with the part after the `#`, is
@@ -75,12 +74,20 @@ fn found_of(entry: &AccountHandle) -> Found {
     }
 }
 
+/// The card a pasted `text` is the text form of. The text goes to the text
+/// reader of the account library as it was pasted: its size limit, its prefix
+/// and its one canonical spelling are the library's, and this is the one place
+/// in the client that reads a card text.
+pub(super) fn card_of_text(text: &str) -> Result<ContactCard, PasteFault> {
+    ContactCard::from_text(text).map_err(paste_fault)
+}
+
 /// The port call `read_card`.
 pub(super) fn read_card(
     shared: &SharedState,
     pasted: &PastedCard,
 ) -> Result<CardFound, PasteFault> {
-    let card = card_text::decode(pasted.as_text())?;
+    let card = card_of_text(pasted.as_text())?;
     let account = *card.account_bytes();
     let mut state = shared.borrow_mut();
     let session = state.session.as_mut().ok_or(PasteFault::Closed)?;
@@ -232,3 +239,6 @@ async fn finish(
         number,
     })
 }
+
+#[cfg(test)]
+pub(super) mod tests;

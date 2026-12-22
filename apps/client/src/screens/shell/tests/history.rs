@@ -188,6 +188,8 @@ fn settings_states() -> Vec<(String, Shell)> {
     ]);
     states.extend(language_states());
     states.extend(super::nodes::states());
+    states.extend(super::account::states());
+    states.extend(super::devices::states());
     for &fault in KEEP_FAULTS {
         states.push((
             format!("settings {fault:?}"),

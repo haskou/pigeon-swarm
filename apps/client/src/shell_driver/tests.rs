@@ -62,6 +62,26 @@ fn start_calls_the_port_once_and_hands_its_answer_to_the_model() {
 }
 
 #[test]
+fn reading_the_devices_calls_the_port_once_and_hands_the_answer_back_with_its_operation() {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        ShellEffect::LoadDevices { op: Op::new(3) },
+    ));
+    assert_eq!(double.calls(), [ChatCall::OwnDevices]);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::DevicesLoaded {
+            op: Op::new(3),
+            answer: ChatScript::opened().devices,
+        })]
+    );
+}
+
+#[test]
 fn a_failed_start_is_handed_over_as_it_came() {
     let double = Rc::new(ChatDouble::opened());
     double.rewrite(|script| script.start = Err(StartFault::Unreachable));

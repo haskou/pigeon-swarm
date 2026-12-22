@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The window: its constants, the closed list of files the page may load, and
-//! the root that links the two style sheets.
+//! the root that links the three style sheets.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -8,8 +8,8 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use super::{
-    ASSETS, AppBody, Root, STYLESHEET_PATH, StyleSheets, TOKENS_PATH, WINDOW_BACKGROUND,
-    WINDOW_MIN_SIZE, WINDOW_SIZE, config, window,
+    ASSETS, AppBody, CODE_FONT_PATH, FONTS_PATH, Root, STYLESHEET_PATH, StyleSheets, TOKENS_PATH,
+    UI_FONT_PATH, WINDOW_BACKGROUND, WINDOW_MIN_SIZE, WINDOW_SIZE, config, window,
 };
 use crate::components::logo::LOGO_PATH;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
@@ -127,10 +127,30 @@ fn the_launch_configuration_opens_that_window() {
 }
 
 #[test]
-fn the_page_may_load_three_files_and_no_other() {
+fn the_page_may_load_six_files_and_no_other() {
     let paths: Vec<_> = ASSETS.iter().map(|asset| asset.path).collect();
-    assert_eq!(paths, [TOKENS_PATH, STYLESHEET_PATH, LOGO_PATH]);
-    assert_eq!(paths, ["/tokens.css", "/app.css", "/logo.png"]);
+    assert_eq!(
+        paths,
+        [
+            TOKENS_PATH,
+            FONTS_PATH,
+            STYLESHEET_PATH,
+            LOGO_PATH,
+            UI_FONT_PATH,
+            CODE_FONT_PATH
+        ]
+    );
+    assert_eq!(
+        paths,
+        [
+            "/tokens.css",
+            "/fonts.css",
+            "/app.css",
+            "/logo.png",
+            "/fonts/InterVariable.ttf",
+            "/fonts/LiberationMono-Regular.ttf"
+        ]
+    );
 }
 
 #[test]
@@ -141,7 +161,10 @@ fn each_file_is_answered_with_its_content_type() {
         [
             "text/css; charset=utf-8",
             "text/css; charset=utf-8",
-            "image/png"
+            "text/css; charset=utf-8",
+            "image/png",
+            "font/ttf",
+            "font/ttf"
         ]
     );
 }
@@ -150,6 +173,48 @@ fn each_file_is_answered_with_its_content_type() {
 fn the_logo_is_a_png_picture() {
     let logo = asset(LOGO_PATH);
     assert!(logo.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn each_font_is_a_truetype_file() {
+    for path in [UI_FONT_PATH, CODE_FONT_PATH] {
+        assert!(asset(path).starts_with(&[0, 1, 0, 0]), "{path}");
+    }
+}
+
+/// The paths a style sheet names inside `url("...")`.
+fn urls_of(css: &str) -> Vec<&str> {
+    css.split("url(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+#[test]
+fn the_font_sheet_names_the_two_fonts_of_the_list_and_nothing_else() {
+    let css = without_comments(text(FONTS_PATH));
+    assert_eq!(urls_of(&css), [UI_FONT_PATH, CODE_FONT_PATH]);
+    assert_eq!(css.matches("url(").count(), 2, "{css}");
+    for forbidden in ["@import", "http:", "https:", "//", "data:"] {
+        assert!(!css.contains(forbidden), "{forbidden:?} in the font sheet");
+    }
+}
+
+#[test]
+fn the_two_font_tokens_name_a_face_the_font_sheet_declares_first() {
+    let sheet = text(STYLESHEET_PATH);
+    let fonts = text(FONTS_PATH);
+    for (token, family) in [("--font-ui", "Inter"), ("--font-code", "Liberation Mono")] {
+        let value = sheet
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(token)?.strip_prefix(": "))
+            .unwrap_or_else(|| panic!("{token} is not defined"));
+        assert!(value.starts_with(&format!("\"{family}\", ")), "{value}");
+        assert!(
+            fonts.contains(&format!("font-family: \"{family}\";")),
+            "{family} is not declared"
+        );
+    }
 }
 
 #[test]
@@ -165,7 +230,7 @@ fn the_tokens_start_with_the_licence_line_and_the_root_block() {
 }
 
 #[test]
-fn no_style_sheet_loads_anything() {
+fn the_token_sheet_and_the_app_sheet_load_nothing() {
     for path in [TOKENS_PATH, STYLESHEET_PATH] {
         let css = without_comments(text(path));
         for forbidden in ["url(", "@import", "@font-face", "http:", "https:", "//"] {
@@ -212,20 +277,20 @@ fn the_window_background_is_the_rail_colour_of_the_tokens() {
 }
 
 #[test]
-fn the_root_links_the_tokens_and_then_the_style_sheet() {
+fn the_root_links_the_tokens_then_the_fonts_and_then_the_style_sheet() {
     let html = render(StyleSheets);
     assert_eq!(
         html,
-        "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/>"
+        "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/fonts.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/>"
     );
 }
 
 #[test]
-fn the_root_starts_with_the_two_style_sheets() {
+fn the_root_starts_with_the_three_style_sheets() {
     let html = render(root);
     assert!(
         html.starts_with(
-            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div lang=\"en\"><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
+            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/fonts.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div lang=\"en\"><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
         ),
         "{html}"
     );
@@ -242,7 +307,7 @@ fn everything_the_root_asks_the_page_to_load_is_in_the_list() {
                 .filter_map(|rest| rest.split('"').next()),
         );
     }
-    assert_eq!(asked, [TOKENS_PATH, STYLESHEET_PATH, LOGO_PATH]);
+    assert_eq!(asked, [TOKENS_PATH, FONTS_PATH, STYLESHEET_PATH, LOGO_PATH]);
 }
 
 #[test]
@@ -392,6 +457,19 @@ fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
     assert_eq!(first_run.calls(), [Call::OpenApp]);
     assert_eq!(chat.calls().first(), Some(&ChatCall::Start));
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+}
+
+#[test]
+fn the_account_page_of_the_shell_shows_the_number_the_first_run_made() {
+    let mut page = body_at(ready(ReadyPhase::Opened), Rc::new(ChatDouble::opened()));
+    page.redraw();
+    assert!(page.submit("shell-user-settings", &[]));
+    page.redraw();
+    assert!(page.submit("shell-page-account", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("3MY6 0AH1 K2P9 ZZ7Q"), "{html}");
+    assert!(!html.contains("not available"), "{html}");
 }
 
 /// The root over a first-run backend that answers the start check with

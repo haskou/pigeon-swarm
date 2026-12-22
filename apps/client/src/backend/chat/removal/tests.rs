@@ -8,12 +8,12 @@ use std::time::Duration;
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{
     ContactCard, HandleError, InboxOutcome, NetworkId, NetworkNodes, NodeRoles, RecheckSettings,
-    lowercase_hex,
 };
 
 use super::{delete_fault, forget};
 use crate::backend::chat::account::Account;
-use crate::backend::chat::card_text;
+use crate::backend::chat::adding::card_of_text;
+use crate::backend::chat::adding::tests::CARD_TEXT;
 use crate::backend::chat::session::{ChatSession, SendTrack};
 use crate::port::chat::{AccountKey, ContactName, DeleteFault, Delivery, SendRef};
 
@@ -106,18 +106,17 @@ fn key(byte: u8) -> AccountKey {
     AccountKey::new([byte; 32])
 }
 
-/// A card of the account `byte` naming one node, read the way a pasted card
-/// is read: version 2, the account, one address of 49 bytes
-/// (`/ip4/10.0.0.1/tcp/4001/p2p/<peer id>`).
+/// The text form of a card of account `[2; 32]` naming one node.
+const CARD_TEXT_2: &str = "PIGEON://CARD/081040G2081040G2081040G2081040G2081040G2081040G2081040806420M0000430Z8D50CK00908049200G2081040G2081040G2081040G2081040G2081040G2081040G2";
+
+/// A card of the account 1 or 2, read the way a pasted card is read.
 fn card_of(byte: u8) -> ContactCard {
-    let mut bytes = vec![2];
-    bytes.extend_from_slice(&[byte; 32]);
-    bytes.extend_from_slice(&[
-        1, 0, 49, 0x04, 10, 0, 0, 1, 0x06, 0x0f, 0xa1, 0xa5, 0x03, 38,
-    ]);
-    bytes.extend_from_slice(&[0x00, 0x24, 0x08, 0x01, 0x12, 0x20]);
-    bytes.extend_from_slice(&[byte; 32]);
-    card_text::decode(&lowercase_hex(&bytes)).expect("a card of one node")
+    let text = match byte {
+        1 => CARD_TEXT,
+        2 => CARD_TEXT_2,
+        other => panic!("no card text for the account {other}"),
+    };
+    card_of_text(text).expect("a card of one node")
 }
 
 /// A session that holds `contact` in every map a deletion lets go of.

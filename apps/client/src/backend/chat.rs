@@ -18,7 +18,7 @@
 mod account;
 mod adding;
 mod calls;
-mod card_text;
+mod devices;
 mod inbox;
 mod list;
 mod mapping;
@@ -49,6 +49,7 @@ use crate::port::chat::{
     PastedCard, PortFuture, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
     StartReport, Trust, TypedNumber,
 };
+use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use thread::ChatCommand;
 
@@ -318,6 +319,10 @@ impl ChatBackend for SdkChatBackend {
             |reply| ChatCommand::SetKeep(keep, reply),
             Err(KeepFault::Closed),
         )
+    }
+
+    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+        self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
     }
 
     fn lock(&self) -> PortFuture<()> {

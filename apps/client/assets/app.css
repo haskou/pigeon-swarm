@@ -4,18 +4,18 @@
  *
  * Rules of this file (tests/source_rules.rs reads it):
  * - every colour is a token of tokens.css; this file holds no colour literal;
- * - no remote or file load: no url(), no @import, no @font-face;
+ * - no remote or file load: no url(), no @import, no @font-face (fonts.css is
+ *   the one sheet that names a file, and only the two fonts of the app);
  * - sizes are the drawn values of the Nest design (components page, First run).
- *
- * Not built yet: bundle Inter and Liberation Mono; until then the two font
- * tokens below name faces of the system.
  */
 
 /* ---- type tokens -------------------------------------------------------- */
 
 :root {
-  --font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
-  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* The bundled faces of fonts.css first; the rest only names a face of the
+     system for the glyphs they lack. */
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
+  --font-code: "Liberation Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --type-title: 700 26px/32px var(--font-ui);
   --type-heading: 700 19px/25px var(--font-ui);
@@ -2371,4 +2371,71 @@ input {
 
 .qr-dark {
   fill: var(--text-on-light);
+}
+
+/* ---- settings: the account and devices pages ------------------------------ */
+
+.account-handle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.account-name {
+  min-width: 0;
+  font: var(--type-body-strong);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+}
+
+.device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.device-fingerprint {
+  font: var(--type-code);
+  font-variant-numeric: slashed-zero;
+  color: var(--text-1);
+}
+
+.device-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.device-note {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
 }

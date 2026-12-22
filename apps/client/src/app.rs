@@ -43,11 +43,24 @@ pub const WINDOW_BACKGROUND: (u8, u8, u8, u8) = (14, 15, 35, 255);
 /// The path of the design tokens in the page.
 pub const TOKENS_PATH: &str = "/tokens.css";
 
+/// The path of the sheet that declares the two font faces in the page.
+pub const FONTS_PATH: &str = "/fonts.css";
+
 /// The path of the style sheet in the page.
 pub const STYLESHEET_PATH: &str = "/app.css";
 
+/// The path of the font of the UI text in the page: Inter, one variable face
+/// that holds every weight the design uses.
+pub const UI_FONT_PATH: &str = "/fonts/InterVariable.ttf";
+
+/// The path of the font of codes in the page: Liberation Mono, Regular.
+pub const CODE_FONT_PATH: &str = "/fonts/LiberationMono-Regular.ttf";
+
 /// The content type of a style sheet.
 const CSS: &str = "text/css; charset=utf-8";
+
+/// The content type of a font file.
+const FONT: &str = "font/ttf";
 
 /// Every file the page may load besides its own two scripts.
 pub static ASSETS: &[EmbeddedAsset] = &[
@@ -55,6 +68,11 @@ pub static ASSETS: &[EmbeddedAsset] = &[
         path: TOKENS_PATH,
         content_type: CSS,
         bytes: include_bytes!("../assets/tokens.css"),
+    },
+    EmbeddedAsset {
+        path: FONTS_PATH,
+        content_type: CSS,
+        bytes: include_bytes!("../assets/fonts.css"),
     },
     EmbeddedAsset {
         path: STYLESHEET_PATH,
@@ -66,6 +84,18 @@ pub static ASSETS: &[EmbeddedAsset] = &[
         path: LOGO_PATH,
         content_type: "image/png",
         bytes: include_bytes!("../../../docs/assets/logo.png"),
+    },
+    // The fonts are shipped as released (Liberation has reserved font names), under the
+    // SIL Open Font License; the sidecar of each file records it.
+    EmbeddedAsset {
+        path: UI_FONT_PATH,
+        content_type: FONT,
+        bytes: include_bytes!("../assets/fonts/InterVariable.ttf"),
+    },
+    EmbeddedAsset {
+        path: CODE_FONT_PATH,
+        content_type: FONT,
+        bytes: include_bytes!("../assets/fonts/LiberationMono-Regular.ttf"),
     },
 ];
 
@@ -124,12 +154,13 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
     dioxus_desktop::launch::launch_virtual_dom(page, config(&texts))
 }
 
-/// The two style sheets of the page, as link elements: the tokens first, then
-/// the sheet that uses them. Both are files of [`ASSETS`].
+/// The three style sheets of the page, as link elements: the tokens, the two
+/// font faces, then the sheet that uses them. All are files of [`ASSETS`].
 #[component]
 pub fn StyleSheets() -> Element {
     rsx! {
         link { rel: "stylesheet", href: TOKENS_PATH }
+        link { rel: "stylesheet", href: FONTS_PATH }
         link { rel: "stylesheet", href: STYLESHEET_PATH }
     }
 }
@@ -162,9 +193,13 @@ pub fn Root() -> Element {
 /// device.
 #[component]
 pub fn AppBody(model: Signal<FirstRun>) -> Element {
-    let (finished, tier) = {
+    let (finished, tier, number) = {
         let state = model.read();
-        (state.is_finished(), state.session().tier())
+        (
+            state.is_finished(),
+            state.session().tier(),
+            state.session().account_number().cloned(),
+        )
     };
     let backend = use_context::<BackendHandle>().0;
     // The account is locked: the flow starts again with the node of the locked
@@ -176,7 +211,7 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         first_run::launch(model, Rc::clone(&backend));
     });
     if finished {
-        rsx! { ShellScreen { tier, on_locked } }
+        rsx! { ShellScreen { tier, number, on_locked } }
     } else {
         rsx! { FirstRunFlow { model } }
     }

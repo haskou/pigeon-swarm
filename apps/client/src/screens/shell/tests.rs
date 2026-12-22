@@ -3,11 +3,13 @@
 //! each control does, what the page listens for, the quit, and the planted
 //! payloads of every text slot.
 
+mod account;
 mod add;
 mod alias;
 mod conversation;
 mod delete;
 mod details;
+mod devices;
 mod dialogs;
 mod drafts;
 mod history;

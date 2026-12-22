@@ -23,7 +23,7 @@ use std::future::Future;
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, list, naming, open, removal, space, talk, trust};
+use super::{adding, devices, list, naming, open, removal, space, talk, trust};
 use crate::port::chat::{
     AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
     ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
@@ -31,6 +31,7 @@ use crate::port::chat::{
     PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
     Trust, TypedNumber,
 };
+use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// Where the answer of a call goes.
@@ -99,6 +100,8 @@ pub(super) enum ChatCommand {
     HistorySpace(Reply<Result<Space, SpaceFault>>),
     /// The port call `set_keep`.
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
+    /// The port call `own_devices`.
+    OwnDevices(Reply<Result<Vec<DeviceRow>, DevicesFault>>),
     /// The port call `lock`: stop everything and close the account, and keep
     /// the runtime for the next account.
     Lock(Reply<()>),
@@ -129,6 +132,7 @@ impl ChatCommand {
             | Self::ClearAlias(..)
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
+            | Self::OwnDevices(_)
             | Self::Lock(_)
             | Self::Quit => None,
         }
@@ -251,6 +255,9 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         }),
         ChatCommand::SetKeep(keep, reply) => spawn(shared, reply, |state| async move {
             space::set_keep(&state, keep).await
+        }),
+        ChatCommand::OwnDevices(reply) => spawn(shared, reply, |state| async move {
+            devices::own_devices(&state).await
         }),
     }
     Served::Next

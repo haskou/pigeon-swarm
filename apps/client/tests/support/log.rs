@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the log tests share: a writer that keeps what the subscriber writes,
-//! the two subscribers they install, and the scan for a planted text or a run
-//! of hex digits as long as a card or a key. A test installs the global
-//! subscriber, so it runs in a process of its own (nextest starts one per test).
+//! the two subscribers they install, and the scan for a planted text, the
+//! start of a card text, or a run of hex digits as long as a key. A test
+//! installs the global subscriber, so it runs in a process of its own (nextest
+//! starts one per test).
 
 use std::sync::{Arc, Mutex};
 
@@ -11,9 +12,12 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt as _;
 
-/// The longest run of hex digits that the log may hold: a card or a key is 64
-/// digits or more.
+/// The longest run of hex digits that the log may hold: a key is 64 digits or
+/// more.
 pub const HEX_RUN_LIMIT: usize = 64;
+
+/// The start of every card text: a log that holds it holds a card.
+pub const CARD_TEXT_PREFIX: &str = "PIGEON://CARD/";
 
 /// What the log writer keeps.
 #[derive(Clone, Default)]
@@ -97,16 +101,19 @@ fn longest_hex_run(text: &str) -> usize {
     longest
 }
 
-/// What is wrong with `log`: a planted text it holds, or a run of hex digits
-/// that is the shape of a card or a key.
+/// What is wrong with `log`: a planted text it holds, the start of a card text,
+/// or a run of hex digits that is the shape of a key.
 pub fn leaks(log: &str, planted: &[&str]) -> Vec<String> {
     let mut found: Vec<String> = planted
         .iter()
         .filter(|text| log.contains(**text))
         .map(|text| format!("the planted text of {} characters", text.len()))
         .collect();
+    if log.contains(CARD_TEXT_PREFIX) {
+        found.push("the start of a card text".to_owned());
+    }
     if longest_hex_run(log) >= HEX_RUN_LIMIT {
-        found.push("a run of hex digits as long as a card".to_owned());
+        found.push("a run of hex digits as long as a key".to_owned());
     }
     found
 }

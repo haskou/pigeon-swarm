@@ -14,13 +14,14 @@ git ls-files | grep -iE '\.(svg|ico|icns|ttf|otf|woff2?|gif|webp|avif|bmp|tiff?|
 ```
 
 The first command finds every tracked file whose content is not text, whatever its name or extension; the
-second finds vector pictures, icons, fonts, audio and video by extension. The second finds only
-`design/client/nest/nest.figcraft`: there is no SVG, icon, font, audio or video file in the tree. The first also
+second finds vector pictures, icons, fonts, audio and video by extension. The second finds
+`design/client/nest/nest.figcraft` and the two font files of the client (see [Fonts](#fonts)): there is no SVG,
+icon, audio or video file in the tree. The first also
 lists three symbolic links under `tools/guards/fixtures/` (test fixtures that point at folders, not assets) and
 three binary test files, listed apart under [Binary test data](#binary-test-data).
 
-Result: 33 assets (32 raster pictures and one FigCraft design file), all under `docs/assets/` and `design/`.
-`apps/` and `e2e/` hold no picture.
+Result: 35 assets (32 raster pictures, one FigCraft design file and two fonts), all under `docs/assets/`,
+`design/` and `apps/client/assets/fonts/`. `apps/` and `e2e/` hold no picture.
 
 ## `docs/assets/`
 
@@ -129,8 +130,19 @@ The client design names two font families, both built into FigCraft
 - Liberation Mono (Regular) for codes.
 
 The landing page names the same two families in its CSS, with system fallbacks, and loads no web font
-([landing README](../design/landing/README.md)). No font file is in the tree yet, and the repository records no
-font licence.
+([landing README](../design/landing/README.md)).
+
+The client bundles both families in `apps/client/assets/fonts/`, unmodified and unsubsetted, and serves them from its
+closed list of files ([desktop client rule 6](security/desktop-client.md)). Both are under the SIL Open Font
+License 1.1 (`LICENSES/OFL-1.1.txt`), recorded in a `.license` sidecar beside each file.
+
+| File | What it is | Licence (SPDX) | Copyright | Source | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| `apps/client/assets/fonts/InterVariable.ttf` | Inter 4.1, variable, upright: the weights 400, 600 and 700 of the UI text | OFL-1.1 | 2016 The Inter Project Authors | `https://github.com/rsms/inter`, release 4.1, `InterVariable.ttf` | `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf` |
+| `apps/client/assets/fonts/LiberationMono-Regular.ttf` | Liberation Mono 2.1.5, Regular: codes | OFL-1.1 | 2010 Google Corporation, with Reserved Font Arimo, Tinos and Cousine; 2012 Red Hat, Inc., with Reserved Font Name Liberation | `https://github.com/liberationfonts/liberation-fonts`, release 2.1.5 | `f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1` |
+
+Liberation has Reserved Font Names, so its file is shipped as released: no subset, no edit. The tokens use no italic
+and no bold of the code face, so no italic and no `Bold` file is shipped.
 
 ## Blue Archive review
 

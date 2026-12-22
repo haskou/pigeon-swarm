@@ -30,8 +30,10 @@ use crate::text::first_run::ready as key;
 use crate::text::spoken::SpokenWords;
 
 /// A number or an id of groups apart by a space, for a screen reader: every group spelled one
-/// character at a time with the words of `words`, with a pause between groups.
-pub(super) fn spoken(number: &str, words: &SpokenWords) -> String {
+/// character at a time with the words of `words`, with a pause between groups. Every screen
+/// that reads a number or an id aloud uses this one function.
+#[must_use]
+pub fn spoken(number: &str, words: &SpokenWords) -> String {
     number
         .split_whitespace()
         .map(|group| spell_group(group, words).as_str().to_owned())

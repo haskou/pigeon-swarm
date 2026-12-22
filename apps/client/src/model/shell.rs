@@ -27,16 +27,19 @@ use crate::port::chat::{
     PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
     StartReport, Trust, TypedNumber,
 };
-use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode, SavedNode};
+use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::{AccountNumber, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::text::Language;
 
+pub mod account;
 pub mod add;
 pub mod alias;
 pub mod card;
 pub mod contacts;
 pub mod conversation;
 pub mod details;
+pub mod devices;
 pub mod erase;
 pub mod full;
 pub mod keep;
@@ -63,6 +66,7 @@ pub use conversation::{
     Sends,
 };
 pub use details::{Details, Number};
+pub use devices::DevicesPage;
 pub use erase::Erase;
 pub use full::Full;
 pub use keep::{Choice, Form, KeepPage, Read, Save};
@@ -138,6 +142,11 @@ pub struct Shell {
     pub settings: Option<KeepPage>,
     /// The Nodes page of the settings: what it shows while it is open.
     pub nodes: NodesPage,
+    /// The Devices page of the settings: what it shows while it is open.
+    pub devices: DevicesPage,
+    /// The account number the first run gave this shell, for the Account page:
+    /// `None` when the first run kept none.
+    pub account_number: Option<AccountNumber>,
     /// The account is being locked: every press is refused until the answer.
     pub locking: bool,
 }
@@ -287,6 +296,8 @@ pub enum UserEvent {
         /// The box was ticked.
         ticked: bool,
     },
+    /// "Try again" on the Devices page, after the devices could not be read.
+    DevicesRetryPressed,
     /// A language was chosen on the language page, and the place that keeps
     /// the choice answered: `kept` is whether the write worked.
     LanguageKept {
@@ -449,6 +460,13 @@ pub enum PortAnswer {
         op: Op,
         /// The node that answered, or why not.
         answer: Result<ReachedNode, NodeRefusal>,
+    },
+    /// The answer of `own_devices` of the operation `op`.
+    DevicesLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The devices of the account, or why not.
+        answer: Result<Vec<DeviceRow>, DevicesFault>,
     },
     /// The answer of `save_node` of the operation `op`.
     NodeSaved {
@@ -636,6 +654,12 @@ pub enum ShellEffect {
         /// The node the person was shown.
         node: ReachedNode,
     },
+    /// Read the devices of the account: the port call `own_devices`. The
+    /// answer comes back with `op`.
+    LoadDevices {
+        /// The operation.
+        op: Op,
+    },
     /// Lock the app: the port call `lock`.
     Lock,
     /// The account is closed and the shell is the one of a new window: the
@@ -702,7 +726,18 @@ impl Shell {
             deleted: None,
             settings: None,
             nodes: NodesPage::closed(),
+            devices: DevicesPage::Closed,
+            account_number: None,
             locking: false,
+        }
+    }
+
+    /// This shell with the account number the first run gave it.
+    #[must_use]
+    pub fn with_account_number(self, number: Option<AccountNumber>) -> Self {
+        Self {
+            account_number: number,
+            ..self
         }
     }
 
@@ -795,6 +830,7 @@ impl Shell {
             UserEvent::NodeNewPressed => nodes::ask_new(self),
             UserEvent::NodeKeepPressed => nodes::keep_saved(self),
             UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
+            UserEvent::DevicesRetryPressed => devices::retry(self),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
         }
     }
@@ -847,6 +883,7 @@ impl Shell {
             PortAnswer::NodeRead { op, answer } => nodes::read(self, op, answer),
             PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
             PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
+            PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
             PortAnswer::NodeSaved { op, answer } => nodes::saved(self, op, answer),
             PortAnswer::Locked => lock::locked(self),
         }

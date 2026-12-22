@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings pages: the privacy page with its message history card, the
-//! language page and the Nodes page (`nodes`).
+//! language page, the Nodes page (`nodes`), the Account page (`account`) and
+//! the Devices page (`devices`).
 //!
-//! Three pages exist, Privacy, Language and Nodes; the other pages of the menu
-//! are one not-built marker. The card shows how full the history is, and one
-//! form with the choice (keep every message, or the newest ones of each chat)
-//! and the number. The form is read when Save is pressed, so a number out of
-//! range is refused on the page, under the field, and nothing is asked of the
-//! account library. A retention that deletes messages asks first.
+//! Five pages exist; the other pages of the menu are one not-built marker. The
+//! privacy card shows how full the history is, and one form with the choice
+//! (keep every message, or the newest ones of each chat) and the number. The
+//! form is read when Save is pressed, so a number out of range is refused on
+//! the page, under the field, and nothing is asked of the account library. A
+//! retention that deletes messages asks first.
 //!
 //! The number field is hidden by the style sheet while "Keep every message"
 //! is chosen; with no style sheet it is always shown.
 
 use dioxus::prelude::*;
 
+use super::account::AccountView;
+use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
 use super::nodes::{NodesView, UseNewDialog, form_open};
 use super::{Desk, Fixed};
@@ -24,10 +27,14 @@ use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::radio::{ChoiceCard, RadioCard};
 use crate::components::texts::texts;
+use crate::model::shell::account::OwnUsername;
 use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
-use crate::model::shell::{Choice, KeepPage, LanguageNote, NodesPage, Page, Read, Save};
+use crate::model::shell::{
+    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, Read, Save,
+};
+use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::Language;
@@ -50,10 +57,33 @@ const LIMITS: Limits = Limits {
     max: KEEP_MAX as u64,
 };
 
+/// What the pages of the settings that are not the privacy page show, besides
+/// the state of the settings itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages {
+    /// The Nodes page.
+    pub nodes: NodesPage,
+    /// The Devices page.
+    pub devices: DevicesPage,
+    /// The account number, for the Account page.
+    pub number: Option<AccountNumber>,
+    /// The own username, for the Account page.
+    pub username: OwnUsername,
+    /// The protection of this device, for the Devices page.
+    pub tier: Option<Tier>,
+}
+
 /// The settings page over the whole shell, with the state `settings` of its
 /// pages.
 #[component]
-pub fn SettingsPage(settings: KeepPage, nodes: NodesPage) -> Element {
+pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
+    let Pages {
+        nodes,
+        devices,
+        number,
+        username,
+        tier,
+    } = pages;
     let words = texts();
     let confirming = match settings.save {
         Save::Confirming(keep) => Some(keep.rows()),
@@ -63,6 +93,8 @@ pub fn SettingsPage(settings: KeepPage, nodes: NodesPage) -> Element {
     let page = settings.page;
     let question = nodes.dialog.clone();
     let title = match settings.page {
+        Page::Account => words.plain(page::MENU_ACCOUNT),
+        Page::Devices => words.plain(page::MENU_DEVICES),
         Page::Privacy => words.plain(page::MENU_PRIVACY),
         Page::Language => words.plain(choice::PAGE_TITLE),
         Page::Nodes if form_open(&nodes) => words.plain(node_key::USE_ANOTHER),
@@ -82,6 +114,12 @@ pub fn SettingsPage(settings: KeepPage, nodes: NodesPage) -> Element {
             main { class: "settings-main", "inert": inert(behind_dialog),
                 h1 { class: "settings-title", "{title}" }
                 match settings.page {
+                    Page::Account => rsx! {
+                        AccountView { number, username }
+                    },
+                    Page::Devices => rsx! {
+                        DevicesView { devices, tier }
+                    },
                     Page::Privacy => rsx! {
                         Card { settings }
                     },
@@ -107,17 +145,27 @@ pub fn SettingsPage(settings: KeepPage, nodes: NodesPage) -> Element {
     }
 }
 
-/// The menu: the privacy page and the language page are the ones that exist.
+/// The menu: the pages that exist are links, the others are not built yet.
 #[component]
 fn Menu(current: Page) -> Element {
     let words = texts();
-    let others = [page::MENU_ACCOUNT, page::MENU_DEVICES, page::MENU_SECURITY];
+    let others = [page::MENU_SECURITY];
     let last = [page::MENU_NETWORKS];
     rsx! {
         nav { class: "settings-items",
             p { class: "settings-heading", "{words.plain(choice::MENU_HEADING)}" }
             // Not built yet: the other pages of the settings.
             Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
+            PageItem {
+                label: words.plain(page::MENU_ACCOUNT),
+                control: ShellControl::PageAccount,
+                on: current == Page::Account,
+            }
+            PageItem {
+                label: words.plain(page::MENU_DEVICES),
+                control: ShellControl::PageDevices,
+                on: current == Page::Devices,
+            }
             for item in others {
                 button {
                     r#type: "button",
@@ -152,6 +200,8 @@ fn Menu(current: Page) -> Element {
                 on: current == Page::Nodes,
             }
         }
+        Fixed { control: ShellControl::PageAccount }
+        Fixed { control: ShellControl::PageDevices }
         Fixed { control: ShellControl::PagePrivacy }
         Fixed { control: ShellControl::PageLanguage }
         Fixed { control: ShellControl::PageNodes }

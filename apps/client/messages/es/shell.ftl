@@ -65,7 +65,7 @@ shell-notice-unnamed-text = No se conserva cuando cierras la aplicación. Para h
 
 shell-not-built-full-handle = Buscar por nombre de usuario completo
 shell-not-built-publish-flow = Publicar tu nombre de usuario
-shell-not-built-settings-pages = Tu cuenta, dispositivos, seguridad y redes
+shell-not-built-settings-pages = Seguridad y recuperación, y tus redes
 shell-not-built-previews = El último mensaje y la hora de cada chat
 shell-not-built-unreadable-reset = Restablecer un contacto que no se puede leer
 shell-not-built-requests = Solicitudes de mensajes
@@ -366,3 +366,27 @@ shell-not-built-nodes-file = Elegir el archivo que contiene la dirección de un 
 shell-not-built-nodes-admin = Administrar un nodo que gestionas tú
 shell-not-built-nodes-closed = Avisar de que un nodo no acepta cuentas nuevas, cuando lo eliges como nodo de entrada
 shell-not-built-nodes-banner = Avisarte en cualquier pantalla, no solo aquí, cuando responde un nodo distinto
+
+# Las páginas de cuenta y dispositivos de los ajustes.
+shell-account-handle-label = Nombre de usuario
+shell-account-handle-none = Ningún nombre de usuario publicado
+shell-account-handle-by-name = Cualquiera puede encontrarte con este nombre
+shell-account-handle-full-only = Solo quien tenga tu nombre de usuario completo puede encontrarte
+shell-account-handle-withdrawn = No publicado
+shell-account-number-missing = Tu número de cuenta no está disponible ahora. Bloquea Pigeon Swarm y desbloquéalo de nuevo para verlo.
+shell-devices-intro = Estos dispositivos pueden usar tu cuenta. Cada uno guarda su clave de una forma distinta.
+shell-devices-loading = Leyendo tus dispositivos
+shell-devices-empty = Todavía no hay dispositivos en la lista de tu cuenta en este dispositivo.
+shell-devices-this-device = Este dispositivo
+shell-devices-fingerprint = Huella
+shell-devices-state-standby = En espera
+shell-devices-state-revoked = Revocado
+shell-devices-state-removed = Quitado
+shell-devices-remove-here = Para quitar este dispositivo, usa otro dispositivo vinculado.
+shell-devices-remove = Quitar
+shell-devices-link = Vincular un dispositivo
+shell-devices-not-read-title = No se han podido leer tus dispositivos
+shell-devices-store-text = Pigeon Swarm no ha podido leer los datos guardados en este dispositivo. Inténtalo de nuevo. Si sigue pasando, comprueba que este dispositivo tiene espacio libre.
+shell-not-built-link-device = Vincular un dispositivo nuevo
+shell-not-built-remove-device = Quitar un dispositivo
+shell-not-built-device-linked-notice = El aviso de que se vinculó un dispositivo nuevo a tu cuenta

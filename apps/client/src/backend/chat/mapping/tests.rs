@@ -8,16 +8,16 @@ use std::io;
 use pigeon_sdk::handle::{PublicationState, TypedSafetyNumberError};
 use pigeon_sdk::profile::username::UsernameError;
 use pigeon_sdk::{
-    ContactTrust, ContactTrustState, HandleError,
+    ContactCardError, ContactTrust, ContactTrustState, HandleError,
     error::{SdkError, TransportError, TrustError},
 };
 
 use super::{
     InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, listed_trust,
-    number_fault, start_fault, trust, trust_read, typed_number_fault,
+    number_fault, paste_fault, start_fault, trust, trust_read, typed_number_fault,
 };
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, PasteFault, StartFault, Trust,
 };
 
 fn cause() -> io::Error {
@@ -491,5 +491,25 @@ mod talk {
         );
         assert_eq!(fold_copies(&[Copy::Unread], Delivery::Sent), Delivery::Sent);
         assert_eq!(fold_copies(&[], last), last);
+    }
+}
+
+#[test]
+fn every_refusal_of_the_card_reader_has_its_fault() {
+    let rows = [
+        (ContactCardError::TooLarge, PasteFault::TooLarge),
+        (ContactCardError::Truncated, PasteFault::Truncated),
+        (ContactCardError::UnknownVersion, PasteFault::UnknownVersion),
+        (ContactCardError::InvalidCount, PasteFault::InvalidCount),
+        (ContactCardError::TrailingBytes, PasteFault::TrailingBytes),
+        (ContactCardError::WrongPrefix, PasteFault::NotACard),
+        (ContactCardError::InvalidSymbol, PasteFault::NotACard),
+        (ContactCardError::InvalidEncoding, PasteFault::NotACard),
+        (ContactCardError::InvalidAddressLength, PasteFault::Unusable),
+        (ContactCardError::InvalidAddress, PasteFault::Unusable),
+        (ContactCardError::DuplicateNode, PasteFault::Unusable),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(paste_fault(error), fault, "{error:?}");
     }
 }

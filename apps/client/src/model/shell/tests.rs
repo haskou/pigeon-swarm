@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The shell model: one test per row of its table, one per refusal.
 
+mod account;
 mod add;
 mod alias;
 mod card;
 mod composer;
 mod contacts;
 mod conversation;
+mod devices;
 mod dialog;
 mod erase;
 mod full;
@@ -22,7 +24,7 @@ mod texts;
 mod time;
 mod verify;
 
-use super::{Op, Outcome, Refusal, Shell, ShellEffect, ShellEvent};
+use super::{Op, Outcome, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent};
 use crate::port::chat::{ContactPage, StartReport};
 use crate::port::doubles::chat::{contact, me};
 
@@ -49,6 +51,16 @@ fn reload(shell: &Shell) -> ShellEffect {
     ShellEffect::LoadContacts {
         keep: shell.contacts.rows.len(),
     }
+}
+
+/// The press of `event`.
+fn user(event: UserEvent) -> ShellEvent {
+    ShellEvent::User(event)
+}
+
+/// The answer `answer`.
+fn port(answer: PortAnswer) -> ShellEvent {
+    ShellEvent::Port(answer)
 }
 
 /// Applies `event`, which must be taken, and gives its effect.

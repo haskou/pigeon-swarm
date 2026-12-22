@@ -9,6 +9,7 @@ use crate::port::chat::{
     AddFault, CardFault, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
     NumberFault, PasteFault, SendFault, StartFault, Trust,
 };
+use crate::port::devices::DevicesFault;
 use crate::port::space::{ClearFault, KeepFault};
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
@@ -146,6 +147,12 @@ every_variant!(KEEP_FAULTS: KeepFault = [
     KeepFault::Unclassified,
 ]);
 
+every_variant!(DEVICES_FAULTS: DevicesFault = [
+    DevicesFault::Store,
+    DevicesFault::Closed,
+    DevicesFault::Unclassified,
+]);
+
 every_variant!(FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
 
 every_variant!(TRUSTS: Trust = [
@@ -178,5 +185,6 @@ fn every_list_has_each_variant_once() {
     distinct(ADD_FAULTS);
     distinct(NUMBER_FAULTS);
     distinct(CARD_FAULTS);
+    distinct(DEVICES_FAULTS);
     distinct(TRUSTS);
 }

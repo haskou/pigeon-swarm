@@ -4,8 +4,8 @@
 //!
 //! [`OpenedAccount::open_in`] opens the profile with the password alone and reads, in one place,
 //! how far its account came. A profile whose first records no node confirmed (never signed, or
-//! signed and kept) opens as an [`UnfinishedProfile`], which can only be read for its state and
-//! sent again; a restore whose keys were not published opens as
+//! signed and kept) opens as an [`UnfinishedProfile`], which can only be read for its state, sent
+//! again or, when it was never signed, removed; a restore whose keys were not published opens as
 //! [`OpenedAccount::RestoreKeysNotPublished`], with no profile in it. Only a [`ConfirmedProfile`]
 //! starts a session ([`Handle::spawn_confirmed`](crate::Handle::spawn_confirmed)), so a front end
 //! that treats an unfinished account as a normal one does not compile.
@@ -23,7 +23,7 @@ use crate::{
     error::SdkError,
     port::DirectoryConnector,
     profile::{
-        Profile, ProfileError, Protection, RestoreStanding, TryAnyway,
+        Profile, ProfileError, ProfileRemoved, Protection, RestoreStanding, TryAnyway,
         environment::ProfileEnvironment,
         pending_publication::{FirstPublication, kept_publication_failure},
     },
@@ -140,7 +140,8 @@ pub enum UnfinishedState {
 }
 
 /// A profile whose first records no node confirmed. It gives its state and sends the kept first
-/// records again; it starts no session, opens no mailbox and links no device.
+/// records again, or removes a profile that was never signed; it starts no session, opens no
+/// mailbox and links no device.
 ///
 /// The lock of the profile is held from the open until this value, or the future of
 /// [`UnfinishedProfile::resend`], is dropped. A dropped future closes the profile: the password
@@ -192,6 +193,36 @@ impl UnfinishedProfile {
             profile: Self { profile, state },
             error,
         }
+    }
+
+    /// Removes this profile from the disk: the database, its side files, the key file, the
+    /// locators and its item in the key store. Only for a profile whose first records were never
+    /// signed ([`UnfinishedState::NotSigned`]) and that holds nothing but what the creation of an
+    /// account writes. Both are read again from the profile here. Nothing can be undone: the
+    /// caller asks the user first. No password is asked, this value was opened with it.
+    ///
+    /// "Never signed" is what this profile knows. An older copy of the folder that was put back,
+    /// and a profile made again from the seed of an account that exists, read the same: the
+    /// account is then restored from its seed, so tell the user to keep the seed (ADR 0014
+    /// section 2.9.1).
+    ///
+    /// A copy of the folder names the same item of the key store, and another copy of the folder
+    /// may be a published account. When that item was the second factor of the profile, the copy
+    /// does not open after this call, even with the right password.
+    ///
+    /// The lock is held from the open to the last removal. The profile is closed after the call,
+    /// whatever the answer.
+    ///
+    /// # Errors
+    /// With no file changed: [`ProfileError::NotNeverSigned`] for another state,
+    /// [`ProfileError::NotOnlyACreation`] for a profile that holds more or less than a creation
+    /// writes or is not the first device, [`ProfileError::StoredRecordMalformed`] or
+    /// [`ProfileError::Store`] for a record that cannot be read, and [`ProfileError::Store`] with
+    /// `KeyStoreNotReady` while the key store cannot answer. [`ProfileError::Store`] with `Io`
+    /// when a file cannot go: the key file is then kept, and the profile opens again or
+    /// [`Profile::remove_in`] finishes the removal.
+    pub fn remove_never_signed(self) -> Result<ProfileRemoved, ProfileError> {
+        self.profile.remove_never_signed()
     }
 }
 

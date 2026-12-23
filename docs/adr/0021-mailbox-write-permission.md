@@ -457,13 +457,17 @@ validly signed record (the owner, or a node that holds the registration) can obs
   signature over a version the node already holds is other bytes, which the node refuses with `DENIED`; the owner would
   answer by rotating, which retires the write key and every grant held for it (section 2.6.1). A device therefore records, per
   network and node, the version the node accepted, and a start registers again only when that version is not the
-  mailbox's current one. The record is `mailbox.registered.v1.<network id, hex>.<node address, hex>` in the
-  `pigeon-store` module `own_mailboxes`, with the value `format (1) = 1 | mailbox id (32) | version (8, BE)` (41
-  bytes), no secret and not sealed. It is read strictly: another length, format byte or mailbox id is refused whole
+  mailbox's current one. The node is named by the peer id that the handshake proved, not by its address, so another
+  address of the same node registers nothing and rotates nothing; a connection that names no node is an error, never
+  "not registered". The record is `mailbox.registered.v1.<network id, hex>.<peer id bytes, hex>` in the `pigeon-store`
+  module `own_mailboxes`, with the value `format (1) = 1 | mailbox id (32) | version (8, BE) | address length (1) |
+  address (1 to 255)`, no secret and not sealed: the address is the one the grants of this version name. At another
+  address of that node the device connects first, so that the handshake proves the peer id, and then only the address is
+  written again. The record is read strictly: another length, format byte or mailbox id is refused whole
   (`OwnMailboxMalformed`), never read as "not registered", because that reading would send the same version again and
-  end in a rotation. The record is written after the node accepted the version, and the transaction that moves the
-  mailbox to the next version removes the records of its network, so the move and the removal are stored together or not
-  at all.
+  end in a rotation. The record is written after the node accepted the version. The transaction that moves the
+  mailbox to the next version removes every record of its network, whatever its node part is, so the move and the removal
+  are stored together or not at all.
 
 ### 2.4 Reading
 
@@ -656,7 +660,8 @@ device therefore costs its correspondents no intro write and no grant-only messa
 It costs the new device one grant-only message through the intro queue per correspondent device (for its own mailbox)
 and the sessions it needs anyway to send; it never `Put`s these messages (section 2.16.1, item 6). The new device sends them
 at once after activation; a node refusal or an unreachable correspondent leaves the rest pending in the fan-out records
-of the activation (§3.8.10), resumed at the next open. No pace value applies.
+of the activation (§3.8.10), resumed at the next open and, while the app is open, on the waits of section 2.15
+(`rotation_retry.rs`, 60 s, doubling to 16 min).
 
 **Rules for sending and accepting a grant.**
 
@@ -702,8 +707,12 @@ this order:
    (section 2.1.1, section 2.6.1), so a different id is not a rotation, and a version number of one mailbox cannot order a different
    mailbox. v1 has no replacement of a mailbox: this matches the decision that an account does not move.
 3. A **lower** registration version than the held one is ignored (nothing is written).
-4. The **same** version with the same write key (public half) is ignored; the same version with **another** write key is
-   refused (`ReceivedGrantConflict`), because one version of one mailbox has one write key.
+4. The **same** version with the same write key (public half) and the same node address is ignored. With the same write
+   key and another address of the same node (equal peer id) the address is replaced and nothing else: the last one
+   received holds, and an old address that arrives late costs a delay and shows the mailbox to nobody, because the dial
+   proves the peer id. The same version with another node or **another** write key is refused (`ReceivedGrantConflict`),
+   because one version of one mailbox has one write key. The store parses no address: the SDK gives it the comparison
+   (`same_node`), and an address that is not canonical is the same node as nothing.
 5. A **higher** version replaces the held grant, by a compare-and-swap on the held bytes. If another handle wrote the
    record in between, the call fails (`ReceivedGrantChanged`) and the caller reads again.
 
@@ -893,10 +902,10 @@ such a record.
 
 **Module notes: `crates/store/src/grant_fanout.rs`.**
 
-The fan-out records of a linked device (ADR 0025 section 9.10, "The new device
-after the reply"; section 4.5.5): which correspondent devices the new device
-already sent its one grant-only message to, kept per carried correspondent so
-that a restart resumes the fan-out and repeats nothing.
+The fan-out records of a device (ADR 0025 section 9.10, "The new device after the
+reply"; section 4.5.5): which devices of an account it already sent the grant-only
+message of its mailbox to, kept per account so that a restart resumes the fan-out
+and repeats nothing.
 
 **Record name and layout.**
 
@@ -920,13 +929,20 @@ holds no secret and is never logged.
 
 **Who writes.**
 
-Only the activation of a linked device creates a record, once per carried
-correspondent (`add_pending_in`, inside the transaction that stores the
-carried set), so no peer can add one: there are at most as many records as
-carried correspondents. After that the fan-out only marks a device done
-(`mark_done`) or deletes the record when nothing is left (`finish`); each
-mark keeps only the entries its caller still wants, so the record never grows
-past the active devices of the correspondent times the own networks.
+The activation of a linked device creates the records (`add_pending_in`, once
+per carried correspondent), and so does the device itself (`rearm_in`), for its
+accepted correspondents and its own account, in the transaction of a rotation
+that a `DENIED` forced and in the one that records another address of the node.
+No message of a peer adds one. There are at most as many records as accepted
+correspondents, and one of the own account. `rearm_in` drops the done entries of
+the one network from a record that exists, and leaves a value that is no record
+as it is, so damage never stops a rotation. The accounts are read in the same
+transaction, so a contact deleted before does not come back. After that the
+fan-out only marks a device done (`mark_done`) or deletes the record when nothing
+is left (`finish`); each mark keeps only the entries its caller still wants, so
+the record never grows past the active devices of the correspondent times the own
+networks. The record of the own account holds one entry for each other device of
+the account and network, as the record of a contact does.
 
 **Canonical read.**
 
@@ -962,8 +978,9 @@ mailbox.own.v1.<network id, hex>                         one per (device, networ
 mailbox.write-key.v1.<mailbox id, 64 hex>.<version, 16 hex>   one per (mailbox, version)
   format (1) = 1 | WK_public (33) | sealed WK (61)                                  95 bytes
 
-mailbox.registered.v1.<network id, hex>.<node address, UTF-8 bytes in hex>
-  format (1) = 1 | mailbox id (32) | registered_version (8)                         41 bytes
+mailbox.registered.v1.<network id, hex>.<peer id bytes, hex>
+  format (1) = 1 | mailbox id (32) | registered_version (8)
+    | address length (1) | address (1 to 255)                                43 to 297 bytes
 ```
 
 - One mailbox per network (section 2.1), so the network names the
@@ -974,12 +991,13 @@ mailbox.registered.v1.<network id, hex>.<node address, UTF-8 bytes in hex>
   mailbox, and the record of `v` is deleted on its own in the transaction that
   writes `v + 1` (`advance_in`, `discard_superseded_write_key_in`).
 - The registered record (`mark_registered`, `registered_version`, which
-  refuses another length, format or mailbox) is the version the node at that
-  address accepted: one per (network, node), because a registration is local to
-  one node (sections 2.3 and 2.6); not secret, not sealed. A start
-  registers again only when it differs from the current version; `advance`
-  removes the network's records in the transaction that moves the version, and
-  the new one is recorded only after a node accepted it.
+  refuses another length, format or mailbox) is the version the node with that
+  peer id accepted, and the address the grants of the version name: one per
+  (network, node), because a registration is local to one node (sections 2.3 and
+  2.6); not secret, not sealed. A start registers again only when the version
+  differs from the current one; `advance` removes the network's records in the
+  transaction that moves the version, with no look at their node part, and the
+  new one is recorded only after a node accepted it.
 - The public halves sit in the clear beside the sealed keys because the seal
   binds each key to its mailbox id and public half (the AAD of
   `mailbox_key_wrap`): a sealed key moved to another mailbox or kind, or an
@@ -1017,11 +1035,13 @@ damaged record as "never registered": a record that is not exactly what
 this module writes, or that names another mailbox than the one asked
 about, is refused whole (`MailboxError::OwnMailboxMalformed`).
 
-The record holds no secret (the mailbox id and a version, both known to the
-node) and is not sealed. When the mailbox moves to a new version, the
-records of the older one are removed in the same transaction as the move
-(`discard_stale_registrations_in`); the new version is recorded only after
-a node accepted it (`mark_registered`).
+The record holds no secret (the mailbox id, a version and an address of the
+node, all known to the node) and is not sealed. When the mailbox moves to a new
+version, every record of its network is removed in the same transaction as the
+move (`discard_stale_registrations_in`); the new version is recorded only after
+a node accepted it (`mark_registered`). Another address of that node replaces the
+address of the record (`move_registered_with`), with the writes of the caller in
+the same transaction.
 
 Every function here takes a mailbox that `super::load` returned. A value
 built by `OwnMailbox::in_memory` was never stored, so no registration is
@@ -3246,10 +3266,12 @@ connection"): per TCP connection `Vc` x `H` + 1 MiB of frame body = 2 403 936 + 
 streams and 15 MB at the QUIC default. A stream is held for the life of the connection, polled or not (`libp2p` drives each connection in a task of its own): 10 s for the streams the node opens (class (a), the
 client answers `na`), 40 s for a request, and for the notify stream until it ends (a node that stops answering is dropped after 60 s, [ADR 0036](0036-mailbox-new-message-notice.md) rule 4). The term is linear in the connections a client holds: a `Receiver` holds three (the
 class U mailbox, the intro queue, the class N directory node), the handle holds at most `MAX_NETWORKS` = 64 of them, and the one
-running command adds at most two live connections (a directory connection kept open while a class N connection is opened, in
+running command adds at most three live connections (`messenger/contact_add.rs` asks the intro nodes of a card at the same time, and a
+card names at most `MAX_CARD_NODES` = 4 nodes, the first of which holds the mailbox and is not asked when there are more; every other command adds
+at most two, a directory connection kept open while a class N connection is opened, in
 `profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), and the re-check of the own list one for each network, side by side
-and at most `MAX_NETWORKS` at once (`RecheckSchedule::take_due`, ADR 0027 section 10), so 64 x 3 + 2 + 64 = 258 connections,
-258 x 3 452 512 B = 890 748 096 B (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC (computed).
+and at most `MAX_NETWORKS` at once (`RecheckSchedule::take_due`, ADR 0027 section 10), so 64 x 3 + 3 + 64 = 259 connections,
+259 x 3 452 512 B = 894 200 608 B (852.8 MiB) on TCP and 713 000 064 B (680.0 MiB) on QUIC (computed).
 The connections of the own nodes reach that ceiling only when the user's own nodes are hostile; contact nodes are per command. A node that holds all `Vc` streams starves the client's request
 (`TooManyStreams`, returned as a typed `TransportError`, never retried by the SDK): availability against a node the client chose,
 which can refuse the request anyway. **Rule:** every transport the client builds, the relay circuit (M2.8) and the web transports
@@ -3519,23 +3541,47 @@ warning the caller reads from `Profile::contact_trust`. The seal of each device 
 
 **`crates/sdk/src/messenger/send/fanout.rs` (the fan-out run).**
 
-The run is `Messenger::fan_out_grants`, over the fan-out records of the activation (`pigeon_store::grant_fanout`),
-which this module only reads and marks. A device linked to an account holds the write grants of the correspondents'
-devices that the provisioning carried, and has made mailboxes of its own that no correspondent can write to yet. The
-run goes per fan-out record in ascending order of the carried account, per device in ascending order of device id.
-First sight: the `IdentityDoc` must name exactly the carried account before any signature is checked, then the
-`DeviceList` follows and the contact rules store both as a contact that is unverified when it is new (a held contact
-keeps its own trust); no trust comes from the existing device, and the correspondent record the carrier wrote is the
-authority to send. A record or list that is refused leaves the fan-out record pending and the run goes on with the
-next account. A device of which this device holds no carried grant for the network gets nothing (no bundle fetch, no
-intro); one already recorded done is skipped. The seal is `Profile::seal_grant_only_for_device` (the send gate, rule
-R4 and the session floor of ADR 0012 section 10.5 apply as to any message). The blob is sealed at the intro size and
-left in the device's intro queue at the class N node of the roles; it is never `Put` (section 2.16.1, item 6), and the carried grant only decides which devices get a message. The device is recorded done only
-after a node stored the blob; a crash between the answer and the mark repeats one message on the
-session the first one started (no second one-time prekey). Any other refusal of a node leaves that device pending and
-the run goes on; a transport error or no answer ends the run, the rest stays pending, the next open resumes, and no
-pace value applies. The record of an account is deleted when no device has a message left to send
-(`Profile::fanout_outstanding`).
+The run is `Messenger::fan_out_grants`, over the fan-out records (`pigeon_store::grant_fanout`), which this module only
+reads and marks. Two causes leave them: a device linked to an account holds the write grants of the correspondents'
+devices that the provisioning carried, and has made mailboxes of its own that no correspondent can write to yet; and a
+rotation that a `DENIED` forced, or another address of the node, leaves every contact and every other device of the
+account with an old grant. (A rotation of a round tells of itself, through its own queue.) The run goes per fan-out
+record in ascending order of the account, per device in ascending order of device id. An account that still has unsent
+copies in the outbox waits for a later run: those copies carry the older grant, and the last one received holds. The
+`DeviceList` of a held contact is learned as in a round (`Profile::learn_contact_list`), which looks for the contact
+again after the fetch, so one that was deleted meanwhile stays deleted. First sight of a carried account that is no
+contact yet: the `IdentityDoc` must name exactly the carried account before any signature is checked, then the
+`DeviceList` follows and the contact rules store both as an unverified contact; no trust comes from the existing device,
+and the correspondent record the carrier wrote is the authority to send. A list of a held contact that is refused leaves
+the held one in use, as in a round; a refused record or list of a carried account leaves the fan-out record pending, and
+the run goes on with the next account. A device of which this device holds no carried grant for the network gets nothing
+(no bundle fetch, no intro); one already recorded done is skipped. The seal is `Profile::seal_grant_only_for_device`
+(the send gate, rule R4 and the session floor of ADR 0012 section 10.5 apply as to any message). The blob is sealed at
+the intro size and left in the device's intro queue at the nodes that a send to the held contact uses
+(`Messenger::target_of_contact`, item 4 of section 2.16.1; the class N node of the roles for an account that is no
+contact yet); it is never `Put` (section 2.16.1, item 6), and the grant held only decides which devices get a message: a
+contact device whose grant this device does not hold is not told. It learns the grant with the next message this device
+sends it, or with the answer to a message of its own that comes through the intro queue (section 2.7.1); until then its
+`Put` to an old address that is dead waits until its age limit. The device is recorded done only after a node stored the
+blob, and only when the version of the own mailbox and the node its grant names are still those read before the seal;
+else the run stops, and the next one tells of the new grant. A crash between the answer and the mark repeats one message
+on the session the first one started (no second one-time prekey). Each other device of the account gets the message of
+the sibling step of a round, at the class N node of the roles, and is recorded done alone, so a device that is refused
+never makes the others get theirs again. The record of an account is deleted when no device has a message left to send
+(`Profile::fanout_outstanding`, `Profile::siblings_are_told`); a contact deleted during a run has no record any more and
+is passed over. `Messenger::publish_inbox` makes a run and waits for it, the next open resumes, and
+`Messenger::run_due_rotations` makes one at its end. One run at a time.
+
+A run ends at the first node that does not answer, so the open waits for one such node at most. The next tick goes on
+with the account the run ended at; the rest of a run that an open made while the network waits goes on when that wait is
+over. When every account had its turn and somebody is left, the network waits: 60 s, doubling to 16 min
+(`retry::RetrySchedule::PRODUCTION`), in memory. A silent node is not asked again before that wait is over, also when
+another node of the same contact refused. A device that a node refused stays pending and is asked once for each wait and
+each open of the inbox, and once more for each silent node of the same contact (at most 3), as long as the app is open.
+It is not passed over as in a round: a node gives one answer for a device it does not serve and for a source prefix with
+no ticket left (section 2.7), so with 20 tickets at once every contact after the first 20 would not be told before the
+next open. A `DENIED` inside a rotation round arms these records too, so a device can then be told twice, by the round
+and by this run; both messages carry the current grant.
 
 **`crates/sdk/src/registration/rotation_retry.rs` (the retry of a rotation `Register`).**
 
@@ -3647,7 +3693,7 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    these.
 2. **The grant names the node.** One function (`mailbox_node`) names the node of every grant the device seals: the node
    of this run that reads the mailbox (`NodeRoles::own`, the class U node, 2.13), when the registration record of that
-   node holds the current registration version and its address is canonical (item 3). The rotation grants, the grants
+   node (named by its peer id, 2.3) holds the current registration version and its address is canonical (item 3). The rotation grants, the grants
    a contact gets with a text or a grant-only message, the grants of the linking bundle and the registration of a new
    device's mailboxes all call it. A mailbox with no such node has nothing to grant: the send gate refuses the
    grant with its own reason (`NoMailboxNode`, row W10), and the linking bundle is not sent. A second node that holds
@@ -3665,6 +3711,7 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    registrations and of message blobs between the nodes of a swarm (milestone M2.5, before Gate M2). **Pin (today's
    behaviour):** `a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_reaches_the_new_node`
    (`crates/sdk/src/profile/sessions/first_message/tests/sessions/synthesized_target.rs`).
+   Another address of the same node is not a move: the registration stays, and the grant takes the new address (2.3).
 3. **Canonical form of the node.** The field is 1 to 255 bytes (`MAX_GRANT_NODE_LEN`), checked against the length of
    the record before the node is read (2.5.3). The crypto layer checks only the length; one check in the SDK
    (`linking_code::canonical_address`) decides that the bytes are a node address: they parse, re-encode to exactly the
@@ -3673,8 +3720,8 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    grant is unchanged, no answer (row W10) is minted for it, the error is typed (`MailboxError::ReceivedGrantMalformed`),
    and nothing is logged. A carried grant (the linking provisioning, sent by a device of the same account) that fails it
    refuses the whole activation with the same typed error and stores nothing. A grant of the same network,
-   mailbox and version as the held one that names another node or carries another key is refused the same way
-   (`ReceivedGrantConflict`); a higher version replaces the held grant and
+   mailbox and version as the held one that names another node (another peer id) or carries another key is refused the
+   same way (`ReceivedGrantConflict`); another address of the same node replaces the held address (2.5.1, rule 4); a higher version replaces the held grant and
    names its node; a lower version is ignored. The stored record carries the node (format 3); an older format is
    refused.
 4. **The messaging target.** The send family (`Messenger::send`, `accept`, `resend_queued`, `confirm_senders`,
@@ -3724,7 +3771,10 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    or the delete of the contact replaces or removes the row without reading it. The kept nodes change no key, trust state,
    device list or correspondent, are never a `Put` node or a node of this device, and appear in no log line and no error.
    They are stored as addresses only: each dial passes the dial filter as one of an address that someone else wrote,
-   unless the person typed that address on this device. A kept node that later answers with records the client refuses makes
+   unless the person typed that address on this device. An address that the filter refuses and that names the one node
+   the person typed is dialled at the typed address, by the add, a send, a `Put` with a grant and a kept node alike; the row
+   keeps the address of the card, the own node sees the lookup of that contact, and split roles and two public
+   spellings of one node are not covered. A kept node that later answers with records the client refuses makes
    each send, resend and confirm of the contact fail with an error: the text is not kept and no other node is asked, until
    the user adds the contact again.
    They are not sent to a linked device, which asks its own directory node until the card is added there, and they are not
@@ -3735,9 +3785,9 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    is read from the grant at every attempt, not from the copy. A held contact is therefore not throttled by the intro
    limits of 2.7.1: a send to it is a `Put` while a grant is held, and the intro queue is used only without a grant and
    to recover from `DENIED`.
-6. **The fan-out, the rotation and the intro answer use the intro queue.** The fan-out of a linked device seals each
-   grant-only message at the intro size and leaves it in the device's intro queue at the class N node of the roles; a
-   carried grant only decides which devices get one. The rotation's grant queue delivers through
+6. **The fan-out, the rotation and the intro answer use the intro queue.** The fan-out of a device (2.15) seals each
+   grant-only message at the intro size and leaves it in the intro queue of the contact's device, at the nodes of item 4;
+   a grant held only decides which devices get one. The rotation's grant queue delivers through
    `Messenger::deliver_grant_by_intro`, which takes intro nodes only and has no `Put` arm. The round only collects the
    device ids and the network (`RotationGrantMessage` carries no blob); the intro route seals each message once at the
    intro size, and passes over a device that cannot be sealed for. The answer to an accepted correspondent's intro message

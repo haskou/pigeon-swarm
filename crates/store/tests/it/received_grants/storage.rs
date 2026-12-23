@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Storing a received grant: the layout, replacement by a higher version and the canonical names.
 
-use super::support::{fresh_mailbox_id, record_name, sender};
+use super::support::{fresh_mailbox_id, record_name, sender, store};
 use crate::mailbox_common::{
     error_of, file_contains, network, new_database, real_keys, received_grant, received_grant_at,
     reopen,
 };
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load, store,
+    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load,
 };
 
 #[test]

@@ -7,7 +7,10 @@ use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey}
 use pigeon_proto::identity_records::NetworkId;
 
 use super::Profile;
-use crate::{identifiers::NetworkId as SdkNetworkId, mailbox_vault::MailboxVault as _};
+use crate::{
+    identifiers::NetworkId as SdkNetworkId,
+    mailbox_vault::{MailboxVault as _, RegisteredAt as _},
+};
 
 /// Stores an own mailbox of `profile` in the network `network`, with its first
 /// write key, as the registration of a network leaves it: the rotation
@@ -37,7 +40,7 @@ pub(crate) fn register_at_the_test_node(profile: &Profile, network: &NetworkId) 
         .unwrap()
         .expect("the mailbox was made");
     profile
-        .mark_registered(&stored, crate::test_profile_net::ADDRESS_ONE)
+        .mark_at(&stored, crate::test_profile_net::ADDRESS_ONE)
         .unwrap();
     profile.note_reading_node(network, crate::test_profile_net::ADDRESS_ONE);
 }

@@ -1,93 +1,192 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record of which registration version a node accepted for an own mailbox (ADR 0021
-//! sections 2.3 and 2.6; layout in [`super`]).
+//! The record of which registration version a node accepted for an own mailbox, and of the address
+//! the grants of that version name (ADR 0021 sections 2.3 and 2.6; layout in [`super`]).
 //!
 //! A registration is local to one node, so a mailbox read from two nodes has two records. The
-//! record decides whether a start registers again: a fresh signature over a version the node
-//! already holds is other bytes, which the node refuses, and the owner would answer with a
-//! rotation that retires the write key and every grant held for it. A device therefore never
-//! sends one version twice and never reads a damaged record as "never registered": a record
-//! that is not exactly what this module writes, or names another mailbox, is refused whole
-//! ([`MailboxError::OwnMailboxMalformed`]).
-//! The record holds no secret and is not sealed. Records of an older version go in the
-//! transaction that moves the mailbox ([`discard_stale_registrations_in`]); the new one is
-//! recorded only after a node accepted it ([`mark_registered`]). A mailbox built by
-//! [`OwnMailbox::in_memory`] was never stored and records nothing
+//! node is named by the peer id its handshake proved, so another address of it finds the same
+//! record. The record decides whether a start registers again: a fresh signature over a version
+//! the node already holds is other bytes, which the node refuses, and the owner would answer with
+//! a rotation that retires the write key and every grant held for it. A device therefore never
+//! sends one version twice and never reads a damaged record as "never registered": a value that
+//! is not exactly what this module writes, or names another mailbox, is refused whole
+//! ([`MailboxError::OwnMailboxMalformed`]). The record holds no secret and is not sealed. Records
+//! of an older version go in the transaction that moves the mailbox
+//! ([`discard_stale_registrations_in`]); the new one is written only after a node accepted it
+//! ([`mark_registered`]). A mailbox built by [`OwnMailbox::in_memory`] records nothing
 //! ([`MailboxError::OwnMailboxNotStored`]). Notes: ADR 0021 section 2.5.3, `registered.rs`.
 
 use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::hex;
-use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_crypto::write_grant::GrantNode;
+use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use pigeon_proto::mailbox_id::MAILBOX_ID_BYTES;
 
 use super::OwnMailbox;
 use super::records::{layout, malformed};
-use crate::database::{Database, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
-use crate::mailbox_names::{FORMAT, VERSION_LEN, network_hex};
-use crate::record_hex::unhex;
+use crate::mailbox_names::{FORMAT, network_hex};
 
 /// The prefix of the name of a registered record; the network id in hex, a dot
-/// and the node address in hex follow.
+/// and the peer id bytes of the node in hex follow.
 const REGISTERED_PREFIX: &str = "mailbox.registered.v1.";
-/// Length of a registered record: format, mailbox id, version.
-const REGISTERED_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN;
 
-/// The name of the record of `network` at the node `node_address`.
-fn registered_name(network_hex: &str, node_address: &str) -> String {
-    format!(
-        "{REGISTERED_PREFIX}{network_hex}.{}",
-        hex::encode(node_address.as_bytes())
-    )
+/// What this device recorded of a node that accepted a version of an own
+/// mailbox. Public data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedVersion {
+    version: u64,
+    address: GrantNode,
 }
 
-/// The version of `mailbox` that the node at `node_address` accepted, as far as
-/// this device recorded it, or `None` when none was (never registered there, or
+impl AcceptedVersion {
+    /// `version`, accepted by a node reached at `address`.
+    #[must_use]
+    pub const fn new(version: u64, address: GrantNode) -> Self {
+        Self { version, address }
+    }
+
+    /// The accepted version.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The address of the node that the grants of this version name.
+    #[must_use]
+    pub const fn address(&self) -> &GrantNode {
+        &self.address
+    }
+
+    /// The value of a registered record of `mailbox`.
+    fn encode(&self, mailbox: &OwnMailbox) -> Vec<u8> {
+        let mut out = RecordWriter::new(FORMAT);
+        out.put(mailbox.mailbox_id().as_bytes());
+        out.put_u64(self.version);
+        // A `GrantNode` is 1 to 255 bytes, so its length byte cannot fail.
+        out.put_u8(u8::try_from(self.address.as_bytes().len()).unwrap_or(u8::MAX));
+        out.put(self.address.as_bytes());
+        out.finish()
+    }
+
+    /// The registered record `stored` of `mailbox`, read strictly.
+    fn decode(stored: &[u8], mailbox: &OwnMailbox) -> Result<Self, StoreError> {
+        let mut reader = RecordReader::open(stored, FORMAT).map_err(layout)?;
+        if reader.array::<MAILBOX_ID_BYTES>().map_err(layout)? != *mailbox.mailbox_id().as_bytes() {
+            return Err(malformed());
+        }
+        let version = reader.u64().map_err(layout)?;
+        let address =
+            GrantNode::new(reader.prefixed_u8().map_err(layout)?).map_err(|_| malformed())?;
+        reader.finish().map_err(layout)?;
+        Ok(Self { version, address })
+    }
+}
+
+/// The start of the name of every registered record of the network of `mailbox`.
+/// It ends in a dot, which hex has not, so no other network starts with it.
+fn network_prefix(mailbox: &OwnMailbox) -> String {
+    format!("{REGISTERED_PREFIX}{}.", network_hex(mailbox.network()))
+}
+
+/// The name of the record of `mailbox` at the node whose peer id is
+/// `node_peer_id`: 1 to 255 bytes, else [`MailboxError::OwnMailboxMalformed`].
+fn registered_name(mailbox: &OwnMailbox, node_peer_id: &[u8]) -> Result<String, StoreError> {
+    if !(1..=MAX_NODE_PEER_ID_BYTES).contains(&node_peer_id.len()) {
+        return Err(malformed());
+    }
+    Ok(network_prefix(mailbox) + &hex::encode(node_peer_id))
+}
+
+/// The version of `mailbox` that the node of `node_peer_id` accepted and the
+/// address recorded with it, or `None` when none was (never registered there, or
 /// a crash before the record was written).
 ///
 /// # Errors
 ///
 /// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
 /// is read); [`MailboxError::OwnMailboxMalformed`] when the record is not exactly
-/// what [`mark_registered`] writes (format byte, exact length) or names another
-/// mailbox; [`StoreError::BackendFault`].
+/// what [`mark_registered`] writes or names another mailbox, or for a peer id
+/// that is not 1 to 255 bytes; [`StoreError::BackendFault`].
 pub fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
-    node_address: &str,
-) -> Result<Option<u64>, StoreError> {
+    node_peer_id: &[u8],
+) -> Result<Option<AcceptedVersion>, StoreError> {
     require_stored(mailbox)?;
-    let name = registered_name(&network_hex(mailbox.network()), node_address);
-    let Some(stored) = database.get(&name)? else {
-        return Ok(None);
-    };
-    let mut reader =
-        RecordReader::open_exact(&stored, FORMAT, REGISTERED_RECORD_LEN).map_err(layout)?;
-    if reader.array::<MAILBOX_ID_BYTES>().map_err(layout)? != *mailbox.mailbox_id().as_bytes() {
-        return Err(malformed());
-    }
-    let version = reader.u64().map_err(layout)?;
-    reader.finish().map_err(layout)?;
-    Ok(Some(version))
+    read(database, mailbox, &registered_name(mailbox, node_peer_id)?)
 }
 
-/// Records that the node at `node_address` accepted the current registration
-/// version of `mailbox`, replacing what was recorded for that node.
+/// The record `name` of `mailbox`, inside a transaction or outside one.
+fn read(
+    reader: &impl RawRecords,
+    mailbox: &OwnMailbox,
+    name: &str,
+) -> Result<Option<AcceptedVersion>, StoreError> {
+    reader
+        .get(name)?
+        .map(|stored| AcceptedVersion::decode(&stored, mailbox))
+        .transpose()
+}
+
+/// Records that the node of `node_peer_id`, reached at `address`, accepted the
+/// current registration version of `mailbox`, replacing what was recorded for
+/// that node. The peer id is the one the handshake proved.
 ///
 /// # Errors
 ///
-/// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
-/// is written); [`StoreError::BackendFault`].
+/// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory and
+/// [`MailboxError::OwnMailboxMalformed`] for a peer id that is not 1 to 255
+/// bytes (nothing is written); [`StoreError::BackendFault`].
 pub fn mark_registered(
     database: &Database,
     mailbox: &OwnMailbox,
-    node_address: &str,
+    node_peer_id: &[u8],
+    address: &GrantNode,
 ) -> Result<(), StoreError> {
     require_stored(mailbox)?;
-    let name = registered_name(&network_hex(mailbox.network()), node_address);
+    let accepted = accepted_now(mailbox, address);
     database.put(
-        &name,
-        &encode(&mailbox.mailbox_id(), mailbox.registration_version()),
+        &registered_name(mailbox, node_peer_id)?,
+        &accepted.encode(mailbox),
     )
+}
+
+/// Replaces the address recorded for the node of `node_peer_id`, which holds the
+/// current version of `mailbox`, with `address`, and runs `also` in the same
+/// transaction; its error rolls the address back.
+///
+/// # Errors
+///
+/// [`MailboxError::OwnMailboxChanged`] when the record no longer says that the
+/// node holds the version of `mailbox` (another handle moved it on; nothing is
+/// written); the errors of [`mark_registered`] and of `also`.
+pub fn move_registered_with(
+    database: &Database,
+    mailbox: &OwnMailbox,
+    node_peer_id: &[u8],
+    address: &GrantNode,
+    also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    require_stored(mailbox)?;
+    let name = registered_name(mailbox, node_peer_id)?;
+    database.transaction(|transaction| {
+        let held = read(transaction, mailbox, &name)?;
+        if held.map(|held| held.version) != Some(mailbox.registration_version()) {
+            return Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged));
+        }
+        RawRecords::put(
+            transaction,
+            &name,
+            &accepted_now(mailbox, address).encode(mailbox),
+        )?;
+        also(transaction)
+    })
+}
+
+/// The current version of `mailbox`, accepted by a node reached at `address`.
+fn accepted_now(mailbox: &OwnMailbox, address: &GrantNode) -> AcceptedVersion {
+    AcceptedVersion::new(mailbox.registration_version(), address.clone())
 }
 
 /// Refuses a mailbox that holds no stored bytes: one built by
@@ -102,14 +201,6 @@ pub(super) fn require_stored(mailbox: &OwnMailbox) -> Result<(), StoreError> {
         return Err(StoreError::Mailbox(MailboxError::OwnMailboxNotStored));
     }
     Ok(())
-}
-
-/// The value of a registered record.
-fn encode(mailbox_id: &MailboxId, version: u64) -> Vec<u8> {
-    let mut out = RecordWriter::new(FORMAT);
-    out.put(mailbox_id.as_bytes());
-    out.put_u64(version);
-    out.finish()
 }
 
 /// The registered records of one network that a move to the next version makes
@@ -134,8 +225,9 @@ impl StaleRegistrations {
     }
 }
 
-/// The registered records that exist for the network of `mailbox`, one per node
-/// that accepted a version of it, in name order.
+/// The registered records that exist for the network of `mailbox`, in name
+/// order: every name under the prefix of the network, whatever its node part is,
+/// so no name can hold up the rotation that shuts out a revoked device.
 ///
 /// Read before the transaction of the move, like every read of this store (the
 /// compare-and-swap of the move checks the mailbox again). A record written by
@@ -146,26 +238,13 @@ impl StaleRegistrations {
 /// # Errors
 ///
 /// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
-/// is read); [`MailboxError::OwnMailboxMalformed`] for a record name whose node
-/// part is not canonical lower-case hex of UTF-8 text; [`StoreError::BackendFault`].
+/// is read); [`StoreError::BackendFault`].
 pub fn stale_registrations(
     database: &Database,
     mailbox: &OwnMailbox,
 ) -> Result<StaleRegistrations, StoreError> {
     require_stored(mailbox)?;
-    let prefix = format!("{REGISTERED_PREFIX}{}.", network_hex(mailbox.network()));
-    let names = database.names_with_prefix(&prefix)?;
-    for name in &names {
-        // `names_with_prefix` returns only names that start with the prefix, so
-        // a miss cannot happen; it is refused rather than read as an empty part.
-        let Some(node_part) = name.strip_prefix(&prefix) else {
-            return Err(malformed());
-        };
-        let canonical = unhex(node_part).is_some_and(|bytes| String::from_utf8(bytes).is_ok());
-        if !canonical {
-            return Err(malformed());
-        }
-    }
+    let names = database.names_with_prefix(&network_prefix(mailbox))?;
     Ok(StaleRegistrations { names })
 }
 

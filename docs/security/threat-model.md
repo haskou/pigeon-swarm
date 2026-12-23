@@ -100,8 +100,20 @@ other range that is not public. A client setting, off by default, also admits th
 construction (`ThirdPartyAddresses::AdmitInternal`, the switch `--allow-internal-addresses` of the CLI, `crates/sdk/src/node_address/typed_nodes.rs`,
 `crates/libp2p-client/src/resolve.rs`); loopback stays refused under both settings. A node that the person typed keeps loopback and LAN,
 whoever else names it: the connector is given the typed nodes when it is built and compares an address as a parsed multiaddr with its node id,
-so a node typed later is refused until the connector is rebuilt. The handshake (Noise over TCP, TLS over QUIC) fails unless the peer proves the
-peer id the card names, and the author of the card does not learn the result. That the address of the client reaches the nodes of the card is the design
+so a node typed later is refused until the connector is rebuilt. When the filter refuses an address that someone else wrote and its node id
+is the one node id that the person typed, the dial goes to the address the person typed, never to the refused one
+(`TypedNodes::only_node_named_by`); the dial of the address in a linking code does not, the reply and the list fetch of the new device,
+which come after it, do. So two people on one node who typed its address in two ways reach each other. An address that the filter admits is
+dialled as written also when it names that node: a dial that does not come would tell the author of a card which node the person uses. The
+add asks the nodes of a card (all but the first of two or more, which holds the mailbox) at the same time and waits for each of them (`Messenger::add_contact`,
+`crates/sdk/src/messenger/contact_add.rs`), so an author who runs two of them does not see from the time between their requests that the
+typed node was asked too. An add that started runs to its end also when the person leaves the screen (`Care::Whole`,
+`crates/sdk/src/handle/interrupts.rs`); if the program ends first, every request has started already and all of them end together. The
+author can still learn it from a later request, see the residual below. The node of the person sees the
+lookup of that contact, as it sees the lookup of a username. Not
+covered: two public spellings of one node, each of which is dialled as written, and a person who typed two node ids (the roles of the nodes
+may be split), for whom the refusal stays. The handshake (Noise over TCP, TLS over QUIC) fails unless the peer proves the
+peer id the card names, and the add does not tell the author of the card the result. That the address of the client reaches the nodes of the card is the design
 ([ADR 0021 section 4](../adr/0021-mailbox-write-permission.md#4-consequences), "Put target and intro custody").
 
 **Residual, the nodes of a card are kept with the contact.** The nodes of a card that served the records the contact holds
@@ -113,10 +125,16 @@ is about. They can refuse to serve, delay a first message, or hide a newer devic
 the client refuses makes each send, resend and confirm of that contact fail with an error: the text is not kept and no other
 node is asked, until the user adds the contact again. They cannot read a message, change a key or make a contact verified.
 Each address passes the dial filter at every dial as one that someone else wrote, unless the person typed that address on
-this device.
+this device; one that the filter refuses and that names the one node the person typed is asked at the typed address, and
+the kept address stays the one of the card. The author can learn in this way that the person uses a certain node: a message,
+a confirm and a profile fetch ask the kept nodes one after another and stop at the first one that answers, so a request that
+comes late, or never, to the other nodes of the author shows that this node was asked before them and answered. The write
+grant in a message to the author names the node of the person in any case, because the author must know where to write.
 *Closes it:* for the IP address and the timing, the relay hop of the client, milestone M2.8, before Gate M2; for the hidden
-device list and for the records the client refuses, the fetch of the identity records from several nodes, milestone M2.6b,
-which asks the own directory node and the kept nodes. Rules and pins: [ADR 0021
+device list, for the records the client refuses and for what the order of the fetches shows, the fetch of the identity
+records from several nodes, milestone M2.6b,
+which asks the own directory node and the kept nodes at the same time. The node that the write grant names stays known to the
+contact. Rules and pins: [ADR 0021
 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules), item 4.
 
 A card is a claim, so it never names the node of a `Put`: the sealed write grant carries the node of the grantor's mailbox
@@ -147,6 +165,11 @@ until its age limit; neither is answered `DENIED`, so no recovery starts.
 Gate M2. The effect is availability of those messages only: the old node learns no more than any node that took a
 `Put` (the mailbox id, a blob of the size class of every message, the sender's address). Bound and pin:
 [ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules), item 2.
+Another address of the same node is not a move: the registration stays, and the grant takes the new address. Each
+contact device whose grant this device holds is told by one message through its intro queue, tried again while the app is
+open. Any other contact learns the new address with the next message this device sends it, or with the answer to a message
+of its own that comes through the intro queue; until then a `Put` to an old address that is dead waits until its age
+limit. *Closes it:* a `Put` whose grant node is gone goes to another holder of the mailbox, milestone M2.6b.
 
 A person may type a node as a plain name and a port (`mynode.example.org:2049`) instead of the address with the node id, which nobody can type. The client rules for that form: the name is ASCII letters, digits, hyphens and dots only, at most 253 characters, and the port is a TCP port from 1 to 65535, so a look-alike name written in another alphabet is refused before any lookup (`NodeEndpoint::parse`, `crates/sdk/src/node_address.rs`). The name is looked up at every connection, so the name server in use learns that the client uses that node and when it connects; the same holds for a name written in a contact card, an invitation or a linking code, which the client now resolves and dials as well, so the name server of a name chosen by the author of a card or an invitation learns the lookup and its time; every address it resolves to is checked before it is dialled, and a name that resolves to the unspecified address, a multicast address or the IPv4 broadcast address is refused (`check_destination`, `crates/sdk/src/node_address/destination.rs`). A name or an address that someone else wrote must also pass the dial filter on each address it resolves to, one refused address refusing the dial, while the name the person typed keeps loopback, home and local-network addresses (`Admission`, `DialRule` and the lookup in `crates/libp2p-client/src/resolve.rs`; the swarm of the client has no DNS transport, so the addresses checked are the addresses dialled). The first connection learns the node id from the authenticated handshake, never from a message or a name, under the time limit of a connection, and the stored address always keeps it (`/dns/<name>/tcp/<port>/p2p/<id>`); a later connection whose handshake proves another id is refused as "a different node answered" until the person explicitly accepts the new id (`reach_node` and `DifferentNode::accept_new_id`, `crates/sdk/src/node_address/reach.rs`; real nodes: `crates/libp2p-client/tests/it/typed_node.rs`). Pasting the full address or opening the address file still counts as checked by id. **Residual, first use (inherent):** a name carries no key, so the first connection to a node typed as a name can be redirected by whoever controls the name lookup of the client at that moment. The full address with the node id is the checked form, and the short form of the id on the screen lets a careful person compare it with the one the node's owner gave. Only the first connection is open: every later one is held to the stored id. Trusting the answer of the name lookup at every connection, without keeping the id, is refused.
 
@@ -380,7 +403,11 @@ file, a password file or a lock sidecar as protected.
   owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
   negative cases of the data directory. Two gaps stay open, and the platform release closes both: (1) the unlock, lock
   and upgrade paths of the Keychain adapter have not run against a real login Keychain; (2) the command-line client
-  has not run from a Mac. A third is of the same kind: the repository has not been built and run natively on a Mac. Until
+  has not run from a Mac. A third is of the same kind: only parts of the repository
+  have been built and run natively on a Mac (macOS 27.3): some tests of the platform crates and of the desktop client,
+  and test builds of the client with their window open. A release build of the client and its local bundle with an
+  ad-hoc signature were also made there (Apple M5), but no window of that bundle was opened. The whole test suite has
+  not been run there. Until
   the platform release adds the stronger key factor, a Mac has tier T1 only with a build that carries an Apple-issued
   signature: a login Keychain item whose access list admits any application of the user with no prompt (section 2.3,
   "T1 on macOS"). A build without one, the local ad-hoc build of today among them, makes a password-only profile (T2)
@@ -1255,10 +1282,12 @@ Each one says what an attacker can do, the bound today, and what closes it.
   against 256 streams and 15 MB at the QUIC default. A stream is held for the life of the connection, polled or not (`libp2p` drives each connection in a task of its own): 10 s for the streams the node
   opens (class (a), the client answers `na`), 40 s for a request, and until it ends for the notify stream. The term is linear in the connections the client holds: a
   `Receiver` holds three (mailbox, intro queue, directory), the handle holds at most `MAX_NETWORKS` = 64, and the one running command
-  adds at most two (a directory connection kept while a class N connection opens), and the re-check of the own list one for each
-  network, side by side and at most `MAX_NETWORKS` at once, so 64 x 3 + 2 + 64 = **258 connections hold at most 890 748 096 B
-  (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC**. The connections of the own nodes reach that ceiling only if the user's
-  own nodes are hostile; the contact nodes are per command and hold two at a time. A node that fills the three streams starves the
+  adds at most three (the add of a contact asks the nodes of its card at the same time: a card names at most `MAX_CARD_NODES` = 4, and
+  the first of two or more, which holds the mailbox, is not asked; every other command holds at most two, a directory connection kept
+  while a class N connection opens), and the re-check of the own list one for each
+  network, side by side and at most `MAX_NETWORKS` at once, so 64 x 3 + 3 + 64 = **259 connections hold at most 894 200 608 B
+  (852.8 MiB) on TCP and 713 000 064 B (680.0 MiB) on QUIC**. The connections of the own nodes reach that ceiling only if the user's
+  own nodes are hostile; the contact nodes are per command and hold three at a time. A node that fills the three streams starves the
   client's request (a typed transport error, never retried by the SDK): availability against a node the client chose, which can refuse
   the request anyway. Every later client transport (the relay circuit, the web transports) takes the same builder.
 - *Closes it:* the distributed denial-of-service run work, before Gate M5, measures the eight-prefix case against its row bound (the mailbox read
@@ -1286,7 +1315,7 @@ Each one says what an attacker can do, the bound today, and what closes it.
   so the streams held in windows are `118 x 13 = 1 534`, no more than `128 x 12 = 1 536` (TCP 1 229 212 608 B against
   1 230 815 232 B, QUIC 1 407 647 488 B against 1 409 482 752 B, computed), and the room of a 2 GiB host stays as stated below. The numbers of the residuals of this section that name 128 are restated above (the eight-prefix read-budget residual falls to
   `118 x 4 x 262 312 B` = 123 811 264 B, below the read budget). The client connection bound of "Residual, transport receive windows
-  of the client connection" below becomes, with `Vc` = 3 by the same formula, `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB) per TCP connection and `3 x 917 632 B` = 2 752 896 B (2.63 MiB) per QUIC connection, and at its 258 connections 890 748 096 B (849.5 MiB) on TCP and 710 247 168 B (677.3 MiB) on QUIC (computed), reached only if the user's own nodes are hostile.
+  of the client connection" below becomes, with `Vc` = 3 by the same formula, `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB) per TCP connection and `3 x 917 632 B` = 2 752 896 B (2.63 MiB) per QUIC connection, and at its 259 connections 894 200 608 B (852.8 MiB) on TCP and 713 000 064 B (680.0 MiB) on QUIC (computed), reached only if the user's own nodes are hostile.
 - *Not protected, not a residual:* a notice makes the arrival time of a blob exact to an observer of the reader's connection; this is
   inside the global-observer exclusion ("Not protected in v1" in section 2.1).
 - *Closes it:* the distributed denial-of-service run work, before Gate M5, measures the held-connection cases together with
@@ -2390,3 +2419,7 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-22 | [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules) | Section 2.6: a rotation round that did not complete is tried again while the app stays open (60 s, the wait doubling up to 16 min, with no cap), with the bound of the next attempt and the cases that no number of hours bounds. The residual of a remaining device names the node that does not answer and someone on the network path, and a new residual says what the spacing of the retries shows. No other text changed |
 | 2026-12-22 | [ADR 0021 §2.6.2](../adr/0021-mailbox-write-permission.md#262-durable-outbox-sender-side) and [ADR 0028 §2.10](../adr/0028-where-rules-and-ports-live.md#210-the-local-chat-history) | Section 2.1, row "Malicious node": the acknowledgement of the first copy of a text ends a second seal that is still queued, and at its age limit that seal waits for the empty read of the own mailboxes. "The optional retention of the local history": which copies hold a row, and the run of an open whose node refuses its reads. No other text changed |
 | 2026-12-22 | [ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) and [ADR 0021 §2.5](../adr/0021-mailbox-write-permission.md#25-the-write-permission-of-a-mailbox) | Section 2.1: a row for an account that is marked changed before it is accepted. Section 2.12, "False identity conflict" with "The mark and the Verified bit are per device": an account marked changed before the user accepted it does not become an accepted correspondent until its safety number is reconfirmed; before this change it was accepted with a warning. The warning alone is left for an account accepted before the mark. A text whose send reached no node is kept only for an accepted correspondent (ADR 0021 §2.6.2, "Pending"). No other text changed |
+| 2026-12-22 | [ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules) | Section 2.1: an address that someone else wrote, that the dial filter refuses and that names the one node the person typed is reached at the typed address, except the address in a linking code; what the own node sees, and the two cases not covered. The add asks the nodes of a card at the same time, and the residual of the kept nodes says what an author can still learn from the order of later requests, and its closer. Section 2.9, "Residual, transport receive windows of the client connection" and its copy in the notify-stream paragraph: an add opens at most three connections at once, so the client holds at most 259 (258 before): 894 200 608 B on TCP and 713 000 064 B on QUIC. No other text changed |
+| 2026-12-22 | [ADR 0021 §2.3 and §2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules) | Section 2.1, "Residual, a node move": another address of the same node, by the peer id that the handshake proved, is not a move. The registration and the write key stay, and a contact that holds the grant takes the new address. No other text changed |
+| 2026-12-22 | [ADR 0021 §2.5.3 and §2.15](../adr/0021-mailbox-write-permission.md#253-module-notes-own-mailboxes-received-grants-correspondents-grant-fan-out-the-payload-the-proofs-and-the-wire-forms) | Section 2.1, "Residual, a node move": each contact device whose grant this device holds is told of the new address by one message through its intro queue, tried again while the app is open (60 s, the wait doubling up to 16 min). No other text changed |
+| 2026-12-22 | [Desktop client, section 1](desktop-client.md#1-scope-and-status) | Section 2.2, "macOS state": what has been built and run on a Mac is named: some tests, test builds of the desktop client with their window open, and a release build with its local bundle, of which no window was opened. The whole test suite has not been run there. No other text changed |

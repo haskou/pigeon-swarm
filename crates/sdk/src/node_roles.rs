@@ -24,21 +24,19 @@ pub struct NodeRoles {
 impl NodeRoles {
     /// Chooses the nodes for class U and class N from the reachable ones, in
     /// the caller's order of preference: the first address takes class U (the
-    /// node that keeps the device's own mailbox), the first address that
-    /// differs from it takes class N. A repeated address counts once. With one
-    /// distinct address, that node takes both.
+    /// node that keeps the device's own mailbox), the first address of another
+    /// node takes class N. A node counts once, by its peer id when the address
+    /// names one. With one distinct node, its first address takes both.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] when `reachable` is empty.
     pub fn choose(reachable: &[String]) -> Result<Self, SdkError> {
-        let own = reachable.first().ok_or(SdkError::NoNodeAddress)?;
-        let named = reachable
-            .iter()
-            .find(|address| *address != own)
-            .unwrap_or(own);
+        let distinct = distinct_nodes(reachable);
+        let own = *distinct.first().ok_or(SdkError::NoNodeAddress)?;
+        let named = distinct.get(1).copied().unwrap_or(own);
         Ok(Self {
-            own: own.clone(),
-            named: named.clone(),
+            own: own.to_owned(),
+            named: named.to_owned(),
         })
     }
 
@@ -133,7 +131,9 @@ fn peer_id_of(address: &str) -> Option<&str> {
     address.rsplit_once("/p2p/").map(|(_, peer_id)| peer_id)
 }
 
-/// Whether two addresses name one node: the same text, or the same peer id.
+/// Whether two addresses name one node: the same text, or the same peer id. It compares text,
+/// not bytes as the grant of a mailbox does (`mailbox_vault/proven_node.rs`), because the
+/// addresses here are as they were typed or written on a card and need not be canonical yet.
 fn same_node(left: &str, right: &str) -> bool {
     left == right || peer_id_of(left).is_some_and(|peer_id| Some(peer_id) == peer_id_of(right))
 }
@@ -176,6 +176,20 @@ mod tests {
         let roles = NodeRoles::choose(&addresses(&["node-a", "node-a", "node-c"])).unwrap();
 
         assert_eq!(roles.named(), "node-c");
+    }
+
+    #[test]
+    fn two_addresses_of_one_node_are_not_split_and_a_third_node_is_named() {
+        let (lan, relay) = ("/ip4/10.0.0.1/tcp/1/p2p/A", "/ip4/1.1.1.1/tcp/9/p2p/A");
+        let other = "/ip4/2.2.2.2/tcp/1/p2p/B";
+
+        let one_node = NodeRoles::choose(&addresses(&[lan, relay])).unwrap();
+        let two_nodes = NodeRoles::choose(&addresses(&[lan, relay, other])).unwrap();
+
+        assert_eq!((one_node.own(), one_node.named()), (lan, lan));
+        assert!(!one_node.is_split());
+        assert_eq!((two_nodes.own(), two_nodes.named()), (lan, other));
+        assert!(two_nodes.is_split());
     }
 
     #[test]

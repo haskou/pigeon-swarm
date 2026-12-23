@@ -29,6 +29,7 @@ use crate::{
     },
     new_device_draft::ProfileEnvironment,
     node_address::KnownNode,
+    test_profile_net::ADDRESS_TWO,
 };
 
 /// The password of the profile of every test.
@@ -185,9 +186,9 @@ pub(super) fn network(name: &[u8]) -> NetworkId {
     crate::test_network::sdk_network(name)
 }
 
-/// The roles of one node, which takes both classes.
+/// The roles of one node, which takes both classes. It is not the node of [`card_address`].
 pub(super) fn roles() -> NodeRoles {
-    NodeRoles::choose(&["node-a".to_owned()]).unwrap()
+    NodeRoles::choose(&[ADDRESS_TWO.to_owned()]).unwrap()
 }
 
 /// The roles of two nodes, each at an address a card accepts: the own mailbox is at the first, the

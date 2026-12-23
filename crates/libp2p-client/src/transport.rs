@@ -92,7 +92,7 @@ fn peer_of(address: &Multiaddr) -> Option<PeerId> {
 }
 
 /// `address` without its `/p2p/<peer-id>` suffix: the dial adds the peer id it expects.
-fn without_peer(address: &Multiaddr) -> Multiaddr {
+pub(crate) fn without_peer(address: &Multiaddr) -> Multiaddr {
     let mut bare = address.clone();
     if matches!(bare.iter().last(), Some(Protocol::P2p(_))) {
         bare.pop();
@@ -156,7 +156,7 @@ impl<C: ClientCodec> Connection<C> {
             .map_err(|_| TransportError::InvalidAddress)?;
         let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
         let mut swarm = Box::new(build_swarm::<C>(&offer)?);
-        let connection_id = dial_node(&mut swarm, &address, peer, admission).await?;
+        let connection_id = dial_node(&mut swarm, &address, peer, admission.clone()).await?;
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
         let driver = Driver::new(swarm, address, peer, offer, admission, queue).up(connection_id);
         let local_peer = Arc::clone(&driver.local_peer);
@@ -364,7 +364,8 @@ impl<C: ClientCodec> Driver<C> {
             return Ok(());
         }
         let mut swarm = Box::new(build_swarm::<C>(&self.offer)?);
-        let connection_id = dial_node(&mut swarm, &self.address, self.peer, self.admission).await?;
+        let admission = self.admission.clone();
+        let connection_id = dial_node(&mut swarm, &self.address, self.peer, admission).await?;
         *self
             .local_peer
             .lock()
@@ -758,9 +759,13 @@ mod tests {
     async fn a_dial_again_refuses_an_address_someone_else_wrote_as_the_first_dial_does() {
         let peer = PeerId::random();
         let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}");
-        let admission = Admission::WrittenByOther(DialPolicy::Public);
+        let admission = Admission::WrittenByOther {
+            policy: DialPolicy::Public,
+            own_node: None,
+        };
 
-        let first = Connection::<MailboxV1ClientCodec>::open(&address, offer(), admission).await;
+        let first =
+            Connection::<MailboxV1ClientCodec>::open(&address, offer(), admission.clone()).await;
         let again = closed_driver(&address, peer, admission).connected().await;
 
         for result in [first.err(), again.err()] {
@@ -773,6 +778,25 @@ mod tests {
                 "{cause:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_dial_again_of_a_refused_address_of_the_own_node_goes_to_the_typed_address() {
+        let peer = PeerId::random();
+        let written = format!("/ip4/192.168.1.1/tcp/4001/p2p/{peer}");
+        let admission = Admission::WrittenByOther {
+            policy: DialPolicy::Public,
+            own_node: Some("/ip4/127.0.0.1/tcp/1".parse().unwrap()),
+        };
+
+        let again = closed_driver(&written, peer, admission).connected().await;
+
+        let error = again.expect_err("nothing listens on port 1: the dial fails");
+        assert_eq!(
+            ConnectFailure::of(&error),
+            Some(ConnectFailure::ConnectionRefused),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

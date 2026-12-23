@@ -63,6 +63,8 @@ impl AccountCreation {
 
 mod creation_witness;
 mod first_resend;
+mod never_signed_removal;
+mod node_refusals;
 mod observation;
 mod opened_account;
 mod publish_order;

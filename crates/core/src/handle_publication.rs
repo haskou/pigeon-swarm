@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a user's choice of username and findability asks a device to publish
 //! (spec 3.6.4 "Publication is chosen by the user, per network" and spec 3.6.5
-//! "Rename"): the three publication states, the rename limit and the steps that
-//! lead from what a network holds now to what the user wants. No store and no
-//! clock here, and one signing function, [`sign_step`]; the sdk reads the
-//! clock and the own record, calls [`plan`] (or [`plan_renewal`], before the
-//! 90-day expiry) and sends each [`HandleStep`] that [`sign_step`] signed.
+//! "Rename"): the three publication states, the name a node may still hold
+//! ([`HeldName`]), the rename limit and the steps that lead from it to what the
+//! user wants. No store and no clock here, and one signing function,
+//! [`sign_step`]; the sdk reads the clock and the own record, calls [`plan`] (or
+//! [`plan_renewal`]) and sends each [`HandleStep`] that [`sign_step`] signed.
 //!
-//! The checks of [`plan`] run in a fixed order, cheapest first: 1 the name is
-//! not reserved ([`PublicationRefusal::ReservedName`]); 2 nothing changes
-//! ([`Plan::Unchanged`], so a repeated choice costs no version); 3 a rename
-//! comes at least [`RENAME_INTERVAL_SECONDS`] after the current name was
-//! published ([`PublicationRefusal::RenameTooSoon`]); 4 the steps, withdrawals
-//! before entries.
+//! [`plan`] decides in a fixed order: the name is not reserved
+//! ([`PublicationRefusal::ReservedName`]); nothing changes
+//! ([`Plan::Unchanged`], so a repeated choice costs no version); a rename comes
+//! at least [`RENAME_INTERVAL_SECONDS`] after the current name was published
+//! ([`PublicationRefusal::RenameTooSoon`]); withdrawals before entries.
 
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_crypto::handle::name::{HandleName, ReservedNames};
@@ -24,8 +23,10 @@ use pigeon_proto::identity_records::NetworkId;
 use crate::account::Account;
 use crate::error::CoreError;
 
+mod held_name;
 mod renewal;
 
+pub use self::held_name::HeldName;
 pub use self::renewal::{held_entries_from, next_renewal, plan_renewal, renew_due};
 
 /// One rename per 24 hours (spec 3.6.5, "Rename limit").
@@ -45,14 +46,14 @@ pub enum PublicationState {
 }
 
 impl PublicationState {
-    /// The state of an entry that sits under exactly `keys`. A name key without
-    /// a full-handle key is no state of the user's choice and reads as state 1.
+    /// How an account is found when a node holds its entry under exactly `keys`.
+    /// The name key makes it findable by name, also with no full-handle key.
     #[must_use]
     pub const fn of_keys(keys: IndexKeys) -> Self {
         match (keys.full_handle, keys.name) {
-            (true, true) => Self::FindableByName,
+            (_, true) => Self::FindableByName,
             (true, false) => Self::FullHandleOnly,
-            (false, _) => Self::NotPublished,
+            (false, false) => Self::NotPublished,
         }
     }
 
@@ -107,6 +108,24 @@ impl IndexKeys {
         }
     }
 
+    /// The keys that are in both sets.
+    #[must_use]
+    pub const fn common(self, other: Self) -> Self {
+        Self {
+            full_handle: self.full_handle && other.full_handle,
+            name: self.name && other.name,
+        }
+    }
+
+    /// The keys that are in `self`, in `other` or in both.
+    #[must_use]
+    pub const fn with(self, other: Self) -> Self {
+        Self {
+            full_handle: self.full_handle || other.full_handle,
+            name: self.name || other.name,
+        }
+    }
+
     /// The kinds in the set, full-handle first.
     #[must_use]
     pub fn kinds(self) -> Vec<IndexKind> {
@@ -121,8 +140,8 @@ impl IndexKeys {
     }
 }
 
-/// A name in a state: the last one the account used in a network, or what the
-/// user wants it to be. A name in `NotPublished` holds no entry.
+/// The name a user wants in a network and how findable it is to be. What a node
+/// may hold is a [`HeldName`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Published {
     /// The canonical name.
@@ -145,25 +164,25 @@ pub struct HandleStep {
 }
 
 impl HandleStep {
-    /// What the account's record in the network says once this step is
-    /// published, after `before` (the last name and state): an entry adds its
-    /// keys to the ones the same name already holds, a withdrawal takes its
-    /// keys away. The name is the step's, also when nothing is left under it.
+    /// What the own record says from the moment this step is signed, after
+    /// `before`. An entry adds its keys to the choice and to what a node may
+    /// hold. A withdrawal takes its keys out of the choice only: a node may hold
+    /// the entry until the withdrawal is settled ([`HeldName::without`]).
     #[must_use]
-    pub fn after(&self, before: Option<&Published>) -> Published {
-        let held = before
-            .filter(|published| published.name == self.name)
-            .map_or(IndexKeys::NONE, |published| published.state.keys());
-        let keys = match self.kind {
-            HandleKind::Entry => IndexKeys {
-                full_handle: held.full_handle || self.keys.full_handle,
-                name: held.name || self.keys.name,
-            },
-            HandleKind::Withdrawal => held.without(self.keys),
-        };
-        Published {
-            name: self.name.clone(),
-            state: PublicationState::of_keys(keys),
+    pub fn after(&self, before: Option<&HeldName>) -> HeldName {
+        let same = before
+            .filter(|held| *held.name() == self.name)
+            .cloned()
+            .unwrap_or_else(|| {
+                HeldName::limited(self.name.clone(), IndexKeys::NONE, IndexKeys::NONE)
+            });
+        match self.kind {
+            HandleKind::Entry => HeldName::limited(
+                self.name.clone(),
+                same.wanted().with(self.keys),
+                same.held().with(self.keys),
+            ),
+            HandleKind::Withdrawal => same.not_wanting(self.keys),
         }
     }
 }
@@ -213,64 +232,96 @@ pub const fn rename_allowed(
     }
 }
 
-/// The steps that lead a network from `current` (the last name and state the
-/// account used there, `None` before the first) to `wanted`, or why they are
-/// refused. `current_name_published_at` is the `published_at` of the entry that
-/// introduced the current name.
+/// The step that takes back what `wanted` leaves out of the entries a node may
+/// hold of `current`: every key for a name that is to be not published, the name
+/// key for one that is to be found by its full handle only. `None` when nothing
+/// is taken back, and for a rename, whose withdrawal is a step of [`plan`].
+#[must_use]
+pub fn plan_withdrawal(current: Option<&HeldName>, wanted: &Published) -> Option<HandleStep> {
+    let held = current.filter(|held| !renames(held, wanted))?;
+    withdrawal(held, held.held().without(wanted.state.keys()))
+}
+
+/// Refuses a name of the reserved list that `wanted` would publish.
+///
+/// # Errors
+/// [`PublicationRefusal::ReservedName`].
+pub fn refuse_reserved(
+    wanted: &Published,
+    reserved: &ReservedNames,
+) -> Result<(), PublicationRefusal> {
+    if wanted.state != PublicationState::NotPublished && reserved.check(&wanted.name).is_err() {
+        return Err(PublicationRefusal::ReservedName);
+    }
+    Ok(())
+}
+
+/// Whether `wanted` puts another name in the place of `held`.
+fn renames(held: &HeldName, wanted: &Published) -> bool {
+    wanted.state != PublicationState::NotPublished && *held.name() != wanted.name
+}
+
+/// The withdrawal of the name of `held` under `keys`, or `None` for no key.
+fn withdrawal(held: &HeldName, keys: IndexKeys) -> Option<HandleStep> {
+    (!keys.is_empty()).then(|| HandleStep {
+        kind: HandleKind::Withdrawal,
+        name: held.name().clone(),
+        keys,
+    })
+}
+
+/// The keys the entry of `wanted` goes under when `same` is what a node may hold
+/// of that name: the ones that are missing. Over a key that was withdrawn and is
+/// not settled it goes under every wanted key, so it renews what is there.
+fn entry_keys(same: Option<&HeldName>, wanted: &Published) -> IndexKeys {
+    let keys = wanted.state.keys();
+    match same {
+        Some(held) if held.unwanted().common(keys).is_empty() => keys.without(held.wanted()),
+        Some(_) | None => keys,
+    }
+}
+
+/// The steps that lead a network from `current` (the last name the account used
+/// there, `None` before the first) to `wanted`, or why they are refused.
+/// `current_name_published_at` is the `published_at` of the entry that introduced
+/// the current name.
 ///
 /// A name in state 1 writes nothing. Within one name a state change writes only
 /// what changed: leaving state 3 withdraws the name-key entry and leaves the
 /// full-handle entry alone, and entering state 3 adds the name-key entry. A
 /// rename, an entry under a name other than the last one used (also after the
-/// last one was unpublished), withdraws the old name under every key it still
-/// holds and then publishes the new name under every key of its state (spec
+/// last one was unpublished), withdraws the old name under every key a node may
+/// hold and then publishes the new name under every key of its state (spec
 /// 3.6.5).
 ///
 /// # Errors
 /// [`PublicationRefusal`] for a reserved name or a rename inside the interval.
 pub fn plan(
-    current: Option<&Published>,
+    current: Option<&HeldName>,
     current_name_published_at: Option<u64>,
     wanted: &Published,
     reserved: &ReservedNames,
     now: u64,
 ) -> Result<Plan, PublicationRefusal> {
-    let held = current.map_or(IndexKeys::NONE, |held| held.state.keys());
-    let wanted_keys = wanted.state.keys();
-    if !wanted_keys.is_empty() && reserved.check(&wanted.name).is_err() {
-        return Err(PublicationRefusal::ReservedName);
-    }
-    if (held.is_empty() && wanted_keys.is_empty()) || current == Some(wanted) {
+    refuse_reserved(wanted, reserved)?;
+    let renamed = current.filter(|held| renames(held, wanted));
+    let taken_back = match renamed {
+        Some(old) => withdrawal(old, old.held()),
+        None => plan_withdrawal(current, wanted),
+    };
+    let same = current.filter(|held| *held.name() == wanted.name);
+    let added = entry_keys(same, wanted);
+    let entry = (!added.is_empty()).then(|| HandleStep {
+        kind: HandleKind::Entry,
+        name: wanted.name.clone(),
+        keys: added,
+    });
+    let steps: Vec<HandleStep> = taken_back.into_iter().chain(entry).collect();
+    if steps.is_empty() {
         return Ok(Plan::Unchanged);
     }
-    let same_name = current.is_some_and(|last| last.name == wanted.name);
-    if !wanted_keys.is_empty() && current.is_some() && !same_name {
+    if renamed.is_some() {
         rename_allowed(current_name_published_at, now)?;
-    }
-    let mut steps = Vec::with_capacity(2);
-    if let Some(last) = current.filter(|_| !held.is_empty()) {
-        let kept = if same_name {
-            wanted_keys
-        } else {
-            IndexKeys::NONE
-        };
-        let withdrawn = held.without(kept);
-        if !withdrawn.is_empty() {
-            steps.push(HandleStep {
-                kind: HandleKind::Withdrawal,
-                name: last.name.clone(),
-                keys: withdrawn,
-            });
-        }
-    }
-    let present = if same_name { held } else { IndexKeys::NONE };
-    let added = wanted_keys.without(present);
-    if !added.is_empty() {
-        steps.push(HandleStep {
-            kind: HandleKind::Entry,
-            name: wanted.name.clone(),
-            keys: added,
-        });
     }
     Ok(Plan::Steps(steps))
 }

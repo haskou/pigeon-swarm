@@ -26,6 +26,7 @@ use crate::{
     test_support::mesh::{Ask, Mesh},
 };
 
+mod asked_together;
 mod changed;
 mod kept_nodes;
 mod readd;

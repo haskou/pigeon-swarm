@@ -260,6 +260,12 @@ impl Profile {
     pub(crate) fn stored_record(&self, name: &str) -> Option<Vec<u8>> {
         self.database.get(name).unwrap().map(|bytes| bytes.to_vec())
     }
+
+    /// The name of every record of this profile, for a test of what a creation writes.
+    #[cfg(test)]
+    pub(crate) fn record_names(&self) -> Vec<String> {
+        self.database.names_with_prefix("").unwrap()
+    }
 }
 
 #[cfg(test)]

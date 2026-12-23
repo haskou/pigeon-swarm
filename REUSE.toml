@@ -38,6 +38,7 @@ path = [
     "tools/dev/**",
     "tools/flows/**",
     "tools/refactor/**",
+    "vendor/released.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"

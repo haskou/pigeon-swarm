@@ -2,7 +2,7 @@
 //! A tampered, non-canonical or old-format record is refused before or by the opener, and never
 //! overwritten.
 
-use super::support::{fresh_mailbox_id, record_name, sender};
+use super::support::{fresh_mailbox_id, record_name, sender, store};
 use crate::mailbox_common::{
     error_of, hex, mailbox_key, network, new_database, real_keys, received_grant, write_key,
 };
@@ -14,7 +14,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::database::Database;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load, store,
+    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load,
 };
 
 fn stored_record(

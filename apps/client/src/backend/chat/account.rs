@@ -17,7 +17,7 @@ use pigeon_sdk::{
 
 use super::session::LastRenewal;
 use super::username::{self, Renewal, renew_if_due};
-use crate::port::username::{OwnName, UsernameWrite};
+use crate::port::username::OwnName;
 
 /// The calls the runtime makes on its account from the open to the quit.
 pub(super) trait Account: Clone + 'static {
@@ -46,15 +46,6 @@ pub(super) trait Account: Clone + 'static {
         &self,
         network: &NetworkId,
         roles: &NodeRoles,
-    ) -> impl Future<Output = Renewal>;
-
-    /// Asks for `write` in the place of a renewal: what the person chose, after
-    /// the step that carried it expired.
-    fn ask_again(
-        &self,
-        network: &NetworkId,
-        roles: &NodeRoles,
-        write: &UsernameWrite,
     ) -> impl Future<Output = Renewal>;
 
     /// The own username in `network` that this device holds.
@@ -120,15 +111,6 @@ impl Account for Handle {
         roles: &NodeRoles,
     ) -> impl Future<Output = Renewal> {
         renew_if_due(self, network, roles)
-    }
-
-    fn ask_again(
-        &self,
-        network: &NetworkId,
-        roles: &NodeRoles,
-        write: &UsernameWrite,
-    ) -> impl Future<Output = Renewal> {
-        username::ask_again(self, network, roles, write)
     }
 
     fn own_username(

@@ -5,7 +5,6 @@
 use pigeon_crypto::error::CryptoError;
 
 use super::*;
-use crate::port::doubles::chat::own_name as held_name;
 
 /// The time of the tests, in Unix seconds.
 const NOW: u64 = 1_800_000_000;
@@ -49,10 +48,6 @@ fn every_refusal_of_the_node_has_its_fault_and_a_record_it_holds_has_none() {
             Some(NodeFault::NewerHeld),
         ),
         (
-            HandlePublishOutcome::Refused(HandleRefusedStep::Signature),
-            Some(NodeFault::NotAccepted),
-        ),
-        (
             HandlePublishOutcome::AccountCapReached,
             Some(NodeFault::AccountCap),
         ),
@@ -67,6 +62,24 @@ fn every_refusal_of_the_node_has_its_fault_and_a_record_it_holds_has_none() {
         (HandlePublishOutcome::KeyFull, Some(NodeFault::KeyFull)),
     ] {
         assert_eq!(node_fault(outcome), fault, "{outcome:?}");
+    }
+}
+
+#[test]
+fn each_check_that_refused_has_its_cause_and_only_the_time_speaks_of_the_clock() {
+    for (step, fault) in [
+        (HandleRefusedStep::Time, NodeFault::TimeRefused),
+        (HandleRefusedStep::NotAdmitted, NodeFault::NotAdmitted),
+        (HandleRefusedStep::Name, NodeFault::NameKept),
+        (HandleRefusedStep::Encoding, NodeFault::NotAccepted),
+        (HandleRefusedStep::Network, NodeFault::NotAccepted),
+        (HandleRefusedStep::Keys, NodeFault::NotAccepted),
+        (HandleRefusedStep::Account, NodeFault::NotAccepted),
+        (HandleRefusedStep::IndexKey, NodeFault::NotAccepted),
+        (HandleRefusedStep::Signature, NodeFault::NotAccepted),
+    ] {
+        let outcome = HandlePublishOutcome::Refused(step);
+        assert_eq!(node_fault(outcome), Some(fault), "{step:?}");
     }
 }
 
@@ -187,7 +200,6 @@ fn a_refusal_that_names_no_key_is_not_understood() {
     ] {
         let error = HandleError::Username(error);
         assert_eq!(username_fault(&error, NOW), UsernameFault::Unclassified);
-        assert_eq!(came_to(Err(error)), Renewal::NotFinished);
     }
 }
 
@@ -232,80 +244,8 @@ fn the_choice_of_the_person_reaches_the_library_and_comes_back() {
 }
 
 #[test]
-fn only_a_refusal_of_the_time_says_that_a_step_expired() {
-    let expired = HandlePublishOutcome::Refused(HandleRefusedStep::Time);
-    let held = HandlePublishOutcome::Stored { version: 1 };
-    let lost = HandlePublishOutcome::KeyFull;
-    assert!(time_is_over([expired]));
-    assert!(time_is_over([held, expired]));
-    assert!(time_is_over([lost, expired]));
-    for other in [
-        held,
-        lost,
-        HandlePublishOutcome::Refused(HandleRefusedStep::NotAdmitted),
-        HandlePublishOutcome::Stale { current: 9 },
-    ] {
-        assert!(!time_is_over([other]), "{other:?}");
-    }
-}
-
-#[test]
-fn what_an_expired_step_put_back_is_asked_away_again() {
-    use Findable::{ByName, FullUsernameOnly, NotPublished};
-    let full_only = UsernameWrite::Publish {
-        typed: TypedName::new("sam".to_owned()),
-        findable: FullUsernameOnly,
-    };
-    for (before, now, asked) in [
-        (NotPublished, ByName, Some(UsernameWrite::Withdraw)),
-        (
-            NotPublished,
-            FullUsernameOnly,
-            Some(UsernameWrite::Withdraw),
-        ),
-        (FullUsernameOnly, ByName, Some(full_only)),
-        // A renewal leaves what is held, and a refused entry takes away.
-        (ByName, ByName, None),
-        (FullUsernameOnly, FullUsernameOnly, None),
-        (ByName, FullUsernameOnly, None),
-        (ByName, NotPublished, None),
-        (NotPublished, NotPublished, None),
-    ] {
-        let was = held_name("sam", before);
-        let is = held_name("sam", now);
-        assert_eq!(undone(Some(&was), Some(&is)), asked, "{before:?} {now:?}");
-    }
-    let sam = held_name("sam", ByName);
-    assert_eq!(undone(None, Some(&sam)), Some(UsernameWrite::Withdraw));
-    assert_eq!(undone(None, None), None);
-}
-
-#[test]
-fn a_way_that_is_gone_is_lost_by_a_renewal_only_when_no_other_step_was_sent_first() {
-    let kept = |kept, findable| OwnName {
-        kept,
-        ..held_name("sam", findable)
-    };
-    let from = |step, renewal_kept| Moment {
-        held: Some(kept(step, Findable::ByName)),
-        renewal_kept,
-        key_lost: false,
-    };
-    let gone = || Some(kept(false, Findable::FullUsernameOnly));
-    let waits = || Some(kept(true, Findable::ByName));
-    // Nothing was kept, so the step is a renewal.
-    assert!(from(false, false).after(gone()).key_lost);
-    assert!(from(false, false).after(waits()).renewal_kept);
-    // A renewal of this run was kept.
-    assert!(from(true, true).after(gone()).key_lost);
-    assert!(from(true, true).after(waits()).renewal_kept);
-    // The kept step can be a first publication.
-    assert!(!from(true, false).after(gone()).key_lost);
-    assert!(!from(true, false).after(waits()).renewal_kept);
-    // A kept step that changed who can find the name is no renewal.
-    let narrower = Some(kept(true, Findable::FullUsernameOnly));
-    assert!(!from(false, false).after(narrower).renewal_kept);
-    // A loss is not forgotten by the second call.
-    let lost = from(false, false).after(gone());
-    assert!(lost.after(gone()).key_lost);
+fn a_kept_step_is_a_renewal_only_when_the_library_says_so() {
+    assert_eq!(kept_step(false, false), None);
+    assert_eq!(kept_step(true, true), Some(KeptStep::Renewal));
+    assert_eq!(kept_step(true, false), Some(KeptStep::Change));
 }

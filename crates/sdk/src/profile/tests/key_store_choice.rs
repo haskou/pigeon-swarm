@@ -98,6 +98,38 @@ fn a_profile_of_the_real_key_store_removes_its_item_when_it_is_deleted() {
     assert!(!path.exists(), "the database is gone");
 }
 
+/// The removal of a never-signed profile uses the key store that the profile was made with: its
+/// item goes from that store, once.
+#[test]
+fn a_never_signed_profile_of_the_real_key_store_removes_its_item() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let store = CountingKeyStore::new(Script::present());
+
+    with_key_store(&store, || {
+        let environment = ProfileEnvironment::for_open()
+            .test_cost()
+            .with_real_key_store();
+        let profile = made_in(&path, &environment);
+        assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
+        let [name] = store.item_names().try_into().unwrap();
+
+        let removed = profile.remove_never_signed();
+
+        assert!(
+            matches!(removed, Ok(ProfileRemoved::Complete)),
+            "{removed:?}"
+        );
+        assert_eq!(
+            store.count(|call| *call == StoreCall::Remove(name.clone())),
+            1
+        );
+    });
+
+    assert_eq!(store.item_names(), Vec::<Vec<u8>>::new());
+    assert!(!path.exists(), "the database is gone");
+}
+
 #[test]
 fn deleting_a_test_cost_profile_asks_the_key_store_nothing_and_keeps_a_named_item() {
     let directory = tempfile::tempdir().unwrap();

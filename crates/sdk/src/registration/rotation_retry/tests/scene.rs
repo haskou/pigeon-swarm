@@ -25,13 +25,13 @@ use pigeon_proto::{
 };
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    own_mailboxes::OwnMailbox,
+    own_mailboxes::{AcceptedVersion, OwnMailbox},
 };
 
 use crate::{
     error::{SdkError, TransportError},
     linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed},
-    mailbox_vault::{MailboxVault, SendPermit, SharedVault},
+    mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _, SendPermit, SharedVault},
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::OwnMailboxNode,
     registration::{
@@ -44,8 +44,8 @@ use crate::{
 const PASSWORD: &str = "a password for the retry tests";
 
 /// The class U node the rotations register at, and another one.
-pub(super) const OWN_NODE: &str = "/ip4/127.0.0.1/tcp/1";
-pub(super) const OTHER_NODE: &str = "/ip4/127.0.0.1/tcp/2";
+pub(super) const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
+pub(super) const OTHER_NODE: &str = crate::test_profile_net::ADDRESS_TWO;
 
 /// The time every scene starts at, in Unix seconds: a day in 2027.
 const NOW_SECONDS: u64 = 1_800_000_000;
@@ -169,6 +169,10 @@ impl OwnMailboxNode for RotationNode {
         std::future::ready(answer)
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(OWN_NODE)
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,
@@ -228,13 +232,17 @@ impl MailboxVault for RemovedAfterSends {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        self.inner.registered_version(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
+        self.inner.registered_version(mailbox, node_peer_id)
     }
 
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
-        self.inner.mark_registered(mailbox, node_address)
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.inner.mark_registered(mailbox, node)
+    }
+
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.inner.move_registered(mailbox, node)
     }
 }
 
@@ -285,12 +293,16 @@ impl MailboxVault for ForgetfulVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        self.inner.registered_version(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
+        self.inner.registered_version(mailbox, node_peer_id)
     }
 
-    fn mark_registered(&self, _: &OwnMailbox, _: &str) -> Result<(), StoreError> {
+    fn mark_registered(&self, _: &OwnMailbox, _: &ProvenNode) -> Result<(), StoreError> {
+        Err(StoreError::BackendFault(None))
+    }
+
+    fn move_registered(&self, _: &OwnMailbox, _: &ProvenNode) -> Result<(), StoreError> {
         Err(StoreError::BackendFault(None))
     }
 }
@@ -336,7 +348,7 @@ impl Scene {
             .create(&SdkNetworkId::from_proto(network.clone()), &self.clock)
             .expect("a mailbox is made");
         self.vault()
-            .mark_registered(&created, OWN_NODE)
+            .mark_at(&created, OWN_NODE)
             .expect("version 1 is recorded as accepted");
         self.vault()
             .rotate(&created, &self.clock)
@@ -389,7 +401,7 @@ impl Scene {
     /// accepted.
     pub(super) fn recorded_at(&self, network: &NetworkId, node_address: &str) -> Option<u64> {
         self.vault()
-            .registered_version(&self.stored(network), node_address)
+            .version_at(&self.stored(network), node_address)
             .expect("the vault reads")
     }
 

@@ -3,12 +3,10 @@
 //! device or of another network counts, an account whose hex shares a prefix does not, a name that
 //! is not canonical is an error and never "no grant", and no value is read.
 
-use super::support::{fresh_mailbox_id, record_name, sender};
+use super::support::{fresh_mailbox_id, record_name, sender, store};
 use crate::mailbox_common::{error_of, network, new_database, real_keys, received_grant};
 use pigeon_store::error::{MailboxError, StoreError};
-use pigeon_store::received_grants::{
-    SenderAccountId, SenderDeviceAddress, holds_any_of_account, store,
-};
+use pigeon_store::received_grants::{SenderAccountId, SenderDeviceAddress, holds_any_of_account};
 
 fn account_of(address: &SenderDeviceAddress) -> SenderAccountId {
     address.account_part()

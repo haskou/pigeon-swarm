@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record of the offered keys shares the transaction of the grants.
 
-use super::support::{fresh_mailbox_id, sender};
+use super::support::{fresh_mailbox_id, sender, store, store_in};
 use crate::mailbox_common::{network, new_database, real_keys, received_grant, reopen};
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{MailboxError, OwnRecordError, StoreError};
 use pigeon_store::offered_keys;
 use pigeon_store::offered_keys::OfferedKeys;
-use pigeon_store::received_grants::{GrantOutcome, held_version, load, store, store_in};
+use pigeon_store::received_grants::{GrantOutcome, held_version, load};
 
 const OFFERED_RECORD: &str = "own.offered_keys.v1";
 

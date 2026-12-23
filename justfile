@@ -1543,12 +1543,24 @@ e2e:
 
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
-# workspace and for the guard tool (its own workspace and lockfile).
+# workspace, for the releases behind the copies in vendor/ (advisories only) and
+# for the guard tool (its own workspace and lockfile).
 # `deny offline` is the gate run's form (`group-run` has no network, docs/dev.md "Group run"):
 # the same three checks over the advisory database that the host fetched before the run.
 deny offline="":
     # Unmatched skips/git allowances are an error: stale exceptions must go.
     cargo deny --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
+    # That run matches no advisory against the copies in vendor/ (a path package has no source), so
+    # vendor/released.json names the release behind each copy. The first line is red when a name or a version there
+    # differs from the copy's own manifest, or when a source is not exactly the crates.io index (cargo-deny matches no
+    # advisory against another one); the second when a copy is not among the crates that cargo-deny reads from the
+    # file. `--offline`: the file needs no download, and the run above has the database. `-L error`: the file stands
+    # for no real Cargo.toml, and cargo-deny warns about each line that it cannot find in one; this also hides the
+    # warning that one of these releases is yanked.
+    # `-A advisory-not-detected`: an ignored advisory of the product graph matches nothing here.
+    diff <(grep -hm2 -E '^(name|version) = ' vendor/*/Cargo.toml) <(sed -nE 's|.*"name": ("[^"]*"), "version": ("[^"]*"), "source": "registry\+https://github\.com/rust-lang/crates\.io-index",.*|name = \1\nversion = \2|p' vendor/released.json)
+    diff <(ls -d vendor/*/ | cut -d/ -f2) <(cargo deny -L error --offline --metadata-path vendor/released.json list -l crate | sed '/^copies@/d; s/@.*//')
+    cargo deny -L error --offline --metadata-path vendor/released.json check -A advisory-not-detected advisories
     # The guard workspace has its own config without the product-only skips and
     # git allowances (they would warn as unmatched there). Its [licenses]
     # section must equal the root one: diff fails on drift.

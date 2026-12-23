@@ -3,8 +3,8 @@
 //! what the page says while the node has not confirmed it, and one text for
 //! each fault.
 //!
-//! The chip says what this device asked for, and never that a name is found
-//! while a change or a renewal waits for the node.
+//! The chip says who may still find the person, by what a node may hold, and
+//! never that a name is found while a change or a renewal waits for the node.
 
 use super::nodes::Chip as Tone;
 use super::{CLOSED, Line, PersonNotice, TRANSPORT, start_fault};
@@ -138,6 +138,14 @@ const HALFWAY: PersonNotice = PersonNotice::new(
     Line::Named(refused::RENAME_STOPPED_TEXT),
 );
 
+/// The node did not take back a published name that it does not allow now. The
+/// name in it is that one.
+const NOT_TAKEN_BACK: PersonNotice = PersonNotice::new(
+    Weight::Danger,
+    Line::Plain(refused::WITHDRAW_KEPT_TITLE),
+    Line::Named(refused::WITHDRAW_KEPT_TEXT),
+);
+
 /// What the node answered to a change it did not take. The name in it is the
 /// name it answered about.
 const fn node_fault(fault: NodeFault) -> PersonNotice {
@@ -159,6 +167,19 @@ const fn node_fault(fault: NodeFault) -> PersonNotice {
             refused::NODE_LIMIT_TITLE,
             refused::NODE_LIMIT_TEXT,
         )),
+        NodeFault::TimeRefused => PersonNotice::plain(Notice::danger(
+            refused::NOT_ACCEPTED_TITLE,
+            refused::TIME_REFUSED_TEXT,
+        )),
+        NodeFault::NotAdmitted => PersonNotice::plain(Notice::danger(
+            refused::NOT_ADMITTED_TITLE,
+            refused::NOT_ADMITTED_TEXT,
+        )),
+        NodeFault::NameKept => PersonNotice::new(
+            Weight::Danger,
+            Line::Plain(refused::NAME_KEPT_TITLE),
+            Line::Named(refused::NAME_KEPT_TEXT),
+        ),
         NodeFault::NotAccepted => PersonNotice::plain(Notice::danger(
             refused::NOT_ACCEPTED_TITLE,
             refused::NOT_ACCEPTED_TEXT,
@@ -175,6 +196,7 @@ const fn node_fault(fault: NodeFault) -> PersonNotice {
 pub const fn stopped(why: &Stopped) -> PersonNotice {
     match why {
         Stopped::Node(fault) => node_fault(*fault),
+        Stopped::NotTakenBack => NOT_TAKEN_BACK,
         Stopped::Halfway { .. } => HALFWAY,
     }
 }

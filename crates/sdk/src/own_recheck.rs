@@ -388,5 +388,6 @@ mod open_checks;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::driver::side_by_side;
 pub use self::driver::{NetworkNodes, OwnListRecheck, RECHECK_TICK};
 pub(crate) use self::learn::OwnListLearner;

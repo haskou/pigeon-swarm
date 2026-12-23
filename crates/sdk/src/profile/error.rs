@@ -132,6 +132,16 @@ pub enum ProfileError {
     /// no record, path or key.
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
+    /// The removal of a never-signed profile was asked for a profile whose state is another one:
+    /// its first records were signed, or a recovery or a linking made it. An account may exist,
+    /// so nothing was removed (ADR 0014 section 2.9.1).
+    #[error("nothing was removed: this profile does not read as one that never signed its account")]
+    NotNeverSigned,
+    /// The removal of a never-signed profile was asked for a profile that is not exactly what
+    /// the creation of an account writes: another record is there, one is missing, or the device
+    /// is not the first one. Nothing was removed (ADR 0014 section 2.9.1). It names no record.
+    #[error("nothing was removed: this profile is not exactly what a creation writes")]
+    NotOnlyACreation,
 }
 
 from_lower!(ProfileError {

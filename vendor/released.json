@@ -1,0 +1,43 @@
+{
+  "comment": [
+    "The crates.io release that each copy in this folder is made from, for the advisory check of `just deny`.",
+    "Cargo gives a path package no source, and cargo-deny matches advisories only against packages of a registry,",
+    "so the run over the product graph skips the copies. This file is a `cargo metadata` document written by hand",
+    "that names the releases with their crates.io source: the check needs no download and no lock file.",
+    "A copy that moves to another base version moves its `version` here, in the same change. A new copy adds a line",
+    "in each of the four lists, in name order. `just deny` compares the packages here with the manifests of the copies.",
+    "`copies` depends on every release, so notices about unsound or unmaintained crates fail too. An `id` is only a",
+    "label inside this file (its `#0.0.0` is not a version of anything); `*` accepts whatever `version` says."
+  ],
+  "version": 1,
+  "workspace_root": ".",
+  "target_directory": "target",
+  "workspace_members": ["vendor/copies#0.0.0"],
+  "packages": [
+    { "name": "copies", "version": "0.0.0", "source": null, "id": "vendor/copies#0.0.0", "manifest_path": "Cargo.toml", "targets": [], "features": {}, "dependencies": [
+      { "name": "dioxus-desktop", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
+      { "name": "dioxus-interpreter-js", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
+      { "name": "muda", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
+      { "name": "yamux", "req": "*", "optional": false, "uses_default_features": true, "features": [] }
+    ] },
+    { "name": "dioxus-desktop", "version": "0.7.10", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/dioxus-desktop#0.0.0", "manifest_path": "vendor/dioxus-desktop/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
+    { "name": "dioxus-interpreter-js", "version": "0.7.10", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/dioxus-interpreter-js#0.0.0", "manifest_path": "vendor/dioxus-interpreter-js/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
+    { "name": "muda", "version": "0.17.2", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/muda#0.0.0", "manifest_path": "vendor/muda/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
+    { "name": "yamux", "version": "0.14.1", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/yamux#0.0.0", "manifest_path": "vendor/yamux/Cargo.toml", "targets": [], "features": {}, "dependencies": [] }
+  ],
+  "resolve": {
+    "root": "vendor/copies#0.0.0",
+    "nodes": [
+      { "id": "vendor/copies#0.0.0", "dependencies": [], "deps": [
+        { "name": "dioxus_desktop", "pkg": "vendor/dioxus-desktop#0.0.0", "dep_kinds": [{ "kind": null }] },
+        { "name": "dioxus_interpreter_js", "pkg": "vendor/dioxus-interpreter-js#0.0.0", "dep_kinds": [{ "kind": null }] },
+        { "name": "muda", "pkg": "vendor/muda#0.0.0", "dep_kinds": [{ "kind": null }] },
+        { "name": "yamux", "pkg": "vendor/yamux#0.0.0", "dep_kinds": [{ "kind": null }] }
+      ] },
+      { "id": "vendor/dioxus-desktop#0.0.0", "dependencies": [] },
+      { "id": "vendor/dioxus-interpreter-js#0.0.0", "dependencies": [] },
+      { "id": "vendor/muda#0.0.0", "dependencies": [] },
+      { "id": "vendor/yamux#0.0.0", "dependencies": [] }
+    ]
+  }
+}

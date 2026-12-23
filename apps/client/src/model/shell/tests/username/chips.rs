@@ -45,7 +45,7 @@ fn placed(why: UsernameFault) -> (&'static str, String) {
 
 /// The faults with words of their own: the place of the text, and its title or
 /// line. The hours of a change that comes too soon stand for its text.
-const TABLE: [(UsernameFault, &str, &str); 20] = [
+const TABLE: [(UsernameFault, &str, &str); 23] = [
     (
         UsernameFault::TooShort,
         "help",
@@ -98,6 +98,21 @@ const TABLE: [(UsernameFault, &str, &str); 20] = [
         "Your node has a newer version",
     ),
     (
+        UsernameFault::Node(NodeFault::TimeRefused),
+        "dialog",
+        "Your node did not accept your username",
+    ),
+    (
+        UsernameFault::Node(NodeFault::NotAdmitted),
+        "dialog",
+        "Your node did not take this change",
+    ),
+    (
+        UsernameFault::Node(NodeFault::NameKept),
+        "dialog",
+        "Your node does not allow this name",
+    ),
+    (
         UsernameFault::Node(NodeFault::NotAccepted),
         "dialog",
         "Your node did not accept your username",
@@ -143,9 +158,13 @@ const TABLE: [(UsernameFault, &str, &str); 20] = [
 #[test]
 fn every_refusal_has_its_place_and_a_text_of_its_own() {
     let mut seen = BTreeSet::new();
+    let mut words = Vec::new();
     for (why, place, text) in TABLE {
         assert_eq!(placed(why), (place, text.to_owned()), "{why:?}");
-        assert!(seen.insert(text), "{why:?} shares its text");
+        // Two of them share a title, and no two share all their words.
+        seen.insert(text);
+        assert!(!words.contains(&fault(why)), "{why:?} shares its words");
+        words.push(fault(why));
     }
     // The three that the shell words already, each with its own notice.
     assert_eq!(fault(UsernameFault::Unreachable), Placed::Note(TRANSPORT));

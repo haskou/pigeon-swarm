@@ -4,11 +4,11 @@
 //! An address that the person typed ([`Admission::Typed`]) passes
 //! [`pigeon_sdk::node_address::check_destination`] only, so it may be at loopback or on the local
 //! network. Every other address ([`Admission::WrittenByOther`]) also passes
-//! [`pigeon_net::dial_filter::check_dial`] under the client policy. [`DialRule`] is the one place
-//! that tells the two apart, and [`dial_policy`] the one mapping from the client setting to the
-//! policy. The lookup runs on the blocking pool of the runtime, so it never stalls a task, and its
-//! caller bounds it with the connection time limit; the IP addresses checked are the ones dialled,
-//! because the client swarm has no DNS transport.
+//! [`pigeon_net::dial_filter::check_dial`] under the policy of the client setting
+//! ([`dial_policy`]); one that is refused is never dialled, but may lead to the typed address of
+//! the same node (`destinations`). [`DialRule`] is the one place that tells the two apart. The
+//! lookup runs on the blocking pool, so it never stalls a task, and its caller bounds it; the IP
+//! addresses checked are the ones dialled, because the client swarm has no DNS transport.
 //!
 //! Every failure is classified where it arises. A failed lookup, a refused destination, a refused
 //! connection and another node id are each a [`ConnectFailure`], and every other dial error is an
@@ -29,11 +29,13 @@ use pigeon_sdk::{
     node_address::{ConnectFailure, ThirdPartyAddresses, TypedNodes, check_destination},
 };
 
+use crate::transport::without_peer;
+
 /// The addresses a name resolved to, or why it gave none.
 type Lookup = io::Result<Vec<IpAddr>>;
 
 /// How a dial is judged: by who wrote the address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
     reason = "a closed pair: every match must name both, so no dial skips the rule"
@@ -42,8 +44,15 @@ pub enum Admission {
     /// The person typed this node: only the destinations that no node can be at are refused.
     Typed,
     /// Someone else wrote the address (a contact card, an invitation, a linking code): every
-    /// resolved address passes the dial filter under this policy.
-    WrittenByOther(DialPolicy),
+    /// resolved address passes the dial filter under `policy`.
+    WrittenByOther {
+        /// The policy of the dial filter for the address.
+        policy: DialPolicy,
+        /// The address that the person typed for the same node, without its `/p2p` id: where the
+        /// dial goes when `policy` refuses the address, and only then. `None` when the address
+        /// names another node, when more than one node is typed, and for a linking code.
+        own_node: Option<Multiaddr>,
+    },
 }
 
 /// The client policy for third-party addresses as the dial filter's policy. The one mapping.
@@ -74,17 +83,58 @@ impl DialRule {
     }
 
     /// The admission of a dial of `address`: typed when it is one of the typed nodes, else written
-    /// by someone else.
+    /// by someone else, with the typed address of the node when `address` names the one typed
+    /// node ([`TypedNodes::only_node_named_by`]).
     pub(crate) fn admission(&self, address: &str) -> Admission {
         if self.typed.holds(address) {
             Admission::Typed
         } else {
-            Admission::WrittenByOther(self.third_party)
+            Admission::WrittenByOther {
+                policy: self.third_party,
+                own_node: self.typed.only_node_named_by(address).map(without_peer),
+            }
+        }
+    }
+
+    /// The admission of the dial of the address in a linking code: the one of
+    /// [`DialRule::admission`], with no typed address to go to after a refusal.
+    pub(crate) fn linking_code_admission(&self, address: &str) -> Admission {
+        match self.admission(address) {
+            Admission::Typed => Admission::Typed,
+            Admission::WrittenByOther { policy, .. } => Admission::WrittenByOther {
+                policy,
+                own_node: None,
+            },
         }
     }
 }
 
-/// The addresses to dial for `address`, which has no `/p2p` suffix: for a name at its head, one
+/// The addresses to dial for `address`, which has no `/p2p` suffix, under `admission`. When the
+/// filter refuses an address that someone else wrote and the admission holds the typed address of
+/// that node, they are the ones of the typed address, and a failure is the one of the typed
+/// address. An address that the filter admits is dialled as written, also when it names the typed
+/// node: a dial that does not come would tell its author which node the person uses.
+///
+/// # Errors
+/// As [`resolved`].
+pub(crate) async fn destinations(
+    address: &Multiaddr,
+    admission: Admission,
+) -> Result<Vec<Multiaddr>, TransportError> {
+    let found = resolved(address, &admission).await;
+    let refused = found
+        .as_ref()
+        .is_err_and(|error| ConnectFailure::of(error) == Some(ConnectFailure::DestinationRefused));
+    match admission {
+        Admission::WrittenByOther {
+            own_node: Some(own_node),
+            ..
+        } if refused => resolved(&own_node, &Admission::Typed).await,
+        Admission::Typed | Admission::WrittenByOther { .. } => found,
+    }
+}
+
+/// The addresses that `address` itself leads to: for a name at its head, one
 /// address for each IP address the name resolves to (`/dns4` and `/dns6` keep their own family);
 /// for an IP address at its head, that address; each followed by the rest of `address`. An
 /// address that starts with neither is returned as it is, for the transport to refuse, when it is
@@ -95,9 +145,9 @@ impl DialRule {
 /// with no usable address, and with [`ConnectFailure::DestinationRefused`] when any address is not
 /// a place a node can be, or when `admission` is `WrittenByOther` and any address is outside the
 /// policy.
-pub(crate) async fn destinations(
+async fn resolved(
     address: &Multiaddr,
-    admission: Admission,
+    admission: &Admission,
 ) -> Result<Vec<Multiaddr>, TransportError> {
     let lookup = match address.iter().next() {
         Some(Protocol::Dns(name) | Protocol::Dns4(name) | Protocol::Dns6(name)) => {
@@ -120,12 +170,12 @@ async fn look_up(name: String) -> Lookup {
     .map_err(io::Error::other)?
 }
 
-/// The pure half of [`destinations`]: `lookup` is the answer for the name at the head of
+/// The pure half of [`resolved`]: `lookup` is the answer for the name at the head of
 /// `address`, `None` when the head is no name.
 fn rewritten(
     address: &Multiaddr,
     lookup: Option<Lookup>,
-    admission: Admission,
+    admission: &Admission,
 ) -> Result<Vec<Multiaddr>, TransportError> {
     let mut parts = address.iter();
     let found: Vec<IpAddr> = match (parts.next(), lookup) {
@@ -164,9 +214,9 @@ fn rewritten(
 
 /// `resolved` when `admission` lets it be dialled: a typed address always, any other when the
 /// dial filter admits it under its policy. The one judging step.
-fn judged(resolved: Multiaddr, admission: Admission) -> Result<Multiaddr, TransportError> {
-    if let Admission::WrittenByOther(policy) = admission {
-        check_dial(&resolved, policy).map_err(|_| destination_refused())?;
+fn judged(resolved: Multiaddr, admission: &Admission) -> Result<Multiaddr, TransportError> {
+    if let Admission::WrittenByOther { policy, .. } = admission {
+        check_dial(&resolved, *policy).map_err(|_| destination_refused())?;
     }
     Ok(resolved)
 }
@@ -174,10 +224,13 @@ fn judged(resolved: Multiaddr, admission: Admission) -> Result<Multiaddr, Transp
 /// The answer for an address that starts with neither a name nor an IP address: the transport
 /// refuses a typed one; an address that someone else wrote is refused here, because it names no
 /// host and port that the filter can judge.
-fn unresolved(address: &Multiaddr, admission: Admission) -> Result<Vec<Multiaddr>, TransportError> {
+fn unresolved(
+    address: &Multiaddr,
+    admission: &Admission,
+) -> Result<Vec<Multiaddr>, TransportError> {
     match admission {
         Admission::Typed => Ok(vec![address.clone()]),
-        Admission::WrittenByOther(_) => Err(destination_refused()),
+        Admission::WrittenByOther { .. } => Err(destination_refused()),
     }
 }
 
@@ -287,7 +340,16 @@ mod tests {
         address: &Multiaddr,
         lookup: Option<Lookup>,
     ) -> Result<Vec<Multiaddr>, TransportError> {
-        rewritten(address, lookup, Admission::Typed)
+        rewritten(address, lookup, &Admission::Typed)
+    }
+
+    /// The admission of an address that someone else wrote, under `setting`, with the typed
+    /// address `own_node` of the same node.
+    fn by_other(setting: ThirdPartyAddresses, own_node: Option<&str>) -> Admission {
+        Admission::WrittenByOther {
+            policy: dial_policy(setting),
+            own_node: own_node.map(address),
+        }
     }
 
     /// The addresses to dial for a node that someone else wrote, under `setting`.
@@ -296,11 +358,7 @@ mod tests {
         lookup: Option<Lookup>,
         setting: ThirdPartyAddresses,
     ) -> Result<Vec<Multiaddr>, TransportError> {
-        rewritten(
-            &address(text),
-            lookup,
-            Admission::WrittenByOther(dial_policy(setting)),
-        )
+        rewritten(&address(text), lookup, &by_other(setting, None))
     }
 
     fn texts(addresses: &[Multiaddr]) -> Vec<String> {
@@ -550,7 +608,7 @@ mod tests {
         let other = rewritten(
             &address("/dns/node.example/tcp/1"),
             lookup(),
-            Admission::WrittenByOther(DialPolicy::Public),
+            &by_other(PublicOnly, None),
         )
         .unwrap_err();
         assert_eq!(state(&other), ConnectFailure::DestinationRefused);
@@ -562,20 +620,86 @@ mod tests {
         assert_eq!(dial_policy(AdmitInternal), DialPolicy::PublicPlusInternal);
     }
 
+    const NODE: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+    const OTHER_NODE: &str = "12D3KooWRwiPkkrH7V9ycCazhdbHNfuDiXaEHaSvCDnoKoyPRX6h";
+
     #[test]
     fn the_rule_admits_a_typed_address_as_typed_and_any_other_as_written_by_other() {
-        const NODE: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
         let typed_text = format!("/dns/localhost/tcp/4001/p2p/{NODE}");
         let rule = DialRule::new(TypedNodes::new([typed_text.as_str()]), AdmitInternal);
 
         assert_eq!(rule.admission(&typed_text), Admission::Typed);
         assert_eq!(
-            rule.admission(&format!("/dns/localhost/tcp/4002/p2p/{NODE}")),
-            Admission::WrittenByOther(DialPolicy::PublicPlusInternal)
+            rule.admission(&format!("/dns/localhost/tcp/4001/p2p/{OTHER_NODE}")),
+            by_other(AdmitInternal, None)
         );
         assert_eq!(
             DialRule::new(TypedNodes::default(), PublicOnly).admission(&typed_text),
-            Admission::WrittenByOther(DialPolicy::Public)
+            by_other(PublicOnly, None)
+        );
+    }
+
+    #[test]
+    fn another_spelling_of_the_typed_node_carries_the_typed_address_except_in_a_linking_code() {
+        let typed_text = format!("/dns/localhost/tcp/4001/p2p/{NODE}");
+        let rule = DialRule::new(TypedNodes::new([typed_text.as_str()]), PublicOnly);
+        let written = format!("/ip4/127.0.0.1/tcp/4001/p2p/{NODE}");
+
+        assert_eq!(
+            rule.admission(&written),
+            by_other(PublicOnly, Some("/dns/localhost/tcp/4001"))
+        );
+        assert_eq!(
+            rule.linking_code_admission(&written),
+            by_other(PublicOnly, None)
+        );
+        assert_eq!(rule.linking_code_admission(&typed_text), Admission::Typed);
+    }
+
+    /// The addresses dialled for `written` by a person who typed the same node at loopback.
+    async fn dialled_beside_the_own_node(
+        written: &str,
+        setting: ThirdPartyAddresses,
+    ) -> Result<Vec<String>, ConnectFailure> {
+        let admission = by_other(setting, Some("/ip4/127.0.0.1/tcp/4001"));
+        destinations(&address(written), admission)
+            .await
+            .map(|dialled| texts(&dialled))
+            .map_err(|error| state(&error))
+    }
+
+    #[tokio::test]
+    async fn a_refused_address_of_the_own_node_is_dialled_at_the_typed_address() {
+        for written in ["/ip4/192.168.1.1/tcp/4002", "/dns/localhost/tcp/4002"] {
+            assert_eq!(
+                dialled_beside_the_own_node(written, PublicOnly).await,
+                Ok(vec!["/ip4/127.0.0.1/tcp/4001".to_owned()]),
+                "{written}"
+            );
+        }
+    }
+
+    /// The author of a card with a public address sees the dial come, whichever node the person
+    /// uses.
+    #[tokio::test]
+    async fn a_public_address_with_the_own_node_id_is_still_dialled() {
+        for (written, setting) in [
+            ("/ip4/8.8.8.8/tcp/4001", PublicOnly),
+            ("/ip4/192.168.1.1/tcp/4001", AdmitInternal),
+        ] {
+            assert_eq!(
+                dialled_beside_the_own_node(written, setting).await,
+                Ok(vec![written.to_owned()])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_of_a_name_with_the_own_node_id_stays_a_failed_lookup() {
+        // The `.invalid` top-level domain never resolves (RFC 6761).
+        assert_eq!(
+            dialled_beside_the_own_node("/dns/no-such-node.invalid/tcp/4001", PublicOnly).await,
+            Err(ConnectFailure::DnsLookupFailed)
         );
     }
 

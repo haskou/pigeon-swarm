@@ -39,6 +39,7 @@ mod linking_provisioning;
 mod linking_support;
 mod node_join_states;
 mod node_probe_states;
+mod own_node_move;
 mod prekey_rotation;
 mod protocol_floor;
 mod publish_order;

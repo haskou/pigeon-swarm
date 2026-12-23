@@ -207,6 +207,10 @@ impl OwnMailboxNode for Queues {
         ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,

@@ -17,10 +17,10 @@ use pigeon_crypto::write_grant::{GrantNode, WriteGrant};
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    own_mailboxes::OwnMailbox,
+    own_mailboxes::{AcceptedVersion, OwnMailbox},
 };
 
-use super::MailboxVault;
+use super::{MailboxVault, peer_id_of};
 use crate::{error::SdkError, grant_node::node_of_address};
 
 /// The write grant that a mailbox of this device gives out.
@@ -43,11 +43,11 @@ impl OwnMailboxGrant for OwnMailbox {
     }
 }
 
-/// The node a grant of `mailbox` names: `reading_node`, the node of this run that reads the
-/// mailbox, when it accepted the current registration version and its address is canonical;
-/// else `None`, and no grant goes out for the mailbox (ADR 0021 section 2.16.1, item 2). The one
-/// place of this rule: the rotation, the registration of a new device, the linking bundle and the
-/// grant a contact gets all call it.
+/// The node a grant of `mailbox` names: `reading_node`, the address of the node of this run that
+/// reads the mailbox, when that node accepted the current registration version, at whatever
+/// address, and the address is canonical; else `None`, and no grant goes out for the mailbox (ADR
+/// 0021 section 2.16.1, item 2). The one place of this rule: the rotation, the registration of a
+/// new device, the linking bundle and the grant a contact gets all call it.
 ///
 /// # Errors
 /// [`SdkError::Store`] when the registration record of the node cannot be read.
@@ -56,11 +56,40 @@ pub(crate) fn mailbox_node(
     mailbox: &OwnMailbox,
     reading_node: &str,
 ) -> Result<Option<GrantNode>, SdkError> {
-    let accepted = vault.registered_version(mailbox, reading_node)?;
-    if accepted != Some(mailbox.registration_version()) {
+    let Ok(node) = node_of_address(reading_node) else {
         return Ok(None);
-    }
-    Ok(node_of_address(reading_node).ok())
+    };
+    Ok(accepted_at(vault, mailbox, &node)?.map(|_| node))
+}
+
+/// Whether nothing is left to do for `mailbox` at `address`: its node accepted the current
+/// registration version, and `address` is the one recorded with it. At another address of that
+/// node a connection must first prove the peer id, before a grant names the address.
+///
+/// # Errors
+/// As [`mailbox_node`], and [`SdkError::GrantNodeInvalid`] for an address that is not canonical.
+pub(crate) fn is_registered_at(
+    vault: &impl MailboxVault,
+    mailbox: &OwnMailbox,
+    address: &str,
+) -> Result<bool, SdkError> {
+    let node = node_of_address(address)?;
+    let accepted = accepted_at(vault, mailbox, &node)?;
+    Ok(accepted.is_some_and(|accepted| *accepted.address() == node))
+}
+
+/// What the node that `node` is an address of accepted, when that is the current version of
+/// `mailbox`.
+fn accepted_at(
+    vault: &impl MailboxVault,
+    mailbox: &OwnMailbox,
+    node: &GrantNode,
+) -> Result<Option<AcceptedVersion>, SdkError> {
+    let Some(peer_id) = peer_id_of(node) else {
+        return Ok(None);
+    };
+    let accepted = vault.registered_version(mailbox, &peer_id)?;
+    Ok(accepted.filter(|accepted| accepted.version() == mailbox.registration_version()))
 }
 
 /// The mailbox of this device in `network`, for a caller that knows the record

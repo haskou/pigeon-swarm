@@ -56,12 +56,21 @@ pub(super) fn refused_of(results: &[KeyOutcome]) -> Vec<KeyOutcome> {
 pub enum UsernameOutcome {
     /// The network already held what the user wants; nothing was signed.
     Unchanged,
-    /// Every record this call sent is held by the node, `Stored` or
-    /// `AlreadyHeld` under each key.
+    /// Every step this call sent is done: the node holds the record under each
+    /// key, or it serves no entry under a key that a withdrawal was sent to.
     Published {
-        /// One answer per key sent, in the order sent.
+        /// One answer per key where the node holds the record, in the order
+        /// sent. A key with nothing left to withdraw has none.
         results: Vec<KeyOutcome>,
     },
+}
+
+impl UsernameOutcome {
+    /// The outcome of a call that signed no new step after the kept one, which
+    /// came to `results` (`None`: no step was kept).
+    pub(super) fn of_resumed(results: Option<Vec<KeyOutcome>>) -> Self {
+        results.map_or(Self::Unchanged, |results| Self::Published { results })
+    }
 }
 
 /// Why a username was not published.
@@ -101,8 +110,9 @@ pub enum UsernameError {
     /// The clock stands before 1970.
     #[error(transparent)]
     Clock(CryptoError),
-    /// The request did not complete; the signed step stays kept and the next
-    /// call sends it again, as signed.
+    /// The request did not complete, or the read of the key after a refusal did
+    /// not; the signed step stays kept and the next call sends it
+    /// again, as signed.
     #[error("the request to the node did not complete")]
     Transport(#[from] TransportError),
     /// The network has used every version.

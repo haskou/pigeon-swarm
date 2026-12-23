@@ -313,10 +313,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             pacing: Arc::clone(&self.outbox),
             class_u_node: roles.is_split().then(|| roles.own().to_owned()),
         });
-        // A linked device sends its one grant-only message to each carried
-        // correspondent device now that this mailbox is open (spec section
-        // 4.5.5). What a node or a correspondent does leaves its record pending
-        // for the next open; it never keeps the receiver from the caller.
+        // Whoever does not hold the grant of this mailbox yet is told now that it
+        // is open: the correspondents of a linked device (spec section 4.5.5), and
+        // everyone after a forced rotation or a new address of the node. What a
+        // node or a correspondent does leaves its record pending for a later run
+        // and is no error here. The caller waits for the run, which ends at the
+        // first node that does not answer.
         // Boxed: the run holds the connections and sessions of a whole
         // correspondent, and an inline future would grow every caller's.
         let _ = Box::pin(self.fan_out_grants(network, roles)).await;

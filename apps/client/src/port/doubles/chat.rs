@@ -40,7 +40,7 @@ use crate::port::profile::{
 };
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{
-    FullNameText, HeldNow, OwnName, Standing, UsernameFault, UsernameWrite, Written,
+    FullNameText, HeldNow, NameCheck, OwnName, Standing, UsernameFault, UsernameWrite, Written,
 };
 use kept::KeptChats;
 
@@ -185,8 +185,23 @@ pub(crate) fn own_name(name: &str, findable: Findable) -> OwnName {
         findable,
         standing: Standing::Confirmed,
         rename_allowed: true,
-        kept: false,
+        kept: None,
+        check: check_of(name),
     }
+}
+
+/// The check of the username `name`: other letter case and wide letters name it
+/// too, as in the account library.
+fn check_of(name: &str) -> NameCheck {
+    let name = name.to_owned();
+    NameCheck::new(move |typed| {
+        let narrow = |letter: char| match letter {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(letter) - 0xfee0).unwrap_or(letter),
+            _ => letter,
+        };
+        let typed: String = typed.chars().map(narrow).collect();
+        typed.eq_ignore_ascii_case(&name)
+    })
 }
 
 /// A result of a search: the key of `byte`, the username `username`.

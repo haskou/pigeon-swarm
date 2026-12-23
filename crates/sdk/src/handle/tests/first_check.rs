@@ -27,6 +27,7 @@ use crate::{
     handle::{Handle, HandleError, HandleLimits, OutgoingText},
     own_recheck::NetworkNodes,
     port::NodeConnector,
+    test_profile_net::ADDRESS_TWO,
 };
 
 /// How finely the length of a wait is read.
@@ -38,7 +39,7 @@ type Inbox<'profile> =
 fn public_at_node_a() -> Vec<NetworkNodes> {
     vec![NetworkNodes::new(
         network(b"public"),
-        vec!["node-a".to_owned()],
+        vec![ADDRESS_TWO.to_owned()],
     )]
 }
 

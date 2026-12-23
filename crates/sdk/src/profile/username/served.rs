@@ -4,12 +4,15 @@
 //! that fails any step is dropped, and of the records of one account the highest
 //! `version` stays (an entry that comes with a higher version of the same account
 //! and key is dropped, spec 3.6.5, "Replication of withdrawals"). A withdrawal is
-//! kept: the old key still tells whose name it was.
+//! kept: the old key still tells whose name it was. The one read that checks no
+//! signature and no time is [`served_entry_of`], which only decides what a refused
+//! step leaves at the node.
 
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::identity_records::handle_entry::{HandleEntryContext, VerifiedHandleEntry};
 use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::UsernameConfig;
 
@@ -46,4 +49,36 @@ pub fn verify_served(
         }
     }
     kept
+}
+
+/// The entry of the own account that a node serves under a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ServedEntry {
+    pub(super) version: u64,
+    pub(super) published_at: u64,
+}
+
+/// The newest record of `account_id` among `served`, when it is an entry; at an equal version the
+/// entry counts. The records are decoded and not verified: a check by the clock of this device
+/// would drop a live entry when that clock is wrong, and a withdrawal would end too early. The
+/// node could as well serve nothing, so a false record gains it nothing.
+pub(super) fn served_entry_of(
+    served: &[Vec<u8>],
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Option<ServedEntry> {
+    served
+        .iter()
+        .filter_map(|record| SignedHandleEntry::decode(record).ok())
+        .map(|signed| signed.fields)
+        .filter(|fields| fields.account_id == *account_id)
+        .map(|fields| {
+            let is_entry = fields.kind == HandleKind::Entry;
+            (fields.version, is_entry, fields.published_at)
+        })
+        .max()
+        .filter(|(_, is_entry, _)| *is_entry)
+        .map(|(version, _, published_at)| ServedEntry {
+            version,
+            published_at,
+        })
 }

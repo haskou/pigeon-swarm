@@ -4,7 +4,7 @@
 //! is refused and never rewritten.
 
 use super::support::Profile;
-use pigeon_core::handle_publication::{IndexKeys, PublicationState, Published};
+use pigeon_core::handle_publication::{HeldName, IndexKeys, PublicationState};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_proto::handle_entry::{HandleEntry, HandleKind, HandleNameField, SignedHandleEntry};
 use pigeon_proto::identity_records::{
@@ -27,11 +27,14 @@ fn network(name: &[u8]) -> NetworkId {
     NetworkId::new(name.to_vec()).unwrap()
 }
 
-fn published(name: &str, state: PublicationState) -> Published {
-    Published {
-        name: HandleName::from_canonical(name.as_bytes()).unwrap(),
-        state,
-    }
+/// `name` whose choice is `state`, held under exactly the keys of that choice.
+fn published(name: &str, state: PublicationState) -> HeldName {
+    row(name, state, state.keys())
+}
+
+fn row(name: &str, choice: PublicationState, held: IndexKeys) -> HeldName {
+    let name = HandleName::from_canonical(name.as_bytes()).unwrap();
+    HeldName::new(name, choice, held).expect("one of the eight rows")
 }
 
 /// The `published_at` of the record `signed` makes.
@@ -351,7 +354,7 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
     let name = record_name(&net);
     let good = profile.database.get(&name).unwrap().unwrap().to_vec();
     let mut bad_state = good.clone();
-    bad_state[2] = 9;
+    bad_state[2] = 8;
     let mut trailing = good.clone();
     trailing.push(0);
     let truncated = good[..good.len() - 1].to_vec();
@@ -483,40 +486,112 @@ const NAME_ONLY: IndexKeys = IndexKeys {
     name: true,
 };
 
+/// The choice of the person and the held keys of each row byte, 0 to 7.
+const ROWS: [(PublicationState, IndexKeys); 8] = [
+    (PublicationState::NotPublished, IndexKeys::NONE),
+    (PublicationState::FullHandleOnly, FULL_ONLY),
+    (PublicationState::FindableByName, BOTH),
+    (PublicationState::FindableByName, NAME_ONLY),
+    (PublicationState::NotPublished, FULL_ONLY),
+    (PublicationState::NotPublished, NAME_ONLY),
+    (PublicationState::NotPublished, BOTH),
+    (PublicationState::FullHandleOnly, BOTH),
+];
+
 #[test]
-fn every_state_and_key_set_loads_back_through_the_accessors() {
+fn every_row_loads_back_and_an_unknown_one_is_refused() {
     let profile = Profile::new();
-    for (index, (state, keys, before)) in [
-        (PublicationState::NotPublished, FULL_ONLY, None),
-        (PublicationState::FullHandleOnly, NAME_ONLY, Some(5)),
-        (PublicationState::FindableByName, BOTH, Some(0)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let net = network(&[b'n', u8::try_from(index).unwrap()]);
-        let step = PendingStep::new(HandleKind::Entry, keys, signed(3), before).unwrap();
-        let held = OwnHandle::new(
-            Some(published("alice", state)),
-            Some(1_800_000_000 + u64::try_from(index).unwrap()),
-            4,
-            Some(step),
-        );
+    for (code, (choice, keys)) in ROWS.into_iter().enumerate() {
+        let code = u8::try_from(code).unwrap();
+        let net = network(&[b'n', code]);
+        let held = OwnHandle::new(Some(row("alice", choice, keys)), Some(5), 4, None);
         replace(&profile.database, &net, None, &held).unwrap();
 
         let loaded = load(&profile.database, &net).unwrap().unwrap();
+
+        assert_eq!(loaded, held);
         let current = loaded.current().expect("a name was used");
-        assert_eq!(current.state, state);
-        assert_eq!(current.name.as_str(), "alice");
-        assert_eq!(
-            loaded.name_published_at(),
-            Some(1_800_000_000 + u64::try_from(index).unwrap())
-        );
-        let pending = loaded.pending().expect("a step is pending");
-        assert_eq!(pending.unsent(), keys);
-        assert_eq!(pending.record(), signed(3));
-        assert_eq!(pending.published_before(), before);
+        assert_eq!((current.choice(), current.held()), (choice, keys));
+        assert_eq!(current.name().as_str(), "alice");
+        let stored = profile.database.get(&record_name(&net)).unwrap().unwrap();
+        assert_eq!(stored[2], code, "{choice:?} {keys:?}");
+        for unknown in [8, u8::MAX] {
+            let mut damaged = stored.to_vec();
+            damaged[2] = unknown;
+            profile.database.put(&record_name(&net), &damaged).unwrap();
+            assert_eq!(
+                load(&profile.database, &net).err(),
+                Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+            );
+        }
     }
+}
+
+/// Each row against an entry and a withdrawal kept under the full-handle key, the name key and
+/// both: an entry belongs to keys that are held and wanted, a withdrawal to keys that are held
+/// and not wanted.
+#[test]
+fn a_kept_step_outside_its_row_is_refused() {
+    use HandleKind::{Entry, Withdrawal};
+    let allowed = [
+        (Entry, 1, FULL_ONLY),
+        (Entry, 2, FULL_ONLY),
+        (Entry, 2, NAME_ONLY),
+        (Entry, 2, BOTH),
+        (Entry, 3, NAME_ONLY),
+        (Entry, 7, FULL_ONLY),
+        (Withdrawal, 4, FULL_ONLY),
+        (Withdrawal, 5, NAME_ONLY),
+        (Withdrawal, 6, FULL_ONLY),
+        (Withdrawal, 6, NAME_ONLY),
+        (Withdrawal, 6, BOTH),
+        (Withdrawal, 7, NAME_ONLY),
+    ];
+    let profile = Profile::new();
+    for (at, (choice, held)) in ROWS.into_iter().enumerate() {
+        for kind in [Entry, Withdrawal] {
+            for keys in [FULL_ONLY, NAME_ONLY, BOTH] {
+                let step =
+                    PendingStep::new(kind, keys, record(kind, 3, SIGNED_AT), Some(5)).unwrap();
+                let own = OwnHandle::new(Some(row("alice", choice, held)), Some(7), 4, Some(step));
+                let net = network(&[
+                    b'n',
+                    u8::try_from(at).unwrap(),
+                    kind.byte(),
+                    u8::from(keys.full_handle),
+                    u8::from(keys.name),
+                ]);
+                replace(&profile.database, &net, None, &own).unwrap();
+
+                let loaded = load(&profile.database, &net);
+
+                if allowed.contains(&(kind, at, keys)) {
+                    let loaded = loaded.unwrap().unwrap();
+                    assert_eq!(loaded, own);
+                    let pending = loaded.pending().expect("a step is pending");
+                    assert_eq!((pending.kind(), pending.unsent()), (kind, keys));
+                    assert_eq!(pending.published_before(), Some(5));
+                } else {
+                    assert_eq!(
+                        loaded.err(),
+                        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)),
+                        "{kind:?} under {keys:?} in row {at}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_kept_step_with_no_name_is_refused() {
+    let profile = Profile::new();
+    let own = OwnHandle::new(None, None, 1, Some(pending(BOTH, &signed(1))));
+    replace(&profile.database, &network(b"net"), None, &own).unwrap();
+    assert_eq!(
+        load(&profile.database, &network(b"net")).err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+    );
 }
 
 #[test]

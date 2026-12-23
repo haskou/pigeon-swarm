@@ -96,7 +96,7 @@ async fn a_device_with_no_carried_grant_gets_no_bundle_fetch_no_intro_and_no_put
     assert_eq!(
         report.completed(),
         1,
-        "the device without a grant is healed by the intro path"
+        "the device without a grant holds nothing back"
     );
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
 }
@@ -136,19 +136,19 @@ async fn a_device_that_is_new_in_the_list_and_has_no_carried_grant_is_skipped() 
     assert_eq!(report.completed(), 1);
 }
 
+/// Who the other devices are is read from the own list a node serves, never
+/// guessed: with none served the account is still to be told.
 #[tokio::test]
-async fn the_own_account_in_a_record_is_settled_without_a_request() {
+async fn the_own_account_stays_pending_while_no_node_serves_its_list() {
     let scene = Scene::new(&[]);
-    scene
-        .profile
-        .plant_fanout(scene.account.account_id().unwrap().as_bytes())
-        .unwrap();
+    let own = *scene.account.account_id().unwrap().as_bytes();
+    scene.profile.plant_fanout(&own).unwrap();
 
     let report = run(&scene).await;
 
-    assert_eq!(report.completed(), 1);
-    assert_eq!(scene.mesh.node_connections(), 0);
-    assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
+    assert_eq!((report.completed(), report.pending()), (0, 1));
+    assert_eq!(scene.mesh.intro_recipients(), Vec::new());
+    assert!(scene.profile.stored_fanout(&own).unwrap().is_some());
 }
 
 #[tokio::test]

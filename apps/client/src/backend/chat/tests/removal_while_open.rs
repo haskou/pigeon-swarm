@@ -21,8 +21,9 @@ use crate::backend::connector::public_network;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, ChatEvent, LinkState};
 
-/// The node of the account: the library reads it as a name only.
-const NODE: &str = "/ip4/127.0.0.1/tcp/4003";
+/// The node of the account. The in-memory network proves the id it names.
+const NODE: &str =
+    "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// The period of a rotation tick that never comes within the test.
 const NO_TICK: Duration = Duration::from_secs(3600);

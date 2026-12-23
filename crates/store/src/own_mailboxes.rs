@@ -7,9 +7,9 @@
 //! `Serialize`, and no error of this module carries a key, a mailbox id or a network id.
 //!
 //! Records: `mailbox.own.v1.<network>` (103 bytes), `mailbox.write-key.v1.<mailbox>.<version>`
-//! (95 bytes), `mailbox.registered.v1.<network>.<node>` (41 bytes, module `registered`). The
-//! layouts, the derived mailbox id and the accepted risk R7 (the seal does not authenticate
-//! version or network) are in ADR 0021 section 2.5.3, `own_mailboxes.rs`.
+//! (95 bytes), `mailbox.registered.v1.<network>.<node peer id>` (43 to 297 bytes, module
+//! `registered`). The layouts, the derived mailbox id and the accepted risk R7 (the seal does not
+//! authenticate version or network) are in ADR 0021 section 2.5.3, `own_mailboxes.rs`.
 //! Rules: canonical form before any key is opened, and a value that is not exactly what this
 //! module writes is refused whole; a version goes up by one only ([`advance_in`]); a record is
 //! replaced only if it is still the bytes the caller read (`OwnMailboxChanged`); [`create_in`] and
@@ -23,8 +23,8 @@ pub use self::advance::{
     Advance, advance, advance_in, advance_with, discard_superseded_write_key_in,
 };
 pub use self::registered::{
-    StaleRegistrations, discard_stale_registrations_in, mark_registered, registered_version,
-    stale_registrations,
+    AcceptedVersion, StaleRegistrations, discard_stale_registrations_in, mark_registered,
+    move_registered_with, registered_version, stale_registrations,
 };
 
 use pigeon_crypto::local_protection::RootKey;
@@ -70,9 +70,9 @@ impl OwnMailbox {
     /// It has no stored bytes: [`advance_in`] refuses it with
     /// [`MailboxError::OwnMailboxNotStored`] before it seals or writes anything,
     /// even over a stored mailbox of the same network, and [`advance`],
-    /// [`mark_registered`], [`registered_version`] and [`stale_registrations`]
-    /// refuse it with the same error and touch nothing, so no registration is
-    /// recorded for a mailbox never stored.
+    /// [`mark_registered`], [`move_registered_with`], [`registered_version`] and
+    /// [`stale_registrations`] refuse it with the same error and touch nothing, so
+    /// no registration is recorded for a mailbox never stored.
     /// To advance a mailbox, store it with [`create`] and use what [`load`] returns.
     ///
     /// # Errors

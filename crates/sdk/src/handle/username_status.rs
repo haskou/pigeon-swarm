@@ -9,20 +9,23 @@ use pigeon_core::full_handle::FullHandle;
 use pigeon_core::handle_publication::PublicationState;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
-use pigeon_store::own_handles::OwnHandle;
+use pigeon_store::own_handles::{OwnHandle, PendingStep};
 
-/// The username this device last published in a network, and how findable it is.
+/// The username this device last published in a network, and how people may find it: what a node
+/// may hold, never only what the person asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UsernameStatus {
     /// The last name the account used in the network.
     pub name: HandleName,
-    /// How findable it is now: not published (withdrawn), by full handle only, or by name too.
+    /// How people may find it now. A name is not published only once a node holds no entry of it:
+    /// while a withdrawal is kept ([`UsernameStatus::send_pending`]) the state is still the one
+    /// that a node may show.
     pub state: PublicationState,
     /// The full username of this account: the name and the suffix of the own account id, written
-    /// by `Display` as `name#XXXX-XXXX-XXXX-XXXX`. `None` while the name is not published,
-    /// because the text would find nobody. It follows `state`, what this device last asked for,
-    /// and not an answer of a node: while `send_pending` is set a node may not hold the entry
+    /// by `Display` as `name#XXXX-XXXX-XXXX-XXXX`. `None` when no node may hold the entry under
+    /// the full handle, because the text would find nobody: the name is not published, or it is
+    /// held under the bare name alone. While `send_pending` is set a node may not hold the entry
     /// yet, and an entry that expired finds nobody.
     pub full_username: Option<FullHandle>,
     /// Unix time in seconds from which the name may be changed: the `published_at` of the entry
@@ -32,11 +35,15 @@ pub struct UsernameStatus {
     pub rename_available_at: Option<u64>,
     /// Unix time in seconds from which the name is renewed: the `published_at` of the oldest
     /// entry a node holds plus `renew_after_days`, read as `renew_username_if_due` reads it. A
-    /// time in the past means the renewal is due now. `None` when no entry is held.
+    /// time in the past means the renewal is due now. `None` when no renewal takes the name: it is
+    /// not published, being withdrawn, held under the bare name alone, or published by another
+    /// device of the account since.
     pub renewal_due_at: Option<u64>,
     /// Whether a signed step is kept that the node did not take under every key yet; the next
     /// publication sends it first.
     pub send_pending: bool,
+    /// Whether that kept step renews the name; `false` when no step is kept.
+    pub pending_renewal: bool,
 }
 
 impl UsernameStatus {
@@ -51,22 +58,33 @@ impl UsernameStatus {
         renewal_due_at: Option<u64>,
     ) -> Option<Self> {
         let current = own.current()?;
-        let findable = current.state != PublicationState::NotPublished;
+        let name = current.name();
         Some(Self {
-            full_username: findable
-                .then(|| FullHandle::new(current.name.clone(), HandleSuffix::of(account_id))),
-            name: current.name.clone(),
-            state: current.state,
+            full_username: current
+                .held()
+                .full_handle
+                .then(|| FullHandle::new(name.clone(), HandleSuffix::of(account_id))),
+            name: name.clone(),
+            state: current.found(),
             rename_available_at,
             renewal_due_at,
             send_pending: own.pending().is_some(),
+            pending_renewal: own.pending().is_some_and(PendingStep::is_renewal),
         })
+    }
+
+    /// Whether the text `typed` names this username, read as every call that takes a typed name
+    /// reads it: other letter case and wide letters name it too. Text that is no username names
+    /// none.
+    #[must_use]
+    pub fn names(&self, typed: &str) -> bool {
+        HandleName::normalize(typed).is_ok_and(|name| name == self.name)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pigeon_core::handle_publication::{IndexKeys, Published};
+    use pigeon_core::handle_publication::{HeldName, IndexKeys};
     use pigeon_proto::handle_entry::{HandleEntry, HandleKind, HandleNameField, SignedHandleEntry};
     use pigeon_proto::identity_records::{
         ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
@@ -95,11 +113,8 @@ mod tests {
         published_at: Option<u64>,
         pending: Option<PendingStep>,
     ) -> OwnHandle {
-        let current = Published {
-            name: name(),
-            state,
-        };
-        OwnHandle::new(Some(current), published_at, 3, pending)
+        let current = HeldName::new(name(), state, state.keys());
+        OwnHandle::new(current, published_at, 3, pending)
     }
 
     #[test]
@@ -205,5 +220,65 @@ mod tests {
                 .unwrap()
                 .send_pending
         );
+    }
+
+    #[test]
+    fn the_status_of_each_row_tells_what_a_node_may_hold() {
+        use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+        let keys = |full_handle, name| IndexKeys { full_handle, name };
+        for (choice, held, found) in [
+            (NotPublished, keys(false, false), NotPublished),
+            (FullHandleOnly, keys(true, false), FullHandleOnly),
+            (FindableByName, keys(true, true), FindableByName),
+            (FindableByName, keys(false, true), FindableByName),
+            (NotPublished, keys(true, false), FullHandleOnly),
+            (NotPublished, keys(false, true), FindableByName),
+            (NotPublished, keys(true, true), FindableByName),
+            (FullHandleOnly, keys(true, true), FindableByName),
+        ] {
+            let row = HeldName::new(name(), choice, held).expect("one of the eight rows");
+            let own = OwnHandle::new(Some(row), Some(1), 3, None);
+            let status = UsernameStatus::of(&own, &account(), None, None).unwrap();
+            assert_eq!(status.state, found, "{choice:?} {held:?}");
+            assert_eq!(
+                status.full_username.is_some(),
+                held.full_handle,
+                "{choice:?} {held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_typed_name_is_compared_as_the_library_reads_it() {
+        let status = UsernameStatus::of(&held(Some(1), None), &account(), None, None).unwrap();
+        for (typed, named) in [
+            ("alice", true),
+            ("ALICE", true),
+            ("\u{ff41}\u{ff4c}\u{ff49}\u{ff43}\u{ff45}", true),
+            (" alice", false),
+            ("alicia", false),
+            ("", false),
+        ] {
+            assert_eq!(status.names(typed), named, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_kept_renewal_is_told_apart() {
+        let entry = || {
+            let keys = PublicationState::FullHandleOnly.keys();
+            PendingStep::new(HandleKind::Entry, keys, record(), None).unwrap()
+        };
+        for (kept, pending, renewal) in [
+            (None, false, false),
+            (Some(entry()), true, false),
+            (Some(entry().renewing().unwrap()), true, true),
+        ] {
+            let status = UsernameStatus::of(&held(Some(1), kept), &account(), None, None).unwrap();
+            assert_eq!(
+                (status.send_pending, status.pending_renewal),
+                (pending, renewal)
+            );
+        }
     }
 }

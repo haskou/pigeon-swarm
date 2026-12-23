@@ -114,6 +114,13 @@ pub mod refused {
         NETWORK_FULL_TEXT = "username-network-full-text";
         NODE_LIMIT_TITLE = "username-node-limit-title";
         NODE_LIMIT_TEXT = "username-node-limit-text";
+        NOT_ADMITTED_TITLE = "username-not-admitted-title";
+        NOT_ADMITTED_TEXT = "username-not-admitted-text";
+        NAME_KEPT_TITLE = "username-name-kept-title";
+        NAME_KEPT_TEXT(Named) = "username-name-kept-text";
+        WITHDRAW_KEPT_TITLE = "username-withdraw-kept-title";
+        WITHDRAW_KEPT_TEXT(Named) = "username-withdraw-kept-text";
+        TIME_REFUSED_TEXT = "username-time-refused-text";
         NOT_ACCEPTED_TITLE = "username-not-accepted-title";
         NOT_ACCEPTED_TEXT = "username-not-accepted-text";
         NEWER_HELD_TITLE = "username-newer-held-title";

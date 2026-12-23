@@ -16,7 +16,8 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::{
-    accepted_account_ids, add_carried_in, add_for_a_test, add_in, contains, contains_in,
+    accepted_account_ids, accepted_account_ids_in, add_carried_in, add_for_a_test, add_in,
+    contains, contains_in,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -301,6 +302,25 @@ fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
 
     assert_eq!(listed.accounts, vec![sound]);
     assert_eq!(listed.skipped, 2, "each damaged record is counted");
+}
+
+#[test]
+fn the_listing_inside_a_transaction_sees_what_that_transaction_wrote() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let account = store_contact(&database, SEED_ONE);
+
+    let (before, after) = database
+        .transaction(|transaction| {
+            let before = accepted_account_ids_in(transaction)?;
+            add_in(transaction, &account)?;
+            Ok::<_, StoreError>((before, accepted_account_ids_in(transaction)?))
+        })
+        .unwrap();
+
+    assert_eq!(before.accounts, Vec::<AccountId>::new());
+    assert_eq!(after.accounts, vec![account]);
 }
 
 #[test]

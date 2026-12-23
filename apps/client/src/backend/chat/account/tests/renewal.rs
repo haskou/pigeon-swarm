@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The daily renewal of the own username: when it is asked for, the one more
-//! call after an entry that expired, and what the UI is told.
+//! The daily renewal of the own username: when it is asked for, which loss is
+//! told as one of a renewal, and what the UI is told.
 
 use super::super::recording::Leaves;
 use super::*;
@@ -10,7 +10,7 @@ use crate::backend::chat::timing::RENEWAL_CHECK;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::Findable;
 use crate::port::doubles::chat::own_name;
-use crate::port::username::{OwnName, TypedName, UsernameWrite};
+use crate::port::username::{KeptStep, OwnName};
 
 /// A day, the period that the design gives the check.
 const DAY: Duration = Duration::from_hours(24);
@@ -36,21 +36,12 @@ fn holding(held: OwnName, renewals: Vec<(Renewal, Leaves)>) -> Rig {
     checking(double)
 }
 
-/// "sam", found as `findable` says, with a step kept or not.
-fn sam(findable: Findable, kept: bool) -> OwnName {
+/// "sam", found as `findable` says, with the step `kept`.
+fn sam(findable: Findable, kept: Option<KeptStep>) -> OwnName {
     OwnName {
         kept,
         ..own_name("sam", findable)
     }
-}
-
-/// The calls for the username that `rig` saw, in order.
-fn asked(rig: &Rig) -> Vec<Call> {
-    rig.double
-        .calls()
-        .into_iter()
-        .filter(|call| matches!(call, Call::RenewUsername | Call::AskAgain(_)))
-        .collect()
 }
 
 /// A rig over `double` with the check started.
@@ -84,7 +75,7 @@ impl Rig {
             .borrow()
             .session
             .as_ref()
-            .is_some_and(|session| session.renewals.last == LastRenewal::KeyLost)
+            .is_some_and(|session| session.last_renewal == LastRenewal::KeyLost)
     }
 }
 
@@ -118,122 +109,78 @@ fn a_failed_renewal_is_tried_at_the_next_day_tick() {
 }
 
 #[test]
-fn an_expired_entry_is_renewed_once_more_at_once_and_never_in_a_loop() {
+fn a_renewal_whose_result_cannot_be_read_is_told_and_is_no_loss() {
     run(async {
-        let mut rig = renewing(vec![Renewal::Expired; 5]);
-        tokio::time::sleep(BEFORE_NEXT).await;
-        let asked = rig.double.times_of(&Call::RenewUsername);
-        assert_eq!(asked.len(), 2);
-        assert_eq!(asked[1], asked[0]);
-        assert_eq!(rig.told(), 1);
-        // The second refusal waits for the check of the next day.
-        tokio::time::sleep(HOUR * 2).await;
-        assert_eq!(rig.count(&Call::RenewUsername), 4);
-    });
-}
-
-#[test]
-fn a_first_publication_that_expired_makes_the_page_read_that_nothing_is_published() {
-    run(async {
-        let dropped = Leaves::Holds(sam(Findable::NotPublished, false));
         let mut rig = holding(
-            sam(Findable::ByName, true),
-            vec![(Renewal::Expired, dropped)],
+            sam(Findable::ByName, None),
+            vec![(Renewal::NotFinished, Leaves::Unreadable)],
         );
-        tokio::time::sleep(HOUR).await;
-        assert_eq!(rig.count(&Call::RenewUsername), 2);
+        // The checks of the next days cannot read it either: they send nothing.
+        tokio::time::sleep(DAY * 2 + HOUR).await;
+        assert_eq!(rig.count(&Call::RenewUsername), 1);
         assert_eq!(rig.told(), 1);
         assert!(!rig.lost());
     });
 }
 
 #[test]
-fn a_withdrawal_that_expired_is_asked_for_again_and_the_name_is_never_renewed() {
-    // The app was closed until the kept step expired. The node refused it, and
-    // the library put back what it had taken away.
-    let full_only = UsernameWrite::Publish {
-        typed: TypedName::new("sam".to_owned()),
-        findable: Findable::FullUsernameOnly,
+fn a_way_to_be_found_is_lost_by_a_renewal_and_never_by_a_kept_change() {
+    let renewal = Some(KeptStep::Renewal);
+    let change = Some(KeptStep::Change);
+    let by_the_name_alone = OwnName {
+        full: None,
+        ..sam(Findable::ByName, None)
     };
-    for (chosen, again) in [
-        (Findable::NotPublished, UsernameWrite::Withdraw),
-        (Findable::FullUsernameOnly, full_only),
+    for (kept, left, lost) in [
+        (None, sam(Findable::FullUsernameOnly, None), true),
+        (None, sam(Findable::NotPublished, None), true),
+        // The full username is gone, and the name is still found.
+        (None, by_the_name_alone, true),
+        // The renewal of an earlier run had no answer, and is sent first.
+        (renewal, sam(Findable::FullUsernameOnly, None), true),
+        // The controls: nothing is lost, or the kept step is what the person
+        // asked for, such as a withdrawal or a first publication.
+        (None, sam(Findable::ByName, renewal), false),
+        (change, sam(Findable::FullUsernameOnly, None), false),
+        (change, sam(Findable::NotPublished, None), false),
     ] {
         run(async {
+            let shown = format!("{kept:?} {left:?}");
             let mut rig = holding(
-                sam(chosen, true),
-                vec![
-                    (
-                        Renewal::Expired,
-                        Leaves::Holds(sam(Findable::ByName, false)),
-                    ),
-                    (Renewal::Sent, Leaves::Holds(sam(chosen, false))),
-                ],
+                sam(Findable::ByName, kept),
+                vec![(Renewal::NotFinished, Leaves::Holds(left))],
             );
             tokio::time::sleep(BEFORE_NEXT).await;
-            assert_eq!(asked(&rig), [Call::RenewUsername, Call::AskAgain(again)]);
-            assert_eq!(rig.told(), 1);
-            // What the person chose is no loss.
-            assert!(!rig.lost());
+            assert_eq!(rig.lost(), lost, "{shown}");
+            // What did not finish waits for the next check.
+            assert_eq!(rig.count(&Call::RenewUsername), 1, "{shown}");
+            assert_eq!(rig.told(), 1, "{shown}");
         });
     }
 }
 
 #[test]
-fn a_withdrawal_that_expires_twice_is_not_asked_for_in_a_loop() {
+fn a_kept_renewal_whose_time_is_over_loses_nothing_and_is_made_again_at_the_next_check() {
     run(async {
-        let back = || Leaves::Holds(sam(Findable::ByName, false));
-        let rig = holding(
-            sam(Findable::NotPublished, true),
-            vec![(Renewal::Expired, back()); 2],
-        );
-        tokio::time::sleep(BEFORE_NEXT).await;
-        let withdraw = Call::AskAgain(UsernameWrite::Withdraw);
-        assert_eq!(asked(&rig), [Call::RenewUsername, withdraw]);
-    });
-}
-
-#[test]
-fn an_expired_step_whose_result_cannot_be_read_is_followed_by_no_call() {
-    run(async {
+        // The node refuses the kept step: it goes, and the name stays wanted.
         let mut rig = holding(
-            sam(Findable::NotPublished, true),
-            vec![(Renewal::Expired, Leaves::Unreadable)],
-        );
-        // The checks of the next days cannot read it either: they send nothing.
-        tokio::time::sleep(DAY * 2 + HOUR).await;
-        assert_eq!(asked(&rig), [Call::RenewUsername]);
-        assert_eq!(rig.told(), 1);
-    });
-}
-
-#[test]
-fn a_key_lost_by_a_renewal_that_was_kept_is_told_as_lost() {
-    // The first request had no answer; the renewal of the next day sends the
-    // same step, and the node has no room for the name any more.
-    let gone = || Leaves::Holds(sam(Findable::FullUsernameOnly, false));
-    let waits = || Leaves::Holds(sam(Findable::ByName, true));
-    run(async {
-        let rig = holding(
-            sam(Findable::ByName, false),
+            sam(Findable::ByName, Some(KeptStep::Renewal)),
             vec![
-                (Renewal::NotFinished, waits()),
-                (Renewal::NotFinished, waits()),
-                (Renewal::NotFinished, gone()),
+                (
+                    Renewal::NotFinished,
+                    Leaves::Holds(sam(Findable::ByName, None)),
+                ),
+                (Renewal::Sent, Leaves::Holds(sam(Findable::ByName, None))),
             ],
         );
-        tokio::time::sleep(DAY + HOUR).await;
+        tokio::time::sleep(BEFORE_NEXT).await;
+        // One call, no second one at once, and no way to be found is told lost.
+        assert_eq!(rig.count(&Call::RenewUsername), 1);
+        assert_eq!(rig.told(), 1);
         assert!(!rig.lost());
-        tokio::time::sleep(DAY).await;
-        assert!(rig.lost());
-    });
-    // A step that was kept before this run can be a first publication.
-    run(async {
-        let rig = holding(
-            sam(Findable::ByName, true),
-            vec![(Renewal::NotFinished, gone())],
-        );
-        tokio::time::sleep(HOUR).await;
+        tokio::time::sleep(HOUR * 2).await;
+        assert_eq!(rig.count(&Call::RenewUsername), 2);
+        assert_eq!(rig.told(), 1);
         assert!(!rig.lost());
     });
 }
@@ -272,9 +219,9 @@ fn the_ui_is_told_nothing_when_there_was_nothing_to_renew() {
 #[test]
 fn a_lost_key_is_kept_until_a_renewal_is_taken() {
     run(async {
-        let gone = Leaves::Holds(sam(Findable::FullUsernameOnly, false));
+        let gone = Leaves::Holds(sam(Findable::FullUsernameOnly, None));
         let mut rig = holding(
-            sam(Findable::ByName, false),
+            sam(Findable::ByName, None),
             vec![
                 (Renewal::NotFinished, gone),
                 (Renewal::NotDue, Leaves::Same),

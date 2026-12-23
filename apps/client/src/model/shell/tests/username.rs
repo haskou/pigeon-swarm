@@ -17,7 +17,8 @@ use crate::model::shell::{
 use crate::port::chat::{ChatEvent, Findable};
 use crate::port::doubles::chat::own_name;
 use crate::port::username::{
-    HeldNow, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite, Written,
+    HeldNow, KeptStep, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite,
+    Written,
 };
 
 /// The name `text`, as typed.
@@ -46,7 +47,7 @@ fn submit(text: &str, findable: Findable) -> ShellEvent {
 fn standing_name(name: &str, findable: Findable, standing: Standing) -> OwnName {
     OwnName {
         standing,
-        kept: standing == Standing::Waiting,
+        kept: (standing == Standing::Waiting).then_some(KeptStep::Change),
         ..own_name(name, findable)
     }
 }
@@ -271,9 +272,8 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
             "Ana",
             Findable::ByName,
             Change::Rename,
-            UsernameWrite::Rename(typed("Ana")),
+            publish("Ana", Findable::ByName),
         ),
-        // Another name for other people is one change of the library.
         (
             by_name(),
             "ana",
@@ -305,6 +305,25 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
     }
 }
 
+/// The account library refuses a rename that names no choice while the held
+/// name is being withdrawn, so the choice always goes with the name.
+#[test]
+fn another_name_is_sent_with_the_choice_of_the_form() {
+    for held in [Findable::ByName, Findable::FullUsernameOnly] {
+        for standing in [Standing::Confirmed, Standing::Waiting] {
+            for choice in [Findable::ByName, Findable::FullUsernameOnly] {
+                let shell = page(Some(standing_name("sam", held, standing)));
+                let (_, _, write) = sent(shell, "ana", choice);
+                let publish = UsernameWrite::Publish {
+                    typed: typed("ana"),
+                    findable: choice,
+                };
+                assert_eq!(write, publish, "{held:?} {standing:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn only_a_change_that_takes_the_name_away_asks_first() {
     for (text, choice, asks) in [
@@ -312,8 +331,8 @@ fn only_a_change_that_takes_the_name_away_asks_first() {
         ("sam", Findable::FullUsernameOnly, None),
         ("ana", Findable::ByName, Some(Change::Rename)),
         ("sam", Findable::NotPublished, Some(Change::Withdraw)),
-        // The library alone knows that this names "sam": it costs a question.
-        ("\u{ff53}am", Findable::ByName, Some(Change::Rename)),
+        // The library reads wide letters and other letter case as the same name.
+        ("\u{ff33}am", Findable::ByName, None),
     ] {
         let mut shell = page_of_sam(Findable::ByName);
         let effect = moved(&mut shell, submit(text, choice));

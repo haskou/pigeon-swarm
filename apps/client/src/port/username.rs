@@ -8,6 +8,7 @@
 //! never the text.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::port::chat::Findable;
 
@@ -55,29 +56,71 @@ pub enum Standing {
     RenewalRefused,
 }
 
+/// Which typed texts name a username, as the account library reads them: only a
+/// backend (and a test double) makes one, for one username.
+#[derive(Clone)]
+pub struct NameCheck(Arc<dyn Fn(&str) -> bool + Send + Sync>);
+
+impl NameCheck {
+    /// The check that asks `names` whether a text names the username.
+    #[must_use]
+    pub(crate) fn new(names: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(names))
+    }
+}
+
+/// The username alone decides what its check says, so two checks differ only
+/// where [`OwnName::name`] does, which is compared beside them.
+impl PartialEq for NameCheck {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for NameCheck {}
+
+/// A signed step that a node did not take all of yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptStep {
+    /// The renewal of the username as it is.
+    Renewal,
+    /// Any other step: a change that the person asked for.
+    Change,
+}
+
 /// The own username of the public network, as this device holds it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OwnName {
     /// The username, without its second part.
     pub name: String,
+    /// Which typed texts name it.
+    pub check: NameCheck,
     /// The full username, or `None` while the name is not published.
     pub full: Option<FullNameText>,
-    /// Who can find the person by it, as this device last asked.
+    /// Who may still find the person by it: what a node may hold, so also while
+    /// a withdrawal is kept.
     pub findable: Findable,
     /// How far the node confirmed it.
     pub standing: Standing,
     /// Whether another username can be published now.
     pub rename_allowed: bool,
-    /// A signed step is kept that a node did not take all of yet. The account
-    /// library sends it before anything else, also while a renewal is due.
-    pub kept: bool,
+    /// The signed step that is kept, or none. The account library sends it
+    /// before anything else, also while a renewal is due.
+    pub kept: Option<KeptStep>,
 }
 
 impl OwnName {
-    /// Whether this device asked for the name to be found by somebody.
+    /// Whether somebody may still find the person by it, also while its
+    /// withdrawal is kept.
     #[must_use]
     pub const fn is_published(&self) -> bool {
         !matches!(self.findable, Findable::NotPublished)
+    }
+
+    /// Whether `typed` names this username, as the account library reads it.
+    #[must_use]
+    pub fn is_named_by(&self, typed: &TypedName) -> bool {
+        (self.check.0)(typed.text())
     }
 }
 
@@ -91,7 +134,7 @@ impl fmt::Debug for OwnName {
             .field("standing", &self.standing)
             .field("rename_allowed", &self.rename_allowed)
             .field("kept", &self.kept)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -135,8 +178,6 @@ pub enum UsernameWrite {
         /// [`Self::Withdraw`].
         findable: Findable,
     },
-    /// Replace the published name by this one, found the same way.
-    Rename(TypedName),
     /// Stop publishing the username.
     Withdraw,
 }
@@ -148,7 +189,13 @@ pub enum UsernameWrite {
 pub enum NodeFault {
     /// The node holds a version this device did not sign.
     NewerHeld,
-    /// The node refused the record at one of its checks.
+    /// The node says that the time of the record is over or not reached yet.
+    TimeRefused,
+    /// The node takes no new accounts, or does not serve this network.
+    NotAdmitted,
+    /// The node does not allow this name now.
+    NameKept,
+    /// The node refused the record at another of its checks.
     NotAccepted,
     /// The account holds the most usernames the node keeps for one account.
     AccountCap,

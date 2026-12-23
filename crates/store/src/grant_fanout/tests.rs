@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fan-out records of a linked device on a real `SQLCipher` file with a real
+//! The fan-out records of a device on a real `SQLCipher` file with a real
 //! key (spec section 3.8.10): the layout byte by byte, the strict read, the
 //! compare-and-swap of a mark and the delete that never touches a damaged value.
 
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{
-    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, list,
-    mark_done, record_name,
+    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, list, load,
+    mark_done, rearm_in, record_name,
 };
 use crate::{
     database::Database,
@@ -38,6 +38,12 @@ impl Profile {
     fn add(&self, account: [u8; 32]) -> Result<(), StoreError> {
         self.database
             .transaction(|transaction| add_pending_in(transaction, &account))
+    }
+
+    /// Arms `account` for the network `name`, in a transaction of its own.
+    fn rearm(&self, account: [u8; 32], name: &[u8]) -> Result<(), StoreError> {
+        self.database
+            .transaction(|transaction| rearm_in(transaction, &account, &network(name)))
     }
 
     /// The bytes stored for `account`.
@@ -421,4 +427,62 @@ fn a_record_that_would_pass_the_bound_is_not_written() {
     let over = record.with_done(entry(0xff, b"p"), |_| true);
 
     assert!(is_malformed(&over.encode().map(drop)));
+}
+
+// The record is armed again when the grant of a network changes.
+
+#[test]
+fn a_record_is_read_as_it_is_stored_now() {
+    let profile = Profile::new();
+    let read = || load(&profile.database, &ACCOUNT);
+    assert_eq!(read().unwrap(), None);
+
+    profile.plant(ACCOUNT, &raw(1, ACCOUNT, 1, &[encoded(1, b"home")]));
+    let listed = list(&profile.database).unwrap().records.remove(0);
+    assert_eq!(read().unwrap(), Some(listed));
+
+    profile.plant(ACCOUNT, &raw(9, ACCOUNT, 0, &[]));
+    assert!(matches!(
+        read(),
+        Err(StoreError::Contact(ContactError::FanoutRecordMalformed))
+    ));
+}
+
+#[test]
+fn arming_an_account_with_no_record_writes_the_empty_one() {
+    let profile = Profile::new();
+    assert_eq!(profile.stored(ACCOUNT), None);
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+}
+
+#[test]
+fn arming_a_record_drops_the_done_entries_of_that_network_only() {
+    let profile = Profile::new();
+    let done = [
+        encoded(1, b"home"),
+        encoded(1, b"public"),
+        encoded(2, b"public"),
+        encoded(3, b"home"),
+    ];
+    profile.plant(ACCOUNT, &raw(1, ACCOUNT, 4, &done));
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+
+    let left = [encoded(1, b"home"), encoded(3, b"home")];
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 2, &left)));
+}
+
+#[test]
+fn arming_leaves_a_value_that_is_no_record_as_it_is() {
+    let profile = Profile::new();
+    let damaged = raw(9, ACCOUNT, 0, &[]);
+    profile.plant(ACCOUNT, &damaged);
+
+    profile.rearm(ACCOUNT, b"public").unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(damaged));
+    assert_eq!(list(&profile.database).unwrap().malformed, 1);
 }

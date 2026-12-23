@@ -371,6 +371,19 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    | `rand` 0.7.3 and 0.8.8 with their `rand_core`, `rand_chacha`, `rand_hc`, `rand_pcg` and `getrandom` 0.1.16 and 0.2.17 | `phf_generator` 0.8.0, 0.10.0 and 0.11.3, below the HTML parser `kuchikiki` that `wry` uses on Android only (`target_os = "android"`) | Build-time generation of perfect-hash tables. They draw nothing at run time. |
 
    The UI runtime draws no random number at run time and holds no key: the copy has no socket to protect.
+7. **Security advisories cover the patched copies too.** `cargo-deny` matches an advisory only against a package that
+   comes from a registry, and Cargo gives a path package no source, so its run over the product graph passes over
+   `vendor/yamux`, `vendor/dioxus-desktop`, `vendor/dioxus-interpreter-js` and `vendor/muda`. `vendor/released.json`
+   names the crates.io release that each copy is made from, and `just deny` checks those releases in a run of its
+   own, with the `[advisories]` section of `deny.toml` and without a network. The file is a `cargo metadata` document
+   written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the four crates. The recipe is
+   red when a release has a published advisory (a vulnerability, unsound code or an unmaintained crate), when the
+   version in the file differs from the manifest of the copy, and when a copy is missing from the file. An advisory
+   names the release, not the copy, so a copy that already carries the fix is red as well until it moves to the fixed
+   release. An `ignore` entry for a copy needs a policy file of its own for this run: in `deny.toml` it would match
+   nothing in the product graph, and an unused entry fails there. The database is RustSec, as for every
+   other package: an advisory published only elsewhere is not seen (GitHub's database holds three for `yamux`
+   releases before 0.13.10 that RustSec does not have).
 
 **Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
 amendment adds an entry, reviewed as a security change. The feature-unification effect on `Cargo.lock` and the

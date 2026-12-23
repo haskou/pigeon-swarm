@@ -10,6 +10,7 @@ mod completion;
 mod driver;
 mod grants;
 mod mesh;
+mod node_move;
 mod pacing;
 mod queue;
 mod registration;
@@ -17,6 +18,7 @@ mod removed;
 mod scene;
 mod siblings;
 mod sizes;
+mod telling;
 mod timing;
 
 use std::time::Duration;

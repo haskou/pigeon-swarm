@@ -86,7 +86,7 @@ impl FileOverrides for SecondOpener {
     }
 }
 
-/// Finding E5: from the first removal to the last, no second lock of the
+/// From the first removal to the last, no second lock of the
 /// database can be taken, so no other process opens or creates the profile in
 /// between; afterwards the lock is free again.
 #[test]
@@ -111,8 +111,63 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
     drop(ProfileLock::acquire(&path).unwrap());
 }
 
-/// Findings E5 and E6 for the discard of a recovery: the same lock held, and
-/// every file but the lock sidecar gone, the locators of every kind included.
+/// The removal of a never-signed profile holds the lock it was opened with: it is held when the
+/// call starts, at every read and every removal of a file, and free after the last one.
+#[test]
+fn the_lock_is_held_from_the_check_to_the_last_removal() {
+    let directory = tempfile::tempdir().unwrap();
+    let (path, profile) = profile_with_stray_locators(&directory);
+    assert!(
+        matches!(ProfileLock::acquire(&path), Err(LockError::AlreadyHeld)),
+        "held before the check"
+    );
+    let opener = Forwarding(SecondOpener::on(&path));
+
+    let removed = profile
+        .remove_never_signed_through(&opener, &T1Store::for_a_test(Box::new(a_present_store())));
+
+    assert!(
+        matches!(removed, Ok(ProfileRemoved::Complete)),
+        "{removed:?}"
+    );
+    let attempts = opener.0.refused.into_inner();
+    assert_eq!(
+        attempts.len(),
+        10,
+        "four database files, the key file, five locators"
+    );
+    assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
+    assert_eq!(file_names(directory.path()), Vec::<String>::new());
+    drop(ProfileLock::acquire(&path).unwrap());
+}
+
+/// The removal of a never-signed profile never takes a lock of its own: a handle that holds none
+/// removes nothing, also when the lock is free. An entry that closed the profile and took the
+/// lock again would remove the files here.
+#[test]
+fn a_never_signed_profile_without_the_lock_is_not_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let (path, first) = profile_with_stray_locators(&directory);
+    let second = {
+        Profile::sharing_the_file(|| {
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+        })
+        .unwrap()
+    };
+    drop(first);
+    let before = files_of(directory.path());
+
+    let result = second.remove_never_signed_through(
+        &PlatformFiles,
+        &T1Store::for_a_test(Box::new(a_present_store())),
+    );
+
+    assert!(matches!(result, Err(ProfileError::AlreadyOpen)));
+    assert_eq!(files_of(directory.path()), before);
+}
+
+/// The discard of a recovery holds the same lock to the last removal, and leaves
+/// no file but the lock sidecar: the locators of every kind go too.
 #[test]
 fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_sidecar() {
     let directory = tempfile::tempdir().unwrap();
@@ -163,7 +218,7 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
 
 /// A handle that holds no lock (the play of a second process) removes nothing,
 /// even once the handle that held the lock is gone: it does not take the lock
-/// anew, which would open the gap of finding E5.
+/// anew, which would leave a gap where another process opens the profile.
 #[test]
 fn a_handle_without_the_lock_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
@@ -188,7 +243,7 @@ fn a_handle_without_the_lock_removes_nothing() {
     assert_eq!(file_names(directory.path()), before);
 }
 
-/// S9 (escape E8): a handle that holds no lock asks the T1 source nothing, not
+/// A handle that holds no lock asks the T1 source nothing, not
 /// even its kind, and the canonical T1 locator stays.
 #[test]
 fn a_handle_without_a_lock_asks_the_source_nothing() {
@@ -216,7 +271,7 @@ fn a_handle_without_a_lock_asks_the_source_nothing() {
     );
 }
 
-/// S8, mutant q32: a discard whose T1 item stays (the store could not remove
+/// A discard whose T1 item stays (the store could not remove
 /// it) warns once, by the constant class only: no name, no path, no password.
 #[test]
 fn a_discard_whose_item_stays_warns_the_class_only() {

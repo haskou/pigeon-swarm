@@ -144,13 +144,30 @@ pub struct AcceptedAccounts {
 ///
 /// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub fn accepted_account_ids(database: &Database) -> Result<AcceptedAccounts, StoreError> {
+    accepted_in_rows(database)
+}
+
+/// As [`accepted_account_ids`], inside a [`Transaction`]: the accounts are read in the same
+/// transaction as the writes that name them, so a contact deleted before it is not among them.
+///
+/// # Errors
+///
+/// As [`accepted_account_ids`].
+pub fn accepted_account_ids_in(
+    transaction: &Transaction<'_>,
+) -> Result<AcceptedAccounts, StoreError> {
+    accepted_in_rows(transaction)
+}
+
+/// The body of [`accepted_account_ids`].
+fn accepted_in_rows(rows: &impl RawRecords) -> Result<AcceptedAccounts, StoreError> {
     let mut accounts = Vec::new();
     let mut skipped = 0;
-    for name in database.names_with_prefix(NAME_PREFIX)? {
+    for name in rows.names_with_prefix(NAME_PREFIX)? {
         let Some(digits) = name.strip_prefix(NAME_PREFIX) else {
             continue;
         };
-        match database.get(&name)? {
+        match rows.get(&name)? {
             Some(stored) if check_record(&stored).is_ok() => {}
             Some(_) => {
                 skipped += 1;
@@ -158,7 +175,7 @@ pub fn accepted_account_ids(database: &Database) -> Result<AcceptedAccounts, Sto
             }
             None => continue,
         }
-        match contacts::account_of_contact_named(database, digits) {
+        match contacts::account_of_contact_named(rows, digits) {
             Ok(Some(account)) => accounts.push(account),
             Ok(None) => {}
             Err(StoreError::Contact(ContactError::ContactMalformed)) => skipped += 1,

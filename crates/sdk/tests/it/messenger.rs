@@ -32,8 +32,8 @@ use crate::support::networks::named_network as network;
 use support::fake_network::{Class, FakeNetwork};
 
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
-const NODE_A: &str = "node-a";
-const NODE_B: &str = "node-b";
+const NODE_A: &str = "/ip4/10.0.0.1/tcp/4001/p2p/1AWR4A2YXCzotpPjJshv1QUwSTExoYWiwr33C4briAGpCY";
+const NODE_B: &str = "/ip4/10.0.0.2/tcp/4001/p2p/1AWUyTAqzDb7C3XpZP9DLKmpDDV81kBndfbSrifEkm29XF";
 const NOW_SECONDS: u64 = 1_700_000_000;
 
 struct TestClock;

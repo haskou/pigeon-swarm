@@ -3,27 +3,18 @@
 //! verdicts are `pigeon_core::handle_publication` (pure), this module runs them
 //! over the clock and the store and sends each step.
 //!
-//! One call, [`Profile::publish_username`], is the whole path: the interrupted
-//! step of an earlier call is sent first (its signed bytes are kept, so a retry
-//! never signs a version twice); then [`plan`] decides from the last name the
-//! store holds, the clock and the reserved names; then each step is signed with
-//! the next version of the network, **kept before anything is sent**, and sent
-//! under every key of the step, the store noting each answer.
+//! One call, [`Profile::publish_username`], is the whole path: what the person
+//! takes back is signed and kept as a withdrawal, in the place of a kept entry;
+//! the kept step is sent (as signed, so a retry never signs a version twice);
+//! then [`plan`] decides, and each step is signed with the next version of the
+//! network, **kept before anything is sent**, and sent under each of its keys.
 //!
-//! A step goes only after the one before it is held: in a rename the withdrawals
-//! of the old name come first, and the new entry is sent only once every
-//! withdrawal is `Stored` or `AlreadyHeld`, so an old entry is never live next to
-//! the new name. A request that fails leaves the signed step kept and the next
-//! call sends the same bytes. A refused new entry ends the rename as
-//! [`UsernameError::RenameIncomplete`] and gives the rename time back; a lost
-//! answer does not.
-//!
-//! [`Profile::renew_username_if_due`] is the same path for the expiry of spec 3.6.5: the
-//! interrupted step first, then, when the oldest entry a node holds is `renew_after_days`
-//! old, one entry under every key the name holds, signed and kept like any step.
-//!
-//! The node is reached through [`UsernameNode`]. Nothing here checks a signature of
-//! another account except what [`verify_served`] reads back.
+//! A step goes only after the one before it: the new entry of a rename is sent
+//! once every withdrawal of the old name is settled (module `withdrawal`). A
+//! refused new entry ends the rename as [`UsernameError::RenameIncomplete`] and
+//! gives the rename time back; a lost answer does not.
+//! [`Profile::renew_username_if_due`] is the same path for the expiry of spec
+//! 3.6.5. The node is reached through [`UsernameNode`].
 
 mod config;
 mod outcome;
@@ -31,16 +22,18 @@ mod read;
 mod renewal;
 mod served;
 mod steps;
+mod withdrawal;
 
 use std::future::Future;
 
 use pigeon_core::account::Account;
 use pigeon_core::error::CoreError;
 use pigeon_core::handle_publication::{
-    HandleStep, IndexKeys, Plan, Published, RENAME_INTERVAL_SECONDS, plan,
+    HandleStep, HeldName, IndexKeys, Plan, Published, RENAME_INTERVAL_SECONDS, plan,
 };
 use pigeon_crypto::clock::MaybeSend;
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
+use pigeon_crypto::identity_records::handle_entry::HandleEntryRules;
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_proto::directory::handle_limits::{HANDLE_INDEX_KEY_BYTES, MAX_ACCOUNTS_PER_NAME_KEY};
 use pigeon_proto::handle_entry::HandleKind;
@@ -87,10 +80,10 @@ pub trait UsernameNode: Send {
 }
 
 impl Profile {
-    /// Makes the network hold `wanted`: signs and sends the steps from what the
-    /// store says this device last published to there (see the module
-    /// documentation). `account` is the account of this device; `config` the
-    /// reserved names of the client.
+    /// Makes the network hold `wanted`: signs and sends the steps that lead there
+    /// from what the store says a node may hold (see the module documentation).
+    /// `account` is the account of this device; `config` holds the reserved
+    /// names of the client.
     ///
     /// # Errors
     /// [`UsernameError`]. A step whose request failed stays kept as signed and a
@@ -103,9 +96,13 @@ impl Profile {
         config: &UsernameConfig,
         node: &mut N,
     ) -> Result<UsernameOutcome, UsernameError> {
+        self.keep_withdrawal(account, network, wanted, config)?;
         let now = unix_seconds(&*self.wall_clock).map_err(UsernameError::Clock)?;
-        let (mut own, mut results) = self.resume_interrupted(account, network, node).await?;
         let rules = config.rules();
+        let resumed = self
+            .resume_interrupted(account, network, now, &rules, node)
+            .await?;
+        let mut own = resumed.own;
         let usable = UsableTimes::of(own.as_ref(), now, &rules);
         let steps = match plan(
             own.as_ref().and_then(OwnHandle::current),
@@ -114,10 +111,10 @@ impl Profile {
             config.reserved(),
             now,
         )? {
-            Plan::Unchanged if results.is_empty() => return Ok(UsernameOutcome::Unchanged),
-            Plan::Unchanged => return Ok(UsernameOutcome::Published { results }),
+            Plan::Unchanged => return Ok(UsernameOutcome::of_resumed(resumed.results)),
             Plan::Steps(steps) => steps,
         };
+        let mut results = resumed.results.unwrap_or_default();
         let renamed_to = renamed_to(own.as_ref(), &steps);
         if let Some(step) = renamed_to.and_then(|at| steps.get(at)) {
             self.check_room(account, network, step, config, node)
@@ -133,8 +130,9 @@ impl Profile {
         Ok(UsernameOutcome::Published { results })
     }
 
-    /// Sends the step an earlier call left kept, with its signed bytes, before anything else is
-    /// planned. Returns the record as it stands and the answers of that send.
+    /// Sends the step that is kept, with its signed bytes, before anything else is planned, and
+    /// one new withdrawal in its place when a kept one can no longer pass
+    /// ([`Profile::renewed_withdrawal`]).
     ///
     /// # Errors
     /// [`UsernameError`] when the store fails, a request fails or a key refuses the step.
@@ -142,22 +140,30 @@ impl Profile {
         &self,
         account: &Account,
         network: &NetworkId,
+        now: u64,
+        rules: &HandleEntryRules,
         node: &mut N,
-    ) -> Result<(Option<OwnHandle>, Vec<KeyOutcome>), UsernameError> {
-        let mut own = own_handles::load(&self.database, network)?;
-        let mut results = Vec::new();
-        if own.as_ref().is_some_and(|held| held.pending().is_some())
-            && let Some(interrupted) = own.take()
-        {
-            let ends_a_rename = steps::is_rename_entry(&interrupted);
-            let sent = self
-                .send_pending(account, network, interrupted, node)
-                .await?;
-            own = Some(sent.own);
-            ensure_held(&sent.results, ends_a_rename)?;
-            results.extend(sent.results);
+    ) -> Result<Resumed, UsernameError> {
+        let own = own_handles::load(&self.database, network)?;
+        let Some(interrupted) = own.clone().filter(|held| held.pending().is_some()) else {
+            return Ok(Resumed { own, results: None });
+        };
+        let ends_a_rename = steps::is_rename_entry(&interrupted);
+        let mut sent = self
+            .send_pending(account, network, interrupted, node)
+            .await?;
+        if let Some(kept) = self.renewed_withdrawal(account, network, &sent, now, rules)? {
+            // The answer to the old record says nothing of the new one.
+            sent.results.pop();
+            let again = self.send_pending(account, network, kept, node).await?;
+            sent.own = again.own;
+            sent.results.extend(again.results);
         }
-        Ok((own, results))
+        ensure_held(&sent.results, ends_a_rename)?;
+        Ok(Resumed {
+            own: Some(sent.own),
+            results: Some(sent.results),
+        })
     }
 
     /// Before the first withdrawal of a rename: reads the new name key and stops
@@ -210,13 +216,21 @@ impl Profile {
     }
 }
 
+/// What [`Profile::publish_username`] and [`Profile::renew_username_if_due`] go on from.
+struct Resumed {
+    /// The own record as it stands.
+    own: Option<OwnHandle>,
+    /// The answers to the step that was kept, `None` when there was none.
+    results: Option<Vec<KeyOutcome>>,
+}
+
 /// The index of the step that puts the new name of a rename, when the steps are
 /// one: an entry under a name other than the last one the account used.
 fn renamed_to(own: Option<&OwnHandle>, steps: &[HandleStep]) -> Option<usize> {
-    let last = own.and_then(OwnHandle::current)?;
+    let last: &HeldName = own.and_then(OwnHandle::current)?;
     steps
         .iter()
-        .position(|step| step.kind == HandleKind::Entry && step.name != last.name)
+        .position(|step| step.kind == HandleKind::Entry && step.name != *last.name())
 }
 
 /// Stops at an answer that is no hold: the step ended as a rename, or as a plain
@@ -235,8 +249,9 @@ fn ensure_held(results: &[KeyOutcome], is_rename_entry: bool) -> Result<(), User
 }
 
 impl Profile {
-    /// What this device last published in `network` (the name, its state, the time of the entry
-    /// that introduced it and a step still to send), or `None` before the first publication.
+    /// What this device last published in `network` (the name, the choice of the person, the
+    /// keys a node may hold, the time of the entry that introduced it and a step still to
+    /// send), or `None` before the first publication.
     /// Reads the store only; no node is asked.
     ///
     /// # Errors

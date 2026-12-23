@@ -134,6 +134,15 @@ pub(super) struct Sibling {
 }
 
 impl Sibling {
+    /// The hash of its device key, as a record names it.
+    pub(super) fn key_hash(&self) -> [u8; 32] {
+        self.profile
+            .signer()
+            .public_key()
+            .unwrap()
+            .device_address_hash()
+    }
+
     /// What the sibling reads in the intro blob `blob`, as the first message of
     /// a session on its own (spent) prekeys.
     pub(super) fn opens(&self, clock: &ManualClock, blob: &[u8]) -> OpenOutcome {
@@ -467,16 +476,27 @@ impl Scene {
             &self.own_devices,
         )
         .unwrap();
+        self.serve_own_records();
+        self.mesh
+            .serve_record(*own.as_bytes(), RecordKind::DeviceList, list);
+    }
+
+    /// The node serves the own records as this device published them.
+    pub(super) fn serve_own_records(&self) {
+        let own = self.account.account_id().unwrap();
         let published = self
             .profile
             .published_records_crypto(&own)
             .unwrap()
             .unwrap();
-        let (doc, _) = published.records_to_hand_out().unwrap();
-        self.mesh
-            .serve_record(*own.as_bytes(), RecordKind::IdentityDoc, doc.to_vec());
-        self.mesh
-            .serve_record(*own.as_bytes(), RecordKind::DeviceList, list);
+        let (doc, list) = published.records_to_hand_out().unwrap();
+        for (kind, record) in [
+            (RecordKind::IdentityDoc, doc),
+            (RecordKind::DeviceList, list),
+        ] {
+            self.mesh
+                .serve_record(*own.as_bytes(), kind, record.to_vec());
+        }
     }
 
     /// The account removed this device: a list lists the own key as revoked
@@ -531,6 +551,11 @@ impl Scene {
         let path = self.path.clone();
         let (seed, clock) = (self.seed, self.clock.clone());
         self.profile = Profile::sharing_the_file(|| open(&path, seed, &clock));
+    }
+
+    /// Another handle of the same profile file, beside the one of the scene.
+    pub(super) fn second_handle(&self) -> Profile {
+        Profile::sharing_the_file(|| open(&self.path, self.seed, &self.clock))
     }
 
     /// A messenger of the own device over the mesh, on the clock of the scene.

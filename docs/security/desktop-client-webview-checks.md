@@ -50,7 +50,7 @@ hashes are in each record.
 | 29 | Edit menu at run time | Before: AutoFill, Start Dictation, Emoji & Symbols added by AppKit. After the pins: Undo, Redo, Cut, Copy, Paste, Select All only, also with a stored default that asks for Dictation. Writing Tools absent before and after | menu listing |
 | 30 | Quit | A root-context value reports its drop after `terminate:` (not before the change) | probe output |
 | 33 | System log | 17 797 lines of the app and the WebKit helpers at debug level during typing, submit, Undo, Show, Copy and Cut (controls passed; the app's own AppKit lines are in the capture): none holds the planted text, its hex, the seed text, or a marker the page wrote with `console.log`, `console.error` and `console.warn` | `log stream` counts |
-| 36 | Capture of the window | Not measured: the capture tool got no image even of an unprotected window (no Screen Recording grant) | run discarded |
+| 36 | Capture of the window | macOS 27.3, 2026-12-22, the client itself in a test bundle with an ad-hoc signature, neither the harness nor the bundle of `docs/dev.md`: with the seed shown, and with a password field revealed, `screencapture` of the window ends with an error and makes no picture; a picture of the whole screen holds nothing of the window (control passed: the same command makes a picture of a TextEdit window with its text) | exit codes, text search in the pictures |
 
 ## Not done
 
@@ -58,6 +58,5 @@ hashes are in each record.
   with a dev-dependency on the `dioxus` umbrella crate in the copy.
 - Checks that need real input: a secondary click (rule 7), a drag of a selection out of the window (rule 28), a
   file dropped on the window (rule 8). They need a person or an input tool the user grants.
-- A capture of the window with and without protection (rule 36): needs a Screen Recording grant for the capture
-  tool, and a positive control (an unprotected window is captured).
+- Screen sharing, screen recording and capture programs other than `screencapture` against the window (rule 36).
 - WebKitGTK: the `./dev` image has no GTK, so nothing of this page ran on Linux.

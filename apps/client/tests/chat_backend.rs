@@ -29,7 +29,9 @@
 //! The node of the tests with a node is started by `e2e/harness/sdk_flow.sh
 //! --client` (flow F34), which gives it the busy request rate and room for the
 //! accounts of every test that shares it. To run one test by hand, start a node
-//! as that script does. On macOS they stop before the account is made: its
+//! as that script does. The test of a node closed to new accounts starts that
+//! node itself, from the program that `PIGEON_NODE_BIN` names; the script sets
+//! it. On macOS they stop before the account is made: its
 //! profile would put an item in the login keychain.
 //!
 //! The tests that open a profile fail with the `TargetRefused` state on a
@@ -56,7 +58,10 @@ use pigeon_client::port::first_run::{
     PublishFault, ReachedNode, SendAgainFault, Unfinished, UnlockAnswer, UnlockPolicy, Unlocked,
 };
 use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
-use pigeon_client::port::username::{FullNameText, OwnName, Standing};
+use pigeon_client::port::username::{
+    FullNameText, HeldNow, NodeFault, OwnName, Standing, TypedName as TypedUsername, UsernameFault,
+    UsernameWrite,
+};
 use pigeon_client::secret::SecretText;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
@@ -79,9 +84,14 @@ mod accounts;
 #[path = "support/directory.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod directory;
+// The node helper of `pigeon-libp2p-client`, for a test that needs a node of its
+// own.
+#[path = "../../../crates/libp2p-client/tests/support/node_process.rs"]
+mod node_process;
 mod support;
 
 use accounts::Reached;
+use node_process::{MAILBOX_FLAGS, NodeProcess};
 use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::relay::Relay;
 use support::switch::Switch;
@@ -151,6 +161,16 @@ fn assert_username_confirmed(backends: &Backends, own: Option<&OwnName>, name: &
         full.is_some_and(|full| full.starts_with(&format!("{name}#"))),
         "{full:?}"
     );
+    // The library compares a typed text: other letter case and wide letters
+    // name the same username.
+    let wide = |letter| char::from_u32(u32::from(letter) + 0xfee0).unwrap_or(letter);
+    for (typed, named) in [
+        (name.to_uppercase(), true),
+        (name.chars().map(wide).collect(), true),
+        (format!("{name}x"), false),
+    ] {
+        assert_eq!(own.is_named_by(&TypedUsername::new(typed)), named);
+    }
 }
 
 #[test]
@@ -1725,6 +1745,35 @@ fn a_node_that_proves_another_id_is_not_used_and_changes_nothing_after_a_start_o
         assert_eq!(file, Some(text.clone().into_bytes()), "{opened_after}");
         block_on(backends.chat.lock());
     }
+}
+
+/// Takes the address that [`NodeProcess::address`] gives out: the tests hand it
+/// on themselves.
+const fn type_node(_address: &str) {}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_username_refused_by_a_node_closed_to_new_accounts_says_so_and_not_the_clock() {
+    // The node takes no new accounts, and it holds nothing of this one.
+    let closed = NodeProcess::spawn_with(&MAILBOX_FLAGS);
+    let node = closed.address();
+    let dir = made_on(&node);
+    let backends = start(dir.path());
+    unlocked_on(&backends, &node);
+    let opened = block_on(backends.chat.start());
+    assert!(opened.is_ok(), "{opened:?}");
+    let written = block_on(backends.chat.write_username(&UsernameWrite::Publish {
+        typed: TypedUsername::new(fresh_username()),
+        findable: Findable::ByName,
+    }));
+    assert_eq!(
+        written.outcome,
+        Err(UsernameFault::Node(NodeFault::NotAdmitted))
+    );
+    let HeldNow::Read(held) = written.held else {
+        panic!("what is held was not read");
+    };
+    assert!(held.is_none_or(|held| !held.is_published()));
 }
 
 #[test]

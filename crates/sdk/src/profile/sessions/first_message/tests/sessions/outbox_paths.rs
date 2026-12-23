@@ -592,6 +592,10 @@ impl OwnMailboxNode for WatchedOwn {
         self.inner.register(record, permit)
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        self.inner.node_peer_id()
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,

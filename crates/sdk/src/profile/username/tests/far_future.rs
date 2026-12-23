@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A far-future `published_at` that one node held must not lock the account's later steps or
 //! its rename limit (spec 3.6.4, bound of `published_at`, and 3.6.5). The honest node is a
-//! double whose time answer comes from the real entry check at its own clock.
+//! double whose time answer comes from the real entry check at its own clock; the tests of the
+//! withdrawals share it.
+
+use std::collections::VecDeque;
 
 use pigeon_crypto::identity_records::handle_entry::{
     HandleEntryContext, HandleEntryError, HandleEntryRules, PendingHandleEntry,
 };
 use pigeon_proto::directory::HandleRefusedStep;
-use pigeon_proto::handle_entry::SignedHandleEntry;
+use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, SignedHandleEntry};
 
 use super::*;
 
@@ -22,22 +25,64 @@ struct Held {
     record: Vec<u8>,
 }
 
-/// A node with a right clock: it refuses a time ahead of its clock by more than the skew, a
-/// version or a time below the record it holds under the key, and takes the rest.
-struct HonestNode {
-    clock: u64,
+/// A node with a right clock: it refuses a time ahead of its clock by more than the skew or past
+/// the lifetime of an entry, a version or a time below the live record it holds under the key,
+/// and takes the rest. Its reads serve the live records.
+pub(super) struct HonestNode {
+    pub(super) clock: u64,
     rules: HandleEntryRules,
     held: Vec<(IndexKind, [u8; 32], Held)>,
-    sent: Vec<(IndexKind, [u8; 32], Vec<u8>)>,
+    pub(super) sent: Vec<(IndexKind, [u8; 32], Vec<u8>)>,
+    /// What the next publishes come to before the node decides anything: a request that is lost
+    /// (`None`), or an answer that stores nothing.
+    pub(super) script: VecDeque<Option<HandlePublishOutcome>>,
+    /// Every read fails.
+    pub(super) reads_fail: bool,
 }
 
 impl HonestNode {
-    fn at(clock: u64) -> Self {
+    pub(super) fn at(clock: u64) -> Self {
         Self {
             clock,
             rules: UsernameConfig::standard().unwrap().rules(),
             held: Vec::new(),
             sent: Vec::new(),
+            script: VecDeque::new(),
+            reads_fail: false,
+        }
+    }
+
+    /// Puts `record` under `key` as another device of the account published it.
+    pub(super) fn plant(&mut self, kind: IndexKind, key: [u8; 32], record: Vec<u8>) {
+        let fields = SignedHandleEntry::decode(&record).unwrap().fields;
+        self.held
+            .retain(|(held_kind, held, _)| (*held_kind, *held) != (kind, key));
+        self.held.push((
+            kind,
+            key,
+            Held {
+                version: fields.version,
+                published_at: fields.published_at,
+                record,
+            },
+        ));
+    }
+
+    /// The records the node serves under `key`: the ones that did not expire.
+    pub(super) fn live(&self, kind: IndexKind, key: [u8; 32]) -> Vec<Vec<u8>> {
+        self.held
+            .iter()
+            .filter(|(held_kind, held, _)| (*held_kind, *held) == (kind, key))
+            .filter(|(_, _, held)| held.published_at + HANDLE_ENTRY_LIFETIME_SECONDS >= self.clock)
+            .map(|(_, _, held)| held.record.clone())
+            .collect()
+    }
+
+    fn read(&self, kind: IndexKind, key: [u8; 32]) -> Result<Vec<Vec<u8>>, TransportError> {
+        if self.reads_fail {
+            Err(TransportError::UnexpectedResponse)
+        } else {
+            Ok(self.live(kind, key))
         }
     }
 
@@ -56,11 +101,15 @@ impl HonestNode {
         };
         let pending = match PendingHandleEntry::check(record, &self.rules, &context) {
             Ok(pending) => pending,
-            Err(HandleEntryError::PublishedInFuture) => {
+            Err(HandleEntryError::PublishedInFuture | HandleEntryError::Expired) => {
                 return HandlePublishOutcome::Refused(HandleRefusedStep::Time);
             }
             Err(error) => panic!("an honest record failed the check: {error:?}"),
         };
+        // An expired record holds no slot.
+        let clock = self.clock;
+        self.held
+            .retain(|(_, _, held)| held.published_at + HANDLE_ENTRY_LIFETIME_SECONDS >= clock);
         let slot = self
             .held
             .iter()
@@ -102,29 +151,40 @@ impl UsernameNode for HonestNode {
         index_key: [u8; 32],
         record: &[u8],
     ) -> impl Future<Output = Result<HandlePublishOutcome, TransportError>> + Send {
-        self.sent.push((kind, index_key, record.to_vec()));
-        std::future::ready(Ok(self.answer(kind, network, index_key, record)))
+        let answer = match self.script.pop_front() {
+            Some(None) => Err(TransportError::UnexpectedResponse),
+            scripted => {
+                self.sent.push((kind, index_key, record.to_vec()));
+                Ok(scripted
+                    .flatten()
+                    .unwrap_or_else(|| self.answer(kind, network, index_key, record)))
+            }
+        };
+        std::future::ready(answer)
     }
 
     fn lookup_handle(
         &mut self,
         _network: &NetworkId,
-        _index_key: [u8; 32],
+        index_key: [u8; 32],
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Ok(Vec::new()))
+        std::future::ready(self.read(IndexKind::FullHandle, index_key))
     }
 
     fn search_handles(
         &mut self,
         _network: &NetworkId,
-        _name_key: [u8; 32],
+        name_key: [u8; 32],
         _after: Option<[u8; 32]>,
     ) -> impl Future<Output = Result<HandlesPage, TransportError>> + Send {
-        std::future::ready(Ok(HandlesPage {
-            records: Vec::new(),
-            next_after: None,
-            key_capacity: 32,
-        }))
+        std::future::ready(
+            self.read(IndexKind::Name, name_key)
+                .map(|records| HandlesPage {
+                    records,
+                    next_after: None,
+                    key_capacity: 32,
+                }),
+        )
     }
 }
 
@@ -143,7 +203,7 @@ fn times_sent(sent: &[(IndexKind, [u8; 32], Vec<u8>)], from: usize) -> Vec<u64> 
 
 /// Writes an own record of `alice` in state 2 whose last held time is `floor`.
 fn store_floor(scene: &Scene, floor: u64) {
-    let kept = OwnHandle::new(Some(wanted("alice", STATE_2)), Some(NOW), 1, None)
+    let kept = OwnHandle::new(Some(settled("alice", STATE_2)), Some(NOW), 1, None)
         .with_last_published_at(floor);
     own_handles::replace(&scene.profile.database, &network(), None, &kept).unwrap();
 }
@@ -217,7 +277,7 @@ fn a_rename_after_a_far_future_name_is_allowed_and_held_on_honest_nodes() {
     );
     let kept = scene.own().unwrap();
     assert_eq!(kept.name_published_at(), Some(NOW + 2 * DAY));
-    assert_eq!(kept.current().unwrap().name, name("carol"));
+    assert_eq!(*kept.current().unwrap().name(), name("carol"));
 }
 
 #[test]

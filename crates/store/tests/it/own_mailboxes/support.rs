@@ -2,6 +2,7 @@
 //! The helpers the modules of the own mailbox tests share.
 
 use crate::mailbox_common::{hex, mailbox_key, network, new_database, real_keys, write_key};
+use pigeon_crypto::write_grant::GrantNode;
 use pigeon_store::own_mailboxes;
 use pigeon_store::own_mailboxes::{create, load};
 
@@ -13,9 +14,27 @@ pub(super) fn write_key_record_name(mailbox_id: &[u8], version: u64) -> String {
     format!("mailbox.write-key.v1.{}.{version:016x}", hex(mailbox_id))
 }
 
-pub(super) const NODE: &str =
-    "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
-pub(super) const OTHER_NODE: &str = "/ip4/10.0.0.1/tcp/1";
+/// The bytes of the peer id of a node; its last bytes are no UTF-8.
+pub(super) const NODE: &[u8] = &[
+    0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0x9f, 0x9f, 0x9f, 0x9f, 0x9f, 0x9f, 0x9f, 0x9f,
+];
+pub(super) const OTHER_NODE: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0x01];
+
+/// The address the grants of a version accepted by [`NODE`] name.
+pub(super) fn address() -> GrantNode {
+    GrantNode::new(b"the address").unwrap()
+}
+
+/// The version recorded for the node of `peer_id`.
+pub(super) fn version_at(
+    database: &pigeon_store::database::Database,
+    mailbox: &own_mailboxes::OwnMailbox,
+    peer_id: &[u8],
+) -> Option<u64> {
+    own_mailboxes::registered_version(database, mailbox, peer_id)
+        .unwrap()
+        .map(|accepted| accepted.version())
+}
 
 /// A database with one mailbox in `public` at version 1.
 pub(super) struct Fixture {

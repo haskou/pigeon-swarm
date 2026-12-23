@@ -1555,6 +1555,25 @@ carrier-grade NAT also pass; loopback, link-local, multicast, the unspecified ad
 IPv4-mapped addresses stay refused. Both kinds also refuse an address that no node can be at (the
 unspecified, a multicast and the IPv4 broadcast address).
 
+A refused address may still name the node that the person uses, for example when one of two people
+typed `127.0.0.1` and the other `localhost`. The dial then goes to the address that the person typed,
+when all three hold: the filter refused an address that someone else wrote; its `/p2p` id is the id
+of a typed node; and all the typed addresses end in that one id. The refused address itself is never
+dialled, the handshake proves the id as for any dial, and a redial follows the same rule. If the dial
+of the typed address fails, its failure is the one reported. No other failure (a failed lookup, a
+refused connection, a timeout, another node id) starts such a dial. The dial of the address in a
+linking code never does; the reply and the list fetch of the new device, which come after it, follow
+the rule. An address that the filter admits is dialled as written also when it names the own node, so
+no missing dial shows the author of a card that the person uses that node. The add of a contact asks
+the nodes of its card (at most three) at the same time and waits for each of them, so the time between
+two of the requests does not show it either. A later message, confirm or profile fetch still can: it
+stops at the first kept node that answers, and the write grant in a message names the node of the
+person in any case (threat model [2.1](../security/threat-model.md#21-network-and-node-attackers),
+"the nodes of a card are kept with the contact"). The own node sees the lookup of that
+contact, as it sees the lookup of a username. Two public spellings of one node are not covered,
+because neither is refused; nor is a person who typed two node ids, because the nodes may have split
+roles.
+
 The rule fails closed. The list of typed nodes is fixed when the connector is built, so a node typed
 later is judged as written by someone else until the connector is rebuilt; text that does not parse
 as an address names no typed node; an address written by someone else that does not start with a
@@ -1574,7 +1593,7 @@ resolver or of the node: the person is shown only the node name and port that th
 | State | What happened |
 | --- | --- |
 | Name lookup failed | The name did not resolve, or it resolved to no address of a usable family. A lookup that does not answer in time is a time-out, not this state. |
-| Destination refused | An address of the name is one that no node is dialled at (unspecified, multicast, broadcast), or, for an address that someone else wrote, one that the dial filter refuses under the setting. Nothing was dialled. |
+| Destination refused | An address of the name is one that no node is dialled at (unspecified, multicast, broadcast), or, for an address that someone else wrote, one that the dial filter refuses under the setting and that does not name the one typed node (an address in a linking code is refused also when it names that node). Nothing was dialled. |
 | Connection refused | Every address that was dialled answered that nothing accepts the connection. A mix of refusals and other failures is a connection failure with no state. |
 | Changed node id | The node at an address proved another id than the one that is pinned. On the first use of a typed node the id is learned, and a later connection that proves another id is refused: nothing is stored, the connection is not used, and the person accepts the new id or does not. The connector reports the same fact, for an address that holds its id, when the handshake proves another peer. |
 | Registration closed | The node answered `REGISTRATION_CLOSED` to the first publication of an account or to the first registration of a mailbox of the device, on the authenticated connection. |
@@ -1723,6 +1742,8 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
 - **Three states.** The account chooses per network: not published, findable by full handle only, or
   findable by name too. A rename withdraws the old name and publishes the new one, at most once
   a day, and the client enforces that limit, because no node sees both names (ADR 0030 section 3).
+  A name counts as withdrawn only when the node confirmed it or serves no entry for it any more;
+  until then the status says it may be found, and no renewal takes it (ADR 0030 section 3).
 - **The SDK.** The owned `Handle` has `publish_username`, `rename_username`, `withdraw_username`,
   `username_status`, `find_username`, `find_full_handle`, `search_usernames`,
   `renew_username_if_due` and `add_contact_from_entry`. `find_full_handle` takes the text that a person

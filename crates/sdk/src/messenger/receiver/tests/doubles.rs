@@ -383,6 +383,10 @@ impl OwnMailboxNode for OwnConnection {
         ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,

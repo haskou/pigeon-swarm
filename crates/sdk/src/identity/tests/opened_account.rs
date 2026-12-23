@@ -36,7 +36,7 @@ const RECOVERY_MARK: &str = "recovery.made.v1";
 
 /// The open of the file of `created`, as a front end makes it: with the password alone, after the
 /// identity that made the file is gone. `plant` runs on the profile before it is closed.
-fn open_after(
+pub(super) fn open_after(
     created: Created,
     plant: impl FnOnce(&Profile),
 ) -> (tempfile::TempDir, OpenedAccount) {
@@ -51,7 +51,7 @@ fn open_after(
     (directory, opened)
 }
 
-fn open_in(
+pub(super) fn open_in(
     directory: &tempfile::TempDir,
     try_anyway: Option<crate::profile::TryAnyway>,
 ) -> Result<OpenedAccount, ProfileError> {
@@ -64,7 +64,10 @@ fn open_in(
 }
 
 /// The profile of an open that must be unfinished, with the state it must have opened with.
-fn unfinished_in(opened: OpenedAccount, expected: &UnfinishedState) -> UnfinishedProfile {
+pub(super) fn unfinished_in(
+    opened: OpenedAccount,
+    expected: &UnfinishedState,
+) -> UnfinishedProfile {
     match opened {
         OpenedAccount::Unfinished(profile) => {
             assert_eq!(profile.state(), expected);
@@ -93,18 +96,18 @@ fn confirmed_in(opened: OpenedAccount) -> ConfirmedProfile {
 }
 
 /// An identity whose first publication was signed, kept and never confirmed.
-async fn unconfirmed_account() -> (Created, Connector, FaultPlan) {
+pub(super) async fn unconfirmed_account() -> (Created, Connector, FaultPlan) {
     lost_at(IDENTITY_DOC).await
 }
 
-fn unconfirmed_at_node_1() -> UnfinishedState {
+pub(super) fn unconfirmed_at_node_1() -> UnfinishedState {
     UnfinishedState::Unconfirmed {
         node_address: node_at(1),
     }
 }
 
 /// An identity whose first publication an honest node confirmed.
-async fn published_account() -> Created {
+pub(super) async fn published_account() -> Created {
     let mut created = created_identity();
     created
         .identity

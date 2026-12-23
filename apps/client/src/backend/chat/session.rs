@@ -146,26 +146,8 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// Held by each change and each renewal of the own username: one at a
     /// time.
     pub(super) username_turns: Rc<Mutex<()>>,
-    /// What the renewals of the own username in this run left to remember.
-    pub(super) renewals: RenewalMemory,
-}
-
-/// What the renewals of the own username in this run left to remember.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct RenewalMemory {
-    /// What the last one came to.
-    pub(super) last: LastRenewal,
-    /// The step the library keeps is a renewal of this run that no node
-    /// answered.
-    pub(super) kept: bool,
-}
-
-impl RenewalMemory {
-    /// Before the first renewal.
-    pub(super) const NONE: Self = Self {
-        last: LastRenewal::KeysKept,
-        kept: false,
-    };
+    /// What the last renewal of the own username in this run came to.
+    pub(super) last_renewal: LastRenewal,
 }
 
 /// What the last renewal of the own username came to, as far as the page of the
@@ -202,7 +184,7 @@ impl<H: Account> ChatSession<H> {
             due: Due::default(),
             follow: Follow::default(),
             username_turns: Rc::new(Mutex::new(())),
-            renewals: RenewalMemory::NONE,
+            last_renewal: LastRenewal::KeysKept,
         }
     }
 }

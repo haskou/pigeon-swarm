@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use multiaddr::Multiaddr;
 
+use crate::linking_code::{canonical_address, check_node_address};
+
 /// The addresses of the nodes that the person typed, each as the full address with the node id.
 ///
 /// An address is typed only when it equals one of these as a parsed multiaddr, `/p2p` id
@@ -39,6 +41,21 @@ impl TypedNodes {
         address
             .parse::<Multiaddr>()
             .is_ok_and(|parsed| self.addresses.contains(&parsed))
+    }
+
+    /// The first typed address when the person typed one node and `address` names that node:
+    /// every typed address ends in the `/p2p` id that `address` ends in. Only the ids are
+    /// compared, so `address` may be another spelling. `None` when the typed addresses hold two
+    /// ids: the person may give the nodes different roles, which are not known here. A typed
+    /// address with no such id counts as another node.
+    #[must_use]
+    pub fn only_node_named_by(&self, address: &str) -> Option<&Multiaddr> {
+        let (_, named) = check_node_address(address).ok()?;
+        self.addresses
+            .iter()
+            .all(|typed| canonical_address(typed.as_ref()).is_some_and(|(_, id)| id == named))
+            .then(|| self.addresses.first())
+            .flatten()
     }
 }
 

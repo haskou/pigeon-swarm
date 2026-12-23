@@ -94,10 +94,10 @@ pub trait OwnMailboxNode: Send {
     /// goes only to the node that issued it, and this is the one value that says which node
     /// answers (ADR 0021 section 2.3.1).
     ///
-    /// The provided answer is `None`: a connection that cannot name its node never gets a token.
-    fn node_peer_id(&self) -> Option<Vec<u8>> {
-        None
-    }
+    /// `None` for a connection that cannot name its node: it never gets a token, and no mailbox is
+    /// registered on it, because the record of the accepted version is kept by this id (ADR 0021
+    /// section 2.3).
+    fn node_peer_id(&self) -> Option<Vec<u8>>;
 
     /// As [`OwnMailboxNode::register`], with `token` in the request: the admission token of an
     /// invitation, sent only to the node that issued it (ADR 0021 sections 2.3.1 and 2.13.1).
@@ -429,6 +429,3 @@ pub trait DirectoryConnector: Send + Sync {
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }
-
-#[cfg(test)]
-mod tests;

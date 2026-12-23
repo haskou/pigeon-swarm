@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fan-out records of a linked device (spec section 3.8.10, "The new device after the
-//! reply"; section 4.5.5): which correspondent devices the new device already sent its one
-//! grant-only message to, kept per carried correspondent so a restart repeats nothing.
+//! The fan-out records of a device (spec section 3.8.10, "The new device after the reply"; section
+//! 4.5.5; ADR 0021 section 2.5.3): which devices of an account it already sent the grant-only
+//! message of its mailbox to, kept per account so a restart repeats nothing.
 //!
 //! Record `linking.fanout.v1.<account id>`, format 1: the account bytes, a done count and the
 //! done entries (device key hash, network id), strictly ascending, at most [`MAX_DONE_ENTRIES`]
 //! (127 device ids times 64 networks, derived from the limits of an `IdentityDoc` and a
 //! `DeviceList`). The name is computed from the bytes and compared, never parsed back. The record
 //! holds no secret and is never logged.
-//! Only the activation of a linked device creates a record ([`add_pending_in`], in the transaction
-//! that stores the carried set), so no peer can add one; after that the fan-out only marks a
-//! device done ([`mark_done`]) or deletes the record ([`finish`]). A value that is not exactly the
-//! encoding under its own name is [`ContactError::FanoutRecordMalformed`]: refused whole, never
-//! overwritten or deleted, and [`list`] counts it as pending. Layout: ADR 0021 section 2.5.3,
-//! `grant_fanout.rs`.
+//! Two events of this device create a record, so no peer can add one: the activation of a linked
+//! device ([`add_pending_in`]) and a change of the grant outside a rotation round ([`rearm_in`]),
+//! each in its own transaction. The fan-out marks a device done ([`mark_done`]) or deletes the
+//! record ([`finish`]). A value that is not exactly the encoding under its own name is
+//! [`ContactError::FanoutRecordMalformed`]: refused whole, never overwritten, and [`list`] counts
+//! it as pending. Layout: ADR 0021 section 2.5.3, `grant_fanout.rs`.
 
 use std::cmp::Ordering;
 
@@ -22,7 +22,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 use pigeon_proto::identity_records::{MAX_DEVICE_ID, MAX_NETWORKS, NetworkId};
 
-use crate::database::{Database, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
 /// The prefix of a fan-out record name; the account id in lower-case hex
@@ -105,7 +105,7 @@ impl PartialOrd for DoneEntry {
     }
 }
 
-/// The fan-out record of one carried correspondent: its account and the entries
+/// The fan-out record of one account: its id and the entries
 /// already done. No secret; a record is read, changed and deleted only against
 /// the exact bytes that were read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +123,7 @@ impl FanoutRecord {
         }
     }
 
-    /// The carried correspondent this record is for.
+    /// The account this record is for.
     #[must_use]
     pub const fn account(&self) -> &[u8; ACCOUNT_ID_LEN] {
         &self.account
@@ -184,6 +184,12 @@ impl FanoutRecord {
         Ok(Self { account, done })
     }
 
+    /// This record with no device done in `network`.
+    fn without(mut self, network: &NetworkId) -> Self {
+        self.done.retain(|entry| entry.network != *network);
+        self
+    }
+
     /// This record with `entry` done, and only the entries `keep` accepts left
     /// (the new one included): the caller prunes what its fetched list no longer
     /// names, so the record stays within its bound.
@@ -222,8 +228,8 @@ pub struct Pending {
 /// nothing; a stored value that is not a record of this account is refused and
 /// not overwritten.
 ///
-/// This is the only writer of a new record and it has one caller, the
-/// activation of a linked device, so no message of a peer can add one.
+/// Its one caller is the activation of a linked device, so no message of a peer
+/// can add a record.
 ///
 /// # Errors
 ///
@@ -240,6 +246,30 @@ pub fn add_pending_in(
     }
     let stored = transaction.get(&name)?.ok_or(malformed())?;
     FanoutRecord::decode(&name, &stored).map(drop)
+}
+
+/// Makes every device of `account` one the grant of the mailbox in `network` is still to be sent
+/// to, inside the transaction that changes that grant: writes the empty record, or drops the done
+/// entries of `network` from the stored one. A stored value that is not a record of this account
+/// is left as it is: it must not stop a rotation of the mailbox, and [`list`] counts it.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn rearm_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+    network: &NetworkId,
+) -> Result<(), StoreError> {
+    let name = record_name(account);
+    let armed = match transaction.get(&name)? {
+        None => FanoutRecord::pending(*account),
+        Some(stored) => match FanoutRecord::decode(&name, &stored) {
+            Ok(record) => record.without(network),
+            Err(_malformed) => return Ok(()),
+        },
+    };
+    RawRecords::put(transaction, &name, &armed.encode()?)
 }
 
 /// The fan-out records of the profile, ascending by account bytes. A value that
@@ -266,6 +296,24 @@ pub fn list(database: &Database) -> Result<Pending, StoreError> {
         }
     }
     Ok(pending)
+}
+
+/// The fan-out record of `account` as it is stored now; `None` for a contact deleted since
+/// [`list`] read it.
+///
+/// # Errors
+///
+/// [`ContactError::FanoutRecordMalformed`] for a value that does not read canonically;
+/// [`StoreError::BackendFault`].
+pub fn load(
+    database: &Database,
+    account: &[u8; ACCOUNT_ID_LEN],
+) -> Result<Option<FanoutRecord>, StoreError> {
+    let name = record_name(account);
+    let Some(stored) = database.get(&name)? else {
+        return Ok(None);
+    };
+    FanoutRecord::decode(&name, &stored).map(Some)
 }
 
 /// Records `entry` as done for `record`, keeping only the entries `keep`

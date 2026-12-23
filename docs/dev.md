@@ -279,7 +279,7 @@ stage alone while iterating:
 | `./dev just guards-card` | The same two families on the crate tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and `guards-self-tests` only when the changed files can turn it red ("Guard families on the crate tier" below). The gate is `guards`, never this |
 | `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` with `pigeon-fsio` and `pigeon-secret-bus` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
-| `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
+| `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`). A second run checks the advisories of the releases behind the patched copies in `vendor/`, which the first run cannot match; `vendor/released.json` names them, and the recipe is red when it differs from the copies (ADR 0004 section 6, item 7). A third run covers `tools/guards` |
 | `just census` | The macro-export and generator census (host only, `tools/guards/key-bans/census.sh`, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways, and every macro that a member can invoke is defined in a package with a `reviewed:` row ("Macros a member can invoke"); `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
@@ -311,8 +311,8 @@ different code when clippy runs) cannot ship.
   `clippy-driver`): `just group-run` refuses a compiler wrapper, and an edit of these files is held by review. Its callers
   are the builder stages of `Dockerfile` (node image) and `e2e/cli/Dockerfile` (CLI image), which install the
   components that `rust-toolchain.toml` names for its pinned channel (`rustup toolchain install --no-self-update`:
-  no component fetch of their own), and the `product` recipe of the `justfile`. `pigeon-client` has no release build site yet; the first one
-  calls `build` the same way. The e2e host step builds the images from
+  no component fetch of their own), and the `product` recipe of the `justfile`. The release build of `pigeon-client`
+  is made on a Mac and calls `build` the same way ("macOS app"). The e2e host step builds the images from
   those two Dockerfiles. The release clippy rows of `just clippy` stay as they are.
 - **Guard.** Each `main.rs` carries `#[cfg(all(not(clippy), not(debug_assertions)))] compile_error!(..)`, whose text
   names `tools/dev/product-artifact-check.sh`: a plain `cargo build --release -p pigeon-node` (or `-p pigeon-cli`,
@@ -2769,3 +2769,109 @@ At the end of all Mac work, after the last run that used the account and after t
 
 The record states these three checks and the time of the removal. The personal account was never changed, so nothing
 else is reverted.
+
+## macOS app
+
+How to put the desktop client into a macOS app bundle. It is a development build for the Mac that builds it:
+Apple has not signed it, and the app keeps its notice "Development build, test accounts only". The build inputs are those
+of "The native build inputs" above. What a Mac has proven so far, and what is still open, is in
+[the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
+
+**Not opened yet.** On a Mac (macOS 27.3) the commands below made and signed the app, and its program started from a terminal and refused a wrong argument. Nobody has opened the app from the Finder yet. "Start" below says how it is built to behave, not what was seen.
+
+**Build it on the Mac that uses it, and never pass it on.** The signature names no author, so whoever receives a
+copy cannot tell who built it, and the program holds paths of the build account. A bundle that was made on the same Mac has no quarantine mark, so macOS is expected to open it. macOS puts that mark on a copy that arrives by download and is expected to stop it; that is the right
+answer, and this guide has no step around it.
+
+### Build
+
+From the root of the checkout, with the environment of the build inputs set:
+
+```sh
+bash tools/dev/product-artifact-check.sh build --release -p pigeon-client
+```
+
+It ends with `product-artifact-check: ok: <n> artifacts, none with test-support, no marker name in a workspace file`.
+A plain `cargo build --release -p pigeon-client` is a compile error by design ("Product builds through clippy-driver").
+
+### Bundle and signature
+
+Close the app first. The commands use only `cargo` and tools that ship with macOS, and download nothing
+([ADR 0020 section 4.1](adr/0020-distribution.md#41-macos) says why not `dx bundle`). They replace the app in the `Applications` folder
+of the home; the signature is the last step, because any later change to a file breaks it.
+
+```sh
+APP="$HOME/Applications/Pigeon Swarm.app"
+(
+  set -euo pipefail
+  test -x target/release/pigeon-client
+  version=$(cargo pkgid --locked -p pigeon-client | sed 's/.*[#@]//')
+  work=$(mktemp -d)
+  mkdir "$work/AppIcon.iconset"
+  for size in 16 32 128 256; do
+    sips -z "${size}" "${size}" docs/assets/logo.png --out "$work/AppIcon.iconset/icon_${size}x${size}.png"
+    double=$((size * 2))
+    sips -z "${double}" "${double}" docs/assets/logo.png --out "$work/AppIcon.iconset/icon_${size}x${size}@2x.png"
+  done
+  rm -rf "${APP:?}"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+  cp target/release/pigeon-client "$APP/Contents/MacOS/pigeon-client"
+  cp apps/client/macos/Info.plist "$APP/Contents/Info.plist"
+  cp -R apps/client/macos/en.lproj apps/client/macos/es.lproj "$APP/Contents/Resources/"
+  plutil -replace CFBundleShortVersionString -string "$version" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$version" "$APP/Contents/Info.plist"
+  iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
+  rm -r "$work"
+  codesign -f -s - -o runtime "$APP"
+)
+```
+
+The icon comes from `docs/assets/logo.png` and from no other picture. Apple silicon runs no unsigned code, so the bundle gets
+an ad-hoc signature (`-s -`), with the hardened runtime and no entitlement. The bundle has one program. If a framework or a second program
+is ever added, it is signed on its own before the bundle; `--deep` is never used to sign.
+
+Check the result:
+
+```sh
+APP="$HOME/Applications/Pigeon Swarm.app"
+(cd "$APP" && find . ! -type d | sort)
+plutil -p "$APP/Contents/Info.plist"
+codesign --verify --strict --deep --verbose=2 "$APP"
+codesign -dvvv "$APP"
+codesign -d --entitlements - "$APP"
+```
+
+- The files are exactly these six: `Contents/Info.plist`, `Contents/MacOS/pigeon-client`,
+  `Contents/Resources/AppIcon.icns`, `InfoPlist.strings` in `Contents/Resources/en.lproj` and in `es.lproj`, and
+  `Contents/_CodeSignature/CodeResources`.
+- `plutil` prints the 15 fields of [rule 37](security/desktop-client.md#212-no-switch-weakens-protection) and no other.
+  `LSMinimumSystemVersion` is the major version of the only Mac on which this app was checked. It is not a protection: a
+  direct start of the program ignores it. It is lowered only after the checks ran on that older version.
+- `--verify` prints `valid on disk` and `satisfies its Designated Requirement`.
+- `-dvvv` prints `Identifier=io.github.haskou.pigeonswarm.dev`, `flags=0x10002(adhoc,runtime)`, `Signature=adhoc` and
+  `TeamIdentifier=not set`; the last command prints no entitlement key.
+
+If the app does not start under the hardened runtime, that is a defect to fix, never a reason for an entitlement or for
+leaving `-o runtime` out.
+
+**Test accounts only.** The code hash of an ad-hoc signature changes with the code, and macOS refuses a new build the
+Keychain entry that an earlier build made. So this build stores no key in the Keychain: the password alone protects the account, the
+app says so, and a later build needs only the password to open the account.
+
+### Start
+
+A double click in the Finder opens the app on the default profile folder of the user (rule 22 of the
+[desktop client rules](security/desktop-client.md#25-two-instances-and-the-shared-key-store)). A second double click brings the running app to the
+front. A second profile needs a folder of its own, given as a full path whose parent folder exists; the app makes the folder itself, closed to
+other users:
+
+```sh
+open -n -a "$HOME/Applications/Pigeon Swarm.app" --args --profile-dir "$HOME/second profile"
+```
+
+`-n` asks for a second instance; without it macOS brings the first one to the front and drops the argument.
+`--profile-dir` is the only argument of the app, and `--args` comes last, because everything after it goes to the app. The log goes to standard
+error only, which a start from the Finder does not keep; `open --stderr <file>`, before `--args`, keeps it.
+
+macOS asks for the local network permission when the app first connects to a node there. The answer can be changed in System Settings,
+Privacy & Security, Local Network. The signature identifies one build only, so macOS may ask again after a new build.

@@ -122,6 +122,16 @@ fn grant_at(
     WriteGrant::parse(&record).expect("a grant record")
 }
 
+/// [`super::store`] where every address is a node of its own.
+fn store(
+    database: &Database,
+    root_key: &RootKey,
+    sender: &SenderDeviceAddress,
+    grant: &ReceivedWriteGrant,
+) -> Result<GrantOutcome, StoreError> {
+    super::store(database, root_key, sender, grant, &|_, _| false)
+}
+
 const SCALAR: [u8; 32] = [0x5a; 32];
 const OTHER_SCALAR: [u8; 32] = [0x6b; 32];
 
@@ -203,6 +213,74 @@ fn the_same_version_and_key_at_another_node_is_a_conflict_and_the_held_node_stay
         .expect("load")
         .expect("held");
     assert_eq!(held.node().as_bytes(), b"node-a");
+}
+
+/// Whether two nodes of these tests are one: the text before the `@` names it.
+fn one_node(left: &GrantNode, right: &GrantNode) -> bool {
+    let name = |node: &GrantNode| {
+        node.as_bytes()
+            .split(|byte| *byte == b'@')
+            .next()
+            .map(<[u8]>::to_vec)
+    };
+    name(left) == name(right)
+}
+
+/// The bytes stored for the grant of `sender()` in the network `public`.
+fn stored_grant(database: &Database) -> Vec<u8> {
+    let network = grant(1, SCALAR, 5).network_id().clone();
+    let stored = database
+        .get(&grant_name(&sender(), &network))
+        .expect("read");
+    stored.expect("a grant is held").to_vec()
+}
+
+#[test]
+fn the_held_version_at_another_address_of_the_same_node_replaces_the_node_and_nothing_else() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (root_key, database) = real_database(&directory);
+    let at = |node: &[u8]| grant_at(b"public", (1, SCALAR, 5), node);
+    let (home, relay) = (at(b"node-a@home"), at(b"node-a@relay"));
+    super::store(&database, &root_key, &sender(), &home, &one_node).expect("stored");
+    let before = stored_grant(&database);
+
+    for (grant, address) in [
+        (&relay, b"node-a@relay".as_slice()),
+        (&home, b"node-a@home"),
+    ] {
+        let (outcome, _, seals) =
+            key_work_of(|| super::store(&database, &root_key, &sender(), grant, &one_node));
+
+        assert_eq!(outcome, Ok(GrantOutcome::Replaced));
+        assert_eq!(seals, 0, "the sealed key stays as it was");
+        let mut expected = before[..before.len() - b"node-a@home".len() - 1].to_vec();
+        expected.push(u8::try_from(address.len()).expect("a short address"));
+        expected.extend_from_slice(address);
+        assert_eq!(stored_grant(&database), expected);
+    }
+}
+
+#[test]
+fn the_held_version_at_another_node_or_with_another_key_is_a_conflict() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (root_key, database) = real_database(&directory);
+    let held = grant_at(b"public", (1, SCALAR, 5), b"node-a@home");
+    super::store(&database, &root_key, &sender(), &held, &one_node).expect("stored");
+    let before = stored_grant(&database);
+
+    for (scalar, node) in [
+        (SCALAR, b"node-b@home".as_slice()),
+        (OTHER_SCALAR, b"node-a@home"),
+        (OTHER_SCALAR, b"node-a@relay"),
+        (OTHER_SCALAR, b"node-b@home"),
+    ] {
+        let grant = grant_at(b"public", (1, scalar, 5), node);
+        assert_eq!(
+            super::store(&database, &root_key, &sender(), &grant, &one_node),
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
+        );
+        assert_eq!(stored_grant(&database), before);
+    }
 }
 
 #[test]

@@ -45,7 +45,11 @@ use {
     pigeon_proto::mailbox_id::MailboxId,
 };
 
-use crate::{grant_node::require_canonical, mailbox_vault, profile::ProfileError};
+use crate::{
+    grant_node::require_canonical,
+    mailbox_vault::{self, same_node},
+    profile::ProfileError,
+};
 
 /// The root key handle of a profile, owned: the operations of 2.5.2 and no
 /// accessor.
@@ -191,7 +195,8 @@ impl Vault {
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
         require_canonical(grant.node())?;
-        self.key.store_received_grant(database, sender, grant)
+        self.key
+            .store_received_grant(database, sender, grant, &same_node)
     }
 
     /// Stores a write grant received from `sender`, inside `transaction`.
@@ -206,7 +211,8 @@ impl Vault {
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
         require_canonical(grant.node())?;
-        self.key.store_received_grant_in(transaction, sender, grant)
+        self.key
+            .store_received_grant_in(transaction, sender, grant, &same_node)
     }
 
     /// The own mailbox of `network`, opened; `None` when there is none.
@@ -234,7 +240,8 @@ impl Vault {
         mailbox_vault::create_mailbox(database, &self.key, network, clock)
     }
 
-    /// Rotates the write key of `mailbox`.
+    /// Rotates the write key of `mailbox`, with the writes of `also` in the
+    /// same transaction.
     ///
     /// # Errors
     /// As `crate::mailbox_vault::rotate_mailbox`.
@@ -243,8 +250,9 @@ impl Vault {
         database: &Database,
         mailbox: &OwnMailbox,
         clock: &dyn Clock,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock)
+        mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock, also)
     }
 
     /// Rotates the write key of `mailbox` for `round` and links the round to

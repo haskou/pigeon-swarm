@@ -24,7 +24,7 @@ use crate::backend::chat::username::Renewal;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, DeleteFault, Delivery};
 use crate::port::doubles::chat::row;
-use crate::port::username::{OwnName, UsernameWrite};
+use crate::port::username::OwnName;
 
 #[test]
 fn a_closed_account_is_closed() {
@@ -85,15 +85,6 @@ impl Account for Idle {
     }
 
     async fn renew_username(&self, _network: &NetworkId, _roles: &NodeRoles) -> Renewal {
-        Renewal::NotDue
-    }
-
-    async fn ask_again(
-        &self,
-        _network: &NetworkId,
-        _roles: &NodeRoles,
-        _write: &UsernameWrite,
-    ) -> Renewal {
         Renewal::NotDue
     }
 

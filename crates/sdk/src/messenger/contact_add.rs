@@ -39,6 +39,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messaging_target::KeptNodesChange,
     node_roles::NodeRoles,
+    own_recheck::side_by_side,
     port::{DirectoryConnector, NodeConnector},
     profile::{ContactTrust, username::AccountHandle},
 };
@@ -203,20 +204,31 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// with the account they prove (the claim `claimed` of a card or of an entry: every
     /// answer hashed to it). At least one answer.
     ///
+    /// All the nodes are asked at the same time and each request runs to its end, whatever
+    /// another node answered. Asked one after another, two nodes of the author of the card would
+    /// show, by the time between their requests, whether a third one of the card is the node of the
+    /// person (threat model section 2.1). A card names at most `MAX_CARD_NODES` nodes and the first
+    /// one is no intro node, so an add opens at most three connections at once.
+    ///
     /// # Errors
-    /// [`SdkError::OwnListAsContactList`] as soon as a node is asked for the own
-    /// list (every node would be); otherwise, when no node gave an answer, the
-    /// first refusal of a served record, or else the first transport error.
+    /// Decided when every node has been asked: [`SdkError::OwnListAsContactList`] when one was
+    /// asked for the own list (every node would be); otherwise, when no node gave an answer, the
+    /// first refusal of a served record in card order, or else the first transport error.
     async fn answers_of_intro_nodes(
         &self,
         claimed: &[u8; 32],
         nodes: &CardNodes<'_>,
     ) -> Result<(AccountId, Vec<Answer>), SdkError> {
+        let asked = nodes
+            .intro
+            .iter()
+            .map(|address| self.answer_of(address, claimed))
+            .collect();
         let mut answers = Vec::with_capacity(nodes.intro.len());
         let mut first_refusal: Option<SdkError> = None;
         let mut first_transport: Option<SdkError> = None;
-        for address in nodes.intro {
-            match self.answer_of(address, claimed).await {
+        for outcome in side_by_side(asked).await {
+            match outcome {
                 Ok(answer) => answers.push(answer),
                 Err(SdkError::OwnListAsContactList) => return Err(SdkError::OwnListAsContactList),
                 Err(failed @ SdkError::Transport(_)) => {

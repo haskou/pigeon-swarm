@@ -17,7 +17,7 @@ use crate::{
     directory_node::Libp2pDirectoryNode,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
     offer::NotifyFloors,
-    resolve::DialRule,
+    resolve::{Admission, DialRule},
 };
 
 /// The connector of a client that holds no floor setting: [`FlooredConnector`] at the newest
@@ -67,15 +67,13 @@ impl FlooredConnector {
     }
 
     /// A connection of any class to `address`, with the floors of this connector and the
-    /// admission that its rule gives the address.
-    async fn open<Class>(&self, address: &str) -> Result<Libp2pNode<Class>, TransportError> {
-        Libp2pNode::connect_with_floors(
-            address,
-            self.mailbox,
-            self.notify,
-            self.rule.admission(address),
-        )
-        .await
+    /// `admission` that its rule gives the address.
+    async fn open<Class>(
+        &self,
+        address: &str,
+        admission: Admission,
+    ) -> Result<Libp2pNode<Class>, TransportError> {
+        Libp2pNode::connect_with_floors(address, self.mailbox, self.notify, admission).await
     }
 }
 
@@ -84,11 +82,11 @@ impl NodeConnector for FlooredConnector {
     type Outbound = Libp2pNode<ClassN>;
 
     async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-        self.open(address).await
+        self.open(address, self.rule.admission(address)).await
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        self.open(address).await
+        self.open(address, self.rule.admission(address)).await
     }
 }
 
@@ -96,7 +94,8 @@ impl LinkingConnector for FlooredConnector {
     type Node = Libp2pNode<ClassN>;
 
     async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        self.open(address).await
+        self.open(address, self.rule.linking_code_admission(address))
+            .await
     }
 }
 

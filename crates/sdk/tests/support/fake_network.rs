@@ -22,6 +22,7 @@ use std::{
     },
 };
 
+use libp2p_identity::PeerId;
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
     mailbox_confirm_proof::MailboxConfirmProof,
@@ -217,9 +218,16 @@ impl Link {
         work(state.nodes.entry(self.address.clone()).or_default())
     }
 
-    /// The peer id this fake node proves, bound into read proofs.
+    /// The peer id this fake node proves, bound into read proofs: the one its
+    /// address names, else a text of its own.
     fn node_peer_id(&self) -> Vec<u8> {
-        format!("fake-node-peer-{}", self.address).into_bytes()
+        let named = self.address.rsplit_once("/p2p/");
+        named
+            .and_then(|(_, peer_id)| peer_id.parse::<PeerId>().ok())
+            .map_or_else(
+                || format!("fake-node-peer-{}", self.address).into_bytes(),
+                PeerId::to_bytes,
+            )
     }
 }
 
@@ -263,6 +271,10 @@ impl OwnMailboxNode for Link {
             node.registered.insert(id, *record);
             Ok(())
         })
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        Some(Self::node_peer_id(self))
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {

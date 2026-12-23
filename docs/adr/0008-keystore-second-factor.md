@@ -840,6 +840,15 @@ here.
     user before it calls. A copy of the folder names the same item of the credential store: when that item was the second
     factor of the profile, the copy does not open after the removal, even with the right password. *Tests:*
     `crates/sdk/src/profile/tests/closed_removal.rs`.
+  - *Removal of a never-signed profile* (`UnfinishedProfile::remove_never_signed`): for an open profile whose account was
+    never signed and that holds only what a creation writes. The checks, the exact list of records and the reasons are ADR 0014
+    section 2.9.1. No password is asked: the profile was opened with it. The checks and the removal order above run under
+    the one lock that the open took, so nothing changes in between; closing the profile and calling `Profile::remove_in` is
+    not the same, because the lock is free between the two. A refusal changes no file and closes the profile. Two profiles of an
+    account that exists pass the checks: an older copy of the folder that was put back, and a profile made again
+    from the seed of that account. The seed restores the account; the T1 item goes with the profile, so another copy of the
+    folder may not open afterwards, as above. *Tests:* `crates/sdk/src/profile/tests/never_signed_removal.rs`,
+    `crates/sdk/src/identity/tests/never_signed_removal.rs`.
   - *What a folder holds* (`Profile::stored_in`): asked before a password, so a front end does not show an unlock over a
     removal that stopped. It answers one of four values. *Nothing*: no key file, or the key file of an incomplete
     creation, which the next creation clears. A database without its key file is *nothing* too: no password opens it,

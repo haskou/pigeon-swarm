@@ -13,9 +13,11 @@
 //! 4. the queue ([`GrantQueue`]); 5. the siblings (W9); 6. the completion, once no message is left.
 //!
 //! A round that stops before that waits in `RotationPacing` and is tried again while the messenger
-//! lives. A removed device runs nothing (W11, D16): the run refuses before any node is asked, and
-//! every send takes its own permit. No log line or error carries an account, a device, a grant or a
-//! blob. Further reasoning: ADR 0021 section 2.15.
+//! lives. After the rounds comes the fan-out of the messages about a change outside a round
+//! ([`Messenger::fan_out_grants`]), once its own wait is over. A removed device runs nothing (W11,
+//! D16): the run refuses before any node is asked, and every send takes its own permit. No log line
+//! or error carries an account, a device, a grant or a blob. Further reasoning: ADR 0021 section
+//! 2.15.
 
 use std::sync::Arc;
 
@@ -27,7 +29,7 @@ use crate::{
     error::SdkError,
     grant_node::node_of_address,
     identifiers::NetworkId,
-    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _, mailbox_node},
+    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _, is_registered_at, mailbox_node},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
     registration::{PendingRotation, RegisterKind, RotationRegisterOutcome, RotationRetryCause},
@@ -127,7 +129,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// over `roles`, which must be nodes of `network` (see the module
     /// documentation). The rounds of other networks are left due. A round that
     /// failed is passed over with no request until its wait is over: 60 s, then
-    /// twice the wait each time, up to 16 min.
+    /// twice the wait each time, up to 16 min. The messages of
+    /// [`Messenger::fan_out_grants`] that are left go on here on the same waits.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device, before any node is
@@ -142,7 +145,20 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         roles: &NodeRoles,
         queue: &impl GrantQueue,
     ) -> Result<RotationRunReport, SdkError> {
-        let run = self.run_rounds_of(network, roles, queue).await;
+        let mut run = self.run_rounds_of(network, roles, queue).await;
+        // The rounds tell of their own rotations; this tells of every other change, and what it
+        // leaves is no failure of the rounds. Boxed, as at the open of the inbox.
+        if !matches!(run, Err(SdkError::OwnDeviceRemoved))
+            && !self
+                .rotation
+                .fan_out_waits(network.as_proto(), self.clock.as_ref())
+            && matches!(
+                Box::pin(self.fan_out_grants(network, roles)).await,
+                Err(SdkError::OwnDeviceRemoved)
+            )
+        {
+            run = Err(SdkError::OwnDeviceRemoved);
+        }
         if matches!(run, Err(SdkError::OwnDeviceRemoved)) {
             self.rotation.end_every_wait();
         }
@@ -322,8 +338,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// connection of its own to `address`, a `Replace` at a node that holds the
     /// mailbox (rows W5 to W7). The mailbox as the node holds it, or `None` when
     /// it waits for its next attempt. No connection is opened while it waits, nor
-    /// for a version the node already accepted: the retry of the messages shows
-    /// the node of the mailbox nothing, and a node that is down holds none.
+    /// for a version the node already accepted at `address`: the retry of the
+    /// messages shows the node of the mailbox nothing, and a node that is down
+    /// holds none. Another address of that node is dialled first: no grant names
+    /// an address that proved nothing yet.
     ///
     /// # Errors
     /// A failure of this device, after which the mailbox waits as after any other;
@@ -335,8 +353,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ) -> Result<Option<OwnMailbox>, SdkError> {
         let retry = self.rotation.retry();
         let clock = self.clock.as_ref();
-        let accepted = mailbox_node(self.profile, &mailbox, address);
-        if matches!(accepted, Ok(Some(_))) {
+        let accepted = is_registered_at(self.profile, &mailbox, address);
+        if matches!(accepted, Ok(true)) {
             retry.end_wait(mailbox.network());
             return Ok(Some(mailbox));
         }

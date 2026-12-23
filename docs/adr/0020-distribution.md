@@ -14,6 +14,7 @@
 Amended 2026-11-16: open point O1.
 Amended 2026-11-22: section 3.1: the third-party notices file of each Linux binary is part of the release contents.
 Amended 2026-12-05: section 1 states the repository as of 2026-12-05; the person who decides and signs a release is called the release owner; open point O1 closed (section 1 updated); no value changed.
+Amended 2026-12-22: section 4.1: the macOS bundle is made without `dx`; the local bundle without an Apple signature.
 
 ## 1. Context
 
@@ -150,9 +151,20 @@ Rules:
 
 ### 4.1 macOS
 
-- **Packaging.** `.app` bundle built by `dx bundle`, signed with the Developer ID Application certificate with the
+- **Packaging.** `.app` bundle made as the next bullet says, signed with the Developer ID Application certificate with the
   **hardened runtime** on, notarised with `notarytool`, stapled, shipped in a `.dmg`. Gatekeeper accepts only notarised
   Developer ID software (source 3; author knowledge, unverified).
+- **No `dx` for the bundle.** A release build of the client compiles through `clippy-driver`, so that the shipped program is
+  the linted program, and stops without it (`docs/dev.md`, "Product builds through clippy-driver"). `dx` 0.7.10 sets
+  `RUSTC_WORKSPACE_WRAPPER` to itself, the place of that wrapper, so it cannot build the client, and the lint gate
+  stays. `tools/dev/product-artifact-check.sh` builds the program; the committed `apps/client/macos/Info.plist`,
+  `sips`, `iconutil`, `plutil` and `codesign` make the bundle. All four tools ship with macOS, so nothing is downloaded and there is
+  no `dx` version to pin.
+- **Local bundle without an Apple signature.** `docs/dev.md`, "macOS app", makes a bundle with an ad-hoc signature, the
+  hardened runtime and no entitlement. It is a development build for the Mac that built it, not a release artifact of section 3.1,
+  and it is not passed on. Its identifier `io.github.haskou.pigeonswarm.dev` belongs to this build only: the release gets its own,
+  so the two share no stored defaults and no permission that a user gave. It stores no key in the Keychain
+  (ADR 0008 section 2.3 rule 3).
 - **Entitlements.** The minimum, listed in the packaging work and reviewed for security: the hardened runtime
   with no `allow-unsigned-executable-memory`, no `disable-library-validation`, no `get-task-allow` in release (that is
   also the macOS anti-attach of `harden_process`). Network client, and the `keychain-access-groups` entitlement for ADR 0008 **on route B only** (next bullet).
@@ -174,7 +186,8 @@ Rules:
   is limited to the Rust object files (`cargo` output hash).
 - **Update.** No self-updater in v1 (D6). Homebrew cask is a user-run third-party channel and out of our hands.
 - **Screen capture** (built, [desktop client, rule 36](../security/desktop-client.md#212-no-switch-weakens-protection)):
-  window sharing type none must be verified in the release package, not only in `cargo run`.
+  window sharing type none must be verified again in the release package, because the measurement of rule 36
+  comes from another test bundle.
 
 ### 4.2 Windows
 

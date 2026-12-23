@@ -184,6 +184,7 @@ fn every_refusal_of_the_registration_at_a_node_is_retryable() {
         )),
         SdkError::RegistrationRefused,
         SdkError::RegistrationClosed,
+        SdkError::AccountLimitReached,
         SdkError::NoNodeAddress,
         SdkError::GrantNodeInvalid,
     ];

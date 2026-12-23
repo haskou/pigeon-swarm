@@ -15,13 +15,13 @@ use pigeon_key_protection::handle::mailbox::SealedMailbox;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    own_mailboxes::OwnMailbox,
+    own_mailboxes::{AcceptedVersion, OwnMailbox},
 };
 
 use super::secrets::{Registration, Secrets, Shared, locked};
 use crate::{
     identifiers::NetworkId as SdkNetworkId,
-    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault},
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, ProvenNode},
 };
 
 /// The mailbox keys of one draft.
@@ -96,29 +96,36 @@ impl MailboxVault for MemoryVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
         let secrets = locked(&self.shared);
         secrets.root_key()?;
         current(&secrets, mailbox)?;
-        let key = (mailbox.network().clone(), node_address.to_owned());
+        let key = (mailbox.network().clone(), node_peer_id.to_owned());
         match secrets.registrations.get(&key) {
             None => Ok(None),
-            Some(record) if record.mailbox_id == mailbox.mailbox_id() => Ok(Some(record.version)),
+            Some(record) if record.mailbox_id == mailbox.mailbox_id() => {
+                Ok(Some(record.accepted.clone()))
+            }
             Some(_) => Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed)),
         }
     }
 
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
         let mut secrets = locked(&self.shared);
         secrets.root_key()?;
         let sealed = current(&secrets, mailbox)?;
         let record = Registration {
             mailbox_id: sealed.mailbox_id(),
-            version: sealed.version(),
+            accepted: AcceptedVersion::new(sealed.version(), node.address().clone()),
         };
-        let key = (mailbox.network().clone(), node_address.to_owned());
+        let key = (mailbox.network().clone(), node.peer_id().to_owned());
         secrets.registrations.insert(key, record);
         Ok(())
+    }
+
+    /// Nobody holds a grant of a draft yet, so the new address is only recorded.
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.mark_registered(mailbox, node)
     }
 }

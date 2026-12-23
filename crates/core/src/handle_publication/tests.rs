@@ -18,6 +18,15 @@ fn published(text: &str, state: PublicationState) -> Published {
     }
 }
 
+/// The name `text` whose choice is `state`, held under exactly the keys of that choice.
+fn settled(text: &str, state: PublicationState) -> HeldName {
+    row(text, state, state.keys())
+}
+
+fn row(text: &str, choice: PublicationState, held: IndexKeys) -> HeldName {
+    HeldName::new(name(text), choice, held).expect("one of the eight rows")
+}
+
 fn reserved() -> ReservedNames {
     ReservedNames::new(DEFAULT_RESERVED_HANDLE_NAMES).expect("default list")
 }
@@ -44,7 +53,7 @@ const BOTH: IndexKeys = IndexKeys {
 };
 
 fn plan_at(
-    current: Option<&Published>,
+    current: Option<&HeldName>,
     named_at: Option<u64>,
     wanted: &Published,
     now: u64,
@@ -127,16 +136,17 @@ fn the_first_publication_writes_an_entry_under_the_keys_of_its_state() {
 
 #[test]
 fn repeating_the_current_choice_writes_nothing() {
-    let current = published("alice", PublicationState::FindableByName);
+    let current = settled("alice", PublicationState::FindableByName);
+    let wanted = published("alice", PublicationState::FindableByName);
     assert_eq!(
-        plan_at(Some(&current), Some(NOW), &current, NOW),
+        plan_at(Some(&current), Some(NOW), &wanted, NOW),
         Ok(Plan::Unchanged)
     );
 }
 
 #[test]
 fn leaving_state_three_withdraws_only_the_name_key() {
-    let current = published("alice", PublicationState::FindableByName);
+    let current = settled("alice", PublicationState::FindableByName);
     let wanted = published("alice", PublicationState::FullHandleOnly);
     assert_eq!(
         plan_at(Some(&current), Some(NOW), &wanted, NOW),
@@ -150,7 +160,7 @@ fn leaving_state_three_withdraws_only_the_name_key() {
 
 #[test]
 fn entering_state_three_adds_only_the_name_key() {
-    let current = published("alice", PublicationState::FullHandleOnly);
+    let current = settled("alice", PublicationState::FullHandleOnly);
     let wanted = published("alice", PublicationState::FindableByName);
     assert_eq!(
         plan_at(Some(&current), Some(NOW), &wanted, NOW),
@@ -164,7 +174,7 @@ fn unpublishing_withdraws_the_name_under_every_key_it_holds() {
         (PublicationState::FullHandleOnly, FULL),
         (PublicationState::FindableByName, BOTH),
     ] {
-        let current = published("alice", state);
+        let current = settled("alice", state);
         let wanted = published("alice", PublicationState::NotPublished);
         assert_eq!(
             plan_at(Some(&current), Some(NOW), &wanted, NOW),
@@ -179,7 +189,7 @@ fn unpublishing_withdraws_the_name_under_every_key_it_holds() {
 
 #[test]
 fn a_rename_withdraws_the_old_name_under_its_keys_then_publishes_the_new_name() {
-    let current = published("alice", PublicationState::FindableByName);
+    let current = settled("alice", PublicationState::FindableByName);
     let wanted = published("bob", PublicationState::FullHandleOnly);
     let later = NOW + RENAME_INTERVAL_SECONDS;
     assert_eq!(
@@ -193,7 +203,7 @@ fn a_rename_withdraws_the_old_name_under_its_keys_then_publishes_the_new_name() 
 
 #[test]
 fn the_old_name_key_is_withdrawn_only_if_the_old_entry_was_findable_by_name() {
-    let current = published("alice", PublicationState::FullHandleOnly);
+    let current = settled("alice", PublicationState::FullHandleOnly);
     let wanted = published("bob", PublicationState::FindableByName);
     assert_eq!(
         plan_at(
@@ -211,7 +221,7 @@ fn the_old_name_key_is_withdrawn_only_if_the_old_entry_was_findable_by_name() {
 
 #[test]
 fn a_rename_inside_the_interval_is_refused_and_writes_nothing() {
-    let current = published("alice", PublicationState::FullHandleOnly);
+    let current = settled("alice", PublicationState::FullHandleOnly);
     let wanted = published("bob", PublicationState::FullHandleOnly);
     assert_eq!(
         plan_at(
@@ -228,14 +238,14 @@ fn a_rename_inside_the_interval_is_refused_and_writes_nothing() {
 
 #[test]
 fn a_state_change_of_the_same_name_is_not_a_rename() {
-    let current = published("alice", PublicationState::FullHandleOnly);
+    let current = settled("alice", PublicationState::FullHandleOnly);
     let wanted = published("alice", PublicationState::FindableByName);
     assert!(plan_at(Some(&current), Some(NOW), &wanted, NOW).is_ok());
 }
 
 #[test]
 fn a_new_name_after_unpublishing_is_still_a_rename() {
-    let current = published("alice", PublicationState::NotPublished);
+    let current = settled("alice", PublicationState::NotPublished);
     let wanted = published("bob", PublicationState::FullHandleOnly);
     assert!(matches!(
         plan_at(Some(&current), Some(NOW), &wanted, NOW + 60),
@@ -254,7 +264,7 @@ fn a_new_name_after_unpublishing_is_still_a_rename() {
 
 #[test]
 fn choosing_a_new_name_in_state_one_publishes_nothing_and_is_not_limited() {
-    let current = published("alice", PublicationState::NotPublished);
+    let current = settled("alice", PublicationState::NotPublished);
     let wanted = published("bob", PublicationState::NotPublished);
     assert_eq!(
         plan_at(Some(&current), Some(NOW), &wanted, NOW),
@@ -371,67 +381,171 @@ mod after_a_step {
 
     #[test]
     fn an_entry_under_both_keys_makes_the_name_findable() {
-        let entry = step(
-            HandleKind::Entry,
-            "alice",
-            IndexKeys {
-                full_handle: true,
-                name: true,
-            },
-        );
         assert_eq!(
-            entry.after(None),
-            published("alice", PublicationState::FindableByName)
+            step(HandleKind::Entry, "alice", BOTH).after(None),
+            settled("alice", PublicationState::FindableByName)
         );
     }
 
     #[test]
     fn an_entry_adds_to_what_the_same_name_holds() {
-        let held = published("alice", PublicationState::FullHandleOnly);
+        let held = settled("alice", PublicationState::FullHandleOnly);
         assert_eq!(
             step(HandleKind::Entry, "alice", NAME).after(Some(&held)),
-            published("alice", PublicationState::FindableByName)
+            settled("alice", PublicationState::FindableByName)
         );
     }
 
     #[test]
     fn an_entry_of_another_name_starts_from_nothing() {
-        let held = published("alice", PublicationState::FindableByName);
+        let held = settled("alice", PublicationState::FindableByName);
         assert_eq!(
             step(HandleKind::Entry, "alicia", FULL).after(Some(&held)),
-            published("alicia", PublicationState::FullHandleOnly)
+            settled("alicia", PublicationState::FullHandleOnly)
         );
     }
 
     #[test]
-    fn a_withdrawal_of_the_name_key_leaves_the_full_handle_entry() {
-        let held = published("alice", PublicationState::FindableByName);
-        assert_eq!(
-            step(HandleKind::Withdrawal, "alice", NAME).after(Some(&held)),
-            published("alice", PublicationState::FullHandleOnly)
-        );
+    fn a_withdrawal_moves_the_choice_and_leaves_what_is_held() {
+        use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+        for (choice, held, keys, left) in [
+            (FullHandleOnly, FULL, FULL, NotPublished),
+            (FindableByName, BOTH, NAME, FullHandleOnly),
+            (FindableByName, BOTH, BOTH, NotPublished),
+            (FindableByName, NAME, NAME, NotPublished),
+            (FullHandleOnly, BOTH, BOTH, NotPublished),
+            (FullHandleOnly, BOTH, NAME, FullHandleOnly),
+            (NotPublished, BOTH, BOTH, NotPublished),
+            // The name key alone is no choice.
+            (FindableByName, BOTH, FULL, NotPublished),
+        ] {
+            assert_eq!(
+                step(HandleKind::Withdrawal, "alice", keys)
+                    .after(Some(&row("alice", choice, held))),
+                row("alice", left, held),
+                "{choice:?} {held:?} without {keys:?}"
+            );
+        }
     }
 
     #[test]
-    fn a_withdrawal_of_every_key_leaves_the_name_unpublished() {
-        let held = published("alice", PublicationState::FindableByName);
-        let both = IndexKeys {
-            full_handle: true,
-            name: true,
-        };
-        assert_eq!(
-            step(HandleKind::Withdrawal, "alice", both).after(Some(&held)),
-            published("alice", PublicationState::NotPublished)
-        );
+    fn a_settled_withdrawal_and_a_refused_entry_take_the_key_out_of_both() {
+        use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+        for (choice, held, key, left, still) in [
+            (NotPublished, BOTH, FULL, NotPublished, NAME),
+            (NotPublished, NAME, NAME, NotPublished, IndexKeys::NONE),
+            (FullHandleOnly, BOTH, NAME, FullHandleOnly, FULL),
+            (FindableByName, BOTH, NAME, FullHandleOnly, FULL),
+            (FindableByName, BOTH, FULL, FindableByName, NAME),
+            (FullHandleOnly, FULL, FULL, NotPublished, IndexKeys::NONE),
+        ] {
+            assert_eq!(
+                row("alice", choice, held).without(key),
+                row("alice", left, still),
+                "{choice:?} {held:?} without {key:?}"
+            );
+        }
     }
+}
 
-    #[test]
-    fn a_name_key_alone_is_not_a_state() {
+/// The rows of the choice and the held keys, with how people may find the name and the held keys
+/// the person wants. The other four pairs of the twelve cannot be built.
+#[test]
+fn a_name_is_held_in_eight_rows_and_no_other() {
+    use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+    let rows = [
+        (NotPublished, IndexKeys::NONE, NotPublished, IndexKeys::NONE),
+        (FullHandleOnly, FULL, FullHandleOnly, FULL),
+        (FindableByName, BOTH, FindableByName, BOTH),
+        (FindableByName, NAME, FindableByName, NAME),
+        (NotPublished, FULL, FullHandleOnly, IndexKeys::NONE),
+        (NotPublished, NAME, FindableByName, IndexKeys::NONE),
+        (NotPublished, BOTH, FindableByName, IndexKeys::NONE),
+        (FullHandleOnly, BOTH, FindableByName, FULL),
+    ];
+    let mut built = 0;
+    for choice in [NotPublished, FullHandleOnly, FindableByName] {
+        for keys in [IndexKeys::NONE, FULL, NAME, BOTH] {
+            let held = HeldName::new(name("alice"), choice, keys);
+            let expected = rows.iter().find(|row| (row.0, row.1) == (choice, keys));
+            assert_eq!(held.is_some(), expected.is_some(), "{choice:?} {keys:?}");
+            let (Some(held), Some((_, _, found, wanted))) = (held, expected) else {
+                continue;
+            };
+            built += 1;
+            assert_eq!((held.choice(), held.held()), (choice, keys));
+            assert_eq!(held.name(), &name("alice"));
+            assert_eq!(held.found(), *found, "{choice:?} {keys:?}");
+            assert_eq!(held.wanted(), *wanted, "{choice:?} {keys:?}");
+            assert_eq!(
+                held.unwanted(),
+                keys.without(*wanted),
+                "{choice:?} {keys:?}"
+            );
+        }
+    }
+    assert_eq!(built, 8);
+}
+
+#[test]
+fn an_entry_over_a_key_still_held_goes_under_every_wanted_key() {
+    use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+    for (choice, held, wanted, keys) in [
+        (NotPublished, FULL, FullHandleOnly, FULL),
+        (NotPublished, FULL, FindableByName, BOTH),
+        (NotPublished, NAME, FindableByName, BOTH),
+        (NotPublished, BOTH, FindableByName, BOTH),
+        (FullHandleOnly, BOTH, FindableByName, BOTH),
+        // Nothing was withdrawn here: only the missing key.
+        (FindableByName, NAME, FindableByName, FULL),
+    ] {
+        let current = row("alice", choice, held);
+        let entry = step(HandleKind::Entry, "alice", keys);
         assert_eq!(
-            PublicationState::of_keys(NAME),
-            PublicationState::NotPublished
+            plan_at(Some(&current), Some(NOW), &published("alice", wanted), NOW),
+            Ok(Plan::Steps(vec![entry.clone()])),
+            "{choice:?} {held:?} to {wanted:?}"
+        );
+        assert_eq!(
+            entry.after(Some(&current)),
+            settled("alice", wanted),
+            "{choice:?} {held:?} to {wanted:?}"
         );
     }
+}
+
+#[test]
+fn what_a_choice_takes_back_is_one_withdrawal_and_a_rename_takes_nothing_back_here() {
+    use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+    let by_name = settled("alice", FindableByName);
+    for (current, wanted, keys) in [
+        (&by_name, published("alice", NotPublished), Some(BOTH)),
+        (&by_name, published("bob", NotPublished), Some(BOTH)),
+        (&by_name, published("alice", FullHandleOnly), Some(NAME)),
+        (&by_name, published("alice", FindableByName), None),
+        (&by_name, published("bob", FullHandleOnly), None),
+        (
+            &settled("alice", NotPublished),
+            published("alice", NotPublished),
+            None,
+        ),
+        // A withdrawal that a newer record stopped is asked again.
+        (
+            &row("alice", FullHandleOnly, BOTH),
+            published("alice", FullHandleOnly),
+            Some(NAME),
+        ),
+    ] {
+        assert_eq!(
+            plan_withdrawal(Some(current), &wanted),
+            keys.map(|keys| step(HandleKind::Withdrawal, "alice", keys)),
+            "{current:?} to {wanted:?}"
+        );
+    }
+    assert_eq!(
+        plan_withdrawal(None, &published("alice", NotPublished)),
+        None
+    );
 }
 
 #[test]

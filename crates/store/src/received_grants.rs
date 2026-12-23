@@ -7,13 +7,14 @@
 //! receiving device. The key is a `ReceivedWriteKey` sealed under the root key, stored only in
 //! `SQLCipher` and never an own write key; [`ReceivedGrant`] is a secret type (no `Debug`,
 //! `Clone` or `Serialize`) and no error here carries a key, an address, a network or a mailbox id.
-//! Record `grant.v1.<sender device address>.<network>`, format 3, 136 bytes plus
-//! the node (1 to 255 bytes); a name or value that
-//! is not exactly what this module writes is refused whole (`ReceivedGrantMalformed`).
+//! Record `grant.v1.<sender device address>.<network>`, format 3, 136 bytes plus the node (1 to
+//! 255 bytes); a name or value that is not exactly what this module writes is refused whole
+//! (`ReceivedGrantMalformed`).
 //! One mailbox per sender device and network: a lower version is ignored, a higher one replaces
 //! it (and names its node), a grant for another mailbox is refused (`ReceivedGrantMailboxChanged`),
 //! and so is a grant at the held version with another key or another node
-//! (`ReceivedGrantConflict`). Sender and network are in the name only (accepted risk R7).
+//! (`ReceivedGrantConflict`); at the held version and key, another address of the same node
+//! replaces the address alone. Sender and network are in the name only (accepted risk R7).
 //! [`store`] compares before any key work, so a repeated grant costs at most one derivation.
 //! Layout, reasons and the checks that stay with the session layer: ADR 0021 section 2.5.3,
 //! `received_grants.rs`.
@@ -21,6 +22,8 @@
 mod address;
 mod loaded;
 mod records;
+
+use std::cmp::Ordering;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::local_protection::RootKey;
@@ -38,12 +41,16 @@ use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::open_error;
 
+/// Whether two nodes named by grants are one node, reached at two addresses.
+pub type SameNode<'a> = &'a dyn Fn(&GrantNode, &GrantNode) -> bool;
+
 /// Which grant a [`store`] call left in the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantOutcome {
     /// No grant was held for the sender and network; this one is stored.
     Stored,
-    /// A grant of a lower registration version was replaced.
+    /// A grant of a lower registration version was replaced, or the address of
+    /// the node at the held version.
     Replaced,
     /// The stored grant is at a higher version, or is the very same grant;
     /// nothing was written (ADR 0021 section 2.5: a lower version is ignored).
@@ -53,13 +60,16 @@ pub enum GrantOutcome {
 /// Stores `grant`, received from `sender`, as the grant for that sender and the
 /// grant's network: a first grant is stored, a higher registration version of
 /// the same mailbox replaces the held one, a lower or identical one is
-/// ignored. One statement for the write, a compare-and-swap on the held bytes.
+/// ignored. The held version and key at another address of the same node replace
+/// the address and nothing else: the last one received holds. `same_node` says
+/// whether two nodes are one, because this crate reads no address. One statement
+/// for the write, a compare-and-swap on the held bytes.
 ///
 /// # Errors
 ///
 /// [`MailboxError::ReceivedGrantMailboxChanged`] for another mailbox id than the
 /// held one, [`MailboxError::ReceivedGrantConflict`] for another write key or another
-/// node at the held version (a node changes only with a higher version),
+/// node at the held version (another node comes only with a higher version),
 /// [`MailboxError::ReceivedGrantChanged`] when another handle
 /// wrote the record in between (read again and decide again),
 /// [`MailboxError::ReceivedGrantMalformed`] for a held record that is not
@@ -71,8 +81,9 @@ pub fn store(
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
     grant: &ReceivedWriteGrant,
+    same_node: SameNode<'_>,
 ) -> Result<GrantOutcome, StoreError> {
-    store_with(database, root_key, sender, grant)
+    store_with(database, root_key, sender, grant, same_node)
 }
 
 /// As [`store`], inside a [`Transaction`]: the write is stored with the other
@@ -91,8 +102,9 @@ pub fn store_in(
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
     grant: &ReceivedWriteGrant,
+    same_node: SameNode<'_>,
 ) -> Result<GrantOutcome, StoreError> {
-    store_with(transaction, root_key, sender, grant)
+    store_with(transaction, root_key, sender, grant, same_node)
 }
 
 fn store_with(
@@ -100,6 +112,7 @@ fn store_with(
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
     grant: &ReceivedWriteGrant,
+    same_node: SameNode<'_>,
 ) -> Result<GrantOutcome, StoreError> {
     // The held record is read and compared first: a grant that changes
     // nothing, or one this module refuses, costs no key derivation and no seal
@@ -119,27 +132,32 @@ fn store_with(
             MailboxError::ReceivedGrantMailboxChanged,
         ));
     }
-    match grant.registration_version().cmp(&held.version) {
-        std::cmp::Ordering::Less => Ok(GrantOutcome::Ignored),
-        std::cmp::Ordering::Equal => {
+    let new = match grant.registration_version().cmp(&held.version) {
+        Ordering::Less => return Ok(GrantOutcome::Ignored),
+        Ordering::Equal => {
             // One version has one key and one node; the key is named by its
             // public half, never by the scalar bytes, which have several
-            // encodings. A node changes only with a higher version, so a
-            // delayed or replayed grant of this version cannot move it.
-            if grant.node() == &held.node && write_public_of(grant)? == held.write_public {
-                Ok(GrantOutcome::Ignored)
-            } else {
-                Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
+            // encodings. Another node or key comes only with a higher version,
+            // so a delayed or replayed grant of this one cannot move them.
+            let same_address = grant.node() == &held.node;
+            let at_the_node = same_address || same_node(grant.node(), &held.node);
+            if !at_the_node || write_public_of(grant)? != held.write_public {
+                return Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict));
+            }
+            if same_address {
+                return Ok(GrantOutcome::Ignored);
+            }
+            GrantRecord {
+                node: grant.node().clone(),
+                ..held
             }
         }
-        std::cmp::Ordering::Greater => {
-            let new = sealed_record(root_key, grant)?;
-            if writer.replace_if(&name, &stored, &new.encode())? {
-                Ok(GrantOutcome::Replaced)
-            } else {
-                Err(StoreError::Mailbox(MailboxError::ReceivedGrantChanged))
-            }
-        }
+        Ordering::Greater => sealed_record(root_key, grant)?,
+    };
+    if writer.replace_if(&name, &stored, &new.encode())? {
+        Ok(GrantOutcome::Replaced)
+    } else {
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantChanged))
     }
 }
 

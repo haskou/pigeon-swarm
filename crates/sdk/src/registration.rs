@@ -29,7 +29,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::{
     error::{SdkError, TransportError},
-    mailbox_vault::MailboxVault,
+    mailbox_vault::{MailboxVault, ProvenNode},
     port::OwnMailboxNode,
 };
 
@@ -94,11 +94,12 @@ pub(crate) enum Ensured<S> {
 /// mailbox as it stands after that (rotated, if the node refused its record).
 ///
 /// A mailbox whose current version the device already recorded as accepted by
-/// this node (`MailboxVault::registered_version`) is left alone: a fresh signature over
-/// the same version is other bytes, which the node refuses, and the answer to
-/// that would be a pointless rotation at every start. After a crash between
-/// the node's answer and that record, the next start sends the version again,
-/// is refused, and rotates once.
+/// this node (`MailboxVault::registered_version`, by the peer id that `node` proved) is
+/// left alone: a fresh signature over the same version is other bytes, which the
+/// node refuses, and the answer to that would be a pointless rotation at every
+/// start. At another address of that node only the recorded address changes.
+/// After a crash between the node's answer and that record, the next start sends
+/// the version again, is refused, and rotates once.
 ///
 /// `vault` is generic so that a caller with a `Sync` vault (the shared vault of a
 /// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
@@ -108,6 +109,8 @@ pub(crate) enum Ensured<S> {
 /// stays here, the one place that makes a new write key.
 ///
 /// # Errors
+/// Before any send, the errors of `ProvenNode::of`: a connection that names no
+/// node is an error, never "no record".
 /// [`SdkError::RegistrationRefused`] when the node refuses the record also
 /// after one rotation; [`SdkError::RegistrationClosed`] when the node answers `REGISTRATION_CLOSED`
 /// to the first registration at it (a join attempt); [`SdkError::Transport`] for any other
@@ -125,8 +128,14 @@ pub(crate) async fn ensure_registered_with<
     clock: &dyn Clock,
     mailbox: OwnMailbox,
 ) -> Result<Ensured<R::Stop>, SdkError> {
-    let recorded = vault.registered_version(&mailbox, node_address)?;
-    if recorded == Some(mailbox.registration_version()) {
+    let reached = ProvenNode::of(node, node_address)?;
+    let recorded = vault.registered_version(&mailbox, reached.peer_id())?;
+    if let Some(accepted) = &recorded
+        && accepted.version() == mailbox.registration_version()
+    {
+        if accepted.address() != reached.address() {
+            vault.move_registered(&mailbox, &reached)?;
+        }
         return Ok(Ensured::Registered(mailbox));
     }
     // A node that accepted no version of the mailbox yet is the only one a token can admit.
@@ -136,7 +145,8 @@ pub(crate) async fn ensure_registered_with<
         .map_err(|error| closed_at_join(error, first_at_node))?;
     match ensured {
         Ensured::Registered(registered) => {
-            vault.mark_registered(&registered, node_address)?;
+            // `resend` may have opened a new connection: the one that got the answer is named.
+            vault.mark_registered(&registered, &ProvenNode::of(node, node_address)?)?;
             Ok(Ensured::Registered(registered))
         }
         stopped @ Ensured::Stopped(_) => Ok(stopped),
@@ -179,6 +189,21 @@ pub(crate) fn first_publication_failure(error: TransportError) -> SdkError {
         SdkError::RegistrationClosed
     } else {
         SdkError::Transport(error)
+    }
+}
+
+/// `error` of the send of the first `IdentityDoc`, as the error of the caller: the answer
+/// `QUOTA_EXCEEDED` of the directory is [`SdkError::AccountLimitReached`], every other failure is
+/// [`first_publication_failure`]. Only this send has the first meaning: a node counts accounts
+/// (`max_identities`) for a first document alone, so the same code to another record, or in a
+/// mailbox answer, says nothing about accounts (ADR 0014 section 2.4.1).
+pub(crate) fn first_identity_doc_failure(error: TransportError) -> SdkError {
+    match error {
+        TransportError::DirectoryRefused {
+            code: DirectoryErrorCode::QuotaExceeded,
+            ..
+        } => SdkError::AccountLimitReached,
+        other => first_publication_failure(other),
     }
 }
 

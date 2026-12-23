@@ -127,8 +127,8 @@ fn handle::RootKeyHandle::replace_prekeys(&self,database:&Database,registration_
 fn handle::RootKeyHandle::replace_prekeys_in(&self,transaction:&Transaction<'_>,registration_id:RegistrationId,device_id:DeviceId,expected_sealed:&[u8],new_set:&PrivatePrekeys)->Result<(),StoreError>
 fn handle::RootKeyHandle::sealed_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId)->Result<Option<HeldPrekeys>,StoreError>
 fn handle::RootKeyHandle::store_new_device_state(&self,database:&Database,device_key:&DeviceAuthKey,registration_id:RegistrationId)->Result<DeviceState,StoreError>
-fn handle::RootKeyHandle::store_received_grant(&self,database:&Database,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
-fn handle::RootKeyHandle::store_received_grant_in(&self,transaction:&Transaction<'_>,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::store_received_grant(&self,database:&Database,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant,same_node:SameNode<'_>)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::store_received_grant_in(&self,transaction:&Transaction<'_>,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant,same_node:SameNode<'_>)->Result<GrantOutcome,StoreError>
 fn handle::RootKeyHandle::uniform_below(&self,purpose:UniformUse,bound:NonZeroU64,clock:&dyn Clock)->Result<u64,CryptoError>
 fn handle::mailbox::RootKeyHandle::advance_sealed(&self,sealed:&SealedMailbox,write_key:&MailboxWriteKey)->Result<SealedMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::create_mailbox(&self,database:&Database,network:&NetworkId,clock:&dyn Clock)->Result<OwnMailbox,StoreError>

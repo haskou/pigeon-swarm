@@ -2,7 +2,7 @@
 //! The first records of an identity, signed and kept, are sent again to the real `pigeon-node` when
 //! the first send was lost (ADR 0014 section 2.9.1): the node ends up with the account, and a
 //! one-time prekey that it served before the resend is not served again. A node that takes no new
-//! account refuses both sends by name, and the profile stays unconfirmed.
+//! account, or no more accounts, refuses both sends by name, and the profile stays unconfirmed.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -195,5 +195,65 @@ async fn a_node_closed_to_new_accounts_refuses_the_first_publication_and_the_res
             node_address: address
         },
         "the kept records can go to the node once it takes new accounts"
+    );
+}
+
+/// A node at its `--max-identities`: the account that is there keeps its place, the next one is
+/// refused by name at both sends, and its records stay kept for when a place comes free.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_at_its_account_limit_refuses_the_next_first_publication_and_the_resend_by_name() {
+    let node = NodeProcess::spawn_with(&[
+        "--allow-new-identities",
+        "--max-identities",
+        "1",
+        "--served-network",
+        "7075626c6963",
+    ]);
+    let address = node.address();
+    let connector = support::connector();
+    let directory = tempfile::tempdir().unwrap();
+    let open = |name: &str| {
+        let (confirmed, _) = confirm_new_identity();
+        confirmed
+            .open_profile_in(
+                &directory.path().join(name),
+                PASSWORD,
+                &support::test_cost_environment(),
+            )
+            .unwrap()
+    };
+    let mut first = open("first.db");
+    let mut next = open("next.db");
+    first
+        .publish(&connector, &request(&address), &SystemClock)
+        .await
+        .expect("the node has room for one account");
+
+    let published = next
+        .publish(&connector, &request(&address), &SystemClock)
+        .await
+        .err()
+        .expect("the node has no room for a second account");
+    let resent = next
+        .resend_first_publication(&connector, &address, &SystemClock)
+        .await
+        .err()
+        .expect("the node still has no room");
+
+    assert_eq!(published, SdkError::AccountLimitReached);
+    assert_eq!(resent, SdkError::AccountLimitReached);
+    drop(next);
+    let profile = Profile::open_existing_in(
+        &directory.path().join("next.db"),
+        PASSWORD,
+        &support::test_cost_environment(),
+    )
+    .unwrap();
+    assert_eq!(
+        profile.first_publication().unwrap(),
+        FirstPublication::Unconfirmed {
+            node_address: address
+        },
+        "the kept records can go to the node once a place comes free"
     );
 }

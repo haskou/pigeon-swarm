@@ -372,11 +372,14 @@ Where it gets awkward:
   named with `NetworkNotListed` (`pigeon-cli: the node refused the directory
   request: NetworkNotListed`). What you do: restart the node with
   `--allow-new-identities`, `--max-identities` and `--served-network` for that
-  network, or name a network it serves.
+  network, or name a network it serves. A node that already holds
+  `--max-identities` accounts refuses with `AccountLimitReached`: its owner
+  raises the number, or you make a new account at another node.
 - **The profile is made before the node answers.** When the node refuses, the
-  profile `alice.db` stays and belongs to the new account. What you do: run
-  `create-identity` again with a new `--profile` path; there is no command yet to
-  publish an existing profile.
+  profile `alice.db` stays and belongs to the new account. What you do: when the
+  node takes accounts again, send the same records with
+  [`resend-first-publication`](#resend-first-publication); or run
+  `create-identity` again with a new `--profile` path, which makes another account.
 - **The seed goes to the terminal only.** Piped or redirected output is refused.
   A terminal inside a container is not refused, but Docker keeps what it shows
   as a log. What you do: run it on a terminal of your machine; a script passes
@@ -912,8 +915,9 @@ instead. The commands that read a password take their input from a pipe or, for
 the password, from `--password-file`.
 
 The node must be set to accept new identities and to serve the network you name
-(see [running a node](node.md)). Otherwise the node refuses with
-`RegistrationClosed` or `NetworkNotListed` and the command exits 1.
+(see [running a node](node.md)), and it must have room for one more. Otherwise
+the node refuses with `RegistrationClosed`, `NetworkNotListed` or
+`AccountLimitReached` and the command exits 1.
 
 ## Running `create-identity` in a container
 

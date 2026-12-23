@@ -308,7 +308,7 @@ fn one_entry_each(networks: Vec<NetworkNodes>) -> Vec<NetworkNodes> {
 
 /// Runs `futures` side by side and returns their outputs in the same order. They run in the task
 /// of the caller, so they may borrow, and end with it.
-async fn side_by_side<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
+pub(crate) async fn side_by_side<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
     let mut running: Vec<_> = futures
         .into_iter()
         .map(|future| (Box::pin(future), None))

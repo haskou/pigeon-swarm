@@ -50,7 +50,7 @@ fn assert_node_refused(outcome: HandlePublishOutcome) {
     let kept = scene.own().unwrap();
     assert!(kept.pending().is_none());
     assert_eq!(
-        kept.current().unwrap().state,
+        kept.current().unwrap().found(),
         PublicationState::NotPublished
     );
     assert_eq!(kept.name_published_at(), None);
@@ -137,9 +137,9 @@ fn a_new_entry_refused_under_the_name_key_ends_the_rename_with_the_full_handle_h
         vec![answer(IndexKind::Name, HandlePublishOutcome::KeyFull)]
     );
     let kept = scene.own().unwrap();
-    assert_eq!(kept.current().unwrap().name, name("alicia"));
+    assert_eq!(*kept.current().unwrap().name(), name("alicia"));
     assert_eq!(
-        kept.current().unwrap().state,
+        kept.current().unwrap().found(),
         PublicationState::FullHandleOnly
     );
     // An entry that a key holds started the clock.
@@ -258,8 +258,9 @@ fn a_withdrawal_the_node_refuses_stops_the_rename_before_the_new_entry() {
     let scene = Scene::new();
     let mut node = Node::default();
     block_on(scene.publish(&mut node, &wanted("alice", STATE_3))).unwrap();
+    serve(&mut node, 0);
     scene.move_clock(DAY);
-    node.answers = [HandlePublishOutcome::Stale { current: 7 }].into();
+    node.answers = [HandlePublishOutcome::Stale { current: 7 }; 2].into();
     let outcome = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3)));
     assert!(
         matches!(outcome, Err(UsernameError::NodeRefused { .. })),
@@ -347,40 +348,47 @@ fn a_refused_entry_under_the_same_name_is_a_plain_refusal_not_a_half_done_rename
     );
 }
 
-/// Alice in state 3, then `to`, with the node answering `answers` to the step
-/// of that change; the state the device keeps afterwards.
-fn state_after_refused_withdrawals(
+/// Alice in state 3 on a node that serves her entry, then `to`, with the node answering `answers`
+/// to the withdrawal: the choice and the held keys the device keeps, and how many keys the
+/// withdrawal was sent under.
+fn after_refused_withdrawals(
     to: PublicationState,
     answers: &[HandlePublishOutcome],
-) -> PublicationState {
+) -> (PublicationState, IndexKeys, usize) {
     let scene = Scene::new();
     let mut node = Node::default();
     block_on(scene.publish(&mut node, &wanted("alice", STATE_3))).unwrap();
+    serve(&mut node, 0);
+    let sent = node.sent.len();
     node.answers = answers.iter().copied().collect();
-    assert!(block_on(scene.publish(&mut node, &wanted("alice", to))).is_err());
-    scene.own().unwrap().current().unwrap().state
+    let refused = block_on(scene.publish(&mut node, &wanted("alice", to)));
+    assert!(
+        matches!(refused, Err(UsernameError::NodeRefused { .. })),
+        "{refused:?}"
+    );
+    let own = scene.own().unwrap();
+    let current = own.current().unwrap();
+    (current.choice(), current.held(), node.sent.len() - sent)
 }
 
 #[test]
 fn a_withdrawal_the_node_refuses_leaves_its_key_in_the_state() {
     let refused = HandlePublishOutcome::Refused(HandleRefusedStep::Signature);
+    let stored = HandlePublishOutcome::Stored { version: 2 };
     assert_eq!(
-        state_after_refused_withdrawals(PublicationState::FullHandleOnly, &[refused]),
-        STATE_3,
-        "the name key is still held"
+        after_refused_withdrawals(PublicationState::FullHandleOnly, &[refused]),
+        (PublicationState::FullHandleOnly, BOTH, 1),
+        "the name key is still held, and it is not wanted"
     );
     assert_eq!(
-        state_after_refused_withdrawals(PublicationState::NotPublished, &[refused, refused]),
-        STATE_3,
-        "both keys are still held"
+        after_refused_withdrawals(PublicationState::NotPublished, &[stored, refused]),
+        (PublicationState::NotPublished, NAME, 2),
+        "only the name key is still held"
     );
     assert_eq!(
-        state_after_refused_withdrawals(
-            PublicationState::NotPublished,
-            &[refused, HandlePublishOutcome::Stored { version: 2 }]
-        ),
-        PublicationState::FullHandleOnly,
-        "only the full-handle key is still held"
+        after_refused_withdrawals(PublicationState::NotPublished, &[refused, stored]),
+        (PublicationState::NotPublished, BOTH, 1),
+        "it stops at the first refusal"
     );
 }
 

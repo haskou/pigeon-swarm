@@ -47,7 +47,10 @@ use crate::{
 };
 
 /// Class U: serves `blobs` as the own mailbox and confirms what it is asked to.
-struct ServesBlobs(Vec<Vec<u8>>);
+struct ServesBlobs {
+    blobs: Vec<Vec<u8>>,
+    address: String,
+}
 
 impl OwnMailboxNode for ServesBlobs {
     fn register(
@@ -58,11 +61,15 @@ impl OwnMailboxNode for ServesBlobs {
         ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(&self.address)
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(self.0.clone()))
+        ready(Ok(self.blobs.clone()))
     }
 
     fn confirm(
@@ -111,7 +118,10 @@ impl NodeConnector for Wiring {
 
     async fn connect_own(&self, address: &str) -> Result<ServesBlobs, TransportError> {
         let _ = self.mesh.connect_own(address).await?;
-        Ok(ServesBlobs(self.mailbox.clone()))
+        Ok(ServesBlobs {
+            blobs: self.mailbox.clone(),
+            address: address.to_owned(),
+        })
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {

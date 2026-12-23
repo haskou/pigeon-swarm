@@ -12,7 +12,7 @@
 //! ([`Messenger::put_withheld`]): a new send takes the intro queue, no acknowledgement is queued
 //! for it, and a copy queued earlier is settled by the flush (`withheld.rs`).
 //!
-//! The grant-only messages of the rotation take the intro route only
+//! The grant-only messages of the rotation and the fan-out take the intro route only
 //! ([`Messenger::deliver_grant_by_intro`]): it takes intro nodes and no grant, so it has no `Put`
 //! arm a caller could reach.
 //!
@@ -165,10 +165,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.intro_route(nodes, target, &device, Some(trail)).await
     }
 
-    /// The route of a grant-only message of the rotation for device `device_id`
+    /// The route of a grant-only message of the rotation or the fan-out for device `device_id`
     /// of `peer` in `network` (module documentation): the intro queue through
     /// the nodes `intro`, in order, sealed at the intro size, and never a `Put`.
-    /// The nodes are all intro nodes ([`CardNodes::intro_only`]). The rotation keeps its own
+    /// The nodes are all intro nodes ([`CardNodes::intro_only`]). The caller keeps its own
     /// pending record and asks again on a retry, so no copy is queued here.
     ///
     /// # Errors
@@ -351,8 +351,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `address`: the blob is sealed at the intro size on a directory connection
     /// to that node (a session that does not exist yet is started with the
     /// bundle that node serves) and sent to it. The route falls to it after a `DENIED` or with no
-    /// mailbox node; the fan-out of a linked device (`fanout.rs`) always takes it (ADR 0021
-    /// section 2.16). Each reads the [`IntroSent`] by its own rules. With a `trail` the
+    /// mailbox node; a grant-only message ([`Messenger::deliver_grant_by_intro`]) always takes it
+    /// (ADR 0021 section 2.16). Each reads the [`IntroSent`] by its own rules. With a `trail` the
     /// seal queues its copy, bound to this node (the custodian), and the copy
     /// ends here when the node took it or refused it for good.
     ///

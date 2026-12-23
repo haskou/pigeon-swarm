@@ -6,13 +6,18 @@
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
-use pigeon_store::{admission_tokens::HeldAdmission, error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::{
+    admission_tokens::HeldAdmission,
+    database::Transaction,
+    error::StoreError,
+    own_mailboxes::{self, AcceptedVersion, OwnMailbox},
+};
 
 use super::Profile;
 use crate::{
     error::SdkError,
     identifiers::NetworkId,
-    mailbox_vault::{self, MailboxVault, SendPermit},
+    mailbox_vault::{self, MailboxVault, ProvenNode, SendPermit},
 };
 
 impl MailboxVault for Profile {
@@ -30,19 +35,36 @@ impl MailboxVault for Profile {
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        self.vault.rotate_mailbox(&self.database, mailbox, clock)
+        let tell_everyone = |transaction: &Transaction<'_>| {
+            self.rearm_fanouts_in(transaction, mailbox.network())?;
+            #[cfg(test)]
+            fault_hook::fail_when_armed()?;
+            Ok(())
+        };
+        self.vault
+            .rotate_mailbox(&self.database, mailbox, clock, tell_everyone)
     }
 
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        mailbox_vault::registered_version(&self.database, mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
+        mailbox_vault::registered_version(&self.database, mailbox, node_peer_id)
     }
 
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
-        mailbox_vault::mark_registered(&self.database, mailbox, node_address)
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        mailbox_vault::mark_registered(&self.database, mailbox, node)
+    }
+
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        own_mailboxes::move_registered_with(
+            &self.database,
+            mailbox,
+            node.peer_id(),
+            node.address(),
+            |transaction| self.rearm_fanouts_in(transaction, mailbox.network()),
+        )
     }
 
     fn held_admission(
@@ -101,7 +123,8 @@ impl Profile {
         MailboxVault::rotate(self, mailbox, clock)
     }
 
-    /// [`MailboxVault::registered_version`], for tests only.
+    /// [`MailboxVault::registered_version`] of the node `node_address` names,
+    /// for tests only.
     ///
     /// # Errors
     /// As [`MailboxVault::registered_version`].
@@ -111,7 +134,9 @@ impl Profile {
         mailbox: &OwnMailbox,
         node_address: &str,
     ) -> Result<Option<u64>, StoreError> {
-        MailboxVault::registered_version(self, mailbox, node_address)
+        let node = ProvenNode::for_tests(node_address)?;
+        let accepted = MailboxVault::registered_version(self, mailbox, node.peer_id())?;
+        Ok(accepted.map(|accepted| accepted.version()))
     }
 
     /// [`MailboxVault::mark_registered`], and this run reads the mailbox at `node_address`
@@ -125,7 +150,7 @@ impl Profile {
         mailbox: &OwnMailbox,
         node_address: &str,
     ) -> Result<(), StoreError> {
-        MailboxVault::mark_registered(self, mailbox, node_address)?;
+        MailboxVault::mark_registered(self, mailbox, &ProvenNode::for_tests(node_address)?)?;
         self.note_reading_node(mailbox.network(), node_address);
         Ok(())
     }
@@ -138,6 +163,32 @@ impl Profile {
     #[cfg(feature = "test-support")]
     pub fn send_permit_for_test(&self) -> Result<SendPermit<'_>, SdkError> {
         self.refuse_sending_when_removed()
+    }
+}
+
+#[cfg(test)]
+mod fault_hook {
+    //! The test hook of a rotation: a test arms the failure that the next one of
+    //! its thread meets after its last write.
+
+    use super::StoreError;
+    use crate::hook_slot::{self, Armed, HookSlot};
+
+    type Fault = Box<dyn FnMut() -> Result<(), StoreError>>;
+
+    thread_local! {
+        static AFTER_THE_WRITES: HookSlot<Fault> = const { hook_slot::empty() };
+    }
+
+    /// Makes every rotation of this test thread meet `fault` at the end of its
+    /// transaction until the guard drops.
+    pub(super) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
+        hook_slot::arm(&AFTER_THE_WRITES, Box::new(fault))
+    }
+
+    /// The failure the armed hook returns, if one is armed.
+    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+        hook_slot::run(&AFTER_THE_WRITES, |fault| fault()).unwrap_or(Ok(()))
     }
 }
 

@@ -62,10 +62,10 @@ pub fn stored_account_ids(
 /// [`ContactError::ContactMalformed`] for a contact record this cannot read or
 /// that is not the one of the account its name says; [`StoreError::BackendFault`].
 pub(crate) fn account_of_contact_named(
-    database: &Database,
+    rows: &impl RawRecords,
     account_hex: &str,
 ) -> Result<Option<AccountId>, StoreError> {
-    account_of_row(database, &format!("{RESERVED_PREFIX}{account_hex}"))
+    account_of_row(rows, &format!("{RESERVED_PREFIX}{account_hex}"))
 }
 
 /// The account of the contact stored under the name of `claim` (the account

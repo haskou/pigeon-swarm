@@ -569,6 +569,18 @@ fn a_node_that_refuses_new_accounts_is_its_own_state() {
 }
 
 #[test]
+fn a_node_that_takes_no_more_accounts_now_is_refused_at_the_first_send_and_the_next() {
+    assert_eq!(
+        publish_fault(&SdkError::AccountLimitReached),
+        PublishFault::Refused
+    );
+    assert_eq!(
+        send_again_fault(&unconfirmed(), &SdkError::AccountLimitReached),
+        SendAgainFault::NotConfirmed(PublishFault::Refused)
+    );
+}
+
+#[test]
 fn a_publication_after_the_first_records_were_signed_is_unclassified() {
     assert_eq!(
         publish_fault(&SdkError::FirstRecordsAlreadySigned),

@@ -130,6 +130,10 @@ pub(super) fn dialogs() -> Vec<(&'static str, Shell)> {
             by_name(refused(Stopped::Node(NodeFault::NotAccepted))),
         ),
         (
+            "username not taken back",
+            by_name(refused(Stopped::NotTakenBack)),
+        ),
+        (
             "rename halfway",
             over(Findable::NotPublished, halfway(true)),
         ),
@@ -429,13 +433,36 @@ fn each_refusal_offers_only_the_ways_on_that_help() {
         let wanted = match fault {
             NodeFault::KeyFull => [false, false, true, true],
             NodeFault::AccountCap => [true, false, false, false],
+            NodeFault::NameKept => [false, false, false, true],
             NodeFault::NewerHeld
+            | NodeFault::TimeRefused
+            | NodeFault::NotAdmitted
             | NodeFault::NotAccepted
             | NodeFault::NodeLimit
             | NodeFault::NetworkFull => [true, true, false, false],
         };
         assert_eq!(shown, wanted, "{fault:?}: {html}");
     }
+}
+
+#[test]
+fn a_name_that_was_not_taken_back_may_still_be_found_and_no_other_name_is_offered() {
+    let edit = NameEdit::Refused {
+        form: form("ana", Findable::ByName),
+        named: "sam".to_owned(),
+        why: Stopped::NotTakenBack,
+    };
+    let html = Run::at(over(Findable::ByName, edit)).html();
+    let dialog = dialog_of(&html);
+    for shown in [
+        ">Close</button>",
+        ">Try again</button>",
+        "Your username may still be found",
+        "did not take back <bdi>sam</bdi>",
+    ] {
+        assert!(dialog.contains(shown), "{shown}: {html}");
+    }
+    assert!(!dialog.contains("Choose another name"), "{html}");
 }
 
 #[test]

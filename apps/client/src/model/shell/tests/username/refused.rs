@@ -53,6 +53,9 @@ fn taken(shell: &Shell) -> Vec<WayOn> {
 fn each_refusal_of_the_node_offers_its_own_ways_on_and_takes_no_other() {
     for (fault, ways) in [
         (NodeFault::NewerHeld, vec![WayOn::Again]),
+        (NodeFault::TimeRefused, vec![WayOn::Again]),
+        (NodeFault::NotAdmitted, vec![WayOn::Again]),
+        (NodeFault::NameKept, vec![WayOn::OtherName]),
         (NodeFault::NotAccepted, vec![WayOn::Again]),
         (NodeFault::AccountCap, vec![]),
         (NodeFault::NodeLimit, vec![WayOn::Again]),
@@ -196,7 +199,7 @@ fn the_answer_to_an_earlier_change_is_not_told_as_one_of_this_change() {
     // kept while the renewal is due too.
     for standing in [Standing::Waiting, Standing::Renewing] {
         let kept = OwnName {
-            kept: true,
+            kept: Some(KeptStep::Change),
             ..standing_name("sam", Findable::ByName, standing)
         };
         for (fault, why) in [
@@ -223,10 +226,33 @@ fn the_answer_to_an_earlier_change_is_not_told_as_one_of_this_change() {
 }
 
 #[test]
+fn a_new_name_refused_after_a_kept_withdrawal_passed_is_told_as_the_new_name() {
+    // The kept withdrawal of "sam" goes first and passes; then "ana" is refused.
+    for refusal in [NodeFault::NameKept, NodeFault::KeyFull] {
+        let before = sam_with(Findable::ByName, Some(KeptStep::Change));
+        let (shell, op, _) = sent(page(Some(before)), "ana", Findable::ByName);
+        let held = own_name("ana", Findable::NotPublished);
+        let fault = UsernameFault::RenameStopped(refusal);
+        let shell = answered(shell, op, Err(fault), Some(held));
+        assert_eq!(
+            shell.username.edit,
+            NameEdit::Refused {
+                form: form("ana", Findable::ByName),
+                named: "ana".to_owned(),
+                why: Stopped::Node(refusal),
+            }
+        );
+    }
+}
+
+#[test]
 fn a_name_refused_after_another_was_withdrawn_says_the_reason_of_the_node() {
     // The library calls it a rename; the person published a name and lost none.
     for (fault, ways) in [
         (NodeFault::NewerHeld, vec![WayOn::Again]),
+        (NodeFault::TimeRefused, vec![WayOn::Again]),
+        (NodeFault::NotAdmitted, vec![WayOn::Again]),
+        (NodeFault::NameKept, vec![WayOn::OtherName]),
         (NodeFault::NotAccepted, vec![WayOn::Again]),
         (NodeFault::AccountCap, vec![]),
         (NodeFault::NodeLimit, vec![WayOn::Again]),
@@ -250,5 +276,94 @@ fn a_name_refused_after_another_was_withdrawn_says_the_reason_of_the_node() {
             }
         );
         assert_eq!(taken(&shell), ways, "{fault:?}");
+    }
+}
+
+/// The page of `before` after the change to `text` and `findable`, which the
+/// node refused for its name; `held` is what is read then.
+fn name_refused(before: OwnName, text: &str, findable: Findable, held: HeldNow) -> Shell {
+    let (mut shell, op, _) = sent(page(Some(before)), text, findable);
+    let answer = Written {
+        outcome: Err(UsernameFault::Node(NodeFault::NameKept)),
+        held,
+    };
+    moved(&mut shell, port(PortAnswer::UsernameWritten { op, answer }));
+    shell
+}
+
+/// "sam", found as `findable` says, with the step `kept`.
+fn sam_with(findable: Findable, kept: Option<KeptStep>) -> OwnName {
+    OwnName {
+        kept,
+        ..own_name("sam", findable)
+    }
+}
+
+#[test]
+fn a_name_that_the_node_does_not_take_back_may_still_be_found() {
+    let by_name = sam_with(Findable::ByName, None);
+    // A kept withdrawal leaves the name found until a node takes it.
+    let withdrawing = sam_with(Findable::ByName, Some(KeptStep::Change));
+    let publish = |text, findable| UsernameWrite::Publish {
+        typed: typed(text),
+        findable,
+    };
+    let full_only = publish("sam", Findable::FullUsernameOnly);
+    let rename = publish("ana", Findable::ByName);
+    for (before, text, findable, again) in [
+        (
+            &by_name,
+            "sam",
+            Findable::NotPublished,
+            &UsernameWrite::Withdraw,
+        ),
+        (&by_name, "ana", Findable::ByName, &rename),
+        (&by_name, "sam", Findable::FullUsernameOnly, &full_only),
+        // The withdrawal of an earlier change is sent first.
+        (&withdrawing, "ana", Findable::ByName, &rename),
+    ] {
+        for held in [HeldNow::Read(Some(withdrawing.clone())), HeldNow::NotRead] {
+            let shown = format!("{text} {findable:?} {held:?}");
+            let mut shell = name_refused(before.clone(), text, findable, held);
+            assert_eq!(
+                shell.username.edit,
+                NameEdit::Refused {
+                    form: form(text, findable),
+                    named: "sam".to_owned(),
+                    why: Stopped::NotTakenBack,
+                },
+                "{shown}"
+            );
+            assert_eq!(taken(&shell), [WayOn::Again], "{shown}");
+            let effect = moved(&mut shell, press(WayOn::Again));
+            assert_eq!(&write_of(effect).1, again, "{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_new_name_that_the_node_does_not_allow_is_told_as_that_name() {
+    // A refused publication leaves no change kept.
+    let full_only = sam_with(Findable::FullUsernameOnly, None);
+    let withdrawn = sam_with(Findable::NotPublished, None);
+    let renewal = sam_with(Findable::FullUsernameOnly, Some(KeptStep::Renewal));
+    for (before, held) in [
+        (&full_only, HeldNow::Read(Some(full_only.clone()))),
+        (&full_only, HeldNow::Read(Some(renewal))),
+        (&withdrawn, HeldNow::Read(None)),
+        (&withdrawn, HeldNow::NotRead),
+    ] {
+        let shown = format!("{held:?}");
+        let shell = name_refused(before.clone(), "sam", Findable::ByName, held);
+        assert_eq!(
+            shell.username.edit,
+            NameEdit::Refused {
+                form: form("sam", Findable::ByName),
+                named: "sam".to_owned(),
+                why: Stopped::Node(NodeFault::NameKept),
+            },
+            "{shown}"
+        );
+        assert_eq!(taken(&shell), [WayOn::OtherName], "{shown}");
     }
 }

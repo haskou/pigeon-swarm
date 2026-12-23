@@ -15,17 +15,21 @@ window.
 Linux and macOS are the admitted native targets (`crates/platform/src/target_gate.rs`); on every other
 native target it exits with a refusal at the first call, and no profile opens there.
 
-Not built yet: the packaged app (open decision 21) and the pages of the settings menu other than the privacy page.
+Not built yet: the pages of the settings menu other than the privacy page, and a packaged app for release. A local macOS
+bundle can be made ([`docs/dev.md`](../dev.md#macos-app), "macOS app"); open decision 21 says which of its checks passed on a
+Mac and which are open.
 A rule without its test is not met.
 
 **macOS.** No macOS build is supported or released. What is proven on a real Mac (Apple Silicon, macOS 27.3), on the
 landed code: the item rules of the macOS store, the owner-only checks with the extended access list (a file whose mode
 bits say owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
-negative cases of the data directory. What is not proven, and is closed in the platform release:
+negative cases of the data directory. The desktop client was also built there in release mode, and its
+local bundle was made and signed there, but no window of that bundle was opened; the windows of the client that were
+opened on a Mac belong to other test builds. What is not proven, and is closed in the platform release:
 
 1. the unlock, lock and upgrade paths of the Keychain adapter against a real login Keychain;
 2. the command-line client running from a Mac;
-3. the repository building and running natively on a Mac.
+3. the whole repository built natively on a Mac, with its whole test suite passing there.
 
 A build that carries an Apple-issued signature has tier T1 on a Mac, a login Keychain item, until the platform release
 adds the stronger key factor. A build without one, the local ad-hoc build among them, sets up no Keychain key: its
@@ -302,7 +306,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    `the_default_configuration_has_no_context_menu_and_no_drop_callback`) and that every webview consumes every
    drop (built: `every_webview_starts_without_inspector_store_download_or_drop_callback`); a
    release-binary test on the packaged app: its `Info.plist` holds no usage text for the camera or the microphone
-   and its signature holds no entitlement for either.
+   (rule 37 lists its fields) and its signature holds no entitlement for either (the local bundle holds none at all).
 
 9. **No web inspector in the release binary.** The copy never calls `with_devtools`, and no manifest enables the
    `devtools` feature of `wry` or of `dioxus`. The client never enables the `desktop` feature of `dioxus`: it
@@ -1200,6 +1204,20 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     delivers the addresses the system asks an app to open as the event `Opened`
     (`src/platform_impl/macos/app_delegate.rs`); the event loop of the copy has no arm for it (`src/launch.rs`), so
     it is dropped, and only a custom event handler would receive it.
+    The fields of `Info.plist` (`apps/client/macos/Info.plist`) are a closed list of 15: `CFBundleName`,
+    `CFBundleDisplayName`, `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundlePackageType`,
+    `CFBundleInfoDictionaryVersion`, `CFBundleShortVersionString`, `CFBundleVersion`, `CFBundleIconFile`,
+    `CFBundleDevelopmentRegion` (English), `CFBundleLocalizations` (English, Spanish), `LSApplicationCategoryType`,
+    `LSMinimumSystemVersion`, `NSHighResolutionCapable` and `NSLocalNetworkUsageDescription`. The last one is the only
+    permission text, in English and Spanish: macOS asks when the app connects to a node on the local network. Four
+    absences have a reason beyond this rule:
+
+    - `LSEnvironment`: a file would set variables of the process (rule 36);
+    - `NSAppTransportSecurity`: the page loads nothing from the network (rule 2), so there is nothing to except;
+    - `LSMultipleInstancesProhibited`: it would stop the second instance on a second profile (rule 22);
+    - `NSSupportsAutomaticTermination` and `NSSupportsSuddenTermination`: macOS could end the process before the profile
+      is closed (rule 30).
+
     What the app shows outside its window is not specified (open decision 22). Until it is decided the window title
     is one message of the client that takes no value, so it holds no name and no message text, and the client posts
     no system notification.
@@ -1207,8 +1225,9 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     **Why:** a declared scheme, document type or service lets another program or a web page start the app with data
     of its choice; a title or a notification is read by other programs and shown on a locked screen.
 
-    **Held by:** a release-binary test on the packaged app: its `Info.plist` has no `CFBundleURLTypes`,
-    `CFBundleDocumentTypes`, `NSServices` or `NSUserActivityTypes` key; the guard rule of rule 5 (no custom event
+    **Held by:** a release-binary test on the packaged app: its `Info.plist` has the fields of the list and no other, so
+    no `CFBundleURLTypes`, `CFBundleDocumentTypes`, `UTExportedTypeDeclarations`, `UTImportedTypeDeclarations`,
+    `NSServices` or `NSUserActivityTypes` key (`docs/dev.md`, "Bundle and signature"); the guard rule of rule 5 (no custom event
     handler); a test that the window title is a message that takes no value (built:
     `the_window_title_takes_no_value`) and a wiring test on the launch configuration (built:
     `the_launch_configuration_opens_that_window`).
@@ -1269,7 +1288,11 @@ What these rules do not protect against:
   so the system allocator overwrites the freed Foundation objects of the protocol handler (`NSURLRequest`,
   `NSData`). Measured on macOS 27.2.1 in a probe of the two modules, with a control: freed blocks of 16 KiB and
   more kept every planted copy with neither, none with either; the window runs under both (webview checks with
-  their controls). A heap scan of the running client was not done. What stays, and why it cannot be closed by this
+  their controls). Measured on macOS 27.3 (Apple M5) under the hardened runtime: the memory library of the system
+  reports the switch as on in the signed bundle. In a probe program with the same kind of signature, freed blocks of
+  16 KiB and 256 KiB kept the planted bytes without the switch and came back overwritten with it. Freed blocks of 64 and
+  1024 bytes held nothing of what was planted, with the switch or without it, so for those sizes the probe shows no
+  effect of the switch. A heap scan of the running client was not done. What stays, and why it cannot be closed by this
   process: buffers that are live while a seed is shown or a secret is typed (they hold what the window must
   show or send); Foundation objects while WebKit holds them (immutable, owned by WebKit; writing through them is
   undefined behaviour); and the memory of the webview helper processes, which this process cannot reach. The
@@ -1282,8 +1305,8 @@ What these rules do not protect against:
   [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed);
   message text is in neither. The wider residue is not accepted in an ADR yet (open decision 18).
 - **Screenshots where capture protection is not available.** Built and measured on macOS (rule 36). On Linux no
-  mechanism exists (SEC-35). On macOS the protection must be verified again in the release package
-  ([ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos), proposed). A camera pointed at the screen is never
+  mechanism exists (SEC-35). What the release package still has to show on macOS is in
+  [ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos) (proposed). A camera pointed at the screen is never
   stopped.
 - **Programs that read the screen for assistive technology.** A screen reader has to say the seed, so the 16 groups
   and their check letters are in the accessibility labels while the seed is shown (rule 17), and text on screen is
@@ -1388,10 +1411,14 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 20. **User defaults and library environment variables.** macOS measured and pinned (rule 36). The WebKitGTK and
     GTK variables that change the sandbox or the inspector stop the start (rule 36; list from the WebKitGTK
     sources). Needs the WebKitGTK run of open decision 1 to confirm no other variable does in a release build.
-21. **The packaged app.** The release-binary tests of rules 8, 25, 26 and 37 need the packaged app: its bundle
-    identifier, its `Info.plist` and its signature. ADR 0020 section 4.1 is proposed and a macOS build is a
-    local build, not a release (ADR 0004 section 13.5). Needs the place where the bundle is
-    described and where these tests run.
+21. **The packaged app.** Decided for the local bundle: its identifier is `io.github.haskou.pigeonswarm.dev`, its
+    fields are those of rule 37, its signature is ad-hoc with the hardened runtime and no entitlement, and
+    [`docs/dev.md`](../dev.md#macos-app), "macOS app", makes and checks it. It is a local build, not a release (ADR 0004
+    section 13.5). Checked by hand on a Mac (macOS 27.3): the release build, the files of the bundle, the fields of
+    `Info.plist` (rules 8 and 37), and the signature with no entitlement, whose check fails after one changed byte. Nobody
+    has opened that bundle from the Finder yet. Needs its start from the Finder, the capture of the window (rule 36) on
+    that bundle and the release-binary tests of rules 25 and 26 on it, by hand on a Mac;
+    the release bundle (ADR 0020 section 4.1, proposed) repeats them.
 22. **What the app shows outside its window.** Today the window title is one message of the client that
     takes no value (held by `the_window_title_takes_no_value` and `the_launch_configuration_opens_that_window`) and
     the client posts no notification. Needs a product decision on

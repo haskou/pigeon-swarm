@@ -315,7 +315,12 @@ fn a_stored_grant_loads_back_for_its_sender_and_not_under_another_root_key() {
     );
 
     let outcome = key
-        .store_received_grant(profile.database(), &sender(), &grant_for(mailbox_id, 3))
+        .store_received_grant(
+            profile.database(),
+            &sender(),
+            &grant_for(mailbox_id, 3),
+            &|_, _| false,
+        )
         .unwrap();
 
     assert_eq!(outcome, GrantOutcome::Stored);
@@ -341,7 +346,12 @@ fn store_received_grant_in_stores_inside_the_transaction_of_the_caller() {
     let mailbox_id = a_mailbox_id(&profile);
 
     let failed = profile.database().transaction(|transaction| {
-        key.store_received_grant_in(transaction, &sender(), &grant_for(mailbox_id, 2))?;
+        key.store_received_grant_in(
+            transaction,
+            &sender(),
+            &grant_for(mailbox_id, 2),
+            &|_, _| false,
+        )?;
         Err::<(), _>(StoreError::StorageMissingOrPresent)
     });
     assert!(failed.is_err());
@@ -355,7 +365,12 @@ fn store_received_grant_in_stores_inside_the_transaction_of_the_caller() {
     let outcome = profile
         .database()
         .transaction(|transaction| {
-            key.store_received_grant_in(transaction, &sender(), &grant_for(mailbox_id, 2))
+            key.store_received_grant_in(
+                transaction,
+                &sender(),
+                &grant_for(mailbox_id, 2),
+                &|_, _| false,
+            )
         })
         .unwrap();
     assert_eq!(outcome, GrantOutcome::Stored);

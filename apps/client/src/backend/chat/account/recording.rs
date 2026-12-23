@@ -21,7 +21,7 @@ use crate::backend::chat::retry::{Contact, Outbox, Page, Resent};
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::AccountKey;
-use crate::port::username::{OwnName, UsernameWrite};
+use crate::port::username::OwnName;
 
 /// The inbox the double opens.
 pub(in crate::backend::chat) const INBOX: u8 = 7;
@@ -37,8 +37,6 @@ pub(in crate::backend::chat) enum Call {
     Rotations,
     /// The renewal of the username was asked for.
     RenewUsername,
-    /// This change of the username was asked for in the place of a renewal.
-    AskAgain(UsernameWrite),
     /// An inbox opened.
     PublishInbox,
     /// A read of `inbox` began.
@@ -304,17 +302,6 @@ impl Account for Recording {
             tokio::task::yield_now().await;
             answer
         }
-    }
-
-    fn ask_again(
-        &self,
-        _network: &NetworkId,
-        _roles: &NodeRoles,
-        write: &UsernameWrite,
-    ) -> impl Future<Output = Renewal> {
-        self.record(Call::AskAgain(write.clone()));
-        let answer = self.next_renewal();
-        async move { answer }
     }
 
     fn own_username(

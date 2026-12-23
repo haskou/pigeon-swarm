@@ -154,6 +154,12 @@ pub enum SdkError {
     /// before it checks a signature (ADR 0014 section 2.4.1), so this policy is not secret.
     #[error("the node takes no new account or mailbox from this device: RegistrationClosed")]
     RegistrationClosed,
+    /// The node answered `QUOTA_EXCEEDED` to the first `IdentityDoc` of an account: it says that
+    /// it holds as many accounts as its owner lets in through it (`max_identities`, ADR 0014
+    /// section 2.4.1). The kept records stay unconfirmed and can be sent to the node again: a
+    /// place can come free. The answer is the word of the node, before it checks a signature.
+    #[error("this node says it takes no more accounts now: AccountLimitReached")]
+    AccountLimitReached,
     /// A public invitation was refused by its reader: a cap, the canonical
     /// form, the shape of an entry or the expiry. The text says only that the
     /// invitation is not valid and never echoes it. Nothing was kept.

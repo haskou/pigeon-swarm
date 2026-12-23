@@ -28,6 +28,7 @@ use crate::{
     new_device_draft::ProfileEnvironment,
     own_recheck::NetworkNodes,
     profile::own_observation::tests::{NOW_SECONDS, Scene, device, new_key},
+    test_profile_net::ADDRESS_TWO,
 };
 
 /// The password of the profile of `Scene`: the open below fails loudly if it ever changes.
@@ -131,7 +132,7 @@ impl Removal {
         let receiver = handle.publish_inbox(&public, &roles()).await.unwrap();
         handle
             .start_own_list_recheck(
-                vec![NetworkNodes::new(public, vec!["node-a".to_owned()])],
+                vec![NetworkNodes::new(public, vec![ADDRESS_TWO.to_owned()])],
                 RecheckSettings::default(),
             )
             .await
@@ -300,7 +301,7 @@ async fn the_recheck_starts_once_and_stops_when_asked() {
         let networks = || {
             vec![NetworkNodes::new(
                 network(b"public"),
-                vec!["node-a".to_owned()],
+                vec![ADDRESS_TWO.to_owned()],
             )]
         };
 

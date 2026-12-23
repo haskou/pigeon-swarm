@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The username this device last published in one network (spec 3.6.4 and 3.6.5): the name and
-//! its publication state, the `published_at` of the entry that introduced the name (the rename
-//! limit reads it), the highest `version` this device signed there with the `published_at` of the last
-//! record a node held (a later record is never signed with a lower one), the oldest `published_at`
-//! among the entries a node holds now (a renewal reads it), and the signed record of the
-//! step that is not yet confirmed under every key, kept as signed so a resend never signs the
-//! version again.
+//! The username this device last published in one network (spec 3.6.4 and 3.6.5): the name, the
+//! choice of the person and the keys a node may still hold it under, the `published_at` of the
+//! entry that introduced the name (the rename limit reads it), the highest `version` this device
+//! signed there with the `published_at` of the last record a node held (a later record is never
+//! signed with a lower one), the oldest `published_at` among the entries a node holds now (a
+//! renewal reads it), and the signed record of the step that is not yet confirmed under every
+//! key, kept as signed so a resend never signs the version again.
 //!
 //! One record per network, `own.handle.v1.<network id in lower-case hex>`, format 1. [`load`]
-//! refuses anything the encoder would not write: a name that is not canonical, an unknown state
-//! or key set, a pending record that is not one canonical `SignedHandleEntry` (empty, over
-//! `MAX_HANDLE_ENTRY_ENCODED` or undecodable), trailing bytes and a pending step with no key left. The record holds no
+//! refuses anything the encoder would not write: a name that is not canonical, an unknown row
+//! or key set, a step that does not belong to its row (an entry under a key the person does not
+//! want, a withdrawal under one the person wants, a key that no node may hold), a pending record
+//! that is not one canonical `SignedHandleEntry` (empty, over `MAX_HANDLE_ENTRY_ENCODED` or
+//! undecodable), trailing bytes and a pending step with no key left. The record holds no
 //! secret (a username is public) and is never logged.
 //! [`replace`] is a compare-and-swap on `expected`: the version never goes down, and at an equal
 //! version only the pending step may change, to nothing or to fewer keys of the same signed bytes (the
 //! `published_at` of the last record a node held may rise with that progress, never fall);
-//! only when it does, the name, its state, its time and the oldest entry time (`entries_from`) may
+//! only when it does, the name, its row, its time and the oldest entry time (`entries_from`) may
 //! change too (the node's answers moved them).
 //! The store verifies no signature; the signing device derived the version from what it signed.
 
 use std::cmp::Ordering;
 
-use pigeon_core::handle_publication::{IndexKeys, PublicationState, Published};
+use pigeon_core::handle_publication::{HeldName, IndexKeys, PublicationState};
 use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::hex;
@@ -38,12 +40,26 @@ const NAME_PREFIX: &str = "own.handle.v1.";
 /// The format byte of the one layout this version writes and reads.
 const FORMAT: u8 = 1;
 
-const STATE_NOT_PUBLISHED: u8 = 0;
-const STATE_FULL_HANDLE_ONLY: u8 = 1;
-const STATE_FINDABLE_BY_NAME: u8 = 2;
 const KEY_FULL_HANDLE: u8 = 0b01;
 const KEY_NAME: u8 = 0b10;
 const KEY_BOTH: u8 = 0b11;
+
+const FULL: IndexKeys = PublicationState::FullHandleOnly.keys();
+const BOTH: IndexKeys = PublicationState::FindableByName.keys();
+const NAME: IndexKeys = BOTH.without(FULL);
+
+/// The choice of the person and the keys a node may hold: the row byte of the record is the
+/// index here. These are the eight pairs a [`HeldName`] can be.
+const ROWS: [(PublicationState, IndexKeys); 8] = [
+    (PublicationState::NotPublished, IndexKeys::NONE),
+    (PublicationState::FullHandleOnly, FULL),
+    (PublicationState::FindableByName, BOTH),
+    (PublicationState::FindableByName, NAME),
+    (PublicationState::NotPublished, FULL),
+    (PublicationState::NotPublished, NAME),
+    (PublicationState::NotPublished, BOTH),
+    (PublicationState::FullHandleOnly, BOTH),
+];
 
 /// A signed record of the step that was being published, and the keys it still has to reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +110,7 @@ impl PendingStep {
         })
     }
 
-    /// The same step marked as a renewal: an entry that republishes every key the name
+    /// The same step marked as a renewal: an entry that republishes every wanted key the name
     /// already holds, so a key the node refuses at a check (`Refused`) is still held under the
     /// older entry.
     ///
@@ -164,6 +180,16 @@ impl PendingStep {
         self.published_at
     }
 
+    /// Whether the step can be kept over `current`: an entry goes under wanted keys only, and a
+    /// withdrawal under keys that a node may hold and the person does not want.
+    fn belongs_to(&self, current: Option<&HeldName>) -> bool {
+        let keys = current.map_or(IndexKeys::NONE, |held| match self.kind {
+            HandleKind::Entry => held.wanted(),
+            HandleKind::Withdrawal => held.unwanted(),
+        });
+        self.unsent.without(keys).is_empty()
+    }
+
     /// Whether `self` is `earlier` or what is left of it after some keys were sent.
     fn follows(&self, earlier: &Self) -> bool {
         self.kind == earlier.kind
@@ -177,7 +203,7 @@ impl PendingStep {
 /// What this device published in one network. Public data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnHandle {
-    current: Option<Published>,
+    current: Option<HeldName>,
     name_published_at: Option<u64>,
     last_version: u64,
     last_published_at: u64,
@@ -188,11 +214,12 @@ pub struct OwnHandle {
 impl OwnHandle {
     /// The state of a network after the step of `last_version`.
     ///
-    /// `current` is the last name used and how findable it is (`None` before the first),
-    /// `name_published_at` the `published_at` of the entry that introduced it.
+    /// `current` is the last name used, with the choice of the person and the keys a node may
+    /// hold it under (`None` before the first), `name_published_at` the `published_at` of the
+    /// entry that introduced it.
     #[must_use]
     pub fn new(
-        current: Option<Published>,
+        current: Option<HeldName>,
         name_published_at: Option<u64>,
         last_version: u64,
         pending: Option<PendingStep>,
@@ -223,9 +250,9 @@ impl OwnHandle {
         self
     }
 
-    /// The last name used and its state.
+    /// The last name used, with the choice of the person and the keys a node may hold it under.
     #[must_use]
-    pub const fn current(&self) -> Option<&Published> {
+    pub const fn current(&self) -> Option<&HeldName> {
         self.current.as_ref()
     }
 
@@ -253,8 +280,8 @@ impl OwnHandle {
         self.last_published_at
     }
 
-    /// The oldest `published_at` among the entries a node holds for the current state, or `None`
-    /// when no entry is held. Never later than the true oldest: it is the time a renewal reads,
+    /// The oldest `published_at` among the entries a node may hold that the person wants, or
+    /// `None` when there is none. Never later than the true oldest: it is the time a renewal reads,
     /// and a later value would renew too late. After a withdrawal it may stay at the older value
     /// (a renewal then comes early, never late). A kept renewal counts from its own time before
     /// a node holds it: it is sent before anything else, so no renewal is read on that value.
@@ -306,7 +333,7 @@ impl OwnHandle {
     /// | Field | Bytes |
     /// | --- | --- |
     /// | format | 1: `0x01` |
-    /// | current name | flag; if 1: state (0 not published, 1 full handle only, 2 findable by name), name length `u8` (1 to 24), canonical name |
+    /// | current name | flag; if 1: row (0 to 7, the choice and the held keys: 0 not published, none; 1 full handle only, full; 2 findable by name, both; 3 findable by name, name; 4 not published, full; 5 not published, name; 6 not published, both; 7 full handle only, both), name length `u8` (1 to 24), canonical name |
     /// | `name_published_at` | flag; if 1: `u64` |
     /// | `last_version` | `u64` |
     /// | `last_published_at` | `u64` |
@@ -315,17 +342,18 @@ impl OwnHandle {
     ///
     /// A pending step holds one canonical `SignedHandleEntry` record (at most
     /// `MAX_HANDLE_ENTRY_ENCODED` bytes) and at least one key; its `published_at` is the one
-    /// inside the record and is not stored apart.
+    /// inside the record and is not stored apart. The keys of an entry are held and in the
+    /// choice; the keys of a withdrawal are held and not in the choice.
     fn encode(&self) -> Vec<u8> {
         let mut out = RecordWriter::new(FORMAT);
         match &self.current {
             None => out.put_u8(0),
-            Some(published) => {
+            Some(held) => {
                 out.put_u8(1);
-                out.put_u8(state_code(published.state));
+                out.put_u8(row_code(held));
                 // A canonical name is at most 24 bytes.
-                out.put_u8(u8::try_from(published.name.as_bytes().len()).unwrap_or(u8::MAX));
-                out.put(published.name.as_bytes());
+                out.put_u8(u8::try_from(held.name().as_bytes().len()).unwrap_or(u8::MAX));
+                out.put(held.name().as_bytes());
             }
         }
         match self.name_published_at {
@@ -371,10 +399,10 @@ impl OwnHandle {
         let current = match reader.u8().map_err(layout)? {
             0 => None,
             1 => {
-                let state = state_of(reader.u8().map_err(layout)?)?;
+                let (choice, held) = row_of(reader.u8().map_err(layout)?)?;
                 let name = HandleName::from_canonical(reader.prefixed_u8().map_err(layout)?)
                     .map_err(|_| malformed())?;
-                Some(Published { name, state })
+                Some(HeldName::new(name, choice, held).ok_or_else(malformed)?)
             }
             _ => return Err(malformed()),
         };
@@ -408,7 +436,11 @@ impl OwnHandle {
                 };
                 let bytes = reader.prefixed_u16().map_err(layout)?;
                 let step = PendingStep::new(kind, unsent, bytes.to_vec(), published_before)?;
-                Some(if renewal { step.renewing()? } else { step })
+                let step = if renewal { step.renewing()? } else { step };
+                if !step.belongs_to(current.as_ref()) {
+                    return Err(malformed());
+                }
+                Some(step)
             }
             _ => return Err(malformed()),
         };
@@ -480,21 +512,16 @@ pub fn network_of(name: &str) -> Option<NetworkId> {
     NetworkId::new(unhex(hex_part)?).ok()
 }
 
-const fn state_code(state: PublicationState) -> u8 {
-    match state {
-        PublicationState::NotPublished => STATE_NOT_PUBLISHED,
-        PublicationState::FullHandleOnly => STATE_FULL_HANDLE_ONLY,
-        PublicationState::FindableByName => STATE_FINDABLE_BY_NAME,
-    }
+/// The row byte of `held`. Every [`HeldName`] is one of [`ROWS`].
+fn row_code(held: &HeldName) -> u8 {
+    ROWS.iter()
+        .position(|row| *row == (held.choice(), held.held()))
+        .and_then(|row| u8::try_from(row).ok())
+        .unwrap_or(u8::MAX)
 }
 
-fn state_of(code: u8) -> Result<PublicationState, StoreError> {
-    match code {
-        STATE_NOT_PUBLISHED => Ok(PublicationState::NotPublished),
-        STATE_FULL_HANDLE_ONLY => Ok(PublicationState::FullHandleOnly),
-        STATE_FINDABLE_BY_NAME => Ok(PublicationState::FindableByName),
-        _ => Err(malformed()),
-    }
+fn row_of(code: u8) -> Result<(PublicationState, IndexKeys), StoreError> {
+    ROWS.get(usize::from(code)).copied().ok_or_else(malformed)
 }
 
 const fn key_code(keys: IndexKeys) -> u8 {

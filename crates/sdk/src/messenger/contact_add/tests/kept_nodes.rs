@@ -15,19 +15,19 @@ const NAMED: u8 = 9;
 
 /// An account that nodes serve with the same record bytes at every ask, as a real node does: a
 /// record signed again is another record of the same version, which the contact rules refuse.
-struct Known {
+pub(super) struct Known {
     peer: Peer,
-    served: Served,
+    pub(super) served: Served,
 }
 
 impl Known {
-    fn new(seed: &[u8; 64]) -> Self {
+    pub(super) fn new(seed: &[u8; 64]) -> Self {
         let peer = Peer::new(seed);
         let served = peer.served(1);
         Self { peer, served }
     }
 
-    fn account_id(&self) -> AccountId {
+    pub(super) fn account_id(&self) -> AccountId {
         self.peer.account_id()
     }
 }
@@ -82,12 +82,12 @@ fn target_with(
 }
 
 /// As [`target_with`], for a device that names node [`NAMED`] for both classes.
-fn target(scene: &Scene, bob: &Known) -> (TargetProvenance, Vec<String>) {
+pub(super) fn target(scene: &Scene, bob: &Known) -> (TargetProvenance, Vec<String>) {
     target_with(scene, bob, &roles_at(&address(NAMED))).unwrap()
 }
 
 /// What [`target`] gives for a contact that keeps the nodes `indexes`.
-fn at_kept(indexes: &[u8]) -> (TargetProvenance, Vec<String>) {
+pub(super) fn at_kept(indexes: &[u8]) -> (TargetProvenance, Vec<String>) {
     let nodes = indexes.iter().map(|index| address(*index)).collect();
     (TargetProvenance::KeptNodes, nodes)
 }

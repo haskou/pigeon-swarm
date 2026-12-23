@@ -155,8 +155,8 @@ decoder refuses any other shape.
 
 ## 3. The client
 
-- **Verdicts are pure** (`pigeon_core::handle_publication`): the three publication states (not published, full handle
-  only, findable by name), the steps that lead from the last name and state to the wanted ones (withdrawals before entries),
+- **Verdicts are pure** (`pigeon_core::handle_publication`): the three choices of a person (not published, full handle
+  only, findable by name), the steps that lead from what the record holds to the wanted choice (withdrawals before entries),
   and the rename limit of one per 24 hours measured from the `published_at` of the entry that introduced the current name.
   Leaving state 3 withdraws the name-key entry only; a rename withdraws the old name under every key it still holds and then
   publishes the new one; a repeated choice costs no version.
@@ -165,10 +165,35 @@ decoder refuses any other shape.
   writing each answer into the store. A step whose request failed is kept as signed, and the next call sends the same bytes
   before anything else: a version is never signed twice. The node is reached through `UsernameNode`. The result is typed: the
   node's answer for each key, or `NodeRefused`, or, before anything is signed, `RenameTooSoon` or a reserved name.
+- **The choice and what a node may hold.** The own record keeps both: the choice of the person, and the keys under which
+  a node may still hold an entry. A withdrawal changes the choice when it is signed, and no answer of a node changes it
+  back; the key leaves the second set only when the withdrawal is settled. A withdrawal is signed and kept before the node
+  is dialled, and it replaces a kept entry, so an entry that waited is never sent after the person took the name back. It
+  is settled under a key when the node answers `Stored` or `AlreadyHeld`, or when the node, after any other answer, serves
+  no entry of the account under that key. While an entry is still served, `Stale` over an entry of
+  the same or a higher version ends the step (another device signed that record, and only the person withdraws again);
+  `Stale` over an entry of a lower version (the withdrawal is dated before it, by a clock that was behind) and every other
+  refusal leave the withdrawal kept as signed for the next call. One new withdrawal is signed as the next version, at most
+  one a call, when the kept one can no longer pass: the node refused its time, and that time is outside the skew or the 90
+  days by the clock of the device; or it is dated before the served entry, and the new one is not. An entry of this device
+  that is answered `Stale` over a served entry of a lower version is dated before it too: the key stays wanted and the next
+  call renews. Over a served entry of the same or a higher version it ends its step. The key stays among the ones a node
+  may hold, so the name still counts as found and can be withdrawn, and it leaves the choice, so no renewal takes it; when
+  it is the full-handle key, nothing is left in the choice. `username_status` tells what a node may hold: a
+  name is not published only when its withdrawal is settled. An entry that the node holds under the name key alone (it
+  had no room for the full handle) is findable by name, has no full username, can be withdrawn, and is not renewed.
+  **Residual:** a device does not take over the version of a record that another device of the account signed. When that
+  version is higher than its own, each withdrawal the person asks for is one version higher than the last and is refused
+  until it passes the held one, so the name stays public meanwhile. The effect is privacy of an unpublish, never a new
+  publication: the call ends as `NodeRefused` and the status goes on saying that the name is found. It takes at most as many
+  requests as the held version is ahead, plus one; a withdrawal on the device that published last works at once; and with no
+  further renewal the entry ends 90 days after its `published_at`. Closed in milestone M2.10 (a `Stale` answer makes the
+  device read and verify the held record and adopt its version), before Gate M2.
 - **Renewal** (`Profile::renew_username_if_due`, `Handle::renew_username_if_due`): an entry is valid for 90 days from its
   signed `published_at`, so a device republishes it before then. The verdict is pure (`plan_renewal`): once the oldest
   entry a node holds for the account is at least `renew_after_days` old, the step is one entry for the same name under every
-  key the state holds, as the next version, and nothing otherwise. `renew_after_days` is a value of `UsernameConfig`
+  key that is in the choice and that a node may hold, never a key the person withdrew, and none when the full-handle key is
+  not among them, as the next version, and nothing otherwise. `renew_after_days` is a value of `UsernameConfig`
   (`with_renew_after_days`, default 60, allowed 30 to 80, refused outside), so a renewal lands well before the 90 days
   and the skew. The age is read from `entries_from` of the own record: the oldest signed `published_at` among the entries a
   node holds, never later than the true oldest (a key added to the same name keeps the older time, a withdrawal that
@@ -176,20 +201,21 @@ decoder refuses any other shape.
   counts as 0 and renews at once). The runner signs, keeps and sends the step by the path of any other step: the step an
   earlier call left kept goes first, the kept bytes are resent on a retry, and the floor and the skew bound above apply, so
   a clock behind the floor renews with the floor time. A key the node refused at a check of the refusal order (`Refused`)
-  leaves the state as it was (the node kept the older entry) and sets `entries_from` to 0, so the next call renews again.
-  A key answered `Stale` (the node holds a record of the account that this device did not sign), `KeyFull`,
-  `AccountCapReached`, `ShareFull` or `IdentityLimitReached` (the account holds nothing under the key) leaves the key out
-  of the state like any refused entry, and no later call renews it: a renewal never signs a higher version over a record
+  leaves the state as it was (the node kept the older entry) and sets `entries_from` to 0, so the next call renews again,
+  and so does a key answered `Stale` when the node serves an entry of a lower version (a clock that was behind).
+  A key answered `KeyFull`, `AccountCapReached`, `ShareFull` or `IdentityLimitReached` (the account holds nothing under
+  the key) leaves the record like any refused entry, and so does one answered `Stale` (the node holds a record of the
+  account that this device did not sign) when the node serves no entry there; when it serves one of the same or a higher
+  version, the key stays among the ones a node may hold and leaves the choice. No later call renews any of them: a renewal never signs a higher version over a record
   it has not read, and the user sees `NodeRefused` and publishes again by hand if wanted. A kept renewal counts from its
   own time before a node holds it; it is sent before anything else. A renewal leaves the time that introduced the name
   alone, so it does not restart the rename limit. The call signs nothing and dials no node when no step is kept and no
   renewal is due, and `username_status` gives `renewal_due_at`. The desktop client calls `renew_username_if_due`
-  when an account opens and every 24 hours while it stays open. When the node refuses the step because its time is over,
-  the client makes one more call at once, and no third one before the next check. That call asks for the renewal again,
-  unless the refused step was a withdrawal and the library put its keys back into the state: then it asks for that
-  withdrawal again, so this call does not renew a name that the person withdrew. When that is refused too, or the node
-  refused the withdrawal for another reason, the next daily check renews the name. Closed in milestone MMAC: the
-  account library keeps the withdrawal and never renews a withdrawn name. A name whose device does not open the client
+  when an account opens and every 24 hours while it stays open. A kept renewal whose time is over is refused: the kept
+  step goes, the name counts as due at once, and the next call signs a new renewal. The refused call does not sign
+  again; only the one of a withdrawal does. Such a step waited 90 days, so the name had lapsed already: the cost is at
+  most one more day, or the next open.
+  A name whose device does not open the client
   lapses 90 days after its last signed `published_at` (plus the skew); the next open publishes it again.
   **Residual:** a device renews only the name its own record
   holds, so the name of a device that stops renewing (lost, wiped, removed or unused) drops at the oldest held entry's
@@ -199,8 +225,8 @@ decoder refuses any other shape.
   messaging. Publishing again on any device restores the name. Closed in milestone M2.10 (every device of the
   account renews the name from own-handle state that the devices share, and a `Stale` answer makes the device read and
   verify the held record and adopt its version and state), before Gate M2.
-- **A rename that stops half way.** The new entry is sent only after every withdrawal of the old name is `Stored` or
-  `AlreadyHeld`; a withdrawal is retried with the same bytes until it is, because no cap refuses it. Before the first
+- **A rename that stops half way.** The new entry is sent only after every withdrawal of the old name is settled; until
+  then the withdrawal is kept and sent again as signed. Before the first
   withdrawal the runner reads the new name key and stops with `KeyFull` when it already holds as many accounts besides this
   one as the node says it holds at most (`key_capacity` of the page, at most 32), so a node with a lowered cap does not take the
   old name away for nothing. A refusal the client cannot read beforehand (the share of the network, the account bound, a second
@@ -212,9 +238,10 @@ decoder refuses any other shape.
   call resumes it and a key refuses it. A refused entry does not start the 24-hour clock (the time of
   the earlier name is put back when no key holds the entry); an entry whose answer was lost does.
 - **The own record** (`pigeon_store::own_handles`, `own.handle.v1.<network id in hex>`; the layout of the stored bytes is
-  the codec documentation in [`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs)) holds the last name and its state,
+  the codec documentation in [`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs)) holds the last name, the
+  choice of the person and the keys a node may hold (one byte, eight values),
   the `published_at` that introduced it, the highest version signed in the network with the `published_at` of the last record a node held,
-  the oldest `published_at` among the entries a node holds (`entries_from`), and the pending step (marked when it is a renewal). A record is signed with the later of the clock and that `published_at`, so a
+  the oldest `published_at` among the entries a node holds (`entries_from`), and the pending step (marked when it is a renewal). A record is signed with the latest of the clock, that `published_at` and the one of a kept step that it replaces, so a
   clock that went back never makes a record expire before the one it follows (a node answers `Stale` to a lower time
   under the same key). The time of a record joins that floor only when a node answers `Stored` or `AlreadyHeld` for it:
   a record that every node refused, such as one signed by a clock years ahead and refused at the time step, supersedes

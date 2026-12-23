@@ -45,6 +45,7 @@ mod key_file_mode;
 mod key_protection;
 mod key_store_choice;
 pub(crate) mod log_capture;
+mod never_signed_removal;
 mod new_password;
 mod open_and_refusals;
 mod password_change_answers;

@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// What a publication command asks of the library: the choice of the user as given, the
-/// withdrawal of the name the store holds, or the rename of it keeping its state. The last two
+/// withdrawal of the name the store holds, or the rename of it keeping the choice. The last two
 /// read the store when they run, on the owner thread, so no other command can change it between.
 pub(super) enum Wish {
     Put(WantedUsername),
@@ -49,8 +49,8 @@ impl Wish {
     /// What the network is to hold, or `None` when there is nothing to withdraw.
     ///
     /// # Errors
-    /// [`HandleError::NoUsername`] for a rename when no name is published; the store error when the
-    /// record cannot be read.
+    /// [`HandleError::NoUsername`] for a rename when the person wants no name published; the store
+    /// error when the record cannot be read.
     fn wanted(
         self,
         profile: &Profile,
@@ -65,13 +65,13 @@ impl Wish {
         let current = own.and_then(|own| own.current().cloned());
         match (self, current) {
             (Self::Withdraw, current) => Ok(current.map(|last| WantedUsername {
-                name: last.name,
+                name: last.name().clone(),
                 state: PublicationState::NotPublished,
             })),
-            (Self::Rename(name), Some(last)) if last.state != PublicationState::NotPublished => {
+            (Self::Rename(name), Some(last)) if last.choice() != PublicationState::NotPublished => {
                 Ok(Some(WantedUsername {
                     name,
-                    state: last.state,
+                    state: last.choice(),
                 }))
             }
             _ => Err(HandleError::NoUsername),
@@ -196,8 +196,10 @@ where
 
     /// Makes `network` hold what `wish` asks: [`Profile::publish_username`]. A removed device
     /// signs and sends nothing, and no node is dialled; a withdrawal of a network with no
-    /// username, and a rename with no published name, dial none either. Any other refusal of the
-    /// library (a reserved name, a rename too soon) or an unchanged choice comes after the dial.
+    /// username, and a rename with no published name, dial none either. What the wish takes back
+    /// is signed and kept before the dial ([`Profile::keep_withdrawal`]), so it holds when no node
+    /// answers. Any other refusal of the library (a reserved name, a rename too soon) or an
+    /// unchanged choice comes after the dial.
     ///
     /// [`Profile::publish_username`]: crate::Profile::publish_username
     pub(super) async fn publish_username(
@@ -218,6 +220,12 @@ where
                 .profile
                 .device_account()
                 .map_err(|_| SdkError::SeedUnreadable)?;
+            call.profile.keep_withdrawal(
+                account.account(),
+                network.as_proto(),
+                &wanted,
+                call.usernames,
+            )?;
             let mut directory = call.directory().await?;
             let published = call
                 .profile

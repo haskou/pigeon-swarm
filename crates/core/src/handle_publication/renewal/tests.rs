@@ -4,6 +4,7 @@
 use pigeon_crypto::handle::name::HandleName;
 
 use super::*;
+use crate::handle_publication::PublicationState;
 
 const START: u64 = 1_800_000_000;
 const DAY: u64 = SECONDS_PER_DAY;
@@ -20,11 +21,23 @@ const BOTH: IndexKeys = IndexKeys {
     name: true,
 };
 
-fn published(state: PublicationState) -> Published {
-    Published {
-        name: HandleName::from_canonical(b"alice").unwrap(),
+/// `alice` whose choice is `state`, held under exactly the keys of that choice.
+fn published(state: PublicationState) -> HeldName {
+    row(state, state.keys())
+}
+
+fn row(choice: PublicationState, held: IndexKeys) -> HeldName {
+    HeldName::new(HandleName::from_canonical(b"alice").unwrap(), choice, held)
+        .expect("one of the eight rows")
+}
+
+fn bob(state: PublicationState) -> HeldName {
+    HeldName::new(
+        HandleName::from_canonical(b"bob").unwrap(),
         state,
-    }
+        state.keys(),
+    )
+    .unwrap()
 }
 
 fn step(kind: HandleKind, keys: IndexKeys) -> HandleStep {
@@ -115,10 +128,7 @@ fn a_step_is_a_renewal_only_when_it_republishes_every_key_the_same_name_holds() 
     // A name in state 1 holds no entry: an entry for it is a new publication, never a renewal.
     let withdrawn = Some(published(PublicationState::NotPublished));
     assert!(!step(HandleKind::Entry, FULL).renews(withdrawn.as_ref()));
-    let other = Some(Published {
-        name: HandleName::from_canonical(b"bob").unwrap(),
-        state: PublicationState::FindableByName,
-    });
+    let other = Some(bob(PublicationState::FindableByName));
     assert!(!step(HandleKind::Entry, BOTH).renews(other.as_ref()));
 }
 
@@ -136,10 +146,7 @@ fn a_renewal_starts_the_oldest_time_again_at_its_own_time() {
 fn the_first_entry_of_a_name_and_the_entry_after_a_rename_start_at_their_own_time() {
     let first = step(HandleKind::Entry, FULL);
     assert_eq!(first.entries_from_after(None, None, START), Some(START));
-    let old = Published {
-        name: HandleName::from_canonical(b"bob").unwrap(),
-        state: PublicationState::NotPublished,
-    };
+    let old = bob(PublicationState::NotPublished);
     assert_eq!(
         first.entries_from_after(Some(&old), None, START + DAY),
         Some(START + DAY)
@@ -193,15 +200,76 @@ fn a_withdrawal_keeps_the_time_for_what_is_left_and_clears_it_when_nothing_is_le
 #[test]
 fn held_entries_are_never_without_a_time_and_no_entries_never_have_one() {
     assert_eq!(
-        held_entries_from(PublicationState::FindableByName, None),
+        held_entries_from(&published(PublicationState::FindableByName), None),
         Some(0)
     );
     assert_eq!(
-        held_entries_from(PublicationState::FullHandleOnly, Some(9)),
+        held_entries_from(&published(PublicationState::FullHandleOnly), Some(9)),
         Some(9)
     );
     assert_eq!(
-        held_entries_from(PublicationState::NotPublished, Some(9)),
+        held_entries_from(&published(PublicationState::NotPublished), Some(9)),
         None
+    );
+    // What is held of a withdrawn name is not renewed, and the name key alone keeps its time.
+    assert_eq!(
+        held_entries_from(&row(PublicationState::NotPublished, BOTH), Some(9)),
+        None
+    );
+    assert_eq!(
+        held_entries_from(&row(PublicationState::FindableByName, NAME), Some(9)),
+        Some(9)
+    );
+}
+
+#[test]
+fn no_renewal_takes_a_withdrawn_key_in_any_row() {
+    use PublicationState::{FindableByName, FullHandleOnly, NotPublished};
+    for (choice, held, renewed) in [
+        (NotPublished, IndexKeys::NONE, None),
+        (FullHandleOnly, FULL, Some(FULL)),
+        (FindableByName, BOTH, Some(BOTH)),
+        (FindableByName, NAME, None),
+        (NotPublished, FULL, None),
+        (NotPublished, NAME, None),
+        (NotPublished, BOTH, None),
+        (FullHandleOnly, BOTH, Some(FULL)),
+    ] {
+        let current = row(choice, held);
+        let due = START + 60 * DAY;
+        assert_eq!(
+            plan_renewal(Some(&current), Some(START), due, 60),
+            renewed.map(|keys| step(HandleKind::Entry, keys)),
+            "{choice:?} {held:?}"
+        );
+        assert_eq!(
+            next_renewal(Some(&current), Some(START), 60),
+            renewed.map(|_| due),
+            "{choice:?} {held:?}"
+        );
+    }
+}
+
+/// Published again over a withdrawal that is not settled, a name has an older entry under each
+/// key that is still held, so the step counts as a renewal and starts its own time.
+#[test]
+fn an_entry_over_every_unsettled_key_renews_and_one_that_adds_the_full_key_does_not() {
+    let unsettled = row(PublicationState::NotPublished, FULL);
+    assert!(step(HandleKind::Entry, FULL).renews(Some(&unsettled)));
+    assert!(step(HandleKind::Entry, BOTH).renews(Some(&unsettled)));
+    assert_eq!(
+        step(HandleKind::Entry, FULL).entries_from_after(Some(&unsettled), None, START),
+        Some(START)
+    );
+    assert!(
+        !step(HandleKind::Entry, FULL).renews(Some(&row(PublicationState::NotPublished, BOTH)))
+    );
+    let narrowed = row(PublicationState::FullHandleOnly, BOTH);
+    assert!(step(HandleKind::Entry, FULL).renews(Some(&narrowed)));
+    let lone = row(PublicationState::FindableByName, NAME);
+    assert!(!step(HandleKind::Entry, FULL).renews(Some(&lone)));
+    assert_eq!(
+        step(HandleKind::Entry, FULL).entries_from_after(Some(&lone), Some(START), START + DAY),
+        Some(START)
     );
 }

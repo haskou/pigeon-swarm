@@ -29,7 +29,7 @@ use pigeon_new_device::{
 };
 use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::own_mailboxes::{AcceptedVersion, OwnMailbox};
 
 use super::{
     super::{
@@ -47,7 +47,7 @@ use crate::{
         LinkingError,
         test_support::{Existing, ManualMonotonic, manual_clock},
     },
-    mailbox_vault::{MailboxVault, SendPermit, SharedVault},
+    mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _, SendPermit, SharedVault},
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     registration::retry::RetrySchedule,
 };
@@ -146,7 +146,7 @@ impl Registering {
     fn recorded_version(&self) -> Option<u64> {
         self.draft
             .mailboxes()
-            .registered_version(&self.stored(), OWN_NODE)
+            .version_at(&self.stored(), OWN_NODE)
             .expect("the vault reads")
     }
 }
@@ -488,17 +488,25 @@ impl MailboxVault for RefusesTheSecondSend {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, pigeon_store::error::StoreError> {
-        self.inner.registered_version(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, pigeon_store::error::StoreError> {
+        self.inner.registered_version(mailbox, node_peer_id)
     }
 
     fn mark_registered(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
+        node: &ProvenNode,
     ) -> Result<(), pigeon_store::error::StoreError> {
-        self.inner.mark_registered(mailbox, node_address)
+        self.inner.mark_registered(mailbox, node)
+    }
+
+    fn move_registered(
+        &self,
+        mailbox: &OwnMailbox,
+        node: &ProvenNode,
+    ) -> Result<(), pigeon_store::error::StoreError> {
+        self.inner.move_registered(mailbox, node)
     }
 }
 

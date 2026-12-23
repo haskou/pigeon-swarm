@@ -121,6 +121,10 @@ impl OwnMailboxNode for GatedOwn {
         self.inner.register(record, permit)
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        OwnMailboxNode::node_peer_id(&self.inner)
+    }
+
     fn fetch(
         &mut self,
         mailbox_key: &MailboxKey,

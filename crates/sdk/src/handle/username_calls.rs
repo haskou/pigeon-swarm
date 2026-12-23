@@ -54,7 +54,9 @@ impl Handle {
     }
 
     /// Withdraws the username this device published in `network`: [`Profile::publish_username`]
-    /// with the name the store holds, in the state not published. The entry stays readable as a
+    /// with the name the store holds, in the state not published. The withdrawal is signed and kept
+    /// before the node is dialled, so a call that does not reach the node is finished by the next
+    /// one, also by [`Handle::renew_username_if_due`]. The entry stays readable as a
     /// withdrawal ([`LookedUp::Withdrawn`](crate::profile::username::LookedUp::Withdrawn)). A
     /// network with no username gives [`UsernameOutcome::Unchanged`] and dials no node.
     ///
@@ -82,7 +84,8 @@ impl Handle {
     ///
     /// # Errors
     /// [`HandleError::UsernameName`] for a name that breaks a rule of the format (nothing is
-    /// queued); [`HandleError::NoUsername`] when no username is published; as
+    /// queued); [`HandleError::NoUsername`] when no username is published, or the one that a node
+    /// may still hold is being withdrawn or was published by another device since; as
     /// [`Handle::publish_username`], with `RenameTooSoon` and `RenameIncomplete` (the old name was
     /// withdrawn and the new entry was refused: the user picks another name, the handle never
     /// takes the old one back alone).
@@ -105,7 +108,7 @@ impl Handle {
     /// front end runs it now and then (a day apart is enough); a name that is not due, or no
     /// name, gives [`UsernameOutcome::Unchanged`] and dials no node. A device renews the name its
     /// own record holds; one that never published the name gets `Unchanged`. The entries of the
-    /// name are replaced under every key it holds.
+    /// name are replaced under every key the person wants, never under one the person withdrew.
     ///
     /// # Errors
     /// [`HandleError::Username`] for what the library refuses (a refused key, a request that
@@ -127,10 +130,11 @@ impl Handle {
         })
     }
 
-    /// The username this device published in `network`, how findable it is, the full username
-    /// (`None` while the name is not published), from when it may be renamed and from when it is
-    /// renewed, or `None` before the first publication: [`Profile::own_username`]. Reads the
-    /// store only; no node is asked and the seed is not unsealed.
+    /// The username this device published in `network`, how people may find it, the full username
+    /// (`None` while no node may hold it under the full handle), from when it may be renamed and
+    /// from when it is renewed, or `None` before the first publication:
+    /// [`Profile::own_username`]. Reads the store only; no node is asked and the seed is not
+    /// unsealed.
     ///
     /// [`Profile::own_username`]: crate::Profile::own_username
     pub fn username_status(

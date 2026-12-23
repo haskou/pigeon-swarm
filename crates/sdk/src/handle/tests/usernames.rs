@@ -681,6 +681,79 @@ async fn a_rename_of_a_withdrawn_name_is_refused_for_want_of_a_published_name() 
     .await;
 }
 
+/// The keys may still be held, but the person wants no name published, so there is no choice that a
+/// rename could keep.
+#[tokio::test]
+async fn a_rename_of_a_name_being_withdrawn_is_refused_for_want_of_a_published_name() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let (public, roles) = (network(b"public"), roles());
+        publish(&scene, "alice", PublicationState::FindableByName)
+            .await
+            .unwrap();
+        scene.script.refuse_directory();
+        let lost = within(scene.handle.withdraw_username(&public, &roles)).await;
+        assert!(lost.is_err(), "{lost:?}");
+        scene.script.serve_names();
+        let sent = scene.script.names.requests();
+
+        let renamed = within(scene.handle.rename_username(&public, &roles, "bobby")).await;
+
+        assert!(
+            matches!(renamed, Err(HandleError::NoUsername)),
+            "{renamed:?}"
+        );
+        assert_eq!(scene.script.names.requests(), sent, "nothing was sent");
+        assert!(status(&scene).await.unwrap().send_pending);
+    }))
+    .await;
+}
+
+/// The person takes the name back while the node cannot be reached: the withdrawal is signed and
+/// kept before the dial, so the next daily call sends it and no entry.
+#[tokio::test]
+async fn a_withdrawal_whose_dial_fails_is_kept_and_the_next_renewal_sends_it() {
+    Box::pin(within(async {
+        let scene = scene().await;
+        let own = own_id(&scene);
+        let (public, roles) = (network(b"public"), roles());
+        publish(&scene, "alice", PublicationState::FindableByName)
+            .await
+            .unwrap();
+        scene.script.refuse_directory();
+
+        let withdrawn = within(scene.handle.withdraw_username(&public, &roles)).await;
+
+        assert!(
+            matches!(withdrawn, Err(HandleError::Sdk(SdkError::Transport(_)))),
+            "{withdrawn:?}"
+        );
+        let waiting = status(&scene).await.unwrap();
+        assert_eq!(waiting.state, PublicationState::FindableByName);
+        assert!(waiting.send_pending, "the withdrawal is kept");
+        assert_eq!(waiting.renewal_due_at, None);
+
+        scene.script.serve_names();
+        let sent = within(scene.handle.renew_username_if_due(&public, &roles))
+            .await
+            .unwrap();
+
+        let UsernameOutcome::Published { results } = sent else {
+            panic!("the kept withdrawal was not sent: {sent:?}");
+        };
+        assert_eq!(kind_of(&results), [IndexKind::FullHandle, IndexKind::Name]);
+        assert_eq!(
+            status(&scene).await.unwrap().state,
+            PublicationState::NotPublished
+        );
+        let HandleLookup::Accounts(found) = find(&scene, "alice", &own).await else {
+            panic!("the key still names the account");
+        };
+        assert!(matches!(found.as_slice(), [LookedUp::Withdrawn(_)]));
+    }))
+    .await;
+}
+
 /// A handle over `home` whose profile reads `clock` as the wall clock, so a test moves the days.
 async fn start_on(clock: &ManualClock, home: &Home, script: &Arc<Script>) -> Handle {
     let (path, wall_clock) = (home.path(), clock.wall_clock());

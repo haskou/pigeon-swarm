@@ -182,6 +182,9 @@ every_variant!(PROFILE_FAULTS: ProfileFault = [
 
 every_variant!(NODE_FAULTS: NodeFault = [
     NodeFault::NewerHeld,
+    NodeFault::TimeRefused,
+    NodeFault::NotAdmitted,
+    NodeFault::NameKept,
     NodeFault::NotAccepted,
     NodeFault::AccountCap,
     NodeFault::NodeLimit,

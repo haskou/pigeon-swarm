@@ -35,6 +35,8 @@ use crate::{
     test_support::mesh::kind_key,
 };
 
+pub(crate) use crate::test_support::mesh::peer_id_at;
+
 /// A connection that answers from a script and remembers the requests.
 pub(crate) struct ScriptedNode {
     pub(crate) answers: VecDeque<DirectoryResponse>,
@@ -542,6 +544,10 @@ impl OwnMailboxNode for NoOwn {
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
     }
 
     fn fetch(

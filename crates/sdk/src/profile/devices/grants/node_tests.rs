@@ -11,8 +11,9 @@ use pigeon_store::{
 };
 
 use crate::{
-    grant_node::{append_node_for_tests, node_for_tests},
+    grant_node::{append_node_for_tests, node_for_tests, node_of_address},
     profile::Profile,
+    test_network::fixed_peer_id,
 };
 
 const SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
@@ -53,6 +54,12 @@ fn grant_at(version: u64, scalar: u8, index: u8) -> ReceivedWriteGrant {
     let mut field = Vec::new();
     append_node_for_tests(&mut field, index);
     grant_with(version, scalar, &field[1..])
+}
+
+/// Another address of the node of `node_for_tests(1)`.
+fn relay_of_node_one() -> GrantNode {
+    let relay = format!("/dns4/relay.example/tcp/9/p2p/{}", fixed_peer_id(1));
+    node_of_address(&relay).unwrap()
 }
 
 fn store(profile: &Profile, grant: &ReceivedWriteGrant) -> Result<GrantOutcome, StoreError> {
@@ -107,10 +114,27 @@ fn a_grant_whose_node_is_not_a_canonical_address_is_refused_and_the_held_grant_s
     }
 }
 
-/// Killer: the same network, mailbox and version with another node is a conflict, not a move:
-/// a node cannot be changed under a version the contact already holds.
+/// The contact reaches the same node at another address: the write key is good there, so the held
+/// grant takes the address, in both directions.
 #[test]
-fn the_held_version_with_another_node_or_another_key_is_a_conflict_and_changes_nothing() {
+fn the_held_version_at_another_address_of_its_node_takes_the_address_received_last() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = profile(&directory);
+    store(&profile, &grant_at(3, 9, 1)).unwrap();
+
+    for node in [relay_of_node_one(), node_for_tests(1)] {
+        assert_eq!(
+            store(&profile, &grant_with(3, 9, node.as_bytes())),
+            Ok(GrantOutcome::Replaced)
+        );
+        assert_eq!(held(&profile), Some((node, 3)));
+    }
+}
+
+/// Killer: the same network, mailbox and version with another node or another key is a conflict,
+/// not a move: neither can change under a version the contact already holds.
+#[test]
+fn the_held_version_at_another_node_or_with_another_key_is_a_conflict_and_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let profile = profile(&directory);
     store(&profile, &grant_at(3, 9, 1)).unwrap();
@@ -118,6 +142,10 @@ fn the_held_version_with_another_node_or_another_key_is_a_conflict_and_changes_n
     for (case, other) in [
         ("another node", grant_at(3, 9, 2)),
         ("another key", grant_at(3, 8, 1)),
+        (
+            "another key at another address of the node",
+            grant_with(3, 8, relay_of_node_one().as_bytes()),
+        ),
     ] {
         assert_eq!(
             store(&profile, &other),
@@ -139,12 +167,13 @@ fn a_lower_version_is_ignored_whatever_node_it_names() {
     let profile = profile(&directory);
     store(&profile, &grant_at(3, 9, 1)).unwrap();
 
-    assert_eq!(
-        store(&profile, &grant_at(2, 8, 2)).unwrap(),
-        GrantOutcome::Ignored
-    );
-
-    assert_eq!(held(&profile), Some((node_for_tests(1), 3)));
+    for lower in [
+        grant_at(2, 8, 2),
+        grant_with(2, 9, relay_of_node_one().as_bytes()),
+    ] {
+        assert_eq!(store(&profile, &lower), Ok(GrantOutcome::Ignored));
+        assert_eq!(held(&profile), Some((node_for_tests(1), 3)));
+    }
 }
 
 /// A higher version replaces the grant and names its own node: the contact moved its mailbox.

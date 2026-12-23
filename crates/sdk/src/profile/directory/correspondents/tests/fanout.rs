@@ -10,6 +10,7 @@ use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     grant_fanout::{DoneEntry, FanoutRecord},
@@ -187,7 +188,8 @@ impl Outstanding {
             .remove(0)
     }
 
-    fn outstanding(&self) -> Result<bool, SdkError> {
+    /// The networks with a message left to send, by name.
+    fn outstanding(&self) -> Result<Vec<NetworkId>, SdkError> {
         self.owner
             .profile
             .fanout_outstanding(&self.record(), &self.contact())
@@ -238,13 +240,13 @@ impl Outstanding {
 fn a_held_grant_of_a_device_not_done_is_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
     scene.hold(GRANTED, 1);
-    assert!(scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), vec![network(GRANTED)]);
 }
 
 #[test]
 fn a_device_with_no_grant_is_not_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
-    assert!(!scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), Vec::new());
 }
 
 #[test]
@@ -262,13 +264,28 @@ fn a_held_grant_that_is_done_is_not_outstanding() {
         )
         .unwrap();
     assert!(done.is_done(&key_hash, &network(GRANTED)));
-    assert!(
-        !scene
-            .owner
-            .profile
-            .fanout_outstanding(&done, &scene.contact())
-            .unwrap()
+    let profile = &scene.owner.profile;
+    assert_eq!(
+        profile.fanout_outstanding(&done, &scene.contact()).unwrap(),
+        Vec::new()
     );
+}
+
+#[test]
+fn a_device_done_in_one_network_is_outstanding_in_the_other_only() {
+    let both: [&[u8]; 2] = [GRANTED, b"other"];
+    let scene = Outstanding::new(&both, &both);
+    scene.hold(GRANTED, 1);
+    scene.hold(b"other", 1);
+    assert_eq!(scene.outstanding().unwrap().len(), 2);
+    let entry = DoneEntry::new(scene.device_key().device_address_hash(), network(GRANTED));
+
+    let profile = &scene.owner.profile;
+    profile
+        .mark_fanout_done(&scene.record(), entry, &scene.contact())
+        .unwrap();
+
+    assert_eq!(scene.outstanding().unwrap(), vec![network(b"other")]);
 }
 
 #[test]
@@ -276,7 +293,7 @@ fn a_grant_replaced_by_a_higher_version_is_still_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
     scene.hold(GRANTED, 1);
     scene.hold(GRANTED, 2);
-    assert!(scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), vec![network(GRANTED)]);
 }
 
 #[test]
@@ -295,7 +312,7 @@ fn a_grant_whose_key_does_not_open_is_outstanding_and_no_key_is_opened() {
         Err(SdkError::Store(_))
     ));
 
-    assert!(scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), vec![network(GRANTED)]);
 }
 
 #[test]
@@ -315,14 +332,14 @@ fn a_record_that_is_not_what_the_store_writes_is_an_error_not_no_grant() {
 fn a_grant_in_a_network_the_correspondent_does_not_list_is_not_outstanding() {
     let scene = Outstanding::new(&[b"other"], &[GRANTED, b"other"]);
     scene.hold(GRANTED, 1);
-    assert!(!scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), Vec::new());
 }
 
 #[test]
 fn a_grant_in_a_network_without_an_own_mailbox_is_not_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[]);
     scene.hold(GRANTED, 1);
-    assert!(!scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), Vec::new());
 }
 
 #[test]
@@ -330,5 +347,29 @@ fn a_grant_held_from_a_key_the_list_does_not_name_is_not_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
     let unknown = pigeon_crypto::mothers::device_auth_public_key();
     scene.hold_from(&unknown, GRANTED, 1);
-    assert!(!scene.outstanding().unwrap());
+    assert_eq!(scene.outstanding().unwrap(), Vec::new());
+}
+
+#[test]
+fn mark_sibling_told_keeps_only_the_other_devices_in_the_networks_of_an_own_mailbox() {
+    let owner = Owner::new();
+    add_own_mailbox(&owner.profile, IN_AND_LISTED);
+    let own = owner.profile.account_id().as_bytes();
+    owner.profile.plant_fanout(own).unwrap();
+    let record = owner.profile.pending_fanouts().unwrap().records.remove(0);
+    let (sibling, gone) = ([1; 32], [2; 32]);
+    let mark = |record: &FanoutRecord, key: [u8; 32], name: &[u8]| {
+        owner
+            .profile
+            .mark_sibling_told(record, key, &network(name), &[sibling])
+            .unwrap()
+    };
+
+    let record = mark(&record, sibling, IN_AND_LISTED);
+    let record = mark(&record, gone, IN_AND_LISTED);
+    let record = mark(&record, sibling, NEVER_MADE_LISTED);
+
+    assert!(record.is_done(&sibling, &network(IN_AND_LISTED)));
+    assert!(!record.is_done(&gone, &network(IN_AND_LISTED)));
+    assert!(!record.is_done(&sibling, &network(NEVER_MADE_LISTED)));
 }

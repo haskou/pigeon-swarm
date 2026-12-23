@@ -12,7 +12,7 @@ use crate::identifiers::NetworkId as SdkNetworkId;
 
 use crate::grant_node::node_for_tests;
 use crate::linking::{GrantSender, SendError};
-use crate::mailbox_vault::{MailboxVault as _, tests::mailbox};
+use crate::mailbox_vault::{MailboxVault as _, RegisteredAt as _, tests::mailbox};
 use crate::profile::devices::own_observation::tests::Scene;
 use crate::test_profile_net::address;
 
@@ -54,7 +54,7 @@ fn two_registered_nodes_do_not_block_linking_and_the_grant_names_the_node_of_thi
     let scene = Scene::new();
     scene.baseline();
     let own = mailbox(&scene);
-    scene.profile.mark_registered(&own, &address(2)).unwrap();
+    scene.profile.mark_at(&own, &address(2)).unwrap();
 
     let grants = scene.profile.own_write_grants(sender_of(&scene)).unwrap();
 
@@ -69,7 +69,7 @@ fn linking_at_a_second_node_carries_a_grant_naming_that_node() {
     let scene = Scene::new();
     scene.baseline();
     let own = mailbox(&scene);
-    scene.profile.mark_registered(&own, &address(2)).unwrap();
+    scene.profile.mark_at(&own, &address(2)).unwrap();
     scene.profile.note_reading_node(own.network(), &address(2));
 
     let grants = scene.profile.own_write_grants(sender_of(&scene)).unwrap();

@@ -35,6 +35,7 @@ use crate::{
     port::{IntroNode, NodeConnector, OwnMailboxNode},
     profile::{Profile, ReceiveError, Received, Replies},
     scripted::{NoOutbound, RefusingIntro, ServedIntro},
+    test_profile_net::ADDRESS_ONE,
 };
 
 /// The class N side of the receivers of this file: its intro queue is empty.
@@ -52,6 +53,10 @@ impl OwnMailboxNode for ServedBlobs {
         _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(ADDRESS_ONE)
     }
 
     fn fetch(
@@ -271,6 +276,10 @@ impl OwnMailboxNode for CountedReads {
         std::future::ready(Ok(()))
     }
 
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,
@@ -387,6 +396,10 @@ impl OwnMailboxNode for ServedAndConfirmed {
         _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
     }
 
     fn fetch(
@@ -621,7 +634,7 @@ async fn the_receiver_of_a_messenger_over_a_profile_hands_the_pending_reply_to_t
     let messenger =
         Messenger::new(ServedConnector(vec![blob]), &profile, clock).expect("messenger");
     let network = NetworkId::new(b"public".to_vec()).expect("network");
-    let roles = NodeRoles::choose(&["/node/a".to_owned()]).expect("roles");
+    let roles = NodeRoles::choose(&[ADDRESS_ONE.to_owned()]).expect("roles");
     let mut receiver = messenger
         .publish_inbox(&SdkNetworkId::from_proto(network.clone()), &roles)
         .await
@@ -771,6 +784,10 @@ impl OwnMailboxNode for UnreachableMailbox {
         _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
     }
 
     fn fetch(

@@ -106,7 +106,7 @@ fn a_renewal_at_60_days_replaces_both_entries_with_one_record_of_the_next_versio
     let kept = scene.own().unwrap();
     assert_eq!(kept.last_version(), 2);
     assert_eq!(kept.entries_from(), Some(NOW + 60 * DAY));
-    assert_eq!(kept.current().unwrap().state, STATE_3);
+    assert_eq!(kept.current().unwrap().found(), STATE_3);
     assert!(kept.pending().is_none());
 }
 
@@ -255,7 +255,7 @@ fn a_rename_starts_the_oldest_time_at_the_new_entry_and_a_renewal_leaves_the_ren
 
     let renewed = scene.own().unwrap();
     assert_eq!(renewed.name_published_at(), renamed.name_published_at());
-    assert_eq!(renewed.current().unwrap().name, name("alicia"));
+    assert_eq!(*renewed.current().unwrap().name(), name("alicia"));
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_renewal_refused_at_a_check_keeps_the_state_and_the_next_call_renews_again()
     );
     let kept = scene.own().unwrap();
     assert_eq!(
-        kept.current().unwrap().state,
+        kept.current().unwrap().found(),
         STATE_3,
         "the node checked the record and still holds the old entries"
     );
@@ -424,7 +424,7 @@ fn a_renewal_the_node_does_not_take_under_the_name_key_drops_that_key_and_never_
             "{answer:?}: {refused:?}"
         );
         let kept = scene.own().unwrap();
-        assert_eq!(kept.current().unwrap().state, STATE_2, "{answer:?}");
+        assert_eq!(kept.current().unwrap().found(), STATE_2, "{answer:?}");
         assert_eq!(kept.entries_from(), Some(NOW + 60 * DAY), "{answer:?}");
         assert_eq!((kept.last_version(), kept.pending()), (2, None));
         let sent = node.sent.len();

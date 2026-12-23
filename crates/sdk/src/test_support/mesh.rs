@@ -53,6 +53,13 @@ use crate::{
     },
 };
 
+/// The peer id a node at `address` proves to a double: the one the address
+/// names, or `None` for a text that names none.
+pub(crate) fn peer_id_at(address: &str) -> Option<Vec<u8>> {
+    let (_, peer_id) = crate::linking_code::check_node_address(address).ok()?;
+    Some(peer_id.to_bytes())
+}
+
 /// The peer id that every node of the mesh proves.
 const NODE_PEER_ID: &[u8] = b"mesh node";
 
@@ -698,6 +705,10 @@ impl<E: From<MeshEvent> + Clone + Send> OwnMailboxNode for MeshOwn<E> {
             self.mesh.note(MeshEvent::Registered(record.version()));
         }
         ready(answer)
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        peer_id_at(&self.address)
     }
 
     fn fetch(

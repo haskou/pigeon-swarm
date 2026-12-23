@@ -32,7 +32,7 @@ use crate::{
         Profile,
         pending_publication::{FirstKeep, PendingPublication},
     },
-    registration::first_publication_failure,
+    registration::{first_identity_doc_failure, first_publication_failure},
 };
 
 impl DeviceIdentity {
@@ -44,8 +44,9 @@ impl DeviceIdentity {
     /// # Errors
     /// [`SdkError`] when the address is not a node address, the node cannot be reached, proves
     /// another peer id than its address, refuses a record, or does not serve the records back.
-    /// [`SdkError::RegistrationClosed`] when the node takes no new account (the kept records stay
-    /// unconfirmed).
+    /// [`SdkError::RegistrationClosed`] when the node takes no new account, and
+    /// [`SdkError::AccountLimitReached`] when it says it takes no more accounts now (the kept
+    /// records stay unconfirmed in both).
     /// For what is signed and kept between the two connections:
     /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
     /// creation witness (a recovered identity, or a publication that already
@@ -189,11 +190,11 @@ impl DeviceIdentity {
 /// the read-back is the batch confirmed and the publication finished.
 ///
 /// # Errors
-/// [`SdkError::RegistrationClosed`] when the node takes no new account (the kept records stay
-/// unconfirmed), [`SdkError::Transport`] if the node refuses for another reason or fails,
-/// [`SdkError::NotServedBack`] if a record
-/// read back differs from the one published, [`SdkError::OwnDeviceRemoved`] for a removed
-/// device, the errors of finishing the publication.
+/// [`SdkError::RegistrationClosed`] when the node takes no new account and
+/// [`SdkError::AccountLimitReached`] when it says it takes no more accounts now (the kept records
+/// stay unconfirmed in both), [`SdkError::Transport`] if the node refuses for another reason or
+/// fails, [`SdkError::NotServedBack`] if a record read back differs from the one published,
+/// [`SdkError::OwnDeviceRemoved`] for a removed device, the errors of finishing the publication.
 pub(super) async fn send_kept_first_records<N: DirectoryNode>(
     profile: &Profile,
     directory: &mut DirectoryClient<N>,
@@ -214,7 +215,7 @@ pub(super) async fn send_kept_first_records<N: DirectoryNode>(
     directory
         .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
         .await
-        .map_err(first_publication_failure)?;
+        .map_err(first_identity_doc_failure)?;
     let permit = profile.refuse_sending_when_removed()?;
     directory
         .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)

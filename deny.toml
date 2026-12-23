@@ -12,8 +12,10 @@ all-features = true
 
 [advisories]
 # RustSec database, fetched read-only into $CARGO_HOME/advisory-dbs.
-# Vulnerabilities always fail. Unmaintained crates fail only when a workspace
-# crate depends on them directly (transitive ones are for upstream to fix).
+# Vulnerabilities always fail, for every package that comes from a registry. A copy in vendor/ is a path package
+# with no source, and cargo-deny matches no advisory against it: `just deny` checks the release behind each copy
+# in a run of its own, over vendor/released.json, with this same section. Unmaintained crates fail only when a
+# workspace crate depends on them directly (transitive ones are for upstream to fix).
 unmaintained = "workspace"
 yanked = "warn"
 # An ignore entry that no longer matches the lock fails the check, so it goes

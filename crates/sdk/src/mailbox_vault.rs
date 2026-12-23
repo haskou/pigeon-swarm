@@ -21,19 +21,25 @@ use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     admission_tokens::HeldAdmission,
-    database::Database,
+    database::{Database, Transaction},
     error::StoreError,
-    own_mailboxes::{self, OwnMailbox},
+    own_mailboxes::{self, AcceptedVersion, OwnMailbox},
     rotation_mark,
 };
 
 use crate::{error::SdkError, identifiers::NetworkId};
 
 mod own_grant;
+mod proven_node;
 mod send_permit;
 
-pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault, mailbox_node};
+pub(crate) use own_grant::{
+    OwnMailboxGrant, is_registered_at, load_own_mailbox_or_fault, mailbox_node,
+};
 pub(crate) use pigeon_key_protection::handle::mailbox::FIRST_REGISTRATION_VERSION;
+#[cfg(test)]
+pub(crate) use proven_node::tests::RegisteredAt;
+pub(crate) use proven_node::{ProvenNode, peer_id_of, same_node};
 pub use send_permit::SendPermit;
 
 /// The mailbox keys of this device, in the sealed store.
@@ -83,9 +89,10 @@ pub(crate) trait MailboxVault {
     /// failures.
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError>;
 
-    /// The registration version of `mailbox` that the node at `node_address`
-    /// accepted, as far as this device recorded it, or `None` when none was
-    /// (never registered there, or a crash before the record was written).
+    /// The registration version of `mailbox` that the node of `node_peer_id`
+    /// accepted, as far as this device recorded it, with the address recorded
+    /// beside it, or `None` when none was (never registered there, or a crash
+    /// before the record was written).
     ///
     /// It decides whether a start registers again: a fresh signature over a
     /// version the node holds is other bytes, which the node refuses, so a
@@ -100,17 +107,27 @@ pub(crate) trait MailboxVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError>;
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError>;
 
-    /// Records that the node at `node_address` accepted the current
-    /// registration version of `mailbox`.
+    /// Records that `node` accepted the current registration version of
+    /// `mailbox`.
     ///
     /// # Errors
     /// [`StoreError::BackendFault`], [`MailboxError::OwnMailboxNotStored`] for a mailbox
     /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
     /// one that was held in memory).
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError>;
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError>;
+
+    /// Records that `node`, which holds the current registration version of
+    /// `mailbox`, is reached at another address now: the grants of the version
+    /// name that one (ADR 0021 section 2.3). Nothing is registered.
+    ///
+    /// # Errors
+    /// [`MailboxError::OwnMailboxChanged`] when the record no longer says that
+    /// the node holds this version, and the errors of
+    /// [`MailboxVault::mark_registered`]. Nothing is written then.
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError>;
 
     /// The admission token held for the network of `mailbox` and the node of `issuer` (its
     /// `PeerId` as its handshake proved it), or `None`. A token that expired at `clock` is
@@ -195,13 +212,17 @@ impl MailboxVault for SharedVault {
     fn registered_version(
         &self,
         mailbox: &OwnMailbox,
-        node_address: &str,
-    ) -> Result<Option<u64>, StoreError> {
-        self.locked().registered_version(mailbox, node_address)
+        node_peer_id: &[u8],
+    ) -> Result<Option<AcceptedVersion>, StoreError> {
+        self.locked().registered_version(mailbox, node_peer_id)
     }
 
-    fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
-        self.locked().mark_registered(mailbox, node_address)
+    fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.locked().mark_registered(mailbox, node)
+    }
+
+    fn move_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
+        self.locked().move_registered(mailbox, node)
     }
 
     fn held_admission(
@@ -272,17 +293,18 @@ pub(crate) fn create_mailbox(
 }
 
 /// [`MailboxVault::rotate`] over a database and the root key handle of its
-/// profile.
+/// profile. `also` writes in the transaction of the rotation.
 ///
 /// # Errors
-/// As [`MailboxVault::rotate`].
+/// As [`MailboxVault::rotate`], and those of `also`. Nothing is written then.
 pub(crate) fn rotate_mailbox(
     database: &Database,
     key: &RootKeyHandle,
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
+    also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
 ) -> Result<OwnMailbox, StoreError> {
-    key.rotate_mailbox_with(database, mailbox, clock, |_, _| Ok(()))
+    key.rotate_mailbox_with(database, mailbox, clock, |transaction, _| also(transaction))
 }
 
 /// The rotation of one round of the revoke rotation (spec section 4.5.7; row
@@ -319,9 +341,9 @@ pub(crate) fn rotate_mailbox_for_round(
 pub(crate) fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
-    node_address: &str,
-) -> Result<Option<u64>, StoreError> {
-    own_mailboxes::registered_version(database, mailbox, node_address)
+    node_peer_id: &[u8],
+) -> Result<Option<AcceptedVersion>, StoreError> {
+    own_mailboxes::registered_version(database, mailbox, node_peer_id)
 }
 
 /// [`MailboxVault::mark_registered`] over a database. The record lives in
@@ -332,9 +354,9 @@ pub(crate) fn registered_version(
 pub(crate) fn mark_registered(
     database: &Database,
     mailbox: &OwnMailbox,
-    node_address: &str,
+    node: &ProvenNode,
 ) -> Result<(), StoreError> {
-    own_mailboxes::mark_registered(database, mailbox, node_address)
+    own_mailboxes::mark_registered(database, mailbox, node.peer_id(), node.address())
 }
 
 #[cfg(test)]

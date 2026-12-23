@@ -12,7 +12,9 @@
 //!   mailbox, the messages for each round, so a round that waits for its messages
 //!   never holds the registration of the next. It also remembers the devices whose
 //!   grant-only message a node took or refused at the current version, so a retry
-//!   never sends one twice.
+//!   never sends one twice. The run that tells of a change outside a round
+//!   (`send/fanout.rs`) waits on the same schedule, once for each network, and
+//!   leaves the next run where a silent node stopped it ([`FanOutProgress`]).
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -20,7 +22,9 @@ use std::{
 };
 
 use pigeon_core::rotation::rounds::DueRound;
-use pigeon_crypto::{account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey};
+use pigeon_crypto::{
+    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey, write_grant::GrantNode,
+};
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
@@ -152,17 +156,40 @@ struct WaitingMessages {
     cause: RotationRetryCause,
 }
 
-/// The rounds past their registration.
+/// The rounds past their registration, and the fan-out of a network that left somebody to tell.
 struct Messages {
     waiting: BTreeMap<RoundKey, WaitingMessages>,
     served: BTreeMap<NetworkId, Served>,
+    fan_outs: BTreeMap<NetworkId, RetryWait>,
 }
+
+/// What a grant of the own mailbox says: its registration version and the node it names.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::messenger) struct Told {
+    pub(in crate::messenger) version: u64,
+    pub(in crate::messenger) node: GrantNode,
+}
+
+/// What a fan-out of one network leaves for the next one.
+#[derive(Default)]
+pub(in crate::messenger) struct FanOutProgress {
+    /// The nodes that did not answer: none is asked again before the wait of the network is over.
+    pub(in crate::messenger) silent: BTreeSet<String>,
+    /// The account at which a silent node ended the run, and the grant it told of.
+    pub(in crate::messenger) stopped: Option<(Told, [u8; 32])>,
+    /// The key hashes of the other devices in the own list a node served last.
+    pub(in crate::messenger) siblings: Vec<[u8; 32]>,
+}
+
+/// The progress of every network, held by the fan-out in progress.
+type FanOuts = tokio::sync::Mutex<BTreeMap<NetworkId, FanOutProgress>>;
 
 /// The pacing of the rotation rounds of one messenger. While a round waits, a
 /// run passes it over with no request and reports the step it waits in.
 pub(in crate::messenger) struct RotationPacing {
     retry: RotationRegisterRetry,
     messages: Mutex<Messages>,
+    fan_out: FanOuts,
 }
 
 impl RotationPacing {
@@ -173,7 +200,9 @@ impl RotationPacing {
             messages: Mutex::new(Messages {
                 waiting: BTreeMap::new(),
                 served: BTreeMap::new(),
+                fan_outs: BTreeMap::new(),
             }),
+            fan_out: FanOuts::const_new(BTreeMap::new()),
         }
     }
 
@@ -231,7 +260,49 @@ impl RotationPacing {
     /// Ends every wait: the device was removed and tries nothing more.
     pub(in crate::messenger) fn end_every_wait(&self) {
         self.retry.end_every_wait();
-        self.messages().waiting.clear();
+        let mut messages = self.messages();
+        messages.waiting.clear();
+        messages.fan_outs.clear();
+    }
+
+    /// The one fan-out of this messenger at a time, or `None` while another one runs: a run of
+    /// the tick beside the one of the open would send every message twice.
+    pub(in crate::messenger) fn start_fan_out(
+        &self,
+    ) -> Option<tokio::sync::MutexGuard<'_, BTreeMap<NetworkId, FanOutProgress>>> {
+        self.fan_out.try_lock().ok()
+    }
+
+    /// Whether the fan-out of `network` waits for its next attempt at `clock`.
+    pub(in crate::messenger) fn fan_out_waits(
+        &self,
+        network: &NetworkId,
+        clock: &dyn Clock,
+    ) -> bool {
+        self.messages()
+            .fan_outs
+            .get_mut(network)
+            .is_some_and(|wait| !wait.is_over(clock.now()))
+    }
+
+    /// Records that a fan-out of `network` ended: with somebody `left` to tell it takes the next
+    /// wait of its schedule, else its wait ends.
+    pub(in crate::messenger) fn fan_out_ended(
+        &self,
+        network: &NetworkId,
+        left: bool,
+        clock: &dyn Clock,
+    ) {
+        let now = clock.now();
+        let mut messages = self.messages();
+        if !left {
+            messages.fan_outs.remove(network);
+        } else if let Some(wait) = messages.fan_outs.get_mut(network) {
+            wait.failed_again(now);
+        } else {
+            let wait = RetryWait::after_first_failure(now);
+            messages.fan_outs.insert(network.clone(), wait);
+        }
     }
 
     /// Whether the message of `recipient` had its turn for `version` of the

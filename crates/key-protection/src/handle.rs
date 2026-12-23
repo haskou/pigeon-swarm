@@ -35,7 +35,7 @@ use pigeon_store::{
     device_state::DeviceState,
     error::StoreError,
     private_prekeys::{self, HeldPrekeys},
-    received_grants::{self, GrantOutcome, ReceivedGrant, SenderDeviceAddress},
+    received_grants::{self, GrantOutcome, ReceivedGrant, SameNode, SenderDeviceAddress},
 };
 use zeroize::ZeroizeOnDrop;
 
@@ -193,8 +193,9 @@ impl RootKeyHandle {
         database: &Database,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
+        same_node: SameNode<'_>,
     ) -> Result<GrantOutcome, StoreError> {
-        received_grants::store(database, &self.root_key, sender, grant)
+        received_grants::store(database, &self.root_key, sender, grant, same_node)
     }
 
     /// Stores a write grant received from `sender`, inside `transaction`.
@@ -206,8 +207,9 @@ impl RootKeyHandle {
         transaction: &Transaction<'_>,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
+        same_node: SameNode<'_>,
     ) -> Result<GrantOutcome, StoreError> {
-        received_grants::store_in(transaction, &self.root_key, sender, grant)
+        received_grants::store_in(transaction, &self.root_key, sender, grant, same_node)
     }
 
     /// A value below `bound`, drawn with the hedge key of the profile for

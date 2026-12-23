@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pigeon_core::account::Account;
 use pigeon_core::handle_publication::{
-    HandleStep, IndexKeys, PublicationRefusal, PublicationState, Published,
+    HandleStep, HeldName, IndexKeys, PublicationRefusal, PublicationState, Published,
 };
 use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
@@ -58,6 +58,11 @@ fn wanted(text: &str, state: PublicationState) -> Published {
         name: name(text),
         state,
     }
+}
+
+/// `text` held under exactly the keys of the choice `state`.
+fn settled(text: &str, state: PublicationState) -> HeldName {
+    HeldName::new(name(text), state, state.keys()).unwrap()
 }
 
 /// A node double: what it was sent, in order, what it answers (`Stored` unless
@@ -233,7 +238,7 @@ fn the_first_name_in_state_three_signs_one_record_and_sends_it_under_both_keys()
     assert_eq!(kept.name_published_at(), Some(NOW));
     assert!(kept.pending().is_none());
     assert_eq!(
-        kept.current().unwrap().state,
+        kept.current().unwrap().found(),
         PublicationState::FindableByName
     );
 }
@@ -319,7 +324,7 @@ fn leaving_state_three_withdraws_only_the_name_key_entry() {
         (HandleKind::Withdrawal, 2)
     );
     assert_eq!(
-        scene.own().unwrap().current().unwrap().state,
+        scene.own().unwrap().current().unwrap().found(),
         PublicationState::FullHandleOnly
     );
 }
@@ -480,7 +485,7 @@ fn a_name_that_was_unpublished_is_published_again_without_the_rename_limit() {
     .unwrap();
     block_on(scene.publish(&mut node, &wanted("alice", PublicationState::NotPublished))).unwrap();
     assert_eq!(
-        scene.own().unwrap().current().unwrap().state,
+        scene.own().unwrap().current().unwrap().found(),
         PublicationState::NotPublished
     );
     block_on(scene.publish(
@@ -603,6 +608,7 @@ fn a_served_record_under_another_key_or_expired_is_dropped_and_the_highest_versi
 mod far_future;
 mod outcomes;
 mod renewal;
+mod withdrawal;
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
@@ -634,7 +640,7 @@ fn the_rename_time_is_a_day_after_the_name_and_a_time_ahead_of_the_clock_counts_
     let scene = Scene::new();
     let hold = |name_published_at| {
         OwnHandle::new(
-            Some(wanted("alice", PublicationState::FullHandleOnly)),
+            Some(settled("alice", PublicationState::FullHandleOnly)),
             name_published_at,
             1,
             None,

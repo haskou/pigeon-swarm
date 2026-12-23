@@ -442,12 +442,13 @@ fn record_registrations(
     secrets: &Secrets,
     loaded: &OwnMailbox,
 ) -> Result<(), StoreError> {
-    for ((network, node), record) in &secrets.registrations {
+    for ((network, node_peer_id), record) in &secrets.registrations {
         let names_loaded = network == loaded.network()
             && record.mailbox_id == loaded.mailbox_id()
-            && record.version == loaded.registration_version();
+            && record.accepted.version() == loaded.registration_version();
         if names_loaded {
-            own_mailboxes::mark_registered(database, loaded, node)?;
+            let address = record.accepted.address();
+            own_mailboxes::mark_registered(database, loaded, node_peer_id, address)?;
         }
     }
     Ok(())

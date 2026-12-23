@@ -49,8 +49,9 @@ impl Profile {
     /// [`SdkError::Transport`] when the address is no node address, names another peer id than
     /// the kept batch (a changed node id), cannot be reached, proves another peer id, or refuses
     /// a record for another reason (the state stays unconfirmed, and the answer never makes
-    /// anything signed); [`SdkError::RegistrationClosed`] when the node takes no new account (the
-    /// kept records stay unconfirmed);
+    /// anything signed); [`SdkError::RegistrationClosed`] when the node takes no new account and
+    /// [`SdkError::AccountLimitReached`] when it says it takes no more accounts now (the kept
+    /// records stay unconfirmed in both);
     /// [`SdkError::NotServedBack`] when a record read back differs.
     pub async fn resend_first_publication<C: DirectoryConnector>(
         &self,

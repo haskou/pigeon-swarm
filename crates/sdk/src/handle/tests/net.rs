@@ -178,8 +178,10 @@ impl Script {
         self.serves_names.store(true, Ordering::SeqCst);
     }
 
-    /// Directory connections are refused until [`Script::serve_list`] serves a list again.
+    /// Directory connections are refused until [`Script::serve_list`] or [`Script::serve_names`]
+    /// serves one again.
     pub(super) fn refuse_directory(&self) {
+        self.serves_names.store(false, Ordering::SeqCst);
         *self.served_list.lock().unwrap() = None;
     }
 
@@ -231,8 +233,8 @@ impl Drop for Net {
     }
 }
 
-/// A class U connection of [`Net`].
-pub(super) struct Own(Arc<Script>);
+/// A class U connection of [`Net`] and the address it was opened to.
+pub(super) struct Own(Arc<Script>, String);
 
 impl OwnMailboxNode for Own {
     fn register(
@@ -241,6 +243,10 @@ impl OwnMailboxNode for Own {
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        crate::scripted::peer_id_at(&self.1)
     }
 
     async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
@@ -339,7 +345,7 @@ impl NodeConnector for Net {
             !self.0.panics_on_connect.load(Ordering::SeqCst),
             "the connector panics on purpose"
         );
-        Ok(Own(Arc::clone(&self.0)))
+        Ok(Own(Arc::clone(&self.0), address.to_owned()))
     }
 
     fn connect_outbound(

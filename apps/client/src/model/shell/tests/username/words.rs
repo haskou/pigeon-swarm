@@ -18,7 +18,7 @@ const SPANISH: &str = concat!(
 );
 
 /// The English words: the id of the message and its text.
-const IN_ENGLISH: [(&str, &str); 15] = [
+const IN_ENGLISH: [(&str, &str); 23] = [
     (
         "first-run-names-body",
         "You can change both names later in the settings, in My account.",
@@ -79,10 +79,42 @@ const IN_ENGLISH: [(&str, &str); 15] = [
         "shell-home-not-published-text",
         "This device has no published username. People can still add you with your contact card.",
     ),
+    (
+        "username-not-admitted-title",
+        "Your node did not take this change",
+    ),
+    (
+        "username-not-admitted-text",
+        "Your node takes no new accounts now, or it does not serve this network. The name you chose is not the reason. Ask the owner of the node, or use another node. Your full username may already be published.",
+    ),
+    (
+        "username-name-kept-title",
+        "Your node does not allow this name",
+    ),
+    (
+        "username-name-kept-text",
+        "Nobody can publish { $name } on this node now. Choose another name.",
+    ),
+    (
+        "username-not-accepted-text",
+        "Something in the change did not pass the checks of your node. Try again. If that does not help, ask the owner of the node. Part of the change may already be published.",
+    ),
+    (
+        "username-time-refused-text",
+        "Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published.",
+    ),
+    (
+        "username-withdraw-kept-title",
+        "Your username may still be found",
+    ),
+    (
+        "username-withdraw-kept-text",
+        "Your node did not take back { $name }, because it does not allow this name now. People may still find you by it for up to three months. Ask the owner of the node.",
+    ),
 ];
 
 /// The Spanish words: the id of the message and its text.
-const IN_SPANISH: [(&str, &str); 15] = [
+const IN_SPANISH: [(&str, &str); 23] = [
     (
         "first-run-names-body",
         "Puedes cambiar los dos nombres más adelante en los ajustes, en Mi cuenta.",
@@ -143,6 +175,35 @@ const IN_SPANISH: [(&str, &str); 15] = [
         "shell-home-not-published-text",
         "Este dispositivo no tiene ningún nombre de usuario publicado. La gente aún puede añadirte con tu tarjeta de contacto.",
     ),
+    (
+        "username-not-admitted-title",
+        "Tu nodo no aceptó este cambio",
+    ),
+    (
+        "username-not-admitted-text",
+        "Tu nodo no acepta ahora cuentas nuevas, o no da servicio a esta red. El nombre que elegiste no es el motivo. Pregunta al propietario del nodo o usa otro nodo. Puede que tu nombre de usuario completo ya esté publicado.",
+    ),
+    ("username-name-kept-title", "Tu nodo no permite este nombre"),
+    (
+        "username-name-kept-text",
+        "Nadie puede publicar ahora { $name } en este nodo. Elige otro nombre.",
+    ),
+    (
+        "username-not-accepted-text",
+        "Algo del cambio no pasó las comprobaciones de tu nodo. Vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo. Puede que una parte del cambio ya esté publicada.",
+    ),
+    (
+        "username-time-refused-text",
+        "Comprueba que la fecha y la hora de este dispositivo son correctas y vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo. Puede que una parte del cambio ya esté publicada.",
+    ),
+    (
+        "username-withdraw-kept-title",
+        "Puede que aún te encuentren por tu nombre de usuario",
+    ),
+    (
+        "username-withdraw-kept-text",
+        "Tu nodo no retiró { $name }, porque ahora no permite este nombre. Puede que la gente aún te encuentre por él durante un máximo de tres meses. Pregunta al propietario del nodo.",
+    ),
 ];
 
 #[test]
@@ -161,6 +222,6 @@ fn the_words_that_state_what_people_may_find_are_kept_letter_for_letter() {
 
 #[test]
 fn both_languages_state_the_same_messages() {
-    let ids = |texts: [(&'static str, &'static str); 15]| texts.map(|(id, _)| id);
+    let ids = |texts: [(&'static str, &'static str); 23]| texts.map(|(id, _)| id);
     assert_eq!(ids(IN_ENGLISH), ids(IN_SPANISH));
 }

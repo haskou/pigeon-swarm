@@ -4,11 +4,15 @@
 
 use dioxus::prelude::*;
 
-use crate::components::untrusted::{MessageBody, Sentence, Untrusted, attr_sentence, attr_text};
+use crate::components::untrusted::{
+    MessageBody, Sentence, Untrusted, Written, attr_sentence, attr_text,
+};
+use crate::port::chat::MAX_MESSAGE_BYTES;
 use crate::test_probes::{DIRECTION_CONTROLS as CONTROLS, english, render, user};
 use crate::text::Part;
 use crate::text::arguments::Named;
 use crate::text::common::marker;
+use crate::text::cut::{ELEMENTS_PER_PIECE, LINES_PER_PIECE};
 use crate::text::names::{is_direction_control, plain_name};
 
 #[test]
@@ -19,11 +23,83 @@ fn a_name_is_an_isolated_text_node() {
 
 #[test]
 fn a_message_is_one_paragraph_per_line_with_its_own_direction() {
-    let html = render(|| rsx! { MessageBody { text: user("one\nhttps://planted.example\n") } });
+    let html = render(
+        || rsx! { MessageBody { text: user("one\nhttps://planted.example\n"), form: "more", onmore: |()| {} } },
+    );
     assert_eq!(
         html,
         "<div class=\"message-body\"><p dir=\"auto\">one</p><p dir=\"auto\">https://planted.example</p><p dir=\"auto\"></p></div>"
     );
+}
+
+#[test]
+fn a_message_of_the_largest_size_with_only_line_feeds_draws_a_bounded_number_of_elements() {
+    let html = render(
+        || rsx! { MessageBody { text: user(&"\n".repeat(MAX_MESSAGE_BYTES)), form: "more", onmore: |()| {} } },
+    );
+    // The box of the client under the text is no part of the body.
+    let (body, _) = html.split_once("<form").expect("the box is there");
+    let elements = body.matches("<div").count() + body.matches("<p ").count();
+    assert!(elements <= ELEMENTS_PER_PIECE, "{elements} elements");
+}
+
+/// The text of each paragraph of `html`.
+fn paragraphs(html: &str) -> Vec<&str> {
+    html.split("<p dir=\"auto\">")
+        .skip(1)
+        .map(|rest| rest.split("</p>").next().unwrap_or_default())
+        .collect()
+}
+
+/// The paragraphs of the first `pieces` pieces of the message `text`.
+fn paragraphs_of(text: &str, pieces: usize) -> Vec<String> {
+    let text = user(text);
+    let html = render(move || {
+        rsx! { MessageBody { text: text.clone(), pieces, form: "more", onmore: |()| {} } }
+    });
+    let body = html.split("<form").next().unwrap_or_default();
+    paragraphs(body).into_iter().map(str::to_owned).collect()
+}
+
+/// Texts with empty lines, and the text of each paragraph they are drawn in.
+const EMPTY_LINES: [(&str, &[&str]); 6] = [
+    ("a\n\n\nb", &["a", "\n", "\n", "b"]),
+    ("\na", &["\n", "a"]),
+    ("a\n", &["a", ""]),
+    ("a\n\n", &["a", "\n", ""]),
+    ("\n\n", &["\n", "\n", ""]),
+    ("", &[""]),
+];
+
+#[test]
+fn an_empty_line_of_a_message_has_a_line_feed_as_its_text_but_not_the_last_line() {
+    for (text, drawn) in EMPTY_LINES {
+        assert_eq!(paragraphs_of(text, 1), drawn, "{text:?}");
+    }
+}
+
+#[test]
+fn an_empty_line_of_a_short_text_is_drawn_as_one_of_a_message() {
+    for (text, drawn) in EMPTY_LINES {
+        let html = render(move || rsx! { Written { text: user(text) } });
+        assert_eq!(paragraphs(&html), drawn, "{text:?}");
+    }
+}
+
+#[test]
+fn an_empty_line_that_ends_a_piece_is_drawn_the_same_before_and_after_the_next_press() {
+    let before = "a line\n".repeat(LINES_PER_PIECE - 1);
+    let mut drawn = vec!["a line"; LINES_PER_PIECE - 1];
+    drawn.push("\n");
+    let goes_on = format!("{before}\nafter");
+    assert_eq!(paragraphs_of(&goes_on, 1), drawn);
+    // The text ends with the line feed that ended the piece.
+    let ends = format!("{before}\n");
+    assert_eq!(paragraphs_of(&ends, 1), drawn);
+    for (text, last) in [(goes_on, "after"), (ends, "")] {
+        let all = [drawn.as_slice(), &[last]].concat();
+        assert_eq!(paragraphs_of(&text, 2), all, "{last:?}");
+    }
 }
 
 /// The sentence "Not built yet: `name`" with the name at its place.

@@ -124,5 +124,5 @@ pub(super) async fn read_own_entry<N: UsernameNode>(
         IndexKind::Name => read_name_key(node, network, key).await?.records,
     };
     let account_id = account.account_id().map_err(CoreError::from)?;
-    Ok(served_entry_of(&served, account_id.as_bytes()))
+    Ok(served_entry_of(&served, kind, account_id.as_bytes()))
 }

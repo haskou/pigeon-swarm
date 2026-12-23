@@ -29,9 +29,9 @@
 //! The node of the tests with a node is started by `e2e/harness/sdk_flow.sh
 //! --client` (flow F34), which gives it the busy request rate and room for the
 //! accounts of every test that shares it. To run one test by hand, start a node
-//! as that script does. The test of a node closed to new accounts starts that
-//! node itself, from the program that `PIGEON_NODE_BIN` names; the script sets
-//! it. On macOS they stop before the account is made: its
+//! as that script does. The tests of a node closed to new accounts and of a
+//! node with no room for one start that node themselves, from the program that
+//! `PIGEON_NODE_BIN` names; the script sets it. On macOS they stop before the account is made: its
 //! profile would put an item in the login keychain.
 //!
 //! The tests that open a profile fail with the `TargetRefused` state on a
@@ -83,6 +83,8 @@ use pigeon_test_support::files;
 #[path = "support/accounts.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod accounts;
+#[path = "chat_backend/away.rs"]
+mod away;
 #[path = "support/directory.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod directory;
@@ -1779,6 +1781,73 @@ fn a_username_refused_by_a_node_closed_to_new_accounts_says_so_and_not_the_clock
         panic!("what is held was not read");
     };
     assert!(held.is_none_or(|held| !held.is_published()));
+}
+
+/// Starts a node on the loopback `port` that takes up to `accounts` accounts.
+fn node_for(port: u16, accounts: &str) -> NodeProcess {
+    let identities = [
+        "--allow-new-identities",
+        "--max-identities",
+        accounts,
+        "--served-network",
+        "7075626c6963",
+    ];
+    NodeProcess::spawn_on_port(port, &[&MAILBOX_FLAGS[..], &identities].concat())
+}
+
+/// The node `full` again at its address, with what it holds, taking up to
+/// `accounts` accounts: what its owner does to make room.
+fn with_room(mut full: NodeProcess, port: u16, accounts: &str) -> NodeProcess {
+    full.stop();
+    // A node keeps its flags for a restart, so the new flags come from another
+    // one, which then starts again on the data of `full`.
+    let mut node = node_for(port, accounts);
+    node.stop();
+    let moved = files::remove_dir_all(node.data_dir())
+        .and_then(|()| files::rename(full.data_dir(), node.data_dir()));
+    assert!(moved.is_ok(), "{moved:?}");
+    node.restart();
+    node
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn an_account_refused_by_a_full_node_is_finished_there_once_the_owner_makes_room() {
+    let port = NodeProcess::free_port();
+    let full = node_for(port, "1");
+    let address = full.address();
+    // The one account that the node takes.
+    let first_dir = folder();
+    let first = start(first_dir.path());
+    let node = create(&first.first_run, &address);
+    assert_eq!(block_on(first.first_run.publish(&node)), Ok(()));
+    drop(first);
+
+    let dir = folder();
+    let backends = start(dir.path());
+    let node = create(&backends.first_run, &address);
+    assert_eq!(
+        block_on(backends.first_run.publish(&node)),
+        Err(PublishFailure {
+            fault: PublishFault::NodeFull,
+            left: AfterPublish::Unfinished(Unfinished::NotConfirmed { node: node.clone() }),
+        })
+    );
+    // "Try this node again" while it is still full.
+    assert_eq!(
+        block_on(backends.first_run.send_again(&node)),
+        Err(SendAgainFault::NotConfirmed(PublishFault::NodeFull))
+    );
+
+    let roomy = with_room(full, port, "2");
+    assert_eq!(roomy.address(), address, "it is the same node");
+    // The same press finishes the same account: nothing is made again.
+    let sent = block_on(backends.first_run.send_again(&node));
+    assert!(sent.is_ok(), "{sent:?}");
+    open_and_name(&backends.first_run, "Sam Rivera", &fresh_username());
+    assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
+    let opened = block_on(backends.chat.start());
+    assert!(opened.is_ok(), "{opened:?}");
 }
 
 /// `backends` finds `name`, adds the account and writes `text` to it; its key.

@@ -16,6 +16,7 @@ use crate::components::texts::texts;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::removed::{Outcome, Page, Removed, RemovedEffect, RemovedEvent};
+use crate::model::shell::MessageKey;
 use crate::port::chat::{AccountKey, StoredChats};
 use crate::port::first_run::Tier;
 use crate::removed_driver;
@@ -42,6 +43,8 @@ pub enum RemovedControl {
     Lock,
     /// "Show older messages".
     Older,
+    /// "Show more of it" under a message that is not drawn whole.
+    MoreText(MessageKey),
     /// "Show more contacts".
     More,
     /// The row of a contact.
@@ -49,7 +52,7 @@ pub enum RemovedControl {
 }
 
 impl RemovedControl {
-    /// Every control but the rows.
+    /// Every control but the rows and the ones under a message.
     pub const FIXED: [Self; 5] = [Self::Read, Self::Back, Self::Lock, Self::Older, Self::More];
 
     /// The id of the form of this control. A row has the id of its place in
@@ -62,7 +65,7 @@ impl RemovedControl {
             Self::Lock => Some("removed-lock"),
             Self::Older => Some("removed-older"),
             Self::More => Some("removed-more"),
-            Self::Chat(_) => None,
+            Self::MoreText(_) | Self::Chat(_) => None,
         }
     }
 
@@ -74,6 +77,7 @@ impl RemovedControl {
             Self::Back => RemovedEvent::BackPressed,
             Self::Lock => RemovedEvent::LockPressed,
             Self::Older => RemovedEvent::OlderPressed,
+            Self::MoreText(message) => RemovedEvent::MoreTextPressed(message),
             Self::More => RemovedEvent::MorePressed,
             Self::Chat(account) => RemovedEvent::ChatPressed(account),
         }

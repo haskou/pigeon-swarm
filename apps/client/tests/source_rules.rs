@@ -120,15 +120,21 @@ fn has_word(code: &str, word: &str) -> bool {
 }
 
 /// `true` when `code` sets the attribute or the prop `name`: the word, an
-/// optional closing quote, then a colon that is not a path separator.
+/// optional closing quote, then a colon that is not a path separator; or the
+/// word alone in a list of attributes (`a { href }`), which sets it from a
+/// variable of the same name.
 fn sets_attribute(code: &str, name: &str) -> bool {
     code.match_indices(name).any(|(at, _)| {
-        let before = code[..at].chars().next_back();
-        if before.is_some_and(is_word_part) {
+        let before = &code[..at];
+        if before.chars().next_back().is_some_and(is_word_part) {
             return false;
         }
-        let rest = code[at + name.len()..].trim_start_matches('"').trim_start();
-        rest.starts_with(':') && !rest.starts_with("::")
+        let after = &code[at + name.len()..];
+        let rest = after.trim_start_matches('"').trim_start();
+        let valued = rest.starts_with(':') && !rest.starts_with("::");
+        let alone =
+            before.trim_end().ends_with(['{', ',']) && after.trim_start().starts_with([',', '}']);
+        valued || alone
     })
 }
 
@@ -144,7 +150,7 @@ fn offenders(sources: &[Source], found: impl Fn(&Source) -> bool) -> Vec<&str> {
 /// Every event attribute of `dioxus-html` 0.7.10, and `onbeforeinput`, which
 /// the page script also serializes. The page script sends data
 /// with an event only once an element listens for its kind, so the kinds the
-/// client listens for are a closed list: the five in [`ALLOWED_EVENTS`].
+/// client listens for are a closed list: the six in [`ALLOWED_EVENTS`].
 const EVENT_ATTRIBUTES: &[&str] = &[
     "onabort",
     "onanimationend",
@@ -242,22 +248,36 @@ const EVENT_ATTRIBUTES: &[&str] = &[
 ];
 
 /// The kinds of event a page of the client may listen for.
-const ALLOWED_EVENTS: [&str; 5] = ["onsubmit", "ontoggle", "oncopy", "oncut", "onkeydown"];
+const ALLOWED_EVENTS: [&str; 6] = [
+    "onsubmit",
+    "ontoggle",
+    "oncopy",
+    "oncut",
+    "onkeydown",
+    "onvisible",
+];
 
 /// The one file that may set `onkeydown`: the dialog and the Escape scope. The
 /// page script of the copy sends only the Escape key, and this is where Escape
 /// is heard.
 const KEY_DOWN_FILE: &str = "components/dialog.rs";
 
-/// The files of `sources` that set `onkeydown` and are not [`KEY_DOWN_FILE`].
-fn key_down_outside_the_dialog(sources: &[Source]) -> Vec<&str> {
+/// The one file that may set `onvisible`: the end mark of a conversation, an
+/// empty element that reads one yes or no from the event.
+const VISIBLE_FILE: &str = "components/end_mark.rs";
+
+/// The kinds of event that one file may listen for, and that file.
+const HELD_EVENTS: [(&str, &str); 2] = [("onkeydown", KEY_DOWN_FILE), ("onvisible", VISIBLE_FILE)];
+
+/// The files of `sources` that set `name` and are not `file`.
+fn set_outside<'a>(sources: &'a [Source], name: &str, file: &str) -> Vec<&'a str> {
     offenders(sources, |source| {
-        source.path != KEY_DOWN_FILE && sets_attribute(&source.code, "onkeydown")
+        source.path != file && sets_attribute(&source.code, name)
     })
 }
 
 #[test]
-fn the_client_listens_only_for_submit_toggle_copy_cut_and_the_key_down_of_a_dialog() {
+fn the_client_listens_only_for_submit_toggle_copy_cut_the_key_of_a_dialog_and_the_end_mark() {
     let sources = sources();
     for name in EVENT_ATTRIBUTES {
         if ALLOWED_EVENTS.contains(name) {
@@ -266,8 +286,10 @@ fn the_client_listens_only_for_submit_toggle_copy_cut_and_the_key_down_of_a_dial
         let found = offenders(&sources, |source| sets_attribute(&source.code, name));
         assert!(found.is_empty(), "{name} is set in {found:?}");
     }
-    let found = key_down_outside_the_dialog(&sources);
-    assert!(found.is_empty(), "onkeydown is set in {found:?}");
+    for (name, file) in HELD_EVENTS {
+        let found = set_outside(&sources, name, file);
+        assert!(found.is_empty(), "{name} is set in {found:?}");
+    }
 }
 
 /// A source of the client with the text `code`.
@@ -280,37 +302,30 @@ fn planted(path: &str, code: &str) -> Source {
 }
 
 #[test]
-fn a_key_down_planted_in_a_screen_fails_the_rule_and_the_dialog_may_hold_it() {
-    // The control of the rule above: the scan sees a key listener where it is
-    // not allowed, and lets the dialog have it.
-    let line = "div { onkeydown: move |event| { event.stop_propagation(); } }";
-    for path in [
-        "screens/shell/planted.rs",
-        "screens/first_run/planted.rs",
-        "components/field.rs",
-    ] {
-        let sources = [planted(path, line)];
-        assert_eq!(key_down_outside_the_dialog(&sources), [path], "{path}");
+fn a_held_event_planted_in_a_screen_fails_the_rule_and_its_own_file_may_hold_it() {
+    // The control of the rule above: the scan sees such a listener where it is
+    // not allowed, and lets its one file have it.
+    for (name, file) in HELD_EVENTS {
+        let line = format!("div {{ {name}: move |event| {{ event.stop_propagation(); }} }}");
+        for path in [
+            "screens/shell/planted.rs",
+            "screens/first_run/planted.rs",
+            "components/field.rs",
+        ] {
+            let sources = [planted(path, &line)];
+            assert_eq!(set_outside(&sources, name, file), [path], "{name}");
+        }
+        assert_eq!(
+            set_outside(&[planted(file, &line)], name, file),
+            Vec::<&str>::new()
+        );
+        assert!(
+            sources()
+                .iter()
+                .any(|source| source.path == file && sets_attribute(&source.code, name)),
+            "{file} no longer sets {name}, so the rule above checks nothing"
+        );
     }
-    assert_eq!(
-        key_down_outside_the_dialog(&[planted(KEY_DOWN_FILE, line)]),
-        Vec::<&str>::new()
-    );
-    assert!(
-        sets_attribute(&code_of_the_dialog(), "onkeydown"),
-        "the dialog no longer sets onkeydown, so the rule above checks nothing"
-    );
-}
-
-/// The code of the dialog, from the real source.
-fn code_of_the_dialog() -> String {
-    sources()
-        .into_iter()
-        .find(|source| source.path == KEY_DOWN_FILE)
-        .map_or_else(
-            || panic!("no {KEY_DOWN_FILE} among the sources"),
-            |source| source.code,
-        )
 }
 
 /// The script the page runs in the webview, from the vendored copy of the
@@ -432,6 +447,15 @@ fn an_address_attribute_is_set_only_where_it_is_a_constant_of_the_program() {
         let found = offenders(&sources, |source| sets_attribute(&source.code, name));
         assert!(found.is_empty(), "{name} is set in {found:?}");
     }
+}
+
+#[test]
+fn an_address_planted_with_the_name_alone_fails_the_rule() {
+    // The control of the rule above, for the short form of an attribute.
+    let line = "let href = bio.text(); rsx! { a { href } }";
+    let sources = [planted("screens/shell/planted.rs", line)];
+    let found = offenders(&sources, |source| sets_attribute(&source.code, "href"));
+    assert_eq!(found, ["screens/shell/planted.rs"]);
 }
 
 /// `true` for a file that must stay plain Rust: no type of the UI runtime.
@@ -853,11 +877,11 @@ const SECRET_HOLDERS: [&str; 3] = ["SecretText", "PasswordEntry", "Carried"];
 
 #[test]
 fn the_text_of_a_secret_is_read_only_by_the_backend() {
-    // `SecretText` gives its text through these two calls and no other. The
+    // `SecretText` gives its text through these three calls and no other. The
     // scan cannot tell whose `as_str()` a call is, so a file that names a
-    // type that holds a secret makes neither call on anything.
+    // type that holds a secret makes none of these calls on anything.
     let sources = sources();
-    for call in ["as_bytes()", "as_str()"] {
+    for call in ["as_bytes()", "as_str()", "wiping_text()"] {
         let found = offenders(&sources, |source| {
             source.code.contains(call)
                 && SECRET_HOLDERS
@@ -1151,10 +1175,15 @@ fn a_line_comment_is_taken_out_and_a_string_is_kept() {
 }
 
 #[test]
-fn an_attribute_is_seen_as_a_name_and_as_a_quoted_name() {
+fn an_attribute_is_seen_as_a_name_as_a_quoted_name_and_alone() {
     assert!(sets_attribute("button { onclick: move |_| {} }", "onclick"));
     assert!(sets_attribute("button { \"onclick\": \"x()\" }", "onclick"));
     assert!(sets_attribute("div { style : \"color: red\" }", "style"));
+    assert!(sets_attribute("a { href }", "href"));
+    assert!(sets_attribute("a { class: \"x\",\n    href,\n}", "href"));
+    assert!(sets_attribute("a { href, \"text\" }", "href"));
+    assert!(!sets_attribute("a { href_of }", "href"));
+    assert!(!sets_attribute("a { {href(page)} }", "href"));
     assert!(!sets_attribute("let onclick_count = 1;", "onclick"));
     assert!(!sets_attribute("use style::Sheet;", "style"));
     assert!(!sets_attribute("fn restyle(a: u8) {}", "style"));

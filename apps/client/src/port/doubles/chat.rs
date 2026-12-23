@@ -201,6 +201,7 @@ pub(crate) const OWN: AccountKey = key(0xEE);
 pub(crate) fn me(name: &str, username: &str) -> Me {
     Me {
         account: OWN,
+        hex: hex(0xEE),
         name: Some(ContactName::chosen(name.to_owned())),
         username: Some(own_name(username, Findable::ByName)),
     }
@@ -299,6 +300,19 @@ pub(crate) fn profile(name: &str, bio: &str) -> ProfileView {
     }
 }
 
+/// The call of a double that never answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Waits {
+    /// Every call answers.
+    None,
+    /// `own_person`: a store that is still read.
+    Stored,
+    /// `page`: a history that is still read.
+    Page,
+    /// `start`: an open that is still running.
+    Start,
+}
+
 /// What a [`ChatDouble`] answers.
 #[derive(Debug, Clone)]
 pub(crate) struct ChatScript {
@@ -314,8 +328,8 @@ pub(crate) struct ChatScript {
     pub(crate) events: VecDeque<ChatEvent>,
     /// `next_event` waits forever once the queue is empty.
     pub(crate) hold: bool,
-    /// `start` never answers: an open that is still running.
-    pub(crate) hold_start: bool,
+    /// The call that never answers.
+    pub(crate) waits: Waits,
     /// The answer of `own_card`.
     pub(crate) card: Result<CardText, CardFault>,
     /// The answer of `search`.
@@ -389,7 +403,7 @@ impl ChatScript {
             chats: Ok(ChatPage::default()),
             events: VecDeque::new(),
             hold: false,
-            hold_start: false,
+            waits: Waits::None,
             card: Ok(CardText::new("02ab".to_owned())),
             search: Ok(vec![found(5, "ana")]),
             read: Ok(card_found(7)),

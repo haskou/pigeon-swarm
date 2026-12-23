@@ -9,7 +9,7 @@ use pigeon_core::error::CoreError;
 use pigeon_core::handle_publication::{
     HandleStep, HeldName, IndexKeys, PublicationState, held_entries_from, sign_step,
 };
-use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
+use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::handle_entry::HandleEntryRules;
 use pigeon_proto::directory::HandlePublishOutcome;
@@ -121,11 +121,12 @@ pub(super) struct Sent {
 }
 
 impl Profile {
-    /// Signs `step` as the next version and keeps it, with the choice it makes and
-    /// the keys a node may then hold, before anything is sent, in the place of a
-    /// step that is still kept. Returns the kept record. A name that is new
-    /// starts the rename clock here, so an answer lost on the wire still counts;
-    /// a refusal gives the time back ([`Profile::fold_answer`]).
+    /// Signs `step` as the next version and keeps it, with the choice it makes
+    /// and the keys a node may then hold, before anything is sent, in the place
+    /// of a step that is still kept: one signed record for each key of the
+    /// step, all of the one version. Returns the kept record. A name that is
+    /// new starts the rename clock here, so an answer lost on the wire still
+    /// counts; a refusal gives the time back ([`Profile::fold_answer`]).
     pub(super) fn keep_step(
         &self,
         account: &Account,
@@ -140,7 +141,7 @@ impl Profile {
             .checked_add(1)
             .ok_or(UsernameError::VersionExhausted)?;
         let before = own.and_then(OwnHandle::current);
-        // The record carries the latest of the clock, the floor (the last time a node held) and
+        // The records carry the latest of the clock, the floor (the last time a node held) and
         // the time of a kept step that it replaces, so a clock that went back within the skew
         // cannot make it expire before the record it replaces; the node's `Stale` check keeps
         // that safety property (spec 3.6.4). A floor later than the clock plus the skew is not
@@ -149,7 +150,7 @@ impl Profile {
         // raises nothing.
         let usable = UsableTimes::of(own, now, rules);
         let signed_at = usable.next(now);
-        let record = sign_step(account, step, network, version, signed_at)?;
+        let records = sign_step(account, step, network, version, signed_at)?;
         let introduces_name =
             step.kind == HandleKind::Entry && before.is_none_or(|held| *held.name() != step.name);
         let published_before = usable.name_published_at;
@@ -158,7 +159,7 @@ impl Profile {
         } else {
             published_before
         };
-        let mut pending = PendingStep::new(step.kind, step.keys, record, published_before)?;
+        let mut pending = PendingStep::new(records, published_before)?;
         if step.renews(before) {
             pending = pending.renewing()?;
         }
@@ -180,10 +181,11 @@ impl Profile {
         Ok(kept)
     }
 
-    /// Sends the kept step under each key it has not reached and writes what each
-    /// answer comes to into the store at once ([`Profile::fold_answer`]). A
-    /// withdrawal whose entry the node still serves stops here and stays kept, as
-    /// signed; so does any step whose request fails.
+    /// Sends, under each key the kept step has not reached, the record signed
+    /// for that key, and writes what each answer comes to into the store at
+    /// once ([`Profile::fold_answer`]). A withdrawal whose entry the node still
+    /// serves stops here and stays kept, as signed; so does any step whose
+    /// request fails.
     pub(super) async fn send_pending<N: UsernameNode>(
         &self,
         account: &Account,
@@ -195,14 +197,12 @@ impl Profile {
         let mut results = Vec::new();
         let mut served_at = None;
         while let Some(pending) = held.pending().cloned() {
-            let Some(kind) = pending.unsent().kinds().first().copied() else {
+            let Some((kind, record)) = pending.next_unsent() else {
                 break;
             };
             let name = held.current().map(HeldName::name).ok_or_else(malformed)?;
             let key = index_key(account, name, kind)?;
-            let outcome = node
-                .publish_handle(kind, network, key, pending.record())
-                .await?;
+            let outcome = node.publish_handle(kind, network, key, record).await?;
             let answer = if outcome.is_held() {
                 Answer::Held
             } else if pending.kind() == HandleKind::Withdrawal
@@ -318,11 +318,6 @@ pub(super) fn index_key(
     name: &HandleName,
     kind: IndexKind,
 ) -> Result<[u8; HANDLE_INDEX_KEY_BYTES], CoreError> {
-    let key = match kind {
-        IndexKind::FullHandle => {
-            HandleIndexKey::full_handle(name, &HandleSuffix::of(&account.account_id()?))
-        }
-        IndexKind::Name => HandleIndexKey::name(name),
-    };
+    let key = HandleIndexKey::of(kind, name, &account.account_id()?);
     Ok(*key.as_bytes())
 }

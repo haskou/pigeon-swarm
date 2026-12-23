@@ -26,7 +26,8 @@ use crate::port::chat::{AccountKey, ContactLine, Me, StoredRequests};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, shown_of};
 use crate::screens::shell::handlers::row_form;
-use crate::screens::shell::side::own_name;
+use crate::screens::shell::side::{name_or_you, own_name};
+use crate::screens::shell::stream::ChatStream;
 use crate::text::UserText;
 use crate::text::common::words as common;
 use crate::text::history::erase;
@@ -36,7 +37,7 @@ use crate::text::shell::{chat as chat_key, side};
 
 /// The page. `offsets` gives the local time of a stored message.
 pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Element {
-    let me = own_name(state.me.as_ref());
+    let me = name_or_you(state.me.as_ref());
     let own = state
         .me
         .as_ref()
@@ -48,7 +49,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
         Pane::Pick => rsx! { PickChat {} },
         Pane::Chat(chat, row) => rsx! {
             StoredChat {
-                shown: shown_of(&state.drawn(), offsets, &[], &[]),
+                shown: shown_of(&state.drawn(), offsets, &[], &[], chat),
                 chat: chat.clone(),
                 row: row.clone(),
                 me,
@@ -222,14 +223,18 @@ fn StoredChat(
     #[props(default)] own: Option<UserColour>,
 ) -> Element {
     let words = texts();
+    let reader = use_context::<Reader>();
+    let onmore = use_callback(move |message| reader.press(RemovedControl::MoreText(message)));
     let name = UserText::new(row.name.text().to_owned());
     let colour = UserColour::of(row.account.bytes());
-    let empty = shown.is_empty() && !chat.loading_newest && chat.fault.is_none();
+    let empty = shown.is_empty() && chat.is_known();
     rsx! {
         section { class: "conversation",
             ChatHead { row }
-            div { class: "chat-stream",
-                if chat.loading_older {
+            ChatStream { chat: chat.clone(),
+                if chat.is_reading() {
+                    p { class: "chat-older", "{words.plain(chat_key::LOADING)}" }
+                } else if chat.loading_older {
                     p { class: "chat-older", "{words.plain(chat_key::LOADING_OLDER)}" }
                 } else if chat.older().is_some() {
                     div { class: "chat-older",
@@ -247,7 +252,7 @@ fn StoredChat(
                 if empty {
                     p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                 }
-                Messages { shown, me, own, name, colour, retry: false, app_retries: false, sends: false }
+                Messages { shown, me, own, name, colour, retry: false, app_retries: false, sends: false, onmore }
             }
             div { class: "composer-area",
                 div { class: "read-end", role: "note",

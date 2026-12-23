@@ -7,12 +7,12 @@ use pigeon_platform::utc_offset::UtcOffset;
 use super::add::{flow, typed};
 use super::details::details;
 use super::variants::{ADD_FAULTS, CARD_FAULTS, FIND_FAULTS, NUMBER_FAULTS, PASTE_FAULTS, TRUSTS};
-use super::{Run, conversation, held, open, open_with, render};
+use super::{Run, conversation, held, open, open_with, render, requests};
 use crate::model::shell::{
     AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, Way,
 };
 use crate::port::chat::{Added, CardText, Trust};
-use crate::port::doubles::chat::ChatScript;
+use crate::port::doubles::chat::{ChatScript, Waits};
 use crate::port::doubles::chat::{added, card_found, found, held_only, key, me, number};
 use crate::port::first_run::Tier;
 use crate::text::Language;
@@ -204,6 +204,10 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
     states.extend(conversation::every_state());
     states.extend(add_states());
     states.extend(details_states());
+    let requests = requests::every_state().into_iter();
+    states.extend(requests.map(|(name, shell)| (format!("requests {name}"), shell)));
+    states.extend(super::alias::states());
+    states.extend(super::delete::states());
     states
 }
 
@@ -211,7 +215,7 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
 /// `opening` stays what it is.
 fn waiting() -> ChatScript {
     ChatScript {
-        hold_start: true,
+        waits: Waits::Start,
         ..held()
     }
 }

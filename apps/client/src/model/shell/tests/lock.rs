@@ -2,17 +2,13 @@
 //! Locking the app: the press, the refusals while the account closes, and the
 //! shell that is left when it is closed.
 
-use super::{moved, refused, report};
+use super::{moved, refused, report, user};
 use crate::model::shell::{
     Composer, Origin, OwnCard, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
 use crate::port::chat::{CardText, ChatEvent, HistoryFault, MessageText, SearchText, SendFault};
 use crate::port::doubles::chat::{contact, key};
-
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// A shell that holds what an unlocked account shows: the person, a contact,
 /// the own card, a message nobody could name, and a draft of a message.

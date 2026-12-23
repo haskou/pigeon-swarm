@@ -4,7 +4,7 @@
 //! call.
 
 use super::conversation::{chatting, listed};
-use super::{moved, op, refused, reload};
+use super::{moved, op, refused, reload, user};
 use crate::model::shell::{
     Alias, Main, Op, PortAnswer, Refusal, Removal, Shell, ShellEffect, ShellEvent, Unalias,
     UserEvent,
@@ -13,11 +13,6 @@ use crate::port::chat::{
     AliasFault, ChatEvent, ContactName, ContactPage, LinkState, LocalNameText,
 };
 use crate::port::doubles::chat::{contact, key, slice};
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The text `typed`, as the form sends it.
 fn typed(text: &str) -> LocalNameText {

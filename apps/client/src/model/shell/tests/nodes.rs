@@ -4,7 +4,7 @@
 //! whether to use a node that answered with another id.
 
 use super::conversation::listed;
-use super::{moved, refused};
+use super::{moved, refused, user};
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::{
     NodeCheck, NodeEntryState, Op, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
@@ -23,11 +23,6 @@ pub(super) const STORED: &str =
 /// The id another node answers with.
 const OTHER: &str = "12D3KooWOtherNodeOfATestNotTheSavedOne";
 
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
-
 /// The answer `answer`.
 fn port(answer: PortAnswer) -> ShellEvent {
     ShellEvent::Port(answer)
@@ -44,7 +39,7 @@ pub(super) fn saved() -> SavedNode {
 
 /// The operation `effect` carries.
 #[track_caller]
-fn op_of(effect: &ShellEffect) -> Op {
+pub(super) fn op_of(effect: &ShellEffect) -> Op {
     let (ShellEffect::ReadNode { op }
     | ShellEffect::ProbeNode { op, .. }
     | ShellEffect::ReachNode { op, .. }
@@ -81,7 +76,7 @@ pub(super) fn nodes_page_over(start: Shell, saved: Option<SavedNode>) -> (Shell,
 }
 
 /// The Nodes page after the entry node answered with `answer`.
-fn probed(answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>) -> Shell {
+pub(super) fn probed(answer: Result<crate::port::first_run::ReachedNode, NodeRefusal>) -> Shell {
     probed_over(listed(), answer)
 }
 
@@ -116,7 +111,7 @@ fn open_form(shell: &mut Shell) {
 }
 
 /// The form submitted with `typed`: the effect that reaches the node.
-fn submit(shell: &mut Shell, typed: &str) -> ShellEffect {
+pub(super) fn submit(shell: &mut Shell, typed: &str) -> ShellEffect {
     moved(
         shell,
         user(UserEvent::NodeSubmitted(NodeEntry::typed(typed.to_owned()))),
@@ -459,7 +454,7 @@ fn a_press_of_the_form_with_no_form_open_is_refused() {
 
 /// The page with the question about the new node open, and the node that
 /// answered.
-fn question() -> (Shell, crate::port::first_run::DifferentNode) {
+pub(super) fn question() -> (Shell, crate::port::first_run::DifferentNode) {
     let different = different_node(PLANTED_NODE_ID, OTHER);
     let shell = question_over(listed(), &different);
     (shell, different)

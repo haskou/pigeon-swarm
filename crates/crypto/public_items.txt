@@ -997,6 +997,7 @@ field identity_records::handle_entry::HandleEntryContext.network_id:&'a NetworkI
 field identity_records::handle_entry::HandleEntryContext.now:u64
 field identity_records::handle_entry::HandleEntryContext.received_under:&'a HandleIndexKey
 field identity_records::handle_entry::HandleEntryDraft.clock_now:u64
+field identity_records::handle_entry::HandleEntryDraft.index:IndexKind
 field identity_records::handle_entry::HandleEntryDraft.kind:HandleKind
 field identity_records::handle_entry::HandleEntryDraft.name:&'a HandleName
 field identity_records::handle_entry::HandleEntryDraft.network_id:&'a NetworkId
@@ -1062,6 +1063,7 @@ fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&Identity
 fn factor::derive_factor(source:&dyn FactorSource,locator:&KeyLocator)->Result<Factor,FactorError>
 fn handle::index_key::HandleIndexKey::full_handle(name:&HandleName,suffix:&HandleSuffix)->Self
 fn handle::index_key::HandleIndexKey::name(name:&HandleName)->Self
+fn handle::index_key::HandleIndexKey::of(kind:IndexKind,name:&HandleName,account:&AccountId)->Self
 fn handle::index_key::HandleSuffix::of(account:&AccountId)->Self
 fn handle::name::HandleName::as_bytes(&self)->&[u8]
 fn handle::name::HandleName::as_str(&self)->&str

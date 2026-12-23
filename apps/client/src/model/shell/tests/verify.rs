@@ -2,17 +2,13 @@
 //! The details of a contact and the comparison of the safety number. A
 //! contact is verified only when the answer of the port says so.
 
-use super::{moved, op, refused, reload, report};
+use super::{moved, op, refused, reload, report, user};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, ContactProfile, Details, Main, Number, Op, PortAnswer, Refusal,
     Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{ContactPage, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{added, contact, key, number};
-
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 fn typed(text: &str) -> TypedNumber {
     TypedNumber::new(text.to_owned())

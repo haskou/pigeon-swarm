@@ -42,6 +42,7 @@ use crate::model::first_run::{
     SeedGate, SeedShown, Session, Stage, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, Tier};
+use crate::screens::node_copy::pasteboard;
 
 pub mod cancel_dialog;
 pub mod check;
@@ -312,6 +313,7 @@ const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
 pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     let mut model = model;
     let backend = use_context::<BackendHandle>().0;
+    let pasteboard = pasteboard();
     // The place of the seed node. No signal, so writing it marks nothing
     // dirty; and no context value, so only this scope reaches it.
     let slot = use_hook(|| Rc::new(SeedSlot::empty()));
@@ -330,7 +332,16 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                 &slot,
                 &texts(),
             );
-            start(model, &backend, job);
+            match job {
+                Job {
+                    effect: Effect::CopyNodeId { op, id },
+                    ..
+                } => {
+                    let apply = move |event: Event| model.write().apply(event);
+                    spawn(driver::copy_node_id(pasteboard.as_ref(), op, id, apply));
+                }
+                job => start(model, &backend, job),
+            }
         }
     });
     let toggle = use_callback(move |which: Toggle| handlers::toggle(which, &mut model.write()));
@@ -338,12 +349,13 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     use_context_provider(|| flow);
 
     let words = texts();
-    let (stage, session, generation) = {
+    let (stage, session, generation, copy) = {
         let state = model.read();
         (
             state.stage().clone(),
             state.session().clone(),
             state.forms().value(),
+            state.node_copy().cloned(),
         )
     };
     // Copy and Cut of the whole page, while a seed is on screen. The event
@@ -368,7 +380,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                     match stage {
                         Stage::Welcome(state) => rsx! { welcome::WelcomeView { state } },
                         Stage::ExistingAccount => rsx! { existing::ExistingView {} },
-                        Stage::Node(state) => rsx! { node::NodeView { state } },
+                        Stage::Node(state) => rsx! { node::NodeView { state, copy } },
                         Stage::Protect(state) => rsx! {
                             protect::ProtectView { state, generation, offered: session.offered_tier() }
                         },
@@ -379,7 +391,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::SeedShown(state) => seed_shown::seed_shown_view(state, flow, slot.node()),
                         Stage::CheckNotes(state) => rsx! { check::CheckView { state, generation } },
                         Stage::Mismatch(state) => rsx! { mismatch::MismatchView { state } },
-                        Stage::Finishing(state) => rsx! { finishing::FinishingView { state } },
+                        Stage::Finishing(state) => rsx! { finishing::FinishingView { state, copy } },
                         Stage::Names(state) => rsx! { names::NamesView { state } },
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
                         Stage::Unlock(unlock) => rsx! {

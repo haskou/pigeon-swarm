@@ -15,7 +15,7 @@
 //! accepted node and "Back" differ (see [`NodeFor`]).
 
 use super::{Effect, Next, Protect, Refusal, Session, Stage, Step, Unlock, UnlockState, Welcome};
-use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode, SavedNode};
+use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode};
 
 /// Where a node form is, so an answer finds the screen that asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +163,21 @@ impl NodeForm {
                     Err(Refusal::Unexpected)
                 }
             },
+        }
+    }
+
+    /// The id of the node that was reached, when the form shows all of it to be
+    /// compared.
+    #[must_use]
+    pub const fn id_to_compare(&self) -> Option<&NodeId> {
+        match &self.phase {
+            NodePhase::Reached(node) | NodePhase::Saving(node) if node.is_to_compare() => {
+                Some(node.id())
+            }
+            NodePhase::Typing { .. }
+            | NodePhase::Checking
+            | NodePhase::Reached(_)
+            | NodePhase::Saving(_) => None,
         }
     }
 

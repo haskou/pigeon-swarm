@@ -2,20 +2,25 @@
 //! The open of the chat runtime, in the order of the command-line client:
 //!
 //! 1. the re-check of the own device list starts, once (rule 34);
-//! 2. the rotation rounds that are due run to their end, before the inbox:
+//! 2. the own node is asked whether it answers, so a node that is away holds up
+//!    no other call of the library; one that goes away between the question and
+//!    step 4 still does;
+//! 3. the rotation rounds that are due run to their end, before the inbox:
 //!    a round makes the new write key of the mailbox first (rule 35);
-//! 3. the inbox opens, once; a retried open keeps the inbox it has;
-//! 4. the person and the first pages of the contact list and of the chats are
+//! 4. the inbox opens, once; a retried open keeps the inbox it has;
+//! 5. the person and the first pages of the contact list and of the chats are
 //!    read;
-//! 5. the inbox loop, the two ticks and the daily renewal of the own username
+//! 6. the inbox loop, the two ticks and the daily renewal of the own username
 //!    start, once.
 //!
-//! Steps 1 and 2 can be run again: a start that failed at step 3 is tried
-//! again from the top by the UI.
+//! Steps 1 to 4 can be run again: a start that found no node is tried again
+//! from the top by itself (`reopen`), and by the UI at any time.
 
 use std::time::Duration;
 
-use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles};
+use pigeon_sdk::{
+    Handle, HandleError, NetworkId, NetworkNodes, NodeRoles, ReceiverId, lowercase_hex,
+};
 
 use super::super::connector;
 use super::account::Account;
@@ -23,35 +28,58 @@ use super::calls::{base, roles_of};
 use super::chats::read_chats;
 use super::list::read_contacts;
 use super::mapping::start_fault;
+use super::own_node::NotItself;
+use super::reopen::{Place, press};
 use super::retry::Outbox;
 use super::session::{LastRenewal, SharedState};
 use super::timing::RENEWAL_CHECK;
 use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
-    AccountKey, ContactName, ListFault, Me, NodeAnswer, StartFault, StartReport,
+    AccountHex, AccountKey, ContactName, ListFault, Me, NodeAnswer, StartFault, StartReport,
 };
 
 /// The port call `start`.
 pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFault> {
     let (handle, node) = base(shared).ok_or(StartFault::NotOpen)?;
-    let network = connector::public_network().ok_or(StartFault::Unclassified)?;
-    let roles = roles_of(&node).ok_or(StartFault::Unclassified)?;
-    let rid = begin(shared, &handle, &network, &roles, &node).await?;
+    let Some(place) = place_of(node) else {
+        let fault = StartFault::Unclassified;
+        shared.borrow_mut().open_came_to(Some(fault));
+        return Err(fault);
+    };
+    let (state, account, at) = (std::rc::Rc::clone(shared), handle.clone(), place.clone());
+    let opened = move |rid| go_on(&state, &account, &at, rid);
+    let start = start_at(shared, &handle, &place);
+    press(shared, &handle, place.clone(), opened, start).await
+}
+
+/// Where the account of the node `node` opens.
+fn place_of(node: String) -> Option<Place> {
+    Some(Place {
+        network: connector::public_network()?,
+        roles: roles_of(&node)?,
+        node,
+    })
+}
+
+/// The start of the account `handle` at `place`.
+async fn start_at(
+    shared: &SharedState,
+    handle: &Handle,
+    place: &Place,
+) -> Result<StartReport, StartFault> {
+    let rid = begin(shared, handle, place).await?;
     let own = shared
         .borrow()
         .session
         .as_ref()
         .map(|session| session.own)
         .ok_or(StartFault::NotOpen)?;
-    let me = me(&handle, &network, own).await?;
-    let contacts = read_contacts(shared, &handle, None, 0)
+    let me = me(handle, &place.network, own).await?;
+    let contacts = read_contacts(shared, handle, None, 0)
         .await
         .map_err(start_fault_of_list)?;
-    let chats = read_chats(shared, &handle, None, 0).await;
-    if spawn_once(shared, &handle, &network, &roles, rid, tick::PERIOD) {
-        spawn_retries(shared, &handle);
-        spawn_renewals(shared, &handle, &network, &roles, RENEWAL_CHECK);
-    }
+    let chats = read_chats(shared, handle, None, 0).await;
+    go_on(shared, handle, place, rid);
     // The answer itself says the link is up; the loop reports each change.
     Ok(StartReport {
         me,
@@ -60,16 +88,41 @@ pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFaul
     })
 }
 
-/// Steps 1 to 3: the re-check, the due rotation rounds and the inbox. Gives
-/// the inbox.
+/// Step 6, once: `rid` is the inbox that opened.
+fn go_on(shared: &SharedState, handle: &Handle, place: &Place, rid: ReceiverId) {
+    let Place { network, roles, .. } = place;
+    if spawn_once(shared, handle, network, roles, rid, tick::PERIOD) {
+        spawn_retries(shared, handle);
+        spawn_renewals(shared, handle, network, roles, RENEWAL_CHECK);
+    }
+}
+
+/// Steps 1 to 4: the re-check, the question to the node, the due rotation
+/// rounds and the inbox. Gives the inbox.
 pub(super) async fn begin<A: Account>(
     shared: &SharedState<A>,
     account: &A,
-    network: &NetworkId,
-    roles: &NodeRoles,
-    node: &str,
+    place: &Place,
 ) -> Result<A::Inbox, StartFault> {
+    let Place {
+        network,
+        roles,
+        node,
+    } = place;
     recheck(shared, account, network, node).await?;
+    if let Err(why) = account.node_answers(node).await {
+        if why == NotItself::Another {
+            own_node::tell(shared, NodeAnswer::Another);
+        }
+        return Err(why.fault());
+    }
+    let opening = shared
+        .borrow()
+        .session
+        .as_ref()
+        .map(|session| std::rc::Rc::clone(&session.opening))
+        .ok_or(StartFault::NotOpen)?;
+    let _one_at_a_time = opening.lock().await;
     // A round that fails leaves its state for the next tick; the open goes on.
     let _ = account.run_due_rotations(network, roles).await;
     open_inbox(shared, account, network, roles).await
@@ -153,6 +206,7 @@ pub(super) async fn me(
         .map(ContactName::chosen);
     Ok(Me {
         account: own,
+        hex: AccountHex::new(lowercase_hex(own.bytes())),
         name,
         username,
     })

@@ -76,6 +76,7 @@ fn not_published_ids() -> Vec<&'static str> {
         PublishFault::Refused,
         PublishFault::NotServedBack,
         PublishFault::RegistrationClosed,
+        PublishFault::NodeFull,
         PublishFault::Unclassified,
     ] {
         ids.extend(ids_of(strings::finishing::publish_fault(fault)));

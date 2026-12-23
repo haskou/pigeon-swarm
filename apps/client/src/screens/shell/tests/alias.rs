@@ -11,7 +11,7 @@ use crate::port::chat::{AliasFault, ContactLine, ContactName, ContactPage, Local
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key, me};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
-use crate::test_probes::{assert_name_shows_text, escaped, marked_parts};
+use crate::test_probes::{assert_name_shows_text, declarations, escaped, marked_parts, rule_body};
 use crate::text::shell::alias as text;
 
 /// Every reason a save can fail.
@@ -28,6 +28,37 @@ const FAULTS: [AliasFault; 7] = [
 /// The details of Ada, not verified.
 fn on_ada() -> Shell {
     details(Trust::NotVerified, Number::Hidden, Check::Idle)
+}
+
+/// The states of the dialog, by name.
+pub(super) fn states() -> Vec<(String, Shell)> {
+    let with = key(1);
+    let asking = |fault| Alias::Asking { with, fault };
+    let mut dialogs = vec![
+        ("alias asking".to_owned(), asking(None)),
+        (
+            "alias saving".to_owned(),
+            Alias::Saving {
+                with,
+                op: Op::new(0),
+            },
+        ),
+    ];
+    for fault in FAULTS {
+        dialogs.push((format!("alias {fault:?}"), asking(Some(fault))));
+    }
+    dialogs
+        .into_iter()
+        .map(|(name, alias)| (name, over_ada(alias)))
+        .collect()
+}
+
+/// The dialog `alias` over the details of Ada, from where it opens.
+pub(super) fn over_ada(alias: Alias) -> Shell {
+    Shell {
+        alias: Some(alias),
+        ..on_ada()
+    }
 }
 
 /// Submits the alias form with `typed`.
@@ -119,7 +150,7 @@ fn the_field_holds_the_name_shown_now_and_has_the_focus() {
 #[test]
 fn a_contact_with_no_name_of_its_own_starts_with_an_empty_field() {
     let row = ContactLine {
-        name: ContactName::unnamed("ab".repeat(32)),
+        name: ContactName::unnamed(&"ab".repeat(32)),
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
@@ -459,5 +490,31 @@ fn a_failed_removal_keeps_the_name_and_says_why_in_words_of_its_own() {
         assert!(html.contains("Their own name"), "{fault:?}: {html}");
         assert!(html.contains(&say(text::REMOVE)), "{fault:?}: {html}");
         assert!(matches!(run.model().unalias, Unalias::Refused { .. }));
+    }
+}
+
+#[test]
+fn a_long_name_stays_inside_the_dialog() {
+    let long = "W".repeat(128);
+    let mut shell = open_with(me("Sam", "sam"), vec![contact(1, &long)], 0);
+    shell.main = Main::Contact(Details::of(key(1)));
+    let mut run = Run::at(shell);
+    assert!(run.press(ShellControl::SetAlias));
+    let html = run.html();
+    assert!(
+        html.contains(&format!(
+            "class=\"dialog-title\" id=\"dialog-title\">Alias for \u{2068}{long}\u{2069}<"
+        )),
+        "{html}"
+    );
+    // The name has no space: only this rule breaks it at the edge of its box.
+    // What is inside a dialog or the details inherits it.
+    let sheet = include_str!("../../../../assets/app.css");
+    for place in [".dialog-title", ".field-help", ".dialog-body", ".details"] {
+        let rule = rule_body(sheet, place).unwrap_or_default();
+        assert!(
+            declarations(&rule).contains(&"overflow-wrap: anywhere".to_owned()),
+            "{place}: {rule}"
+        );
     }
 }

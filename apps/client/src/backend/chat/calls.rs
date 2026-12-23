@@ -18,7 +18,7 @@ use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
 use super::account::Account;
 use super::session::{SharedState, key_of};
-use crate::port::chat::{AccountKey, ContactName};
+use crate::port::chat::{AccountKey, ContactName, shown_name};
 use crate::text::names::first_visible;
 
 /// The handle of the open account, for a call that only reads the profile, or
@@ -58,24 +58,6 @@ pub(super) async fn name_of(
     let signed_shows = signed.as_deref().and_then(first_visible).is_some();
     let username = if signed_shows { None } else { username().await };
     shown_name(signed.as_deref(), username.as_ref(), hex)
-}
-
-/// The name a row shows: the name the contact signed, else the username it
-/// was found by, else its hex `hex`. A signed name with no visible character
-/// (empty, white space, direction controls, zero width characters) is none.
-pub(super) fn shown_name(
-    signed: Option<&str>,
-    username: Option<&ContactName>,
-    hex: &str,
-) -> ContactName {
-    match (
-        signed.filter(|name| first_visible(name).is_some()),
-        username,
-    ) {
-        (Some(name), _) => ContactName::chosen(name.to_owned()),
-        (None, Some(username)) => username.clone(),
-        (None, None) => ContactName::unnamed(hex.to_owned()),
-    }
 }
 
 /// The name a row shows and the name the contact chose, from the name the

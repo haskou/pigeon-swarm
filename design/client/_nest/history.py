@@ -7,9 +7,10 @@ of every string drawn here; the English table in README.md is printed from it (`
 from flows import body, card, radio, shell as settings_shell
 from kit import F, IC, LINE, SP, T, X
 from msgreq import REQUESTS, detail, page, request_row
-from msgreq_copy import HIST
-from screens import (ALICE, DESK_W, rows_of, BRUNO_PIC, CHEN, DANA, avatar, btn, desktop, field, intro_card, mac_composer, mac_details, mac_header, mac_history, mac_menu,
-                     mac_messages, modal, note, scrim, who)
+from msgreq_copy import HIST, MESSAGE_STATES
+from new_messages import TODAY, YESTERDAY, alice, me, stream
+from screens import (ALICE, DESK_W, rows_of, BRUNO_PIC, CHEN, DANA, avatar, btn, day, desktop, empty_main, field, intro_card, mac_composer, mac_details, mac_header, mac_history, mac_menu,
+                     mac_messages, modal, note, scrim, state_row, who, with_first_row)
 
 ENGLISH, SPANISH = 0, 1
 MIN_ROWS, MAX_ROWS = "100", "100,000"   # RetentionSetting: MIN_RETENTION_ROWS and MAX_RETENTION_ROWS of pigeon-core
@@ -39,16 +40,16 @@ def above_composer(kid):
     return F("Refusal", kid, d="v", w="fill", pad=(0, 16, 8, 16))
 
 
-def delete_this():
-    return btn(t("HIST_ACTION_DELETE_THIS"), "neutral", True)
+def delete_this(lang=ENGLISH):
+    return btn(t("HIST_ACTION_DELETE_THIS", lang), "neutral", True)
 
 
-def delete_any():
-    return btn(t("HIST_ACTION_DELETE_ANY"), "neutral", True)
+def delete_any(lang=ENGLISH):
+    return btn(t("HIST_ACTION_DELETE_ANY", lang), "neutral", True)
 
 
-def keep_fewer():
-    return btn(t("HIST_ACTION_KEEP"), "neutral", True)
+def keep_fewer(lang=ENGLISH):
+    return btn(t("HIST_ACTION_KEEP", lang), "neutral", True)
 
 
 def details_with_history():
@@ -149,6 +150,19 @@ def requests_refused():
     return shell("Requests / accept refused, history full", [page(refused, *rows)], requests=3, panel=detail(REQUESTS[0]))
 
 
+def received(lang=ENGLISH):
+    """A received message that was shown once and not stored, because the history is full. The app keeps no time for it, so none is drawn."""
+    not_saved = MESSAGE_STATES["shell-chat-not-saved"][lang]
+    lines = lambda: stream(day(YESTERDAY[lang]), me("09:12", "Dinner tomorrow? I owe you one"), alice("09:30", "Yes please"), day(TODAY[lang]), alice("17:52", "Are we still on for six?"),
+                           me("17:55", "Yes! I am leaving now"), alice("18:03", "See you at six"), alice(" ", "Ring twice, the bell is weak", T(not_saved, "support", "text/3")))
+    shown = lambda name, title, first: desktop(name, [mac_header(), LINE(), lines(), above_composer(full_notice(t(title, lang), t("HIST_RECEIVED_TEXT", lang), first, keep_fewer(lang))), mac_composer()], 0,
+                                               mac=True, chats="all")
+    closed = desktop("History / received message not saved, chat not open", [empty_main()], 0, mac=True, chats="all", open_alice=False)
+    return [shown("History / received message not saved, chat full", "HIST_SEND_CHAT_TITLE", delete_this(lang)),
+            shown("History / received message not saved, history of the device full", "HIST_SEND_DEVICE_TITLE", delete_any(lang)),
+            with_first_row(closed, state_row("Alice Martin", ALICE, not_saved, "alert", "orange"))]
+
+
 def screens():
     sending = lambda name, notice: chat(name, above_composer(notice), typed=TYPED)
     chat_full = sending("History / send refused, chat full", full_notice(t("HIST_SEND_CHAT_TITLE"), t("HIST_SEND_CHAT_TEXT"), delete_this(), keep_fewer()))
@@ -173,16 +187,19 @@ def screens():
 
 
 def spanish_screens():
-    """The two dialogs in Spanish. They are not on the page `Full history`: Spanish lives only in `msgreq_copy.py` (the
-    language check of `just flows`), so `build.py --spanish <folder>` draws these two into a folder of its own."""
+    """The two dialogs and the received message in Spanish. They are not on the page `Full history`: Spanish lives only in `msgreq_copy.py` (the
+    language check of `just flows`), so `build.py --spanish <folder>` draws them into a folder of its own."""
     base = chat("History / delete history, Spanish", typed=None, panel=details_with_history(), overlay=scrim(delete_dialog(SPANISH)), header_open=True)
     keep = privacy("Settings / privacy, keep fewer messages, Spanish", keep=True, overlay=tall_scrim(keep_dialog(SPANISH)))
-    return rows_of([base, keep])
+    kept = received(SPANISH)
+    for frame in kept:
+        frame["name"] += ", Spanish"
+    return rows_of([base, keep], kept, pitch=1500)
 
 
 def all_screens():
     frames = screens()
-    return rows_of(frames[:4], frames[4:9], frames[9:13], frames[13:], pitch=1500)
+    return rows_of(frames[:4], frames[4:9], frames[9:13], frames[13:], received(), pitch=1500)
 
 
 if __name__ == "__main__":

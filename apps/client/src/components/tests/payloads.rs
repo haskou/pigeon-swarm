@@ -13,7 +13,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
 use crate::components::checkbox::Checkbox;
 use crate::components::chip::{Chip, ChipKind};
-use crate::components::code_box::CodeBox;
+use crate::components::code_box::{CodeBox, Help};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::Field;
@@ -21,7 +21,9 @@ use crate::components::gate::{GateText, GateTitle, StepLine};
 use crate::components::note::{Note, NoteKind};
 use crate::components::radio::RadioCard;
 use crate::components::secret_field::{SecretField, SecretShape};
-use crate::components::untrusted::{MessageBody, Sentence, Untrusted, attr_sentence, attr_text};
+use crate::components::untrusted::{
+    MessageBody, Sentence, Untrusted, Written, attr_sentence, attr_text,
+};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
 use crate::test_probes::{
@@ -82,6 +84,11 @@ fn the_label_of_a_button_shows_a_payload_as_text() {
 #[test]
 fn the_label_of_an_action_button_shows_a_payload_as_text() {
     slot(|label| rsx! { ActionButton { form: "back", kind: ButtonKind::Ghost, label } });
+}
+
+#[test]
+fn the_spoken_name_of_a_button_shows_a_payload_as_text() {
+    slot(|spoken| rsx! { Button { kind: ButtonKind::Neutral, label: msg("Copy"), spoken } });
 }
 
 #[test]
@@ -207,28 +214,28 @@ fn the_value_of_a_fact_shows_a_payload_as_text() {
 #[test]
 fn the_label_of_a_code_box_shows_a_payload_as_text() {
     slot(
-        |label| rsx! { CodeBox { label, value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: msg("Help") } },
+        |label| rsx! { CodeBox { label, value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: Help::Words(msg("Help")) } },
     );
 }
 
 #[test]
 fn the_code_of_a_code_box_shows_a_payload_as_text() {
     user_slot(
-        |value| rsx! { CodeBox { label: msg("Code"), value, spoken: user("A, B"), spoken_lang: "en", help: msg("Help") } },
+        |value| rsx! { CodeBox { label: msg("Code"), value, spoken: user("A, B"), spoken_lang: "en", help: Help::Words(msg("Help")) } },
     );
 }
 
 #[test]
 fn the_spoken_form_of_a_code_box_stays_inside_its_attribute() {
     user_slot(
-        |spoken| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken, spoken_lang: "en", help: msg("Help") } },
+        |spoken| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken, spoken_lang: "en", help: Help::Words(msg("Help")) } },
     );
 }
 
 #[test]
 fn the_help_of_a_code_box_shows_a_payload_as_text() {
     slot(
-        |help| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B"), spoken_lang: "en", help } },
+        |help| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B"), spoken_lang: "en", help: Help::Words(help) } },
     );
 }
 
@@ -254,7 +261,12 @@ fn an_untrusted_name_shows_a_payload_as_text() {
 
 #[test]
 fn a_message_shows_a_payload_as_text() {
-    user_slot(|text| rsx! { MessageBody { text } });
+    user_slot(|text| rsx! { MessageBody { text, form: "more", onmore: |()| {} } });
+}
+
+#[test]
+fn a_short_written_text_shows_a_payload_as_text() {
+    user_slot(|text| rsx! { Written { text } });
 }
 
 #[test]

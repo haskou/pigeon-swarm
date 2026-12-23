@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the double answers to the calls on a conversation.
 
-use super::{ChatCall, ChatDouble};
+use super::{ChatCall, ChatDouble, Waits};
 use crate::port::chat::{
     AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
     SendFault, SendOutcome, TalkPort, Told,
@@ -17,7 +17,11 @@ impl TalkPort for ChatDouble {
         if let Some(kept) = &self.kept {
             return Box::pin(std::future::ready(Ok(kept.page(account))));
         }
-        let answer = self.script.borrow().page.clone();
+        let script = self.script.borrow();
+        if script.waits == Waits::Page {
+            return Box::pin(std::future::pending());
+        }
+        let answer = script.page.clone();
         Box::pin(std::future::ready(answer))
     }
 

@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 
 use super::add::AddPhase;
 use super::contacts::heard_from;
+use super::cut::Cuts;
 use super::delivery::read_of;
-use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step, devices};
+use super::end::End;
+use super::{LOCAL_KEPT, Main, MessageKey, Refusal, Shell, ShellEffect, Step, Stored, devices};
 use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
     MessageText, RowKey, Told, Trust,
@@ -25,8 +27,14 @@ pub struct Conversation {
     /// The contact. Its row in the side column is the one source of its name,
     /// its trust and its route.
     pub with: AccountKey,
+    /// The number of its opening: the same contact opened again has another.
+    pub opening: u64,
     /// The messages read from the history, by place.
     pub lines: BTreeMap<HistoryPosition, Line>,
+    /// Whether its newest page was read, so no message means that there is none.
+    /// It counts as not read, again, while a message that was just stored has no
+    /// line here.
+    pub read: Stored,
     /// The newest page is being read.
     pub loading_newest: bool,
     /// An older page is being read.
@@ -37,6 +45,10 @@ pub struct Conversation {
     pub warned: bool,
     /// What is read after the delivery states of its first page.
     pub owed: Owed,
+    /// Whether its end is in view, and the messages that wait while it is not.
+    pub end: End,
+    /// How much of each long message is drawn.
+    pub cuts: Cuts,
 }
 
 /// A read that waits for the one in flight: one step asks the port once.
@@ -52,6 +64,8 @@ pub enum Owed {
 /// session only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalLine {
+    /// Its number among the messages kept for this session only.
+    pub number: u64,
     /// The text.
     pub text: MessageText,
 }
@@ -82,12 +96,16 @@ impl Conversation {
     pub const fn new(with: AccountKey) -> Self {
         Self {
             with,
+            opening: 0,
             lines: BTreeMap::new(),
+            read: Stored::Reading,
             loading_newest: true,
             loading_older: false,
             fault: None,
             warned: false,
             owed: Owed::Nothing,
+            end: End::new(),
+            cuts: Cuts::new(),
         }
     }
 
@@ -116,20 +134,32 @@ impl Conversation {
         }
     }
 
+    /// Whether its messages are being read for the first time.
+    #[must_use]
+    pub const fn is_reading(&self) -> bool {
+        matches!(self.read, Stored::Reading) && self.fault.is_none()
+    }
+
+    /// Whether the history was read, so a chat with no message is empty.
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self.read, Stored::Read) && self.fault.is_none()
+    }
+
     /// The place of the newest message read.
     pub(super) fn newest(&self) -> Option<HistoryPosition> {
         self.lines.keys().next_back().copied()
     }
 
-    /// Whether the newest page was read: it holds lines, or it was read and
-    /// is empty. A conversation whose first page is still being read, or
-    /// failed, has not.
+    /// Whether the newest page is here: it holds lines, or it was read, is empty
+    /// and is not being read again. Whether an empty chat may be called empty is
+    /// [`Self::is_known`].
     pub(super) fn read_newest(&self) -> bool {
         !self.lines.is_empty() || (!self.loading_newest && self.fault.is_none())
     }
 
     /// The message with the key `row`, when it is read.
-    pub(super) fn line(&self, row: RowKey) -> Option<&Line> {
+    pub(in crate::model) fn line(&self, row: RowKey) -> Option<&Line> {
         self.lines.values().find(|line| line.row == row)
     }
 
@@ -149,12 +179,17 @@ impl Conversation {
     }
 
     /// This conversation with the answer of the page asked with `older`, and
-    /// the own messages of [`Conversation::take_slice`].
+    /// the own messages of [`Conversation::take_slice`]. An older page that this
+    /// conversation did not ask for is refused: the opening before it asked, and
+    /// its answer says nothing about the newest page.
     pub(in crate::model) fn answered(
         &self,
         older: Option<HistoryPosition>,
         answer: Result<HistorySlice, HistoryFault>,
-    ) -> (Self, Vec<RowKey>) {
+    ) -> Result<(Self, Vec<RowKey>), Refusal> {
+        if older.is_some() && !self.loading_older {
+            return Err(Refusal::Unexpected);
+        }
         let mut next = self.clone();
         if older.is_some() {
             next.loading_older = false;
@@ -164,6 +199,7 @@ impl Conversation {
         let open = match answer {
             Ok(slice) => {
                 next.fault = None;
+                next.read = Stored::Read;
                 next.take_slice(slice)
             }
             Err(fault) => {
@@ -171,13 +207,15 @@ impl Conversation {
                 Vec::new()
             }
         };
-        (next, open)
+        Ok((next, open))
     }
 
     /// Takes the lines of `slice`. A reset slice replaces the lines: the
     /// places read before no longer hold. A message read before keeps its
-    /// newer delivery state. Gives the own messages that were not read before
-    /// and whose state can still change.
+    /// newer delivery state, and is held once, at the place read last: its key
+    /// names one element of the page. What was said of a message that a reset
+    /// slice does not bring goes with it. Gives the own messages that were not
+    /// read before and whose state can still change.
     pub(super) fn take_slice(&mut self, slice: HistorySlice) -> Vec<RowKey> {
         let last: BTreeMap<RowKey, Told> = self
             .lines
@@ -187,7 +225,9 @@ impl Conversation {
         if slice.reset {
             self.lines.clear();
             self.loading_older = false;
+            self.forget_end();
         }
+        let before = self.newest();
         let mut open = Vec::new();
         for mut line in slice.lines {
             if let Some(now) = line.delivery {
@@ -197,7 +237,19 @@ impl Conversation {
                     open.push(line.row);
                 }
             }
+            self.lines
+                .retain(|at, held| held.row != line.row || *at == line.at);
             self.lines.insert(line.at, line);
+        }
+        if slice.reset {
+            let lines = &self.lines;
+            self.cuts.keep(|one| match one {
+                MessageKey::Stored(row) => lines.values().any(|line| line.row == row),
+                MessageKey::Session(_) | MessageKey::Pending(_) => true,
+            });
+        }
+        if let Some(before) = before {
+            self.grown_after(before);
         }
         open
     }
@@ -231,13 +283,34 @@ impl Shell {
         self.local.get(&with).map_or(&[], Vec::as_slice)
     }
 
-    /// This shell with `line` kept as the newest message of `with` this
+    /// Those of them that are drawn in the open conversation `chat`.
+    #[must_use]
+    pub fn drawn_local(&self, chat: &Conversation) -> &[LocalLine] {
+        let lines = self.local_of(chat.with);
+        let drawn = lines.partition_point(|line| chat.draws_session(line.number));
+        lines.get(..drawn).unwrap_or(lines)
+    }
+
+    /// The number of the next message kept for this session only.
+    pub(super) const fn take_local(&mut self) -> u64 {
+        let number = self.next_local;
+        self.next_local = self.next_local.wrapping_add(1);
+        number
+    }
+
+    /// This shell with `text` kept as the newest message of `with` this
     /// device could not store.
-    pub(super) fn with_local(mut self, with: AccountKey, line: LocalLine) -> Self {
+    pub(super) fn with_local(mut self, with: AccountKey, text: MessageText) -> Self {
+        let number = self.take_local();
         let lines = self.local.entry(with).or_default();
-        lines.push(line);
+        lines.push(LocalLine { number, text });
         let extra = lines.len().saturating_sub(LOCAL_KEPT);
-        lines.drain(..extra);
+        let gone: Vec<u64> = lines.drain(..extra).map(|line| line.number).collect();
+        if let Some(chat) = self.chat_mut().filter(|chat| chat.with == with) {
+            chat.cuts
+                .keep(|one| !matches!(one, MessageKey::Session(number) if gone.contains(&number)));
+            chat.grown_by_session(number);
+        }
         self
     }
 
@@ -298,6 +371,14 @@ impl Shell {
         }
     }
 
+    /// The open conversation, to change it.
+    pub(super) const fn chat_mut(&mut self) -> Option<&mut Conversation> {
+        match &mut self.main {
+            Main::Conversation(chat) => Some(chat),
+            Main::Home | Main::Contact(_) | Main::Requests(_) => None,
+        }
+    }
+
     /// This shell with `chat` in the main pane.
     pub(super) fn with_chat(&self, chat: Conversation) -> Self {
         Self {
@@ -309,10 +390,13 @@ impl Shell {
     /// This shell with the conversation of `with` open and its newest page
     /// asked for.
     pub(super) fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
-        (
-            self.with_chat(Conversation::new(with)),
-            ShellEffect::LoadPage { with, older: None },
-        )
+        let opening = self.openings.wrapping_add(1);
+        let mut next = self.with_chat(Conversation {
+            opening,
+            ..Conversation::new(with)
+        });
+        next.openings = opening;
+        (next, ShellEffect::LoadPage { with, older: None })
     }
 }
 
@@ -392,7 +476,7 @@ pub(super) fn page_loaded(
         .filter(|chat| chat.with == with)
         .ok_or(Refusal::Unexpected)?;
     let first = older.is_none() && !chat.read_newest();
-    let (mut next, open) = chat.answered(older, answer);
+    let (mut next, open) = chat.answered(older, answer)?;
     if first && open.is_empty() {
         return Ok(devices::ask(shell.with_chat(next)));
     }
@@ -432,6 +516,6 @@ pub(super) fn received_not_saved(
     from: AccountKey,
     text: MessageText,
 ) -> (Shell, ShellEffect) {
-    let next = shell.clone().with_local(from, LocalLine { text });
+    let next = shell.clone().with_local(from, text);
     heard_from(&next, from)
 }

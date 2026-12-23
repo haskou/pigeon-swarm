@@ -6,6 +6,9 @@
 //! at once and from there to the account backend. Nothing else holds it: no
 //! model type, no signal, no prop.
 //!
+//! Not built yet: the restore of an account, which will bring a whole pasted
+//! seed here. No field takes one now.
+//!
 //! [`SecretText`] implements no `Debug`, `Display`, `Clone`, `PartialEq` and no
 //! `Default`, on purpose: a type that has it as a field cannot derive them, so
 //! a model type (which derives `Debug` and `Clone`) cannot hold one. Its text
@@ -49,6 +52,16 @@ impl SecretText {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// The wiping text itself, lent for one call: the clear of a pasted seed
+    /// (`backend/pasted_seed.rs`), which gives it to the platform call. Not
+    /// built yet: the restore that brings a pasted seed, so the running app
+    /// never gets here. [`Zeroizing`] can be printed and cloned, so the loan
+    /// goes nowhere else.
+    #[must_use]
+    pub(crate) const fn wiping_text(&self) -> &Zeroizing<String> {
+        &self.0
     }
 
     /// The text, copied out for a test double that proves where a planted

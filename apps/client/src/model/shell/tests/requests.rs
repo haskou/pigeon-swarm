@@ -664,6 +664,36 @@ fn a_refused_number_leaves_the_keys_changed_and_the_accept_off() {
 }
 
 #[test]
+fn any_press_ends_what_a_match_says_and_leaves_what_is_stored() {
+    for press in [
+        UserEvent::AddPressed,
+        UserEvent::SettingsPressed,
+        UserEvent::RequestDeletePressed,
+        UserEvent::RequestPressed(key(11)),
+    ] {
+        let (mut shell, op) = comparing();
+        moved(&mut shell, verified(op, 11, Ok(Trust::Verified)));
+        assert_eq!(chosen(&shell).check, Check::Done, "{press:?}");
+        moved(&mut shell, user(press.clone()));
+        assert_eq!(chosen(&shell).check, Check::Idle, "{press:?}");
+        assert_eq!(chosen(&shell).line.trust, RequestTrust::Compared);
+        assert!(chosen(&shell).may_accept(), "{press:?}");
+    }
+}
+
+#[test]
+fn a_comparison_answered_with_changed_keys_is_not_ended_when_the_list_says_compared() {
+    let (mut shell, op) = comparing();
+    moved(&mut shell, verified(op, 11, Ok(Trust::KeysChangedVerified)));
+    assert_eq!(chosen(&shell).line.trust, RequestTrust::KeysChanged);
+    assert_eq!(chosen(&shell).check, Check::Idle);
+    let compared = trusted(marta(), RequestTrust::Compared);
+    answered(&mut shell, Ok(request_list(vec![compared])));
+    assert_eq!(chosen(&shell).line.trust, RequestTrust::Compared);
+    assert_eq!(chosen(&shell).check, Check::Idle);
+}
+
+#[test]
 fn keys_that_change_again_after_a_match_drop_the_match() {
     let (mut shell, op) = comparing();
     moved(&mut shell, verified(op, 11, Ok(Trust::Verified)));

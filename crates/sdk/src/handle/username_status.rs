@@ -85,7 +85,9 @@ impl UsernameStatus {
 #[cfg(test)]
 mod tests {
     use pigeon_core::handle_publication::{HeldName, IndexKeys};
-    use pigeon_proto::handle_entry::{HandleEntry, HandleKind, HandleNameField, SignedHandleEntry};
+    use pigeon_proto::handle_entry::{
+        HandleEntry, HandleIndexKind, HandleKind, HandleNameField, SignedHandleEntry,
+    };
     use pigeon_proto::identity_records::{
         ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
         IDENTITY_PUBLIC_KEY_BYTES, NetworkId, POST_QUANTUM_SIGNATURE_BYTES, RecordSignature,
@@ -181,11 +183,12 @@ mod tests {
         );
     }
 
-    /// An entry record with zeroed keys and signatures: the store checks its encoding only.
+    /// An entry for the full-handle key with zeroed keys and signatures: the store checks its encoding only.
     fn record() -> Vec<u8> {
         SignedHandleEntry {
             fields: HandleEntry {
                 kind: HandleKind::Entry,
+                index: HandleIndexKind::FullHandle,
                 name: HandleNameField::new(b"alice".to_vec()).unwrap(),
                 account_id: [0; ACCOUNT_ID_BYTES],
                 identity_public_key: [0; IDENTITY_PUBLIC_KEY_BYTES],
@@ -204,16 +207,7 @@ mod tests {
 
     #[test]
     fn a_kept_step_shows_as_pending() {
-        let step = PendingStep::new(
-            HandleKind::Entry,
-            IndexKeys {
-                full_handle: true,
-                name: false,
-            },
-            record(),
-            None,
-        )
-        .unwrap();
+        let step = PendingStep::new(vec![record()], None).unwrap();
 
         assert!(
             UsernameStatus::of(&held(Some(1), Some(step)), &account(), None, None)
@@ -265,10 +259,7 @@ mod tests {
 
     #[test]
     fn a_kept_renewal_is_told_apart() {
-        let entry = || {
-            let keys = PublicationState::FullHandleOnly.keys();
-            PendingStep::new(HandleKind::Entry, keys, record(), None).unwrap()
-        };
+        let entry = || PendingStep::new(vec![record()], None).unwrap();
         for (kept, pending, renewal) in [
             (None, false, false),
             (Some(entry()), true, false),

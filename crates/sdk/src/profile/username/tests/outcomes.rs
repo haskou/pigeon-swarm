@@ -9,10 +9,6 @@ use pigeon_proto::directory::HandleRefusedStep;
 use super::*;
 
 const STATE_3: PublicationState = PublicationState::FindableByName;
-const FULL: IndexKeys = IndexKeys {
-    full_handle: true,
-    name: false,
-};
 
 fn answer(kind: IndexKind, outcome: HandlePublishOutcome) -> KeyOutcome {
     KeyOutcome { kind, outcome }
@@ -41,7 +37,7 @@ fn refused_with(outcome: HandlePublishOutcome) -> (Scene, UsernameError) {
 
 fn assert_node_refused(outcome: HandlePublishOutcome) {
     let (scene, error) = refused_with(outcome);
-    let UsernameError::NodeRefused { held, refused } = error else {
+    let UsernameError::NodeRefused { held, refused, .. } = error else {
         panic!("not a node refusal: {error:?}");
     };
     assert_eq!(held, IndexKeys::NONE);
@@ -195,11 +191,14 @@ fn the_new_entry_waits_for_every_withdrawal_and_a_retry_sends_the_same_bytes() {
     let failed = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3)));
     assert!(matches!(failed, Err(UsernameError::Transport(_))));
     assert_eq!(node.sent.len(), 3);
-    let withdrawal = node.sent[2].2.clone();
+    let kept = scene.own().unwrap();
+    let (left, withdrawal) = kept.pending().unwrap().next_unsent().unwrap();
+    assert_eq!(left, IndexKind::Name);
     node.fail_on = None;
     block_on(scene.publish(&mut node, &wanted("alicia", STATE_3))).unwrap();
-    // The other withdrawal key got the same signed bytes, then the entry went.
+    // The name key got the withdrawal that was signed for it at first, then the entry went.
     assert_eq!(node.sent[3].2, withdrawal);
+    assert_ne!(node.sent[2].2, withdrawal);
     assert_eq!(scene.read(&node, 3).kind(), HandleKind::Withdrawal);
     assert_eq!(scene.read(&node, 4).name().as_str(), "alicia");
     assert_eq!(scene.own().unwrap().last_version(), 3);
@@ -299,7 +298,7 @@ fn a_full_new_name_key_stops_a_rename_before_the_first_withdrawal() {
     node.served.insert(scene.keys_of("alicia").1, junk(32));
     let sent = node.sent.len();
     let outcome = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3)));
-    let Err(UsernameError::NodeRefused { held, refused }) = outcome else {
+    let Err(UsernameError::NodeRefused { held, refused, .. }) = outcome else {
         panic!("not a refusal: {outcome:?}");
     };
     assert_eq!(held, IndexKeys::NONE);
@@ -706,4 +705,82 @@ fn a_search_reads_every_page_of_the_name_key() {
     records.extend(node.sent[1..].iter().map(|(_, _, record)| record.clone()));
     node.served.insert(name_key, records);
     assert_eq!(block_on(search(&scene, &mut node, "alice")).len(), 1);
+}
+
+/// Asserts that `error` gives `expected` as the username of the refused step to the program, and
+/// that its two texts, which end in logs, hold no username.
+#[track_caller]
+fn assert_names_only_in_its_field(error: &UsernameError, expected: &str) {
+    let UsernameError::NodeRefused { name, .. } = error else {
+        panic!("not a node refusal: {error:?}");
+    };
+    assert_eq!(name.as_str(), expected);
+    for text in [error.to_string(), format!("{error:?}")] {
+        for username in ["alice", "alicia"] {
+            assert!(!text.to_lowercase().contains(username), "{text}");
+        }
+    }
+}
+
+/// The withdrawal of `alice` waited, and the call that sends it goes on to `alicia`, whose name
+/// key is full: the refusal is about `alicia`.
+#[test]
+fn a_refusal_for_no_room_names_the_new_name_when_a_kept_withdrawal_went_first() {
+    let scene = Scene::new();
+    let mut node = Node::default();
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_3))).unwrap();
+    node.fail_on = Some(3);
+    let lost = block_on(scene.publish(&mut node, &wanted("alice", PublicationState::NotPublished)));
+    assert!(matches!(lost, Err(UsernameError::Transport(_))));
+    node.fail_on = None;
+    scene.move_clock(DAY);
+    node.served.insert(scene.keys_of("alicia").1, junk(32));
+
+    let error = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3))).unwrap_err();
+
+    assert!(
+        matches!(&error, UsernameError::NodeRefused { refused, .. }
+            if *refused == [answer(IndexKind::Name, HandlePublishOutcome::KeyFull)]),
+        "{error:?}"
+    );
+    assert_eq!(node.sent.len(), 4, "the withdrawal of alice was sent");
+    assert_names_only_in_its_field(&error, "alicia");
+}
+
+#[test]
+fn a_refusal_of_the_withdrawal_in_a_rename_names_the_old_name() {
+    let scene = Scene::new();
+    let mut node = Node::default();
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_3))).unwrap();
+    serve(&mut node, 0);
+    scene.move_clock(DAY);
+    node.answers = [HandlePublishOutcome::KeyFull].into();
+
+    let error = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3))).unwrap_err();
+
+    assert_names_only_in_its_field(&error, "alice");
+}
+
+/// The `Debug` text says what happened and at which key, and marks that the username is left out.
+#[test]
+fn the_debug_text_of_an_error_names_the_failure_and_leaves_out_the_username_of_the_step() {
+    let (_, error) = refused_with(HandlePublishOutcome::KeyFull);
+    assert_eq!(
+        format!("{error:?}"),
+        "NodeRefused { held: IndexKeys { full_handle: false, name: false }, \
+         refused: [KeyOutcome { kind: FullHandle, outcome: KeyFull }], .. }"
+    );
+    let stopped = UsernameError::RenameIncomplete {
+        held: IndexKeys::NONE,
+        refused: vec![answer(IndexKind::Name, HandlePublishOutcome::ShareFull)],
+    };
+    assert_eq!(
+        format!("{stopped:?}"),
+        "RenameIncomplete { held: IndexKeys { full_handle: false, name: false }, \
+         refused: [KeyOutcome { kind: Name, outcome: ShareFull }] }"
+    );
+    let clock = UsernameError::Clock(CryptoError::ClockBeforeEpoch);
+    assert_eq!(format!("{clock:?}"), "Clock(ClockBeforeEpoch)");
+    let used_up = UsernameError::VersionExhausted;
+    assert_eq!(format!("{used_up:?}"), "VersionExhausted");
 }

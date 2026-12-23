@@ -19,6 +19,7 @@ use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
@@ -26,7 +27,7 @@ use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::Line;
 use crate::model::shell::strings::add::{FindPlaced, find_fault, fingerprint, paste_fault};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, OwnCard, Way};
+use crate::model::shell::{AddFlow, AddPhase, OwnCard, Way};
 use crate::port::chat::{Found, SearchText};
 use crate::screens::first_run::NoticeBox;
 use crate::text::arguments::CountedNamed;
@@ -34,12 +35,14 @@ use crate::text::common::words as common;
 use crate::text::shell::{add as text, trust};
 use crate::text::{Message, Named, UserText};
 
-/// The add flow `flow`, with the own card `card` beside it.
+/// The add flow `flow`, with the own card `card` beside it. `own` is the own
+/// name as a contact sees it.
 #[component]
-pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
+pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let actions = actions(&flow.phase);
+    let adding = flow.phase.is_adding();
     rsx! {
         Dialog {
             title: words.plain(text::TITLE),
@@ -68,7 +71,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
                             }
                         },
                         AddPhase::Added { added, check } => rsx! {
-                            AddedView { added, check }
+                            AddedView { added, check, own }
                         },
                         phase => rsx! {
                             Ways { way: flow.way }
@@ -78,6 +81,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
                             }
                         },
                     }
+                    Doing { now: adding.then_some(Work::AddingContact) }
                 }
                 CardColumn { card }
             }
@@ -95,12 +99,12 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
 fn actions(phase: &AddPhase) -> Element {
     let words = texts();
     match phase {
-        AddPhase::Chosen { chosen, step, .. } => {
+        AddPhase::Chosen { chosen, .. } => {
             let name = UserText::new(chosen.username.text().to_owned());
             let label = words.attribute(text::ADD_NAMED, &Named, &[name]);
-            add_actions(label, *step)
+            add_actions(label, phase.is_adding())
         }
-        AddPhase::CardRead { step, .. } => add_actions(words.plain(text::ADD_CARD), *step),
+        AddPhase::CardRead { .. } => add_actions(words.plain(text::ADD_CARD), phase.is_adding()),
         AddPhase::Added { added, check } => {
             let name = UserText::new(added.contact.name.text().to_owned());
             let compare = offers_compare(*check, added.contact.trust)
@@ -138,8 +142,8 @@ fn back() -> &'static str {
     ShellControl::Back.form().unwrap_or_default()
 }
 
-/// Back, and the add labelled `label`, busy while it runs.
-fn add_actions(label: Message, step: AddStep) -> Element {
+/// Back, and the add labelled `label`, `busy` while it runs.
+fn add_actions(label: Message, busy: bool) -> Element {
     let back_label = texts().plain(common::BACK);
     rsx! {
         ActionButton { form: back(), kind: ButtonKind::Ghost, label: back_label }
@@ -147,7 +151,7 @@ fn add_actions(label: Message, step: AddStep) -> Element {
             form: ShellControl::AddConfirm.form().unwrap_or_default(),
             kind: ButtonKind::Primary,
             label,
-            busy: matches!(step, AddStep::Adding(_)),
+            busy,
         }
     }
 }

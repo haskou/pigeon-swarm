@@ -18,9 +18,9 @@ use crate::port::chat::Me;
 use crate::screens::first_run::NoticeBox;
 use crate::text::shell::home as key;
 
-/// The home. `empty` when the side column has no chat; the note of the
-/// username shows only when none is published, and not while a withdrawal waits
-/// for the node.
+/// The home. `empty` when the store said that there is no chat and no contact;
+/// the note of the username shows only when none is published, and not while a
+/// withdrawal waits for the node.
 #[component]
 pub fn Home(me: Option<Me>, empty: bool) -> Element {
     let words = texts();

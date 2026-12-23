@@ -23,11 +23,12 @@ fn the_debug_of_a_message_prints_its_length_only() {
 fn the_debug_of_a_name_prints_its_length_only() {
     for name in [
         ContactName::chosen(PLANTED.to_owned()),
-        ContactName::unnamed(PLANTED.to_owned()),
+        ContactName::unnamed(PLANTED),
     ] {
         let shown = format!("{name:?}");
-        assert!(!shown.contains(PLANTED), "{shown}");
-        assert!(shown.contains(&PLANTED.len().to_string()), "{shown}");
+        assert!(!shown.contains(name.text()), "{shown}");
+        assert!(!shown.contains("planted"), "{shown}");
+        assert!(shown.contains(&name.text().len().to_string()), "{shown}");
     }
 }
 
@@ -35,11 +36,31 @@ fn the_debug_of_a_name_prints_its_length_only() {
 fn the_debug_of_the_own_person_prints_no_name_and_no_username() {
     let me = Me {
         account: AccountKey::new([0xAB; 32]),
+        hex: AccountHex::new("ab".repeat(32)),
         name: Some(ContactName::chosen(PLANTED.to_owned())),
         username: Some(own_name(&format!("{PLANTED}-user"), Findable::ByName)),
     };
     let shown = format!("{me:?}");
     assert!(!shown.contains(PLANTED), "{shown}");
+}
+
+#[test]
+fn a_contact_sees_the_display_name_else_the_published_username_else_the_short_account() {
+    let own = |name: Option<&str>, findable| Me {
+        account: AccountKey::new([0x0A; 32]),
+        hex: AccountHex::new("0a".repeat(32)),
+        name: name.map(|name| ContactName::chosen(name.to_owned())),
+        username: Some(own_name("sam", findable)),
+    };
+    let seen = |me: &Me| me.name_for_contacts().text().to_owned();
+    assert_eq!(seen(&own(Some("Sam"), Findable::ByName)), "Sam");
+    assert_eq!(seen(&own(None, Findable::ByName)), "sam");
+    // A display name with no character a reader sees is none, as in a row.
+    assert_eq!(seen(&own(Some("\u{200b}"), Findable::ByName)), "sam");
+    // Nobody sees a username that is not published.
+    let hidden = own(None, Findable::NotPublished);
+    assert_eq!(seen(&hidden), "0a0a0a0a…0a0a0a0a");
+    assert!(!hidden.name_for_contacts().is_named());
 }
 
 #[test]
@@ -105,7 +126,7 @@ fn each_stored_trust_is_one_trust_of_a_request() {
 #[test]
 fn a_name_says_whether_the_person_chose_it() {
     assert!(ContactName::chosen("Ana".to_owned()).is_named());
-    assert!(!ContactName::unnamed("ab".repeat(32)).is_named());
+    assert!(!ContactName::unnamed(&"ab".repeat(32)).is_named());
     assert_eq!(ContactName::chosen("Ana".to_owned()).text(), "Ana");
 }
 
@@ -187,4 +208,13 @@ fn a_contact_is_held_only_when_it_has_no_card_it_issued() {
     use crate::port::doubles::chat::{contact, held_only};
     assert!(held_only(1, "Ada").is_held());
     assert!(!contact(1, "Ada").is_held());
+}
+
+#[test]
+fn an_unnamed_contact_is_shown_by_the_short_form() {
+    let hex = format!("05a17c3e{}9b24f6d0", "77".repeat(24));
+    let name = ContactName::unnamed(&hex);
+    assert_eq!(name.text(), "05a17c3e…9b24f6d0");
+    // A name that somebody chose is never cut, also when it looks like an id.
+    assert_eq!(ContactName::chosen(hex.clone()).text(), hex);
 }

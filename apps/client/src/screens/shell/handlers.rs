@@ -13,8 +13,10 @@ use dioxus::prelude::FormData;
 use super::forms;
 use super::profile::BIO;
 use crate::components::checkbox::TICKED;
+use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
+    Choice, EndPlace, MessageKey, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent,
+    UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
     AccountKey, Findable, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey,
@@ -111,6 +113,8 @@ pub enum ShellControl {
     ChatDetails,
     /// "Show older messages" over the messages of a conversation.
     Older,
+    /// "Show more of it" under a message that is not drawn whole.
+    MoreText(MessageKey),
     /// "Show more contacts" under the rows of the side column.
     MoreContacts,
     /// "Try again" under a stored own message.
@@ -160,6 +164,9 @@ pub enum ShellControl {
     /// "Keep the saved ID", the cross and the backdrop of the question about
     /// the new node.
     NodeKeep,
+    /// "Copy" beside the whole node ID in this box of the Nodes page or of its
+    /// question.
+    NodeIdCopy(NodeBox),
     /// "Try again" on the Devices page, after the devices could not be read.
     DevicesRetry,
     /// "Link a device" on the Devices page.
@@ -206,7 +213,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 76] = [
+    pub const FIXED: [Self; 81] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -263,6 +270,11 @@ impl ShellControl {
         Self::NodeUse,
         Self::NodeNew,
         Self::NodeKeep,
+        Self::NodeIdCopy(NodeBox::Reached),
+        Self::NodeIdCopy(NodeBox::Saved),
+        Self::NodeIdCopy(NodeBox::Answered),
+        Self::NodeIdCopy(NodeBox::QuestionSaved),
+        Self::NodeIdCopy(NodeBox::QuestionNew),
         Self::DevicesRetry,
         Self::LinkDevice,
         Self::RemoveDevice,
@@ -346,6 +358,11 @@ impl ShellControl {
             Self::NodeUse => Some("shell-node-use"),
             Self::NodeNew => Some("shell-node-new"),
             Self::NodeKeep => Some("shell-node-keep"),
+            Self::NodeIdCopy(NodeBox::Reached) => Some("shell-node-copy-reached"),
+            Self::NodeIdCopy(NodeBox::Saved) => Some("shell-node-copy-saved"),
+            Self::NodeIdCopy(NodeBox::Answered) => Some("shell-node-copy-answered"),
+            Self::NodeIdCopy(NodeBox::QuestionSaved) => Some("shell-node-copy-question-saved"),
+            Self::NodeIdCopy(NodeBox::QuestionNew) => Some("shell-node-copy-question-new"),
             Self::DevicesRetry => Some("shell-devices-retry"),
             Self::LinkDevice => Some("shell-devices-link"),
             Self::RemoveDevice => Some("shell-devices-remove"),
@@ -370,6 +387,7 @@ impl ShellControl {
             | Self::OpenRequest(_)
             | Self::Pick(_)
             | Self::CardCopied
+            | Self::MoreText(_)
             | Self::Retry(_)
             | Self::RetryPending(_)
             | Self::EraseChat(_) => None,
@@ -496,6 +514,19 @@ pub fn found_form(place: usize) -> String {
     format!("shell-found-{place}")
 }
 
+/// The id of the form of "Show more of it" under the message `key`, whose place
+/// in the history is `at` when it is stored: its key never reaches the page.
+#[must_use]
+pub fn more_form(key: MessageKey, at: Option<HistoryPosition>) -> String {
+    match key {
+        MessageKey::Stored(_) => {
+            format!("shell-more-{}", at.map_or(0, HistoryPosition::value))
+        }
+        MessageKey::Session(number) => format!("shell-more-session-{number}"),
+        MessageKey::Pending(ticket) => format!("shell-more-pending-{}", ticket.value()),
+    }
+}
+
 /// The id of the form of "Try again" under the own message at `at`.
 #[must_use]
 pub fn retry_form(at: HistoryPosition) -> String {
@@ -542,6 +573,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::RequestConfirm => UserEvent::RequestConfirmed,
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
+        ShellControl::MoreText(message) => UserEvent::MorePressed(message),
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(row) => UserEvent::RetryPressed(row),
         ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
@@ -574,6 +606,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::NodeUse => UserEvent::NodeUsePressed,
         ShellControl::NodeNew => UserEvent::NodeNewPressed,
         ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
+        ShellControl::NodeIdCopy(place) => UserEvent::NodeCopyPressed(place),
         ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
         ShellControl::ProfileEdit => UserEvent::ProfileEditPressed,
         ShellControl::ProfileCancel => UserEvent::ProfileCancelled,
@@ -624,19 +657,20 @@ pub fn language_of(control: ShellControl) -> Option<Language> {
 /// keeps the choice writes it first, and the model is told how that went.
 /// Gives whether the window changes language now: only after a write that
 /// worked, so a failed write leaves the window as it is. The language already
-/// in use asks for no write.
+/// in use asks for no write. Gives also the effect the driver performs after
+/// it: a read of the chats that is due can start here.
 pub fn choose_language(
     language: Language,
     current: Language,
     store: &dyn LanguageStore,
     shell: &mut Shell,
-) -> bool {
+) -> (bool, ShellEffect) {
     if language == current {
-        return false;
+        return (false, ShellEffect::None);
     }
     let kept = store.keep(language).is_ok();
-    apply(shell, UserEvent::LanguageKept { language, kept });
-    kept
+    let effect = apply(shell, UserEvent::LanguageKept { language, kept });
+    (kept, effect)
 }
 
 /// What the press of `control` does to `shell`, and the effect the driver
@@ -688,9 +722,20 @@ fn choice_of(sent: &str) -> Choice {
     }
 }
 
-/// Hands `event` to the model.
+/// The page said whether the end mark drawn with `place` is in view. What it
+/// asks for is a read that waited for the shell to be idle.
+pub fn end_seen(place: EndPlace, in_view: bool, shell: &mut Shell) -> ShellEffect {
+    hand(shell, ShellEvent::End { place, in_view })
+}
+
+/// Hands the press `event` to the model.
 fn apply(shell: &mut Shell, event: UserEvent) -> ShellEffect {
-    match shell.apply(ShellEvent::User(event)) {
+    hand(shell, ShellEvent::User(event))
+}
+
+/// Hands `event` to the model. A refused one asks for nothing.
+fn hand(shell: &mut Shell, event: ShellEvent) -> ShellEffect {
+    match shell.apply(event) {
         Outcome::Moved(effect) => effect,
         Outcome::Refused(_) => ShellEffect::None,
     }

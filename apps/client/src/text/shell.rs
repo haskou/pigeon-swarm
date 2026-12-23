@@ -134,6 +134,7 @@ pub mod add {
         PASTE_WHOLE = "shell-add-paste-whole";
         CARD_FOR = "shell-add-card-for";
         ADD_CARD = "shell-add-add-card";
+        ADDING = "shell-add-adding";
         PASTE_NOT_A_CARD = "shell-add-paste-not-a-card";
         PASTE_TOO_LARGE = "shell-add-paste-too-large";
         PASTE_TRUNCATED = "shell-add-paste-truncated";
@@ -177,7 +178,12 @@ pub mod chat {
     group! {
         CHAT_DETAILS = "shell-chat-details";
         SHOW_OLDER = "shell-chat-show-older";
+        LOADING = "shell-chat-loading";
         LOADING_OLDER = "shell-chat-loading-older";
+        CUT_TEXT = "shell-chat-cut-text";
+        CUT_MORE = "shell-chat-cut-more";
+        CUT_SPOKEN_MORE = "shell-chat-cut-spoken-more";
+        CUT_SPOKEN_ALL = "shell-chat-cut-spoken-all";
         PRIVATE(Named) = "shell-chat-private";
         SEND = "shell-chat-send";
         PLACEHOLDER(Named) = "shell-chat-placeholder";
@@ -277,6 +283,8 @@ pub mod trust {
         COMPARE_TITLE(Named) = "shell-trust-compare-title";
         COMPARE_INTRO(Named) = "shell-trust-compare-intro";
         YOUR_SCREEN = "shell-trust-your-screen";
+        WHERE_TITLE = "shell-trust-where-title";
+        WHERE_TEXT(Named) = "shell-trust-where-text";
         NUMBER_FIELD = "shell-trust-number-field";
         NUMBER_HELP = "shell-trust-number-help";
         COMPARE = "shell-trust-compare";
@@ -327,6 +335,7 @@ pub mod alias {
         CHOSEN_LINE(Named) = "shell-alias-chosen-line";
         CANCEL = "shell-alias-cancel";
         SAVE = "shell-alias-save";
+        SAVING = "shell-alias-saving";
         EMPTY_HELP = "shell-alias-empty-help";
         TOO_LONG_HELP = "shell-alias-too-long-help";
         CONTROL_HELP = "shell-alias-control-help";
@@ -393,6 +402,9 @@ pub mod nodes {
         SAVED_ID = "shell-nodes-saved-id";
         ANSWERED_ID = "shell-nodes-answered-id";
         NEW_ID = "shell-nodes-new-id";
+        COPY_SAVED_ID = "shell-nodes-copy-saved-id";
+        COPY_ANSWERED_ID = "shell-nodes-copy-answered-id";
+        COPY_NEW_ID = "shell-nodes-copy-new-id";
         USE_ANOTHER = "shell-nodes-use-another";
         OTHERS_TITLE = "shell-nodes-others-title";
         OTHERS_NONE = "shell-nodes-others-none";

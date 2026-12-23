@@ -118,6 +118,11 @@ input {
   color: var(--text-3);
 }
 
+/* A help can hold a name with no space in it. */
+.field-help {
+  overflow-wrap: anywhere;
+}
+
 /* The label over a field, a code or a group of choices. */
 .field-label,
 .code-label,
@@ -796,11 +801,14 @@ input {
 
 .dialog-title {
   flex: 1;
+  overflow-wrap: anywhere;
   font: var(--type-heading);
   color: var(--text-1);
 }
 
+/* A sentence of a dialog can hold a name with no space in it. */
 .dialog-body {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1324,11 +1332,13 @@ input {
   flex: none;
 }
 
-/* The words of the state are never cut: the start of the message is. */
+/* The words of the state are never cut: the start of the message is. A message
+   with too little room beside them goes under them. */
 .chat-row-last {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   min-width: 0;
   font: var(--type-support);
   color: var(--text-2);
@@ -1356,7 +1366,7 @@ input {
 }
 
 .chat-row-preview {
-  flex: 1;
+  flex: 1 1 96px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1558,12 +1568,50 @@ input {
   margin: 0 auto;
 }
 
+/* Nothing hides a part of the text: a message that is not drawn whole says so. */
 .message-body p {
+  min-height: 1lh;
   margin: 0;
   font: var(--type-body);
   color: var(--text-1);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* The rest of a long message takes the focus when its button goes. */
+.message-piece:focus {
+  outline: none;
+}
+
+.message-piece:focus-visible {
+  outline: var(--focus-ring);
+}
+
+/* The box of the client under a message that is not drawn whole. */
+.cut-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 560px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-2);
+}
+
+.cut-note .icon {
+  flex: none;
+}
+
+.cut-note-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: var(--type-support);
 }
 
 /* The home: centred while there is room. */
@@ -1648,6 +1696,21 @@ input {
 
 .add-form .field {
   width: 100%;
+}
+
+/* What the app is doing now. Empty, it takes no room and stays in the page. */
+.doing {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.doing:empty {
+  position: absolute;
+}
+
+.doing p {
+  margin: 0;
 }
 
 .add-count,
@@ -1884,6 +1947,7 @@ input {
 
 /* The details of a contact in the main pane. */
 .details {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1963,17 +2027,136 @@ input {
   overflow-wrap: anywhere;
 }
 
+/* The scroll box starts at its end: its one child is laid out from there, so
+   the newest message is in view with no script, and an older page grows the
+   box on the far side. */
 .chat-stream {
   display: flex;
   flex: 1;
-  flex-direction: column;
+  flex-direction: column-reverse;
   min-height: 0;
   padding: 0 0 8px;
   overflow-y: auto;
 }
 
+/* Text was added at the end of the chat, where the box follows: for one answer
+   of the end mark the box snaps to the place where the view stood. An engine
+   that cannot measure what was added follows the end. */
+.chat-stream.held {
+  scroll-padding-bottom: 8px;
+  scroll-snap-type: y mandatory;
+}
+
+/* Where a run of added text starts and ends: more of one message, which is
+   looked up inside that message only, messages of the history, and messages of
+   this session. */
+.message {
+  anchor-scope: --added-from, --added-to;
+}
+
+.added-from {
+  anchor-name: --added-from;
+}
+
+.added-to {
+  anchor-name: --added-to;
+}
+
+.stored-from {
+  anchor-name: --stored-from;
+}
+
+.stored-to {
+  anchor-name: --stored-to;
+}
+
+.stored-from.stored-to {
+  anchor-name: --stored-from, --stored-to;
+}
+
+.session-from {
+  anchor-name: --session-from;
+}
+
+.session-to {
+  anchor-name: --session-to;
+}
+
+.session-from.session-to {
+  anchor-name: --session-from, --session-to;
+}
+
+.added-size,
+.added-step,
+.hold-place {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  visibility: hidden;
+}
+
+/* As high as one run. More of a message starts under the text that was there. */
+.added-size {
+  top: anchor(--added-from bottom);
+  bottom: anchor(--added-to bottom);
+  anchor-name: --added-size;
+}
+
+.added-size.stored {
+  top: anchor(--stored-from top);
+  bottom: anchor(--stored-to bottom);
+}
+
+.added-size.session {
+  top: anchor(--session-from top);
+  bottom: anchor(--session-to bottom);
+}
+
+/* The same height, on the step before it; the first one stands on the end. */
+.added-step {
+  bottom: anchor(--added-step top, 0px);
+  height: anchor-size(--added-size height);
+  anchor-name: --added-step;
+  font: var(--type-body);
+}
+
+/* More of a message is a number of lines. The bottom of a part of a line is
+   not the bottom of that line, so the height is taken to the nearest line. */
+.added-step.text {
+  height: round(nearest, anchor-size(--added-size height), 1lh);
+}
+
+/* Less the box that went away with the last piece, 52px, and its gap, 4px. */
+.added-step.text.whole {
+  height: calc(round(nearest, anchor-size(--added-size height), 1lh) - 56px);
+}
+
+.hold-place {
+  bottom: anchor(--added-step top, 0px);
+  height: 1px;
+  scroll-snap-align: end;
+}
+
+/* The messages, in the order they are read. */
+.chat-lines {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+/* The mark after the last message. */
+.end-mark {
+  flex: none;
+  height: 1px;
+}
+
+/* As high while a page is read as with its button, so the messages under it
+   keep their place. */
 .chat-older {
   align-self: center;
+  box-sizing: border-box;
+  min-height: 60px;
   margin: 0;
   padding: 14px 0 4px;
   font: var(--type-support);
@@ -2633,7 +2816,7 @@ input {
   gap: 8px 12px;
 }
 
-/* The full username: a click selects the whole of it, as on the contact card. */
+/* The full username and a node ID: a click selects the whole of it, as on the contact card. */
 .code-value.whole {
   padding: 10px 14px;
   overflow-wrap: anywhere;
@@ -2649,6 +2832,29 @@ input {
 
 .code-value.whole > span {
   min-width: 0;
+}
+
+/* A code with a button: one box around both, the button at its right. */
+.code-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+}
+
+.code-row > .code-value {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0 12px 14px;
+  background: none;
+  box-shadow: none;
+}
+
+.code-row > .button {
+  flex: none;
 }
 
 .profile-username-words {
@@ -2906,8 +3112,12 @@ input {
   list-style: none;
 }
 
+/* With too little room for the words, the chip and the time go to a line of
+   their own. The 30px of .request-meta and of the arrow are this gap and the
+   16px of the arrow: change them together. */
 .request-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -2928,14 +3138,17 @@ input {
   background: var(--bg-active);
 }
 
+/* It stands in the room the chip and the time leave free after them, so it is
+   never alone on a line. */
 .request-row > .icon {
   flex: none;
+  margin-inline-start: -30px;
   color: var(--text-3);
 }
 
 .request-words {
   display: flex;
-  flex: 1;
+  flex: 1 1 130px;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -2970,12 +3183,15 @@ input {
   font-variant-numeric: slashed-zero;
 }
 
+/* The free room after it is that of the arrow: 16px and the gap of the row. */
 .request-meta {
   display: flex;
   flex: none;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
+  max-width: calc(100% - 30px);
+  margin-inline-end: 30px;
 }
 
 .request-time {
@@ -3029,8 +3245,7 @@ input {
   gap: 8px;
 }
 
-.request-matched {
-  margin: 0;
+.request-state .doing {
   font: var(--type-support-strong);
   color: var(--text-1);
 }

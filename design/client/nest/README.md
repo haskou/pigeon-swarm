@@ -32,6 +32,8 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 - `Unlock and restore`: unlock (password, wrong password, no password), device
   key lost, restore (type the seed, too short, is this your account, no
   account found, recovering, done).
+- `Restore in a new folder`: what the app says in the place of a restore when the
+  profile folder already has an account, on Linux and on a Mac.
 - `Link a device`: on the new device (code shown, expired, safety number,
   numbers differ, linking, linked) and on the existing one (scan, confirm to
   send, safety number, numbers differ, linked).
@@ -40,7 +42,7 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 - `Message requests`: the side column entry, the list, one request with its
   first message, accept, delete one, delete all, an empty list, keys changed,
   and the privacy setting (see "Message requests").
-- `Full history`: the notice of a full history, deleting the history of one
+- `Full history`: the notice of a full history, also for a received message that was not saved, deleting the history of one
   chat, and how many messages each chat keeps (see "A full history").
 - `Device notices`: every change to the devices of the own account, the answers,
   the bar over the open app, the unlock and the screen of a removed device, and
@@ -48,8 +50,12 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   account").
 - `Contact devices`: the line in a chat when a device of the contact was
   removed or added (see "A device of a contact was removed or added").
+- `New messages`: the count in the list of chats, the line in a chat and the way
+  back to the newest message (see "New messages in a chat"); and a very long
+  message (see "A message that is too long to draw at once").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
-  emoji, and the first-release frames (see "The first macOS release").
+  emoji, the first-release frames (see "The first macOS release"), and deleting a
+  message that still waits (see "Deleting a message that still waits").
 - `Security`: chat details, verify, keys and devices, keys changed, three
   networks.
 - `Calls`: calling, incoming, in a call, deafened, video, sharing your screen,
@@ -57,16 +63,22 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   menus, headset plugged in, device unplugged, no microphone, the other side
   muted, reconnecting, ended, before sharing your screen, and the voice and
   video settings page.
-- `Settings`: my account, devices, device linked alert, remove a device,
-  device removed, this device was removed, security and recovery, check my
-  paper copy (type, right, does not match), change password (form, compromised
-  ticked, confirm, replacing keys, keys changed, quick change done), if your
-  seed may be exposed, node, my networks. The settings menu has six items:
-  My account, Devices, Security and recovery, Privacy, My networks and Node. "Voice
+- `Settings`: devices, device linked alert, remove a device,
+  device removed, this device was removed, replacing the keys (a later design:
+  compromised ticked, confirm, replacing keys, keys changed), if your seed may be
+  exposed, my networks. The settings menu has six items:
+  My account, Devices, Security and recovery, Privacy, My networks and Nodes. "Voice
   and video" is part of the call proposal and shows only on its own page.
-- `Profile`: edit your profile, picture too large, your username (and every
-  refusal of a username), publish in a network (and every refusal), profile
-  popover, full profile, picture sizes.
+- `Security and recovery`: the page on each protection level, also a level that
+  is not known and an account with no number held; check my paper copy.
+- `Change password`: the form, every refusal, the change while it runs, its three
+  ends, the unlock after a change that is not confirmed, and the page for an
+  account that may be compromised.
+- `Nodes`: the entry node and the other saved nodes, the node of the account that
+  cannot be read, the question before a saved node is removed, removed, not removed.
+- `Profile`: profile popover, full profile, picture sizes.
+- `Account and username`: my account, edit your profile, your username, every
+  help text, the questions, the ends, waiting and renewal, every answer of the node.
 - `Phone`: welcome, chats, add a contact, conversation, stickers, chat details,
   keys changed, incoming call, call deafened, video call, call muted, the
   sound sheet of a call, voice and video settings (390 x 844).
@@ -93,9 +105,379 @@ ones that have their own screen there, not a copy of every desktop state.
 Setup has five steps: "How people see you" (display name and username; see the
 username design) is step 5, after the seed check.
 
+### The seed and its check letters
+
+The seed is 16 groups of 4 characters. After each group comes its check letter,
+a letter or a digit, in a small box of its own (`CA-17`, `CA-18`, `CA-24`,
+`CAM-05`). The box and the gap set it apart, not a colour. A screen reader says
+the group and then "check letter" and the character. The letter is the one the
+library gives; the client never works it out.
+
+- One line above the groups says what the letters are for: they help find a
+  copying mistake. No text says that they make the seed stronger or that they
+  repair a mistake.
+- "Check your notes" takes the 4 characters of the group (`CA-21`), or these and
+  the check letter (`CA-21b`). With anything else Check stays off. If such
+  an answer is submitted all the same, the field is empty again and its help says
+  what to type (`CA-20b`). Nothing is checked, so the seed is not lost.
+- Restore and "Check my paper copy" take the 16 groups with all the check
+  letters or with none.
+
+The Spanish text is in `design/client/_nest/msgreq_copy.py`. The names that start
+with `restore-` belong to screens the app does not have yet.
+
+| Message | English |
+| --- | --- |
+| `first-run-existing-restore-text` | Use the 16 groups you wrote down when you made your account, with or without the check letters. Choose this if you no longer have another device. |
+| `first-run-seed-gate-point-paper` | Have a pen and paper ready. You will write down 16 groups of 4 characters, each with its check letter. The seed works with or without these letters. |
+| `first-run-seed-check-letters` | The letter or digit in the box after each group is its check letter. Write it down too: it helps find a copying mistake. The seed works with or without these letters. |
+| `first-run-seed-screen-reader-text` | Each group is spoken one character at a time and then its check letter, saying zero and letter o, one and letter l. Check that nobody can hear it and that nothing is recording. |
+| `first-run-spoken-check-letter` | check letter |
+| `first-run-check-answer-help` | Type the 4 letters or digits of the group. You can add its check letter or leave it out. Capital letters are fine. |
+| `first-run-check-answer-placeholder` | 4 or 5 characters |
+| `first-run-check-answer-malformed` | That was not a whole group, so nothing was checked. Type its 4 letters or digits, with or without its check letter. |
+| `restore-seed-body` | Type or paste the 16 groups you wrote down, with all their check letters or with none. Spaces, dashes and capital letters are fine. |
+| `restore-seed-placeholder` | 16 groups |
+
+### Security and recovery, and the check of the paper copy
+
+The page has five parts: the password, how this device is protected, the
+recovery seed and account number, devices, and what to do if the account may be
+exposed (`SR-01`, `SR-03`, `SR-04`). `_nest/security_pages.py` draws them.
+
+- The level is the verified protection of the open profile. A level that is not
+  known says so (`SR-04b`) and never takes the words of another level.
+- With no account number held, a sentence takes its place (`SR-04c`). The
+  number is never guessed.
+- The card "If your account may be exposed" has a small button, "I think my
+  account was compromised", under its text and in a form of its own that sends
+  nothing. It opens `CP-15`, which says how to make a new account. The button
+  changes nothing by itself.
+- Nothing on the page adds a password, turns it off or leads to a guide that is
+  not built. A device with no password (`SR-02`) is a later design: the app
+  has none today.
+- "Check my paper copy" has one secret field for the whole seed (`SR-05`,
+  `SR-06`). "Check" is off while the field is empty, and it says "Checking" and
+  is off while the check runs (`SR-06b`). Back works all the time.
+- After every answer the field is empty and has the focus. The person types the
+  whole seed again, never one group.
+- The right seed gives the number of this account (`SR-08`, `SR-08b` with no
+  number held). The title speaks of the seed that was typed and not of the
+  paper, because a pasted seed gets the same answer.
+- Another seed (`SR-09`) says that the account number differs and never where.
+- A check letter that does not fit names its group (`SR-07b`, `SR-07c`). It is
+  found in the typed text alone, before anything is compared, and the text says
+  so. It never says that the paper is wrong.
+- A text that cannot be a seed gets one sentence for every cause (`SR-07`).
+- A check that did not run (`SR-07d`) is not a match and not another seed.
+
+| Message | English |
+| --- | --- |
+| `security-intro` | Keep your account safe, and know how to get it back. |
+| `security-password-change` | Change password |
+| `security-password-text` | You type your password each time you open Pigeon Swarm. A new password applies to this device only. |
+| `security-protection-title` | How this device is protected |
+| `security-hardware-text` | A key in this computer's security chip protects your data, so it cannot be opened on another computer. A password adds a second lock. |
+| `security-unknown-text` | Pigeon Swarm could not tell how the key of this device is protected. It may depend on your password alone. Use a long password. |
+| `security-system-login-text` | Programs running as you can read that key. Keep your system login strong so others cannot use your account on this computer. |
+| `security-password-only-text` | No hardware or system key store protects this account. Your password is the only thing that protects your data on this device. |
+| `security-capture` | Pigeon Swarm blocks screenshots and screen recordings of itself where your system allows it, and this cannot be turned off. On Linux and on the web it cannot block them. |
+| `security-seed-title` | Recovery seed and account number |
+| `security-seed-once` | A recovery seed is shown only once, when the account is created. It is the only way to get your account back if you lose all your devices, and it cannot be shown again. We cannot recover it for you, and nobody else can. |
+| `security-seed-paper` | Keep your paper copy somewhere safe and offline. Anyone who sees it can take over your account. |
+| `security-account-number` | Account number |
+| `security-check-open` | Check my paper copy |
+| `security-devices-text` | Removing a device does not lock out someone who already unlocked it. Only a new account with a new seed protects you. It does not stop them using the old one. |
+| `security-devices-open` | Manage devices |
+| `security-exposed-title` | If your account may be exposed |
+| `security-exposed-text` | If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one. |
+| `security-check-title` | Check your paper copy |
+| `security-check-body` | Type all 16 groups from your paper, with the check letters if you wrote them down. Spaces, dashes and capital letters are fine. Nothing is changed and nothing leaves this device. |
+| `security-check-label` | Recovery seed |
+| `security-check-placeholder` | 16 groups |
+| `security-check-show` | Show recovery seed |
+| `security-check-busy` | Checking |
+| `security-check-right-title` | The seed you typed is right |
+| `security-check-right-text` | The seed you typed gives the account number below, the same as this account. It was cleared from this screen. |
+| `security-check-right-no-number` | The seed you typed belongs to this account. It was cleared from this screen. |
+| `security-check-other-title` | That is not the seed of this account |
+| `security-check-other-text` | The seed you typed gives a different account number. Look at your paper copy and type the seed again. Nothing was changed, and the seed you typed was cleared. If you left out the check letters, type them too: most slips are then named by their group. |
+| `security-check-group` | The check letter does not fit in group { $groups }. Look at that group on your paper, then type the whole seed again. Nothing was compared with your account. |
+| `security-check-groups` | The check letter does not fit in groups { $groups }. Look at those groups on your paper, then type the whole seed again. Nothing was compared with your account. |
+| `security-check-no-seed` | That cannot be a recovery seed. A seed has 16 groups of 4 letters or digits. Type the check letter after every group, or leave all of them out. |
+| `security-check-not-run-title` | The copy was not checked |
+| `security-check-not-run-text` | The seed you typed was cleared. Type it again. |
+
+### A new password for this device
+
+`_nest/password_pages.py` draws the screens. They change the password and nothing
+else. Replacing the keys (`CP-02` to `CP-05`, `CP-09` to `CP-12b`) is a later
+design.
+
+- The form has three secret fields (`CP-01`). After every submit all three are
+  empty and a line says so, also when nothing was sent (`CP-08` to `CP-08d`).
+- A wrong current password has the sentence of the unlock under its field
+  (`CP-07`). Memory, key store and device key have the notices of the unlock
+  (`CP-07b` to `CP-07f`).
+- The change runs on when the person leaves the page. Its page (`CP-13`) and the
+  card "Password" (`CP-13b`) say that it runs. There is no value and no time.
+  When it ended meanwhile, the card says the title of the result, and "Change
+  password" opens the result.
+- There are three ends: done (`CP-06`), nothing was changed (`CP-07g`) and not
+  confirmed (`CP-14`). An error that the client does not know is "not confirmed",
+  because the change may have been written.
+- "Not confirmed" has one text in four places: the page, the closed account
+  (`CP-14b`, with no "Done"), over the chats (`CP-14c`) and the unlock (`CP-16`).
+  On the unlock it stays through wrong tries (`CP-16b`).
+- "I think my account was compromised" is a button below the form and in a form
+  of its own, so it sends no password. Its page (`CP-15`) says when a new password
+  helps and when it does not. The last six texts are the ones of the guide for an
+  exposed seed. The page opens from two places, this one and the page "Security and
+  recovery" (`SR-01`), and Back returns to the one that opened it.
+
+| Message | English |
+| --- | --- |
+| `password-title` | Change password |
+| `password-body` | Choose a new password for this device. Your recovery seed does not change. |
+| `password-current` | Current password |
+| `password-new` | New password |
+| `password-repeat` | Repeat new password |
+| `password-show-current` | Show current password |
+| `password-show-new` | Show new password |
+| `password-cleared` | Your passwords were cleared. Type all three again. |
+| `password-compromised-open` | I think my account was compromised |
+| `password-busy-title` | Changing your password |
+| `password-busy-text` | If Pigeon Swarm closes now, try your new password first. If it does not open, use your old one. |
+| `password-busy-card` | Your password is being changed. |
+| `password-done-title` | Your password was changed |
+| `password-done-text` | Use your new password the next time you open Pigeon Swarm. Your keys were not replaced, and your other devices keep their own passwords. |
+| `password-done-old-copy` | An older copy of the files of this device, for example a backup, may still open with your old password. |
+| `password-unsure-title` | Your password may have changed |
+| `password-unsure-text` | Pigeon Swarm could not confirm the change. Try your new password first. If it does not open, use your old one. |
+| `password-not-changed-title` | This try did not change your password |
+| `password-not-changed-text` | Wait a moment, then try again. If it fails again, close Pigeon Swarm and open it again. |
+| `password-compromised-title` | If you think your account was compromised |
+| `password-compromised-copied` | If someone copied the files of this device and knows your old password, a new password does not help. The copy still opens with the old one, and your recovery seed is inside. |
+| `password-compromised-keys` | Pigeon Swarm cannot replace the keys of this device yet. |
+| `password-compromised-seen` | If someone only saw your password and could not copy these files, go back and change it now. |
+
+### A removal of a device that is not finished
+
+`RD-07` is the devices page while a removal still waits: the text stands between the sentence of the page and
+the list. It is plain text of the page. It has no box, no mark, no button, no time and no count, and nothing on
+another page shows it. It is read when the page opens and again by itself, and it goes when nothing waits.
+The texts are `REMOVAL_WAITS` in `design/client/_nest/msgreq_copy.py`. One is drawn at a time; when several
+things wait, it is the first of this table.
+
+| Message | Cause | English |
+| --- | --- | --- |
+| `shell-devices-removal-refused` | The node refused the new key. | Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
+| `shell-devices-removal-local` | This device could not read or write. | Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open. |
+| `shell-devices-removal-no-answer` | The node gave no answer, or has no room now. | Removing a device is not finished. This device has not been able to change the key of your inbox at your node yet. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
+| `shell-devices-removal-messages` | Messages to contacts wait. | The removed device can no longer leave messages in the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open. |
+
+No text says how long it takes, that all is safe, or that the removed device cannot read messages. It is not
+a live region: a screen reader meets it before the list.
+
+### The page Nodes and a saved node that is removed
+
+`_nest/nodes_pages.py` draws the page `Nodes` (`ND-01`) and one action on it: a
+saved node that is not the entry node can be removed (`ND-07`).
+
+- **Which rows have a button.** The card "Other saved nodes" lists the nodes of the
+  settings file except the node of the account, which is read from the encrypted
+  profile. With no other saved node the card is not there. When the node of the
+  account is not known (`ND-01b`), the rows stay and no row has a button.
+- **The question.** "Keep the node" is first and has the focus. Escape, the close
+  button and the backdrop mean the same. It says what stops (the check at each
+  start), what does not change, and that messages which are still sent to that
+  node can be read only by using it again.
+- **Removed** is said only after the file was written. The row is gone, and the
+  focus goes to the title of the page.
+- **Not removed** (`ND-07c`): the list stays as it was and the focus goes back to
+  the button of the same row. When the last other node goes, the node of the account
+  takes its place in the file; an address that the file refuses is "not removed" too,
+  and that text does not blame the folder (`ND-07d`).
+- **A fifth node** (`ND-05i`) is not saved: a file lists at most four, and none is
+  dropped to make room. The form for another entry node says it and stays open. When no node can be
+  removed (`ND-01b`), it says to use one of the four (`ND-05j`).
+- Every row has the same visible word, "Remove". The spoken name has the name of the
+  node. A name comes from a file, so it is drawn as text only.
+
+| Key | English text |
+| --- | --- |
+| `shell-nodes-listed-title` | Other saved nodes |
+| `shell-nodes-listed-text` | These nodes are saved on this device, and none of them is your entry node. You can remove the ones you do not use. |
+| `shell-nodes-listed-locked` | You cannot remove a node now, because Pigeon Swarm does not know which one your account uses. |
+| `shell-nodes-remove` | Remove |
+| `shell-nodes-remove-named` | Remove { $name } |
+| `shell-nodes-remove-title` | Remove this node? |
+| `shell-nodes-remove-text` | From the next start, Pigeon Swarm does not check this node. Your account and the messages on this device do not change. Nothing is deleted on the node. |
+| `shell-nodes-remove-again` | If your contacts still send messages to this node, you can read them only if you use it again. For that you need its name and port, and you have to compare its ID again. |
+| `shell-nodes-remove-keep` | Keep the node |
+| `shell-nodes-removed-title` | Node removed |
+| `shell-nodes-removed-text` | From the next start, Pigeon Swarm does not check { $name }. |
+| `shell-nodes-not-removed-title` | The node was not removed |
+| `shell-nodes-not-removed-text` | Pigeon Swarm could not write the settings file of this profile. Check that the profile folder is yours and closed to other users, then try again. |
+| `shell-nodes-switching-text` | Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page. |
+| `shell-nodes-full-title` | Four nodes are already saved |
+| `shell-nodes-full-text` | Go back to the list and remove one, then save this one. |
+| `shell-nodes-full-locked` | Four nodes are already saved on this device. Use one of them. |
+| `shell-nodes-not-removed-refused-text` | Nothing was changed. |
+
+### A restore next to an account that is already there
+
+`_nest/restore_pages.py` draws one screen, `UL-22` on Linux and `UL-22b` on a Mac.
+"Restore from seed" leads to it when the profile folder holds account data, damaged
+or not, or cannot be read.
+
+- The app does not restore there. It asks for no seed, no node and no password, and it
+  writes nothing in the folder.
+- The screen shows one line for the system the app runs on. Only the path in it is
+  translated. The line is a constant with an example path in straight single quotes: it
+  takes no value and never holds a path of this computer. It can be selected and copied.
+- The person copies the line before the app is closed, because the screen goes with it.
+- "Back" is the only button, has the focus and returns to the screen before.
+- No text says that something was restored or removed, that the old folder may be
+  deleted, or names an item of the key store.
+- "Your account is restored" (`UL-20`) names no old profile: from the new folder the
+  app knows no other one. The question that removes old data (`UL-21`) is not built. It says that a copy of
+  the folder is not deleted but can stop opening (`profile-remove-copy-text`), because a folder and its copy use one key.
+
+| Key | English text |
+| --- | --- |
+| `first-run-restore-folder-title` | Restore in a new profile folder |
+| `first-run-restore-folder-text` | Pigeon Swarm does not restore over the data in this folder. Open a terminal, copy this line into it and change the path. Then close Pigeon Swarm and run the line: |
+| `first-run-restore-folder-line-linux` | pigeon-client --profile-dir '/full/path/of/a/new-folder' |
+| `first-run-restore-folder-line-macos` | open -n -a "Pigeon Swarm" --args --profile-dir '/full/path/of/a/new-folder' |
+| `first-run-restore-folder-path` | Put the full path of your new folder, which starts with /, in the place of the example. Keep the quotes around it, and use no ' in the path. The folder above it must exist, and the new folder must not be inside this one. |
+| `first-run-restore-folder-then` | Choose “I already have an account” there. From then on, that line opens the account in the new folder. |
+| `first-run-restore-folder-double-click-macos` | A double click does not open it. It opens the default folder of the app, or brings the window that is already open to the front. |
+| `first-run-restore-folder-double-click-linux` | A start without that line does not open it. It opens the default folder of the app. |
+| `first-run-restore-folder-nothing` | If nothing opens, check that the path is a full one. |
+| `first-run-restore-folder-keep` | Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it. |
+
+### The own username
+
+`_nest/username_pages.py` draws the account page (`PF-01`), the form of the profile
+(`PF-06`) and the page of the username (`PF-07` to `PF-11d`).
+
+- **The full username is the text of the library.** The app joins and splits nothing,
+  and a screen reader gets it spelled. A username that is not published has no full
+  form, so only the name shows. A click on the box selects the whole username, as on
+  the contact card; there is no Copy button.
+- **One form** has the name and who can find it. With nothing published there are two
+  choices and none is picked, so nothing is published by default (`PF-08`).
+- **A chip says what this device asked for.** While the node has not confirmed a change
+  or a renewal is due, the only chip is "Waiting for your node". When a fault leaves the
+  state not known (`PF-11b`, `PF-11c`), there is no chip.
+- **Two questions come first:** to stop publishing (`PF-10`) and to change the name
+  (`PF-10b`). The safe answer is first and has the focus.
+- **The change can be left while it is sent** (`PF-08b`). Nothing says that it is done.
+- **An answer of the node** (`PF-09` to `PF-09f`) never says that nothing was published,
+  because a part may be. When the list for the name is full, the full username is already
+  published, and the page behind `PF-09` shows that. A change of the name can be refused after the old one was
+  withdrawn; that is `PF-09g`. "Take sam back" shows only when the library allows it.
+- **Only this device renews the username**, while the app is open and unlocked. A renewal that was
+  refused (`PF-08i`) is drawn only when the node no longer lists a part of it; else it is still due (`PF-08h`).
+- **"No username published" speaks of this device,** because another device can have published one.
+
+The frames of these pages:
+
+- The form of the profile: `PF-06`, and a picture that is too large (`PF-06b`).
+- The form of the username: every help text (`PF-07b`), a name that is not allowed (`PF-07c`), changed too
+  recently (`PF-07e`), while it is read (`PF-07f`), it could not be read (`PF-07g`).
+- After a change: published by name (`PF-08c`), with the full username only (`PF-08d`), changed (`PF-08e`), no longer
+  published (`PF-08f`), the node has not confirmed it (`PF-08g`).
+- The answers of the node: no room for this name (`PF-09`), no room for another change (`PF-09b`), the node is
+  full (`PF-09c`), the limit of accounts (`PF-09d`), not accepted (`PF-09e`), a newer version (`PF-09f`).
+
+| Key | English text |
+| --- | --- |
+| `username-title` | Your username |
+| `username-intro` | People use it to find you and to add you. It does not unlock anything. |
+| `username-full-label` | Your full username |
+| `username-full-text` | The second part comes from your account. It is extremely hard for anyone else to get this same full username, but only the safety number proves who someone is. |
+| `username-rule` | Your contacts keep you when you change it. You can change it once every 24 hours. |
+| `username-by-name-text` | Anyone who searches for this name can find you. |
+| `username-chip-waiting` | Waiting for your node |
+| `username-save` | Save and publish |
+| `username-publish` | Publish |
+| `username-spoken-hash` | number sign |
+| `username-spoken-dot` | dot |
+| `username-spoken-underscore` | underscore |
+| `username-sending-title` | Sending the change to your node |
+| `username-sending-text` | Pigeon Swarm is signing your username and sending it. This can take a few seconds. |
+| `username-published-title` | Your username is published |
+| `username-published-by-name-text` | People who use your node can now find you by the name { $name }. |
+| `username-published-full-text` | People who use your node and have your full username can now find you. |
+| `username-keep-text` | Only this device renews it, while Pigeon Swarm is open and unlocked. Open the app here at least once every four weeks. If you do not, people may stop finding you until you open it again. |
+| `username-renamed-title` | Your username is now { $name } |
+| `username-renamed-text` | People can no longer add you with your old username, so give them the new one. Your contacts stay. |
+| `username-withdrawn-title` | Your username is no longer published |
+| `username-withdraw-title` | Stop publishing { $name }? |
+| `username-withdraw-text` | People will no longer find you by this username. Your contacts and chats stay. You can publish it again later if your node has room for the name. |
+| `username-withdraw-note` | For up to three months, someone who looks up this username may still see that it was yours and that you withdrew it. |
+| `username-withdraw-keep` | Keep it published |
+| `username-withdraw-confirm` | Stop publishing |
+| `username-rename-title` | Change your username to { $name }? |
+| `username-rename-text` | First { $name } is withdrawn, then the new username is published. If your node refuses the new one, people may not find you until you publish again. |
+| `username-rename-note` | For up to three months, someone who looks up your old username may still see that it was yours and that you withdrew it. The second part of your full username stays the same. Your contacts stay. You can change your username again after 24 hours. |
+| `username-rename-confirm` | Change username |
+| `username-waiting-title` | Your node has not confirmed this yet |
+| `username-waiting-text` | Until it does, what people find may differ from what you chose. Pigeon Swarm sends it again by itself while it is open and unlocked. If you were changing your username, open this page again later: the new one may not be published yet. |
+| `username-renewing-title` | Your username is being renewed |
+| `username-renewing-text` | Until your node confirms it, people may not find you by it. This happens by itself while Pigeon Swarm is open. |
+| `username-renew-refused-title` | Your username was not renewed |
+| `username-renew-refused-text` | Your node did not take it again, so people may no longer find you by it. Choose who can find you to publish it again. |
+| `username-too-short-help` | Use at least 3 characters. |
+| `username-too-long-help` | Use 24 characters or fewer. |
+| `username-character-help` | Use only the letters a to z, numbers, dot and underscore. |
+| `username-first-letter-help` | Start with a letter from a to z. |
+| `username-ends-help` | Do not end with a dot or an underscore. |
+| `username-separators-help` | Put a letter or a number between two dots or underscores. |
+| `username-email-help` | A username cannot be an email address. Choose a name without @. |
+| `username-phone-help` | Use 6 digits or fewer, so that nobody takes your username for a phone number. |
+| `username-reserved-help` | That name is kept for Pigeon Swarm. Choose another one. |
+| `username-too-soon-title` | Try again later |
+| `username-too-soon-text` | Your last username was published less than 24 hours ago. You can change it in about 14 hours. This change was not made. |
+| `username-refused-title` | This change did not finish |
+| `username-key-full-title` | There is no room left for this name |
+| `username-key-full-text` | Your node cannot list one more account named { $name }. Choose another name, or let people find you only with your full username. Your full username may already be published. |
+| `username-choose-another` | Choose another name |
+| `username-account-cap-title` | Your account has no room for another change |
+| `username-account-cap-text` | Your node keeps a limited number of usernames for each account. Old ones keep their place for up to three months, even after you withdraw them. Try again in a few weeks. People can still add you with your contact card. |
+| `username-network-full-title` | Your node has no room for more usernames right now |
+| `username-network-full-text` | It cannot store more usernames at the moment. Try again later. |
+| `username-node-limit-title` | Your node cannot take more accounts |
+| `username-node-limit-text` | It has reached its limit of accounts. Ask the owner of the node to raise it, or use another node. |
+| `username-not-accepted-title` | Your node did not accept your username |
+| `username-not-accepted-text` | Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published. |
+| `username-newer-held-title` | Your node has a newer version |
+| `username-newer-held-text` | Another of your devices may have changed your username, or the date or time on this device is wrong. Check both, then try again. Part of the change may already be published. |
+| `username-rename-stopped-title` | Your new username was not accepted |
+| `username-rename-stopped-text` | { $name } is withdrawn, and your node did not take all of the new username. People may not find you until you publish again. |
+| `username-take-back` | Take { $name } back |
+| `username-none-title` | This device has no published username to change |
+| `username-none-text` | Type a username, choose who can find you, and publish it. |
+| `username-store-title` | This device could not keep the change |
+| `username-store-text` | It is not known whether the change is complete. If the disk is full, free some space. Then open this page again. |
+| `username-unclassified-title` | Something went wrong |
+| `username-unclassified-text` | It is not known whether your username changed. Open this page again to see it, then try again. |
+| `profile-display-name-limit-help` | Room for { $count } plain letters or digits. Accented letters, other alphabets and emoji take more room, so fewer fit. |
+| `profile-bio-limit-help` | Up to { $count } characters. A line break counts as one, and some emoji count as several. |
+| `profile-not-confirmed-title` | Your last change may not be published |
+| `profile-not-confirmed-text` | What you see here is saved on this device, but your node has not confirmed it. Other people may still see your earlier profile, or none. To send it again, choose Edit profile and then Save. You do not have to change anything. |
+| `username-loading` | Reading your username |
+| `username-not-read-title` | Your username could not be read |
+| `first-run-names-body` | You can change both names later in the settings, in My account. |
+| `shell-account-handle-none` | No username published from this device |
+| `shell-home-not-published-title` | No username published from this device |
+| `shell-home-not-published-text` | This device has no published username. People can still add you with your contact card. |
+
 ## Security rules the frames follow
 
-The claims `SEC-01` to `SEC-60` in `NOTES.md`, section 1, bind the frames. The rules that
+The claims `SEC-01` to `SEC-66` in `NOTES.md`, section 1, bind the frames. The rules that
 decide how a frame is drawn:
 
 - **A secret is masked.** A field that takes the recovery seed (restore, check
@@ -122,7 +504,8 @@ decide how a frame is drawn:
   says Not verified and shows its fingerprint, and no result has a badge or a
   mark next to its name. The search names the network it looks in.
 - **Publishing a username is a choice per network.** Nothing is published by
-  default, and a network joined later starts as not published.
+  default, and a network joined later starts as not published. The page of the
+  username has the one network that the app uses today.
 - **A device with no key store keeps a banner under the title bar on every
   screen.** It cannot be closed.
 - **No control on the security page changes the protection of the device.**
@@ -222,7 +605,7 @@ person writing to you.
 
 Not drawn in the first release, with no marker: voice and video calls, photos
 and the photo viewer, link previews (a link stays plain text), stickers, emoji,
-reactions, reply quotes, the typing line, unread badges, system notifications,
+reactions, reply quotes, the typing line, system notifications,
 the "Photos, files and links" and "Notifications" rows of the details panel,
 the "Voice and video" item of the settings menu, and the communities and
 add-network buttons of the left bar.
@@ -259,9 +642,9 @@ What the conversation shows:
   not-built-yet marker; Block keeps its own.
 
 Send states. A held contact gets exactly the lines every contact gets. A
-request nobody answers stays "Sent" under the standing note: the client shows
-it as sent, never as delivered and never as failed, and the sender is not told
-that it was ignored. "Not delivered" for a held contact comes only from a
+request nobody answers says "Sent" first and, once the wait for an answer is
+over, "No confirmation so far. Alice may have it.": never as delivered and
+never as failed, and the sender is not told that it was ignored. "Not delivered" for a held contact comes only from a
 reason the client can produce (it waited too long, the node could not be
 reached, a device removed, an account closed), never from the lack of an
 answer.
@@ -269,9 +652,9 @@ answer.
 | State | Line under the message | String |
 | --- | --- | --- |
 | The send runs | Sending… | `SENDING` |
-| No node took it yet | Waiting to send. Pigeon Swarm keeps trying while it is open. | `WAITING` |
+| No node took it yet | Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked. | `WAITING` |
 | A node took it | Sent | `SENT` (never Delivered, read or accepted) |
-| An unanswered request | Sent, with the standing note above the composer | `SENT`, `HELD_NOTE` |
+| An unanswered request | Sent; once the wait is over: No confirmation so far. Alice may have it. The standing note stays above the composer | `SENT`, `NO_ANSWER`, `HELD_NOTE` |
 | It will not go out | Not delivered. Alice may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |
 
 Failures that stop a send before it is stored use the notes above the
@@ -302,6 +685,55 @@ string above is an existing constant. The five constants of the table are the ne
 Not drawn, with no marker: a "request accepted" line (nothing tells the sender).
 There is no extra cap on messages before the contact answers: the outbox limit
 of the library and its note (`SendFault::OutboxFull`) are the bound.
+
+## Deleting a message that still waits
+
+On the page `Chat`, drawn by `_nest/delete_waiting.py`. Only an own message that still waits to be sent can be deleted by itself.
+
+| Frame | What it shows |
+| --- | --- |
+| `Chat / waiting message, delete` | The line "Waiting to send..." and beside it the small button Delete, in the place where "Try again" stands under a message that was not delivered. |
+| `Chat / waiting message, delete it?` | The question. It shows the text of the message. "Keep the message" is first and has the focus. |
+| `Chat / waiting message, deleted and not sent` | The text is gone and a quiet line stands in its place: the message was not sent. |
+| `Chat / waiting message, deleted and may arrive` | The same place, with the alert icon: it will not be sent again, but it may have arrived or may still arrive. |
+| `Chat / waiting message, not deleted, it stopped waiting` | The message stays with the state it has now, and a line says that nothing was deleted. |
+
+Rules:
+
+- **Only a message that waits has the button.** On any other message people would read it as "delete for everyone", and nothing can
+  take back a message that a node or the contact may have. A message that still waits for one of the devices of the contact has it too.
+- **The question promises nothing about the sending.** Whether something left this device is known only after the press, so the question
+  says that the message may already be on its way or may have arrived. It has the same text for every message.
+- **Two answers, never mixed.** "It was not sent" is drawn only when the library answers that no copy was ever prepared for sending. In every
+  other case the line says that it may have arrived or may still arrive. The answer is kept with the message, so the
+  line is the same after a restart.
+- **The text is gone everywhere:** in the chat, in the question and in the list, where the row says `shell-chats-deleted`.
+  The place and the time of the message stay.
+- **The sending goes on while the question is open.** "Keep the message", Esc and Close change nothing. When the message stops waiting in that
+  time, the press on Delete changes nothing and the fifth frame is shown.
+- **When the call fails** with an error, the message stays and goes on waiting, and `shell-chat-delete-failed` stands under its line in the
+  colour of danger, in the place that the fifth frame shows. The button stays. When no answer came, the chat is read again, and what is stored decides which line is drawn.
+- **Focus.** After "Keep the message", Esc and Close it goes back to the button. After Delete the button is gone, so the focus goes to the line that came in
+  (`tabindex` -1), and a screen reader reads it once. After a failed call it goes back to the button, which the line describes.
+  None of this uses the status region of the chat.
+- **Screen reader.** The name of the button is `shell-chat-delete-spoken`, and the waiting line is its description. The icons are hidden.
+
+The Spanish text is in `design/client/_nest/msgreq_copy.py`. The build prints this table with
+`python3 -B design/client/_nest/delete_waiting.py`.
+
+| Message | English |
+| --- | --- |
+| `shell-chat-delete` | Delete |
+| `shell-chat-delete-spoken` | Delete this message |
+| `shell-chat-delete-title` | Delete this message? |
+| `shell-chat-delete-text` | Its text is removed from this device and Pigeon Swarm stops sending it. You cannot undo this. |
+| `shell-chat-delete-limit` | It may already be on its way, or may have arrived. |
+| `shell-chat-delete-keep` | Keep the message |
+| `shell-chat-deleted-not-sent` | Message deleted. It was not sent. |
+| `shell-chat-deleted-may-arrive` | Message deleted here. It will not be sent again, but it may already have arrived or may still arrive. |
+| `shell-chats-deleted` | Deleted on this device |
+| `shell-chat-delete-stopped` | Nothing was deleted. This message is no longer waiting to be sent. |
+| `shell-chat-delete-failed` | The message was not deleted. Try again. |
 
 ## Set an alias for a contact
 
@@ -512,6 +944,9 @@ What each frame shows:
 | --- | --- |
 | `History / send refused, chat full` | The conversation with the typed text still in the box. A warn notice above the composer says the chat is full, that nothing was sent and the text is still there, with two buttons: Delete the history of this chat, Choose how many messages to keep. |
 | `History / send refused, history of the device full` | The same, when the whole history is full (the other bound). Deleting this chat may not be enough, so the buttons are Delete the history of a chat (opens the list of chats) and Choose how many messages to keep. |
+| `History / received message not saved, chat full` | A received message that this device could not save. "Not saved on this device" stands under it, with no time in its head. The notice above the message box says why and what it means, with the same two buttons as a refused send. |
+| `History / received message not saved, history of the device full` | The same for the other bound, with its title and its buttons. |
+| `History / received message not saved, chat not open` | The row of the chat says "Not saved on this device" in the place of the preview, with the alert icon. It has no time and no orange number. |
 | `Requests / accept refused, history full` | A request with its panel open. The notice says the request was not accepted, nothing changed, the request is still in the list, and gives the same two buttons as the full device. |
 | `History / choose a chat` | The list of chats, opened by Delete the history of a chat. Picking one opens the confirmation for that chat. |
 | `History / chat details, delete history` | The chat details panel with one new row in a group of its own: "Delete chat history", "On this device only". The usual way in. |
@@ -556,8 +991,25 @@ Rules of the frames:
   waiting to be sent is not cleaned until it is sent, and a number above what a
   chat holds frees nothing; both are said in the frames.
 - **A full history can also lose a received message.** The usage card says a
-  message you receive may not be kept. There is no frame for the received case
-  yet (see the open questions of the card).
+  message you receive may not be kept. When it happens, the message is shown
+  once and three frames say so (`History / received message not saved`).
+- **The notice of a received message names a cause that the library gave.** It is
+  drawn only when the library says that this chat, or the whole history, is full.
+  After any other failed write the line under the message stands alone.
+- **It says what may be lost and promises nothing.** The message is not stored, and a
+  lock or a quit clears it from the window. The device of the sender may send it once
+  more, so the notice says "you may not be able to read it again". No button
+  offers to save the message or to get it back. The notice holds no part of
+  its text and is not stored.
+- **One notice at a time.** A refused send takes the place of this notice, because
+  its words are about the text in the box. This notice goes when the history was deleted or
+  fewer messages are kept. The line under the message stays. Deleting the history
+  of this chat takes the message off the window too, and the notice says so. It belongs to the chat of the
+  sender and is never drawn over another chat.
+- **The row of a chat that is not open** keeps its place in the list and says it until the chat is
+  opened, also when the chat has no stored message. Its icon and its colour are the app's: no message can draw them, so a message with the same words is not taken for it.
+  With no such word, a person could close the app and never learn of it. It is part of the name of the row
+  and is not announced.
 - **Plain numbers, not units.** The space card shows a percent of the bound.
   Numbers are formatted by the client for the language (1,000 and 1.000).
 
@@ -573,6 +1025,7 @@ one file that holds Spanish. The build prints this table with
 | `HIST_SEND_CHAT_TEXT` | Nothing was sent. Your text is still in the box. Free some space on this device, then send it again. |
 | `HIST_SEND_DEVICE_TITLE` | The message history of this device is full |
 | `HIST_SEND_DEVICE_TEXT` | Nothing was sent. Your text is still in the box. Free some space by deleting the history of a chat or by keeping fewer messages, then send it again. |
+| `HIST_RECEIVED_TEXT` | A message you received is shown here but is not saved. You may not be able to read it again after you close or lock Pigeon Swarm, or delete the history of this chat. Free some space, so that the next ones can be saved. |
 | `HIST_ACCEPT_TITLE` | This request was not accepted |
 | `HIST_ACCEPT_TEXT` | The message history of this device is full. Nothing changed, and the request is still in the list. Free some space, then accept it again. |
 | `HIST_ACTION_DELETE_THIS` | Delete the history of this chat |
@@ -661,16 +1114,23 @@ What each frame shows:
 | `DN-26 delete the account data?` | The question. "Keep it" is first and has the focus. The delete button is off, because no password is typed. |
 | `DN-26b the question is not ready yet` | Its first 700 ms. |
 | `DN-26c the password is typed` | The delete button works. |
-| `DN-26d wrong password` | Nothing was closed and nothing deleted. The field is empty again and has the focus. |
-| `DN-26e a device is being linked` | The deletion is refused for now, as a line in the question. The sentence is not final, so it is not in the message table. |
+| `DN-26d wrong password` | Nothing was closed and nothing deleted. The field is empty again and "Keep it" has the focus. |
+| `DN-26e the account is still being sent` | This device still sends the account to another one, so the deletion is refused for now. |
+| `DN-26f password not checked, key store`, `DN-26g` not enough free memory, `DN-26h` no memory was given, `DN-26i` unexpected result | The account is still open. The question stays, with the notice of the unlock for that cause under "Nothing was deleted". |
+| `DN-26j device key unavailable, deletion by hand` | Without that key no password can be checked, so the field and the delete button are gone. The text says how to delete the folder by hand, and the folder is shown. |
+| `DN-26k the same, folder not shown` | The name of the folder cannot be drawn as it is. Then neither the folder nor the help is there. |
+| `DN-26l the same, smallest window` | `DN-26j` in 960 x 640: the text scrolls inside the dialog. |
 | `DN-27 deleting` | Nothing can be pressed until the answer comes. |
-| `DN-28 nothing was deleted, key store`, `DN-28c` no known reason | The first call was refused before anything was deleted. |
+| `DN-28 nothing was deleted, key store`, `DN-28c` no known reason | Refused after the account was closed and before anything was deleted. |
 | `DN-28b did not finish, open elsewhere` | Another window holds the folder when what is left is deleted. |
 | `DN-29 the deletion did not finish` | Files may be gone and files may be left, and the text says both. |
 | `DN-30 an entry in the key store is left`, `DN-30b` a small file, `DN-30c` a damaged file | The messages are deleted and something is left: the screen names it. |
 | `DN-31 the end, the first screen` | The first screen of the app, with one line that says what was deleted. |
 | `DN-32 a deletion that stopped half way`, `DN-32b` not ready yet | The start of the app in a folder with a key file and no messages. It asks before it deletes. |
 | `DN-32c after Keep it` | The same words, and only "Close Pigeon Swarm". |
+| `DN-33 the folder cannot be read` | At the start, or after "Try again" on `DN-28b` and `DN-29`. It offers no deletion and no new account. The restore leads to the page about a new profile folder and writes nothing. |
+| `DN-33b the folder does not exist` | The folder went away after the start. Only "Close Pigeon Swarm": a folder that came back has to pass a start. |
+| `DN-34 the key file cannot be used` | The key file is damaged, or another version made it, and the messages are there. No "Try again", because it gives the same answer, and no deletion, because another version may open it. |
 
 Rules of the frames:
 
@@ -719,18 +1179,35 @@ Rules of the frames:
 - **The deletion is only on `DN-25`,** after the unlock and only when this device is known to be removed.
   The question asks for the password again. The delete button is off until one is typed. Escape and the
   close button mean "Keep it". The question says that the message requests go too, that Pigeon Swarm cannot
-  bring anything back, and that the settings file stays.
+  bring anything back, and that the settings file stays. Enter in the password field deletes nothing: the
+  deletion needs its own button.
+- **A copy of the profile folder is not deleted, but it can stop opening,** because a folder and its copy use one key. `DN-26` to `DN-26i`
+  and `DN-32` to `DN-32c` say it right after what is deleted (`profile-remove-copy-text`). `DN-26j` to `DN-26l` do not: the
+  app can remove nothing there, and a folder that the person deletes by hand leaves the key of a copy alone.
 - **A double click never deletes.** The two answers of a deletion are one under the other on the left, and
   every button that opens the question is on the right, so the second press lands on no button. The answers
   also wait 700 ms, as in a notice (`DN-26b`, `DN-32b`).
-- **"Nothing was deleted" has few cases:** a wrong password, a device that is being linked, and a refusal
-  of the first call before anything was touched. After a wrong password, or while a device is being linked,
-  the question stays open. After any other refusal the account is closed already, so `DN-28` has one button,
-  "Continue", which opens the unlock. Every other answer says "The deletion did not finish".
+- **"Nothing was deleted" has few cases:** a password that was wrong or could not be checked
+  (`DN-26d`, `DN-26f` to `DN-26j`), an account that is still being sent to another device (`DN-26e`), and a
+  refusal that comes after the account was closed and before anything was touched (`DN-28`, `DN-28c`).
+- **While the account is open, the question stays.** After each refusal of `DN-26d` to `DN-26i` the password
+  field is empty and "Keep it" has the focus. On `DN-26j` nothing that is typed can work, so only "Keep it" is there. The unlock is never shown over an account that is still open.
+  On `DN-28` and `DN-28c` the account is closed, so their one button, "Continue", opens the unlock. Every
+  other answer says "The deletion did not finish".
+- **`DN-26j` scrolls inside.** Its text can be taller than the window. The title with the close button and the foot with
+  "Keep it" are always in sight, and only the text between them scrolls (`DN-26l`). The scroll area can take the focus after
+  "Keep it", so the arrow keys scroll it.
+- **The folder on `DN-26j` is shown, never used.** It is the folder that the app opened at the start, in a box of its own
+  under a label, left to right. It is never part of a sentence or of a line for a terminal, and no button opens or
+  deletes it. When its name holds a character that cannot be drawn, `DN-26k` is drawn.
+- **The question offers no attempt with less memory.** `DN-26g` has the words of the unlock about memory and
+  not its button.
 - **"Try again" on `DN-28b` and `DN-29` reads the folder again.** Messages there: the unlock. Only the key
-  file there: the question `DN-32`. Nothing there: the first screen.
-- **The start of the app tells three folders apart:** nothing in it (the first screen), an account (the
-  unlock), and a key file without the file of the messages (`DN-32`). The last one can be a deletion that
+  file there: the question `DN-32`. Nothing there: the first screen. A folder that cannot be read: `DN-33`.
+  No folder: `DN-33b`. A key file that this version cannot use: `DN-34`.
+- **The start of the app tells these folders apart:** nothing in it (the first screen), an account (the
+  unlock), a key file without the file of the messages (`DN-32`), a key file that this version cannot use
+  (`DN-34`), and one that it cannot read (`DN-33`), which it takes for none of the others. A key file without the messages can be a deletion that
   stopped half way, or messages that somebody moved away, so the app asks and never deletes by itself. It
   asks for no password there, because there may be none that opens anything. After "Keep it" the only way
   is to close the app.
@@ -822,6 +1299,9 @@ and " / " separates the form for one from the form for the others. The Spanish t
 | `removed-delete-busy-title` | Deleting the account data |
 | `removed-delete-busy-text` | Keep Pigeon Swarm open until this is done. |
 | `removed-delete-refused-title` | Nothing was deleted |
+| `removed-delete-refused-text` | Pigeon Swarm could not start the deletion. Unlock it, then try again. |
+| `removed-delete-wrong-password` | Your password could not be confirmed. Type it again. |
+| `removed-delete-linking-text` | This device is still sending your account to another device. Wait until that ends, then try again. It can take several minutes. |
 | `removed-delete-partial-title` | The deletion did not finish |
 | `removed-delete-partial-text` | Some of the account data may be gone, and some may still be on this device. Try again. If this keeps happening, check that you can change the files in the profile folder. |
 | `removed-delete-left-title` | Something is left on this device |
@@ -834,6 +1314,12 @@ and " / " separates the form for one from the form for the others. The Spanish t
 | `removed-stopped-title` | The account data in this folder is incomplete |
 | `removed-stopped-text` | The key file is here, but the file with the messages is not. A deletion that did not finish leaves this. If you moved the messages file away, this key file is the only one that opens it, and nothing can replace it. |
 | `removed-stopped-delete` | Delete what is left |
+| `removed-delete-lost-text` | Without that key Pigeon Swarm cannot check your password, so it cannot delete the data here. |
+| `removed-delete-lost-by-hand` | You can delete it yourself. First read what you still need: after Pigeon Swarm is closed, this data may never open again. Then close Pigeon Swarm, check that the folder below holds nothing else you need, delete the whole folder and empty the trash. An entry of this profile may stay in the key store of this computer. It holds no messages, and it opens nothing without the deleted files. |
+| `removed-delete-lost-folder` | Profile folder |
+| `first-run-welcome-folder-missing-text` | If you moved or renamed it, put it back. Then close Pigeon Swarm and open it again. |
+| `removed-key-file-title` | The key file in this folder cannot be used |
+| `removed-key-file-text` | It is damaged, or another version of Pigeon Swarm made it. Without it, the messages in this folder cannot be opened. If you have a copy of the whole folder, keep it. If you used a newer version of Pigeon Swarm here, open the folder with that version. |
 
 ## A device of a contact was removed or added
 
@@ -906,6 +1392,111 @@ separates the form for one from the form for the others. The Spanish text is in
 | `shell-chat-device-added-seen` | Seen on this device on / The last addition was seen on this device on |
 | `shell-chat-device-close` | Got it |
 | `shell-chat-device-close-failed` | This was not saved, so the line stays. Try again. |
+
+## New messages in a chat
+
+Page `New messages`, drawn by `_nest/new_messages.py`. A message is new when this device received it and has
+not shown it yet. The library counts it, on this device only (ADR 0028, section 2.10).
+
+| Frame | What it shows |
+| --- | --- |
+| `NW-01 the list of chats` | An orange number on each chat with new messages, exact up to 99, then "99+". The preview is brighter. The open chat has none. |
+| `NW-01b the same list, the chat not opened yet` | After a start: the numbers are there before any chat is open. |
+| `NW-02 a chat opens at its end, with the line` | The chat opens at its newest message. The line "New messages" is above the first new one. |
+| `NW-02b one new message` | The line has a form for one. |
+| `NW-02c more new messages than the page holds` | 80 are new and the page holds 50. The person scrolled up to the first message drawn: the line is above it and says "80 new messages". |
+| `NW-03 reading older ones, nothing came` | The end of the chat is out of view: a button over the end of the chat leads back to it. |
+| `NW-04 reading older ones, two came` | The button says how many came, and the list has the same number. The view does not move. |
+| `NW-04b the button, keyboard focus` | The button with the focus. |
+
+Rules:
+
+- **No number means nothing.** A chat with no number has no text beside it: nothing says "no new messages",
+  "all read" or "up to date". When the list cannot be read, no number is drawn, and never a 0.
+- **What has no number:** a message request, a message that could not be saved on this device, an own
+  message, and a message that was deleted from this device. A message that the person opened on another
+  device counts here until this device shows it. So the word is "new", never "unread" or "not read".
+- **Nothing here is about the other person.** The number, the line and the button never say or suggest that the
+  contact read something or is told that a message was opened. Nothing about it leaves this device.
+- **When the number goes:** the chat is open and its end was in view, with the newest message drawn. The number of a
+  chat that is open and scrolled up stays. A window behind another one counts as shown.
+- **How the end is known.** One empty element, 1 px high, stands after the last message of the chat. The runtime
+  tells the app when it comes into view or leaves it. It holds no text and is hidden from assistive
+  technology. The app has no scroll listener. With no answer, or a damaged one, the number stays and no
+  button is drawn.
+- **The line** stands above the first new message. Its place is fixed when the chat opens, before the number goes. A
+  message that comes later does not move it, and it goes when the chat is left. The form for one or for more follows
+  the received messages under it.
+- **More new messages than the page holds** (`NW-02c`): the line stands above the first message drawn and says how many are
+  new, with `shell-chats-new-count` or, above 99, `shell-chats-new-many`. When "Show older messages" brings the first
+  new one, the line moves there and says "New messages". Without it, 30 messages would lose their number and nobody would know.
+- **No line** when the number and the page do not fit together. A wrong place is worse than none.
+- **The button** is drawn only while the end of the chat is out of view, above the message box. A press goes
+  to the end and moves the focus to the message box, or to the text that stands in its place. Above 99 it
+  has the words of `shell-chats-new-many`.
+- **Keyboard.** The button comes after the messages and before the message box. Enter and Space press it.
+- **Screen reader.** A row of the list is read as name, number in words, state of the last own message,
+  preview, time. The orange number itself is hidden, so nobody hears "three" alone. The line is plain
+  text in its place. Neither the list nor the button is a live region.
+- **One status region for the whole chat.** It stands beside the list of messages, never around it, takes no focus and
+  holds no control. It is empty or holds one of three constant texts: `shell-chat-cut-spoken-more`,
+  `shell-chat-cut-spoken-all` and `shell-chat-spoken-new`. None takes a value, so nobody else chooses a word
+  that is read aloud. No other text may use it.
+- **A received message is announced at most once in 30 seconds.** Those that come in that time are announced once,
+  at its end. A message request, another chat, the opening of a chat, an older page, an own message and the state of a
+  delivery announce nothing, and nothing is announced while a dialog is open. A wait ends with the chat, the lock and the quit.
+
+Messages. `{ $count }` is a number, and " / "
+separates the form for one from the form for the others. The Spanish text is in
+`design/client/_nest/msgreq_copy.py`. The build prints this table with
+`python3 -B design/client/_nest/new_messages.py`.
+
+| Message | English |
+| --- | --- |
+| `shell-chats-new-count` | { $count } new message / { $count } new messages |
+| `shell-chats-new-many` | More than 99 new messages |
+| `shell-chats-new-cap` | 99+ |
+| `shell-chat-new-line` | New message / New messages |
+| `shell-chat-newest` | Go to the newest message |
+| `shell-chat-spoken-new` | New message in this chat |
+
+## A message that is too long to draw at once
+
+Drawn by `_nest/new_messages.py` on the page `New messages`. One message can hold hundreds of thousands of
+characters, or only empty lines. The app draws a bounded piece of it, so that a chat always opens.
+
+| Frame | What it shows |
+| --- | --- |
+| `NW-05 cut` | The start of the message. Under it a box of the app: the message is longer, and a button that shows more. |
+| `NW-05b after one press` | One more piece is drawn, and the same box is under it. The button keeps the focus. |
+
+Rules:
+
+- **The box is the app's, not the sender's.** It is outside the text of the message, with an icon, a border and
+  a button. No message can draw one of them, so a text that copies its words still looks like a text.
+- **It says one fact:** the message is longer than what is shown. It does not say how long it is, why it
+  is long, or anything about the person who wrote it. An own long message has the same box.
+- **One press, one more bounded piece.** The cut is by lines and by characters, because one line
+  can be as long as many. No button draws the whole message at once. The box goes with the last piece.
+- **The place that the person reads does not move:** the new piece opens under the text that was there.
+- **Only the drawing is cut.** The stored message is whole, and what the app itself copies is whole. A selection
+  with the mouse can hold only what is drawn; no text promises more.
+- **After a lock, or when the chat is opened again,** the message is cut again.
+- **Screen reader.** The sentence describes the button, so the two are read together. After a press the
+  app says `shell-chat-cut-spoken-more`, or `shell-chat-cut-spoken-all` for the last piece, once and politely.
+  Both go through the one status region of the chat.
+- **Focus.** While something is left, the focus stays on the button. After the last press the button and the box
+  are gone, and the focus goes to the piece that this press drew. It is a new element that can take the focus
+  (`tabindex` -1), it starts where the box was, and so the view does not move and a screen reader goes on from
+  there. The next Tab goes to the next control after this message. The focus never goes to the message box: the person is
+  reading, and what is typed there stays as it is.
+
+| Message | English |
+| --- | --- |
+| `shell-chat-cut-text` | This message is longer than what is shown here. |
+| `shell-chat-cut-more` | Show more of it |
+| `shell-chat-cut-spoken-more` | More of this message is shown now. |
+| `shell-chat-cut-spoken-all` | The whole message is shown now. |
 
 ## Keyboard and focus
 

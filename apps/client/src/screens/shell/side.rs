@@ -39,8 +39,15 @@ const fn tone(link: Link) -> LinkTone {
 }
 
 /// The own name the user bar shows: the display name, else the username,
-/// else the word "You" of the language.
+/// else the word "You" of the language. No name while the person was not read:
+/// one with a name is never called "You".
 pub(crate) fn own_name(me: Option<&Me>) -> UserText {
+    me.map_or_else(|| UserText::new(String::new()), |_| name_or_you(me))
+}
+
+/// The name over the own messages: the one of [`own_name`], and the word "You"
+/// also while the person was not read, which says there whose the message is.
+pub(crate) fn name_or_you(me: Option<&Me>) -> UserText {
     me.and_then(|me| {
         me.name
             .as_ref()
@@ -159,8 +166,8 @@ pub fn Side(
             }
             div { class: "side-list",
                 if rows.is_empty() {
-                    // Chats that could not be read are not known to be none.
-                    if column.chats_fault.is_none() {
+                    // Chats that were not read, or could not be, are not known to be none.
+                    if column.known {
                         p { class: "side-empty", "{words.plain(key::NO_CHATS)}" }
                     }
                 } else {

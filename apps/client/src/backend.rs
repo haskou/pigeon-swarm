@@ -34,6 +34,9 @@ mod connector;
 pub mod language;
 mod mapping;
 mod opening;
+mod own_thread;
+pub mod pasted_seed;
+pub mod public_copy;
 pub mod sdk_first_run;
 pub mod settings;
 mod standing;
@@ -43,7 +46,7 @@ use std::path::PathBuf;
 
 pub use sdk_first_run::BackendStartError;
 
-/// The two backends of the window.
+/// The two backends of the window, and what goes with them.
 pub struct Backends {
     /// The backend of the first-run flow.
     pub first_run: sdk_first_run::SdkFirstRunBackend,
@@ -53,6 +56,8 @@ pub struct Backends {
     /// The settings file as the place that keeps the choice of language, and
     /// the language it names.
     pub language: language::SettingsLanguage,
+    /// The system pasteboard, for a public value the person copies.
+    pub pasteboard: public_copy::SystemPasteboard,
 }
 
 /// Starts both backends for the profile in `profile_dir`, a folder that
@@ -74,5 +79,6 @@ pub fn start(profile_dir: PathBuf) -> Result<Backends, BackendStartError> {
         first_run,
         chat,
         language,
+        pasteboard: public_copy::SystemPasteboard::new(),
     })
 }

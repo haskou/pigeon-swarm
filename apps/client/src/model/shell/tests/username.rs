@@ -650,3 +650,59 @@ fn another_page_and_the_end_of_the_settings_close_the_page() {
         assert!(!shell.username.open);
     }
 }
+
+#[test]
+fn the_form_starts_with_the_published_username_else_the_typed_one_else_the_held_one() {
+    let typed_first = || Some(typed("sam.rivera"));
+    let none_held = page(None).with_typed_username(typed_first());
+    assert_eq!(none_held.username.first_name(), Some("sam.rivera"));
+    assert_eq!(page(None).username.first_name(), None);
+    let published = page_of_sam(Findable::ByName).with_typed_username(typed_first());
+    assert_eq!(published.username.first_name(), Some("sam"));
+    // A name that is not published was replaced by the one typed after it.
+    let replaced = page_of_sam(Findable::NotPublished).with_typed_username(typed_first());
+    assert_eq!(replaced.username.first_name(), Some("sam.rivera"));
+    let alone = page_of_sam(Findable::NotPublished);
+    assert_eq!(alone.username.first_name(), Some("sam"));
+}
+
+#[test]
+fn a_name_published_and_withdrawn_later_is_offered_and_not_the_one_of_the_first_run() {
+    let shell = page(None).with_typed_username(Some(typed("sam.rivera")));
+    let (shell, op, _) = sent(shell, "kim", Findable::ByName);
+    let held = own_name("kim", Findable::ByName);
+    let mut shell = answered(shell, op, Ok(()), Some(held));
+    moved(&mut shell, user(UserEvent::UsernameDismissed));
+    let (shell, op, _) = sent(shell, "kim", Findable::NotPublished);
+    let held = own_name("kim", Findable::NotPublished);
+    let shell = answered(shell, op, Ok(()), Some(held));
+    assert_eq!(shell.username.first_name(), Some("kim"));
+}
+
+#[test]
+fn a_change_that_failed_keeps_the_name_of_the_first_run_on_offer() {
+    let shell = page(None).with_typed_username(Some(typed("sam.rivera")));
+    let (shell, op, _) = sent(shell, "kim", Findable::ByName);
+    let shell = answered(shell, op, Err(UsernameFault::Unreachable), None);
+    assert_eq!(shell.username.first_name(), Some("sam.rivera"));
+}
+
+#[test]
+fn the_username_typed_for_the_account_stays_until_the_lock_and_is_in_no_debug_print() {
+    let mut shell = Shell::new().with_typed_username(Some(typed("sam.rivera")));
+    assert!(!format!("{shell:?}").contains("rivera"), "{shell:?}");
+
+    // The page opens and closes, and the name is still offered.
+    shell = Shell {
+        username: shell.username,
+        ..listed()
+    };
+    moved(&mut shell, user(UserEvent::UsernamePressed));
+    moved(&mut shell, user(UserEvent::UsernameLeft));
+    assert_eq!(shell.username.first_name(), Some("sam.rivera"));
+
+    moved(&mut shell, user(UserEvent::LockPressed));
+    moved(&mut shell, port(PortAnswer::Locked));
+    assert_eq!(shell.username.first_name(), None);
+    assert_eq!(shell.username.offered, None);
+}

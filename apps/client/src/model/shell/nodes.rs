@@ -21,7 +21,10 @@
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::model::first_run::node::FormWork;
 use crate::model::first_run::{self, NodeForm, NodeFormEvent, NodePhase};
-use crate::port::first_run::{DifferentNode, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
+use crate::model::node_copy::NodeBox;
+use crate::port::first_run::{
+    DifferentNode, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+};
 
 /// What the Nodes page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +96,34 @@ impl NodesPage {
             form_op: None,
             saved: false,
             dialog: None,
+        }
+    }
+
+    /// The whole ID the box `place` shows now, or `None` when the page does not
+    /// draw that box. The form hides the list; the question lies over it.
+    pub(super) fn id_in(&self, place: NodeBox) -> Option<&NodeId> {
+        match place {
+            NodeBox::Reached => self.change.as_ref().and_then(NodeForm::id_to_compare),
+            NodeBox::Saved => self.two_ids().map(|(saved, _)| saved),
+            NodeBox::Answered => self.two_ids().map(|(_, answered)| answered),
+            NodeBox::QuestionSaved => self.dialog.as_ref().map(|open| open.different.named()),
+            NodeBox::QuestionNew => self.dialog.as_ref().map(|open| open.different.answered()),
+        }
+    }
+
+    /// The saved ID and the ID that answered, when the list shows both whole.
+    fn two_ids(&self) -> Option<(&NodeId, &NodeId)> {
+        match (&self.change, &self.entry) {
+            (
+                None,
+                Entry::Saved {
+                    node,
+                    check: Check::Different(different),
+                },
+            ) => Some((node.id(), different.answered())),
+            (_, Entry::Reading(_) | Entry::NoNode | Entry::Unreadable(_) | Entry::Saved { .. }) => {
+                None
+            }
         }
     }
 
@@ -381,7 +412,7 @@ fn open_dialog(shell: &Shell) -> Result<&UseNew, Refusal> {
 }
 
 /// Whether the Nodes page is the page of the settings that is open.
-fn require_page(shell: &Shell) -> Result<(), Refusal> {
+pub(super) fn require_page(shell: &Shell) -> Result<(), Refusal> {
     match &shell.settings {
         Some(page) if page.page == Page::Nodes => Ok(()),
         Some(_) | None => Err(Refusal::Unexpected),

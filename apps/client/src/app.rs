@@ -29,6 +29,7 @@ use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{FirstRun, LockNote};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
+use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::removed::RemovedScreen;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::screens::start_refusal::StartRefusalView;
@@ -135,17 +136,19 @@ pub fn config(texts: &Texts) -> Config {
 /// with it both backends, so every open account is closed first.
 ///
 /// The backends are two values of the root context, the system source of the
-/// local UTC offset the third, the catalogue the fourth, and the start language
-/// and the place the choice of language is kept the last two. The first-run
-/// flow takes the first-run backend from there, the shell the chat backend
-/// and the offset source; nothing else of the page reaches them. Closing the
-/// window drops the page, and with it both: the chat backend stops its runtime
-/// and closes the account it holds before its drop returns.
+/// local UTC offset the third, the catalogue the fourth, then the start language,
+/// the place the choice of language is kept and the pasteboard for public
+/// values. The first-run flow takes the first-run backend from there, the shell
+/// the chat backend and the offset source, and both take the pasteboard; nothing
+/// else of the page reaches them. Closing the window drops the page, and with it
+/// both backends: the chat backend stops its runtime and closes the account it
+/// holds before its drop returns.
 pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
     let Backends {
         first_run,
         chat,
         language,
+        pasteboard,
     } = backends;
     let catalogue = Rc::new(catalogue);
     let texts = Texts::new(Rc::clone(&catalogue), start);
@@ -155,7 +158,8 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
-        .with_root_context(LanguageHandle(Rc::new(language)));
+        .with_root_context(LanguageHandle(Rc::new(language)))
+        .with_root_context(PasteboardHandle(Rc::new(pasteboard)));
     open_window(page, &texts)
 }
 
@@ -240,13 +244,14 @@ pub fn Root() -> Element {
 /// read, never the shell.
 #[component]
 pub fn AppBody(model: Signal<FirstRun>) -> Element {
-    let (finished, only_read, tier, number) = {
+    let (finished, only_read, tier, number, typed_username) = {
         let state = model.read();
         (
             state.is_finished(),
             state.is_opened_to_read(),
             state.session().tier(),
             state.session().account_number().cloned(),
+            state.session().typed_username().cloned(),
         )
     };
     let backend = use_context::<BackendHandle>().0;
@@ -258,7 +263,7 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         first_run::launch(model, Rc::clone(&backend));
     });
     if finished {
-        rsx! { ShellScreen { tier, number, on_locked } }
+        rsx! { ShellScreen { tier, number, typed_username, on_locked } }
     } else if only_read {
         rsx! { RemovedScreen { tier, on_locked } }
     } else {

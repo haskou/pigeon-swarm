@@ -3,19 +3,14 @@
 //! number, the confirmation of a retention that deletes, and the save.
 
 use super::conversation::{chatting, listed};
-use super::{moved, op, refused};
+use super::{moved, op, refused, user};
 use crate::model::shell::keep::{SUGGESTED_KEEP, deletes_now, parse_count};
 use crate::model::shell::{
-    Choice, Composer, ComposerPhase, Form, Full, Op, PortAnswer, Read, Refusal, Save, Shell,
-    ShellEffect, ShellEvent, UserEvent,
+    Choice, Composer, ComposerPhase, Form, Full, KeepPage, Op, Page, PortAnswer, Read, Refusal,
+    Save, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::doubles::chat::key;
 use crate::port::space::{Fullness, KeepFault, KeepNewest, Space, SpaceFault};
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// `rows` as a retention.
 pub(super) fn newest(rows: u32) -> KeepNewest {
@@ -151,10 +146,18 @@ fn the_answer_of_another_read_is_refused() {
 
 #[test]
 fn the_form_starts_with_what_the_library_holds() {
-    let none = page(None).settings.expect("open").shown_form();
+    let none = page(None)
+        .settings
+        .expect("open")
+        .shown_form()
+        .expect("a form");
     assert_eq!(none.choice, Choice::All);
     assert_eq!(none.typed, SUGGESTED_KEEP.to_string());
-    let some = page(Some(newest(500))).settings.expect("open").shown_form();
+    let some = page(Some(newest(500)))
+        .settings
+        .expect("open")
+        .shown_form()
+        .expect("a form");
     assert_eq!(some.choice, Choice::Newest);
     assert_eq!(some.typed, "500");
     assert!(!some.invalid);
@@ -255,7 +258,7 @@ fn a_number_out_of_range_or_not_a_number_stays_on_the_page_with_its_error() {
         let mut shell = page(None);
         let effect = moved(&mut shell, save(Choice::Newest, typed));
         assert_eq!(effect, ShellEffect::None, "{typed}");
-        let form = shell.settings.expect("open").shown_form();
+        let form = shell.settings.expect("open").shown_form().expect("a form");
         assert!(form.invalid, "{typed}");
         assert_eq!(form.typed, typed);
     }
@@ -419,4 +422,73 @@ fn a_saved_answer_puts_the_space_back_to_reading_for_the_new_read() {
         panic!("{effect:?}");
     };
     assert_eq!(shell.settings.expect("open").read, Read::Loading(reading));
+}
+
+/// Another page of the settings, and the privacy page again: the effect of the
+/// way back.
+fn away_and_back(shell: &mut Shell) -> ShellEffect {
+    moved(shell, user(UserEvent::SettingsPagePressed(Page::Language)));
+    moved(shell, user(UserEvent::SettingsPagePressed(Page::Privacy)))
+}
+
+/// The answer of the read `op`: the store failed.
+fn unread(op: Op) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::SpaceLoaded {
+        op,
+        answer: Err(SpaceFault::Store),
+    })
+}
+
+/// What the form of `shell` shows.
+fn shown_form(shell: &Shell) -> Option<Form> {
+    shell.settings.as_ref().and_then(KeepPage::shown_form)
+}
+
+#[test]
+fn the_privacy_page_reads_again_after_a_failed_read_when_it_is_opened_again() {
+    let mut shell = listed();
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    let first = reading(&shell);
+    moved(&mut shell, unread(first));
+    // A press on the page that is open reads nothing.
+    let stay = user(UserEvent::SettingsPagePressed(Page::Privacy));
+    assert_eq!(moved(&mut shell, stay), ShellEffect::None);
+    let effect = away_and_back(&mut shell);
+    assert_eq!(
+        effect,
+        ShellEffect::LoadSpace {
+            op: reading(&shell)
+        }
+    );
+
+    // The read after a save failed: what was saved is still in the form.
+    let mut shell = page(None);
+    moved(&mut shell, save(Choice::Newest, "500"));
+    let effect = moved(&mut shell, user(UserEvent::KeepConfirmed));
+    let ShellEffect::SetKeep { op, keep } = effect else {
+        panic!("nothing is saved: {effect:?}");
+    };
+    moved(&mut shell, saved(op, keep, Ok(())));
+    let second = reading(&shell);
+    moved(&mut shell, unread(second));
+    let sent = shown_form(&shell);
+    assert_eq!(sent.as_ref().map(|form| form.typed.as_str()), Some("500"));
+    assert!(matches!(
+        away_and_back(&mut shell),
+        ShellEffect::LoadSpace { .. }
+    ));
+    assert_eq!(shown_form(&shell), sent);
+}
+
+#[test]
+fn a_choice_that_was_not_saved_is_gone_when_the_privacy_page_is_opened_again() {
+    let mut shell = page(None);
+    let stored = shown_form(&shell);
+    moved(&mut shell, save(Choice::Newest, "500"));
+    moved(&mut shell, user(UserEvent::KeepCancelled));
+    // While the page stays open, the typed number stays.
+    let typed = shown_form(&shell).map(|form| form.typed);
+    assert_eq!(typed.as_deref(), Some("500"));
+    assert_eq!(away_and_back(&mut shell), ShellEffect::None);
+    assert_eq!(shown_form(&shell), stored);
 }

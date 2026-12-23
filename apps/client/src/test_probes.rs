@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use dioxus::core::{AttributeValue, ElementId, Mutation};
+use dioxus::html::geometry::PixelsRect;
 use dioxus::html::input_data::keyboard_types::{Code, Key, Location, Modifiers};
 use dioxus::html::{
     PlatformEventData, SerializedFormData, SerializedFormObject, SerializedHtmlEventConverter,
-    SerializedKeyboardData, SerializedToggleData, set_event_converter,
+    SerializedKeyboardData, SerializedToggleData, SerializedVisibleData, set_event_converter,
 };
 use dioxus::prelude::*;
 
@@ -57,10 +58,16 @@ impl PartialEq for Draw {
     }
 }
 
+thread_local! {
+    /// The messages of the client, read once: a test draws many pages. Nothing
+    /// can change them, and a test that needs other messages builds its own.
+    static MESSAGES: Rc<Catalogue> =
+        Rc::new(crate::text::load().unwrap_or_else(|error| panic!("{error}")));
+}
+
 /// The messages of the client, as the root of a page gets them.
 pub(crate) fn catalogue() -> CatalogueHandle {
-    let catalogue = crate::text::load().unwrap_or_else(|error| panic!("{error}"));
-    CatalogueHandle(Rc::new(catalogue))
+    CatalogueHandle(MESSAGES.with(Rc::clone))
 }
 
 /// A message of any text, for a test of a component: the component takes only
@@ -121,6 +128,13 @@ pub(crate) fn key_press(key: Key) -> SerializedKeyboardData {
         Modifiers::empty(),
         false,
     )
+}
+
+/// What the page script sends when an element comes into view, or leaves it:
+/// boxes, a time and one yes or no.
+pub(crate) fn visible(in_view: bool) -> SerializedVisibleData {
+    let empty = || PixelsRect::zero().into();
+    SerializedVisibleData::new(empty(), 0.0, empty(), in_view, empty(), 0)
 }
 
 impl Page {
@@ -199,6 +213,15 @@ impl Page {
                 _ => {}
             }
         }
+    }
+
+    /// Runs `change` as a task of the page would, draws again and returns the
+    /// changes the window would apply.
+    pub(crate) fn change(&mut self, change: impl FnOnce()) -> Vec<Mutation> {
+        self.dom.in_scope(ScopeId::APP, change);
+        let edits = self.dom.render_immediate_to_vec().edits;
+        self.remember(&edits);
+        edits
     }
 
     /// The page as markup, as the renderer writes it.
@@ -280,12 +303,24 @@ impl Page {
 
     /// `true` when the page shows an element with the id `id`.
     pub(crate) fn shows_id(&self, id: &str) -> bool {
-        self.html().contains(&format!(" id=\"{id}\""))
+        has_id(&self.html(), id)
+    }
+
+    /// The controls of `all` whose form, given by `form`, the page shows. The
+    /// page is written out once for all of them.
+    pub(crate) fn shown<T: Copy>(
+        &self,
+        all: &[T],
+        form: impl Fn(T) -> Option<&'static str>,
+    ) -> Vec<T> {
+        let html = self.html();
+        let shown = |control: &T| form(*control).is_some_and(|id| has_id(&html, id));
+        all.iter().copied().filter(shown).collect()
     }
 
     /// The element the page shows under the id `id`. The id has to be one the
     /// page set from a value, as every form of the client does.
-    fn element(&self, id: &str) -> ElementId {
+    pub(crate) fn element(&self, id: &str) -> ElementId {
         assert!(self.shows_id(id), "the page shows no element {id}");
         self.ids
             .get(id)
@@ -339,6 +374,11 @@ impl Page {
 /// Draws a piece of UI once and returns its markup.
 pub(crate) fn render(draw: impl Fn() -> Element + 'static) -> String {
     Page::open(draw).html()
+}
+
+/// `true` when `html` has an element with the id `id`.
+fn has_id(html: &str, id: &str) -> bool {
+    html.contains(&format!(" id=\"{id}\""))
 }
 
 /// The planted payloads of the untrusted-text rule: each one names markup that

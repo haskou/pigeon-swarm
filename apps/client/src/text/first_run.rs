@@ -35,7 +35,6 @@ pub mod not_built {
         LINK_DEVICE = "first-run-not-built-link-device";
         RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
-        NODE_COPY = "first-run-not-built-node-copy";
         MEMORY_MESSAGE = "first-run-not-built-memory-message";
         FULL_USERNAME = "first-run-not-built-full-username";
         USERNAME_REFUSALS = "first-run-not-built-username-refusals";
@@ -151,6 +150,10 @@ pub mod node {
         FACT_NAME = "first-run-node-fact-name";
         ID_LABEL = "first-run-node-id-label";
         ID_ENDS = "first-run-node-id-ends";
+        COPY = "first-run-node-copy";
+        COPY_ID = "first-run-node-copy-id";
+        COPIED = "first-run-node-copied";
+        NOT_COPIED = "first-run-node-not-copied";
         REACHED_TEXT = "first-run-node-reached-text";
         REACHED_BY_ID_TEXT = "first-run-node-reached-by-id-text";
         REACHED_SAVED_TEXT = "first-run-node-reached-saved-text";
@@ -317,6 +320,8 @@ pub mod not_publishable {
         SEED_TEXT = "first-run-not-publishable-seed-text";
         FAULT_ADDRESS = "first-run-not-publishable-fault-address";
         CLOSED_TEXT = "first-run-not-publishable-closed-text";
+        FULL_TITLE = "first-run-not-publishable-full-title";
+        FULL_TEXT = "first-run-not-publishable-full-text";
         LATER_TEXT = "first-run-not-publishable-later-text";
         TRY_AGAIN = "first-run-not-publishable-try-again";
         OTHER_ADDRESS = "first-run-not-publishable-other-address";

@@ -22,6 +22,7 @@ mod device_state;
 mod finishing;
 mod names;
 mod node;
+mod node_copy;
 mod protect;
 mod routing;
 mod seed;
@@ -106,8 +107,9 @@ const CREATE_FAULTS: [CreateFault; 8] = [
 ];
 
 /// Every fault of the publication.
-const PUBLISH_FAULTS: [PublishFault; 6] = [
+const PUBLISH_FAULTS: [PublishFault; 7] = [
     PublishFault::RegistrationClosed,
+    PublishFault::NodeFull,
     PublishFault::AddressRefused,
     PublishFault::Unreachable,
     PublishFault::Refused,

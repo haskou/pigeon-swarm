@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the app reads of an account that is open for reading only: that of a
-//! device that was removed.
+//! What the app reads from the store alone: all it has of a device that was
+//! removed, and the first read of every account.
 
 use std::rc::Rc;
 

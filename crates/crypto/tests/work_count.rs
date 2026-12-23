@@ -20,7 +20,7 @@ use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthS
 use pigeon_crypto::device_fingerprint::DeviceFingerprint;
 use pigeon_crypto::dual_signature::{DualSignature, dual_sign, dual_verify};
 use pigeon_crypto::error::DirectoryError;
-use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
+use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::{HandleName, ReservedNames};
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
@@ -700,19 +700,27 @@ struct HandleFixture {
 
 const HANDLE_NOW: u64 = 1_800_000_000;
 /// The hash inputs of a handle entry check, written out: `pq_key_hash` (30 +
-/// 1 + 2 592), the `AccountId` (20 + 33 + 1 + 32) and the full-handle key of
-/// `alice` (26 + 1 + 5 + 10).
+/// 1 + 2 592), the `AccountId` (20 + 33 + 1 + 32), the full-handle key of
+/// `alice` (26 + 1 + 5 + 10) and her name key (25 + 1 + 5).
 const HANDLE_ACCOUNT_HASHED_BYTES: usize = 2623 + 86;
 const HANDLE_FULL_KEY_HASHED_BYTES: usize = 42;
+const HANDLE_NAME_KEY_HASHED_BYTES: usize = 31;
 
+/// The entry of `alice` for her full-handle key.
 fn handle_fixture() -> HandleFixture {
+    handle_fixture_for(HandleKind::Entry, IndexKind::FullHandle)
+}
+
+/// The record of `kind` of `alice` for the key of `index`.
+fn handle_fixture_for(kind: HandleKind, index: IndexKind) -> HandleFixture {
     let account = pigeon_crypto::mothers::Account::of(pigeon_crypto::mothers::provisioning_a());
     let name = HandleName::from_canonical(b"alice").unwrap();
     let network_id = NetworkId::new(b"net".to_vec()).unwrap();
     let bytes = account
         .signer()
         .handle_entry(&HandleEntryDraft {
-            kind: HandleKind::Entry,
+            kind,
+            index,
             name: &name,
             network_id: &network_id,
             version: 1,
@@ -720,7 +728,12 @@ fn handle_fixture() -> HandleFixture {
             supersedes: None,
         })
         .unwrap();
-    let key = HandleIndexKey::full_handle(&name, &HandleSuffix::of(account.keys().account_id()));
+    let key = match index {
+        IndexKind::FullHandle => {
+            HandleIndexKey::full_handle(&name, &HandleSuffix::of(account.keys().account_id()))
+        }
+        IndexKind::Name => HandleIndexKey::name(&name),
+    };
     HandleFixture {
         bytes,
         rules: HandleEntryRules::new(ReservedNames::new(["root"]).unwrap(), 300),
@@ -850,11 +863,58 @@ fn a_handle_entry_under_another_key_costs_the_key_hashes_and_no_signature_check(
     let (result, counts) =
         counted(|| VerifiedHandleEntry::verify(&fixture.bytes, &fixture.rules, &context));
     assert_eq!(result.err(), Some(HandleEntryError::WrongIndexKey));
-    // The name key of `alice`: 25 + 1 + 5 bytes.
+    // The key is made from the index the entry was signed for, not from the one it came under.
     assert_eq!(
         counts,
-        handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES + 31)
+        handle_work(
+            0,
+            0,
+            1,
+            HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+        )
     );
+}
+
+/// A copy of each record under the right key of the other index of the same name and account.
+#[test]
+fn a_handle_record_under_the_right_key_of_the_other_index_costs_no_signature_check() {
+    for (kind, signed_for, sent_under, key_bytes) in [
+        (
+            HandleKind::Entry,
+            IndexKind::FullHandle,
+            IndexKind::Name,
+            HANDLE_FULL_KEY_HASHED_BYTES,
+        ),
+        (
+            HandleKind::Withdrawal,
+            IndexKind::FullHandle,
+            IndexKind::Name,
+            HANDLE_FULL_KEY_HASHED_BYTES,
+        ),
+        (
+            HandleKind::Entry,
+            IndexKind::Name,
+            IndexKind::FullHandle,
+            HANDLE_NAME_KEY_HASHED_BYTES,
+        ),
+        (
+            HandleKind::Withdrawal,
+            IndexKind::Name,
+            IndexKind::FullHandle,
+            HANDLE_NAME_KEY_HASHED_BYTES,
+        ),
+    ] {
+        let record = handle_fixture_for(kind, signed_for);
+        let copied_to = handle_fixture_for(kind, sent_under);
+        assert_eq!(
+            handle_check(&copied_to, &record.bytes),
+            (
+                Some(HandleEntryError::WrongIndexKey),
+                handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES + key_bytes)
+            ),
+            "{kind:?} for {signed_for:?} under {sent_under:?}"
+        );
+    }
 }
 
 #[test]

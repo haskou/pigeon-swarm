@@ -6,19 +6,23 @@
 //! another one changes the next unlock and not the open session.
 //!
 //! The runtime reads its inbox on one node, the one of the session, and names
-//! that node in each report. Only two calls are asked about it: the opening of
-//! the inbox and the read of the inbox. Both dial the own node alone. A send
-//! may dial the node of a contact, so its error is never looked at here.
+//! that node in each report. Only three calls are asked about it: the question
+//! before the opening of the inbox ([`ask`]), the opening and the read of the
+//! inbox. All dial the own node alone. A send may dial the node of a contact, so
+//! its error is never looked at here.
 
 use pigeon_sdk::error::SdkError;
-use pigeon_sdk::node_address::{ConnectFailure, KnownNode, ReachError};
+use pigeon_sdk::node_address::{ConnectFailure, KnownNode, ReachError, reach_node};
+use pigeon_sdk::port::NodeProbe;
 use pigeon_sdk::{Handle, HandleError};
 
+use super::super::connector;
 use super::super::mapping::reach_refusal;
 use super::super::sdk_first_run::node::{keep, kept, saved_of};
 use super::account::Account;
+use super::mapping::start_reach;
 use super::session::SharedState;
-use crate::port::chat::{ChatEvent, NodeAnswer};
+use crate::port::chat::{ChatEvent, NodeAnswer, StartFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 
 /// The port call `kept_node`.
@@ -37,6 +41,59 @@ pub(super) async fn keep_node(shared: &SharedState, node: &ReachedNode) -> Resul
 fn open_handle(shared: &SharedState) -> Option<Handle> {
     let state = shared.borrow();
     state.session.as_ref().map(|session| session.handle.clone())
+}
+
+/// Why the own node did not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotItself {
+    /// Another node answered at its address.
+    Another,
+    /// No node answered, or not as one does.
+    Fault(StartFault),
+}
+
+impl NotItself {
+    /// The fault of a start that found this.
+    pub(super) const fn fault(self) -> StartFault {
+        match self {
+            // The own node is not there. It can come back.
+            Self::Another => StartFault::Unreachable,
+            Self::Fault(fault) => fault,
+        }
+    }
+}
+
+/// Asks the node `node` for its id, on a connection of its own that names no
+/// account, and closes it.
+///
+/// The library runs one call at a time and the opening of an inbox to its end,
+/// for as long as a silent node takes to time out. Asked first, a node that is
+/// away holds up no read of the store. An address in another form than the one
+/// of a saved node names no id to compare: it is left to the opening.
+pub(super) async fn ask(node: &str) -> Result<(), NotItself> {
+    ask_on(&connector::probe(), node).await
+}
+
+/// [`ask`] on `probe`.
+pub(super) async fn ask_on<P: NodeProbe>(probe: &P, node: &str) -> Result<(), NotItself> {
+    let Ok(known) = KnownNode::parse(node) else {
+        return Ok(());
+    };
+    reach_node(probe, known.endpoint(), Some(*known.peer_id()))
+        .await
+        .map(|_| ())
+        .map_err(|error| not_itself(&error))
+}
+
+/// What a node that was not reached for `error` is to the start.
+fn not_itself(error: &ReachError) -> NotItself {
+    match error {
+        ReachError::DifferentNodeAnswered(_)
+        | ReachError::Connect(ConnectFailure::NodeIdChanged) => NotItself::Another,
+        ReachError::Transport(transport) => NotItself::Fault(start_reach(transport)),
+        ReachError::Address(_) => NotItself::Fault(StartFault::Unclassified),
+        _ => NotItself::Fault(StartFault::Unreachable),
+    }
 }
 
 /// Whether `error`, of a call that dials the own node alone, says that another

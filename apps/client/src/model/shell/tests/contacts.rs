@@ -92,9 +92,9 @@ fn an_unnamed_message_is_kept_for_the_session_newest_last() {
         assert_eq!(effect, ShellEffect::None);
     }
     assert_eq!(shell.unnamed.len(), UNNAMED_KEPT);
-    assert_eq!(shell.unnamed[0].as_text(), "message 3");
+    assert_eq!(shell.unnamed[0].text.as_text(), "message 3");
     assert_eq!(
-        shell.unnamed[UNNAMED_KEPT - 1].as_text(),
+        shell.unnamed[UNNAMED_KEPT - 1].text.as_text(),
         format!("message {}", UNNAMED_KEPT + 2)
     );
 }

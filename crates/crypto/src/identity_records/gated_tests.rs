@@ -24,7 +24,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::error::{DirectoryError, RecordError};
-use crate::handle::index_key::{HandleIndexKey, HandleSuffix};
+use crate::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use crate::handle::name::{HandleName, ReservedNames};
 use crate::mothers::{
     SignatureHalf, flipped_device_list, flipped_identity_doc, flipped_profile, flipped_signature,
@@ -169,6 +169,7 @@ impl Fixture {
             .signer()
             .handle_entry(&HandleEntryDraft {
                 kind: HandleKind::Entry,
+                index: IndexKind::FullHandle,
                 name: &handle_name(),
                 network_id: &handle_network(),
                 version: 1,

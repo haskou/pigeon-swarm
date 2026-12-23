@@ -2,14 +2,15 @@
 //! A send refused for want of room: the text goes back into the box with the
 //! notice of a full history, and nothing is lost.
 
-use super::conversation::{chatting, holding, listed};
+use super::conversation::{chatting, conversation, holding, listed};
 use super::moved;
 use crate::model::shell::{
-    Composer, ComposerPhase, Full, Origin, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
-    UserEvent,
+    Composer, ComposerPhase, Full, MessageKey, Origin, PortAnswer, SendTicket, Shell, ShellEffect,
+    ShellEvent, UserEvent,
 };
 use crate::port::chat::{Direction, MessageText, SendFault, SendOutcome};
 use crate::port::doubles::chat::{key, line, sent_at, slice};
+use crate::text::cut::LINES_PER_PIECE;
 
 /// `text` as a message.
 fn text(text: &str) -> MessageText {
@@ -91,6 +92,22 @@ fn a_full_history_gives_the_text_back_with_the_notice_of_a_full_device() {
         ComposerPhase::Full(Full::Device)
     );
     assert_eq!(shell.composer(key(1)).refill, Some(text("hola")));
+}
+
+#[test]
+fn a_text_that_goes_back_into_the_box_leaves_nothing_said_of_its_row() {
+    for fault in [SendFault::HistoryFull, SendFault::ConversationFull] {
+        let tall = vec!["a line"; LINES_PER_PIECE + 1].join("\n");
+        let mut shell = with_ada();
+        let ticket = ticket_of(&moved(&mut shell, submit(&tall)));
+        let row = MessageKey::Pending(ticket);
+        moved(&mut shell, ShellEvent::User(UserEvent::MorePressed(row)));
+        assert!(conversation(&shell).cuts.completed(row));
+        moved(&mut shell, answer(&tall, Origin::Typed, ticket, Err(fault)));
+        let cuts = &conversation(&shell).cuts;
+        assert_eq!(cuts.last(), None, "{fault:?}");
+        assert_eq!(cuts.pieces(row), 1, "{fault:?}");
+    }
 }
 
 #[test]

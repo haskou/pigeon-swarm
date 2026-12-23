@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Tests of the write path on a recording sink (no display needed) and of the
 //! signature of the one function. One test writes to the real pasteboard and
-//! reads it back: it runs only where an X display exists.
+//! reads it back: it replaces what the pasteboard holds, so it runs only when
+//! asked for, on Linux only where an X display exists.
 
 use super::*;
 
@@ -127,6 +128,7 @@ fn the_write_function_takes_a_str_and_gives_back_only_a_fault() {
     let _: fn(&str) -> Result<(), ClipboardFault> = write_public_text;
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn without_a_display_the_write_reports_that_there_is_no_pasteboard() {
     if std::env::var_os("DISPLAY").is_some() {
@@ -140,17 +142,18 @@ fn without_a_display_the_write_reports_that_there_is_no_pasteboard() {
 }
 
 #[test]
-#[ignore = "needs an X display: run with DISPLAY set"]
+#[ignore = "replaces what the real pasteboard holds; on Linux it needs DISPLAY set"]
 fn the_text_reaches_the_real_pasteboard() {
+    #[cfg(target_os = "linux")]
     assert!(std::env::var_os("DISPLAY").is_some(), "DISPLAY is not set");
     let text = "a public value";
 
     let result = write_public_text(text);
 
     assert_eq!(result, Ok(()));
-    // The X server confirms that this process owns the selection; the library
-    // then returns the process's own copy of the text. So this test does not
-    // cover delivery to another program.
+    // On X11 the server confirms that this process owns the selection; the
+    // library then returns the process's own copy of the text. So this test does
+    // not cover delivery to another program there.
     let mut reader = arboard::Clipboard::new().unwrap();
     assert_eq!(reader.get_text().unwrap(), text);
 }

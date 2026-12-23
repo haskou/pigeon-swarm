@@ -56,8 +56,8 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     # Source positions of build-time macros, and the bindings of browser and Windows calls: no parser.
     proc-macro2:span-locations web-sys:{ExtendableEvent,FetchEvent,Request,Response,ResponseType}
     web-sys:{Window,console} windows-sys:Win32_Globalization
-    # The dev-dependency `arboard` of the pigeon-platform tests (the feature `pasteboard` is off in both
-    # workspaces): the system calls and clipboard messages of the X11 and Windows backends; no parser.
+    # `arboard`, which the client brings in through the feature `pasteboard` of pigeon-platform (off in the
+    # fuzz workspace): the system calls and clipboard messages of the X11 and Windows backends; no parser.
     rustix:system linux-raw-sys:system
     windows-sys:Win32_System_DataExchange windows-sys:Win32_System_Ole
 )

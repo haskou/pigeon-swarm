@@ -142,8 +142,10 @@ enum HandleIndexKind {
 
 // A HandleEntry exactly as `pigeon.handle-entry.v1` encodes it, stored under
 // `index_key` in `network_id`. The answer is a `PublishHandleResponse`, or an
-// `ErrorResponse` for a request the node cannot serve at all. A publication in
-// state 3 sends the same record twice, once per index kind.
+// `ErrorResponse` for a request the node cannot serve at all. The record names
+// the index it is for: a publication in state 3 sends two records, one for each
+// index kind, and a record sent under the other kind is refused at the step
+// INDEX_KEY.
 message PublishHandleRequest {
   HandleIndexKind index_kind = 1;
   // 1 to 255 bytes.

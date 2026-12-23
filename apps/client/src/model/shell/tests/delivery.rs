@@ -450,6 +450,7 @@ fn older_messages_that_load_move_the_line_of_the_stretch() {
     let mut shell = chatting(listed(), 1, slice(lines[1..].to_vec()));
     assert_eq!(marks(&shell)[1], (2, Some(Mark::NotKnownAbove)));
     // A sent message over them: the line would now speak for it too.
+    moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
     moved(&mut shell, page(Some(1), Ok(slice(lines[..1].to_vec()))));
     assert_eq!(
         marks(&shell),
@@ -612,7 +613,9 @@ fn the_app_sends_again_only_with_an_open_inbox_and_to_a_contact_that_is_not_paus
         (Link::Open(LinkState::DeviceRemoved), false),
         (Link::Open(LinkState::Closed), false),
         (Link::Opening, false),
-        (Link::OpenFailed(StartFault::Unreachable), false),
+        // It is opened by itself once its node is back.
+        (Link::OpenFailed(StartFault::Unreachable), true),
+        (Link::OpenFailed(StartFault::Refused), false),
     ] {
         let shell = Shell {
             link,

@@ -108,6 +108,16 @@ impl HandleIndexKey {
         }
     }
 
+    /// The key of `name` of `account` in the index `kind`: what a record for
+    /// that index is stored under.
+    #[must_use]
+    pub fn of(kind: IndexKind, name: &HandleName, account: &AccountId) -> Self {
+        match kind {
+            IndexKind::FullHandle => Self::full_handle(name, &HandleSuffix::of(account)),
+            IndexKind::Name => Self::name(name),
+        }
+    }
+
     /// The key a record was sent or stored under, as received. A verifier
     /// compares it with the key it recomputes from the record, never trusts it.
     #[must_use]
@@ -172,6 +182,20 @@ mod tests {
         assert_eq!(name_key, HandleIndexKey::received(IndexKind::Name, bare));
         assert_eq!(full_key.as_bytes(), &full);
         assert_eq!(name_key.kind(), IndexKind::Name);
+    }
+
+    #[test]
+    fn the_key_of_an_index_is_the_key_a_reader_of_that_index_makes() {
+        let account = crate::mothers::account_keys_a().expect("account a");
+        let id = account.account_id();
+        assert_eq!(
+            HandleIndexKey::of(IndexKind::FullHandle, &name("alice"), id),
+            HandleIndexKey::full_handle(&name("alice"), &HandleSuffix::of(id))
+        );
+        assert_eq!(
+            HandleIndexKey::of(IndexKind::Name, &name("alice"), id),
+            HandleIndexKey::name(&name("alice"))
+        );
     }
 
     #[test]

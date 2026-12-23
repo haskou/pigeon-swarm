@@ -8,17 +8,18 @@ use std::time::{Duration, SystemTime};
 
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
+use super::stream::OTHER_LIVE_PARTS;
 use super::variants::{
     DELIVERY_STATES, HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS,
 };
-use super::{Run, drawn, open_with, said_clock, said_day, say};
-use crate::app::{ASSETS, STYLESHEET_PATH};
+use super::{Run, drawn, open_with, said_clock, said_day, say, sheet};
 use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
-    Check, Composer, ComposerPhase, Conversation, Link, LocalLine, Main, Mark, Number, Origin,
-    Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
+    Check, Composer, ComposerPhase, Conversation, Link, LocalLine, Main, Mark, MessageKey, Number,
+    Origin, Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent, Stored,
+    UserEvent,
 };
 use crate::port::chat::{
     ContactLine, ContactName, Delivery, Direction, HistoryFault, Line, LinkState,
@@ -36,9 +37,9 @@ use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry
 use crate::test_probes::{
     DIRECTION_CONTROLS, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
     assert_takes_nothing_from_outside, classes_of, has_rule_for, marked_parts, rule_body,
-    without_comments,
 };
 use crate::text::Language;
+use crate::text::cut::LINES_PER_PIECE;
 use crate::text::shell::chat;
 
 /// 12 November 2026, 09:05 UTC, in milliseconds.
@@ -82,6 +83,7 @@ pub(super) fn ada(trust: Trust) -> ContactLine {
 pub(super) fn read(lines: Vec<Line>) -> Conversation {
     let mut chat = Conversation::new(key(1));
     chat.loading_newest = false;
+    chat.read = Stored::Read;
     for one in lines {
         chat.lines.insert(one.at, one);
     }
@@ -272,6 +274,24 @@ fn on_devices(states: &[DeviceState]) -> Shell {
     shell
 }
 
+/// A conversation with one received message of three pieces, after `presses` on
+/// "Show more of it".
+fn long_message(presses: usize) -> Shell {
+    let text = "a line\n".repeat(3 * LINES_PER_PIECE - 1);
+    let mut shell = chatting(
+        ada(Trust::NotVerified),
+        read(vec![line(0, Direction::Received, &text, NOV_12_0905)]),
+    );
+    for _ in 0..presses {
+        let press = UserEvent::MorePressed(MessageKey::Stored(row(0)));
+        assert_eq!(
+            shell.apply(ShellEvent::User(press)),
+            Outcome::Moved(ShellEffect::None)
+        );
+    }
+    shell
+}
+
 /// Every state of a conversation, by name.
 pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = vec![
@@ -284,6 +304,9 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
             chatting(ada(Trust::NotVerified), read(Vec::new())),
         ),
         ("talking".to_owned(), talking()),
+        ("a long message".to_owned(), long_message(0)),
+        ("a long message, more of it".to_owned(), long_message(1)),
+        ("a long message, all of it".to_owned(), long_message(2)),
         ("three sends".to_owned(), three_sends()),
         (
             "talking, with another device".to_owned(),
@@ -332,9 +355,11 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
     ));
     let local = vec![
         LocalLine {
+            number: 0,
             text: MessageText::new("kept here".to_owned()),
         },
         LocalLine {
+            number: 1,
             text: MessageText::new("and here".to_owned()),
         },
     ];
@@ -594,15 +619,17 @@ fn a_waiting_message_says_that_the_app_keeps_trying_only_while_it_does() {
         with(Trust::Verified, open),
         with(Trust::KeysChangedNotVerified, open),
         with(Trust::NotVerified, Link::Open(LinkState::Unreachable)),
-    ];
-    let not_tried = [
-        // Sending to the contact is paused.
-        with(Trust::KeysChangedVerified, open),
-        // The session has no open inbox.
+        // The account is opened by itself once its node is back.
         with(
             Trust::NotVerified,
             Link::OpenFailed(StartFault::Unreachable),
         ),
+    ];
+    let not_tried = [
+        // Sending to the contact is paused.
+        with(Trust::KeysChangedVerified, open),
+        // The session has no open inbox, and only a press opens it.
+        with(Trust::NotVerified, Link::OpenFailed(StartFault::Refused)),
         // The ticks are over.
         with(Trust::NotVerified, Link::Open(LinkState::DeviceRemoved)),
         with(Trust::NotVerified, Link::Open(LinkState::Closed)),
@@ -926,6 +953,7 @@ fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_m
     let unsaved = with_local(
         chatting(held_only(1, "Ada"), read(Vec::new())),
         vec![LocalLine {
+            number: 0,
             text: MessageText::new("Hi Sam".to_owned()),
         }],
     );
@@ -957,7 +985,7 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
     );
     let html = Run::at(pending_failed).html();
     assert!(
-        html.contains("This contact&#39;s records did not check out."),
+        html.contains("This contact’s records did not check out."),
         "{html}"
     );
     assert!(html.contains("Nothing was sent."), "{html}");
@@ -1014,6 +1042,7 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
 #[test]
 fn a_message_this_device_could_not_store_says_so() {
     let local = vec![LocalLine {
+        number: 0,
         text: MessageText::new("kept here".to_owned()),
     }];
     let html = Run::at(with_local(
@@ -1055,32 +1084,29 @@ fn every_refusal_of_a_send_shows_its_own_words() {
 }
 
 #[test]
-fn no_state_of_a_conversation_takes_anything_from_outside_or_announces_itself() {
-    for (name, shell) in every_state() {
-        let html = Run::at(shell).html();
-        assert_takes_nothing_from_outside(&html);
-        assert_only_user_colours(&html);
-        assert!(!html.contains("href"), "{name}: {html}");
-        assert!(!html.contains("aria-live"), "{name}: {html}");
-        assert!(!html.contains("role=\"log\""), "{name}: {html}");
-        let ids: Vec<&str> = html
-            .split(" id=\"")
-            .skip(1)
-            .filter_map(|rest| rest.split('"').next())
-            .collect();
-        let unique: BTreeSet<&str> = ids.iter().copied().collect();
-        assert_eq!(ids.len(), unique.len(), "{name}: {ids:?}");
+fn no_state_of_a_conversation_takes_anything_from_outside_or_has_a_live_part_of_another_kind() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        for (name, shell) in every_state() {
+            let html = Run::speaking(shell, language).html();
+            assert_takes_nothing_from_outside(&html);
+            assert_only_user_colours(&html);
+            for planted in ["href"].into_iter().chain(OTHER_LIVE_PARTS) {
+                assert!(!html.contains(planted), "{name}: {planted} in {html}");
+            }
+            let ids: Vec<&str> = html
+                .split(" id=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .collect();
+            let unique: BTreeSet<&str> = ids.iter().copied().collect();
+            assert_eq!(ids.len(), unique.len(), "{name}: {ids:?}");
+        }
     }
 }
 
 #[test]
 fn every_class_of_a_conversation_has_a_rule_in_the_style_sheet() {
-    let sheet = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the sheet is an asset");
-    let sheet = without_comments(sheet);
+    let sheet = sheet();
     for (name, shell) in every_state() {
         for class in classes_of(&Run::at(shell).html()) {
             assert!(has_rule_for(&sheet, &class), "{name}: no rule for .{class}");
@@ -1092,14 +1118,8 @@ fn every_class_of_a_conversation_has_a_rule_in_the_style_sheet() {
 fn every_press_in_a_conversation_is_stopped_before_the_webview_navigates() {
     let mut presses = 0;
     for (name, shell) in every_state() {
-        for control in ShellControl::FIXED {
-            let Some(form) = control.form() else {
-                continue;
-            };
+        for control in Run::at(shell.clone()).shown() {
             let mut run = Run::at(shell.clone());
-            if !run.page.shows_id(form) {
-                continue;
-            }
             assert!(run.press(control), "{name}: {control:?} left the page");
             presses += 1;
         }
@@ -1108,14 +1128,14 @@ fn every_press_in_a_conversation_is_stopped_before_the_webview_navigates() {
 }
 
 #[test]
-fn the_composer_and_try_again_are_the_only_new_kinds_of_listener() {
+fn the_forms_and_the_end_mark_are_the_only_listeners_of_a_conversation() {
     let mut run = Run::at(three_sends());
     assert!(run.page.submit(&retry_form(at(1)), &[]));
     assert!(type_and_send(&mut run, "hola"));
     assert!(run.press(ShellControl::ChatDetails));
     run.page.redraw();
     let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
-    assert_eq!(kinds, ["submit"]);
+    assert_eq!(kinds, ["submit", "visible"]);
 }
 
 // ---- planted payloads ------------------------------------------------------
@@ -1156,6 +1176,7 @@ fn an_own_message_shows_a_payload_as_text() {
 fn a_message_not_saved_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
         let local = vec![LocalLine {
+            number: 0,
             text: MessageText::new(text.to_owned()),
         }];
         Run::at(with_local(
@@ -1274,12 +1295,13 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
         NOV_12_0905,
     )]);
     let local = [LocalLine {
+        number: 0,
         text: MessageText::new("local secret".to_owned()),
     }];
     let planted = pending_row(0, "pending secret", None);
     let shell = Shell::new();
     let stored = shell.drawn(&chat);
-    let printed = format!("{:?}", shown_of(&stored, &utc(), &local, &[planted]));
+    let printed = format!("{:?}", shown_of(&stored, &utc(), &local, &[planted], &chat));
     assert!(!printed.contains("secret"), "{printed}");
 }
 
@@ -1289,7 +1311,7 @@ fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
     let chat = read(vec![line(1, Direction::Sent, "b", NOV_12_0905)]);
     let refused = pending_row(0, "a", Some(SendFault::Unreachable));
     let shell = Shell::new();
-    let shown = shown_of(&shell.drawn(&chat), &utc(), &[], &[refused]);
+    let shown = shown_of(&shell.drawn(&chat), &utc(), &[], &[refused], &chat);
     let lines: Vec<(Option<Mark>, bool)> = shown
         .iter()
         .map(|one| (one.mark, one.pending.is_some()))
@@ -1299,16 +1321,6 @@ fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
 }
 
 // ---- the layout of the design ------------------------------------------------
-
-/// The style sheet, without its comments.
-fn sheet() -> String {
-    let css = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the sheet is an asset");
-    without_comments(css)
-}
 
 /// The declarations of the rule `selector`.
 #[track_caller]
@@ -1494,7 +1506,7 @@ fn each_message_takes_the_offset_of_its_own_instant() {
         change_ms: NOV_12_0905 + 3_600_000,
     };
     let shell = Shell::new();
-    let shown = shown_of(&shell.drawn(&chat), &source, &[], &[]);
+    let shown = shown_of(&shell.drawn(&chat), &source, &[], &[], &chat);
     let seen: Vec<(String, UtcOffset)> = shown
         .iter()
         .map(|one| {

@@ -103,27 +103,34 @@ impl AddPhase {
         match self {
             Self::Searching(..)
             | Self::Reading(_)
-            | Self::Chosen {
-                step: AddStep::Adding(_),
-                ..
-            }
-            | Self::CardRead {
-                step: AddStep::Adding(_),
-                ..
-            }
             | Self::Added {
                 check: Check::Checking(_),
                 ..
             } => true,
+            Self::Chosen { .. } | Self::CardRead { .. } => self.is_adding(),
             Self::Idle
             | Self::Results { .. }
             | Self::NotFound(_)
             | Self::FindRefused { .. }
-            | Self::Chosen { .. }
             | Self::PasteRefused(_)
-            | Self::CardRead { .. }
             | Self::Added { .. } => false,
         }
+    }
+
+    /// `true` while the contact is being added, found by username or read from
+    /// a card.
+    #[must_use]
+    pub const fn is_adding(&self) -> bool {
+        matches!(
+            self,
+            Self::Chosen {
+                step: AddStep::Adding(_),
+                ..
+            } | Self::CardRead {
+                step: AddStep::Adding(_),
+                ..
+            }
+        )
     }
 }
 
@@ -525,16 +532,7 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
 /// operation, and is refused.
 pub(super) fn close(shell: &Shell) -> Step {
     let flow = open_flow(shell)?;
-    if matches!(
-        flow.phase,
-        AddPhase::Chosen {
-            step: AddStep::Adding(_),
-            ..
-        } | AddPhase::CardRead {
-            step: AddStep::Adding(_),
-            ..
-        }
-    ) {
+    if flow.phase.is_adding() {
         return Err(Refusal::Busy);
     }
     Ok((

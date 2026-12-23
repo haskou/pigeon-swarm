@@ -388,11 +388,8 @@ fn nothing_but_a_matched_group_makes_the_profile() {
         if matches!(stage, Stage::CheckNotes(_)) {
             continue;
         }
-        for control in Control::ALL {
+        for control in Run::at(stage.clone(), session.clone()).shown() {
             let mut run = Run::at(stage.clone(), session.clone());
-            if !run.page.shows_id(control.form()) {
-                continue;
-            }
             run.submit(
                 control,
                 &[

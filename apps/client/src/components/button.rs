@@ -59,8 +59,11 @@ impl ButtonKind {
 /// - `marker`: the id of the not-built marker beside the button. The button is
 ///   then announced as unavailable and described by the marker; its form does
 ///   nothing.
+/// - `described`: the id of the sentence that says what the button is about.
 /// - `icon`: the icon before the label, hidden from assistive technology.
 /// - `small`: the small button of the design (h 34, label support/strong).
+/// - `spoken`: the name for assistive technology, when the label alone does not
+///   say which of several buttons it is. It starts with the label.
 #[component]
 pub fn Button(
     kind: ButtonKind,
@@ -70,12 +73,15 @@ pub fn Button(
     #[props(default)] wide: bool,
     #[props(default)] autofocus: bool,
     #[props(default)] marker: Option<&'static str>,
+    #[props(default)] described: Option<String>,
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
+    #[props(default)] spoken: Option<Message>,
 ) -> Element {
     let wide_class = if wide { " wide" } else { "" };
     let small_class = if small { " small" } else { "" };
     let unavailable = marker.map(|_| "true");
+    let spoken = spoken.as_ref().map(Message::as_str);
     rsx! {
         button {
             r#type: "submit",
@@ -83,8 +89,9 @@ pub fn Button(
             form,
             disabled: busy,
             autofocus,
+            "aria-label": spoken,
             "aria-disabled": unavailable,
-            "aria-describedby": marker,
+            "aria-describedby": described.as_deref().or(marker),
             if let Some(name) = icon {
                 Icon { name, size: IconSize::Px17 }
             }

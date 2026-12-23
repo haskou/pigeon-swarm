@@ -4,13 +4,15 @@
 //! (ADR 0004 section 2 item 1): only the desktop client enables it.
 //!
 //! The module has no read, no image and no clear call, and `arboard` is built
-//! without its image and Wayland features: only the `X11` (and `XWayland`)
-//! backend is compiled in. The text is neither logged nor kept in an error.
+//! without its image and Wayland features: on Linux only the `X11` (and
+//! `XWayland`) backend is compiled in. The text is neither logged nor kept in
+//! an error.
 //!
-//! On `X11` the process serves the selection it sets, so the connection stays
-//! open for the life of the process and the text stays in process memory until
-//! another program takes the selection or the process ends. After the `X11`
-//! server is lost, every later write fails until the process restarts.
+//! On macOS the system keeps the text. On `X11` the process serves the
+//! selection it sets, so the connection stays open for the life of the process
+//! and the text stays in process memory until another program takes the
+//! selection or the process ends. After the `X11` server is lost, every later
+//! write fails until the process restarts.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -33,8 +35,8 @@ static CONNECTION: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 /// Puts `text` on the system pasteboard, replacing what it held.
 ///
 /// Only the caller can keep a secret out: pass public values only. The call
-/// blocks (a socket connect and write under the process lock; a failed write
-/// may wait 100 ms and join a thread), so it does not belong on a UI thread.
+/// blocks (under the process lock; on `X11` a socket connect and write, and a
+/// failed write may wait 100 ms and join a thread), so it does not belong on a UI thread.
 /// The text is never logged and never part of the error.
 ///
 /// # Errors

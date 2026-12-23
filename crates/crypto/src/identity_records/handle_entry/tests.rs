@@ -6,12 +6,22 @@
 use pigeon_proto::identity_records::IDENTITY_DOC_DOMAIN;
 
 use super::*;
+use crate::handle::index_key::HandleSuffix;
 use crate::mothers::{self, Account, SignatureHalf};
 
 /// The verifier's clock in these tests, Unix seconds.
 const NOW: u64 = 1_800_000_000;
 /// The default skew of spec 3.6.4: 5 minutes.
 const SKEW: u64 = 300;
+const FULL: IndexKind = IndexKind::FullHandle;
+const NAME: IndexKind = IndexKind::Name;
+/// Every record a device signs: an entry and a withdrawal, each for one index.
+const SIGNED_KINDS: [(HandleKind, IndexKind); 4] = [
+    (HandleKind::Entry, FULL),
+    (HandleKind::Withdrawal, FULL),
+    (HandleKind::Entry, NAME),
+    (HandleKind::Withdrawal, NAME),
+];
 
 fn account_a() -> Account {
     Account::of(mothers::provisioning_a())
@@ -38,12 +48,39 @@ fn full_key(account: &Account, text: &str) -> HandleIndexKey {
     HandleIndexKey::full_handle(&name(text), &HandleSuffix::of(account.keys().account_id()))
 }
 
-/// An entry of `account` for `text` in network `net`, published at `at`.
+/// The right key of `text` of `account` in the index `index`, by the two functions a reader has.
+fn right_key(account: &Account, text: &str, index: IndexKind) -> HandleIndexKey {
+    match index {
+        IndexKind::FullHandle => full_key(account, text),
+        IndexKind::Name => HandleIndexKey::name(&name(text)),
+    }
+}
+
+const fn other(index: IndexKind) -> IndexKind {
+    match index {
+        IndexKind::FullHandle => NAME,
+        IndexKind::Name => FULL,
+    }
+}
+
+/// A record of `account` for `text` under its full-handle key in network `net`, published at `at`.
 fn signed(account: &Account, kind: HandleKind, text: &str, at: u64) -> Vec<u8> {
+    signed_for(account, kind, FULL, text, at)
+}
+
+/// As [`signed`], for the key of `index`.
+fn signed_for(
+    account: &Account,
+    kind: HandleKind,
+    index: IndexKind,
+    text: &str,
+    at: u64,
+) -> Vec<u8> {
     account
         .signer()
         .handle_entry(&HandleEntryDraft {
             kind,
+            index,
             name: &name(text),
             network_id: &network(b"net"),
             version: 1,
@@ -88,13 +125,6 @@ fn an_entry_verifies_under_its_full_handle_key_with_its_own_values() {
     assert_eq!(entry.published_at(), NOW);
     assert_eq!(entry.index_key(), &key);
     assert_eq!(entry.bytes(), bytes.as_slice());
-}
-
-#[test]
-fn an_entry_verifies_under_its_name_key() {
-    let bytes = signed(&account_a(), HandleKind::Entry, "alice", NOW);
-    let key = HandleIndexKey::name(&name("alice"));
-    assert_eq!(verify_under(&bytes, &key).expect("valid").index_key(), &key);
 }
 
 #[test]
@@ -240,12 +270,65 @@ fn an_entry_under_another_full_handle_key_is_refused() {
 
 #[test]
 fn an_entry_under_another_name_key_is_refused() {
-    let bytes = signed(&account_a(), HandleKind::Entry, "alice", NOW);
+    let bytes = signed_for(&account_a(), HandleKind::Entry, NAME, "alice", NOW);
     let key = HandleIndexKey::name(&name("alicf"));
     assert_eq!(
         verify_under(&bytes, &key).err(),
         Some(HandleEntryError::WrongIndexKey)
     );
+}
+
+/// Each record under the right key of its own index and under the right key of the other one, of
+/// the same name and account: only the index that was signed fits.
+#[test]
+fn a_record_verifies_under_the_key_of_its_signed_index_and_under_no_other() {
+    let account = account_a();
+    for (kind, index) in SIGNED_KINDS {
+        let bytes = signed_for(&account, kind, index, "alice", NOW);
+        let own_key = right_key(&account, "alice", index);
+        let verified = verify_under(&bytes, &own_key).expect("under its own key");
+        assert_eq!((verified.kind(), verified.index_key()), (kind, &own_key));
+        assert_eq!(
+            verify_under(&bytes, &right_key(&account, "alice", other(index))).err(),
+            Some(HandleEntryError::WrongIndexKey),
+            "{kind:?} for {index:?} under the other key"
+        );
+    }
+}
+
+/// The hash of the right key under the wrong index is another key too: the comparison takes the
+/// index and the hash.
+#[test]
+fn a_record_under_its_own_hash_in_the_other_index_is_refused() {
+    let account = account_a();
+    for (kind, index) in SIGNED_KINDS {
+        let bytes = signed_for(&account, kind, index, "alice", NOW);
+        let hash = *right_key(&account, "alice", index).as_bytes();
+        assert_eq!(
+            verify_under(&bytes, &HandleIndexKey::received(other(index), hash)).err(),
+            Some(HandleEntryError::WrongIndexKey),
+            "{kind:?} for {index:?}"
+        );
+    }
+}
+
+/// A copy whose kind byte was changed to fit the other key passes the key check, and the index is
+/// under both signatures.
+#[test]
+fn a_record_moved_to_the_other_index_without_signing_again_is_an_invalid_signature() {
+    let account = account_a();
+    for (kind, index) in SIGNED_KINDS {
+        let bytes = signed_for(&account, kind, index, "alice", NOW);
+        let moved = tampered(&bytes, |fields| fields.index = other(index).into());
+        assert_eq!(moved.len(), bytes.len());
+        assert_ne!(moved[0], bytes[0], "the kind byte names the index");
+        assert_eq!(moved[1..], bytes[1..]);
+        assert_eq!(
+            verify_under(&moved, &right_key(&account, "alice", other(index))).err(),
+            Some(HandleEntryError::InvalidSignature),
+            "{kind:?} signed for {index:?}"
+        );
+    }
 }
 
 #[test]
@@ -362,6 +445,7 @@ fn renewal<'a>(
 ) -> HandleEntryDraft<'a> {
     HandleEntryDraft {
         kind: HandleKind::Entry,
+        index: FULL,
         name: text,
         network_id,
         version,
@@ -432,6 +516,27 @@ fn a_replacement_of_another_name_or_network_is_refused() {
             .handle_entry(&renewal(&held, &alice, &other_net, 2, NOW)),
         Err(HandleEntryError::SupersedesOtherKey)
     );
+}
+
+#[test]
+fn a_replacement_of_a_record_of_the_other_index_is_refused() {
+    let account = account_a();
+    let alice = name("alice");
+    let net = network(b"net");
+    for index in [FULL, NAME] {
+        let bytes = signed_for(&account, HandleKind::Entry, index, "alice", NOW);
+        let held = verify_under(&bytes, &right_key(&account, "alice", index)).expect("valid");
+        let draft = |index| HandleEntryDraft {
+            index,
+            ..renewal(&held, &alice, &net, 2, NOW)
+        };
+        assert_eq!(
+            account.signer().handle_entry(&draft(other(index))),
+            Err(HandleEntryError::SupersedesOtherKey),
+            "a record for {index:?}"
+        );
+        assert!(account.signer().handle_entry(&draft(index)).is_ok());
+    }
 }
 
 #[test]

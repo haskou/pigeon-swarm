@@ -166,7 +166,9 @@ pub enum HandleError {
     /// A username command ran and the library stopped it: a reserved name, a rename that comes
     /// too soon, a key or an account that is full at the node, a stale version, or a request that
     /// did not complete. The same error as the call of the [`Profile`](crate::Profile) gives; it
-    /// names the refused key kinds and the answer of the node, never a key, an account or a name.
+    /// names the refused key kinds and the answer of the node, never a key or an account.
+    /// [`UsernameError::NodeRefused`] holds the username of the refused step in its field, for the
+    /// program; the `Display` and `Debug` texts show no username.
     #[error(transparent)]
     Username(#[from] UsernameError),
     /// The typed username breaks a rule of the format (spec 3.6.3); nothing was queued. It names

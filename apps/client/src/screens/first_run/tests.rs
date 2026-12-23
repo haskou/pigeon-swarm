@@ -34,6 +34,7 @@ mod device_state;
 mod dialogs;
 mod language;
 mod listeners;
+mod node_copy;
 mod payloads;
 mod render;
 mod secrets;
@@ -131,6 +132,12 @@ impl Run {
             backend,
             seen,
         }
+    }
+
+    /// The controls that the page shows now.
+    fn shown(&self) -> Vec<Control> {
+        self.page
+            .shown(&Control::ALL, |control| Some(control.form()))
     }
 
     /// The flow at its start.
@@ -733,13 +740,14 @@ const CREATE_FAULTS: [CreateFault; 8] = [
 ];
 
 /// Every fault of the publication.
-const PUBLISH_FAULTS: [PublishFault; 6] = [
+const PUBLISH_FAULTS: [PublishFault; 7] = [
     PublishFault::Unreachable,
     PublishFault::Refused,
     PublishFault::AddressRefused,
     PublishFault::NotServedBack,
     PublishFault::Unclassified,
     PublishFault::RegistrationClosed,
+    PublishFault::NodeFull,
 ];
 
 /// Every reason the kept records can never be sent again.
@@ -825,6 +833,7 @@ fn the_lists_of_variants_hold_every_variant() {
             | PublishFault::AddressRefused
             | PublishFault::NotServedBack
             | PublishFault::RegistrationClosed
+            | PublishFault::NodeFull
             | PublishFault::Unclassified => {}
         }
     }

@@ -37,14 +37,13 @@ fn open() -> Shell {
 }
 
 #[test]
-fn the_shell_opens_the_account_when_it_is_first_drawn() {
+fn a_new_shell_is_opening_and_shows_nobody_and_nothing() {
     let shell = Shell::new();
     assert_eq!(shell.link, Link::Opening);
     assert_eq!(shell.me, None);
     assert_eq!(shell.contacts.rows, []);
     assert_eq!(shell.main, Main::Home);
     assert_eq!(shell.unnamed, []);
-    assert_eq!(Shell::first_effect(), ShellEffect::Start);
 }
 
 #[test]

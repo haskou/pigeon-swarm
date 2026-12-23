@@ -7,6 +7,7 @@
 
 use super::{Effect, Next, Ready, ReadyPhase, Refusal, Session, Stage, Step};
 use crate::port::first_run::{DisplayName, Findability, NamesFault, Tier, UsernameText};
+use crate::port::username::TypedName;
 
 /// What the person typed and chose on the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,7 +159,9 @@ fn on_publishing(
             session,
         )
         .then(publish_username(entry))),
-        (NamesProgress::Username, NamesEvent::UsernamePublished(Ok(()))) => ready(session),
+        (NamesProgress::Username, NamesEvent::UsernamePublished(Ok(()))) => {
+            ready(session, &entry.username)
+        }
         (NamesProgress::DisplayName, NamesEvent::DisplayNamePublished(Err(fault)))
         | (NamesProgress::Username, NamesEvent::UsernamePublished(Err(fault))) => {
             Ok(failed(published, fault, entry, session))
@@ -192,8 +195,9 @@ fn failed(
 
 /// To the last screen. It shows the node and the account number of the
 /// session; a session without them cannot be reached through the flow, and no
-/// value is made up for one.
-fn ready(session: &Session) -> Step {
+/// value is made up for one. The session keeps the username `typed`, also one
+/// that nobody can find: the page that publishes it offers it.
+fn ready(session: &Session, typed: &UsernameText) -> Step {
     let (Some(node), Some(account_number)) = (session.node(), session.account_number()) else {
         return Err(Refusal::Unexpected);
     };
@@ -203,5 +207,6 @@ fn ready(session: &Session) -> Step {
         account_number: account_number.clone(),
         phase: ReadyPhase::Shown,
     };
-    Ok(Next::to(Stage::Ready(ready), session))
+    let session = session.with_typed_username(TypedName::new(typed.text().to_owned()));
+    Ok(Next::to(Stage::Ready(ready), &session))
 }

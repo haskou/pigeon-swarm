@@ -7,18 +7,13 @@ use super::conversation::{chatting, listed};
 use super::keep::{page, save};
 use super::nodes::{another_node, question_over};
 use super::requests::each_question;
-use super::{moved, refused};
+use super::{moved, refused, user};
 use crate::model::shell::{
     Choice, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{Direction, Findable, MessageText};
 use crate::port::doubles::chat::{key, line, own_name, row, slice};
 use crate::port::username::TypedName;
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The chat with Ada, one received message read.
 fn with_ada() -> Shell {

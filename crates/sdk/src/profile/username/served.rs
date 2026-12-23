@@ -58,19 +58,23 @@ pub(super) struct ServedEntry {
     pub(super) published_at: u64,
 }
 
-/// The newest record of `account_id` among `served`, when it is an entry; at an equal version the
-/// entry counts. The records are decoded and not verified: a check by the clock of this device
-/// would drop a live entry when that clock is wrong, and a withdrawal would end too early. The
-/// node could as well serve nothing, so a false record gains it nothing.
+/// The newest record of `account_id` for the index `read_under` among `served`, when it is an
+/// entry; at an equal version the entry counts. A record signed for the other index does not count:
+/// it is not under its own key. The records are decoded and not verified: a check by the clock of
+/// this device would drop a live entry when that clock is wrong, and a withdrawal would end too
+/// early. The node could as well serve nothing, so a false record gains it nothing.
 pub(super) fn served_entry_of(
     served: &[Vec<u8>],
+    read_under: IndexKind,
     account_id: &[u8; ACCOUNT_ID_BYTES],
 ) -> Option<ServedEntry> {
     served
         .iter()
         .filter_map(|record| SignedHandleEntry::decode(record).ok())
         .map(|signed| signed.fields)
-        .filter(|fields| fields.account_id == *account_id)
+        .filter(|fields| {
+            fields.account_id == *account_id && IndexKind::from(fields.index) == read_under
+        })
         .map(|fields| {
             let is_entry = fields.kind == HandleKind::Entry;
             (fields.version, is_entry, fields.published_at)

@@ -10,7 +10,8 @@
 //! number the person typed and never a count of messages that will go: the
 //! library gives the size of the history in bytes only.
 //!
-//! The page reads the space once when it first opens and again after a save.
+//! The page reads the space once when it first opens, again after a save, and
+//! when it is opened again after a read that failed.
 //! The choice and the number are read from the form when Save is pressed; a
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
@@ -28,8 +29,9 @@ pub const SUGGESTED_KEEP: u32 = 1_000;
 pub struct KeepPage {
     /// What the card reads from the library.
     pub read: Read,
-    /// What the person sent with Save last; `None` until the first Save, when
-    /// the form shows what the library holds.
+    /// What the person sent with Save last; with `None` the form shows what
+    /// the library holds. Dropped when the page is left after a Cancel or a
+    /// refused number; a save that failed keeps it, beside its notice.
     pub form: Option<Form>,
     /// Where the saving is.
     pub save: Save,
@@ -117,17 +119,17 @@ impl KeepPage {
     }
 
     /// What the form shows now: what Save sent last, else what the library
-    /// holds, else the choice that keeps everything.
+    /// holds. `None` while neither is known: a form drawn then would show a
+    /// choice that may not be the setting, and lose the one made on it.
     #[must_use]
-    pub fn shown_form(&self) -> Form {
-        if let Some(form) = &self.form {
-            return form.clone();
+    pub fn shown_form(&self) -> Option<Form> {
+        if self.form.is_some() {
+            return self.form.clone();
         }
-        let keep = match self.read {
-            Read::Loaded(space) => space.keep,
-            Read::NotAsked | Read::Loading(_) | Read::Failed(_) => None,
+        let Read::Loaded(space) = self.read else {
+            return None;
         };
-        match keep {
+        Some(match space.keep {
             Some(keep) => Form {
                 choice: Choice::Newest,
                 typed: keep.rows().to_string(),
@@ -138,7 +140,7 @@ impl KeepPage {
                 typed: SUGGESTED_KEEP.to_string(),
                 invalid: false,
             },
-        }
+        })
     }
 }
 

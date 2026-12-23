@@ -150,16 +150,16 @@ pub struct Published {
     pub state: PublicationState,
 }
 
-/// One signed publication: a record of `kind` for `name`, put under `keys`.
-/// Each step takes the next `version` of the account in the network (spec
-/// 3.6.4), and a record signed once is sent under every key of the step.
+/// One publication of `kind` for `name`: one signed record for each key of
+/// `keys`, all with the same version, the next of the account in the network
+/// (spec 3.6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandleStep {
     /// An entry, or a withdrawal of the old name.
     pub kind: HandleKind,
-    /// The name the record carries.
+    /// The name the records carry.
     pub name: HandleName,
-    /// The index keys the record is put under.
+    /// The index keys that get a record.
     pub keys: IndexKeys,
 }
 
@@ -327,8 +327,8 @@ pub fn plan(
 }
 
 /// Signs `step` for `account` in `network_id` as `version`, at the device time `now`: one
-/// record, sent under every key of the step. The version is the account's next in the network
-/// (the caller keeps the highest it signed, so a version is never signed twice).
+/// record per key of the step, full-handle first. The version is the account's next in the
+/// network (the caller keeps the highest it signed, so a version is signed once per key).
 ///
 /// # Errors
 /// [`CoreError::Crypto`] when a key cannot be derived;
@@ -339,19 +339,24 @@ pub fn sign_step(
     network_id: &NetworkId,
     version: u64,
     now: u64,
-) -> Result<Vec<u8>, CoreError> {
+) -> Result<Vec<Vec<u8>>, CoreError> {
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
-    // With no replaced record the signer fails only if a library refuses to sign.
-    Ok(signer.handle_entry(&HandleEntryDraft {
-        kind: step.kind,
-        name: &step.name,
-        network_id,
-        version,
-        clock_now: now,
-        supersedes: None,
-    })?)
+    let sign = |index| {
+        // With no replaced record the signer fails only if a library refuses to sign.
+        signer.handle_entry(&HandleEntryDraft {
+            kind: step.kind,
+            index,
+            name: &step.name,
+            network_id,
+            version,
+            clock_now: now,
+            supersedes: None,
+        })
+    };
+    let records = step.keys.kinds().into_iter().map(sign);
+    Ok(records.collect::<Result<_, _>>()?)
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ const STORED: &str =
     "/dns/node.example.org/tcp/2049/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// The id another node answers with.
-const OTHER: &str = "12D3KooWOtherNodeOfATestNotTheSavedOne";
+pub(super) const OTHER: &str = "12D3KooWOtherNodeOfATestNotTheSavedOne";
 
 /// Every refusal of a node, as the page tells them apart.
 const REFUSALS: [NodeRefusal; 11] = [
@@ -130,6 +130,19 @@ fn question() -> NodesPage {
 /// The shell at the Nodes page with the question about the new node open.
 pub(super) fn at_question() -> Shell {
     at(question())
+}
+
+/// The shell at the form that reached a node whose ID is shown whole.
+pub(super) fn at_reached() -> Shell {
+    at(form(NAME, NodePhase::Reached(reached(IdOrigin::Learned))))
+}
+
+/// The shell at the list with the saved ID and the one that answered.
+pub(super) fn at_two_ids() -> Shell {
+    at(listed(NodeCheck::Different(different_node(
+        PLANTED_NODE_ID,
+        OTHER,
+    ))))
 }
 
 /// The states of this page, by name.

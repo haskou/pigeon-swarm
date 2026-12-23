@@ -27,8 +27,8 @@ use super::{Job, forms};
 use crate::driver::{self, Carried};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
-    NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RevealField, SeedGateEvent,
-    SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RevealField,
+    SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
@@ -54,6 +54,9 @@ pub enum Control {
     NodeConnect,
     /// Choose a node, node reached: "Use this node".
     NodeUse,
+    /// A node reached, on the node step and after a publication that failed:
+    /// "Copy", beside its whole ID. The two are never on one screen.
+    NodeIdCopy,
     /// Protect this device: "Back".
     ProtectBack,
     /// Protect this device: "Continue", with the two password fields.
@@ -152,7 +155,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -161,6 +164,7 @@ impl Control {
         Self::NodeBack,
         Self::NodeConnect,
         Self::NodeUse,
+        Self::NodeIdCopy,
         Self::ProtectBack,
         Self::ProtectContinue,
         Self::ProtectLowerAsk,
@@ -219,6 +223,7 @@ impl Control {
             Self::NodeBack => "node-back",
             Self::NodeConnect => "node-connect",
             Self::NodeUse => "node-use",
+            Self::NodeIdCopy => "node-id-copy",
             Self::ProtectBack => "protect-back",
             Self::ProtectContinue => "protect-continue",
             Self::ProtectLowerAsk => "protect-lower-ask",
@@ -371,6 +376,7 @@ fn dispatch(
         | Control::ExistingRestore
         | Control::NodeBack
         | Control::NodeUse
+        | Control::NodeIdCopy
         | Control::ProtectBack
         | Control::ProtectLowerAsk
         | Control::ProtectLowerCancel
@@ -435,6 +441,7 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::ExistingRestore => Event::Existing(ExistingEvent::RestorePressed),
         Control::NodeBack => Event::Node(NodeEvent::BackPressed),
         Control::NodeUse => Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
+        Control::NodeIdCopy => Event::NodeCopy(NodeCopyEvent::Pressed),
         Control::ProtectBack => Event::Protect(ProtectEvent::BackPressed),
         Control::ProtectLowerAsk => Event::Protect(ProtectEvent::LowerTierAsked),
         Control::ProtectLowerCancel => Event::Protect(ProtectEvent::LowerTierCancelled),

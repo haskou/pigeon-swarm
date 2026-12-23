@@ -30,6 +30,7 @@ use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::radio::{ChoiceCard, RadioCard};
 use crate::components::texts::texts;
+use crate::model::node_copy::NodeCopy;
 use crate::model::shell::account::OwnUsername;
 use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
@@ -69,6 +70,8 @@ const LIMITS: Limits = Limits {
 pub struct Pages {
     /// The Nodes page.
     pub nodes: NodesPage,
+    /// The last press of a Copy button of the Nodes page.
+    pub node_copy: Option<NodeCopy>,
     /// The Devices page.
     pub devices: DevicesPage,
     /// The account number, for the Account page.
@@ -89,6 +92,7 @@ pub struct Pages {
 pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     let Pages {
         nodes,
+        node_copy,
         devices,
         number,
         username,
@@ -144,7 +148,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                         LanguageCard { note: settings.language }
                     },
                     Page::Nodes => rsx! {
-                        NodesView { page: nodes }
+                        NodesView { page: nodes, copy: node_copy.clone() }
                     },
                 }
             }
@@ -158,7 +162,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             }
             if page == Page::Nodes {
                 if let Some(question) = question {
-                    UseNewDialog { question }
+                    UseNewDialog { question, copy: node_copy }
                 }
             }
         }
@@ -350,12 +354,22 @@ fn Meter(read: Read) -> Element {
     }
 }
 
-/// The form: the choice, the number, Save, and how the last Save went.
+/// What tells one drawing of the form from the next: what it shows, and never
+/// that the space is read again, so a choice made meanwhile stays.
+pub(super) fn form_key(settings: &KeepPage) -> Option<String> {
+    let form = settings.shown_form()?;
+    Some(format!("{:?}-{}-{}", form.choice, form.typed, form.invalid))
+}
+
+/// The form: the choice, the number, Save, and how the last Save went. Nothing
+/// before the setting is read.
 #[component]
 fn KeepForm(settings: KeepPage) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let form = settings.shown_form();
+    let Some(form) = settings.shown_form() else {
+        return rsx! {};
+    };
     let loaded = matches!(settings.read, Read::Loaded(_));
     let saving = matches!(settings.save, Save::Saving { .. });
     let (help, state) = if form.invalid {
@@ -364,12 +378,7 @@ fn KeepForm(settings: KeepPage) -> Element {
         (words.words(keep::HELP, &LIMITS), FieldState::Ready)
     };
     let newest = form.choice == Choice::Newest;
-    // A form read again after a save or a failed read is drawn anew, so it
-    // shows what the library holds.
-    let key = format!(
-        "{:?}-{}-{}-{}",
-        form.choice, form.typed, form.invalid, loaded
-    );
+    let key = form_key(&settings);
     let saved = match settings.save {
         Save::Saved(Some(keep)) => Some(words.words(
             keep::SAVED,
@@ -381,7 +390,7 @@ fn KeepForm(settings: KeepPage) -> Element {
         Save::Idle | Save::Confirming(_) | Save::Saving { .. } | Save::Failed(_) => None,
     };
     rsx! {
-        for key in std::iter::once(key) {
+        for key in key {
             form {
                 key: "{key}",
                 id: FieldForm::Keep.form(),

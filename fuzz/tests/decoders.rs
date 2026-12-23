@@ -484,11 +484,14 @@ fn a_known_directory_error_code_re_encodes_to_its_bytes() {
     assert!(verdict.accepted);
 }
 
-/// Seeds 3 and 4 of `identity_records` are a handle entry and its withdrawal, seed 6 a handle
-/// record one byte over its cap; selector 3 is the handle decoder.
+/// Seeds 3 and 4 of `identity_records` are a handle entry and its withdrawal for the full-handle
+/// key, seed 6 a handle record one byte over its cap, seeds 7 and 8 an entry and its withdrawal
+/// for the name key; selector 3 is the handle decoder.
 const HANDLE_ENTRY_SEED: usize = 3;
 const HANDLE_WITHDRAWAL_SEED: usize = 4;
 const HANDLE_OVER_CAP_SEED: usize = 6;
+const HANDLE_NAME_ENTRY_SEED: usize = 7;
+const HANDLE_NAME_WITHDRAWAL_SEED: usize = 8;
 const HANDLE_DECODER: usize = 3;
 
 /// The handle record of seed `index`, decoded by the product decoder.
@@ -510,44 +513,78 @@ fn handle_steps(entry: &SignedHandleEntry) -> [Result<HandleKind, HandleEntryErr
     identity_records::check_handle_entry(&bytes).map(|checked| checked.map(|entry| entry.kind()))
 }
 
-/// The entry seed with `change` applied to its fields.
-fn changed_handle(change: impl FnOnce(&mut SignedHandleEntry)) -> SignedHandleEntry {
-    let mut entry = handle_seed(HANDLE_ENTRY_SEED);
-    change(&mut entry);
-    entry
+/// The entry seeds of both keys, the full-handle one first, with `change` applied to their fields.
+fn changed_handle(change: impl Fn(&mut SignedHandleEntry)) -> [SignedHandleEntry; 2] {
+    [HANDLE_ENTRY_SEED, HANDLE_NAME_ENTRY_SEED].map(|seed| {
+        let mut entry = handle_seed(seed);
+        change(&mut entry);
+        entry
+    })
 }
 
-fn handle_named(name: &str) -> SignedHandleEntry {
+fn handle_named(name: &str) -> [SignedHandleEntry; 2] {
     changed_handle(|entry| {
         entry.fields.name = HandleNameField::new(name.as_bytes().to_vec())
             .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
     })
 }
 
-fn handle_published_at(published_at: u64) -> SignedHandleEntry {
+fn handle_published_at(published_at: u64) -> [SignedHandleEntry; 2] {
     changed_handle(|entry| entry.fields.published_at = published_at)
 }
 
+/// What the check says of a record of `kind` for the full-handle key and of one for the name key:
+/// each passes under its own key and stops at the key step under the other.
+const fn passes_under_its_own_key(
+    kind: HandleKind,
+) -> [[Result<HandleKind, HandleEntryError>; 2]; 2] {
+    [
+        [Ok(kind), Err(HandleEntryError::WrongIndexKey)],
+        [Err(HandleEntryError::WrongIndexKey), Ok(kind)],
+    ]
+}
+
 #[test]
-fn the_handle_seeds_pass_every_check_step_before_the_signatures() {
-    assert_eq!(
-        handle_steps(&handle_seed(HANDLE_ENTRY_SEED)),
-        [Ok(HandleKind::Entry); 2]
-    );
-    assert_eq!(
-        handle_steps(&handle_seed(HANDLE_WITHDRAWAL_SEED)),
-        [Ok(HandleKind::Withdrawal); 2]
-    );
+fn a_handle_seed_passes_every_check_step_before_the_signatures_under_its_own_key_only() {
+    for (kind, seeds) in [
+        (
+            HandleKind::Entry,
+            [HANDLE_ENTRY_SEED, HANDLE_NAME_ENTRY_SEED],
+        ),
+        (
+            HandleKind::Withdrawal,
+            [HANDLE_WITHDRAWAL_SEED, HANDLE_NAME_WITHDRAWAL_SEED],
+        ),
+    ] {
+        assert_eq!(
+            seeds.map(|seed| handle_steps(&handle_seed(seed))),
+            passes_under_its_own_key(kind),
+            "{kind:?}"
+        );
+    }
     // The two edges of `published_at` the check still takes.
     let latest = identity_records::HANDLE_NOW + DEFAULT_MAX_CLOCK_SKEW_SECONDS;
     let oldest = identity_records::HANDLE_NOW - HANDLE_ENTRY_LIFETIME_SECONDS;
     for published_at in [latest, oldest] {
         assert_eq!(
-            handle_steps(&handle_published_at(published_at)),
-            [Ok(HandleKind::Entry); 2],
+            handle_published_at(published_at).map(|entry| handle_steps(&entry)),
+            passes_under_its_own_key(HandleKind::Entry),
             "published at {published_at}"
         );
     }
+}
+
+/// The first byte of each handle seed is its kind, so the corpus starts from all four.
+#[test]
+fn the_handle_seeds_hold_the_four_kind_bytes() {
+    let kinds = [
+        HANDLE_ENTRY_SEED,
+        HANDLE_WITHDRAWAL_SEED,
+        HANDLE_NAME_ENTRY_SEED,
+        HANDLE_NAME_WITHDRAWAL_SEED,
+    ]
+    .map(|seed| seed_body("identity_records", seed)[0]);
+    assert_eq!(kinds, [0x03, 0x04, 0x05, 0x06]);
 }
 
 #[test]
@@ -566,7 +603,7 @@ fn the_handle_check_of_the_family_refuses_each_changed_field_at_its_own_step() {
         ),
         (
             "another network",
-            changed_handle(|entry| entry.fields.network_id = other_network),
+            changed_handle(|entry| entry.fields.network_id = other_network.clone()),
             HandleEntryError::WrongNetwork,
         ),
         (
@@ -595,8 +632,10 @@ fn the_handle_check_of_the_family_refuses_each_changed_field_at_its_own_step() {
             HandleEntryError::WrongIndexKey,
         ),
     ];
-    for (what, entry, refusal) in cases {
-        assert_eq!(handle_steps(&entry), [Err(refusal); 2], "{what}");
+    for (what, entries, refusal) in cases {
+        for entry in entries {
+            assert_eq!(handle_steps(&entry), [Err(refusal); 2], "{what}");
+        }
     }
 }
 

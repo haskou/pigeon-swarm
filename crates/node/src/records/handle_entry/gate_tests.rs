@@ -51,7 +51,7 @@ fn a_full_gate_drops_a_handle_record_before_any_signature_and_the_same_record_is
                     index_kind: IndexKind::Name,
                     network_id: network,
                     index_key: held.name_key,
-                    record: &held.bytes,
+                    record: held.bytes(IndexKind::Name),
                 };
                 let pending = HandlePublication::of(store, &request, NOW)
                     .expect("steps 1 to 8")
@@ -73,7 +73,7 @@ fn a_full_gate_drops_a_handle_record_before_any_signature_and_the_same_record_is
             index_kind: IndexKind::Name,
             network_id: &network,
             index_key: record.name_key,
-            record: &record.bytes,
+            record: record.bytes(IndexKind::Name),
         });
         let work = work_count::take();
         assert!(matches!(dropped, Err(RecordStoreError::VerificationsBusy)));

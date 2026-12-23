@@ -12,17 +12,9 @@ use super::handle_limits::{
 };
 use super::wire;
 use super::{DirectoryRequest, DirectoryResponse, DirectoryWireError, WireField};
+pub use crate::handle_entry::HandleIndexKind;
 use crate::handle_entry::MAX_HANDLE_ENTRY_ENCODED;
 use crate::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
-
-/// Which of the two handle indexes a key belongs to (spec 3.6.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HandleIndexKind {
-    /// The full-handle index: name and suffix.
-    FullHandle,
-    /// The name-only index, for a search by bare name.
-    Name,
-}
 
 impl HandleIndexKind {
     /// The protobuf value.

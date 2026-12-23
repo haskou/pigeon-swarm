@@ -16,10 +16,11 @@
 //!   exception to the classes is a person's colour ([`user_colour`]), set as a
 //!   named style property, which the page script sets through the style
 //!   object and the policy allows.
-//! - The page listens for five kinds of event only: `submit`, `toggle`, `copy`,
-//!   `cut` and `keydown`, which only [`dialog`] sets: on a dialog, and on the
-//!   scope of the screens whose cancel control opens one (the page script of
-//!   the copy sends no key but Escape, so the listeners hear nothing typed).
+//! - The page listens for six kinds of event only: `submit`, `toggle`, `copy`,
+//!   `cut`, `visible`, which only [`end_mark`] sets, and `keydown`, which only
+//!   [`dialog`] sets: on a dialog, and on the scope of the screens whose cancel
+//!   control opens one (the page script of the copy sends no key but Escape, so
+//!   the listeners hear nothing typed).
 //!   The page script sends the values of a form with every `click`, `input`,
 //!   `change` and key event once any element listens for that kind, so an
 //!   action is a form with a submit button ([`action`]), and a control with
@@ -34,10 +35,14 @@ pub mod chat_row;
 pub mod checkbox;
 pub mod chip;
 pub mod code_box;
+pub mod cut_note;
 pub mod dialog;
+pub mod doing;
+pub mod end_mark;
 pub mod facts;
 pub mod field;
 pub mod gate;
+pub mod hold;
 pub mod icon;
 pub mod logo;
 pub mod marker;

@@ -30,6 +30,7 @@ mod open;
 mod own_node;
 mod profile;
 mod removal;
+mod reopen;
 mod requests;
 mod retry;
 mod session;

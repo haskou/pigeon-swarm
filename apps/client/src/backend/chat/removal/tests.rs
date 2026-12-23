@@ -19,6 +19,7 @@ use crate::backend::chat::adding::card_of_text;
 use crate::backend::chat::adding::tests::CARD_TEXT;
 use crate::backend::chat::calls::{Confirm, confirm_in_turn};
 use crate::backend::chat::delivery::Seen;
+use crate::backend::chat::own_node::NotItself;
 use crate::backend::chat::session::{ChatSession, Shared, key_of};
 use crate::backend::chat::username::Renewal;
 use crate::backend::settings::LibrarySettings;
@@ -90,6 +91,10 @@ impl Account for Idle {
 
     async fn own_username(&self, _network: &NetworkId) -> Result<Option<OwnName>, HandleError> {
         Ok(None)
+    }
+
+    async fn node_answers(&self, _node: &str) -> Result<(), NotItself> {
+        Ok(())
     }
 
     async fn publish_inbox(

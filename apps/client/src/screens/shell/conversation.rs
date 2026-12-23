@@ -16,7 +16,11 @@
 //!   message while a send runs.
 //! - An own message shows at once on Enter, after the history, marked as
 //!   sending; a refused one stays there with why, and "Try again".
-//! - Nothing here announces itself: the page has no live region.
+//! - A message the client cannot draw at once is cut, with the box of the
+//!   client under it ([`MessageBody`]).
+//! - The messages stand in a box that starts at its end ([`ChatStream`]), with
+//!   the one status region of the page beside it, unless a dialog over the chat
+//!   has it. No name and no message is ever in that region.
 //! - Each avatar is filled with the colour of its account, and the name over
 //!   a message is written in the lighter shade of the colour of who wrote it,
 //!   the own account included. Decoration only: the name and the
@@ -28,22 +32,26 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
-use super::handlers::{FieldForm, ShellControl};
+use super::handlers::{FieldForm, ShellControl, more_form};
 use super::history::FullNotice;
 use super::parts::{LineView, PersonNote, TrustChip};
+use super::stream::ChatStream;
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
+use crate::components::end_mark::EndMark;
+use crate::components::hold::{Added, AddedSize};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
-use crate::components::untrusted::{MessageBody, Untrusted};
+use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::Line;
 use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, send_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
-    Composer, ComposerPhase, Conversation, Drawn, Gate, LocalLine, Mark, Pending, SendTicket,
+    Composer, ComposerPhase, Conversation, Drawn, EndPlace, Gate, Growth, LocalLine, Mark,
+    MessageKey, Pending, SendTicket,
 };
 use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault, Trust,
@@ -57,6 +65,14 @@ use crate::text::{Named, UserText};
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
+    /// Which message it is, while the page changes around it.
+    pub key: MessageKey,
+    /// How many pieces of its text are drawn.
+    pub pieces: usize,
+    /// The last press on "Show more of it" drew the last of them.
+    pub completed: bool,
+    /// What was added of it while the view is held.
+    pub growth: Growth,
     /// Its place in the history and its key; `None` for a message that is not
     /// stored.
     pub stored: Option<(HistoryPosition, RowKey)>,
@@ -97,7 +113,8 @@ pub enum PendingMark {
 /// sends the messages that wait again by itself; `emptied` says that the
 /// history of the chat was just deleted from this device; `several_devices`
 /// says that the account has two or more active devices: the messages of the
-/// others are not shown here.
+/// others are not shown here; `speaks` says that the status region of the page
+/// is the one of the chat.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -110,6 +127,7 @@ pub fn ConversationView(
     awaiting: bool,
     app_retries: bool,
     #[props(default)] several_devices: bool,
+    speaks: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let words = texts();
@@ -117,8 +135,10 @@ pub fn ConversationView(
     let gate = chat.gate(&row);
     let retry = gate == Gate::Open;
     let held = row.is_held();
-    let empty = shown.is_empty() && !chat.loading_newest && chat.fault.is_none();
+    let empty = shown.is_empty() && chat.is_known();
     let older = chat.older();
+    let desk = use_context::<Desk>();
+    let onmore = use_callback(move |message| desk.press(ShellControl::MoreText(message)));
     rsx! {
         section { class: "conversation",
             ChatHead { row: row.clone(),
@@ -131,8 +151,10 @@ pub fn ConversationView(
                 }
                 Fixed { control: ShellControl::ChatDetails }
             }
-            div { class: "chat-stream",
-                if chat.loading_older {
+            ChatStream { chat: chat.clone(), speaks,
+                if chat.is_reading() {
+                    p { class: "chat-older", "{words.plain(text::LOADING)}" }
+                } else if chat.loading_older {
                     p { class: "chat-older", "{words.plain(text::LOADING_OLDER)}" }
                 } else if older.is_some() {
                     div { class: "chat-older",
@@ -153,13 +175,27 @@ pub fn ConversationView(
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
                 }
-                Messages { shown, me, own, name: name.clone(), colour, retry, app_retries }
+                Messages { shown, me, own, name: name.clone(), colour, retry, app_retries, onmore }
+                for place in chat.end_place() {
+                    EndOfChat { key: "{place.at.value()}-{place.press}-{place.release}", place }
+                }
             }
             if several_devices {
                 p { class: "chat-empty", role: "note", "{words.plain(text::OTHER_DEVICES)}" }
             }
             ComposerArea { chat, composer, row, gate, name, awaiting, emptied: emptied && empty }
         }
+    }
+}
+
+/// The end mark after the messages, drawn with `place`. A new newest message, a
+/// press on "Show more of it" and the drawing of messages that waited each have
+/// a new mark, so what the page says of a mark is about what it was drawn with.
+#[component]
+fn EndOfChat(place: EndPlace) -> Element {
+    let desk = use_context::<Desk>();
+    rsx! {
+        EndMark { onseen: move |in_view| desk.end_seen(place, in_view) }
     }
 }
 
@@ -192,7 +228,7 @@ pub fn ChatHead(row: ContactLine, children: Element) -> Element {
 /// `own` and the contact `name` of the colour `colour`. `retry` says whether an
 /// own message that failed may offer "Try again", `app_retries` whether the app
 /// sends the ones that wait again by itself, and `sends` whether this device
-/// can ever send one again.
+/// can ever send one again. `onmore` takes the press on "Show more of it".
 #[component]
 pub fn Messages(
     shown: Vec<Shown>,
@@ -203,12 +239,16 @@ pub fn Messages(
     retry: bool,
     app_retries: bool,
     #[props(default = true)] sends: bool,
+    onmore: Callback<MessageKey>,
 ) -> Element {
     let words = texts();
+    let places: Vec<Option<RunPlace>> = (0..shown.len())
+        .map(|rank| run_place(&shown, rank))
+        .collect();
     rsx! {
-        for (place, one) in shown.into_iter().enumerate() {
+        for (one, place) in shown.into_iter().zip(places) {
             Message {
-                key: "{place}",
+                key: "{message_key(one.key)}",
                 day: one
                     .time_ms
                     .filter(|_| one.first_of_day)
@@ -217,11 +257,50 @@ pub fn Messages(
                 colour: if one.direction == Direction::Sent { own } else { Some(colour) },
                 name: name.clone(),
                 one,
+                place,
                 retry,
                 app_retries,
                 sends,
+                onmore,
             }
         }
+    }
+}
+
+/// The place of a message in a run of new ones, while the view is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunPlace {
+    run: Added,
+    first: bool,
+    last: bool,
+}
+
+/// The place of the message at `rank` of `shown` in its run; `None` when it is
+/// not new.
+fn run_place(shown: &[Shown], rank: usize) -> Option<RunPlace> {
+    let run_at = |rank: usize| {
+        let one = shown.get(rank)?;
+        (one.growth == Growth::Whole).then_some(match one.stored {
+            Some(_) => Added::Stored,
+            None => Added::Session,
+        })
+    };
+    let run = run_at(rank)?;
+    Some(RunPlace {
+        run,
+        first: rank.checked_sub(1).and_then(run_at) != Some(run),
+        last: run_at(rank + 1) != Some(run),
+    })
+}
+
+/// The key of the element of the message `key`: a page of older messages, or a
+/// message that arrives, leaves the element of every other one in place. It
+/// never reaches the page.
+fn message_key(key: MessageKey) -> String {
+    match key {
+        MessageKey::Stored(row) => format!("stored-{:?}", row.bytes()),
+        MessageKey::Session(number) => format!("session-{number}"),
+        MessageKey::Pending(ticket) => format!("pending-{}", ticket.value()),
     }
 }
 
@@ -268,13 +347,20 @@ fn IntroCard(name: UserText, colour: UserColour, held: bool, awaiting: bool) -> 
 /// session could not store, then `pending`, the own messages sent from this
 /// window and not answered yet, in the order they were sent. The clock and the
 /// day of each stored message are in the local time that `offsets` gives for
-/// its instant.
+/// its instant. `chat` says how much of each is drawn, and what was added while
+/// the view is held.
 pub fn shown_of(
     stored: &[Drawn<'_>],
     offsets: &dyn LocalOffset,
     local: &[LocalLine],
     pending: &[Pending],
+    chat: &Conversation,
 ) -> Vec<Shown> {
+    let cuts = &chat.cuts;
+    let growth = |key, at| {
+        chat.hold()
+            .map_or(Growth::None, |hold| hold.growth(key, at))
+    };
     let mut previous_day = None;
     let mut shown: Vec<Shown> = stored
         .iter()
@@ -284,7 +370,12 @@ pub fn shown_of(
             let day = day_number(line.time_ms, offset);
             let first_of_day = previous_day != Some(day);
             previous_day = Some(day);
+            let key = MessageKey::Stored(line.row);
             Shown {
+                key,
+                pieces: cuts.pieces(key),
+                completed: cuts.completed(key),
+                growth: growth(key, Some(line.at)),
                 stored: Some((line.at, line.row)),
                 direction: line.direction,
                 time_ms: Some(line.time_ms),
@@ -297,30 +388,33 @@ pub fn shown_of(
             }
         })
         .collect();
-    shown.extend(local.iter().map(|local| Shown {
+    let of_message = |key| Shown {
+        key,
+        pieces: cuts.pieces(key),
+        completed: cuts.completed(key),
+        growth: growth(key, None),
         stored: None,
         direction: Direction::Received,
         time_ms: None,
         offset: UtcOffset::UTC,
         first_of_day: false,
-        text: local.text.clone(),
+        text: MessageText::new(String::new()),
         mark: None,
         pending: None,
         retrying: false,
+    };
+    shown.extend(local.iter().map(|local| Shown {
+        text: local.text.clone(),
+        ..of_message(MessageKey::Session(local.number))
     }));
     shown.extend(pending.iter().map(|row| Shown {
-        stored: None,
         direction: Direction::Sent,
-        time_ms: None,
-        offset: UtcOffset::UTC,
-        first_of_day: false,
         text: row.text.clone(),
-        mark: None,
         pending: Some(match row.failed {
             Some(fault) => PendingMark::Failed(fault, row.ticket),
             None => PendingMark::Sending,
         }),
-        retrying: false,
+        ..of_message(MessageKey::Pending(row.ticket))
     }));
     shown
 }
@@ -344,10 +438,12 @@ pub(super) fn offset_after(
         .map_or(UtcOffset::UTC, |at| offsets.offset_at(at))
 }
 
-/// One message, written by `writer` whose colour is `colour`.
+/// One message, written by `writer` whose colour is `colour`. `place` is its
+/// place in a run of new ones: the run starts with its day line, if it has one.
 #[component]
 fn Message(
     one: Shown,
+    place: Option<RunPlace>,
     day: Option<crate::text::Message>,
     writer: UserText,
     colour: Option<UserColour>,
@@ -355,13 +451,24 @@ fn Message(
     retry: bool,
     app_retries: bool,
     sends: bool,
+    onmore: Callback<MessageKey>,
 ) -> Element {
     let own = one.direction == Direction::Sent;
     let class = if own { "message own" } else { "message" };
+    let from = place
+        .filter(|place| place.first)
+        .map(|place| place.run.from());
+    let to = place.filter(|place| place.last).map(|place| place.run.to());
+    let over = day.is_some();
+    let class = classes([Some(class), from.filter(|_| !over), to]);
+    let before = match one.growth {
+        Growth::Pieces { before } => Some(before),
+        Growth::None | Growth::Whole => None,
+    };
     let again = one.stored.filter(|_| retry && !one.retrying);
     rsx! {
         if let Some(day) = day {
-            div { class: "chat-day",
+            div { class: classes([Some("chat-day"), from]),
                 p { class: "chat-day-label", "{day}" }
             }
         }
@@ -374,7 +481,14 @@ fn Message(
                         span { class: "message-time", "{texts().words(time_keys::CLOCK, &clock(time_ms, one.offset))}" }
                     }
                 }
-                MessageBody { text: UserText::new(one.text.as_text().to_owned()) }
+                MessageBody {
+                    text: UserText::new(one.text.as_text().to_owned()),
+                    pieces: one.pieces,
+                    completed: one.completed,
+                    before,
+                    form: more_form(one.key, one.stored.map(|(at, _)| at)),
+                    onmore: move |()| onmore.call(one.key),
+                }
                 if one.stored.is_none() && one.pending.is_none() {
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
@@ -388,6 +502,9 @@ fn Message(
         }
         if one.mark == Some(Mark::NotKnownAbove) {
             NotKnownAbove {}
+        }
+        for place in place.filter(|place| place.last) {
+            AddedSize { added: place.run }
         }
     }
 }

@@ -16,7 +16,7 @@ use super::handlers::Control;
 use super::{Act, NoticeBox};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
-use crate::components::code_box::CodeBox;
+use crate::components::code_box::{CodeBox, Help};
 use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::{Icon, IconName, IconSize};
@@ -85,7 +85,7 @@ pub fn ReadyView(state: Ready) -> Element {
                 value: UserText::new(number.to_owned()),
                 spoken: UserText::new(spoken(number, &spoken_words)),
                 spoken_lang: spoken_words.language().tag(),
-                help: words.plain(key::NUMBER_HELP),
+                help: Help::Words(words.plain(key::NUMBER_HELP)),
             }
             Footer {
                 end: rsx! {

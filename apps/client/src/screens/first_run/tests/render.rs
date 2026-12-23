@@ -503,13 +503,12 @@ fn node_that_answered_shows_its_name_and_port_and_the_whole_id_to_compare() {
         html.contains(&action("ghost", Control::NodeBack, "Back")),
         "{html}"
     );
-    // No field and no discovery marker: the node is shown, not asked for; only
-    // the Copy button of its ID is not built.
+    // No field and no marker: the node is shown, not asked for.
     assert!(!html.contains("<input"), "{html}");
-    assert_eq!(marked_parts(&html), parts_of(&[strings::NODE_COPY]));
+    assert_eq!(marked_parts(&html), BTreeSet::new());
     assert_eq!(
         forms(&html),
-        forms_of(&[Control::NodeUse, Control::NodeBack])
+        forms_of(&[Control::NodeIdCopy, Control::NodeUse, Control::NodeBack])
     );
 }
 
@@ -1669,7 +1668,10 @@ fn a_failed_publication_shows_the_node_that_answered_and_lets_it_be_used() {
     );
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("step-line"), "{html}");
-    assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeUse]));
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::NodeIdCopy, Control::FinishingNodeUse])
+    );
 }
 
 /// The pieces a person could use to send an account to a node.
@@ -1742,6 +1744,49 @@ fn an_account_the_node_did_not_confirm_names_the_node_and_offers_two_ways_to_sen
         );
         assert!(!html.contains("<input"), "{fault:?}: {html}");
         assert_marker(&html, strings::finishing::CLOSE_APP);
+    }
+}
+
+#[test]
+fn a_node_with_no_room_is_named_in_english_and_in_spanish_and_can_be_tried_again() {
+    for (language, shown, absent) in [
+        (
+            Language::ENGLISH,
+            [
+                "This node has no room for new accounts",
+                "This node takes no more accounts now. Your account was set up for this node, so ask its owner to make room for one more, then try this node again.",
+                "nothing was deleted",
+                "Try this node again",
+            ],
+            ["does not know why", "What happened", "turned off"],
+        ),
+        (
+            Language::SPANISH,
+            [
+                "Este nodo no tiene sitio para cuentas nuevas",
+                "Este nodo no admite más cuentas ahora. Tu cuenta se preparó para este nodo, así que pide a su propietario que haga sitio para una más y prueba otra vez con este nodo.",
+                "no se ha borrado nada",
+                "Probar otra vez con este nodo",
+            ],
+            ["no sabe por qué", "Qué ha pasado", "ha desactivado"],
+        ),
+    ] {
+        let html = draw_in(
+            language,
+            not_confirmed(Some(PublishFault::NodeFull)),
+            created(Tier::SystemLogin),
+        );
+        for text in shown {
+            assert!(html.contains(&escaped(text)), "{text}: {html}");
+        }
+        for text in absent {
+            assert!(!html.contains(&escaped(text)), "{text}: {html}");
+        }
+        assert!(html.contains(NODE), "{html}");
+        // It is no fault of an address: none is asked for, and no field is
+        // drawn as refused.
+        assert!(!html.contains("<input"), "{html}");
+        assert!(!html.contains("field error"), "{html}");
     }
 }
 
@@ -1870,8 +1915,8 @@ fn an_account_that_was_never_signed_says_so_and_offers_nothing_to_send() {
 /// the close, which is not built yet.
 #[track_caller]
 fn assert_only_the_close(html: &str) {
-    for action in PUBLISH_ACTIONS {
-        assert!(!html.contains(action), "{action}: {html}");
+    for way in PUBLISH_ACTIONS {
+        assert!(!html.contains(way), "{way}: {html}");
     }
     assert!(!html.contains("<input"), "{html}");
     assert!(html.contains(&close_button("neutral")), "{html}");
@@ -2675,14 +2720,14 @@ fn every_marker_of_a_state_names_its_part() {
                     NodePhase::Reached(_) | NodePhase::Saving(_)
                 ) =>
             {
-                parts_of(&[strings::NODE_COPY])
+                BTreeSet::new()
             }
             Stage::Node(_) => parts_of(&[strings::NODE_DISCOVERY]),
-            // The node that answered is shown whole beside its Copy button.
+            // The node that answered is shown whole.
             Stage::Finishing(Finishing::NodeFault { form, .. })
                 if matches!(form.phase, NodePhase::Reached(_) | NodePhase::Saving(_)) =>
             {
-                parts_of(&[strings::NODE_COPY])
+                BTreeSet::new()
             }
             Stage::Finishing(Finishing::CreateFailed {
                 fault: CreateFault::Unclassified,

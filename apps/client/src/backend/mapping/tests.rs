@@ -569,14 +569,10 @@ fn a_node_that_refuses_new_accounts_is_its_own_state() {
 }
 
 #[test]
-fn a_node_that_takes_no_more_accounts_now_is_refused_at_the_first_send_and_the_next() {
+fn a_node_with_no_room_for_accounts_is_its_own_state() {
     assert_eq!(
         publish_fault(&SdkError::AccountLimitReached),
-        PublishFault::Refused
-    );
-    assert_eq!(
-        send_again_fault(&unconfirmed(), &SdkError::AccountLimitReached),
-        SendAgainFault::NotConfirmed(PublishFault::Refused)
+        PublishFault::NodeFull
     );
 }
 
@@ -618,6 +614,7 @@ fn a_send_that_can_be_tried_again_names_what_happened() {
             SdkError::RegistrationClosed,
             PublishFault::RegistrationClosed,
         ),
+        (SdkError::AccountLimitReached, PublishFault::NodeFull),
         (SdkError::NotServedBack, PublishFault::NotServedBack),
         // The state still says the records are here: the button stays.
         (SdkError::FirstRecordsNotKept, PublishFault::Unclassified),

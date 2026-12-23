@@ -237,7 +237,7 @@ async fn serve(
 
 /// What the loop does after a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Served {
+pub(super) enum Served {
     /// Reads the next command.
     Next,
     /// Stops.
@@ -246,7 +246,7 @@ enum Served {
 
 /// Serves `command`: the handover of the account here, a port call in a task
 /// of its own.
-async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
+pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
     match command {
         ChatCommand::Adopt {
             handle,

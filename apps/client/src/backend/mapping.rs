@@ -344,8 +344,7 @@ pub(super) const fn publish_fault(error: &SdkError) -> PublishFault {
         },
         SdkError::NotServedBack => PublishFault::NotServedBack,
         SdkError::RegistrationClosed => PublishFault::RegistrationClosed,
-        // The node answered and refused, like the transport refusal above.
-        SdkError::AccountLimitReached => PublishFault::Refused,
+        SdkError::AccountLimitReached => PublishFault::NodeFull,
         _ => PublishFault::Unclassified,
     }
 }

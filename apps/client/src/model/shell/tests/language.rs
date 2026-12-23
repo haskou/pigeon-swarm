@@ -2,14 +2,9 @@
 //! The pages of the settings and the line after a choice of language.
 
 use super::conversation::listed;
-use super::{moved, refused};
-use crate::model::shell::{LanguageNote, Page, Refusal, Shell, ShellEffect, ShellEvent, UserEvent};
+use super::{moved, refused, user};
+use crate::model::shell::{LanguageNote, Page, Refusal, Shell, ShellEffect, UserEvent};
 use crate::text::Language;
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The settings page, open on the privacy page.
 fn settings() -> Shell {

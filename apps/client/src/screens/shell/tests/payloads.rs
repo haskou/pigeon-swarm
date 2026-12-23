@@ -4,7 +4,7 @@
 
 use super::{Run, open, open_with};
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Check, Details, Main, Number, Op, Removal, Way,
+    AddFlow, AddPhase, AddStep, Check, Details, LocalLine, Main, Number, Op, Removal, Way,
 };
 use crate::port::chat::{
     ContactLine, ContactName, DeleteFault, Found, MessageText, NumberFault, SearchText, Trust,
@@ -41,7 +41,10 @@ fn the_name_of_a_chat_row_shows_a_payload_as_text() {
 fn an_unnamed_message_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
         let mut shell = open();
-        shell.unnamed = vec![MessageText::new(text.to_owned())];
+        shell.unnamed = vec![LocalLine {
+            number: 0,
+            text: MessageText::new(text.to_owned()),
+        }];
         Run::at(shell).html()
     });
 }

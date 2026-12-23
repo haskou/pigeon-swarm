@@ -262,17 +262,19 @@ def more(d, y):
     y += 130
     d.component("Hold bar", [(None, F("", IC("alert", 22, "danger"),
                                       F("Words", T("Alice’s key may have been stolen or broken", "body/strong", name="Title", w="fill"),
-                                        T("Sending is paused. Talk to her outside Pigeon Swarm before you trust this chat.", "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
+                                        T("Sending is paused. Talk to Alice outside Pigeon Swarm, for example on a call you trust, before you trust this chat.", "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
                                       X("Button small", {"Kind": "primary", "Label": "Compare number", "Icon": False}, name="Action"),
                                       w=700, pad=(14, 16), gap=14, cross="center", r="radius/md", fill="danger/bg", stroke="danger/edge"))],
-                [("Title", "text", "Alice’s key may have been stolen or broken", "Title"), ("Text", "text", "Sending is paused. Talk to her outside Pigeon Swarm.", "Text")], 40, y,
+                [("Title", "text", "Alice’s key may have been stolen or broken", "Title"), ("Text", "text", "Sending is paused. Talk to Alice outside Pigeon Swarm, for example on a call you trust, before you trust this chat.", "Text")], 40, y,
                 note="Shown for a verified contact whose key changed: sending stops. An unverified contact gets a warning and can still be written to. One button says what to do.")
     y += 140
     d.component("Nudge", [(None, F("", IC("shield", 16, "orange"), T("You have not checked that this is really Alice.", "support", "text/2", name="Text"),
                                    X("Button small", {"Label": "Verify", "Icon": False}, name="Action"), h=50, pad=(0, 8, 0, 14), gap=12, cross="center", r="radius/pill", fill="orange/bg"))],
                 [("Text", "text", "You have not checked that this is really Alice.", "Text")], 40, y)
-    d.component("Seed group", [(None, F("", T("1", "time", "text/3", name="Number"), T("lmsc", "code", name="Group"), d="v", w=112, pad=(8, 12), r="radius/sm", fill="bg/field", stroke="border/soft"))],
-                [("Number", "text", "1", "Number"), ("Group", "text", "lmsc", "Group")], 640, y)
+    d.component("Seed group", [(None, F("", T("1", "time", "text/3", name="Number"), F("Characters", T("lmsc", "code", name="Group"),
+                                                                                        F("Check box", T("u", "code", name="Check"), w=20, h=26, r=4, stroke="border/field", main="center", cross="center"),
+                                                                                        gap=5, cross="center"), d="v", w=112, gap=2, pad=(8, 12), r="radius/sm", fill="bg/field", stroke="border/soft"))],
+                [("Number", "text", "1", "Number"), ("Group", "text", "lmsc", "Group"), ("Check", "text", "u", "Check")], 640, y)
     d.component("Status line", [(None, F("", IC("clock", 13, "text/3"), T("Sent as a request.", "label", "text/3", name="Text"), gap=6, cross="center"))],
                 [("Text", "text", "Sent as a request.", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 820, y)
     y += 140

@@ -115,3 +115,16 @@ fn a_button_listens_for_nothing() {
         page.listener_kinds()
     );
 }
+
+#[test]
+fn a_button_says_its_spoken_name_only_when_it_has_one() {
+    let html = render(|| {
+        rsx! {
+            Button { kind: ButtonKind::Neutral, label: msg("Copy"), spoken: msg("Copy node ID") }
+        }
+    });
+    assert!(html.contains("aria-label=\"Copy node ID\""), "{html}");
+    assert!(html.contains(">Copy</button>"), "{html}");
+    let html = render(|| rsx! { Button { kind: ButtonKind::Neutral, label: msg("Copy") } });
+    assert!(!html.contains("aria-label"), "{html}");
+}

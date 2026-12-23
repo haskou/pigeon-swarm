@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::Account;
+use crate::backend::chat::own_node::NotItself;
 use crate::backend::chat::retry::{Contact, Outbox, Page, Resent};
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::username::Renewal;
@@ -89,6 +90,12 @@ struct State {
     held: RefCell<Option<OwnName>>,
     /// The username cannot be read.
     unreadable: Cell<bool>,
+    /// What the own node is while it does not answer; none while it does.
+    away: Cell<Option<NotItself>>,
+    /// When the own node was asked whether it answers.
+    asked_node: RefCell<Vec<Instant>>,
+    /// How long the opening of an inbox takes.
+    opening: Cell<Duration>,
     /// The error of the next opening of an inbox, once.
     next_publish: RefCell<Option<HandleError>>,
     /// The contacts with something to send, one on each page.
@@ -172,6 +179,21 @@ impl Recording {
             Leaves::Unreadable => self.0.unreadable.set(true),
         }
         answer
+    }
+
+    /// From now on the own node does not answer for `why`; it answers for none.
+    pub(in crate::backend::chat) fn node_is_away(&self, why: Option<NotItself>) {
+        self.0.away.set(why);
+    }
+
+    /// When the own node was asked whether it answers, in order.
+    pub(in crate::backend::chat) fn asked_node(&self) -> Vec<Instant> {
+        self.0.asked_node.borrow().clone()
+    }
+
+    /// From now on the opening of an inbox takes `work`.
+    pub(in crate::backend::chat) fn opening_takes(&self, work: Duration) {
+        self.0.opening.set(work);
     }
 
     /// The next opening of an inbox fails with `error`, and only that one.
@@ -316,6 +338,12 @@ impl Account for Recording {
         async move { held }
     }
 
+    fn node_answers(&self, _node: &str) -> impl Future<Output = Result<(), NotItself>> {
+        self.0.asked_node.borrow_mut().push(Instant::now());
+        let away = self.0.away.get();
+        async move { away.map_or(Ok(()), Err) }
+    }
+
     fn publish_inbox(
         &self,
         _network: &NetworkId,
@@ -323,7 +351,11 @@ impl Account for Recording {
     ) -> impl Future<Output = Result<u8, HandleError>> {
         self.record(Call::PublishInbox);
         let failure = self.0.next_publish.borrow_mut().take();
+        let work = self.0.opening.get();
         async move {
+            if !work.is_zero() {
+                tokio::time::sleep(work).await;
+            }
             match failure {
                 Some(error) => Err(error),
                 None => Ok(INBOX),

@@ -8,7 +8,8 @@
 //! answered with another id than the one that was saved. A node that answered
 //! with another id is never used without the question that asks the person to
 //! say that the owner told them the id changed; the question starts on "Keep
-//! the saved ID".
+//! the saved ID". Each whole id has a button that copies it, and the answer
+//! stands under its box.
 //!
 //! Every name, port, id and address on the page comes from the account or from a
 //! node, and is drawn as a text node only.
@@ -29,15 +30,17 @@ use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
 use crate::model::first_run::NodePhase;
 use crate::model::first_run::strings::node as notices;
+use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::strings::nodes as words_of;
 use crate::model::shell::strings::nodes::Chip as Tone;
 use crate::model::shell::strings::{NODES_ADMIN, NODES_CLOSED, NODES_FILE};
 use crate::model::shell::{NodeCheck, NodeEntryState, NodesPage, UseNew};
 use crate::port::first_run::{
-    CONFIRM_ID_CHARACTERS, IdOrigin, NodeEntry, NodeRefusal, ReachedNode, SavedNode,
+    CONFIRM_ID_CHARACTERS, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
-use crate::screens::first_run::node::{NodeIdBox, id_ends};
+use crate::screens::first_run::node::id_ends;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::node_copy::NodeIdBox;
 use crate::text::common::words as common;
 use crate::text::first_run::node as first;
 use crate::text::shell::nodes as key;
@@ -50,23 +53,34 @@ pub fn form_open(page: &NodesPage) -> bool {
     page.change.is_some()
 }
 
-/// The page, in the state `page`.
+/// The box of the whole ID `id` in the place `place`, with the form of its Copy
+/// button.
 #[component]
-pub fn NodesView(page: NodesPage) -> Element {
+fn WholeId(id: NodeId, place: NodeBox, copy: Option<NodeCopy>) -> Element {
+    let control = ShellControl::NodeIdCopy(place);
+    rsx! {
+        NodeIdBox { id, place, form: control.form().unwrap_or_default(), copy }
+        Fixed { control }
+    }
+}
+
+/// The page, in the state `page`. `copy` is the last press of a Copy button.
+#[component]
+pub fn NodesView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     rsx! {
         if page.change.is_some() {
-            ChangeView { page: page.clone() }
+            ChangeView { page: page.clone(), copy }
         } else {
             p { class: "settings-card-text", "{words.plain(key::INTRO)}" }
-            ListView { page: page.clone() }
+            ListView { page: page.clone(), copy }
         }
     }
 }
 
 /// The list: the entry node and what the account does about other nodes.
 #[component]
-fn ListView(page: NodesPage) -> Element {
+fn ListView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     rsx! {
         if page.saved {
@@ -85,7 +99,7 @@ fn ListView(page: NodesPage) -> Element {
                 ChangeButton {}
             },
             NodeEntryState::Saved { node, check } => rsx! {
-                EntryCard { node, check }
+                EntryCard { node, check, copy }
             },
         }
         section { class: "settings-card",
@@ -124,7 +138,7 @@ pub(super) const fn chip_kind(tone: Tone) -> ChipKind {
 
 /// The entry node: what it is called, how it answered and what can be done.
 #[component]
-fn EntryCard(node: SavedNode, check: NodeCheck) -> Element {
+fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let (tone, chip_label) = words_of::chip(&check);
     let notice = words_of::not_answering(&check);
@@ -148,8 +162,8 @@ fn EntryCard(node: SavedNode, check: NodeCheck) -> Element {
             Chip { kind: chip_kind(tone), label: words.plain(chip_label) }
             Facts { rows }
             if let NodeCheck::Different(other) = check {
-                NodeIdBox { id: saved, label: words.plain(key::SAVED_ID) }
-                NodeIdBox { id: other.answered().clone(), label: words.plain(key::ANSWERED_ID) }
+                WholeId { id: saved, place: NodeBox::Saved, copy: copy.clone() }
+                WholeId { id: other.answered().clone(), place: NodeBox::Answered, copy }
                 div { class: "actions",
                     Opener {
                         form: ShellControl::NodeNew.form().unwrap_or_default(),
@@ -167,7 +181,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck) -> Element {
 
 /// The form to use another node, in the phase it is in.
 #[component]
-fn ChangeView(page: NodesPage) -> Element {
+fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let Some(form) = page.change else {
         return rsx! {};
@@ -187,10 +201,10 @@ fn ChangeView(page: NodesPage) -> Element {
                 TypingView { entry: form.entry, problem: None, checking: true }
             },
             NodePhase::Reached(node) => rsx! {
-                ReachedView { node, saving: false }
+                ReachedView { node, copy, saving: false }
             },
             NodePhase::Saving(node) => rsx! {
-                ReachedView { node, saving: true }
+                ReachedView { node, copy, saving: true }
             },
         }
         Fixed { control: ShellControl::NodeLeave }
@@ -262,9 +276,9 @@ fn TypingView(entry: NodeEntry, problem: Option<NodeRefusal>, checking: bool) ->
 
 /// The node that was reached: what the person is shown before saving it.
 #[component]
-fn ReachedView(node: ReachedNode, saving: bool) -> Element {
+fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, saving: bool) -> Element {
     let words = texts();
-    let compare = node.origin() == IdOrigin::Learned;
+    let compare = node.is_to_compare();
     let rows = vec![Fact::new(
         words.plain(first::FACT_NAME),
         UserText::new(node.name_and_port().to_owned()),
@@ -284,7 +298,7 @@ fn ReachedView(node: ReachedNode, saving: bool) -> Element {
             }
             Facts { rows }
             if compare {
-                NodeIdBox { id: node.id().clone(), label: words.plain(first::ID_LABEL) }
+                WholeId { id: node.id().clone(), place: NodeBox::Reached, copy }
             } else {
                 Facts { rows: vec![id_ends(node.id())] }
             }
@@ -321,7 +335,7 @@ fn ReachedView(node: ReachedNode, saving: bool) -> Element {
 /// answer, "Keep the saved ID", has the focus; Escape, the cross and the
 /// backdrop take it.
 #[component]
-pub fn UseNewDialog(question: UseNew) -> Element {
+pub fn UseNewDialog(question: UseNew, copy: Option<NodeCopy>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let keep = ShellControl::NodeKeep.form().unwrap_or_default();
@@ -349,11 +363,12 @@ pub fn UseNewDialog(question: UseNew) -> Element {
                 }
             },
             p { "{words.plain(key::USE_NEW_TEXT)}" }
-            NodeIdBox {
+            WholeId {
                 id: question.different.named().clone(),
-                label: words.plain(key::SAVED_ID),
+                place: NodeBox::QuestionSaved,
+                copy: copy.clone(),
             }
-            NodeIdBox { id: answered, label: words.plain(key::NEW_ID) }
+            WholeId { id: answered, place: NodeBox::QuestionNew, copy }
             form {
                 id: FieldForm::UseNew.form(),
                 class: "stack",

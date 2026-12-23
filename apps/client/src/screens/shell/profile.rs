@@ -19,7 +19,7 @@ use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
-use crate::components::untrusted::{MessageBody, Untrusted};
+use crate::components::untrusted::{Untrusted, Written};
 use crate::model::shell::account::OwnUsername;
 use crate::model::shell::strings::UPLOAD_PICTURE;
 use crate::model::shell::strings::profile::read_fault;
@@ -135,7 +135,7 @@ fn Held(profile: Option<ProfileView>) -> Element {
                 }
             }
             if let Some(bio) = bio {
-                MessageBody { text: bio }
+                Written { text: bio }
             }
         }
         Fixed { control: ShellControl::ProfileEdit }

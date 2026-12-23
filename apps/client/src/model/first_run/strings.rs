@@ -110,11 +110,6 @@ pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
 };
 
-/// The one-press copy of a node ID, beside the whole ID that is shown.
-pub const NODE_COPY: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_COPY,
-};
-
 /// The message for not enough memory, with its second try.
 pub const MEMORY_MESSAGE: NotBuilt = NotBuilt {
     what: keys::not_built::MEMORY_MESSAGE,
@@ -617,8 +612,8 @@ pub mod finishing {
     /// address field is offered again. Each state says only what is known: a
     /// node that did not answer says that nothing was sent, an address the
     /// transport did not take is about the address, and any other state names
-    /// no cause. A refusal or a missing read-back cannot come before the
-    /// first records are signed; they say what an unknown cause says.
+    /// no cause. A refusal, a full node or a missing read-back cannot come
+    /// before the first records are signed; they say what an unknown cause says.
     #[must_use]
     pub const fn publish_fault(fault: PublishFault) -> Notice {
         match fault {
@@ -633,12 +628,13 @@ pub mod finishing {
             PublishFault::RegistrationClosed => {
                 Notice::warn(keys::finishing::CLOSED_TITLE, keys::finishing::CLOSED_TEXT)
             }
-            PublishFault::Refused | PublishFault::NotServedBack | PublishFault::Unclassified => {
-                Notice::danger(
-                    keys::finishing::PUBLISH_UNCLASSIFIED_TITLE,
-                    keys::finishing::PUBLISH_UNCLASSIFIED_TEXT,
-                )
-            }
+            PublishFault::Refused
+            | PublishFault::NodeFull
+            | PublishFault::NotServedBack
+            | PublishFault::Unclassified => Notice::danger(
+                keys::finishing::PUBLISH_UNCLASSIFIED_TITLE,
+                keys::finishing::PUBLISH_UNCLASSIFIED_TEXT,
+            ),
         }
     }
 
@@ -654,6 +650,12 @@ pub mod finishing {
                 return Notice::warn(
                     keys::finishing::CLOSED_TITLE,
                     keys::not_publishable::CLOSED_TEXT,
+                );
+            }
+            PublishFault::NodeFull => {
+                return Notice::warn(
+                    keys::not_publishable::FULL_TITLE,
+                    keys::not_publishable::FULL_TEXT,
                 );
             }
             PublishFault::Refused => keys::not_publishable::FAULT_REFUSED,

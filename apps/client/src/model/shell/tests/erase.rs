@@ -3,7 +3,7 @@
 //! and what shows after it. Nothing is deleted before the confirmation.
 
 use super::conversation::{chatting, conversation, holding, listed};
-use super::{moved, op, refused};
+use super::{moved, op, refused, user};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent,
@@ -11,11 +11,6 @@ use crate::model::shell::{
 use crate::port::chat::Direction;
 use crate::port::doubles::chat::{key, line, slice};
 use crate::port::space::ClearFault;
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The chat with Ada, one message in it.
 fn with_ada() -> Shell {

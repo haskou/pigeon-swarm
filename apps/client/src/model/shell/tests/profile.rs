@@ -4,7 +4,7 @@
 //! refused save keeps, and the profile of a contact in its details.
 
 use super::conversation::listed;
-use super::{moved, refused};
+use super::{moved, refused, user};
 use crate::model::shell::strings::profile::not_confirmed;
 use crate::model::shell::{
     ContactProfile, EditState, Main, Op, Page, PortAnswer, ProfileRead, Refusal, Shell,
@@ -27,11 +27,6 @@ pub(super) const FAULTS: [ProfileFault; 9] = [
     ProfileFault::Busy,
     ProfileFault::Unclassified,
 ];
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The answer `answer`.
 fn port(answer: PortAnswer) -> ShellEvent {

@@ -9,9 +9,36 @@
 
 use std::rc::Rc;
 
-use crate::model::shell::{Outcome, PortAnswer, ShellEffect, ShellEvent};
+use crate::model::shell::{Kept, Op, Outcome, PortAnswer, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
-use crate::port::first_run::{NodeBackend, NodeEntry, NodeRefusal, ReachedNode};
+use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal, ReachedNode};
+use crate::port::public_copy::{self, PublicPasteboard};
+
+/// Performs [`ShellEffect::CopyNodeId`] with [`public_copy::copy_node_id`],
+/// hands the answer to `apply` with the number `op`, and performs what follows
+/// it as [`run`] does.
+///
+/// The model refuses an answer that comes late. One it takes can ask for more:
+/// a read of the chats that is due starts with the next event that asks for
+/// nothing itself.
+pub fn copy_node_id<Apply>(
+    pasteboard: &dyn PublicPasteboard,
+    op: Op,
+    id: NodeId,
+    mut apply: Apply,
+    backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
+) -> impl Future<Output = ()> + use<Apply>
+where
+    Apply: FnMut(ShellEvent) -> Outcome,
+{
+    public_copy::copy_node_id(pasteboard, id, async move |answer| {
+        let answer = PortAnswer::NodeIdCopied { op, answer };
+        if let Outcome::Moved(next) = apply(ShellEvent::Port(answer)) {
+            run(apply, backend, nodes, next).await;
+        }
+    })
+}
 
 /// Performs `first` and every effect that follows it, until the model has
 /// nothing more to do or refuses an answer.
@@ -24,7 +51,11 @@ pub async fn run(
     let mut effect = first;
     loop {
         let answer = match effect {
-            ShellEffect::None | ShellEffect::ReturnToUnlock { .. } => return,
+            // An ID is copied only by `copy_node_id`, from the press of its
+            // button.
+            ShellEffect::None
+            | ShellEffect::ReturnToUnlock { .. }
+            | ShellEffect::CopyNodeId { .. } => return,
             ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
                 op,
                 answer: backend.kept_node().await,
@@ -175,13 +206,19 @@ async fn requests_answer(
     }
 }
 
-/// The answer of a read of the contacts or of the chats, or the effect itself
-/// when it is none of them.
+/// The answer of a read of what this device keeps, of the contacts or of the
+/// chats, or the effect itself when it is none of them.
 async fn list_answer(
     backend: &dyn ChatBackend,
     effect: ShellEffect,
 ) -> Result<PortAnswer, ShellEffect> {
     match effect {
+        ShellEffect::ReadStored => Ok(PortAnswer::StoredRead(Box::new(Kept {
+            me: backend.own_person().await,
+            contacts: backend.contacts(None, 0).await,
+            chats: backend.chats(None, 0).await,
+            requests: backend.requests().await,
+        }))),
         ShellEffect::LoadContacts { keep } => Ok(PortAnswer::ContactsLoaded(
             backend.contacts(None, keep).await,
         )),
@@ -290,7 +327,8 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             PortAnswer::Locked
         }
         // Answered by `list_answer`, `contact_answer` and `settings_answer` above.
-        ShellEffect::LoadContacts { .. }
+        ShellEffect::ReadStored
+        | ShellEffect::LoadContacts { .. }
         | ShellEffect::LoadMoreContacts(_)
         | ShellEffect::LoadChats { .. }
         | ShellEffect::LoadMoreChats(_)
@@ -315,7 +353,8 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::ReadNode { .. }
         | ShellEffect::ProbeNode { .. }
         | ShellEffect::ReachNode { .. }
-        | ShellEffect::SaveNode { .. } => return None,
+        | ShellEffect::SaveNode { .. }
+        | ShellEffect::CopyNodeId { .. } => return None,
     };
     Some(answer)
 }

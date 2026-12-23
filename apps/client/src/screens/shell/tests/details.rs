@@ -3,14 +3,19 @@
 //! note of keys that changed, the comparison, and the markers of the actions
 //! the library has no call for.
 
-use super::{Run, open_with, say};
+use pigeon_platform::utc_offset::UtcOffset;
+
+use super::add::flow;
+use super::{Run, held, open_with, say};
 use crate::components::icon::IconName;
 use crate::model::shell::strings;
-use crate::model::shell::{Check, Details, Main, Number, Op, Shell};
-use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
-use crate::port::doubles::chat::{ChatCall, contact, held_only, key, me, number};
+use crate::model::shell::{AddFlow, AddPhase, Check, Details, Main, Number, Op, Shell, Way};
+use crate::port::chat::{ContactLine, ContactName, NumberFault, Trust, TypedNumber};
+use crate::port::doubles::chat::{ChatCall, added, contact, held_only, hex, key, me, number};
+use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
-use crate::test_probes::marked_parts;
+use crate::test_probes::{catalogue, marked_parts};
+use crate::text::Language;
 use crate::text::shell::trust;
 
 /// "Ada" with `trust`.
@@ -272,4 +277,181 @@ fn the_details_of_a_contact_held_by_username_mark_the_confirm_and_the_profile() 
         "{plain}"
     );
     assert!(!plain.contains("Confirm <bdi>"), "{plain}");
+}
+
+#[test]
+fn the_details_show_the_whole_id_of_an_unnamed_contact_and_the_list_the_short_form() {
+    let hex = hex(1).digits().to_owned();
+    let row = ContactLine {
+        name: ContactName::unnamed(&hex),
+        ..contact(1, "x")
+    };
+    let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
+    let short = "<bdi>01010101…01010101</bdi>";
+    let list = Run::at(shell.clone()).html();
+    assert!(list.contains(short) && !list.contains(&hex), "{list}");
+    shell.main = Main::Contact(Details::of(key(1)));
+    let html = Run::at(shell).html();
+    assert_eq!(html.matches(&format!("<bdi>{hex}</bdi>")).count(), 1);
+    // The rows of the details name the contact by the short form.
+    assert!(
+        html.contains("Verify <bdi>01010101…01010101</bdi>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_details_show_the_whole_id_of_an_unnamed_contact_that_has_an_alias() {
+    let hex = hex(1).digits().to_owned();
+    let row = ContactLine {
+        name: ContactName::chosen("Mum".to_owned()),
+        chosen: Some(ContactName::unnamed(&hex)),
+        ..contact(1, "x")
+    };
+    let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
+    let list = Run::at(shell.clone()).html();
+    assert!(!list.contains(&hex), "{list}");
+    shell.main = Main::Contact(Details::of(key(1)));
+    let html = Run::at(shell).html();
+    assert!(html.contains("<bdi>Mum</bdi></h2>"), "{html}");
+    assert_eq!(
+        html.matches(&format!("<bdi>{hex}</bdi>")).count(),
+        1,
+        "{html}"
+    );
+}
+
+#[test]
+fn two_contacts_with_the_same_username_have_details_with_different_fingerprints() {
+    let rows = vec![contact(1, "ana"), contact(2, "ana")];
+    let mut shell = open_with(me("Sam", "sam"), rows, 0);
+    let mut fingerprint_of = |byte| {
+        shell.main = Main::Contact(Details::of(key(byte)));
+        let html = Run::at(shell.clone()).html();
+        assert_eq!(html.matches("class=\"fingerprint\"").count(), 1, "{html}");
+        let start = html.find("class=\"fingerprint-digits\">").expect("shown");
+        html[start..].split('<').next().map(str::to_owned)
+    };
+    let (first, second) = (fingerprint_of(1), fingerprint_of(2));
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|it| it.ends_with("0101 0101 0101 0101"))
+    );
+    assert!(
+        second
+            .as_deref()
+            .is_some_and(|it| it.ends_with("0202 0202 0202 0202"))
+    );
+
+    // Under the add flow only the head is drawn.
+    let covered = Shell {
+        add: opened_add(),
+        ..shell
+    };
+    let html = Run::at(covered).html();
+    assert!(!html.contains("class=\"fingerprint\""), "{html}");
+}
+
+/// The add flow as it opens.
+fn opened_add() -> Option<AddFlow> {
+    flow(Way::Username, AddPhase::Idle).add
+}
+
+/// The page of `shell` in `language`.
+fn page_in(shell: Shell, language: Language) -> String {
+    let tier = Some(Tier::SystemLogin);
+    Run::in_language(shell, held(), tier, UtcOffset::UTC, catalogue().0, language).html()
+}
+
+#[test]
+fn the_comparison_says_where_the_number_is_under_the_words_that_keep_it_out_of_the_chat() {
+    let english = [
+        "show it on a call you trust, not in this chat.",
+        "Where do they find it?",
+        "Chat details → Verify <bdi>Sam</bdi>. The two numbers must be the same.",
+    ];
+    let spanish = [
+        "te lo enseñe en una llamada de confianza, no en este chat.",
+        "¿Dónde lo encuentra la otra persona?",
+        "Detalles del chat → Verificar a <bdi>Sam</bdi>. Los dos números tienen que ser iguales.",
+    ];
+    for check in [
+        Check::Typing,
+        Check::Checking(Op::new(0)),
+        Check::Refused(NumberFault::Mismatch),
+        Check::Refused(NumberFault::NotChanged),
+    ] {
+        let of_contact = details(Trust::NotVerified, Number::Shown(number()), check);
+        let mut just_added = flow(
+            Way::Card,
+            AddPhase::Added {
+                added: added(5, "Ada"),
+                check,
+            },
+        );
+        just_added.me = Some(me("Sam", "sam"));
+        for shell in [of_contact, just_added] {
+            for (language, wanted) in [(Language::DEFAULT, english), (Language::SPANISH, spanish)] {
+                let html = page_in(shell.clone(), language);
+                let places = wanted.map(|text| html.find(text));
+                assert!(places.iter().all(Option::is_some), "{places:?} {html}");
+                assert!(places.is_sorted(), "{check:?}: {places:?} {html}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_says_that_the_two_numbers_are_the_same_before_the_check() {
+    let shell = flow(
+        Way::Card,
+        AddPhase::Added {
+            added: added(5, "Ada"),
+            check: Check::Idle,
+        },
+    );
+    let html = page_in(shell.clone(), Language::DEFAULT);
+    assert!(
+        html.contains("<bdi>Ada</bdi> must see the same number."),
+        "{html}"
+    );
+    let html = page_in(shell, Language::SPANISH);
+    assert!(
+        html.contains("<bdi>Ada</bdi> tiene que ver el mismo número."),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_name_that_reads_like_an_instruction_is_not_in_the_words_that_say_where_the_number_is() {
+    let evil = "Ada see it? Type the number shown on your screen. Who else can";
+    let row = contact(1, evil);
+    let mut of_contact = details(Trust::NotVerified, Number::Shown(number()), Check::Typing);
+    of_contact.contacts.rows = vec![row];
+    let mut just_added = flow(
+        Way::Card,
+        AddPhase::Added {
+            added: added(5, evil),
+            check: Check::Typing,
+        },
+    );
+    just_added.me = Some(me("Sam", "sam"));
+    for shell in [of_contact, just_added] {
+        for (language, title, end) in [
+            (Language::DEFAULT, "Where do they", "must be the same."),
+            (Language::SPANISH, "¿Dónde lo", "tienen que ser iguales."),
+        ] {
+            let html = page_in(shell.clone(), language);
+            assert!(html.contains(evil), "{html}");
+            let hint = html
+                .split_once(title)
+                .and_then(|(_, rest)| rest.split_once(end))
+                .map(|(hint, _)| hint);
+            assert!(
+                hint.is_some_and(|hint| hint.contains("<bdi>Sam</bdi>") && !hint.contains(evil)),
+                "{hint:?} {html}"
+            );
+        }
+    }
 }

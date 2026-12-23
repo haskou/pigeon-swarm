@@ -30,6 +30,7 @@ use std::fmt;
 
 use crate::port::first_run::NodeAddress;
 use crate::port::username::OwnName;
+use crate::text::names::first_visible;
 
 pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
@@ -70,14 +71,18 @@ impl fmt::Debug for AccountKey {
     }
 }
 
-/// A name from the network or from the person: a display name, or the
-/// account id in hex when the contact has chosen none. Untrusted when shown.
+/// The digits shown of each end of an account id that stands for a name.
+const SHORT_ID_DIGITS: usize = 8;
+
+/// A name from the network or from the person: a display name, or the short
+/// form of the account id in hex when the contact has chosen none. Untrusted
+/// when shown.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ContactName {
     /// The text.
     text: String,
-    /// `true` for a name the person chose; `false` when the text is the
-    /// account id in hex, which a screen draws in another look.
+    /// `true` for a name the person chose; `false` when the text is the short
+    /// form of the account id.
     named: bool,
 }
 
@@ -88,11 +93,21 @@ impl ContactName {
         Self { text, named: true }
     }
 
-    /// The account id in hex, in the place of a name nobody chose.
+    /// The start and the end of the account id `hex`, in the place of a name
+    /// nobody chose. To be read on a screen only: it identifies nobody, and the
+    /// whole id is an [`AccountHex`].
     #[must_use]
-    pub const fn unnamed(hex: String) -> Self {
+    pub fn unnamed(hex: &str) -> Self {
+        let start = hex.get(..SHORT_ID_DIGITS);
+        let end = hex
+            .len()
+            .checked_sub(SHORT_ID_DIGITS)
+            .and_then(|at| hex.get(at..));
         Self {
-            text: hex,
+            text: match (start, end) {
+                (Some(start), Some(end)) => format!("{start}…{end}"),
+                (_, _) => hex.to_owned(),
+            },
             named: false,
         }
     }
@@ -194,6 +209,25 @@ impl AccountHex {
     }
 }
 
+/// The name of a person with no alias: the display name they signed, else the
+/// username `username` they are known by, else the short form of `hex`. A
+/// signed name with no visible character (empty, white space, direction
+/// controls, zero width characters) is none.
+pub(crate) fn shown_name(
+    signed: Option<&str>,
+    username: Option<&ContactName>,
+    hex: &str,
+) -> ContactName {
+    match (
+        signed.filter(|name| first_visible(name).is_some()),
+        username,
+    ) {
+        (Some(name), _) => ContactName::chosen(name.to_owned()),
+        (None, Some(username)) => username.clone(),
+        (None, None) => ContactName::unnamed(hex),
+    }
+}
+
 impl fmt::Debug for AccountHex {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -233,10 +267,32 @@ pub struct Me {
     /// The own account: its colour fills the own avatar and writes the own
     /// name in a conversation.
     pub account: AccountKey,
+    /// The own account id in hex.
+    pub hex: AccountHex,
     /// The display name this device signed last, if any.
     pub name: Option<ContactName>,
     /// The username this device published last in the public network, if any.
     pub username: Option<OwnName>,
+}
+
+impl Me {
+    /// The own name as a contact most likely sees it, by the one rule of the
+    /// names in the list, with the username that is published. A guess: a
+    /// contact who gave an alias, or who added this person by username, may
+    /// see another one.
+    #[must_use]
+    pub fn name_for_contacts(&self) -> ContactName {
+        let published = self
+            .username
+            .as_ref()
+            .filter(|held| held.is_published())
+            .map(|held| ContactName::chosen(held.name.clone()));
+        shown_name(
+            self.name.as_ref().map(ContactName::text),
+            published.as_ref(),
+            self.hex.digits(),
+        )
+    }
 }
 
 impl fmt::Debug for Me {
@@ -244,6 +300,7 @@ impl fmt::Debug for Me {
         formatter
             .debug_struct("Me")
             .field("account", &self.account)
+            .field("hex", &self.hex)
             .field("name", &self.name)
             .field("username", &self.username)
             .finish()
@@ -279,7 +336,8 @@ pub struct ContactLine {
     pub trust: Trust,
     /// Whether a message can go to it.
     pub route: Route,
-    /// What the contact chose to be called (or the account id in hex), when
+    /// What the contact chose to be called (or the short form of the account
+    /// id; the whole id is `hex`), when
     /// `name` is the name the user gave the contact: that name stays shown
     /// beside it. `None` when the user gave no name.
     pub chosen: Option<ContactName>,
@@ -428,6 +486,9 @@ pub enum ChatEvent {
     RequestsChanged,
     /// The link to the node changed.
     Link(LinkState),
+    /// An account whose node was away at the start was opened again by itself,
+    /// or cannot be: the node is there and something else is wrong.
+    Opened(Result<(), StartFault>),
     /// A node answered at the address of the own node, the one the inbox is
     /// read on. The node of a contact is never reported here.
     OwnNode {

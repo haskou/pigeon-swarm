@@ -225,6 +225,16 @@ fn the_name_in_the_form_that_compares_the_number() {
 }
 
 #[test]
+fn the_own_name_in_the_form_that_compares_the_number() {
+    assert_inert("own name in the compare form", |name| {
+        let shown = Number::Shown(number());
+        let mut shell = details(Trust::NotVerified, shown, Check::Typing, "Bruno");
+        shell.me = Some(me(name, "sam"));
+        Run::at(shell).html()
+    });
+}
+
+#[test]
 fn the_name_in_the_notes_of_a_refused_comparison() {
     for fault in [
         NumberFault::Mismatch,

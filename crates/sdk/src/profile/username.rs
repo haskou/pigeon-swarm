@@ -7,7 +7,8 @@
 //! takes back is signed and kept as a withdrawal, in the place of a kept entry;
 //! the kept step is sent (as signed, so a retry never signs a version twice);
 //! then [`plan`] decides, and each step is signed with the next version of the
-//! network, **kept before anything is sent**, and sent under each of its keys.
+//! network, one record for each of its keys, **kept before anything is sent**,
+//! and each key is sent its own record.
 //!
 //! A step goes only after the one before it: the new entry of a rename is sent
 //! once every withdrawal of the old name is settled (module `withdrawal`). A
@@ -40,6 +41,7 @@ use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 use pigeon_store::error::StoreError;
 use pigeon_store::own_handles::{self, OwnHandle};
+use pigeon_store::own_records::malformed;
 
 pub use self::config::{UsernameConfig, UsernameConfigError};
 pub use self::outcome::{KeyOutcome, UsernameError, UsernameOutcome};
@@ -47,7 +49,7 @@ use self::outcome::{held_keys, refused_of};
 use self::read::read_name_key;
 pub use self::read::{AccountHandle, HandleLookup, HandlesPage, LookedUp, WithdrawnHandle};
 pub use self::served::verify_served;
-use self::steps::UsableTimes;
+use self::steps::{Sent, UsableTimes};
 use super::{Profile, wall_clock::unix_seconds};
 use crate::error::TransportError;
 
@@ -123,8 +125,8 @@ impl Profile {
         for (at, step) in steps.iter().enumerate() {
             let kept = self.keep_step(account, network, own.as_ref(), step, now, &rules)?;
             let sent = self.send_pending(account, network, kept, node).await?;
+            ensure_held(&sent, renamed_to == Some(at))?;
             own = Some(sent.own);
-            ensure_held(&sent.results, renamed_to == Some(at))?;
             results.extend(sent.results);
         }
         Ok(UsernameOutcome::Published { results })
@@ -159,7 +161,7 @@ impl Profile {
             sent.own = again.own;
             sent.results.extend(again.results);
         }
-        ensure_held(&sent.results, ends_a_rename)?;
+        ensure_held(&sent, ends_a_rename)?;
         Ok(Resumed {
             own: Some(sent.own),
             results: Some(sent.results),
@@ -205,6 +207,7 @@ impl Profile {
             .min(MAX_ACCOUNTS_PER_NAME_KEY);
         if others >= capacity {
             return Err(UsernameError::NodeRefused {
+                name: entry.name.clone(),
                 held: IndexKeys::NONE,
                 refused: vec![KeyOutcome {
                     kind: IndexKind::Name,
@@ -234,17 +237,22 @@ fn renamed_to(own: Option<&OwnHandle>, steps: &[HandleStep]) -> Option<usize> {
 }
 
 /// Stops at an answer that is no hold: the step ended as a rename, or as a plain
-/// refusal.
-fn ensure_held(results: &[KeyOutcome], is_rename_entry: bool) -> Result<(), UsernameError> {
-    let refused = refused_of(results);
+/// refusal of the name of the step (the current one from the moment it is kept).
+fn ensure_held(sent: &Sent, is_rename_entry: bool) -> Result<(), UsernameError> {
+    let refused = refused_of(&sent.results);
     if refused.is_empty() {
         return Ok(());
     }
-    let held = held_keys(results);
+    let held = held_keys(&sent.results);
+    let name = sent.own.current().map(HeldName::name).cloned();
     Err(if is_rename_entry {
         UsernameError::RenameIncomplete { held, refused }
     } else {
-        UsernameError::NodeRefused { held, refused }
+        UsernameError::NodeRefused {
+            name: name.ok_or_else(malformed)?,
+            held,
+            refused,
+        }
     })
 }
 

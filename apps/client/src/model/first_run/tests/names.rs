@@ -5,13 +5,14 @@ use super::{
     NAMES_FAULTS, NODE, NUMBER, flow_with, full_session, moved, names_entry, refused, with_node,
 };
 use crate::model::first_run::{
-    Effect, Event, Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress, Ready, ReadyEvent,
-    ReadyPhase, Refusal, Session, Stage,
+    Effect, Event, FirstRun, LockNote, Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress,
+    Ready, ReadyEvent, ReadyPhase, Refusal, Session, Stage,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
     DisplayName, Findability, NamesFault, OpenAppFault, Tier, UsernameText,
 };
+use crate::port::username::TypedName;
 
 /// What the person of these tests typed.
 fn entry() -> NamesEntry {
@@ -125,6 +126,37 @@ fn a_published_username_is_ready_with_what_the_session_holds() {
     assert_eq!(effect, Effect::None);
     assert_eq!(flow.stage(), &ready_at(ReadyPhase::Shown));
     assert!(!flow.is_finished());
+}
+
+#[test]
+fn the_username_typed_for_the_account_is_kept_once_its_step_ended_and_a_lock_forgets_it() {
+    for findable in [
+        Findability::NotPublished,
+        Findability::FullUsernameOnly,
+        Findability::ByName,
+    ] {
+        let stage = Stage::Names(Names {
+            phase: NamesPhase::Publishing {
+                progress: NamesProgress::Username,
+                entry: names_entry("Sam Rivera", "sam.rivera", findable),
+            },
+            published_name: Some(display_name()),
+        });
+        let mut flow = flow_with(stage, full_session());
+        assert_eq!(flow.session().typed_username(), None);
+        moved(
+            &mut flow,
+            Event::Names(NamesEvent::UsernamePublished(Ok(()))),
+        );
+        let kept = flow.session().typed_username().map(TypedName::text);
+        assert_eq!(kept, Some("sam.rivera"), "{findable:?}");
+        let shown = format!("{:?}", flow.session());
+        assert!(!shown.contains("rivera"), "{shown}");
+    }
+    let locked = FirstRun::after_lock(LockNote {
+        draft_dropped: false,
+    });
+    assert_eq!(locked.session().typed_username(), None);
 }
 
 #[test]

@@ -15,6 +15,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod first_run;
+pub mod node_copy;
 pub mod removed;
 pub mod settings;
 pub mod shell;

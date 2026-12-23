@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use super::pending::{Composer, ComposerPhase};
-use super::{SendTicket, Shell};
+use super::{MessageKey, SendTicket, Shell};
 use crate::port::chat::{AccountKey, SendFault};
 
 /// What was full, and so which notice and which first button the person gets.
@@ -100,6 +100,9 @@ impl Shell {
         let row = rows.remove(place);
         if rows.is_empty() {
             self.pending.remove(&to);
+        }
+        if let Some(chat) = self.chat_mut() {
+            chat.cuts.keep(|one| one != MessageKey::Pending(ticket));
         }
         self.composers.insert(
             to,

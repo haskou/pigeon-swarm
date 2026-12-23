@@ -3,11 +3,12 @@
 //! read before the person asks.
 
 use super::{Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
-use crate::model::shell::Refusal;
+use crate::model::shell::{MessageKey, Refusal};
 use crate::port::chat::{
     ContactPage, ContactsCursor, Direction, HistoryFault, ListFault, StoredRequests,
 };
-use crate::port::doubles::chat::{at, contact, key, line, me, slice};
+use crate::port::doubles::chat::{at, contact, key, line, me, row, slice};
+use crate::text::cut::LINES_PER_PIECE;
 
 /// Hands `event` to `app`, which must take it, and gives the effect.
 #[track_caller]
@@ -153,6 +154,30 @@ fn a_chat_opens_on_its_newest_page_and_older_pages_follow() {
 }
 
 #[test]
+fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
+    let mut app = reading(Ok(two(None)));
+    let page = |older, answer| RemovedEvent::PageLoaded {
+        with: key(1),
+        older,
+        answer,
+    };
+    let line = |place| slice(vec![line(place, Direction::Received, "hola", 1_000)]);
+    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    moved(&mut app, page(None, Ok(line(4))));
+    moved(&mut app, RemovedEvent::OlderPressed);
+    moved(&mut app, RemovedEvent::ChatPressed(key(2)));
+    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    for answer in [Ok(line(3)), Ok(slice(Vec::new())), Err(HistoryFault::Store)] {
+        let late = page(Some(at(4)), answer);
+        assert_eq!(refused(&mut app, late), Refusal::Unexpected);
+        let chat = app.chat.as_ref().expect("a chat is open");
+        assert!(chat.is_reading());
+        assert!(chat.lines.is_empty());
+        assert_eq!(chat.fault, None);
+    }
+}
+
+#[test]
 fn a_chat_that_could_not_be_read_is_read_again_by_its_row() {
     let mut app = reading(Ok(two(None)));
     moved(&mut app, RemovedEvent::ChatPressed(key(1)));
@@ -244,4 +269,29 @@ fn lock_refuses_every_press_until_the_account_is_closed_and_keeps_nothing() {
         RemovedEffect::ReturnToUnlock
     );
     assert_eq!(app, Removed::new());
+}
+
+#[test]
+fn a_long_message_grows_by_a_piece_and_another_press_ends_what_was_said() {
+    let mut app = reading(Ok(two(None)));
+    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    let text = vec!["a line"; LINES_PER_PIECE * 2].join("\n");
+    let page = RemovedEvent::PageLoaded {
+        with: key(1),
+        older: None,
+        answer: Ok(slice(vec![line(3, Direction::Received, &text, 1)])),
+    };
+    moved(&mut app, page);
+    let long = MessageKey::Stored(row(3));
+    let more = RemovedEvent::MoreTextPressed(long);
+    assert_eq!(moved(&mut app, more.clone()), RemovedEffect::None);
+    let completed = |app: &Removed| app.chat.as_ref().map(|chat| chat.cuts.completed(long));
+    assert_eq!(completed(&app), Some(true));
+    assert_eq!(refused(&mut app, more), Refusal::Unexpected);
+    for other in [MessageKey::Stored(row(4)), MessageKey::Session(0)] {
+        let event = RemovedEvent::MoreTextPressed(other);
+        assert_eq!(refused(&mut app, event), Refusal::Unexpected);
+    }
+    moved(&mut app, RemovedEvent::OlderPressed);
+    assert_eq!(completed(&app), Some(false));
 }

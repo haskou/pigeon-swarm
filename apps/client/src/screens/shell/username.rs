@@ -19,6 +19,7 @@ use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::Chip;
 use crate::components::dialog::{Backdrop, Dialog, use_return};
+use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::{Note, NoteKind};
@@ -172,20 +173,13 @@ pub fn UsernameView(page: UsernamePage) -> Element {
 #[component]
 fn News(page: UsernamePage) -> Element {
     let words = texts();
-    if matches!(page.edit, NameEdit::Sending { .. }) {
-        return rsx! {
-            Note {
-                kind: NoteKind::Info,
-                title: words.plain(ends::SENDING_TITLE),
-                text: words.plain(ends::SENDING_TEXT),
-            }
-        };
-    }
+    let sending = matches!(page.edit, NameEdit::Sending { .. });
     let waits = page
         .held()
-        .filter(|_| page.state_known())
+        .filter(|_| page.state_known() && !sending)
         .and_then(|held| standing_note(held.standing));
     rsx! {
+        Doing { now: sending.then_some(Work::SendingUsername) }
         match page.problem().map(fault) {
             Some(Placed::Note(notice)) => rsx! {
                 NoticeBox { notice }
@@ -258,7 +252,7 @@ fn NameFormView(page: UsernamePage, held: Option<OwnName>) -> Element {
         .map(|form| form.findable)
         .or_else(|| published.map(|held| held.findable));
     let typed = sent.as_ref().map_or_else(
-        || held.as_ref().map(|held| held.name.clone()),
+        || page.first_name().map(ToOwned::to_owned),
         |form| Some(form.typed.text().to_owned()),
     );
     let (help, state) = match page.problem().map(fault) {

@@ -465,6 +465,7 @@ required_fail zetetic "the Zetetic text missing from the CLI file" "notices/pige
 required_fail crate-unlisted "the Zetetic text kept, sqlcipher-src not listed with it" "lists sqlcipher-src and holds the required text 'ZETETIC LLC'" notices/pigeon-cli.txt '  - sqlcipher-src ' '  - sqlcipher-srx '
 required_fail openssl "the OpenSSL text missing from the CLI file" "lists openssl-src and holds the required text 'https://www.apache.org/licenses/'" notices/pigeon-cli.txt 'https://www.apache.org/licenses/' 'http://www.apache.org/licenses/'
 required_fail aws-lc-node "the AWS-LC text missing from the node file" "notices/pigeon-node.txt has no section that lists aws-lc-sys" notices/pigeon-node.txt 'AWS Libcrypto (AWS-LC)' 'AWS Libcrypto'
+required_fail macos "the macOS crates missing from the client file" "notices/pigeon-client.txt has no section that lists objc2-app-kit" notices/pigeon-client.txt '  - objc2-app-kit ' '  - objc2-app-kix '
 tree=$(notices_tree required-file-gone)
 rm "$tree/notices/pigeon-cli.txt"
 expect_fail "a required text of a missing file" "notices/pigeon-cli.txt is missing" pac_notices_required "$tree"
@@ -486,25 +487,26 @@ cat >"$stub/cargo" <<'STUB'
 # Stand-in for `cargo about generate`: prints the planted file of the package whose manifest it gets.
 [[ ${1:-} == about && ${2:-} == generate ]] || { echo "stub cargo: unexpected command: $*" >&2; exit 2; }
 shift 2
-frozen=0 config="" manifest="" template=""
+frozen=0 config="" manifest="" template="" targets=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --frozen) frozen=1 ;;
         --config) config=$2; shift ;;
         --manifest-path) manifest=$2; shift ;;
+        --target) targets+=" $2"; shift ;;
         *) template=$1 ;;
     esac
     shift
 done
 [[ $frozen -eq 1 && $config == about.toml && $template == about.hbs ]] || { echo "stub cargo: not run offline and locked with about.toml and about.hbs: $config $template frozen=$frozen" >&2; exit 2; }
 package=$(basename "$(dirname "$manifest")")
+[[ $package != client || $targets == " x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin" ]] || { echo "stub cargo: the client without its four targets:$targets" >&2; exit 2; }
 [[ ${STUB_FAIL_FOR:-} != "$package" ]] || { echo "stub cargo: planted failure for $package" >&2; exit 1; }
 cat "$STUB_OUTPUT_DIR/$package.txt"
 STUB
 chmod +x "$stub/cargo"
 mkdir -p "$work/stub-output"
-cp "$root/notices/pigeon-node.txt" "$work/stub-output/node.txt"
-cp "$root/notices/pigeon-cli.txt" "$work/stub-output/cli.txt"
+for p in node cli client; do cp "$root/notices/pigeon-$p.txt" "$work/stub-output/$p.txt"; done
 notices_cli() { # notices_cli <tree> <mode> [env...]: the script itself, with the stand-in cargo first on PATH
     local tree=$1 mode=$2
     shift 2
@@ -524,15 +526,14 @@ expect_fail "notices check with about.toml drifted from deny.toml" "only in deny
 tree=$(notices_tree e2e-required)
 replace_all "$tree" notices/pigeon-cli.txt 'ZETETIC LLC' 'Z3TETIC LLC'
 mkdir -p "$work/stub-output-no-zetetic"
-cp "$work/stub-output/node.txt" "$work/stub-output-no-zetetic/node.txt"
+cp "$work"/stub-output/*.txt "$work/stub-output-no-zetetic/"
 cp "$tree/notices/pigeon-cli.txt" "$work/stub-output-no-zetetic/cli.txt"
 expect_fail "notices check when the Zetetic text is missing" "notices/pigeon-cli.txt has no section that lists sqlcipher-src" notices_cli "$tree" check STUB_OUTPUT_DIR="$work/stub-output-no-zetetic"
 expect_fail "notices without a mode" "usage: notices write|check" bash "$here/product-artifact-check.sh" notices
 tree="$work/e2e-write"
 mkdir -p "$tree"
 expect_pass "notices write into a tree without the folder" notices_cli "$tree" write
-cmp -s "$tree/notices/pigeon-node.txt" "$work/stub-output/node.txt" || fail "notices write: the node file differs from the generated one"
-cmp -s "$tree/notices/pigeon-cli.txt" "$work/stub-output/cli.txt" || fail "notices write: the CLI file differs from the generated one"
+for p in node cli client; do cmp -s "$tree/notices/pigeon-$p.txt" "$work/stub-output/$p.txt" || fail "notices write: the $p file differs from the generated one"; done
 # A generator that fails for the second package replaces nothing.
 tree=$(notices_tree e2e-write-fails)
 printf 'old node file\n' >"$tree/notices/pigeon-node.txt"

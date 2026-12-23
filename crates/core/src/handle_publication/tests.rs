@@ -292,87 +292,83 @@ fn a_reserved_name_in_state_one_publishes_nothing() {
 
 mod signing {
     use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
-    use pigeon_crypto::handle::name::ReservedNames;
     use pigeon_crypto::identity_records::handle_entry::{
-        HandleEntryContext, HandleEntryRules, VerifiedHandleEntry,
+        HandleEntryContext, HandleEntryError, HandleEntryRules, VerifiedHandleEntry,
     };
     use pigeon_crypto::mothers;
     use pigeon_crypto::registration_id::RegistrationId;
-    use pigeon_proto::identity_records::NetworkId;
 
     use super::*;
 
-    #[test]
-    fn a_signed_step_verifies_as_the_record_of_its_version_name_and_time() {
-        let account = Account::for_device(
+    fn account() -> Account {
+        Account::for_device(
             crate::test_seed::from_provisioning(mothers::provisioning_a()).unwrap(),
             pigeon_crypto::device::DeviceId::new(1).unwrap(),
             RegistrationId::generate(),
-        );
-        let network = NetworkId::new(b"net".to_vec()).unwrap();
-        let signed = sign_step(
-            &account,
-            &step(HandleKind::Entry, "alice", FULL),
-            &network,
-            4,
-            NOW,
         )
-        .unwrap();
-        let rules = HandleEntryRules::new(
-            ReservedNames::new(DEFAULT_RESERVED_HANDLE_NAMES).unwrap(),
-            300,
-        );
-        let suffix = HandleSuffix::of(&account.account_id().unwrap());
-        let key = HandleIndexKey::full_handle(&name("alice"), &suffix);
-        let verified = VerifiedHandleEntry::verify(
-            &signed,
-            &rules,
-            &HandleEntryContext {
-                network_id: &network,
-                received_under: &key,
-                now: NOW,
-            },
-        )
-        .unwrap();
-        assert_eq!(verified.version(), 4);
-        assert_eq!(verified.published_at(), NOW);
-        assert_eq!(verified.kind(), HandleKind::Entry);
-        assert_eq!(verified.account_id(), &account.account_id().unwrap());
+    }
+
+    fn network() -> NetworkId {
+        NetworkId::new(b"net".to_vec()).unwrap()
+    }
+
+    /// What a reader of the index `index` makes of `record` under the key of `alice` of `account`.
+    fn read_under(
+        account: &Account,
+        index: IndexKind,
+        record: &[u8],
+    ) -> Result<VerifiedHandleEntry, HandleEntryError> {
+        let key = match index {
+            IndexKind::FullHandle => HandleIndexKey::full_handle(
+                &name("alice"),
+                &HandleSuffix::of(&account.account_id().unwrap()),
+            ),
+            IndexKind::Name => HandleIndexKey::name(&name("alice")),
+        };
+        let context = HandleEntryContext {
+            network_id: &network(),
+            received_under: &key,
+            now: NOW,
+        };
+        VerifiedHandleEntry::verify(record, &HandleEntryRules::new(reserved(), 300), &context)
+    }
+
+    /// Entry and withdrawal, each for the key sets a step can have: one record per key, the
+    /// full-handle key first, all of one version and one time.
+    #[test]
+    fn a_step_signs_one_record_per_key_with_one_version_and_one_time() {
+        let account = account();
+        for kind in [HandleKind::Entry, HandleKind::Withdrawal] {
+            for keys in [FULL, NAME, BOTH] {
+                let case = format!("{kind:?} under {keys:?}");
+                let signed =
+                    sign_step(&account, &step(kind, "alice", keys), &network(), 4, NOW).unwrap();
+
+                assert_eq!(signed.len(), keys.kinds().len(), "{case}");
+                for (record, index) in signed.iter().zip(keys.kinds()) {
+                    let verified = read_under(&account, index, record)
+                        .unwrap_or_else(|refusal| panic!("{case} for {index:?}: {refusal:?}"));
+                    assert_eq!(
+                        (
+                            verified.kind(),
+                            verified.name(),
+                            verified.version(),
+                            verified.published_at()
+                        ),
+                        (kind, &name("alice"), 4, NOW),
+                        "{case}"
+                    );
+                    assert_eq!(verified.account_id(), &account.account_id().unwrap());
+                }
+            }
+        }
     }
 
     #[test]
-    fn a_withdrawal_is_signed_with_the_old_name() {
-        let account = Account::for_device(
-            crate::test_seed::from_provisioning(mothers::provisioning_b()).unwrap(),
-            pigeon_crypto::device::DeviceId::new(1).unwrap(),
-            RegistrationId::generate(),
-        );
-        let network = NetworkId::new(b"net".to_vec()).unwrap();
-        let signed = sign_step(
-            &account,
-            &step(HandleKind::Withdrawal, "alice", NAME),
-            &network,
-            2,
-            NOW,
-        )
-        .unwrap();
-        let rules = HandleEntryRules::new(
-            ReservedNames::new(DEFAULT_RESERVED_HANDLE_NAMES).unwrap(),
-            300,
-        );
-        let key = HandleIndexKey::name(&name("alice"));
-        let verified = VerifiedHandleEntry::verify(
-            &signed,
-            &rules,
-            &HandleEntryContext {
-                network_id: &network,
-                received_under: &key,
-                now: NOW,
-            },
-        )
-        .unwrap();
-        assert_eq!(verified.kind(), HandleKind::Withdrawal);
-        assert_eq!(verified.name(), &name("alice"));
+    fn a_step_under_no_key_signs_nothing() {
+        let nothing = step(HandleKind::Entry, "alice", IndexKeys::NONE);
+        let signed = sign_step(&account(), &nothing, &network(), 1, NOW).unwrap();
+        assert_eq!(signed, Vec::<Vec<u8>>::new());
     }
 }
 

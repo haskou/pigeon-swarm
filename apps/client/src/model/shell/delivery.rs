@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use super::conversation::{Conversation, Owed};
 use super::pending::{Origin, SendTicket, writable};
-use super::{Refusal, Shell, ShellEffect, Step, devices};
+use super::{MessageKey, Refusal, Shell, ShellEffect, Step, Stored, devices};
 use crate::port::chat::{
     AccountKey, Delivery, Direction, HistoryPosition, Line, RowKey, SendFault, SendOutcome, Told,
 };
@@ -93,9 +93,10 @@ pub(in crate::model) fn drawn_of(
 }
 
 impl Shell {
-    /// The stored messages of `chat` the view draws, oldest first. The own
-    /// message a running send has just stored is left out: its pending row
-    /// shows it until the send answers.
+    /// The stored messages of `chat` the view draws, oldest first. The ones
+    /// that wait for the end of the chat to be in view are left out, and so is
+    /// the own message a running send has just stored: its pending row shows it
+    /// until the send answers.
     #[must_use]
     pub fn drawn<'a>(&self, chat: &'a Conversation) -> Vec<Drawn<'a>> {
         let running = self
@@ -107,7 +108,11 @@ impl Shell {
             line.direction == Direction::Sent
                 && running.is_some_and(|row| row.after.is_none_or(|after| line.at > after))
         };
-        let lines = chat.lines.values().filter(|line| !answers(line)).collect();
+        let lines = chat
+            .lines
+            .values()
+            .filter(|line| chat.draws(line.at) && !answers(line))
+            .collect();
         drawn_of(lines, |line| self.retrying(chat.with, line.row))
     }
 
@@ -191,9 +196,18 @@ fn stored(
     let Some(mut chat) = next.chat().filter(|chat| chat.with == to).cloned() else {
         return (next, ShellEffect::None);
     };
+    chat.cuts
+        .carry(MessageKey::Pending(ticket), MessageKey::Stored(outcome.row));
     let open = chat.take_slice(outcome.slice);
     chat.warned |= outcome.warned;
-    let effect = if chat.line(outcome.row).is_none() && !chat.loading_newest {
+    let drawn = chat.line(outcome.row).is_some();
+    if drawn {
+        chat.read = Stored::Read;
+    } else if chat.lines.is_empty() {
+        // The chat holds the message just stored, so it is not empty.
+        chat.read = Stored::Reading;
+    }
+    let effect = if !drawn && !chat.loading_newest {
         chat.loading_newest = true;
         ShellEffect::LoadPage {
             with: to,

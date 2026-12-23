@@ -26,11 +26,11 @@ use pigeon_sdk::{
     AccountId, ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex,
 };
 
-use super::calls::{names_of, shown_name, stored};
+use super::calls::{names_of, stored};
 use super::mapping::{list_fault, listed_trust, trust};
 use super::session::{SharedState, key_of, route_of};
 use crate::port::chat::{
-    AccountHex, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault, Trust,
+    AccountHex, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault, Trust, shown_name,
 };
 
 /// The most times a read starts again from the first page when the list changes

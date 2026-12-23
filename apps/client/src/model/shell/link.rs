@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The link to the node: the open of the account, a retry after it failed,
-//! and the changes the inbox loop reports.
+//! The link to the node: the open of the account, a retry after it failed, by
+//! the person or by the runtime itself, and the changes the inbox loop reports.
 
-use super::{Chats, Contacts, Refusal, Shell, ShellEffect, Step};
+use super::{Refusal, Shell, ShellEffect, Step, requests};
 use crate::port::chat::{LinkState, StartFault, StartReport};
 
 /// The link to the node, as the shell shows it.
@@ -18,13 +18,21 @@ pub enum Link {
 
 impl Link {
     /// Whether the runtime sends waiting messages again by itself: the account
-    /// is open with its inbox, and this device still belongs to it.
+    /// is open with its inbox, or is opened by itself once its node is back, and
+    /// this device still belongs to it.
     pub(super) const fn sends_again(self) -> bool {
         match self {
-            Self::Open(LinkState::Connected | LinkState::Unreachable) => true,
+            Self::Open(LinkState::Connected | LinkState::Unreachable)
+            | Self::OpenFailed(StartFault::Unreachable) => true,
             Self::Open(LinkState::DeviceRemoved | LinkState::Closed)
             | Self::Opening
-            | Self::OpenFailed(_) => false,
+            | Self::OpenFailed(
+                StartFault::NotOpen
+                | StartFault::Refused
+                | StartFault::DeviceRemoved
+                | StartFault::Closed
+                | StartFault::Unclassified,
+            ) => false,
         }
     }
 }
@@ -60,26 +68,51 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
         Link::Opening => {}
         Link::Open(_) | Link::OpenFailed(_) => return Err(Refusal::Unexpected),
     }
-    match answer {
+    let mut next = shell.clone();
+    Ok(match answer {
         Ok(report) => {
-            let next = Shell {
-                link: Link::Open(LinkState::Connected),
-                me: Some(report.me),
-                contacts: Contacts::replaced(report.contacts, &[]),
-                chats: Chats::opened(report.chats),
-                ..shell.clone()
-            };
-            // The report holds no message requests: they are read now.
-            Ok(next.reading_requests())
+            next.link = Link::Open(LinkState::Connected);
+            next.me = Some(report.me);
+            // The report holds no message requests.
+            requests::due_after(next.with_report(Ok(report.contacts), report.chats))
         }
         Err(fault) => {
-            let next = Shell {
-                link: Link::OpenFailed(fault),
-                ..shell.clone()
-            };
-            Ok((next, ShellEffect::None))
+            next.link = Link::OpenFailed(fault);
+            (next, ShellEffect::None)
         }
-    }
+    })
+}
+
+/// The runtime opened the account by itself after its node was away, or found
+/// that it cannot. A press of "Try again" may wait for its answer: that one
+/// says why it failed.
+pub(super) fn opened(shell: &Shell, answer: Result<(), StartFault>) -> Step {
+    let link = match (shell.link, answer) {
+        (Link::OpenFailed(fault), answer) if can_retry(fault) => {
+            answer.map_or_else(Link::OpenFailed, |()| Link::Open(LinkState::Connected))
+        }
+        (Link::Opening, Ok(())) => Link::Open(LinkState::Connected),
+        (Link::Opening | Link::OpenFailed(_) | Link::Open(_), _) => {
+            return Err(Refusal::Unexpected);
+        }
+    };
+    let next = Shell {
+        link,
+        ..shell.clone()
+    };
+    Ok(match (link, &next.me) {
+        // The person could not be read before. The lists and the message
+        // requests are looked at with the answer.
+        (Link::Open(_), None) => (next, ShellEffect::ReadStored),
+        // A list that could not be read before is read again, and the message
+        // requests always: what the runtime said of them before was refused.
+        (Link::Open(_), Some(_)) => requests::due_after(if next.lists_known() {
+            (next, ShellEffect::None)
+        } else {
+            next.reloading()
+        }),
+        (Link::Opening | Link::OpenFailed(_), _) => (next, ShellEffect::None),
+    })
 }
 
 /// The inbox loop reports the link. Only an open account has one.

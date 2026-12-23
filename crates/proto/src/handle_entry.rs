@@ -5,13 +5,13 @@
 //!
 //! Signed bytes: `domain || u8 kind || u8 len(name) || name || account_id (32)
 //! || identity_public_key (33) || identity_pq_public_key (2 592) || u8
-//! len(network_id) || network_id || u64 version (BE) || u64 published_at
-//! (BE)`. The record is those bytes without the domain, then the `XEdDSA`
-//! signature (64) and the ML-DSA-87 signature (4 627): no other framing, so
-//! one record has one encoding and the cap is its exact maximum. The `kind`
-//! byte comes first and is checked before anything after it is read (ADR
-//! 0011 section 2.2). Name rules, keys, the account and both signatures are
-//! checked in `pigeon-crypto` (ADR 0004).
+//! len(network_id) || network_id || u64 version (BE) || u64 published_at (BE)`.
+//! The record is those bytes without the domain, then the `XEdDSA` signature
+//! (64) and the ML-DSA-87 signature (4 627): no other framing, so one record
+//! has one encoding and the cap is its exact maximum. The `kind` byte says what
+//! the record is and for which index; it comes first and is checked before
+//! anything after it is read (ADR 0011 section 2.2). Name rules, keys, the
+//! account and both signatures are checked in `pigeon-crypto` (ADR 0004).
 
 mod limits;
 
@@ -35,33 +35,46 @@ pub const HANDLE_INDEX_KEY_PREFIX: &[u8] = b"pigeon.handle-index-key.v1";
 /// SHA-256 prefix of the name-only index key (spec 3.6.4).
 pub const HANDLE_NAME_KEY_PREFIX: &[u8] = b"pigeon.handle-name-key.v1";
 
-/// What a `HandleEntry` says: the closed list of `kind` values (spec 3.6.4).
+/// What a `HandleEntry` says (spec 3.6.4). The `kind` byte holds it together
+/// with the [`HandleIndexKind`] the record is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandleKind {
-    /// The account uses this name (`0x01`).
+    /// The account uses this name.
     Entry,
-    /// The account no longer uses this name (`0x02`), a tombstone.
+    /// The account no longer uses this name, a tombstone.
     Withdrawal,
 }
 
-impl HandleKind {
-    /// The `kind` byte.
-    #[must_use]
-    pub const fn byte(self) -> u8 {
-        match self {
-            Self::Entry => 0x01,
-            Self::Withdrawal => 0x02,
-        }
-    }
+/// Which of the two handle indexes a key belongs to (spec 3.6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandleIndexKind {
+    /// The full-handle index: name and suffix.
+    FullHandle,
+    /// The name-only index, for a search by bare name.
+    Name,
+}
 
-    /// The kind of a received `kind` byte, `None` outside the closed list.
-    #[must_use]
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x01 => Some(Self::Entry),
-            0x02 => Some(Self::Withdrawal),
-            _ => None,
-        }
+// The closed list of `kind` bytes (ADR 0011 section 2.2). `0x01` and `0x02`
+// named no index: they are retired, refused and never used again.
+
+/// The `kind` byte of a record of `kind` for `index`.
+const fn kind_byte(kind: HandleKind, index: HandleIndexKind) -> u8 {
+    match (kind, index) {
+        (HandleKind::Entry, HandleIndexKind::FullHandle) => 0x03,
+        (HandleKind::Withdrawal, HandleIndexKind::FullHandle) => 0x04,
+        (HandleKind::Entry, HandleIndexKind::Name) => 0x05,
+        (HandleKind::Withdrawal, HandleIndexKind::Name) => 0x06,
+    }
+}
+
+/// What a received `kind` byte names, `None` outside the closed list.
+const fn from_kind_byte(byte: u8) -> Option<(HandleKind, HandleIndexKind)> {
+    match byte {
+        0x03 => Some((HandleKind::Entry, HandleIndexKind::FullHandle)),
+        0x04 => Some((HandleKind::Withdrawal, HandleIndexKind::FullHandle)),
+        0x05 => Some((HandleKind::Entry, HandleIndexKind::Name)),
+        0x06 => Some((HandleKind::Withdrawal, HandleIndexKind::Name)),
+        _ => None,
     }
 }
 
@@ -99,6 +112,8 @@ impl HandleNameField {
 pub struct HandleEntry {
     /// Entry or withdrawal.
     pub kind: HandleKind,
+    /// The index the record is for: it is valid under that key only.
+    pub index: HandleIndexKind,
     /// The canonical name (spec 3.6.3), checked by `pigeon-crypto`.
     pub name: HandleNameField,
     /// The account the name points to.
@@ -130,7 +145,7 @@ impl HandleEntry {
     #[must_use]
     pub fn signed_fields(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MAX_HANDLE_ENTRY_SIGNED_BYTES);
-        out.push(self.kind.byte());
+        out.push(kind_byte(self.kind, self.index));
         push_with_length(&mut out, self.name.as_bytes());
         out.extend_from_slice(&self.account_id);
         out.extend_from_slice(&self.identity_public_key);
@@ -142,12 +157,13 @@ impl HandleEntry {
     }
 }
 
-/// No key bytes: the kind, the account prefix, the network length and the counters.
+/// No key bytes: the kind, the index, the account prefix, the network length and the counters.
 impl fmt::Debug for HandleEntry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HandleEntry")
             .field("kind", &self.kind)
+            .field("index", &self.index)
             .field("name_len", &self.name.as_bytes().len())
             .field("account_id", &AccountPrefix(&self.account_id))
             .field("network_id_len", &self.network_id.as_bytes().len())
@@ -189,9 +205,9 @@ impl SignedHandleEntry {
             return Err(HandleEntryEncodingError::TooLarge(bytes.len()));
         }
         let mut reader = Reader(bytes);
-        let kind_byte = reader.byte()?;
-        let kind = HandleKind::from_byte(kind_byte)
-            .ok_or(HandleEntryEncodingError::UnknownKind(kind_byte))?;
+        let first = reader.byte()?;
+        let (kind, index) =
+            from_kind_byte(first).ok_or(HandleEntryEncodingError::UnknownKind(first))?;
         let name_len = usize::from(reader.byte()?);
         let name = HandleNameField::new(reader.take(name_len)?.to_vec())?;
         let account_id = reader.array::<ACCOUNT_ID_BYTES>()?;
@@ -210,6 +226,7 @@ impl SignedHandleEntry {
         let entry = Self {
             fields: HandleEntry {
                 kind,
+                index,
                 name,
                 account_id,
                 identity_public_key,

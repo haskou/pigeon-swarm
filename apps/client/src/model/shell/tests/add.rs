@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The add flow: one test per row of its table, one per refusal.
 
-use super::{moved, op, refused, reload, report};
+use super::{moved, op, refused, reload, report, user};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
@@ -11,10 +11,6 @@ use crate::port::chat::{
     SearchText,
 };
 use crate::port::doubles::chat::{added, card_found, contact, found, key};
-
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 fn answer(answer: PortAnswer) -> ShellEvent {
     ShellEvent::Port(answer)

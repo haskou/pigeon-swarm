@@ -3,9 +3,10 @@
 //!
 //! The page script sends the values of a form with every click, input, change
 //! and key event once any element listens for that kind, for the life of the
-//! page. So the whole set of components may ask for five kinds only: the
-//! fifth, `keydown`, is the Escape key of a dialog or of the Escape scope of a
-//! screen, and the page script lets no other key through.
+//! page. So the whole set of components may ask for six kinds only. One of
+//! them, `keydown`, is the Escape key of a dialog or of the Escape scope of a
+//! screen, and the page script lets no other key through. Another, `visible`,
+//! is of the end mark, and carries no field and no text.
 
 use dioxus::prelude::*;
 
@@ -17,8 +18,9 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
 use crate::components::checkbox::Checkbox;
 use crate::components::chip::{Chip, ChipKind};
-use crate::components::code_box::CodeBox;
+use crate::components::code_box::{CodeBox, Help};
 use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::end_mark::EndMark;
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::Field;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
@@ -47,7 +49,7 @@ fn everything() -> Element {
             Note { kind: NoteKind::Info, title: msg("Note"), text: msg("Text") }
             Bullets { items: vec![msg("One")] }
             Facts { rows: vec![Fact::new(msg("Key"), user("Value"))] }
-            CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: msg("Help") }
+            CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: Help::Words(msg("Help")) }
             Icon { name: IconName::Key, size: IconSize::Px22 }
             form {
                 Field { name: "plain", label: msg("Plain") }
@@ -92,16 +94,17 @@ fn everything() -> Element {
         Avatar { initial: user("A"), size: AvatarSize::Px32 }
         Avatar { initial: user("B"), size: AvatarSize::Px40, colour: UserColour::of(&[1; 32]) }
         Untrusted { text: user("Ada") }
-        MessageBody { text: user("Hello") }
+        MessageBody { text: user("Hello"), form: "more", onmore: |()| {} }
+        EndMark { onseen: |_| {} }
     }
 }
 
 #[test]
-fn all_components_together_listen_for_five_kinds_of_event_only() {
+fn all_components_together_listen_for_six_kinds_of_event_only() {
     let page = Page::open(everything);
     assert_eq!(
         page.listener_kinds().into_iter().collect::<Vec<_>>(),
-        ["copy", "cut", "keydown", "submit", "toggle"]
+        ["copy", "cut", "keydown", "submit", "toggle", "visible"]
     );
 }
 

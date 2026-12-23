@@ -2,7 +2,7 @@
 //! The renewal of a published username before its 90-day expiry (spec 3.6.5, "Expiry"): the
 //! verdict is `pigeon_core::handle_publication::plan_renewal`; this module reads the clock and
 //! the own record, and runs the step through the one path every step takes: signed as the next
-//! version, **kept before anything is sent**, then sent under every key it renews.
+//! version, **kept before anything is sent**, then sent: one signed record for each key it renews.
 
 use pigeon_core::account::Account;
 use pigeon_core::handle_publication::{HandleStep, next_renewal, plan_renewal};
@@ -15,12 +15,12 @@ use crate::profile::{Profile, wall_clock::unix_seconds};
 
 impl Profile {
     /// Renews the username this device last published in `network` when the oldest entry a node
-    /// holds for it is at least `config.renew_after_days()` old by its signed `published_at`:
-    /// one entry for the same name, as the next version, under every key that the person wants
-    /// and a node may hold, never one the person withdrew. The step an earlier call left kept is
-    /// sent first. Nothing is signed when no renewal is due
-    /// ([`UsernameOutcome::Unchanged`]). A device renews the name its own record holds; one that
-    /// never published the name gets `Unchanged`.
+    /// holds for it is at least `config.renew_after_days()` old by its signed `published_at`: an
+    /// entry for the same name, as the next version, one signed record for each key that the person
+    /// wants and a node may hold, never one the person withdrew. The step an earlier call left kept
+    /// is sent first. Nothing is signed when no renewal is due ([`UsernameOutcome::Unchanged`]). A
+    /// device renews the name its own record holds; one that never published the name gets
+    /// `Unchanged`.
     ///
     /// # Errors
     /// [`UsernameError`]. A key the node refused at a check, or answered `Stale` over an entry of a
@@ -47,7 +47,7 @@ impl Profile {
         let mut results = results.unwrap_or_default();
         let kept = self.keep_step(account, network, own.as_ref(), &step, now, &rules)?;
         let sent = self.send_pending(account, network, kept, node).await?;
-        ensure_held(&sent.results, false)?;
+        ensure_held(&sent, false)?;
         results.extend(sent.results);
         Ok(UsernameOutcome::Published { results })
     }

@@ -267,7 +267,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
 /// each message that takes one, with the names of its values. A `name` is a
 /// username or a name that the person typed or another person chose, and it is
 /// drawn isolated; a `count` is a number. No refusal takes a value.
-const ADD_FLOW_VALUES: [(&str, &[&str]); 22] = [
+const ADD_FLOW_VALUES: [(&str, &[&str]); 23] = [
     (add_keys::ADD_NAMED.id(), &["name"]),
     (add_keys::NOT_UNIQUE.id(), &["name"]),
     (add_keys::RESULT_LINE.id(), &["count", "name"]),
@@ -284,6 +284,7 @@ const ADD_FLOW_VALUES: [(&str, &[&str]); 22] = [
     (trust_keys::DELETE.id(), &["name"]),
     (trust_keys::COMPARE_TITLE.id(), &["name"]),
     (trust_keys::COMPARE_INTRO.id(), &["name"]),
+    (trust_keys::WHERE_TEXT.id(), &["name"]),
     (trust_keys::VERIFIED_DONE.id(), &["name"]),
     (trust_keys::MISMATCH_TITLE.id(), &["name"]),
     (trust_keys::MISMATCH_TEXT.id(), &["name"]),
@@ -762,4 +763,18 @@ fn every_fault_of_a_profile_has_the_notice_that_is_true_for_it() {
     // The save the node refused and the unclassified one share one title; the
     // rest differ.
     assert_eq!(saved.len(), FAULTS.len() - 1);
+}
+
+#[test]
+fn no_text_of_the_app_or_of_the_first_run_has_a_straight_apostrophe() {
+    for source in [
+        include_str!("../../../../messages/en/shell.ftl"),
+        include_str!("../../../../messages/en/first-run.ftl"),
+        include_str!("../../../../messages/es/shell.ftl"),
+        include_str!("../../../../messages/es/first-run.ftl"),
+    ] {
+        for line in source.lines().filter(|line| !line.starts_with('#')) {
+            assert!(!line.contains('\''), "{line}");
+        }
+    }
 }

@@ -17,7 +17,7 @@ use super::profile::{EditView, ProfileHeader, form_open};
 use super::username::{HeldName, UsernameChip};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
-use crate::components::code_box::CodeBox;
+use crate::components::code_box::{CodeBox, Help};
 use crate::components::texts::texts;
 use crate::model::shell::ProfilePage;
 use crate::model::shell::account::OwnUsername;
@@ -114,7 +114,7 @@ fn NumberCard(number: Option<AccountNumber>) -> Element {
                 value: UserText::new(number.text().to_owned()),
                 spoken: UserText::new(spoken(number.text(), &spoken_words)),
                 spoken_lang: spoken_words.language().tag(),
-                help: words.plain(number_key::NUMBER_HELP),
+                help: Help::Words(words.plain(number_key::NUMBER_HELP)),
             }
         }
     }

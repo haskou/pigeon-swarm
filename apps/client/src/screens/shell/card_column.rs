@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The column of the add flow that shares the own contact card.
 //!
-//! The card is shown as a QR code and as text. The client cannot write to the
+//! The card is shown as a QR code and as text. The client writes no card to the
 //! pasteboard: the person selects the text and copies it with the keys of the
 //! system. The element listens for `copy`, which carries no data, only to say
 //! "Copied"; the copy itself is the webview's and is never stopped. The card is

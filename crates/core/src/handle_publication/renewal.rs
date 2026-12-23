@@ -3,13 +3,13 @@
 //! from its signed `published_at`, so a device republishes the name before that. No store and
 //! no clock here: the sdk reads the time and the own record and calls these verdicts.
 //!
-//! A renewal is one entry for the same name under every key that is in the choice and that a node
-//! may hold ([`HeldName::wanted`]), never a key the person withdrew, and there is none without the
-//! full-handle key among them. It is signed as the next version, so it replaces those entries at
-//! once. It is due when the oldest of them is at least `renew_after_days` old; its time is
-//! `entries_from`, which [`HandleStep::entries_from_after`] keeps up to date and which is
-//! never later than the true oldest (a renewal that came early is harmless, one that came
-//! late lets a name expire). A time that is not known counts as 0: due at once.
+//! A renewal is an entry for the same name, one signed record for each key that is in the choice
+//! and that a node may hold ([`HeldName::wanted`]), never a key the person withdrew, and there is
+//! none without the full-handle key among them. It takes the next version, so it replaces those
+//! entries. It is due when the oldest of them is at least `renew_after_days` old; its time is
+//! `entries_from`, which [`HandleStep::entries_from_after`] keeps up to date and which is never
+//! later than the true oldest (a renewal that came early is harmless, one that came late lets a
+//! name expire). A time that is not known counts as 0: due at once.
 
 use super::{HandleStep, HeldName, IndexKeys};
 use pigeon_proto::handle_entry::{HandleKind, SECONDS_PER_DAY};

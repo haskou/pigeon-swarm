@@ -2,10 +2,13 @@
 //! The typed results of publishing a username (spec 3.6.4, "Typed outcomes"): what
 //! the node answered under each key, and why a publication or a rename stopped.
 
+use std::fmt;
+
 use pigeon_core::error::CoreError;
 use pigeon_core::handle_publication::{IndexKeys, PublicationRefusal};
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::handle::index_key::IndexKind;
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_store::error::StoreError;
 
@@ -73,18 +76,24 @@ impl UsernameOutcome {
     }
 }
 
-/// Why a username was not published.
-#[derive(Debug, thiserror::Error)]
+/// Why a username was not published. Neither its `Display` nor its `Debug` text
+/// holds a username, because both end in logs.
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum UsernameError {
     /// The name is reserved, or the last rename is too recent
     /// ([`PublicationRefusal::RenameTooSoon`]); nothing was signed.
     #[error(transparent)]
     Refused(#[from] PublicationRefusal),
-    /// The node did not hold a record under every key it was sent under. The
-    /// refused keys are listed with the node's answer; nothing else was sent.
+    /// The node did not hold a record of a step under every key it was sent
+    /// under. The refused keys are listed with the node's answer; nothing else
+    /// was sent.
     #[error("the node did not take the record under every key")]
     NodeRefused {
+        /// The username of the refused step: in a rename the old name, or the
+        /// new one when its key has no room. It is for the program: `Debug`
+        /// leaves it out.
+        name: HandleName,
         /// The keys under which the node holds the record.
         held: IndexKeys,
         /// The answer for each key it does not.
@@ -118,4 +127,32 @@ pub enum UsernameError {
     /// The network has used every version.
     #[error("the account has no version left in this network")]
     VersionExhausted,
+}
+
+/// Every variant is listed, so a new one decides here what a log may show.
+impl fmt::Debug for UsernameError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal) => formatter.debug_tuple("Refused").field(refusal).finish(),
+            Self::NodeRefused {
+                name: _,
+                held,
+                refused,
+            } => formatter
+                .debug_struct("NodeRefused")
+                .field("held", held)
+                .field("refused", refused)
+                .finish_non_exhaustive(),
+            Self::RenameIncomplete { held, refused } => formatter
+                .debug_struct("RenameIncomplete")
+                .field("held", held)
+                .field("refused", refused)
+                .finish(),
+            Self::Store(error) => formatter.debug_tuple("Store").field(error).finish(),
+            Self::Core(error) => formatter.debug_tuple("Core").field(error).finish(),
+            Self::Clock(error) => formatter.debug_tuple("Clock").field(error).finish(),
+            Self::Transport(error) => formatter.debug_tuple("Transport").field(error).finish(),
+            Self::VersionExhausted => formatter.write_str("VersionExhausted"),
+        }
+    }
 }

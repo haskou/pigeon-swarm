@@ -283,9 +283,9 @@ stage alone while iterating:
 | `just census` | The macro-export and generator census (host only, `tools/guards/key-bans/census.sh`, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways, and every macro that a member can invoke is defined in a package with a `reviewed:` row ("Macros a member can invoke"); `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
-| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of the members (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` through `clippy-driver` ("Product builds through clippy-driver") with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in the source folders of `PAC_SYNC_DIRS` (`crates/crypto`, `crates/crypto-base`, `crates/fsio`, `crates/platform`, `crates/sdk`, `crates/secret-bus`, `crates/sqlcipher` and `crates/store`), fails when another crate defines the feature, and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
-| `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
-| `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, so `just ci` and the gate run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
+| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of the members (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has seven subcommands (the seventh, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` through `clippy-driver` ("Product builds through clippy-driver") with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in the source folders of `PAC_SYNC_DIRS` (`crates/crypto`, `crates/crypto-base`, `crates/fsio`, `crates/platform`, `crates/sdk`, `crates/secret-bus`, `crates/sqlcipher` and `crates/store`), fails when another crate defines the feature, and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
+| `./dev just notices` | Rewrites `notices/pigeon-node.txt`, `notices/pigeon-cli.txt` and `notices/pigeon-client.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every change of `Cargo.lock` or of the dependencies or features of a product, and commit the files. |
+| `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, and a stage of its own in the card tier of a change that reaches the client but no crate of `product`, so `just ci` and the gate run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
 | `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped by `.config/nextest.toml`: `test-threads = 8`, at most 6 real-Argon2id tests (`argon2-heavy`), 1 nested-cargo test (`nested-cargo`) and 2 `pigeon-cli` `notices` tests (`cli-kdf`) at a time; the gate run uses the thread count of `tools/dev/nextest-threads.conf` (16, 1 for the daemon scopes) (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a nested-cargo test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script that git lists under `e2e/` and `tools/` (`just shellcheck-scan`, see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
@@ -488,7 +488,7 @@ that touches one crate does not need all of it. The per-package tier has two mod
 - **Review mode**, `./dev just ci-crate-review <package>...` (below): the dependents'
   tests, once, by whoever reviews the change, on a forced rebuild.
 - **Group mode**, `just ci-crate-group <package>...` (only `just group-run` calls it, "Order, gates and the mutants"
-  item 3): owner mode with the stages `fmt`, `clippy`, `clippy-wasm`, `members`, `doc`, `product` and `wasm` only. The stages
+  item 3): owner mode with the stages `fmt`, `clippy`, `clippy-wasm`, `members`, `doc`, `product` or `notices-check`, and `wasm` only. The stages
   `test`, `guards`, `reuse`, `flows` and `secret-service` are stages of the same run, each once (the test pass is the
   `card-review` stage, the others are lanes beside it): a second run of any of them in the crate tier would build or test the same
   targets twice. A direct `just ci-crate` and `just ci-crate-plan` keep every stage.
@@ -529,10 +529,11 @@ Owner mode checks the packages you name and everything that depends on them:
    | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every change. Not in `ci-crate-group` (a lane of the gate run) |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
    | `product` | `just product` (the build check of the product binaries, then every workspace member checked alone, as in `members` but for all of them), only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
+   | `notices-check` | `just notices-check` ("Third-party notices"), only when `pigeon-client` is in the set and `product` is not a stage: `product` runs the same check |
    | `wasm` | `just wasm`, only when `pigeon-crypto` or `pigeon-platform` is in the set |
    | `secret-service` | `just secret-service`, only when `pigeon-crypto`, `pigeon-platform`, `pigeon-sdk` or `pigeon-cli` is in the set |
 
-   The three conditions are the `product`, `wasm` and `secret-service` lines of the
+   The four conditions are the `product` (with `notices-check`), `wasm` and `secret-service` lines of the
    recipe `_card-tier` in the justfile: the policy is those literal lines.
    There is no `deny` and no `shellcheck` stage: a change that changes a crate's
    `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
@@ -1200,7 +1201,7 @@ The image also links the Dioxus desktop client (`pigeon-client`) on Linux: `libw
 Debian snapshot of the base image's own stamp (`DEBIAN_SNAPSHOT` in `tools/dev/Dockerfile`), so the transitive packages are fixed too, and the same `RUN` fails
 the build when an installed version differs from its pin; the image grows by 0.85 GB. The client is a workspace member: `just clippy`, the card tier and
 the gate run build it and run its nextest (state, driver and VirtualDom tests, no display) whenever the diff reaches its closure. It has no mutation testing:
-`tools/dev/mutants.toml` excludes every mutant of `apps/client/`, so its generated scope lists 0 mutants and has no stage. This is a decision, not a
+the scope function of `tools/dev/mutants-scope.sh` leaves `apps/client/` out, so the client has no generated scope and no stage. This is a decision, not a
 claim that those mutants are equivalent: the ordinary tests of the client hold its interface, the secret wipes of the forms, the seed slot and the bidi filter.
 The cryptography, storage and protocol code in `crates/` keeps every mutant.
 Measured on 2026-12-12 on a cold target volume: the `--workspace` clippy row takes 76 s more with the client than without it, `cargo doc` of it 109 s, `cargo check
@@ -1420,21 +1421,24 @@ carries `# shellcheck shell=sh` (or `bash`) on line 2.
 
 ## Third-party notices
 
-The Linux binaries that M1 ships (`pigeon-node`, `pigeon-cli`) carry the licence texts that their MIT, BSD and other
-dependencies require to travel with a binary. Each binary has one generated file: `notices/pigeon-node.txt` and
-`notices/pigeon-cli.txt`. A file lists, section by section, every licence text and the crates that carry it, for the
-whole dependency closure of the package (normal and build dependencies, no dev dependencies) on
-`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (ADR 0020 section 3.2). Build dependencies are in because
-the C code of SQLCipher and OpenSSL (`sqlcipher-src`, `openssl-src`) is compiled into `pigeon-cli` as a build
-dependency of `libsqlite3-sys` and `openssl-sys`; crates that only build are listed too, which is harmless. The
-`pigeon-cli` file holds the Zetetic BSD-3-Clause text of SQLCipher and the OpenSSL text; both files hold the AWS-LC
-notices. Nothing is written by hand: `about.toml` is the configuration, `about.hbs` the template, cargo-about the
+The products (`pigeon-node`, `pigeon-cli`, `pigeon-client`) carry the licence texts that their MIT, BSD and other
+dependencies require to travel with a binary. Each has one generated file: `notices/pigeon-node.txt`,
+`notices/pigeon-cli.txt` and `notices/pigeon-client.txt`. A file lists, section by section, every licence text and the
+crates that carry it, for the whole dependency closure of the package (normal and build dependencies, no dev
+dependencies) on `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (ADR 0020 section 3.2). The file of the client
+covers `aarch64-apple-darwin` and `x86_64-apple-darwin` too: its entry in `PAC_NOTICES_PACKAGES` names its targets, and
+cargo-about reads the macOS crates from the registry cache without building them, so the file is made on Linux. Build
+dependencies are in because the C code of SQLCipher and OpenSSL (`sqlcipher-src`, `openssl-src`) is compiled into
+`pigeon-cli` and `pigeon-client` as a build dependency of `libsqlite3-sys` and `openssl-sys`; crates that only build are
+listed too, which is harmless. The files of these two hold the Zetetic BSD-3-Clause text of SQLCipher and the OpenSSL
+text; all three hold the AWS-LC notices. Nothing is written by hand: `about.toml` is the configuration, `about.hbs` the template, cargo-about the
 generator (pinned in `tools/dev/Dockerfile`).
 
 - **Regenerate** with `./dev just notices` after every change of `Cargo.lock` (a crate added, removed or bumped), after a
+  change of the dependencies or features of a product (a feature can bring in a crate that `Cargo.lock` already has), after a
   change of `about.toml` or `about.hbs`, and commit the files. `./dev just notices-check` fails, naming the file, when a
-  committed file differs from what cargo-about generates now; it runs in the `product` stage, so `just ci` and the
-  gate run hold it.
+  committed file differs from what cargo-about generates now; it runs in the `product` stage, and as the stage
+  `notices-check` for a change that reaches only the client, so `just ci` and the gate run hold it.
 - **Offline and locked.** The generator runs with `--frozen`: no request to a licence service, and the lockfile cannot
   change. It reads the crate sources from the cargo registry cache, so it needs the same cache as `just deny offline`:
   every package of `Cargo.lock` for every target (`cargo metadata` wants them all, also the Windows-only crates). On a
@@ -1443,9 +1447,10 @@ generator (pinned in `tools/dev/Dockerfile`).
   `/usr/share/doc/pigeon-node/third-party-notices.txt` and `e2e/cli/Dockerfile` copies `notices/pigeon-cli.txt` to
   `/usr/share/doc/pigeon-cli/third-party-notices.txt`, one `COPY` each in the last stage. `.dockerignore` lets the two
   files into the build context; a missing file or a missing `.dockerignore` line fails the image build.
-- **What the check compares.** (1) The two files with a fresh generation. (2) The required texts
+- **What the check compares.** (1) The three files with a fresh generation. (2) The required texts
   (`PAC_NOTICES_REQUIRED`: a section of the file that lists the crate and holds the text), which hold the `clarify`
-  entries of `about.toml`: Zetetic and OpenSSL in the `pigeon-cli` file, AWS-LC in both. A `clarify` entry carries the
+  entries of `about.toml`: Zetetic and OpenSSL in the files of `pigeon-cli` and `pigeon-client`, AWS-LC in all three; and `objc2-app-kit` in the
+  file of the client, so that it cannot lose the macOS targets. A `clarify` entry carries the
   checksum of the licence file it reads, so a version bump of `sqlcipher-src`, `openssl-src` or `aws-lc-sys` fails the
   generation until the new files are read. (3) `about.toml` against `deny.toml`: `accepted` equals `[licenses] allow` and
   each per-crate `accepted` table equals one `exceptions` entry of the same crate (today `sqlcipher-src`: `blessing` and
@@ -1453,24 +1458,30 @@ generator (pinned in `tools/dev/Dockerfile`).
   `accepted` is cargo-about's priority (MIT and BSD first, because their text carries the copyright line) and is not
   compared.
 - **Expected messages.** For `pigeon-node`, cargo-about warns `config found for a crate not present in the graph` for
-  the tables of `sqlcipher-src` and `openssl-src`, which only `pigeon-cli` links. The warning is not hidden.
+  the tables of `sqlcipher-src` and `openssl-src`, which it does not link; for each package it also warns for the
+  crates that only another one links. The warning is not hidden.
 - **What gets printed.** A crate that ships a licence file or a licence header has a `clarify` entry in `about.toml`
-  (18 today: `aws-lc-rs`, `rcgen`, `libm`, `protobuf-parse`, the twelve `libp2p-*` crates, `multistream-select` and
+  (20 today: `dpi`, `type-map`, `aws-lc-rs`, `rcgen`, `libm`, `protobuf-parse`, the twelve `libp2p-*` crates, `multistream-select` and
   `rw-stream-sink`), and its section holds the text and the copyright holders that the package itself ships. A crate
   without such a file gets the canonical text of the licence it declares, with the template line
-  `Copyright (c) <year> <copyright holders>`, and its manifest `authors` in brackets name the copyright holders. Today
-  that is 14 crates: 12 ship no notice at all (`asn1-rs-impl`, `base256emoji`, `base45`, `const-str`,
+  `Copyright (c) <year> <copyright holders>`, and its manifest `authors` in brackets name the copyright holders. For
+  the node and the CLI that is 14 crates: 12 ship no notice at all (`asn1-rs-impl`, `base256emoji`, `base45`, `const-str`,
   `futures-bounded`, `if-watch`, `match-lookup`, `prost-codec`, `netlink-packet-core`, `netlink-proto`, `netlink-sys`,
   `rtnetlink`), and two (`yamux`, `yasna`) ship a copyright line with a pointer to a licence file that the package
-  leaves out. A git fetch of a text is a request to an external service and is not made.
-- **A new package.** After a `Cargo.lock` change, read the package directory in the registry cache of every crate that
-  is new or bumped (`git diff Cargo.lock`) for a `NOTICE` file, whatever its licence: a crate under Apache-2.0 alone
+  leaves out. The client adds 42, which ship no notice at all: the `dioxus` family with its helper crates, the `objc2`
+  family with its helper crates, `dlopen2`, `dlopen2_derive`, `fluent-langneg` and `intl_pluralrules`. Eight of all these crates name no author in the
+  manifest either, so the file names no holder for them: `base256emoji` and `futures-bounded` in all three files, and in the
+  file of the client also `dioxus-html-internal-macro`, `objc2-app-kit`, `objc2-core-foundation`, `objc2-core-graphics`,
+  `objc2-foundation` and `objc2-web-kit`. A git fetch of a text is a request to an external service and is not made.
+- **A new package.** After each regeneration, take the crates that are new or bumped from the `Used by` lines of
+  `git diff notices/` (not from `git diff Cargo.lock` alone: a feature adds a crate to a file without a change of the
+  lockfile). Read the package directory of each in the registry cache for a `NOTICE` file, whatever its licence: a crate under Apache-2.0 alone
   has a section of its own with no template line, so the section below does not find its `NOTICE`. cargo-about does not
   collect `NOTICE` files (Apache-2.0 section 4(d)); none of the closure ships one today, and a new one needs a
   `clarify` entry (path, `license`, `checksum`) or the section silently omits it. Then read the `Used by` list of the
   section that holds the template line (`rg -n '<year> <copyright holders>' notices/`): a crate that is new in it gets
   its licence file and licence header read, and a `clarify` entry (with `start` and `end` for part of a file) when it
-  finds one. The Windows and macOS bundles, the SBOM and the release signatures come later.
+  finds one. The Windows bundle, the SBOM and the release signatures come later.
 
 ## Rebuild / bump versions
 
@@ -1793,7 +1804,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    after a red one, so one run still shows every heavy red. A green fast stage changes nothing after it: the later stages keep their order,
    their logs and their gates. The first sweep comes first, so no fast step reads a build older than the sweep.
 3. The gates: one build and one test pass, the other stages beside them. The **chain** is every stage that builds in `/target`, one
-   after the other: the crate tier `just ci-crate-group <packages>` (`fmt`, `clippy`, `members`, `doc`, and `product`, `wasm` when the closure selects them: the stages
+   after the other: the crate tier `just ci-crate-group <packages>` (`fmt`, `clippy`, `members`, `doc`, and `product` or `notices-check`, `wasm` when the closure selects them: the stages
    of `just ci-crate` without `test`, `guards`, `reuse`, `flows` and `secret-service`, which are stages of this run); `just clippy` when every member is selected;
    `just fuzz-check full offline`; the acceptance rows (`accept-<change>-<id>`); `node-prebuild`; `card-rows` (every row of the always-on union listed, which builds each
    test binary of the workspace once); and `card-review`, the one test pass of the run (the nextest run of `ci-crate-review <packages>`: the dependents' tests). The **lanes** run beside the chain, each as its own stage with its own ledger line, because they read no build output of `/target` or write a
@@ -2459,8 +2470,8 @@ accepts one client address. Its shape, limits, checks and residual are in `e2e/R
 is what the host needs.
 
 - **Two entry points, one network.** The platform's own test run (Windows PC or Mac) uses `run.sh up` with a
-  `hardware` client: any unicast address on no host interface and no Docker network. The macOS app run (the two-instance GUI
-  run on the Mac, which follows the test route below) is another client of the same relay and the same address
+  `hardware` client: any unicast address on no host interface and no Docker network. A run of two instances
+  of the desktop client on the Mac ("macOS app" below) is another client of the same relay and the same address
   file; it never starts a node of its own. Both use `down` at the end of the run, and one set of nodes serves one client
   run at a time.
 - **Docker on the host.** Native Linux Docker only (the published ports, the `host` network of the capture and
@@ -2482,299 +2493,11 @@ is what the host needs.
   `<prefix>-capture:e2e`;
   the node and relay images stay (`docker image rm` of them is the host owner's call, they are shared tags).
 
-## macOS test route
-
-macOS code is built and tested only on a Mac (the `./dev` image carries no Apple SDK, "What is in the image"). This section
-is the whole route for one Mac, one dedicated account and one exported commit. A step that is not in it is not run.
-It checks code; it does not make a macOS build supported or released. What a Mac has proven so far, and what is still
-open, is in [the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
-
-**Who does what.** An operator session on the Mac types each command in the Terminal of the Mac owner's personal
-account and runs every build-account command through `sudo -u pigeonbuild -i -- <command>`. The Mac owner types every
-password at its prompt: the `sudo` password, the password of the build account (at account creation and at its console
-logon), and any keychain dialog. The operator never types, reads, stores or logs a password. No password is ever on a
-command line, in an environment variable, in a file, in a log or in a message, because `sudo` and the shell history record
-command lines. The route uses no `sudoers` rule, no SSH and no Remote Login, no Docker, and it changes nothing in the
-personal account (the export file in step 4 is the one thing placed outside the build account's home, and step 10
-removes it). Everything the build fetches or installs lives in the home of the build account (`/Users/pigeonbuild`),
-and no step needs an administrator except account creation and removal (steps 2 and 10), which the Mac owner
-authorises by typing the `sudo` password.
-
-The commands below use `<commit>` for the 40-hex commit id of the export, `<short>` for its first 12 hex characters and
-`<hash>` for the SHA-256 that is posted for it.
-
-### 1. Approval before anything exists
-
-Before step 2 a written approval of the Mac owner is recorded as a note on the project's task board. The note names the
-time box, who types, and every item that the later steps create or fetch, so that each one is approved before it exists:
-
-- the account `pigeonbuild` (step 2);
-- `rustup-init` 1.29.3 for `aarch64-apple-darwin` (SHA-256
-  `63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f`), the toolchain it installs (the channel of
-  `rust-toolchain.toml`, 1.99.1, profile `minimal`, components `rustfmt` and `clippy`; from `static.rust-lang.org`)
-  and `cargo-nextest` 0.9.149 installed with `--locked`;
-- `protoc` 21.12 for `osx-aarch_64` (SHA-256
-  `96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70`), the same release as the 3.21.12 of the Linux image;
-- the crates of `Cargo.lock` from `crates.io` and its two git dependencies (`libsignal` and `SparsePostQuantumRatchet`,
-  both from `github.com`, at the revisions the lock names), fetched by `cargo build --locked`;
-- the Command Line Tools 27.3.0 and the Swift compiler 6.4.4 that are already installed on the Mac: they are
-  used, not installed or changed (step 9).
-
-An input that a later step asks for and the note does not list (a build script that wants `cmake`, `pkg-config`, a
-Homebrew package, a second Swift or Xcode version) stops the route. Its version and source are added to the note and
-approved before it is fetched; nobody installs it on the way.
-
-### 2. The account
-
-The operator types, in the Terminal of the personal account:
-
-```sh
-sudo sysadminctl -addUser pigeonbuild -fullName "Pigeon build" -password -
-```
-
-`-password -` makes `sysadminctl` ask for the password at an interactive prompt. The Mac owner types the `sudo`
-password and then the new account's password (16 or more characters, used nowhere else). The account is a standard
-(non-admin) account: it is not added to the `admin` group, and it gets no Apple Account, no iCloud Keychain, no Remote
-Login and no Docker. Check it:
-
-```sh
-id pigeonbuild                       # a uid, and no "admin" in the groups
-sudo -u pigeonbuild -i -- sh -c 'echo "$HOME"; id -Gn'
-```
-
-The home must print as `/Users/pigeonbuild` and the group list must not hold `admin`. At the end of every attended session
-the operator types `sudo -k`, which drops the cached `sudo` timestamp, so the next build-account command asks for the
-password again.
-
-### 3. The toolchain installs
-
-All of this runs as `pigeonbuild` and writes only below `/Users/pigeonbuild`. Nothing is installed with an installer
-package, Homebrew or `xcode-select --install`, and the build account runs no `sudo`.
-
-First the environment file. It holds no secret; every later command starts by reading it. `RUSTUP_AUTO_INSTALL=0` is
-what the Linux image sets: a `rust-toolchain.toml` that names another version fails instead of downloading one.
-
-```sh
-sudo -u pigeonbuild -i -- sh -c 'cat > "$HOME/pigeon-env.sh"' <<'EOF'
-export RUSTUP_AUTO_INSTALL=0
-export PATH="$HOME/.cargo/bin:$HOME/tools/protoc/bin:$PATH"
-export PROTOC="$HOME/tools/protoc/bin/protoc"
-EOF
-```
-
-Then the Rust toolchain. The hash comes from this document (the approved value); a download that does not match it is
-deleted and the route stops:
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  set -eu
-  mkdir -p "$HOME/downloads" && cd "$HOME/downloads"
-  curl --proto "=https" --tlsv1.2 -fsSL -o rustup-init \
-    https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init
-  printf "%s  %s\n" 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f rustup-init | shasum -a 256 -c -
-  chmod u+x rustup-init
-  ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.99.1 -c rustfmt -c clippy
-'
-```
-
-`--no-modify-path` keeps the installer from editing any shell profile. Then `protoc`, then `cargo-nextest`:
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  set -eu
-  cd "$HOME/downloads"
-  curl --proto "=https" --tlsv1.2 -fsSL -o protoc.zip \
-    https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-osx-aarch_64.zip
-  printf "%s  %s\n" 96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70 protoc.zip | shasum -a 256 -c -
-  mkdir -p "$HOME/tools/protoc" && unzip -q protoc.zip -d "$HOME/tools/protoc"
-  . "$HOME/pigeon-env.sh"
-  cargo install cargo-nextest --version 0.9.149 --locked
-'
-```
-
-### 4. The export
-
-On the Linux machine, from the repository checkout, the exporter writes one commit as a tar file without the two
-folders that are not part of the product (`internal/` and `planning/`), and posts the SHA-256 of that file as a note on
-the task board. The hash travels by that second channel only: it is never inside the export and never in the same
-message as the file.
-
-```sh
-git archive --format=tar.gz --prefix=pigeon-swarm-<short>/ -o pigeon-export-<short>.tar.gz <commit> \
-  -- . ':(exclude)internal' ':(exclude)planning'
-sha256sum pigeon-export-<short>.tar.gz
-```
-
-The file reaches the Mac by a channel the Mac owner chooses; it holds no secret and no personal data. It is put in
-`/Users/Shared/`, which the build account can read, because the personal home is closed to it. On the Mac, in the
-personal account's Terminal, the operator copies it into the build account and checks the posted hash there, in the
-account that will build it (`shasum -a 256` is a Mac tool):
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  set -eu
-  mkdir -p "$HOME/pigeon-run/<short>"
-  cp /Users/Shared/pigeon-export-<short>.tar.gz "$HOME/pigeon-run/<short>/"
-  cd "$HOME/pigeon-run/<short>"
-  printf "%s  %s\n" "<hash>" pigeon-export-<short>.tar.gz | shasum -a 256 -c -
-  shasum -a 256 pigeon-export-<short>.tar.gz > export.sha256
-'
-```
-
-A line that does not end in `OK` stops the route: the file is deleted and the exporter is told. The commit id also sits
-in the archive itself; the check `gzip -dc pigeon-export-<short>.tar.gz | git get-tar-commit-id` prints the 40-hex
-value, which must equal `<commit>`.
-
-### 5. Unpacking
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  set -eu
-  cd "$HOME/pigeon-run/<short>"
-  if tar -tzf pigeon-export-<short>.tar.gz | grep -qE "^/|(^|/)\.\.(/|$)"; then echo "refused: unsafe path"; exit 1; fi
-  tar -xzf pigeon-export-<short>.tar.gz
-  . "$HOME/pigeon-env.sh"
-  cd pigeon-swarm-<short>
-  grep -n channel rust-toolchain.toml
-  rustc --version
-'
-```
-
-The `if` line refuses an archive with an absolute path or a `..` component. The `channel` line of
-`rust-toolchain.toml` and the `rustc` version must both read 1.99.1; if the file names another version, this section
-is out of date and the route stops until the toolchain of step 3 and the approval of step 1 are updated together.
-
-### 6. The two smoke commands
-
-Run from `pigeon-swarm-<short>` in the build account, in this order, each with its output kept in the run folder:
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  set -eu
-  . "$HOME/pigeon-env.sh"
-  cd "$HOME/pigeon-run/<short>/pigeon-swarm-<short>"
-  cargo build --locked -p pigeon-cli 2>&1 | tee ../build.log
-  ./target/debug/pigeon-cli --version | tee ../version.txt
-  cargo nextest run --locked -p pigeon-platform 2>&1 | tee ../nextest.log
-'
-```
-
-- `cargo build --locked -p pigeon-cli` exits 0 and `pigeon-cli --version` prints one line, `pigeon-cli` followed by the
-  workspace version (today `pigeon-cli 0.0.0`).
-- `cargo nextest run --locked -p pigeon-platform` ends with a `Summary` line that shows more than zero tests run and
-  zero failed. A run with zero tests is a failure of the route, not a pass. A failing test is a result: it is kept in
-  the record and reported, and it is not patched on the Mac.
-
-### 7. The build record
-
-The record is one text file, `build-record.txt` in the run folder, written after step 6 and kept with the results:
-
-```sh
-sudo -u pigeonbuild -i -- sh -c '
-  . "$HOME/pigeon-env.sh"
-  cd "$HOME/pigeon-run/<short>"
-  {
-    echo "commit: $(gzip -dc pigeon-export-<short>.tar.gz | git get-tar-commit-id)"
-    cat export.sha256
-    sw_vers; uname -m
-    rustup --version 2>&1; rustc -vV; cargo --version; cargo nextest --version
-    protoc --version; swiftc --version 2>&1; xcodebuild -version
-    pkgutil --pkg-info=com.apple.pkg.CLTools_Executables
-    xcrun --show-sdk-version
-    grep Summary nextest.log; cat version.txt
-  } > build-record.txt 2>&1
-'
-```
-
-It states the commit, the export hash, the macOS version and build, the CPU architecture, the full `rustc -vV` (its `host:`
-line is the target triple: `aarch64-apple-darwin` on an Apple Silicon Mac, `x86_64-apple-darwin` on an Intel Mac, and
-the record says which), the versions of `rustup`, `cargo`, `cargo-nextest`, `protoc`, the Swift compiler, Xcode, the
-Command Line Tools package and the SDK, the nextest `Summary` line and the version line. It holds no password and no path
-outside the build account; the operator reads it through `sudo -u pigeonbuild -i -- cat` and copies it into the run file
-that leaves the Mac. The macOS clippy row of `just clippy` checks only `aarch64-apple-darwin`, which is why the architecture is
-recorded.
-
-### 8. The keychain states
-
-The build and the two smoke commands need neither state. Later runs that touch the login keychain of `pigeonbuild` say
-which state they use, and this is how each one is reached. The keychain password is never given to a command: no
-`security unlock-keychain -p`, no password file, no keychain password in the environment.
-
-- **Locked** (no console session of `pigeonbuild` open): the operator locks it and checks it.
-
-  ```sh
-  sudo -u pigeonbuild -i -- security lock-keychain login.keychain
-  sudo -u pigeonbuild -i -- security show-keychain-info login.keychain   # must exit non-zero
-  ```
-
-- **Unlocked**: the Mac owner logs in to `pigeonbuild` at the console (fast user switching, login window, typing the
-  build account's password there). That logon unlocks the account's login keychain in its graphical session. The
-  operator then checks it by the same route: `security show-keychain-info login.keychain` must exit 0.
-  Whether a `sudo` process started from the personal account sees the unlock of the console session is not
-  established: if the check exits non-zero, the next route is
-  `sudo launchctl asuser $(id -u pigeonbuild) sudo -u pigeonbuild -i -- <command>`, which starts the command in the build
-  account's graphical session; if that also fails, the Mac owner runs, in the Terminal of the `pigeonbuild` console
-  session, one script that the operator prepared and showed first. The run record names which of the three gave the
-  unlocked state.
-
-Locking is also the first step of the clean-up (step 10), after every attended session.
-
-### 9. The native build inputs
-
-The inputs that the build asks for on macOS, found from the dependencies of the packages that the Mac builds (the
-`pigeon-cli` closure, `pigeon-platform` and the desktop client `pigeon-client`, which uses `dioxus-desktop` through
-the copy in `vendor/dioxus-desktop`). Each is on the approval of step 1 or is already on the Mac; none is installed
-by a step of this route other than steps 3 and 4.
-
-| Input | Version | Why the build asks for it | Where it comes from |
-| --- | --- | --- | --- |
-| Command Line Tools | 27.3.0 | `clang`, `ld`, `make`, `git` and the macOS SDK; `perl` and `shasum` ship with the system. `rusqlite` with `bundled-sqlcipher-vendored-openssl` compiles SQLCipher and OpenSSL (`openssl-src` needs `perl` and `make`); `aws-lc-sys` and `objc2-exception-helper` compile C with `clang` | already on the Mac, system-wide; not installed by this route |
-| Swift compiler (`swiftc`) | 6.4.4 | the Swift shim of the planned macOS keystore binding, built by `pigeon-platform` on macOS only; for now only the compiler version is recorded | the Command Line Tools |
-| macOS SDK frameworks | the SDK of the Command Line Tools (`xcrun --show-sdk-version`) | the Dioxus desktop client links the system frameworks of `wry` and `tao` (WebKit, AppKit, Foundation, CoreFoundation, CoreGraphics) and `muda` (AppKit); `pigeon-platform` links Security. They are the Mac's own; there is no GTK, `webkit2gtk`, `libsoup` or `libxdo` on macOS | the SDK |
-| `protoc` | 21.12 | the prost build scripts of `pigeon-proto`, `libsignal-protocol` and `spqr` run `protoc` (`PROTOC` in `pigeon-env.sh`) | step 3, SHA-256 checked |
-| Rust toolchain | 1.99.1, `minimal` plus `rustfmt` and `clippy` | `rust-toolchain.toml` | step 3 |
-| `cargo-nextest` | 0.9.149, `--locked` | the test runner of the smoke command | step 3 |
-
-Not needed, and so not installed: Homebrew, `cmake` (`aws-lc-sys` builds with `clang` on `aarch64-apple-darwin`; the
-`cmake` of the Linux image is its fallback builder), `pkg-config`, any native library of the Linux client. If the first
-build of a package says otherwise, the route stops as step 1 says. If `clang` or `swiftc` in the build account answers
-with a licence or first-run request, the route also stops: accepting the Xcode licence is a system-wide
-administrator action that the Mac owner does, and no step of this route does it.
-
-The desktop client is a build input here, not a smoke command: the two smoke commands above do not build it. A window
-of the client opens only in a console session of `pigeonbuild` (step 8, unlocked); the account therefore logs in at
-the console for any run that shows a window.
-
-### 10. The cleanup
-
-At the end of every attended session the operator types, in this order:
-
-```sh
-sudo -u pigeonbuild -i -- security lock-keychain login.keychain
-sudo -k
-```
-
-and the Mac owner logs out of the `pigeonbuild` console session, if one is open.
-
-At the end of all Mac work, after the last run that used the account and after that run's own clean-up, the operator:
-
-1. copies `build-record.txt` out as in step 7 (the only file that leaves the account);
-2. removes the exported file from the shared folder: `rm -f /Users/Shared/pigeon-export-<short>.tar.gz`;
-3. checks that no console session of `pigeonbuild` is open (the account is logged out), then types
-   `sudo sysadminctl -deleteUser pigeonbuild`; the Mac owner types the `sudo` password. This removes the account, its
-   home with the toolchain, the exported tree and the build output, its keychains and the Secure Enclave key blobs that
-   belong to it;
-4. verifies and records the result: `id pigeonbuild` fails, `test ! -e /Users/pigeonbuild` succeeds and
-   `ls /Users/Shared/pigeon-export-*` finds nothing; then `sudo -k` once more.
-
-The record states these three checks and the time of the removal. The personal account was never changed, so nothing
-else is reverted.
-
 ## macOS app
 
 How to put the desktop client into a macOS app bundle. It is a development build for the Mac that builds it:
-Apple has not signed it, and the app keeps its notice "Development build, test accounts only". The build inputs are those
-of "The native build inputs" above. What a Mac has proven so far, and what is still open, is in
+Apple has not signed it, and the app keeps its notice "Development build, test accounts only". macOS code is built only on a
+Mac, because the `./dev` image carries no Apple SDK ("What is in the image"). What a Mac has proven so far, and what is still open, is in
 [the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
 
 **Not opened yet.** On a Mac (macOS 27.3) the commands below made and signed the app, and its program started from a terminal and refused a wrong argument. Nobody has opened the app from the Finder yet. "Start" below says how it is built to behave, not what was seen.
@@ -2783,9 +2506,28 @@ of "The native build inputs" above. What a Mac has proven so far, and what is st
 copy cannot tell who built it, and the program holds paths of the build account. A bundle that was made on the same Mac has no quarantine mark, so macOS is expected to open it. macOS puts that mark on a copy that arrives by download and is expected to stop it; that is the right
 answer, and this guide has no step around it.
 
+### Build inputs
+
+| Input | Version | Why the build asks for it |
+| --- | --- | --- |
+| Command Line Tools | 27.3.0 | `clang`, `ld`, `make`, `git` and the macOS SDK; `perl` ships with the system. `rusqlite` with `bundled-sqlcipher-vendored-openssl` compiles SQLCipher and OpenSSL (`openssl-src` needs `perl` and `make`); `aws-lc-sys` and `objc2-exception-helper` compile C with `clang` |
+| macOS SDK frameworks | the SDK of the Command Line Tools (`xcrun --show-sdk-version`) | `wry` and `tao` link WebKit, AppKit, Foundation, CoreFoundation and CoreGraphics, `muda` links AppKit, `pigeon-platform` links Security. There is no GTK, `webkit2gtk`, `libsoup` or `libxdo` on macOS |
+| `protoc` | 21.12 (`osx-aarch_64`), the same release as the 3.21.12 of the Linux image | the prost build scripts of `pigeon-proto`, `libsignal-protocol` and `spqr`; `PROTOC` names the binary. The release file `protoc-21.12-osx-aarch_64.zip` has the SHA-256 `96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70`; compare it before you unpack it. |
+| Rust toolchain | the channel of `rust-toolchain.toml`, profile `minimal` with `clippy` and `rustfmt` | the release build of the client compiles through `clippy-driver`, so `clippy` is not optional. `rustup-init` 1.29.3 for `aarch64-apple-darwin` has the SHA-256 `63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f`; compare it before you run it. |
+
+Homebrew, `cmake` and `pkg-config` are not needed (`aws-lc-sys` builds with `clang` on `aarch64-apple-darwin`). Set
+`RUSTUP_AUTO_INSTALL=0`, as the Linux image does: a `rust-toolchain.toml` that names another version then fails instead of
+downloading one.
+
 ### Build
 
-From the root of the checkout, with the environment of the build inputs set:
+When somebody else named the commit to build, compare its tree hash first; the two must be equal in every character:
+
+```sh
+git rev-parse 'HEAD^{tree}'
+```
+
+From the root of the checkout, with `cargo` and `protoc` on the `PATH` and `PROTOC` set:
 
 ```sh
 bash tools/dev/product-artifact-check.sh build --release -p pigeon-client
@@ -2854,6 +2596,26 @@ codesign -d --entitlements - "$APP"
 If the app does not start under the hardened runtime, that is a defect to fix, never a reason for an entitlement or for
 leaving `-o runtime` out.
 
+### Licence texts beside the app
+
+This build is not passed on ("Build it on the Mac that uses it" above): somebody else who tests the app builds it on their own
+Mac with the steps of this chapter, from a checkout that holds these texts. The app starts and works without this folder. It
+collects, beside the bundle, the licence texts that any later copy of the app needs; the files and the signature of the bundle
+stay as checked above. The texts are not all that such a copy needs: whoever hands on the program also owes its source under
+section 6 of the AGPL (`LICENSE`), and this folder does not give it.
+
+```sh
+TEXTS="$HOME/Applications/Pigeon Swarm licences"
+mkdir -p "$TEXTS"
+cp notices/pigeon-client.txt "$TEXTS/third-party-notices.txt"
+cp LICENSES/OFL-1.1.txt apps/client/assets/fonts/*.license "$TEXTS/"
+ls "$TEXTS"
+```
+
+`ls` prints exactly these four files: `InterVariable.ttf.license`, `LiberationMono-Regular.ttf.license`, `OFL-1.1.txt` and
+`third-party-notices.txt`. The last one lists the crates of the client for Linux and macOS ("Third-party notices" above);
+the other three are the licence and the copyright lines of the two fonts inside the program, which are not crates.
+
 **Test accounts only.** The code hash of an ad-hoc signature changes with the code, and macOS refuses a new build the
 Keychain entry that an earlier build made. So this build stores no key in the Keychain: the password alone protects the account, the
 app says so, and a later build needs only the password to open the account.
@@ -2870,8 +2632,26 @@ open -n -a "$HOME/Applications/Pigeon Swarm.app" --args --profile-dir "$HOME/sec
 ```
 
 `-n` asks for a second instance; without it macOS brings the first one to the front and drops the argument.
+
+The app remembers no folder between starts. Whoever uses a second profile gives this whole command at every start, with the same
+path. A start without the argument, such as a double click or the Dock, opens the default folder, `Library/Application Support/Pigeon Swarm`
+in the home, and never the second one. While the app runs, a double click only brings a running window to the front, whichever
+profile it shows. A path with a typing error is not refused when its parent folder exists: the app makes a new, empty profile there.
+This follows from the code of the app (`apps/client/src/args.rs`, `apps/client/src/start_folder.rs`) and from the manual page of
+`open`; the command has not been run on a Mac yet.
+
 `--profile-dir` is the only argument of the app, and `--args` comes last, because everything after it goes to the app. The log goes to standard
 error only, which a start from the Finder does not keep; `open --stderr <file>`, before `--args`, keeps it.
 
 macOS asks for the local network permission when the app first connects to a node there. The answer can be changed in System Settings,
 Privacy & Security, Local Network. The signature identifies one build only, so macOS may ask again after a new build.
+
+### The address of a node
+
+The first run asks for a node: `<name or IPv4 address>:<port>`, or the long form `/ip4/<address>/tcp/<port>/p2p/<node id>`.
+The nodes for a run on a Mac come from the Linux machine ("Platform run network" above): `run.sh up` prints one long
+address per node. The app shows the ID of the node that answered; compare all of it with the `/p2p/` part of that line
+before you use the node. The lines hold addresses of the local network: keep them out of the repository.
+
+Only written results go back from the Mac to the Linux machine. A profile folder, a recovery seed, a password and a
+picture of the screen stay on the Mac and are deleted there.

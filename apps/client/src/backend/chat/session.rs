@@ -23,8 +23,11 @@ use super::account::Account;
 use super::calls::Confirm;
 use super::commands::Commands;
 use super::delivery::Follow;
+use super::mapping::no_inbox_fault;
 use super::retry::Due;
-use crate::port::chat::{AccountKey, ChatEvent, ContactName, ContactsCursor, Route};
+use crate::port::chat::{
+    AccountKey, ChatEvent, ContactName, ContactsCursor, Route, SendFault, StartFault,
+};
 
 /// The state of the runtime, shared by its tasks on its one thread.
 ///
@@ -79,6 +82,14 @@ impl<H: Account> Shared<H> {
         self.tasks.push(task);
     }
 
+    /// Keeps what the last open of the account came to: its fault, or none while
+    /// one runs that the person asked for, and after one that worked.
+    pub(super) fn open_came_to(&mut self, fault: Option<StartFault>) {
+        if let Some(session) = self.session.as_mut() {
+            session.open_fault = fault;
+        }
+    }
+
     /// Whether the ticks have nothing left to serve: no account is held, or
     /// the account is gone (device removed or closed).
     pub(super) fn ticks_over(&self) -> bool {
@@ -93,6 +104,18 @@ impl<H: Account> Shared<H> {
     }
 }
 
+/// Whether the open is tried again by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trying {
+    /// A task of `reopen` runs.
+    Yes,
+    /// A task of `reopen` runs still and asks no more: a start of the person
+    /// ended in a fault that only the person tries again.
+    Ended,
+    /// None does.
+    No,
+}
+
 /// The open account and what the runtime learned about it.
 pub(super) struct ChatSession<H: Account = Handle> {
     /// The open account.
@@ -105,8 +128,14 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) own: AccountKey,
     /// The inbox, once it is open.
     pub(super) rid: Option<H::Inbox>,
+    /// Why the last open gave no inbox ([`Shared::open_came_to`]).
+    pub(super) open_fault: Option<StartFault>,
     /// The re-check of the own device list runs.
     pub(super) recheck_started: bool,
+    /// Held while the inbox opens: one open at a time.
+    pub(super) opening: Rc<Mutex<()>>,
+    /// The open is tried again by itself, for a node that was away.
+    pub(super) trying: Trying,
     /// The inbox loop and the ticks were started.
     pub(super) loop_running: bool,
     /// The inbox loop ended because the account is gone (the device was
@@ -173,7 +202,10 @@ impl<H: Account> ChatSession<H> {
             node: node.into(),
             own,
             rid: None,
+            open_fault: None,
             recheck_started: false,
+            opening: Rc::new(Mutex::new(())),
+            trying: Trying::No,
             loop_running: false,
             loop_ended: false,
             accounts: Held::default(),
@@ -190,6 +222,20 @@ impl<H: Account> ChatSession<H> {
             follow: Follow::default(),
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
+        }
+    }
+
+    /// The inbox that an accept and a send go out of, or why no inbox opened.
+    /// The two ask here before any call of the library, so they say the same.
+    ///
+    /// Most often the node is away. An open that was refused or that failed is
+    /// named as what it was, and so is the account of a removed device, which
+    /// has no node.
+    pub(super) fn inbox(&self) -> Result<H::Inbox, SendFault> {
+        match (self.rid, &self.node) {
+            (Some(rid), _) => Ok(rid),
+            (None, None) => Err(SendFault::DeviceRemoved),
+            (None, Some(_)) => Err(no_inbox_fault(self.open_fault)),
         }
     }
 }

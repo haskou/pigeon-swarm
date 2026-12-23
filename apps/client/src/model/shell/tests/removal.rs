@@ -5,18 +5,13 @@
 use std::collections::BTreeSet;
 
 use super::conversation::{chatting, listed};
-use super::{moved, op, refused, reload};
+use super::{moved, op, refused, reload, user};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, Outcome, PortAnswer, Refusal, Removal, Shell,
     ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{ChatEvent, ContactPage, DeleteFault, LinkState, ListFault};
 use crate::port::doubles::chat::{contact, key, slice};
-
-/// The press of `event`.
-fn user(event: UserEvent) -> ShellEvent {
-    ShellEvent::User(event)
-}
 
 /// The details of Ada (1) open, over a list of Ada and Bruno (2).
 fn on_ada() -> Shell {

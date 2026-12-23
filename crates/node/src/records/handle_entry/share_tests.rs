@@ -66,7 +66,7 @@ fn a_record_that_fits_the_room_left_is_stored() {
 fn a_record_that_takes_exactly_the_room_left_is_stored() {
     let node = node();
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
-    node.fill_bytes(NAME, &FILLED_KEY, SHARE - record.bytes.len(), NOW);
+    node.fill_bytes(NAME, &FILLED_KEY, SHARE - record.bytes(NAME).len(), NOW);
     assert_eq!(
         node.publish(NAME, &record),
         HandlePublishOutcome::Stored { version: 1 }
@@ -120,7 +120,7 @@ fn a_withdrawal_takes_room_of_the_share_like_an_entry() {
     );
     let bob_record = entry(&bob(), HandleKind::Entry, "bobby", 1, NOW);
     // With the withdrawal counted the record is one byte over the share.
-    let filler = SHARE - withdrawal.bytes.len() - bob_record.bytes.len() + 1;
+    let filler = SHARE - withdrawal.bytes(NAME).len() - bob_record.bytes(NAME).len() + 1;
     node.fill_bytes(NAME, &FILLED_KEY, filler, NOW);
     assert_eq!(
         node.publish(NAME, &bob_record),
@@ -129,7 +129,7 @@ fn a_withdrawal_takes_room_of_the_share_like_an_entry() {
 }
 
 #[test]
-fn both_index_kinds_of_a_record_count_against_the_share() {
+fn the_records_of_both_index_kinds_count_against_the_share() {
     let node = node();
     let held = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(
@@ -141,7 +141,8 @@ fn both_index_kinds_of_a_record_count_against_the_share() {
         HandlePublishOutcome::Stored { version: 1 }
     );
     let bob_record = entry(&bob(), HandleKind::Entry, "bobby", 1, NOW);
-    let filler = SHARE - 2 * held.bytes.len() - bob_record.bytes.len() + 1;
+    let of_alice = held.bytes(IndexKind::FullHandle).len() + held.bytes(NAME).len();
+    let filler = SHARE - of_alice - bob_record.bytes(NAME).len() + 1;
     node.fill_bytes(NAME, &FILLED_KEY, filler, NOW);
     assert_eq!(
         node.publish(NAME, &bob_record),

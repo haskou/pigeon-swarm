@@ -211,7 +211,8 @@ async fn a_rename_to_a_full_name_key_is_refused_up_front_and_withdraws_nothing()
 
     // The page of the new name key says the node holds at most 2 accounts under it and it holds 2
     // besides Alice, so the runner stops before the first withdrawal (spec 3.6.5, ADR 0030).
-    let Err(HandleError::Username(UsernameError::NodeRefused { held, refused })) = refused else {
+    let Err(HandleError::Username(UsernameError::NodeRefused { held, refused, .. })) = refused
+    else {
         panic!("a rename to a full name key must be refused up front: {refused:?}");
     };
     assert_eq!(held, IndexKeys::NONE);

@@ -9,7 +9,7 @@
 //! model; the page reads it from the words of the window, so a failed write
 //! cannot move the choice.
 
-use super::{Read, Refusal, Shell, ShellEffect, Step, devices, keep, nodes, profile};
+use super::{Read, Refusal, Save, Shell, ShellEffect, Step, devices, keep, nodes, profile};
 use crate::text::Language;
 
 /// The page of the settings that is open.
@@ -47,6 +47,11 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     next.username.leave();
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
+        // What a Cancel or a refused number left is dropped with the page; a
+        // save that failed keeps its form, beside its notice.
+        if page != Page::Privacy && open.save == Save::Idle {
+            open.form = None;
+        }
         if page == Page::Language && settings.page != Page::Language {
             open.language = Note::None;
         }
@@ -65,10 +70,11 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
         return Ok(profile::open(&next));
     }
     // The settings may have opened at another page: the space is read when the
-    // privacy page is first opened.
+    // privacy page is first opened, and again after a read that failed.
     if page == Page::Privacy
+        && settings.page != Page::Privacy
         && let Some(open) = next.settings.clone()
-        && open.read == Read::NotAsked
+        && matches!(open.read, Read::NotAsked | Read::Failed(_))
     {
         return Ok(keep::privacy(&next, open));
     }

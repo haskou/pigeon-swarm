@@ -15,6 +15,7 @@ Amended 2026-11-16: open point O1.
 Amended 2026-11-22: section 3.1: the third-party notices file of each Linux binary is part of the release contents.
 Amended 2026-12-05: section 1 states the repository as of 2026-12-05; the person who decides and signs a release is called the release owner; open point O1 closed (section 1 updated); no value changed.
 Amended 2026-12-22: section 4.1: the macOS bundle is made without `dx`; the local bundle without an Apple signature.
+Amended 2026-12-22: section 3.1: the client has a third-party notices file.
 
 ## 1. Context
 
@@ -70,9 +71,9 @@ third-party notices file of that binary, listed next to the artifact, its SHA-25
 and `notices/pigeon-cli.txt`, which hold the licence texts that the MIT, BSD and Apache-2.0 dependencies require to be
 reproduced with a binary (for `pigeon-cli` also the Zetetic text of SQLCipher and the OpenSSL text). They are generated
 by cargo-about (`about.toml`, `about.hbs`) with `just notices`, offline and locked, for the normal and build dependency
-closure of the two Linux triples of section 3.2, and regenerated after every change of `Cargo.lock`; `just notices-check`
+closure of the two Linux triples of section 3.2, and regenerated after every change of `Cargo.lock` or of the dependencies or features of a product; `just notices-check`
 (stage `product`) fails when a file is stale. The Linux images copy them to
-`/usr/share/doc/<package>/third-party-notices.txt`. The Windows and macOS bundles add the `pigeon-cli` file with their packaging work, and the client has none before it ships an artifact. `docs/dev.md`, "Third-party notices", is the
+`/usr/share/doc/<package>/third-party-notices.txt`. The client has `notices/pigeon-client.txt`, made the same way for the Linux and macOS triples of section 3.2; it travels beside the macOS app. The Windows bundle adds its file with its packaging work. `docs/dev.md`, "Third-party notices", is the
 operating description.
 
 ### 3.2 Toolchains

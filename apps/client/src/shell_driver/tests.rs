@@ -6,8 +6,11 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::{pump, run};
-use crate::model::shell::{Op, Outcome, PortAnswer, Refusal, ShellEffect, ShellEvent};
+use super::{copy_node_id, pump, run};
+use crate::model::node_copy::NodeBox;
+use crate::model::shell::{
+    Op, Outcome, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+};
 use crate::port::chat::{
     CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
     MessageText, PastedCard, SearchText, StartFault, Trust, TypedNumber,
@@ -15,8 +18,12 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{
     ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number,
 };
-use crate::port::doubles::{Call, ScriptedBackend, block_on, reached_node, saved_node};
-use crate::port::first_run::{NodeBackend, NodeEntry, NodeRefusal};
+use crate::port::doubles::pasteboard::PasteboardDouble;
+use crate::port::doubles::{
+    Call, PLANTED_NODE_ID, ScriptedBackend, block_on, different_node, reached_node, saved_node,
+};
+use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal};
+use crate::port::public_copy::{NotCopied, PublicCopy};
 
 /// An `apply` that answers each event with the next outcome of `answers`
 /// (nothing to do once they are used up) and keeps what it saw.
@@ -655,4 +662,113 @@ fn each_call_on_the_requests_goes_to_the_port_once_and_comes_back_with_its_opera
         assert_eq!(double.calls(), [call]);
         assert_eq!(seen.into_inner(), [ShellEvent::Port(answer)]);
     }
+}
+
+#[test]
+fn a_node_id_is_copied_and_its_answer_keeps_its_number() {
+    let pasteboard = PasteboardDouble::default();
+    let seen = RefCell::new(Vec::new());
+    let id = NodeId::new("12D3KooWOfATest".to_owned());
+    let double = Rc::new(ChatDouble::opened());
+    let waits = copy_node_id(
+        &pasteboard,
+        Op::new(7),
+        id.clone(),
+        scripted(&seen, Vec::new()),
+        port(&double),
+        nodes(),
+    );
+    assert_eq!(pasteboard.copied(), [PublicCopy::NodeId(id)]);
+    pasteboard.answer(Err(NotCopied));
+    block_on(waits);
+    assert_eq!(
+        *seen.borrow(),
+        [ShellEvent::Port(PortAnswer::NodeIdCopied {
+            op: Op::new(7),
+            answer: Err(NotCopied),
+        })]
+    );
+    assert_eq!(double.calls(), []);
+}
+
+/// Applies `event` to `shell`, which must take it, and gives its effect.
+#[track_caller]
+fn moved(shell: &RefCell<Shell>, event: ShellEvent) -> ShellEffect {
+    match shell.borrow_mut().apply(event) {
+        Outcome::Moved(effect) => effect,
+        Outcome::Refused(refusal) => panic!("refused: {refusal:?}"),
+    }
+}
+
+/// The conversation with the contact of `key(1)` open, and over it the Nodes
+/// page with the saved ID and the one that answered.
+fn two_ids_over_a_conversation() -> RefCell<Shell> {
+    let user = ShellEvent::User;
+    let shell = RefCell::new(Shell::new());
+    let mut report = ChatScript::opened().start.expect("an account that opens");
+    report.contacts.rows = vec![contact(1, "Ada")];
+    moved(&shell, ShellEvent::Port(PortAnswer::Started(Ok(report))));
+    moved(&shell, user(UserEvent::ChatPressed(key(1))));
+    moved(&shell, page_of_ada());
+    moved(&shell, user(UserEvent::SettingsPressed));
+    let read = moved(&shell, user(UserEvent::SettingsPagePressed(Page::Nodes)));
+    let ShellEffect::ReadNode { op } = read else {
+        panic!("{read:?}");
+    };
+    let answer = Ok(Some(saved_node(KEPT)));
+    let ask = moved(
+        &shell,
+        ShellEvent::Port(PortAnswer::NodeRead { op, answer }),
+    );
+    let ShellEffect::ProbeNode { op, .. } = ask else {
+        panic!("{ask:?}");
+    };
+    let other = different_node(PLANTED_NODE_ID, "12D3KooWOtherNodeOfATest");
+    let answer = Err(NodeRefusal::DifferentNode(other));
+    moved(
+        &shell,
+        ShellEvent::Port(PortAnswer::NodeProbed { op, answer }),
+    );
+    shell
+}
+
+/// The answer of a read of the newest messages with the contact of `key(1)`.
+fn page_of_ada() -> ShellEvent {
+    ShellEvent::Port(PortAnswer::PageLoaded {
+        with: key(1),
+        older: None,
+        answer: Ok(crate::port::doubles::chat::slice(Vec::new())),
+    })
+}
+
+#[test]
+fn a_read_of_the_chats_that_the_answer_of_a_copy_starts_is_performed() {
+    let shell = two_ids_over_a_conversation();
+    let press = UserEvent::NodeCopyPressed(NodeBox::Saved);
+    let effect = moved(&shell, ShellEvent::User(press));
+    let ShellEffect::CopyNodeId { op, id } = effect else {
+        panic!("{effect:?}");
+    };
+    let pasteboard = PasteboardDouble::default();
+    let double = Rc::new(ChatDouble::opened());
+    let waits = copy_node_id(
+        &pasteboard,
+        op,
+        id,
+        |event| shell.borrow_mut().apply(event),
+        port(&double),
+        nodes(),
+    );
+    // A message comes while the write runs. Its page is read, not yet answered,
+    // so the read of the chats is still due when the write ends.
+    let received = ShellEvent::Runtime(ChatEvent::Received { from: key(1) });
+    let effect = moved(&shell, received);
+    assert!(matches!(effect, ShellEffect::LoadPage { .. }), "{effect:?}");
+    assert!(shell.borrow().chats.due && !shell.borrow().chats.loading);
+    pasteboard.answer(Ok(()));
+    block_on(waits);
+    assert!(matches!(double.calls()[..], [ChatCall::Chats(None, _)]));
+    // The answer of the read came back, so a later one can start.
+    let chats = shell.borrow().chats.clone();
+    assert!(!chats.due && !chats.loading, "{chats:?}");
 }

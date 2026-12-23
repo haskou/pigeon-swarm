@@ -32,6 +32,7 @@ use crate::components::texts::texts;
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
 use crate::model::first_run::{Finishing, NodeForm};
+use crate::model::node_copy::NodeCopy;
 use crate::port::first_run::{CreateFault, NodeAddress, PublishFault, SessionFault, Unsendable};
 use crate::text::UserText;
 use crate::text::common::words as common;
@@ -113,7 +114,7 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
 /// The account was not published: why, and the node form again. No step line
 /// and no way back.
 #[component]
-fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
+fn NodeFault(fault: PublishFault, form: NodeForm, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let reached = shows_a_node(&form);
     // A node that takes no new accounts is not a failure of the address: the
@@ -130,6 +131,7 @@ fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
             NodeFormBody {
                 form,
                 controls: RETRY_CONTROLS,
+                copy,
                 failed: !closed,
                 another: closed,
             }
@@ -314,16 +316,17 @@ fn OpenFailed(fault: SessionFault) -> Element {
     }
 }
 
-/// The screen in the state `state`.
+/// The screen in the state `state`. `copy` is the last press of the Copy button
+/// beside the ID of a node that was reached.
 #[component]
-pub fn FinishingView(state: Finishing) -> Element {
+pub fn FinishingView(state: Finishing, #[props(default)] copy: Option<NodeCopy>) -> Element {
     match state {
         Finishing::Creating => rsx! { Working { sentence: key::CREATING } },
         Finishing::Publishing => rsx! { Working { sentence: key::PUBLISHING } },
         Finishing::Opening => rsx! { Working { sentence: key::OPENING } },
         Finishing::CreateFailed { fault, dialog } => rsx! { CreateFailed { fault, dialog } },
         Finishing::NodeFault { fault, form } => rsx! {
-            NodeFault { fault, form }
+            NodeFault { fault, form, copy }
         },
         Finishing::NotConfirmed {
             fault,

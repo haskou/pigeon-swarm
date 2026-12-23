@@ -4,30 +4,29 @@
 //! entry that introduced the name (the rename limit reads it), the highest `version` this device
 //! signed there with the `published_at` of the last record a node held (a later record is never
 //! signed with a lower one), the oldest `published_at` among the entries a node holds now (a
-//! renewal reads it), and the signed record of the step that is not yet confirmed under every
-//! key, kept as signed so a resend never signs the version again.
+//! renewal reads it), and the step that is not yet confirmed under every key: one signed record for
+//! each key that is left, kept as signed so a resend never signs the version again for that key.
 //!
-//! One record per network, `own.handle.v1.<network id in lower-case hex>`, format 1. [`load`]
-//! refuses anything the encoder would not write: a name that is not canonical, an unknown row
-//! or key set, a step that does not belong to its row (an entry under a key the person does not
-//! want, a withdrawal under one the person wants, a key that no node may hold), a pending record
-//! that is not one canonical `SignedHandleEntry` (empty, over `MAX_HANDLE_ENTRY_ENCODED` or
-//! undecodable), trailing bytes and a pending step with no key left. The record holds no
-//! secret (a username is public) and is never logged.
-//! [`replace`] is a compare-and-swap on `expected`: the version never goes down, and at an equal
-//! version only the pending step may change, to nothing or to fewer keys of the same signed bytes (the
-//! `published_at` of the last record a node held may rise with that progress, never fall);
-//! only when it does, the name, its row, its time and the oldest entry time (`entries_from`) may
-//! change too (the node's answers moved them).
-//! The store verifies no signature; the signing device derived the version from what it signed.
+//! One record per network, `own.handle.v1.<network id in lower-case hex>`, format 2. [`load`]
+//! refuses anything the encoder would not write: a name that is not canonical, an unknown row or
+//! format (also format 1), a step that does not belong to its row (an entry under a key the person
+//! does not want, a withdrawal under one the person wants, a key that no node may hold), records
+//! that are not one step ([`PendingStep::new`]) and trailing bytes. The record holds no secret (a
+//! username is public) and is never logged. [`replace`] is a compare-and-swap on `expected`: the
+//! version never goes down, and at an equal version only the pending step may change, to nothing or
+//! to fewer records, each with the same bytes (the `published_at` of the last record a node held
+//! may rise with that progress, never fall); only when it does, the name, its row, its time and the
+//! oldest entry time (`entries_from`) may change too (the node's answers moved them). The store
+//! verifies no signature; the signing device derived the version from what it signed.
 
 use std::cmp::Ordering;
 
 use pigeon_core::handle_publication::{HeldName, IndexKeys, PublicationState};
 use pigeon_core::record::{RecordReader, RecordWriter};
+use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::hex;
-use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
+use pigeon_proto::handle_entry::{HandleIndexKind, HandleKind, SignedHandleEntry};
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::database::Database;
@@ -38,11 +37,7 @@ use crate::record_hex::unhex;
 /// The prefix of the record name; the network id in lower-case hex follows.
 const NAME_PREFIX: &str = "own.handle.v1.";
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 1;
-
-const KEY_FULL_HANDLE: u8 = 0b01;
-const KEY_NAME: u8 = 0b10;
-const KEY_BOTH: u8 = 0b11;
+const FORMAT: u8 = 2;
 
 const FULL: IndexKeys = PublicationState::FullHandleOnly.keys();
 const BOTH: IndexKeys = PublicationState::FindableByName.keys();
@@ -61,50 +56,58 @@ const ROWS: [(PublicationState, IndexKeys); 8] = [
     (PublicationState::FullHandleOnly, BOTH),
 ];
 
-/// A signed record of the step that was being published, and the keys it still has to reach.
+/// The step that was being published: one signed record for each key it still has to reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingStep {
     kind: HandleKind,
-    unsent: IndexKeys,
-    record: Vec<u8>,
     published_at: u64,
+    /// The record for the full-handle key, `None` once it is sent.
+    full_handle_record: Option<Vec<u8>>,
+    /// The record for the name key, `None` once it is sent.
+    name_record: Option<Vec<u8>>,
     published_before: Option<u64>,
     renewal: bool,
 }
 
 impl PendingStep {
-    /// The signed `record` of a `kind` step, still to be sent under `unsent`;
-    /// `published_before` is the time of the current name before the step, which
-    /// a refused entry puts back. The `published_at` of the record is read here, once.
-    /// Public data.
+    /// The step of `records`, one signed record for each key it still has to reach, full-handle
+    /// first: the kind, the keys and the time are read from them. `published_before` is the time
+    /// of the current name before the step, which a refused entry puts back. Public data.
     ///
     /// # Errors
     ///
-    /// [`OwnRecordError::OwnRecordsMalformed`] for no key left to send under, a record that is
-    /// not one canonical `SignedHandleEntry` (empty, over `MAX_HANDLE_ENTRY_ENCODED`, truncated,
-    /// with trailing bytes or not in canonical form), or a record of another `kind` than the
-    /// step.
-    pub fn new(
-        kind: HandleKind,
-        unsent: IndexKeys,
-        record: Vec<u8>,
-        published_before: Option<u64>,
-    ) -> Result<Self, StoreError> {
-        if unsent.is_empty() {
-            return Err(malformed());
+    /// [`OwnRecordError::OwnRecordsMalformed`] for no record or more than two, for a record that is
+    /// not one canonical `SignedHandleEntry`, and for two that are not one step: they are the
+    /// full-handle and the name record, in that order, and differ in no other signed field.
+    pub fn new(records: Vec<Vec<u8>>, published_before: Option<u64>) -> Result<Self, StoreError> {
+        let mut decoded = Vec::with_capacity(records.len());
+        for record in records {
+            let signed = SignedHandleEntry::decode(&record).map_err(|_| malformed())?;
+            decoded.push((signed.fields, record));
         }
-        let fields = SignedHandleEntry::decode(&record)
-            .map_err(|_| malformed())?
-            .fields;
-        if fields.kind != kind {
-            return Err(malformed());
-        }
-        let published_at = fields.published_at;
+        let mut decoded = decoded.into_iter();
+        let (fields, full_handle_record, name_record) =
+            match (decoded.next(), decoded.next(), decoded.next()) {
+                (Some((fields, record)), None, _) => match fields.index {
+                    HandleIndexKind::FullHandle => (fields, Some(record), None),
+                    HandleIndexKind::Name => (fields, None, Some(record)),
+                },
+                (Some((full, full_record)), Some((mut by_name, record)), None)
+                    if by_name.index == HandleIndexKind::Name =>
+                {
+                    by_name.index = HandleIndexKind::FullHandle;
+                    if by_name != full {
+                        return Err(malformed());
+                    }
+                    (full, Some(full_record), Some(record))
+                }
+                _ => return Err(malformed()),
+            };
         Ok(Self {
-            kind,
-            unsent,
-            record,
-            published_at,
+            kind: fields.kind,
+            published_at: fields.published_at,
+            full_handle_record,
+            name_record,
             published_before,
             renewal: false,
         })
@@ -141,19 +144,18 @@ impl PendingStep {
 
     /// The same step with fewer keys left, or `None` when `sent` was all of them.
     ///
-    /// The record and the kind are those of a step [`new`](Self::new) accepted
-    /// and at least one key is left, so the result needs no second check.
+    /// The records are those of a step that was accepted and at least one is left, so the result
+    /// needs no second check.
     #[must_use]
     pub fn without(&self, sent: IndexKeys) -> Option<Self> {
-        let left = self.unsent.without(sent);
-        (!left.is_empty()).then(|| Self {
-            kind: self.kind,
-            unsent: left,
-            record: self.record.clone(),
-            published_at: self.published_at,
-            published_before: self.published_before,
-            renewal: self.renewal,
-        })
+        let mut left = self.clone();
+        if sent.full_handle {
+            left.full_handle_record = None;
+        }
+        if sent.name {
+            left.name_record = None;
+        }
+        (!left.unsent().is_empty()).then_some(left)
     }
 
     /// The time of the current name before the step.
@@ -162,19 +164,32 @@ impl PendingStep {
         self.published_before
     }
 
-    /// The keys the record has not reached yet.
+    /// The keys the step has not reached yet: the ones it still has a record for.
     #[must_use]
     pub const fn unsent(&self) -> IndexKeys {
-        self.unsent
+        IndexKeys {
+            full_handle: self.full_handle_record.is_some(),
+            name: self.name_record.is_some(),
+        }
     }
 
-    /// The record as signed.
+    /// The records that are left, each with the index it is for, full-handle first.
+    fn records(&self) -> impl Iterator<Item = (IndexKind, &[u8])> {
+        [
+            (IndexKind::FullHandle, &self.full_handle_record),
+            (IndexKind::Name, &self.name_record),
+        ]
+        .into_iter()
+        .filter_map(|(kind, record)| Some((kind, record.as_deref()?)))
+    }
+
+    /// The next record to send as signed, with the index it goes to.
     #[must_use]
-    pub fn record(&self) -> &[u8] {
-        &self.record
+    pub fn next_unsent(&self) -> Option<(IndexKind, &[u8])> {
+        self.records().next()
     }
 
-    /// The `published_at` of the signed record, as read when the step was built.
+    /// The `published_at` of the signed records, as read when the step was built.
     #[must_use]
     pub const fn published_at(&self) -> u64 {
         self.published_at
@@ -187,16 +202,17 @@ impl PendingStep {
             HandleKind::Entry => held.wanted(),
             HandleKind::Withdrawal => held.unwanted(),
         });
-        self.unsent.without(keys).is_empty()
+        self.unsent().without(keys).is_empty()
     }
 
-    /// Whether `self` is `earlier` or what is left of it after some keys were sent.
+    /// Whether `self` is `earlier` or what is left of it after some keys were sent: every record
+    /// that is left has the same bytes as before.
     fn follows(&self, earlier: &Self) -> bool {
-        self.kind == earlier.kind
-            && self.record == earlier.record
-            && self.published_before == earlier.published_before
+        self.published_before == earlier.published_before
             && self.renewal == earlier.renewal
-            && self.unsent.without(earlier.unsent).is_empty()
+            && self
+                .records()
+                .all(|left| earlier.records().any(|before| before == left))
     }
 }
 
@@ -311,7 +327,7 @@ impl OwnHandle {
             (None, Some(_)) => false,
         };
         let moved = match (&self.pending, &newer.pending) {
-            (Some(held), Some(next)) => next.unsent != held.unsent,
+            (Some(held), Some(next)) => next.unsent() != held.unsent(),
             (Some(_), None) => true,
             (None, _) => false,
         };
@@ -328,22 +344,22 @@ impl OwnHandle {
                     && self.entries_from == newer.entries_from))
     }
 
-    /// The record of format 1; integers are big endian and a flag byte is 0 or 1.
+    /// The record of format 2; integers are big endian and a flag byte is 0 or 1.
     ///
     /// | Field | Bytes |
     /// | --- | --- |
-    /// | format | 1: `0x01` |
+    /// | format | 1: `0x02` |
     /// | current name | flag; if 1: row (0 to 7, the choice and the held keys: 0 not published, none; 1 full handle only, full; 2 findable by name, both; 3 findable by name, name; 4 not published, full; 5 not published, name; 6 not published, both; 7 full handle only, both), name length `u8` (1 to 24), canonical name |
     /// | `name_published_at` | flag; if 1: `u64` |
     /// | `last_version` | `u64` |
     /// | `last_published_at` | `u64` |
     /// | `entries_from` | flag; if 1: `u64` |
-    /// | pending step | flag; if 1: renewal (0 or 1; 1 only for an entry), kind (1 entry, 2 withdrawal), keys left (bit 0 full handle, bit 1 name; 1 to 3), `published_before` as flag and `u64`, record length `u16`, signed record |
+    /// | pending step | flag; if 1: renewal (0 or 1; 1 only for an entry), `published_before` as flag and `u64`, count (1 or 2), then per record: length `u16`, signed record; full-handle first |
     ///
-    /// A pending step holds one canonical `SignedHandleEntry` record (at most
-    /// `MAX_HANDLE_ENTRY_ENCODED` bytes) and at least one key; its `published_at` is the one
-    /// inside the record and is not stored apart. The keys of an entry are held and in the
-    /// choice; the keys of a withdrawal are held and not in the choice.
+    /// A pending step holds one canonical `SignedHandleEntry` (at most
+    /// `MAX_HANDLE_ENTRY_ENCODED` bytes) for each key left; its kind, its keys and its
+    /// `published_at` are those inside the records and are not stored apart. The keys of an entry
+    /// are held and in the choice; the keys of a withdrawal are held and not in the choice.
     fn encode(&self) -> Vec<u8> {
         let mut out = RecordWriter::new(FORMAT);
         match &self.current {
@@ -377,8 +393,6 @@ impl OwnHandle {
             Some(step) => {
                 out.put_u8(1);
                 out.put_u8(u8::from(step.renewal));
-                out.put_u8(step.kind.byte());
-                out.put_u8(key_code(step.unsent));
                 match step.published_before {
                     None => out.put_u8(0),
                     Some(at) => {
@@ -386,9 +400,12 @@ impl OwnHandle {
                         out.put_u64(at);
                     }
                 }
-                // At most `MAX_HANDLE_ENTRY_ENCODED`, which fits a `u16`.
-                out.put_u16(u16::try_from(step.record.len()).unwrap_or(u16::MAX));
-                out.put(&step.record);
+                out.put_u8(if step.unsent() == BOTH { 2 } else { 1 });
+                for (_, record) in step.records() {
+                    // At most `MAX_HANDLE_ENTRY_ENCODED`, which fits a `u16`.
+                    out.put_u16(u16::try_from(record.len()).unwrap_or(u16::MAX));
+                    out.put(record);
+                }
             }
         }
         out.finish()
@@ -426,16 +443,15 @@ impl OwnHandle {
                     1 => true,
                     _ => return Err(malformed()),
                 };
-                let kind =
-                    HandleKind::from_byte(reader.u8().map_err(layout)?).ok_or_else(malformed)?;
-                let unsent = keys_of(reader.u8().map_err(layout)?)?;
                 let published_before = match reader.u8().map_err(layout)? {
                     0 => None,
                     1 => Some(reader.u64().map_err(layout)?),
                     _ => return Err(malformed()),
                 };
-                let bytes = reader.prefixed_u16().map_err(layout)?;
-                let step = PendingStep::new(kind, unsent, bytes.to_vec(), published_before)?;
+                let records = (0..reader.u8().map_err(layout)?)
+                    .map(|_| reader.prefixed_u16().map(<[u8]>::to_vec).map_err(layout))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let step = PendingStep::new(records, published_before)?;
                 let step = if renewal { step.renewing()? } else { step };
                 if !step.belongs_to(current.as_ref()) {
                     return Err(malformed());
@@ -471,9 +487,9 @@ pub fn load(database: &Database, network: &NetworkId) -> Result<Option<OwnHandle
 ///
 /// [`OwnRecordError::OwnRecordsNotNewer`] when the version of `new` is below the stored one, or
 /// equal with another name, state, time, oldest entry time or signed record (a second signature
-/// of one version, which receivers report as a fork); [`OwnRecordError::OwnRecordsChanged`] when
-/// the stored value is no longer `expected` (read again and decide again; nothing was written);
-/// [`StoreError::BackendFault`].
+/// of one version for one key, which receivers report as a fork);
+/// [`OwnRecordError::OwnRecordsChanged`] when the stored value is no longer `expected` (read again
+/// and decide again; nothing was written); [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     network: &NetworkId,
@@ -522,23 +538,4 @@ fn row_code(held: &HeldName) -> u8 {
 
 fn row_of(code: u8) -> Result<(PublicationState, IndexKeys), StoreError> {
     ROWS.get(usize::from(code)).copied().ok_or_else(malformed)
-}
-
-const fn key_code(keys: IndexKeys) -> u8 {
-    match (keys.full_handle, keys.name) {
-        (false, false) => 0,
-        (true, false) => KEY_FULL_HANDLE,
-        (false, true) => KEY_NAME,
-        (true, true) => KEY_BOTH,
-    }
-}
-
-fn keys_of(code: u8) -> Result<IndexKeys, StoreError> {
-    if code > KEY_BOTH {
-        return Err(malformed());
-    }
-    Ok(IndexKeys {
-        full_handle: code & KEY_FULL_HANDLE != 0,
-        name: code & KEY_NAME != 0,
-    })
 }

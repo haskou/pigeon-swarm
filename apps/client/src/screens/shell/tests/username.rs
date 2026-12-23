@@ -5,8 +5,7 @@
 
 use super::history::{loaded, settings_page, space};
 use super::variants::{NODE_FAULTS, STANDINGS};
-use super::{Run, held, open_with, say};
-use crate::app::{ASSETS, STYLESHEET_PATH};
+use super::{Run, held, open_with, say, sheet};
 use crate::model::shell::username::{Change, Ended, NameForm, Stopped};
 use crate::model::shell::{KeepPage, NameEdit, NameRead, Op, Page, Shell, UsernamePage};
 use crate::port::chat::{ChatEvent, Findable, Me};
@@ -33,6 +32,7 @@ fn at(read: NameRead, edit: NameEdit) -> Shell {
             read,
             edit,
             asked: None,
+            offered: None,
         },
         ..settings_page(settings)
     }
@@ -47,7 +47,7 @@ const fn typing(problem: Option<UsernameFault>) -> NameEdit {
 }
 
 /// The page that shows the username `held`.
-fn showing(held: Option<OwnName>) -> Shell {
+pub(super) fn showing(held: Option<OwnName>) -> Shell {
     at(NameRead::Loaded(held), typing(None))
 }
 
@@ -209,7 +209,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
 }
 
 /// The page while a change is sent.
-fn sending() -> Shell {
+pub(super) fn sending() -> Shell {
     over(
         Findable::ByName,
         NameEdit::Sending {
@@ -260,11 +260,7 @@ fn the_full_username_is_the_text_of_the_library_in_a_box_that_selects_it_whole()
         assert!(html.contains("class=\"code-value whole\""), "{html}");
         assert!(!html.contains(">Copy<"), "{html}");
     }
-    let sheet = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the style sheet");
+    let sheet = sheet();
     let rule = sheet
         .split(".code-value.whole {")
         .nth(1)
@@ -307,6 +303,26 @@ fn nothing_is_chosen_for_the_person_until_a_username_is_published() {
     assert_eq!(html.matches("type=\"radio\"").count(), 3, "{html}");
     assert_eq!(html.matches("checked=true").count(), 1, "{html}");
     assert!(html.contains(">Save and publish<"), "{html}");
+}
+
+#[test]
+fn the_username_typed_when_the_account_was_made_is_in_the_field_with_no_choice_made() {
+    let offered = Some(TypedName::new("sam.rivera".to_owned()));
+    let mut run = Run::at(showing(None).with_typed_username(offered.clone()));
+    let html = run.html();
+    assert!(html.contains("value=\"sam.rivera\""), "{html}");
+    assert!(!html.contains("checked=true"), "{html}");
+    // Nothing is sent by itself: the person still chooses who finds the name.
+    submit(&mut run, "sam.rivera", None);
+    assert_eq!(changes(&run), []);
+
+    // It replaced a name that is held and not published; a published one stays.
+    let replaced = sam(Findable::NotPublished).with_typed_username(offered.clone());
+    let html = Run::at(replaced).html();
+    assert!(html.contains("value=\"sam.rivera\""), "{html}");
+    let html = Run::at(sam(Findable::ByName).with_typed_username(offered)).html();
+    assert!(html.contains("value=\"sam\""), "{html}");
+    assert!(!html.contains("sam.rivera"), "{html}");
 }
 
 #[test]

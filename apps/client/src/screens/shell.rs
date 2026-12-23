@@ -11,7 +11,8 @@
 //! Every control is the submit button of a form; the forms of
 //! `handlers::FieldForm` carry fields. The page listens for `submit`,
 //! for `copy` on the own card, which carries no data, and for `keydown` in an
-//! open dialog, where the page script lets only the Escape key through. A view
+//! open dialog, where the page script lets only the Escape key through, and for
+//! `visible` on the end mark of a chat, which carries no text. A view
 //! draws the state it is handed and says which control was pressed or which
 //! form was sent; the handler runs in the root.
 
@@ -34,11 +35,13 @@ use crate::components::user_colour::UserColour;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::account::own_username;
-use crate::model::shell::{Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
+use crate::model::shell::{EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
+use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
+use crate::screens::node_copy::pasteboard;
 use crate::shell_driver;
 use crate::text::UserText;
 use crate::text::shell::bar;
@@ -66,6 +69,7 @@ pub mod request_panel;
 pub mod requests;
 pub mod settings;
 pub mod side;
+pub mod stream;
 pub mod username;
 pub mod who_is_this;
 
@@ -130,12 +134,20 @@ pub(crate) struct Desk {
     press: Callback<ShellControl>,
     /// A form with a field was sent: which one, and its data.
     submit: Callback<(FieldForm, Rc<FormData>)>,
+    /// The page said whether an end mark is in view.
+    end: Callback<(EndPlace, bool)>,
 }
 
 impl Desk {
     /// The press of `control`.
     pub(crate) fn press(self, control: ShellControl) {
         self.press.call(control);
+    }
+
+    /// The end mark drawn with `place` came into view, or left it. No receipt
+    /// and no log line follows from it.
+    pub(crate) fn end_seen(self, place: EndPlace, in_view: bool) {
+        self.end.call((place, in_view));
     }
 
     /// The submit of the form `form`. The page never navigates.
@@ -208,15 +220,21 @@ fn perform(
 /// The shell from its start, over the chat backend of the root context.
 /// `tier` is the protection of this device, for the banner of a device
 /// protected by its password alone and for the Devices page. `number` is the
-/// account number the first run gave, for the Account page. `on_locked` runs
+/// account number the first run gave, for the Account page; `typed_username` is
+/// the username typed there, for the page that publishes it. `on_locked` runs
 /// once the account is locked and the model holds nothing of it.
 #[component]
 pub fn ShellScreen(
     tier: Option<Tier>,
     #[props(default)] number: Option<AccountNumber>,
+    #[props(default)] typed_username: Option<TypedName>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
-    let shell = use_signal(|| Shell::new().with_account_number(number));
+    let shell = use_signal(|| {
+        Shell::new()
+            .with_account_number(number)
+            .with_typed_username(typed_username)
+    });
     rsx! {
         ShellView { shell, tier, on_locked }
     }
@@ -237,6 +255,7 @@ pub fn ShellView(
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
     let nodes = nodes_of(try_use_context::<BackendHandle>());
+    let pasteboard = pasteboard();
     let languages = try_use_context::<LanguageHandle>().map_or_else(
         || Rc::new(RunOnlyLanguage) as Rc<dyn LanguageStore>,
         |handle| handle.0,
@@ -266,28 +285,56 @@ pub fn ShellView(
             focus.pressed(control.form());
             if let Some(language) = handlers::language_of(control) {
                 let current = texts().language();
-                if handlers::choose_language(language, current, &*languages, &mut shell.write()) {
+                let (kept, effect) =
+                    handlers::choose_language(language, current, &*languages, &mut shell.write());
+                if kept {
                     set_language(language);
                 }
+                perform(shell, on_locked, &backend, &nodes, effect);
                 return;
             }
             let effect = handlers::handle(control, &mut shell.write());
+            match effect {
+                ShellEffect::CopyNodeId { op, id } => {
+                    let apply = applier(shell, on_locked);
+                    spawn(shell_driver::copy_node_id(
+                        pasteboard.as_ref(),
+                        op,
+                        id,
+                        apply,
+                        Rc::clone(&backend),
+                        Rc::clone(&nodes),
+                    ));
+                }
+                effect => perform(shell, on_locked, &backend, &nodes, effect),
+            }
+        }
+    });
+    let submit = use_callback({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move |(form, data): (FieldForm, Rc<FormData>)| {
+            focus.pressed(Some(form.form()));
+            let effect = handlers::submit(form, &data, &mut shell.write());
             perform(shell, on_locked, &backend, &nodes, effect);
         }
     });
-    let submit = use_callback(move |(form, data): (FieldForm, Rc<FormData>)| {
-        focus.pressed(Some(form.form()));
-        let effect = handlers::submit(form, &data, &mut shell.write());
-        perform(shell, on_locked, &backend, &nodes, effect);
+    let end = use_callback({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move |(place, in_view)| {
+            let effect = handlers::end_seen(place, in_view, &mut shell.write());
+            perform(shell, on_locked, &backend, &nodes, effect);
+        }
     });
-    use_context_provider(|| Desk { press, submit });
+    use_context_provider(|| Desk { press, submit, end });
 
     let state = shell.read().clone();
     let now = try_use_context::<NowHandle>().map_or_else(SystemTime::now, |clock| (clock.0)());
     let today = side::day_of(&*offsets, now);
     let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
     let held = state.held();
-    let empty = held.is_empty();
+    let empty = held.is_empty() && state.lists_known();
     let open_row = match &state.main {
         Main::Contact(details) => Some(details.account),
         Main::Conversation(chat) => Some(chat.with),
@@ -295,7 +342,13 @@ pub fn ShellView(
     };
     let details_row = open_row.and_then(|account| state.row(account).cloned());
     let covered = state.add.is_some();
+    let own_for_contacts = state
+        .me
+        .as_ref()
+        .map(|me| UserText::new(me.name_for_contacts().text().to_owned()));
     let behind_dialog = state.dialog_open();
+    // These two dialogs say what they do: the status region of the page is theirs.
+    let speaks = state.add.is_none() && state.alias.is_none();
     let on_nodes = state
         .settings
         .as_ref()
@@ -324,6 +377,7 @@ pub fn ShellView(
                 if let Some(settings) = state.settings.clone() {
                     settings::SettingsPage { settings, pages: settings::Pages {
                         nodes: state.nodes.clone(),
+                        node_copy: state.node_copy.clone(),
                         devices: state.devices.clone(),
                         number: state.account_number.clone(),
                         username: own_username(state.me.as_ref()),
@@ -357,26 +411,34 @@ pub fn ShellView(
                 // the main pane.
                 main { class: if flush { "shell-main flush" } else { "shell-main" },
                     notices::OpenNotice { link: state.link }
-                    notices::UnnamedNotice { messages: state.unnamed.clone() }
+                    notices::UnnamedNotice { messages: state.unnamed.clone(), cuts: state.cuts.clone() }
                     match (state.main.clone(), details_row) {
                         (Main::Contact(details), Some(row)) => rsx! {
-                            details::DetailsView { details, row, covered, unalias: state.unalias }
+                            details::DetailsView {
+                                details,
+                                row,
+                                covered,
+                                unalias: state.unalias,
+                                own: own_for_contacts.clone(),
+                            }
                         },
                         (Main::Conversation(chat), Some(row)) => rsx! {
                             conversation::ConversationView {
                                 shown: conversation::shown_of(
                                     &state.drawn(&chat),
                                     offsets.as_ref(),
-                                    state.local_of(chat.with),
+                                    state.drawn_local(&chat),
                                     state.pending_of(chat.with),
+                                    &chat,
                                 ),
-                                me: side::own_name(state.me.as_ref()),
+                                me: side::name_or_you(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
                                 emptied: state.deleted == Some(chat.with),
                                 awaiting: state.awaits_answer(),
                                 app_retries: state.app_retries(&row),
                                 several_devices: state.active_devices.several(),
+                                speaks,
                                 chat,
                                 row,
                             }
@@ -391,7 +453,7 @@ pub fn ShellView(
                 }
                 }
                 if let Some(flow) = state.add.clone() {
-                    add_modal::AddModal { flow, card: state.card.clone() }
+                    add_modal::AddModal { flow, card: state.card.clone(), own: own_for_contacts }
                 }
                 }
                 if let Some(erase) = state.erase.clone() {

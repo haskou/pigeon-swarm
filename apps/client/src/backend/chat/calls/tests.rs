@@ -28,14 +28,8 @@ fn a_contact_found_by_name_that_signed_none_shows_its_username() {
 
 #[test]
 fn with_no_name_at_all_the_hex_stands_in() {
-    assert_eq!(
-        shown_name(None, None, HEX),
-        ContactName::unnamed(HEX.to_owned())
-    );
-    assert_eq!(
-        shown_name(Some(""), None, HEX),
-        ContactName::unnamed(HEX.to_owned())
-    );
+    assert_eq!(shown_name(None, None, HEX), ContactName::unnamed(HEX));
+    assert_eq!(shown_name(Some(""), None, HEX), ContactName::unnamed(HEX));
 }
 
 /// Signed names with no character a reader sees: direction controls alone,
@@ -65,7 +59,7 @@ fn a_signed_name_with_nothing_to_see_and_no_username_shows_the_hex() {
     for blank in BLANK {
         assert_eq!(
             shown_name(Some(blank), None, HEX),
-            ContactName::unnamed(HEX.to_owned()),
+            ContactName::unnamed(HEX),
             "{blank:?}"
         );
     }
@@ -89,7 +83,7 @@ fn the_name_the_user_gave_comes_first_and_the_name_the_contact_chose_stays_besid
 
 #[test]
 fn a_contact_with_no_name_of_the_user_shows_the_name_it_is_known_by_and_nothing_beside_it() {
-    let hex = ContactName::unnamed("ab".repeat(32));
+    let hex = ContactName::unnamed(&"ab".repeat(32));
     assert_eq!(names_of(None, hex.clone()), (hex, None));
 }
 

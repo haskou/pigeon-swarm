@@ -6,19 +6,21 @@ use std::collections::VecDeque;
 
 use pigeon_platform::utc_offset::UtcOffset;
 
-use super::{CLOCK_MS, NOW_MS, Run, held, open, open_with_two, said_clock, said_day, say};
+use super::{
+    CLOCK_MS, NOW_MS, Run, held, open, open_with, open_with_two, said_clock, said_day, say,
+};
 use crate::components::icon::IconName;
 use crate::model::shell::{Main, Shell};
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactsCursor, Delivery, Direction, ListFault, MessageText,
     NotDeliveredWhy, Rest,
 };
-use crate::port::doubles::chat::{ChatCall, ChatScript, chat_row, contact, key};
+use crate::port::doubles::chat::{ChatCall, ChatScript, chat_row, contact, key, me};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{ShellControl, row_form};
-use crate::test_probes::{assert_name_shows_text, escaped};
+use crate::test_probes::{assert_name_shows_text, catalogue, declarations, escaped, rule_body};
 use crate::text::shell::{chat, side};
-use crate::text::{Key, NoArgs};
+use crate::text::{Key, Language, NoArgs};
 
 /// The milliseconds of one hour.
 const HOUR: u64 = 3_600_000;
@@ -380,4 +382,56 @@ fn the_text_of_a_message_is_in_no_debug_print_of_the_shell() {
     let mut shell = with_chats(vec![heard("a planted secret")]);
     shell.chats.rows[0].last.preview = MessageText::new("another planted secret".to_owned());
     assert!(!format!("{shell:?}").contains("planted"), "{shell:?}");
+}
+
+#[test]
+fn two_contacts_with_the_same_username_are_two_rows() {
+    let mut run = Run::at(open_with(
+        me("Sam", "sam"),
+        vec![contact(1, "ana"), contact(2, "ana")],
+        0,
+    ));
+    let html = run.html();
+    for place in 0..2 {
+        let row = row_at(&html, place);
+        assert!(row.contains("<bdi>ana</bdi>"), "{row}");
+    }
+    // The row says which account opens, and never the username.
+    assert!(run.page.submit(&row_form(1), &[]));
+    let Main::Conversation(open) = run.model().main else {
+        panic!("no conversation: {:?}", run.model().main);
+    };
+    assert_eq!(open.with, key(2));
+}
+
+#[test]
+fn a_state_with_long_words_leaves_room_for_the_message() {
+    let state = Delivery::Partly(Rest::Lost);
+    let html = Run::in_language(
+        with_chats(vec![wrote(state)]),
+        held(),
+        Some(Tier::SystemLogin),
+        UtcOffset::UTC,
+        catalogue().0,
+        Language::SPANISH,
+    )
+    .html();
+    let row = row_at(&html, 0);
+    let words = row.find(">Puede que no llegara a todos los sitios</span>");
+    let message = row.find("<bdi>See you</bdi>");
+    assert!(words.is_some() && words < message, "{row}");
+    // The column has one width at every size of the window. A message that
+    // would get less than its basis beside the words goes under them.
+    let sheet = include_str!("../../../../assets/app.css");
+    let held = |place: &str, wanted: &str| {
+        let rule = rule_body(sheet, place).unwrap_or_default();
+        assert!(
+            declarations(&rule).contains(&wanted.to_owned()),
+            "{place}: {rule}"
+        );
+    };
+    held(".side", "flex: none");
+    held(".side", "width: 304px");
+    held(".chat-row-last", "flex-wrap: wrap");
+    held(".chat-row-preview", "flex: 1 1 96px");
 }

@@ -6,6 +6,7 @@
 mod account;
 mod add;
 mod alias;
+mod away;
 mod chats;
 mod conversation;
 mod delete;
@@ -20,6 +21,7 @@ mod listeners;
 mod local_name;
 mod lock;
 mod names;
+mod node_copy;
 mod nodes;
 mod own_node;
 mod payloads;
@@ -27,28 +29,32 @@ mod profile;
 mod quit;
 mod render;
 mod requests;
+mod stream;
 mod username;
 mod variants;
+mod waits;
 mod wiring;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use dioxus::core::Mutation;
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::handlers::ShellControl;
 use super::{ChatHandle, NowHandle, OffsetHandle, ShellView};
+use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::Line;
-use crate::model::shell::{Link, Shell};
+use crate::model::shell::{Link, Outcome, Shell, ShellEvent, Stored};
 use crate::port::chat::{
     ChatBackend, ChatPage, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
 };
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, own_name};
 use crate::port::first_run::Tier;
-use crate::test_probes::{Page, english, user};
+use crate::test_probes::{Page, english, user, without_comments};
 use crate::text::{Catalogue, Key, Language, NoArgs, Part};
 
 /// The time of the tests: 12 November 2026, 18:30 UTC.
@@ -109,6 +115,15 @@ fn notice_said(notice: Notice) -> (String, String) {
     (say(notice.title), say(notice.text))
 }
 
+/// The style sheet of the client, without its comments.
+fn sheet() -> String {
+    let asset = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .expect("the sheet is an asset");
+    without_comments(std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+}
+
 /// The shell in a page, over a chat double.
 struct Run {
     /// The page.
@@ -117,11 +132,18 @@ struct Run {
     chat: Rc<ChatDouble>,
     /// The model as the page last drew it.
     seen: Rc<RefCell<Shell>>,
+    /// The model of the page, to hand it an event.
+    shell: Rc<Cell<Option<Signal<Shell>>>>,
     /// What the shell told the app each time the account was locked.
     locked: Rc<RefCell<Vec<LockNote>>>,
 }
 
 impl Run {
+    /// The controls with a form of their own that the page shows now.
+    fn shown(&self) -> Vec<ShellControl> {
+        self.page.shown(&ShellControl::FIXED, ShellControl::form)
+    }
+
     /// The shell at `start`, over a double that answers from `script`, on a
     /// device of `tier`.
     fn with(start: Shell, script: ChatScript, tier: Option<Tier>) -> Self {
@@ -147,14 +169,17 @@ impl Run {
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
         let locked = Rc::new(RefCell::new(Vec::new()));
+        let held = Rc::new(Cell::new(None));
         let mut page = Page::open_in(catalogue, language, {
             let (chat, seen, locked) = (Rc::clone(&chat), Rc::clone(&seen), Rc::clone(&locked));
+            let held = Rc::clone(&held);
             move || {
                 let port: Rc<dyn ChatBackend> = chat.clone();
                 use_context_provider(|| ChatHandle(port));
                 use_context_provider(|| OffsetHandle::fixed(offset));
                 use_context_provider(|| NowHandle(now));
                 let shell = use_signal(|| start.clone());
+                held.set(Some(shell));
                 seen.replace(shell.read().clone());
                 let on_locked = {
                     let locked = Rc::clone(&locked);
@@ -170,6 +195,7 @@ impl Run {
             page,
             chat,
             seen,
+            shell: held,
             locked,
         }
     }
@@ -188,6 +214,24 @@ impl Run {
     /// The shell at `start`, on a device whose local time is `offset` from UTC.
     fn at_in_zone(start: Shell, offset: UtcOffset) -> Self {
         Self::in_zone(start, held(), Some(Tier::SystemLogin), offset)
+    }
+
+    /// The shell at `start`, drawn in `language`.
+    fn speaking(start: Shell, language: Language) -> Self {
+        let catalogue = crate::test_probes::catalogue().0;
+        let tier = Some(Tier::SystemLogin);
+        Self::in_language(start, held(), tier, UtcOffset::UTC, catalogue, language)
+    }
+
+    /// Hands the model `event`, which it must take, and draws. Returns the
+    /// changes the window would apply. No effect of the event is performed.
+    #[track_caller]
+    fn apply(&mut self, event: ShellEvent) -> Vec<Mutation> {
+        let mut shell = self.shell.get().expect("the page was drawn");
+        self.page.change(move || {
+            let outcome = shell.write().apply(event);
+            assert!(matches!(outcome, Outcome::Moved(_)), "{outcome:?}");
+        })
     }
 
     /// Presses `control`. Returns `true` when the page stopped the navigation.
@@ -219,6 +263,7 @@ fn held() -> ChatScript {
 fn open_with(me: Me, rows: Vec<crate::port::chat::ContactLine>, unreadable: usize) -> Shell {
     let mut shell = Shell::new();
     shell.link = Link::Open(LinkState::Connected);
+    shell.stored = Stored::Read;
     shell.me = Some(me);
     shell.contacts.rows = rows;
     shell.contacts.unreadable = unreadable;

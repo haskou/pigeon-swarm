@@ -12,8 +12,8 @@
 # `tools/guards` watch the dependency edges; this script watches the build
 # itself, so a wrong recipe is caught even when the manifests are right.
 #
-# Seven subcommands (the seventh, `notices`, is the third-party notices check of the Linux
-# binaries; it shares this file because `just product` runs one checker, and is not
+# Seven subcommands (the seventh, `notices`, is the third-party notices check of the
+# products; it shares this file because `just product` runs one checker, and is not
 # about `test-support`):
 #   check   <cargo-json-file> <package>...   a `cargo build --message-format=json`
 #           log: every `compiler-artifact` line carries a package id and a
@@ -58,9 +58,8 @@
 #   wrap    <command...>                      runs the command (a release test or measurement
 #           build) with the wrapper and flag of `build`, and no log check; any other release
 #           build of a binary crate is a compile error (its main.rs);
-#   notices write|check [root]               the third-party notices of `pigeon-node`
-#           and `pigeon-cli` (PAC_NOTICES_PACKAGES), written by cargo-about
-#           (about.toml, about.hbs) offline and locked. `write` replaces the files
+#   notices write|check [root]               the third-party notices of PAC_NOTICES_PACKAGES,
+#           written by cargo-about (about.toml, about.hbs) offline and locked. `write` replaces the files
 #           (`just notices`). `check` (`just notices-check`, stage `product`)
 #           regenerates them into a temporary folder and fails, naming the file,
 #           when a committed file is missing or differs; when a required text is
@@ -226,28 +225,29 @@ PAC_SYNC_DIRS=(crates/core/src crates/crypto/src crates/crypto-base/src crates/c
 # on a build line.
 PAC_BUILD_FLAGS=(--all-targets --all-features --tests --test --benches --bench --examples --example)
 
-# The Linux binaries that M1 ships, each as `package|manifest|notices file` (paths relative to
-# the root).
+# The products, each as `package|manifest|notices file|options of cargo-about` (paths relative to the root). The
+# client names its Linux and macOS targets (ADR 0020 section 3.2); the other two take those of about.toml.
 PAC_NOTICES_PACKAGES=(
     "pigeon-node|crates/node/Cargo.toml|notices/pigeon-node.txt"
     "pigeon-cli|crates/cli/Cargo.toml|notices/pigeon-cli.txt"
+    "pigeon-client|apps/client/Cargo.toml|notices/pigeon-client.txt|--target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu --target aarch64-apple-darwin --target x86_64-apple-darwin"
 )
 
-# The texts a notices file must hold, each as `file|crate|text`: some section of the file lists the
-# crate and contains the text. The texts are what the licences require to be reproduced; the table is
-# the holder of `about.toml` `clarify` entries, which a dropped entry would otherwise leave on the
-# canonical text without the holder's copyright line.
-# - `ZETETIC LLC`: the BSD-3-Clause text of SQLCipher itself (sqlcipher/LICENSE-sqlcipher of
-#   `sqlcipher-src`), compiled into `pigeon-cli` through the store;
-# - `https://www.apache.org/licenses/`: the first lines of the OpenSSL 3 licence text (openssl/LICENSE.txt
-#   of `openssl-src`, Apache-2.0, vendored by SQLCipher); the Apache text of other crates says `http://`;
-# - `AWS Libcrypto (AWS-LC)`: the composite LICENSE of `aws-lc-sys` (BoringSSL, OpenSSL, Intel, ISC and
-#   BSD-3-Clause notices), linked into both binaries through rustls.
+# The texts a notices file must hold, each as `file|crate|text`: some section of the file lists the crate and
+# contains the text. A dropped `clarify` entry of about.toml would leave the canonical text without its holder.
+# - `ZETETIC LLC`: SQLCipher itself (sqlcipher/LICENSE-sqlcipher of `sqlcipher-src`), in the store;
+# - `https://www.apache.org/licenses/`: OpenSSL 3 (`openssl-src`); the Apache text of other crates says `http://`;
+# - `AWS Libcrypto (AWS-LC)`: the composite LICENSE of `aws-lc-sys`, linked into every product through rustls;
+# - `objc2-app-kit`: a crate of the macOS client only, so the file cannot lose the macOS targets.
 PAC_NOTICES_REQUIRED=(
     "notices/pigeon-cli.txt|sqlcipher-src|ZETETIC LLC"
     "notices/pigeon-cli.txt|openssl-src|https://www.apache.org/licenses/"
     "notices/pigeon-cli.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
     "notices/pigeon-node.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+    "notices/pigeon-client.txt|sqlcipher-src|ZETETIC LLC"
+    "notices/pigeon-client.txt|openssl-src|https://www.apache.org/licenses/"
+    "notices/pigeon-client.txt|aws-lc-sys|AWS Libcrypto (AWS-LC)"
+    "notices/pigeon-client.txt|objc2-app-kit|Permission is hereby granted"
 )
 
 # The line that opens each section of a notices file (the template, about.hbs, prints it).
@@ -616,16 +616,15 @@ pac_check_wiring() {
 }
 
 # pac_notices_generate <root> <folder>: writes the notices file of every package of
-# PAC_NOTICES_PACKAGES under <folder>, with cargo-about run inside <root>: configuration about.toml,
-# template about.hbs, `--frozen` (offline and locked: no request to a licence service, and a crate
-# missing from the registry cache fails, as it does for `just deny offline`). The messages of cargo-about
-# stay visible, among them the warning for the tables of crates that `pigeon-node` does not link.
+# PAC_NOTICES_PACKAGES under <folder>, with cargo-about run inside <root>, `--frozen` (offline and locked: a crate
+# missing from the registry cache fails). Its messages stay visible, also the expected warning for `pigeon-node`.
 pac_notices_generate() {
-    local root=$1 folder=$2 entry package manifest file
+    local root=$1 folder=$2 entry package manifest file options
     for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-        IFS='|' read -r package manifest file <<<"$entry"
+        IFS='|' read -r package manifest file options <<<"$entry"
+        read -ra options <<<"$options"
         mkdir -p "$folder/${file%/*}" || return 1
-        if ! (cd "$root" && cargo about generate --frozen --config about.toml --manifest-path "$manifest" about.hbs) >"$folder/$file"; then
+        if ! (cd "$root" && cargo about generate --frozen --config about.toml --manifest-path "$manifest" "${options[@]}" about.hbs) >"$folder/$file"; then
             pac_say "FAIL: cargo about generate failed for $package (its messages are above)"
             return 1
         fi
@@ -637,7 +636,7 @@ pac_notices_generate() {
 pac_notices_compare() {
     local root=$1 generated=$2 entry package manifest file status=0
     for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-        IFS='|' read -r package manifest file <<<"$entry"
+        IFS='|' read -r package manifest file _ <<<"$entry"
         if [[ ! -f $root/$file ]]; then
             pac_say "FAIL: $file is missing: run 'just notices' and commit it"
             status=1
@@ -763,7 +762,7 @@ pac_notices_write() {
     folder=$(mktemp -d "${TMPDIR:-/tmp}/product-artifact-notices.XXXXXX") || return 1
     if pac_notices_generate "$root" "$folder"; then
         for entry in "${PAC_NOTICES_PACKAGES[@]}"; do
-            IFS='|' read -r package manifest file <<<"$entry"
+            IFS='|' read -r package manifest file _ <<<"$entry"
             mkdir -p "$root/${file%/*}" && cp "$folder/$file" "$root/$file" || status=1
         done
     else

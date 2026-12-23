@@ -1011,11 +1011,8 @@ fn open_pigeon_swarm_while_the_account_goes_over_does_nothing() {
 fn every_press_in_every_state_is_stopped_before_the_webview_navigates() {
     let mut presses = 0;
     for (name, stage, session) in super::every_state() {
-        for control in Control::ALL {
+        for control in Run::at(stage.clone(), session.clone()).shown() {
             let mut run = Run::at(stage.clone(), session.clone());
-            if !run.page.shows_id(control.form()) {
-                continue;
-            }
             assert!(run.press(control), "{name}: {control:?} left the page");
             presses += 1;
         }

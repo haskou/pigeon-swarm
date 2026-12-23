@@ -2,9 +2,10 @@
 //! The own contact card: the text the person copies and sends to someone,
 //! who pastes it to add them, and the QR code of the same text.
 //!
-//! The client cannot write to the pasteboard. The card is shown as text the
-//! person selects and copies with the Edit menu; the page hears the copy and
-//! says it was copied.
+//! The client writes no card to the pasteboard: the Copy button of a node ID is
+//! its only write there ([`crate::port::public_copy`]). The card is shown as
+//! text the person selects and copies with the Edit menu; the page hears the
+//! copy and says it was copied.
 
 use super::{Qr, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{CardFault, CardText};

@@ -59,9 +59,10 @@ pub fn Preview(name: Option<UserText>, hex: String, colour: UserColour, step: Ad
 }
 
 /// The contact just added, with the safety number and the comparison, and how
-/// many messages of its request the add deleted, when it deleted any.
+/// many messages of its request the add deleted, when it deleted any. `own` is
+/// the own name as the contact sees it.
 #[component]
-pub fn AddedView(added: Added, check: Check) -> Element {
+pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
     let name = UserText::new(added.contact.name.text().to_owned());
     let trust = added.contact.trust;
     rsx! {
@@ -105,7 +106,7 @@ pub fn AddedView(added: Added, check: Check) -> Element {
                     }
                 },
                 Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
-                    Compare { name, number: None, check }
+                    Compare { name, own, number: None, check }
                 },
             }
         }

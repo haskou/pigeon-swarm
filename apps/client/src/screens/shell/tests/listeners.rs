@@ -12,10 +12,11 @@ use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form, row_form};
 
 /// The kinds the client may hear at all.
-const ALLOWED: [&str; 5] = ["copy", "cut", "keydown", "submit", "toggle"];
+const ALLOWED: [&str; 6] = ["copy", "cut", "keydown", "submit", "toggle", "visible"];
 
 #[test]
-fn the_walk_through_the_shell_listens_for_submit_the_copy_of_the_card_and_the_key_of_its_dialog() {
+fn the_walk_through_the_shell_listens_for_submit_the_copy_of_the_card_the_key_of_its_dialog_and_the_end_mark()
+ {
     let script = ChatScript {
         start: Err(StartFault::Unreachable),
         events: VecDeque::from([
@@ -29,7 +30,9 @@ fn the_walk_through_the_shell_listens_for_submit_the_copy_of_the_card_and_the_ke
     };
     let mut run = Run::with(Shell::new(), script, Some(Tier::PasswordOnly));
     run.chat.rewrite(|script| {
-        script.start = Ok(super::report(unpublished(), vec![contact(1, "Ada")]));
+        let start = super::report(unpublished(), vec![contact(1, "Ada")]);
+        script.contacts = Ok(start.contacts.clone());
+        script.start = Ok(start);
     });
     assert!(run.press(ShellControl::RetryStart));
     for control in ShellControl::FIXED {
@@ -71,5 +74,6 @@ fn the_walk_through_the_shell_listens_for_submit_the_copy_of_the_card_and_the_ke
     let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
     assert!(kinds.iter().all(|kind| ALLOWED.contains(kind)), "{kinds:?}");
     // The add flow of the walk is a dialog: the key is heard there and nowhere else.
-    assert_eq!(kinds, ["copy", "keydown", "submit"]);
+    // The end mark of the chat hears whether it is in view.
+    assert_eq!(kinds, ["copy", "keydown", "submit", "visible"]);
 }

@@ -58,7 +58,7 @@ fn the_counter_equals_the_bytes_of_the_rows_after_a_new_record() {
         node.publish(NAME, &record),
         HandlePublishOutcome::Stored { version: 1 }
     );
-    assert_eq!(counted(&node), len(&record.bytes));
+    assert_eq!(counted(&node), len(record.bytes(NAME)));
     assert_eq!(counted(&node), summed(&node));
 }
 
@@ -77,7 +77,7 @@ fn the_counter_equals_the_bytes_of_the_rows_after_a_replacement() {
     );
     assert_eq!(
         counted(&node),
-        len(&second.bytes),
+        len(second.bytes(NAME)),
         "the entry left the count"
     );
     assert_eq!(counted(&node), summed(&node));
@@ -98,7 +98,7 @@ fn the_counter_equals_the_bytes_of_the_rows_after_a_purge() {
         node.publish(NAME, &fresh),
         HandlePublishOutcome::Stored { version: 2 }
     );
-    assert_eq!(counted(&node), len(&fresh.bytes));
+    assert_eq!(counted(&node), len(fresh.bytes(NAME)));
     assert_eq!(counted(&node), summed(&node));
 }
 

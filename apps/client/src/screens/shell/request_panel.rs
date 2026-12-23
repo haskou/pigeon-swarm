@@ -6,7 +6,8 @@
 //!   "Compare number" is then the main action.
 //! - "Accept" is off once an accept found that the messages of the request
 //!   cannot be read here: the deletion is what is left.
-//! - The comparison names nobody: the sender chose the name.
+//! - The comparison names nobody: the sender chose the name. That the numbers
+//!   match is read aloud once, by the status region of the panel.
 //! - The messages of a request are not built: the marker is in their place, and
 //!   no text says that a request has none.
 
@@ -20,6 +21,7 @@ use crate::components::action::ActionButton;
 use crate::components::avatar::AvatarSize;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::Opener;
+use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
 use crate::model::shell::strings::REQUEST_TEXTS;
@@ -41,6 +43,7 @@ pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
     let line = chosen.line.clone();
     let changed = line.trust == RequestTrust::KeysChanged;
     let compared = line.trust == RequestTrust::Compared;
+    let matched = compared && chosen.check == Check::Done;
     let comparing = changed
         && matches!(
             chosen.check,
@@ -52,11 +55,9 @@ pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
             Who { line: line.clone(), today }
             div { class: "request-state",
                 RequestChip { trust: line.trust }
-                // Read aloud once, when the numbers match.
-                p { class: "request-matched", role: "status",
-                    if compared && chosen.check == Check::Done {
-                        "{words.plain(request::MATCHED_TITLE)}"
-                    }
+                // The status region of the page: a dialog of the add flow has it.
+                if !covered {
+                    Doing { now: matched.then_some(Work::NumbersMatched) }
                 }
             }
             if compared {

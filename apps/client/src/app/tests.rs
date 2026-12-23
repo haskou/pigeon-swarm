@@ -23,7 +23,9 @@ use crate::port::doubles::{
 use crate::port::first_run::{
     AccountNode, FirstRunBackend, ProfileStart, Tier, UnlockAnswer, Unlocked,
 };
+use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
+use crate::screens::shell::handlers::ShellControl;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::start_refusal::RefusalNotice;
 use crate::test_probes::{
@@ -376,6 +378,7 @@ fn full_session() -> Session {
         .node_set(node_address("/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test"))
         .tier_set(Tier::PasswordOnly)
         .account_number_set(account_number("3MY6 0AH1 K2P9 ZZ7Q"))
+        .typed_username_set(TypedName::new("typed.first".to_owned()))
 }
 
 /// The last screen of the first run, at `phase`.
@@ -406,6 +409,33 @@ fn the_first_run_shows_until_the_app_holds_the_account() {
 }
 
 #[test]
+fn the_username_typed_in_the_first_run_is_offered_on_its_page_and_a_lock_forgets_it() {
+    let chat = Rc::new(ChatDouble::opened());
+    chat.rewrite(|script| {
+        script.username = Ok(None);
+        if let Ok(report) = script.start.as_mut() {
+            report.me.username = None;
+        }
+    });
+    let mut page = body_at(ready(ReadyPhase::Opened), Rc::clone(&chat));
+    page.redraw();
+    assert!(!page.html().contains("typed.first"), "{}", page.html());
+    let way = ShellControl::PublishUsername.form().unwrap_or_default();
+    assert!(page.submit(way, &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("value=\"typed.first\""), "{html}");
+
+    assert!(page.submit("shell-settings-back", &[]));
+    page.redraw();
+    assert!(page.submit("shell-lock", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("typed.first"), "{html}");
+}
+
+#[test]
 fn once_the_app_holds_the_account_the_shell_shows_and_opens_it() {
     let chat = Rc::new(ChatDouble::opened());
     let mut page = body_at(ready(ReadyPhase::Opened), Rc::clone(&chat));
@@ -413,7 +443,7 @@ fn once_the_app_holds_the_account_the_shell_shows_and_opens_it() {
     let html = page.html();
     assert!(html.contains("id=\"shell\""), "{html}");
     assert!(!html.contains("id=\"first-run\""), "{html}");
-    assert_eq!(chat.calls()[0], ChatCall::Start);
+    assert!(chat.calls().contains(&ChatCall::Start));
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
     // The banner of the protection of this device stays on the shell.
     assert!(html.contains("No hardware or system key store"), "{html}");
@@ -462,7 +492,7 @@ fn open_pigeon_swarm_hands_the_account_over_and_the_shell_takes_the_window() {
     assert!(html.contains("id=\"shell\""), "{html}");
     assert!(!html.contains("id=\"first-run\""), "{html}");
     assert_eq!(first_run.calls(), [Call::OpenApp]);
-    assert_eq!(chat.calls().first(), Some(&ChatCall::Start));
+    assert!(chat.calls().contains(&ChatCall::Start));
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
 }
 

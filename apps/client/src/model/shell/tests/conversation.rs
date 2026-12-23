@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use super::composer::{answered, submit};
 use super::{moved, refused, reload};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactProfile, Conversation, Details,
@@ -12,7 +13,7 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
-    SendFault,
+    SendFault, SendOutcome,
 };
 use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, row, slice};
 
@@ -63,6 +64,7 @@ pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
     shell.local.insert(
         key(byte),
         vec![LocalLine {
+            number: 0,
             text: text("not stored"),
         }],
     );
@@ -109,7 +111,11 @@ fn a_chat_row_opens_its_conversation_and_reads_the_newest_page() {
             older: None
         }
     );
-    assert_eq!(conversation(&shell), &Conversation::new(key(1)));
+    let first = Conversation {
+        opening: 1,
+        ..Conversation::new(key(1))
+    };
+    assert_eq!(conversation(&shell), &first);
     assert!(conversation(&shell).loading_newest);
 }
 
@@ -303,6 +309,52 @@ fn older_reads_the_page_before_the_oldest_message() {
     let chat = conversation(&shell);
     assert!(!chat.loading_older);
     assert_eq!(chat.older(), Some(at(49)));
+}
+
+#[test]
+fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
+    let newest = slice(vec![line(50, Direction::Received, "x", 1)]);
+    let mut shell = chatting(listed(), 1, newest);
+    for event in [
+        UserEvent::OlderPressed,
+        UserEvent::ChatPressed(key(2)),
+        UserEvent::ChatPressed(key(1)),
+    ] {
+        moved(&mut shell, ShellEvent::User(event));
+    }
+    for answer in [
+        Ok(slice(vec![line(49, Direction::Received, "antes", 0)])),
+        Ok(slice(Vec::new())),
+        Err(HistoryFault::Store),
+    ] {
+        let late = ShellEvent::Port(PortAnswer::PageLoaded {
+            with: key(1),
+            older: Some(at(50)),
+            answer,
+        });
+        assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
+        let chat = conversation(&shell);
+        assert!(chat.is_reading());
+        assert!(chat.lines.is_empty());
+        assert_eq!(chat.fault, None);
+    }
+}
+
+#[test]
+fn a_message_sent_before_the_first_page_came_ends_the_reading_with_its_line() {
+    let mut shell = listed();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    moved(&mut shell, submit("hola"));
+    assert!(conversation(&shell).is_reading());
+    let stored = SendOutcome {
+        row: row(0),
+        warned: false,
+        slice: slice(vec![line(0, Direction::Sent, "hola", 1)]),
+    };
+    answered(&mut shell, 1, "hola", Origin::Typed, Ok(stored));
+    let chat = conversation(&shell);
+    assert!(!chat.is_reading());
+    assert_eq!(chat.lines.len(), 1);
 }
 
 #[test]
@@ -585,4 +637,22 @@ fn a_contact_with_its_card_or_no_chat_open_awaits_nothing() {
     assert!(!shell.awaits_answer());
     moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
     assert!(!shell.awaits_answer());
+}
+
+#[test]
+fn a_message_read_at_another_place_is_held_once() {
+    // A row key names one element of the page: two lines with the same key
+    // would break the list.
+    let received = |place, key: u64| crate::port::chat::Line {
+        row: row(key),
+        ..line(place, Direction::Received, "x", 0)
+    };
+    let mut shell = chatting(listed(), 1, slice(vec![received(4, 4), received(5, 5)]));
+    moved(&mut shell, page(1, None, slice(vec![received(6, 4)])));
+    let rows: Vec<(u64, _)> = conversation(&shell)
+        .lines
+        .iter()
+        .map(|(at, line)| (at.value(), line.row))
+        .collect();
+    assert_eq!(rows, [(5, row(5)), (6, row(4))]);
 }

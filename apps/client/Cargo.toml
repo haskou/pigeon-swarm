@@ -18,7 +18,8 @@ workspace = true
 [dependencies]
 # `Libp2pConnector`, named in `src/backend/connector.rs` only.
 pigeon-libp2p-client = { workspace = true }
-pigeon-platform = { workspace = true }
+# `pasteboard` is the write of a public value, for the Copy button, and the clear of a pasted seed.
+pigeon-platform = { workspace = true, features = ["pasteboard"] }
 # The account calls, named under `src/backend/` and in `src/startup.rs` only.
 pigeon-sdk = { workspace = true }
 # The runtime of the account worker thread and the one-shot replies it sends.

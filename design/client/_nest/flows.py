@@ -8,22 +8,23 @@ import re
 
 from components import A, LOGO, todo
 from kit import F, IC, IMG, LINE, SP, T, X
-from screens import (DESK_H, DESK_W, ME, SEED, big_avatar, btn, chip, field, foot, gate, modal, note, phone, place, qr,
+from msgreq_copy import SECURITY_REUSED, SEED_CHECK, SEED_CHECK_NOT_IN_APP, USERNAME
+from screens import (DESK_H, DESK_W, SEED, SEED_CHECKS, big_avatar, btn, chip, field, foot, gate, modal, note, phone, place, qr,
                      settings_screens as networks_screen)
 
 STEPS = 5
+SEED_WORDS = {key: words[0] for key, words in {**SEED_CHECK, **SEED_CHECK_NOT_IN_APP}.items()}
 ACCOUNT = "4HTD 9P2K XW6M R3QA"
 ONLY_NEW = "Only a new account with a new seed protects you. It does not stop them using the old one."
 LIMITS = ("It does not undo anything someone already read or copied. It does not change your other devices or your recovery seed. It does not help while someone still controls "
           "this device, for example through a harmful app. Backups made before this still open with your old password. If you think another device was exposed, replace its keys there too.")
 SEED_EXPOSED = "If someone may have seen your recovery seed, only a new account with a new seed protects you. It does not stop them using the old one."
-HANDLE_NOTE = "The second part comes from your account, so nobody else can have this exact full username. The safety number shows who someone is."
+HANDLE_NOTE = USERNAME["username-full-text"][0]
 CAPTURE = ("Pigeon Swarm blocks screenshots and screen recordings of itself where your system allows it, and this cannot be turned off. "
            "On Linux and on the web it cannot block them.")
 NUMBERS = "27519 04816 93350 61287 40972 18634 75209 33841 90456 12783 58061 24397".split()
 CHECK_CODE = "N4Q7 2WZ9 HC3R 6F0V"
 METHOD = "fingerprint"
-DOTS = "•••• •••• •••• ••••"
 
 
 BANNER = A + "banner-alice.jpg"
@@ -67,9 +68,10 @@ def choice(glyph, title, text):
              IC("chev", 16, "text/3"), w="fill", pad=(16, 16), gap=14, cross="center", r="radius/md", stroke="border/strong")
 
 
-def seed_grid(groups=SEED):
-    return F("Seed", *[F(f"Row {r + 1}", *[X("Seed group", {"Number": str(r * 4 + c + 1), "Group": groups[r * 4 + c]}, w="fill") for c in range(4)], w="fill", gap=8)
-                       for r in range(4)], d="v", w="fill", gap=8)
+def seed_grid(groups=SEED, checks=SEED_CHECKS, side=12):
+    """The 16 groups, each with its check letter in a box of its own. `side`: the space left and right inside a cell (less on a phone)."""
+    cell = lambda i: X("Seed group", {"Number": str(i + 1), "Group": groups[i], "Check": checks[i]}, w="fill", root={"paddingLeft": side, "paddingRight": side})
+    return F("Seed", *[F(f"Row {r + 1}", *[cell(r * 4 + c) for c in range(4)], w="fill", gap=8) for r in range(4)], d="v", w="fill", gap=8)
 
 
 def masked(value):
@@ -81,7 +83,7 @@ def area(label, value, help_text=None, state="focus", lines=2, reveal=None):
     """A text area. `reveal`: None for a field that holds no secret; "Show" for a secret field, drawn masked with a Show
     control; "Hide" for a secret field after the person chose Show, drawn in clear with a Hide control."""
     edge = {"focus": "border/focus", "error": "danger", "default": "border/field"}[state]
-    placeholder = value.startswith(("16 groups", "P"))
+    placeholder = value.startswith(("16 groups", "16 grupos", "P"))
     shown = masked(value) if reveal == "Show" and not placeholder else value
     return F(label, T(label, "support/strong", "text/2"),
              F("Input", T(shown, "code", "text/3" if placeholder else "text/1", w="fill"), T(reveal, "support/strong", "text/brand", name="Reveal", underline=True) if reveal else None,
@@ -145,6 +147,7 @@ IDS = {
     "First run / seed, before, after a mismatch": "CA-16b", "First run / seed, before, after an interruption": "CA-16c", "First run / seed, before, screen reader on": "CA-16d",
     "First run / seed, shown, not ticked yet": "CA-17", "First run / recovery seed, shown": "CA-18", "First run / seed, cancel setup": "CA-19",
     "First run / check your notes, empty": "CA-20", "First run / check your notes": "CA-21", "First run / check your notes, checking": "CA-22",
+    "First run / check your notes, not a whole group": "CA-20b", "First run / check your notes, with the check letter": "CA-21b",
     "First run / group did not match": "CA-23", "First run / seed, new after a mismatch": "CA-24", "First run / account ready": "CA-25", "First run / how people see you": "CA-26",
     "Unlock / password": "UL-01", "Unlock / system login": "UL-03", "Unlock / password only": "UL-04", "Unlock / no password, confirm": "UL-05",
     "Unlock / presence did not go through": "UL-05b", "Unlock / unlocking": "UL-06", "Unlock / improving protection": "UL-07", "Unlock / password did not unlock": "UL-08",
@@ -162,20 +165,15 @@ IDS = {
     "Link, existing device / no camera": "LE-06", "Link, existing device / confirm to send": "LE-07", "Link, existing device / confirm with presence": "LE-07b",
     "Link, existing device / password did not unlock": "LE-07c", "Link, existing device / key store unavailable": "LE-07d", "Link, existing device / sending": "LE-08",
     "Link, existing device / safety number": "LE-08b", "Link, existing device / numbers differ": "LE-08c", "Link, existing device / linked": "LE-09", "Link, existing device / failed": "LE-10",
-    "Settings / my account": "PF-01", "Settings / devices": "RD-01", "Settings / remove a device": "RD-02", "Settings / remove, confirm with presence": "RD-02b",
+    "Settings / devices": "RD-01", "Settings / remove a device": "RD-02", "Settings / remove, confirm with presence": "RD-02b",
     "Settings / remove, password did not unlock": "RD-02c", "Settings / remove, key store unavailable": "RD-02d", "Settings / removing a device": "RD-03",
-    "Settings / device removed": "RD-04", "Settings / could not remove": "RD-05", "Settings / this device was removed": "RD-06",
+    "Settings / device removed": "RD-04", "Settings / could not remove": "RD-05", "Settings / this device was removed": "RD-06", "Settings / devices, a removal is not finished": "RD-07",
     "Settings / device linked alert": "DL-01", "Settings / devices, linked notice": "DL-02", "Settings / remove the new device": "DL-03",
-    "Settings / security and recovery": "SR-01", "Settings / security, hardware key, no password": "SR-02", "Settings / security, system login": "SR-03",
-    "Settings / security, password only": "SR-04", "Settings / check my paper copy": "SR-06", "Settings / paper copy, too short": "SR-07",
-    "Settings / paper copy is right": "SR-08", "Settings / paper copy does not match": "SR-09",
-    "Settings / change password": "CP-01", "Settings / change password, quick change ready": "CP-01b", "Settings / change password, compromised": "CP-02",
+    "Settings / change password, compromised": "CP-02",
     "Settings / what this does and does not do": "CP-02b", "Settings / confirm replacing the keys": "CP-03", "Settings / replacing keys": "CP-04",
     "Settings / replacing keys, closing": "CP-04b", "Settings / replacing keys, with totals": "CP-04c", "Settings / password and keys changed": "CP-05",
-    "Settings / password changed": "CP-06", "Settings / change password, current password did not unlock": "CP-07", "Settings / change password, not enough free memory": "CP-07b",
-    "Settings / change password, key store unavailable": "CP-07c", "Settings / change password, new passwords differ": "CP-08",
     "Settings / change password, not enough free space": "CP-09", "Settings / replacing keys, stopped": "CP-10",
-    "Settings / if your seed may be exposed": "SE-01", "Settings / if your seed may be exposed, lower part": "SE-01-scrolled", "Settings / node": "ND-01",
+    "Settings / if your seed may be exposed": "SE-01", "Settings / if your seed may be exposed, lower part": "SE-01-scrolled",
     "Phone / protect this device": "CAM-03", "Phone / recovery seed": "CAM-05", "Phone / check your notes": "CAM-06", "Phone / unlock": "ULM-01",
     "Phone / unlock, password did not unlock": "ULM-02", "Phone / unlock, key store unavailable": "ULM-03", "Phone / unlock, device key lost": "ULM-04",
     "Phone / unlock, unexpected key store result": "ULM-05", "Phone / restore, empty": "ULM-06", "Phone / link, code shown": "LNM-01", "Phone / link, safety number": "LNM-02",
@@ -183,11 +181,6 @@ IDS = {
     "Phone / devices, linked notice": "DLM-02", "Phone / device linked alert": "DLM-01", "Phone / remove, confirm with presence": "DLM-03",
     "Phone / security and recovery": "SRM-01", "Phone / change password": "CPM-01", "Phone / replacing keys": "CPM-04", "Phone / if your seed may be exposed": "SEM-01",
     "Phone / my account": "PFM-01", "Phone / seed, cancel setup": "CAM-09",
-    "Profile / edit your profile": "PF-06", "Profile / picture too large": "PF-06b", "Profile / your username": "PF-07", "Profile / username, not allowed": "PF-07b",
-    "Profile / username, kept for the app": "PF-07c", "Profile / username, looks like an email or phone number": "PF-07d", "Profile / username, changed too recently": "PF-07e",
-    "Profile / publish in a network": "PF-08", "Profile / publishing": "PF-08b", "Profile / username published": "PF-08c", "Profile / username, name has no room": "PF-09",
-    "Profile / username, limit of this network": "PF-09b", "Profile / username, network full": "PF-09c", "Profile / username, node limit": "PF-09d",
-    "Profile / username, not accepted": "PF-09e", "Profile / username, newer version held": "PF-09f", "Profile / rename not finished": "PF-09g",
     "Profile / popover": "PF-02", "Profile / popover, no pictures": "PF-02b", "Profile / full profile": "PF-03", "Profile / image sizes": "PF-05",
     "Phone / edit your profile": "PFM-06", "Phone / full profile": "PFM-02", "Phone / security and recovery, lower part": "SRM-01-scrolled",
 }
@@ -211,18 +204,18 @@ def first_run():
                    F("Choices", btn("Create a new account", w="fill"), btn("I already have an account", "neutral", w="fill"), d="v", w="fill", gap=10), w=460)
     have = gate("First run / I already have an account", T("Add your account to this device", "title", w="fill"), body("Choose how to bring your account here."),
                 choice("device", "Link with another device", "Scan a code with a device where you are already signed in. Nothing to type."),
-                choice("key", "Restore with your recovery seed", "Use the 64 characters you wrote down when you made your account. Choose this if you no longer have another device."),
+                choice("key", "Restore with your recovery seed", SEED_WORDS["first-run-existing-restore-text"]),
                 foot(btn("Back", "ghost"), SP()))
     node = gate("First run / choose a node", step(1), T("Choose a node", "title", w="fill"),
-                body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later."),
-                field("Node address", "Paste the address you were given", "empty", "The owner of the node can give you the address or a QR code."),
+                body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later."),
+                field("Node name and port", "mynode.example.org:2049", "empty", "The owner of the node can give you the name and port. You can also paste the long address with the node ID."),
                 F("Found", T("Found on your network", "support/strong", "text/2"),
                   F("Node", IC("server", 20, "teal"), T("Home node on 192.168.1.20", "body/strong"), w="fill", pad=(14, 16), gap=12, cross="center", r="radius/sm", stroke="border/strong"), d="v", w="fill", gap=6),
                 foot(btn("Back", "ghost"), btn("Connect")))
     refused = gate("First run / node refuses new accounts", step(1), T("Choose a node", "title", w="fill"),
                    note("The owner of the node has turned off new accounts. Choose another node to create your account. You can still add this node afterwards.",
                         "This node does not accept new accounts", "warn"),
-                   field("Node address", "node.example.org:4001", "filled", "The owner of the node can give you the address or a QR code."),
+                   field("Node name and port", "mynode.example.org:2049", "filled", "The owner of the node can give you the name and port. You can also paste the long address with the node ID."),
                    foot(btn("Back", "ghost"), btn("Choose another node")))
     protect = gate("First run / protect this device", step(2), T("Protect this device", "title", w="fill"), F("Level", chip("Hardware-protected", "ok", "shield"), w="fill"),
                    body("A key in this computer's security chip protects your data, so it cannot be opened on another computer. A password adds a second lock."),
@@ -235,29 +228,29 @@ def first_run():
     hidden = gate("First run / recovery seed, before", step(3), T("Your recovery seed", "title", w="fill"),
                   body("This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can."),
                   bullets("Find a private place. Anyone who sees the seed can take over your account.",
-                          "Have a pen and paper ready. You will write down 16 groups of 4 characters.", "You will see the seed once. It cannot be shown again."),
+                          SEED_WORDS["first-run-seed-gate-point-paper"], "You will see the seed once. It cannot be shown again."),
                   foot(btn("Cancel setup", "ghost"), btn("Show my seed")))
     seed = gate("First run / recovery seed, shown", step(3), T("Your recovery seed", "title", w="fill"),
-                body("Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase."), seed_grid(),
+                body("Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase."), body(SEED_WORDS["first-run-seed-check-letters"], style="support"), seed_grid(),
                 T("0 is the number zero and o is a letter. 1 is the number one and l is a letter.", "support", "text/2", w="fill"),
                 note("Do not take a photo or screenshot, and do not save it in a file, an email or a cloud note. Anyone who has these characters has your account.", "Keep it offline", "warn"),
                 check("I have written down all 16 groups in order. I know this screen cannot be shown again.", True),
                 foot(btn("Cancel setup", "ghost"), btn("Continue")), w=600)
     notes = gate("First run / check your notes", step(4), T("Check your notes", "title", w="fill"), body("Type group 7 of the seed you wrote down. The seed is not shown again."),
-                 field("Group 7", "3my6", "focus", "4 letters or digits. Capital letters are fine."),
+                 field("Group 7", "hgc4", "focus", SEED_WORDS["first-run-check-answer-help"]),
                  note("That seed is discarded and you get a new one to write down. Nothing is saved from it.", "If it does not match, you start again", "warn"),
                  foot(btn("Start again with a new seed", "ghost"), btn("Check")))
     wrong = gate("First run / group did not match", step(4), T("That group did not match", "title", w="fill"),
                  note("It cannot be used. Throw away the notes you made for it, because they will not work. We will show you a new seed.", "That seed is discarded", "danger"),
                  foot(btn("Cancel setup", "ghost"), btn("Show a new seed")))
-    you = gate("First run / how people see you", step(5), F("Head", T("How people see you", "title", w="fill"), T("You can change all of this later in My account.", "body", "text/2"), d="v", w="fill"),
+    you = gate("First run / how people see you", step(5), F("Head", T("How people see you", "title", w="fill"), T(USERNAME["first-run-names-body"][0], "body", "text/2", w="fill"), d="v", w="fill"),
                field("Display name", "Sam Rivera", "filled", "Anything you like. It does not have to be unique."),
                field("Username", "sam", "focus", "Lowercase letters, numbers, dot and underscore."),
                note(HANDLE_NOTE, "Your full username is sam#4HTD-9P2K-XW6M-R3QA"),
                F("Find me", T("Who can find you in the Public network", "support/strong", "text/2", w="fill"),
                  T("You choose this for each network. A network you join later starts as not published.", "support", "text/3", w="fill"),
-                 radio("Do not publish a username here", "People can still add you with a link or QR code.", True),
-                 radio("Only with my full username, link or QR code", "You decide who gets it."),
+                 radio("Do not publish a username here", "People can still add you with your contact card.", True),
+                 radio("Only with my full username", "You decide who gets it."),
                  radio("People can find me by name", "Anyone searching for “sam” in the Public network finds you."), d="v", w="fill", gap=8),
                foot(SP(), btn("Done")))
     ready = gate("First run / account ready", done_mark(), T("Your account is ready", "title", w="fill"),
@@ -274,7 +267,10 @@ def unlock_card(name, *kids, level=("Hardware-protected", "ok", "shield")):
                 F("Level", chip(*level), w="fill", main="center"), *kids, w=460)
 
 
+# The two written forms of the same seed: 64 characters, and 80 with the check letter after each group.
 SEED_TEXT = " ".join(SEED[:8]) + "\n" + " ".join(SEED[8:])
+SEED_CHECKED = [group + letter for group, letter in zip(SEED, SEED_CHECKS)]
+SEED_CHECKED_TEXT = "\n".join(" ".join(SEED_CHECKED[i:i + 6]) for i in (0, 6, 12))
 
 
 def unlock_screens():
@@ -289,13 +285,13 @@ def unlock_screens():
                            level=("Hardware key, no password", "ok", "shield"))
     lost = gate("Unlock / device key lost", T("The device key is unavailable", "title", w="fill"),
                 note("This computer no longer has the key that protects your data. This can happen if the security chip was reset or your data was moved here from another computer.", kind="danger"),
-                body("Nothing was deleted. Restore your account from your recovery seed. Restoring creates a new profile next to the old one."),
+                body("Nothing was deleted."),
                 F("Choices", btn("Restore from seed", w="fill"), btn("Link with another device", "neutral", w="fill"), d="v", w="fill", gap=10))
     typed = gate("Restore / type your seed, shown", T("Restore from your recovery seed", "title", w="fill"),
-                 body("Type or paste the 64 characters you wrote down. Spaces, dashes and capital letters are fine."), area("Recovery seed", SEED_TEXT, reveal="Hide"),
+                 body(SEED_WORDS["restore-seed-body"]), area("Recovery seed", SEED_CHECKED_TEXT, lines=3, reveal="Hide"),
                  note("Restoring creates a new profile on this device. Nothing is deleted."), foot(btn("Back", "ghost"), btn("Continue")), w=640)
     short = gate("Restore / too short", T("Restore from your recovery seed", "title", w="fill"),
-                 body("Type or paste the 64 characters you wrote down. Spaces, dashes and capital letters are fine."),
+                 body(SEED_WORDS["restore-seed-body"]),
                  area("Recovery seed", " ".join(SEED[:8]) + "\n" + " ".join(SEED[8:13]), "That seed is too short. Check that you typed all 16 groups.", "error", reveal="Show"),
                  foot(btn("Back", "ghost"), btn("Continue", state="disabled")), w=640)
     mine = gate("Restore / is this your account", T("Is this your account?", "title", w="fill"),
@@ -306,8 +302,8 @@ def unlock_screens():
                 note("The nodes you can reach have no account for it. A typo gives a different but valid account, so check the seed against your notes. If this account is new on this network, you can continue.", kind="warn"),
                 code_box("Account number", ACCOUNT), foot(btn("Continue anyway", "ghost"), btn("Check the seed")))
     busy = gate("Restore / recovering", T("Recovering your account", "title", w="fill"), body("Getting your account and history from the network. This can take a few minutes."), progress())
-    done = gate("Restore / done", done_mark(), T("Your account is restored", "title", w="fill"), body("Your account is now on this device. The old profile is still stored on this computer."),
-                foot(btn("Remove the old data from this device", "ghost"), btn("Open Pigeon Swarm")))
+    done = gate("Restore / done", done_mark(), T("Your account is restored", "title", w="fill"), body("Your account is now on this device."),
+                foot(SP(), btn("Open Pigeon Swarm")))
     return place([unlock, wrong, presence, lost, typed, short, mine, none, busy, done])
 
 
@@ -356,7 +352,7 @@ def link_screens():
 
 
 # ---------------------------------------------------------------- settings
-NAV = ("My account", "Devices", "Security and recovery", "Privacy", "My networks", "Node")
+NAV = ("My account", "Devices", "Security and recovery", "Privacy", "My networks", "Nodes")
 
 
 def nav(active):
@@ -369,7 +365,8 @@ def nav(active):
 
 def tier_banner(w="fill"):
     """The banner a device with no key store shows under the title bar on every screen. It cannot be closed."""
-    return note("Your data depends on your password alone. Use a long password.", "No hardware or system key store", "warn", w=w)
+    title, text = (SECURITY_REUSED[f"first-run-notice-password-only-banner-{part}"][0] for part in ("title", "text"))
+    return note(text, title, "warn", w=w)
 
 
 def with_tier(frame):
@@ -420,19 +417,14 @@ def seed_link(w=None):
     return btn(SEED_LINK, "link", w=w)
 
 
-def devices_page(new=False):
+def devices_page(new=False, waits=None):
+    """`waits`: why the removal of a device is not finished, as plain text above the list."""
     return [F("Title", T("Devices", "title", w="fill"), SP(), btn("Link a device", glyph="plus"), w="fill", cross="center"),
             body("These devices can use your account. Each one keeps its key in a different way."),
-            note(LINKED_TEXT, "Tablet was linked to your account", "warn") if new else None, *device_list(new)]
+            note(LINKED_TEXT, "Tablet was linked to your account", "warn") if new else None, body(waits) if waits else None, *device_list(new)]
 
 
 def settings_screens():
-    account = shell("Settings / my account", "My account", T("My account", "title", w="fill"),
-                    F("Profile", card_top(ME, 600, 200, 96, ring="bg/chat"),
-                      F("Who", F("Words", T("Sam Rivera", "heading"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/3"), d="v", w="fill"),
-                        btn("Edit profile", "neutral"), w="fill", gap=16, cross="center"), d="v", w="fill", gap=14),
-                    body("Coffee, long walks, slow replies."), code_box("Account number", ACCOUNT, "Write this number on the same paper as your seed."),
-                    note("Taller Barro gets your new picture when one of your devices reaches it.", "Profile updated in 2 of 3 networks", "warn", "clock"))
     devices = shell("Settings / devices", "Devices", *devices_page())
     alert = shell("Settings / device linked alert", "Devices", *devices_page(True),
                   overlay=over(modal("Linked alert", note("Tablet can now send and receive messages as you. Linked 5 minutes ago. If this wasn't you, remove it now.", kind="warn"),
@@ -450,41 +442,17 @@ def settings_screens():
     gone = gate("Settings / this device was removed", T("This device was removed from your account", "title", w="fill"),
                 body("Your contacts no longer accept messages from this device. To use your account here again, link this device again or restore from your recovery seed."),
                 F("Choices", btn("Link this device again", w="fill"), btn("Restore from seed", "neutral", w="fill"), d="v", w="fill", gap=10))
-    security = shell("Settings / security and recovery", "Security and recovery", T("Security and recovery", "title", w="fill"), body("Keep your account safe, and know how to get it back."),
-                     card("Password", body("You type your password each time you open Pigeon Swarm. A new password applies to this device only.", style="support"),
-                          F("Do", btn("Change password", "neutral", True))),
-                     card("How this device is protected", F("Level", chip("Hardware-protected", "ok", "shield")),
-                          body("A key in this computer's security chip protects your data, so it cannot be opened on another computer. A password adds a second lock.", style="support"),
-                          body(CAPTURE, style="support")),
-                     card("Devices", body("Removing a device does not lock out someone who already unlocked it. " + ONLY_NEW, style="support"), F("Do", btn("Manage devices", "neutral", True))),
-                     card("Recovery seed and account number",
-                          body("You saw your recovery seed once, when you made your account. It is the only way to get your account back if you lose all your devices, and it cannot be shown again. We cannot recover it for you, and nobody else can.", style="support"),
-                          body("Keep your paper copy somewhere safe and offline. Anyone who sees it can take over your account.", style="support"),
-                          F("Row", T("Account number", "support", "text/2"), T(ACCOUNT, "code/small"), SP(), btn("Check my paper copy", "neutral", True), w="fill", gap=10, cross="center")),
-                     card("If your account may be exposed",
-                          body("If someone may have seen your recovery seed, or you do not know a device that has your account, changing your password does not help. Only a new account with a new seed protects you. It does not stop them using the old one.", style="support"),
-                          F("Do", btn("What to do if your seed may be exposed", "neutral", True))), height=1110)
-    paper = shell("Settings / check my paper copy", "Security and recovery", T("Check your paper copy", "title", w="fill"),
-                  body("Type all 64 characters you wrote down. Spaces, dashes and capital letters are fine. Nothing is changed and nothing leaves this device."),
-                  area("Recovery seed", SEED_TEXT, reveal="Show"), foot(btn("Back", "ghost"), btn("Check")))
-    paper_ok = shell("Settings / paper copy is right", "Security and recovery", done_mark(), T("Your paper copy is right", "title", w="fill"),
-                     body("The seed you typed gives the account number below, the same as this account. It was cleared from this screen."), code_box("Account number", ACCOUNT),
-                     foot(SP(), btn("Done")))
-    paper_no = shell("Settings / paper copy does not match", "Security and recovery", T("Check your paper copy", "title", w="fill"),
-                     note("The seed you typed gives a different account number. Check your paper copy against your notes and type it again. Nothing was changed, and the seed you typed was cleared.",
-                          "That is not the seed of this account", "danger"),
-                     area("Recovery seed", "16 groups of 4 characters", state="default", reveal="Show"), foot(btn("Back", "ghost"), btn("Check", state="disabled")))
-    form = lambda ticked: [T("Change password", "title", w="fill"), body("Choose a new password for this device. Your recovery seed does not change."),
+    # Replacing the keys (`CP-02` to `CP-05`, `CP-09` to `CP-12b`) is a later design: the app only changes the password, `password_pages.py`.
+    form = lambda: [T("Change password", "title", w="fill"), body("Choose a new password for this device. Your recovery seed does not change."),
                            field("Current password", "•••••••••••••", "filled"), field("New password", "•••••••••••••••••", "filled"),
-                           field("Repeat new password", "•••••••••••••••••", "focus" if not ticked else "filled"),
-                           check("I think my account was compromised", ticked),
+                           field("Repeat new password", "•••••••••••••••••", "filled"),
+                           check("I think my account was compromised", True),
                            T("Tick it if someone may have copied your key file or learned your password.", "support", "text/3", w="fill")]
-    change = shell("Settings / change password", "Security and recovery", *form(False), foot(btn("Back", "ghost"), btn("Change password")))
-    rotate = shell("Settings / change password, compromised", "Security and recovery", *form(True),
+    rotate = shell("Settings / change password, compromised", "Security and recovery", *form(),
                    note("Everything on this device is encrypted again with new keys. This can take a few seconds to several minutes. An old copy of your key file then stops working.",
                         "Replacing the keys takes longer", "warn"),
                    foot(btn("Back", "ghost"), btn("Replace keys and change password")))
-    sure = shell("Settings / confirm replacing the keys", "Security and recovery", *form(True),
+    sure = shell("Settings / confirm replacing the keys", "Security and recovery", *form(),
                  overlay=over(modal("Confirm dialog", body("Everything stored on this device will be encrypted again. This can take from a few seconds to several minutes. Keep Pigeon Swarm open until it finishes. You cannot cancel once it starts."),
                                     note(LIMITS, "What this does not do"), note(SEED_EXPOSED, kind="warn"), seed_link("fill"),
                                     title="Replace your keys and change your password?", foot=[SP(), btn("Cancel", "neutral", state="focus"), btn("Replace keys and change password")])))
@@ -500,9 +468,6 @@ def settings_screens():
                          "What this does not do"),
                     note("Replacing keys does not help. Only a new account with a new seed protects you. It does not stop someone who has the seed using the old one.",
                          "If someone may have seen your recovery seed", "warn"), foot(SP(), btn("Done")))
-    quick = shell("Settings / password changed", "Security and recovery", done_mark(), T("Your password was changed", "title", w="fill"),
-                  body("Use your new password the next time you open Pigeon Swarm. Your keys were not replaced, and your other devices keep their own passwords."),
-                  T("If you think your account was compromised, change your password again and tick “I think my account was compromised”.", "support", "text/3", w="fill"), foot(SP(), btn("Done")))
     lost = lambda t, b: F(t, T(t, "body/strong", w="fill"), T(b, "support", "text/2", w="fill"), d="v", w="fill", gap=4, pad=(12, 14), r="radius/sm", fill="bg/field")
     exposed = shell("Settings / if your seed may be exposed", "Security and recovery", T("If your recovery seed may be exposed", "title", w="fill"),
                     note("Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
@@ -514,15 +479,9 @@ def settings_screens():
                     F("Lost", lost("Your contacts", "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do."), lost("Your history", "No messages carry over. Your new account starts empty."),
                       lost("Your communities", "You join each one again from scratch, with a new invite."), w="fill", gap=10),
                     foot(btn("Close", "ghost"), btn("Create a new account")), width=820)
-    node = shell("Settings / node", "Node", T("Node", "title", w="fill"),
-                 body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later."),
-                 card("Home node", F("Level", chip("Connected"), chip("Found on your network", "line", "server"), gap=8),
-                      facts(("Address", "192.168.1.20:4001"), ("Carries messages for", "3 networks"), ("Last answered", "just now")),
-                      F("Do", btn("Use another node", "neutral", True), todo("node-change"), gap=10, cross="center")),
-                 note("Using another node does not change your account or your recovery seed.", "Your account stays yours"))
     networks = networks_screen()
     networks[0]["kids"][0] = nav("My networks")
-    return place([account, devices, alert, remove, removed, gone, security, paper, paper_ok, paper_no, change, rotate, sure, working, changed, quick, exposed, node] + networks)
+    return place([devices, alert, remove, removed, gone, rotate, sure, working, changed, exposed] + networks)
 
 
 # ---------------------------------------------------------------- phone
@@ -540,20 +499,21 @@ def plain_bar(title):
     return F("Title bar", T(title, "name", w="fill"), w="fill", h=56, pad=(0, 20), gap=8, cross="center")
 
 
-def phone_page(*kids):
-    return F("Body", *kids, d="v", w="fill", h="fill", gap=14, pad=(8, 20, 34, 20))
+def phone_page(*kids, gap=14):
+    return F("Body", *kids, d="v", w="fill", h="fill", gap=gap, pad=(8, 20, 34, 20))
 
 
 def phone_screens():
     back, page = back_bar, phone_page
     protect = [back("Step 2 of 5"), page(T("Protect this device", "title", w="fill"), F("Level", chip("Hardware-protected", "ok", "shield"), w="fill"),
                                          body("A key in this device's security chip protects your data. A password is required on this device."), *password_pair(), SP(d="v"), btn("Continue", w="fill"))]
-    grid = seed_grid()
-    seed = [step_bar("Step 3 of 5"), page(T("Your recovery seed", "heading"), T("Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.", "support", "text/2", w="fill"), grid,
+    grid = seed_grid(side=6)
+    seed = [step_bar("Step 3 of 5"), page(T("Your recovery seed", "heading"), T("Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.", "support", "text/2", w="fill"),
+                                          T(SEED_WORDS["first-run-seed-check-letters"], "support", "text/2", w="fill"), grid,
                                           note("Do not take a photo or screenshot, and do not save it in a file, an email or a cloud note. Anyone who has these characters has your account.", "Keep it offline", "warn"),
-                                          check("I have written down all 16 groups in order. I know this screen cannot be shown again.", True), btn("Continue", w="fill"))]
+                                          check("I have written down all 16 groups in order. I know this screen cannot be shown again.", True), btn("Continue", w="fill"), gap=10)]
     notes = [step_bar("Step 4 of 5"), page(T("Check your notes", "title", w="fill"), body("Type group 7 of the seed you wrote down. The seed is not shown again."),
-                                       field("Group 7", "3my6", "focus", "4 letters or digits. Capital letters are fine."),
+                                       field("Group 7", "hgc4", "focus", SEED_WORDS["first-run-check-answer-help"]),
                                        note("That seed is discarded and you get a new one to write down. Nothing is saved from it.", "If it does not match, you start again", "warn"),
                                        SP(d="v"), btn("Check", w="fill"), btn("Start again with a new seed", "ghost", w="fill"))]
     unlock = [F("Unlock", SP(d="v"), IMG(LOGO, 96, 96, name="Logo", mode="fit"), T("Unlock Pigeon Swarm", "title", w="fill", align="center"), chip("Hardware-protected", "ok", "shield"),

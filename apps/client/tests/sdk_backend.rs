@@ -1043,6 +1043,22 @@ fn a_node_that_takes_no_new_account_is_named_as_closed_at_the_first_send() {
 }
 
 #[test]
+fn a_node_with_no_room_for_accounts_is_named_as_full_at_the_first_send() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::Refuses(ErrorCode::QuotaExceeded));
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    create_with(&backend);
+    assert_eq!(
+        block_on(backend.publish(&node_of())),
+        Err(PublishFailure {
+            fault: PublishFault::NodeFull,
+            left: AfterPublish::Unfinished(not_confirmed()),
+        })
+    );
+    backend.shut_down();
+}
+
+#[test]
 fn each_failed_send_after_a_restart_names_its_cause_and_the_account_can_be_sent_again() {
     let dir = folder();
     let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
@@ -1063,6 +1079,10 @@ fn each_failed_send_after_a_restart_names_its_cause_and_the_account_can_be_sent_
         (
             Answers::Refuses(ErrorCode::RegistrationClosed),
             PublishFault::RegistrationClosed,
+        ),
+        (
+            Answers::Refuses(ErrorCode::QuotaExceeded),
+            PublishFault::NodeFull,
         ),
         (Answers::OtherRecords, PublishFault::NotServedBack),
     ] {

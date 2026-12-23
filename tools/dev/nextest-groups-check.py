@@ -176,13 +176,6 @@ class Unit:
             return f"{self.package} binary {self.binary} ({self.source})"
         return f"{self.package} unit tests in module '{self.module}' ({self.source})"
 
-    def test_name(self) -> str | None:
-        """A representative test name of a unit module, None for a binary."""
-        if self.module is None:
-            return None
-        # The inline module is `tests`; a separate test file's name is its path.
-        return f"{self.module}::a_test" if self.module else "a_test"
-
 
 # The binary a per-crate test merge produces: `tests/it/main.rs`
 # whose top-level modules are the old integration binaries. Only this name is split

@@ -4,7 +4,7 @@
 //! (ADR 0030 section 3). The node is the honest double of `far_future`, which refuses an expired
 //! record and serves what it holds, or the scripted one where a test fixes the answer.
 
-use pigeon_core::handle_publication::{held_entries_from, sign_step};
+use pigeon_core::handle_publication::held_entries_from;
 use pigeon_proto::directory::HandleRefusedStep;
 use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, SignedHandleEntry};
 use pigeon_store::own_handles::PendingStep;
@@ -16,10 +16,6 @@ use super::*;
 const STATE_1: PublicationState = PublicationState::NotPublished;
 const STATE_2: PublicationState = PublicationState::FullHandleOnly;
 const STATE_3: PublicationState = PublicationState::FindableByName;
-const FULL: IndexKeys = IndexKeys {
-    full_handle: true,
-    name: false,
-};
 const TIME: HandlePublishOutcome = HandlePublishOutcome::Refused(HandleRefusedStep::Time);
 const STALE: HandlePublishOutcome = HandlePublishOutcome::Stale { current: 7 };
 
@@ -64,14 +60,10 @@ impl Scene {
         self.own().unwrap().current().unwrap().held()
     }
 
-    /// A record of `alice` that another device of the account signed as `version` at `NOW`.
-    fn of_another_device(&self, kind: HandleKind, version: u64) -> Vec<u8> {
-        let step = HandleStep {
-            kind,
-            name: name("alice"),
-            keys: BOTH,
-        };
-        sign_step(&self.account, &step, &network(), version, NOW).unwrap()
+    /// A record of `alice` for the key of `index` that another device of the account signed as
+    /// `version` at `NOW`.
+    fn of_another_device(&self, kind: HandleKind, index: IndexKind, version: u64) -> Vec<u8> {
+        self.signed_for(kind, index, version, NOW)
     }
 }
 
@@ -212,13 +204,17 @@ fn narrowing_over_a_kept_entry_never_sends_it_under_the_name_key() {
 fn a_withdrawal_answered_stale_is_followed_by_no_entry() {
     let (scene, mut node) = published(STATE_3);
     let (full, by_name) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 7);
-    node.plant(IndexKind::FullHandle, full, newer.clone());
-    node.plant(IndexKind::Name, by_name, newer);
+    for (index, key) in [(IndexKind::FullHandle, full), (IndexKind::Name, by_name)] {
+        node.plant(
+            index,
+            key,
+            scene.of_another_device(HandleKind::Entry, index, 7),
+        );
+    }
 
     let refused = block_on(scene.publish(&mut node, &wanted("alice", STATE_1)));
 
-    let Err(UsernameError::NodeRefused { held, refused }) = refused else {
+    let Err(UsernameError::NodeRefused { held, refused, .. }) = refused else {
         panic!("not a refusal: {refused:?}");
     };
     assert_eq!((held, refused.len()), (IndexKeys::NONE, 2));
@@ -325,8 +321,8 @@ fn a_withdrawal_is_done_when_the_node_serves_no_entry_whatever_it_answered() {
         scene.move_clock(60);
         if answer == STALE {
             let (full, by_name) = scene.keys_of("alice");
-            for key in [full, by_name] {
-                let withdrawn = scene.of_another_device(HandleKind::Withdrawal, 7);
+            for (index, key) in [(IndexKind::FullHandle, full), (IndexKind::Name, by_name)] {
+                let withdrawn = scene.of_another_device(HandleKind::Withdrawal, index, 7);
                 node.served.insert(key, vec![withdrawn]);
             }
         }
@@ -385,13 +381,18 @@ fn a_withdrawal_refused_over_a_served_entry_stays_as_signed_and_is_sent_again() 
         );
         block_on(scene.renew_now(&mut node)).unwrap();
 
-        let signed = &node.sent[asked].2;
+        let step = kept.pending().unwrap();
+        let full = step.next_unsent().unwrap();
+        let rest = step.without(FULL).unwrap();
+        let by_name = rest.next_unsent().unwrap();
+        let sent: Vec<(IndexKind, &[u8])> = node.sent[asked..]
+            .iter()
+            .map(|(kind, _, record)| (*kind, record.as_slice()))
+            .collect();
         assert!(
-            node.sent[asked..]
-                .iter()
-                .all(|(.., record)| record == signed)
+            sent == [full, full, full, by_name],
+            "{answer:?}: each key gets its own kept bytes"
         );
-        assert_eq!(node.sent.len(), asked + 4, "{answer:?}");
         assert_eq!(scene.own().unwrap().last_version(), 2, "{answer:?}");
         assert_eq!(scene.held(), IndexKeys::NONE, "{answer:?}");
     }
@@ -509,29 +510,94 @@ fn a_kept_withdrawal_whose_time_is_over_is_signed_again_only_when_the_time_is_wh
 }
 
 #[test]
-fn the_newest_record_of_the_own_account_decides_whether_an_entry_is_served() {
+fn the_newest_record_of_the_own_account_for_the_read_key_decides_whether_an_entry_is_served() {
+    use IndexKind::{FullHandle, Name};
     let scene = Scene::new();
     let own = *scene.account.account_id().unwrap().as_bytes();
-    let entry = |version| scene.of_another_device(HandleKind::Entry, version);
-    let withdrawal = |version| scene.of_another_device(HandleKind::Withdrawal, version);
-    let junk = b"no record".to_vec();
-    for (served, version) in [
-        (vec![], None),
-        (vec![junk.clone()], None),
-        (vec![junk, entry(1)], Some(1)),
-        (vec![entry(1), withdrawal(2)], None),
-        (vec![withdrawal(2), entry(1)], None),
-        (vec![withdrawal(2), entry(3)], Some(3)),
-        (vec![withdrawal(2), entry(2)], Some(2)),
-        (vec![entry(2), withdrawal(2)], Some(2)),
-    ] {
-        let expected = version.map(|version| ServedEntry {
-            version,
-            published_at: NOW,
-        });
-        assert_eq!(served_entry_of(&served, &own), expected);
-        assert_eq!(served_entry_of(&served, &[7; 32]), None, "another account");
+    for (index, other) in [(FullHandle, Name), (Name, FullHandle)] {
+        let entry = |version| scene.of_another_device(HandleKind::Entry, index, version);
+        let withdrawal = |version| scene.of_another_device(HandleKind::Withdrawal, index, version);
+        let copied = |kind, version| scene.of_another_device(kind, other, version);
+        let junk = b"no record".to_vec();
+        for (case, (served, version)) in [
+            (vec![], None),
+            (vec![junk.clone()], None),
+            (vec![junk, entry(1)], Some(1)),
+            (vec![entry(1), withdrawal(2)], None),
+            (vec![withdrawal(2), entry(1)], None),
+            (vec![withdrawal(2), entry(3)], Some(3)),
+            (vec![withdrawal(2), entry(2)], Some(2)),
+            (vec![entry(2), withdrawal(2)], Some(2)),
+            // A record that is signed for the other key counts for nothing here.
+            (vec![copied(HandleKind::Entry, 9)], None),
+            (vec![withdrawal(2), copied(HandleKind::Entry, 9)], None),
+            (vec![entry(1), copied(HandleKind::Withdrawal, 9)], Some(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expected = version.map(|version| ServedEntry {
+                version,
+                published_at: NOW,
+            });
+            assert_eq!(
+                served_entry_of(&served, index, &own),
+                expected,
+                "case {case} under {index:?}"
+            );
+            assert_eq!(
+                served_entry_of(&served, index, &[7; 32]),
+                None,
+                "another account"
+            );
+        }
     }
+}
+
+/// A node that does not take the withdrawal of a key and serves there only what is signed for the
+/// other key: nobody finds the account by that, so nothing is left to withdraw.
+#[test]
+fn a_refused_withdrawal_is_settled_when_only_a_copy_of_the_other_key_is_served() {
+    use IndexKind::{FullHandle, Name};
+    for (published_as, wanted_as, index, other) in [
+        (STATE_2, STATE_1, FullHandle, Name),
+        (STATE_3, STATE_2, Name, FullHandle),
+    ] {
+        for answer in NOT_TAKEN {
+            let scene = Scene::new();
+            let mut node = Node::default();
+            block_on(scene.publish(&mut node, &wanted("alice", published_as))).unwrap();
+            let (full, by_name) = scene.keys_of("alice");
+            let key = if index == Name { by_name } else { full };
+            let copy = scene.of_another_device(HandleKind::Entry, other, 1);
+            node.served.insert(key, vec![copy]);
+            node.answers = [answer].into();
+
+            let outcome = block_on(scene.publish(&mut node, &wanted("alice", wanted_as)));
+
+            assert_eq!(
+                outcome.ok(),
+                Some(UsernameOutcome::Published { results: vec![] }),
+                "{index:?} {answer:?}"
+            );
+            assert!(scene.own().unwrap().pending().is_none());
+            assert_eq!(scene.found(), wanted_as, "{index:?} {answer:?}");
+        }
+    }
+}
+
+/// Taking a name back under both keys is one version: one withdrawal for each key.
+#[test]
+fn a_withdrawal_of_both_keys_signs_one_record_for_each_key_as_one_version() {
+    let (scene, mut node) = published(STATE_3);
+    let asked = node.sent.len();
+
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_1))).unwrap();
+
+    assert_eq!(
+        scene.signed_per_key(&node.sent[asked..], NOW),
+        [(HandleKind::Withdrawal, 2, NOW); 2]
+    );
 }
 
 #[test]
@@ -619,8 +685,13 @@ fn scene_in_row(choice: PublicationState, held: IndexKeys, kept: bool) -> Scene 
     let scene = Scene::new();
     let row = HeldName::new(name("alice"), choice, held).unwrap();
     let pending = kept.then(|| {
-        let record = scene.of_another_device(HandleKind::Withdrawal, 2);
-        PendingStep::new(HandleKind::Withdrawal, row.unwanted(), record, Some(NOW)).unwrap()
+        let records = row
+            .unwanted()
+            .kinds()
+            .into_iter()
+            .map(|index| scene.of_another_device(HandleKind::Withdrawal, index, 2))
+            .collect();
+        PendingStep::new(records, Some(NOW)).unwrap()
     });
     let entries_from = held_entries_from(&row, Some(NOW));
     let own = OwnHandle::new(Some(row), Some(NOW), 2, pending)
@@ -773,7 +844,7 @@ fn a_reserved_name_is_refused_before_a_withdrawal_is_signed() {
 fn a_renewal_answered_stale_over_a_served_entry_stays_found_and_can_be_withdrawn() {
     let (scene, mut node) = published(STATE_2);
     let (full, _) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 2);
+    let newer = scene.of_another_device(HandleKind::Entry, IndexKind::FullHandle, 2);
     node.plant(IndexKind::FullHandle, full, newer);
     pass(&scene, &mut node, 61 * DAY);
 
@@ -799,7 +870,7 @@ fn a_renewal_answered_stale_over_a_served_entry_stays_found_and_can_be_withdrawn
 fn publishing_again_answered_stale_keeps_the_key_held() {
     let (scene, mut node) = published(STATE_2);
     let (full, _) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 7);
+    let newer = scene.of_another_device(HandleKind::Entry, IndexKind::FullHandle, 7);
     node.plant(IndexKind::FullHandle, full, newer);
     assert_refused(&block_on(
         scene.publish(&mut node, &wanted("alice", STATE_1)),
@@ -825,7 +896,7 @@ fn publishing_again_answered_stale_keeps_the_key_held() {
 fn a_full_handle_answered_stale_ends_the_step_and_both_keys_can_be_withdrawn() {
     let (scene, mut node) = published(STATE_3);
     let (full, _) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 2);
+    let newer = scene.of_another_device(HandleKind::Entry, IndexKind::FullHandle, 2);
     node.plant(IndexKind::FullHandle, full, newer);
     pass(&scene, &mut node, 61 * DAY);
     let asked = node.sent.len();
@@ -851,7 +922,7 @@ fn a_full_handle_answered_stale_ends_the_step_and_both_keys_can_be_withdrawn() {
 fn a_name_key_answered_stale_stays_held_and_only_the_full_handle_is_renewed() {
     let (scene, mut node) = published(STATE_2);
     let (_, by_name) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 7);
+    let newer = scene.of_another_device(HandleKind::Entry, IndexKind::Name, 7);
     node.plant(IndexKind::Name, by_name, newer);
 
     assert_refused(&block_on(
@@ -870,7 +941,7 @@ fn a_name_key_answered_stale_stays_held_and_only_the_full_handle_is_renewed() {
 fn an_entry_answered_stale_stays_kept_while_the_key_cannot_be_read() {
     let (scene, mut node) = published(STATE_2);
     let (full, _) = scene.keys_of("alice");
-    let newer = scene.of_another_device(HandleKind::Entry, 7);
+    let newer = scene.of_another_device(HandleKind::Entry, IndexKind::FullHandle, 7);
     node.plant(IndexKind::FullHandle, full, newer);
     pass(&scene, &mut node, 61 * DAY);
     node.reads_fail = true;
@@ -893,7 +964,9 @@ fn a_withdrawal_over_an_entry_whose_answer_was_lost_is_not_dated_before_it() {
     assert_lost(&block_on(
         scene.publish(&mut node, &wanted("alice", STATE_2)),
     ));
-    let arrived = scene.own().unwrap().pending().unwrap().record().to_vec();
+    let kept = scene.own().unwrap();
+    let (_, arrived) = kept.pending().unwrap().next_unsent().unwrap();
+    let arrived = arrived.to_vec();
     let (full, _) = scene.keys_of("alice");
     node.plant(IndexKind::FullHandle, full, arrived);
     scene.clock.set_back(Duration::from_secs(230));
@@ -963,7 +1036,7 @@ fn stale_over_an_older_entry_keeps_the_withdrawal_and_signs_no_other() {
 fn stale_over_an_entry_of_the_same_version_ends_the_withdrawal() {
     let (scene, mut node) = published(STATE_2);
     let (full, _) = scene.keys_of("alice");
-    let same_version = scene.of_another_device(HandleKind::Entry, 2);
+    let same_version = scene.of_another_device(HandleKind::Entry, IndexKind::FullHandle, 2);
     node.plant(IndexKind::FullHandle, full, same_version);
 
     assert_refused(&block_on(
@@ -1015,7 +1088,7 @@ fn a_renewal_signed_by_a_clock_an_hour_behind_stays_wanted_and_is_done_once_the_
 fn a_renewal_answered_stale_over_a_withdrawal_of_another_device_is_never_sent_again() {
     let (scene, mut node) = published(STATE_2);
     let (full, _) = scene.keys_of("alice");
-    let withdrawn = scene.of_another_device(HandleKind::Withdrawal, 2);
+    let withdrawn = scene.of_another_device(HandleKind::Withdrawal, IndexKind::FullHandle, 2);
     node.plant(IndexKind::FullHandle, full, withdrawn);
     pass(&scene, &mut node, 61 * DAY);
 

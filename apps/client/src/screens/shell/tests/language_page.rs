@@ -12,7 +12,7 @@ use super::history::{loaded, settings_page, space};
 use super::{Run, held, open_with_two};
 use crate::model::shell::{KeepPage, LanguageNote, Page, Shell};
 use crate::port::chat::ChatBackend;
-use crate::port::doubles::chat::ChatDouble;
+use crate::port::doubles::chat::{ChatCall, ChatDouble};
 use crate::port::first_run::Tier;
 use crate::port::language::{LanguageStore, NotKept};
 use crate::screens::shell::handlers::ShellControl;
@@ -67,6 +67,7 @@ fn run_with(start: Shell, store: &Rc<Store>) -> Run {
         page,
         chat,
         seen,
+        shell: Rc::default(),
         locked: Rc::default(),
     }
 }
@@ -163,6 +164,26 @@ fn a_choice_that_cannot_be_written_keeps_the_language_and_says_so() {
         run.model().settings.expect("open").language,
         LanguageNote::NotChanged
     );
+}
+
+#[test]
+fn a_read_of_the_chats_that_is_due_starts_with_the_choice_and_is_answered() {
+    for works in [true, false] {
+        let mut start = language_page(LanguageNote::None);
+        start.chats.due = true;
+        let mut run = run_with(start, &store(works));
+        assert!(run.press(ShellControl::ChooseSpanish));
+        run.page.redraw();
+        let reads = run
+            .chat
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, ChatCall::Chats(..)))
+            .count();
+        assert_eq!(reads, 1, "{works}");
+        let chats = run.model().chats;
+        assert!(!chats.due && !chats.loading, "{chats:?}");
+    }
 }
 
 #[test]

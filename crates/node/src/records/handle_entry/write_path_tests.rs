@@ -18,7 +18,7 @@ fn the_guard_decides_again_on_what_other_writers_changed_after_the_decision() {
         index_kind: IndexKind::Name,
         network_id: &network,
         index_key: record.name_key,
-        record: &record.bytes,
+        record: record.bytes(IndexKind::Name),
     };
     let publication =
         HandlePublication::of(&node.store, &request, NOW).expect("passes steps 1 to 8");

@@ -16,15 +16,15 @@
 use std::sync::OnceLock;
 
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
+use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::handle::name::{HandleName, ReservedNames};
 use pigeon_crypto::identity_records::handle_entry::{
     HandleEntryContext, HandleEntryError, HandleEntryRules, PendingHandleEntry,
 };
 use pigeon_proto::directory::handle_limits::DEFAULT_MAX_CLOCK_SKEW_SECONDS;
 use pigeon_proto::handle_entry::{
-    HandleEntry, HandleEntryEncodingError, HandleKind, HandleNameField, MAX_HANDLE_ENTRY_ENCODED,
-    SignedHandleEntry,
+    HandleEntry, HandleEntryEncodingError, HandleIndexKind, HandleKind, HandleNameField,
+    MAX_HANDLE_ENTRY_ENCODED, SignedHandleEntry,
 };
 use pigeon_proto::identity_records::{
     CLASSICAL_SIGNATURE_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState,
@@ -189,8 +189,8 @@ fn handle_context() -> &'static HandleContext {
             harness_fault("the seed handle name is refused");
         };
         let index_keys = [
-            HandleIndexKey::full_handle(&name, &HandleSuffix::of(account_id)),
-            HandleIndexKey::name(&name),
+            HandleIndexKey::of(IndexKind::FullHandle, &name, account_id),
+            HandleIndexKey::of(IndexKind::Name, &name, account_id),
         ];
         HandleContext {
             network_id,
@@ -201,9 +201,10 @@ fn handle_context() -> &'static HandleContext {
     })
 }
 
-/// A handle record of the seed account under the seed name, published at [`HANDLE_NOW`], so it
-/// passes every step of the check; its signatures are filler, as no step of the check reads them.
-fn handle_record(kind: HandleKind, version: u64) -> Vec<u8> {
+/// A handle record of the seed account under the seed name for the key of `index`, published at
+/// [`HANDLE_NOW`], so it passes every step of the check under that key; its signatures are filler,
+/// as no step of the check reads them.
+fn handle_record(kind: HandleKind, index: HandleIndexKind, version: u64) -> Vec<u8> {
     let context = handle_context();
     let Ok(name) = HandleNameField::new(HANDLE_SEED_NAME.as_bytes().to_vec()) else {
         harness_fault("the seed handle name does not fit its field");
@@ -211,6 +212,7 @@ fn handle_record(kind: HandleKind, version: u64) -> Vec<u8> {
     SignedHandleEntry {
         fields: HandleEntry {
             kind,
+            index,
             name,
             account_id: *context.account_id.as_bytes(),
             identity_public_key: base_point(),
@@ -310,7 +312,8 @@ fn unknown_extension() -> RecordExtras {
 }
 
 /// The seeds of the family: one record of each kind, in its product encoding, and a handle entry
-/// and its withdrawal.
+/// and its withdrawal for each of the two keys. A new seed goes to the end: the tests of the
+/// family name a seed by its place.
 #[must_use]
 pub fn seeds() -> Vec<Vec<u8>> {
     let mut seeds = Vec::new();
@@ -323,10 +326,17 @@ pub fn seeds() -> Vec<Vec<u8>> {
     if let Ok(bytes) = profile().encode() {
         seeds.push(seed(2, &bytes));
     }
-    seeds.push(seed(3, &handle_record(HandleKind::Entry, 1)));
-    seeds.push(seed(3, &handle_record(HandleKind::Withdrawal, 2)));
+    let full_handle = HandleIndexKind::FullHandle;
+    seeds.push(seed(3, &handle_record(HandleKind::Entry, full_handle, 1)));
+    seeds.push(seed(
+        3,
+        &handle_record(HandleKind::Withdrawal, full_handle, 2),
+    ));
     // One byte over the cap of every signed record, and one byte over the cap of a handle record.
     seeds.push(over_cap_seed(0, MAX_RECORD_BYTES));
     seeds.push(over_cap_seed(3, MAX_HANDLE_ENTRY_ENCODED));
+    let name = HandleIndexKind::Name;
+    seeds.push(seed(3, &handle_record(HandleKind::Entry, name, 1)));
+    seeds.push(seed(3, &handle_record(HandleKind::Withdrawal, name, 2)));
     seeds
 }

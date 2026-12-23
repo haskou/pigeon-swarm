@@ -4,26 +4,27 @@
 
 use pigeon_platform::utc_offset::UtcOffset;
 
+use super::stream::region;
 use super::variants::{ACCEPT_FAULTS, LIST_FAULTS, NUMBER_FAULTS, REQUEST_DELETE_FAULTS};
-use super::{Run, held, notice_said, open_with_two, said_clock, say};
-use crate::app::{ASSETS, STYLESHEET_PATH};
+use super::{Run, held, notice_said, open_with_two, said_clock, say, sheet};
 use crate::model::shell::strings::requests as strings;
 use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED};
 use crate::model::shell::{
-    Check, Main, Number, Op, Outcome, PortAnswer, RequestAsk, Said, Shell, ShellEvent, UserEvent,
+    AddPhase, AddStep, Check, LocalLine, Main, Number, Op, Outcome, PortAnswer, RequestAsk, Said,
+    Shell, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AcceptFault, Accepted, ChatEvent, ContactPage, ListFault, NumberFault, RequestDeleteFault,
-    RequestLine, RequestList, RequestTrust, Trust, TypedNumber,
+    AcceptFault, Accepted, ChatEvent, ContactPage, ListFault, MessageText, NumberFault,
+    RequestDeleteFault, RequestLine, RequestList, RequestTrust, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatScript, account_number, contact, key, number, request, request_list,
+    ChatCall, ChatScript, account_number, card_found, contact, key, number, request, request_list,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, request_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_stranger_name_shows_text, assert_takes_nothing_from_outside,
-    classes_of, english, escaped, has_rule_for, marked_parts, without_comments,
+    classes_of, declarations, english, escaped, has_rule_for, marked_parts, rule_body,
 };
 use crate::text::arguments::Counted;
 use crate::text::requests::{accept, compare, delete, entry, list, request as one};
@@ -160,8 +161,45 @@ fn states_of(trust: RequestTrust) -> Vec<(String, Shell)> {
     states
 }
 
+/// The page of a request of `name` whose comparison just ended in a match.
+pub(super) fn matched(name: &str) -> Shell {
+    let line = RequestLine {
+        trust: RequestTrust::Compared,
+        ..request(11, Some(name), SEEN_MS)
+    };
+    let mut shell = pressed(page(vec![line]), UserEvent::RequestPressed(key(11)));
+    let Main::Requests(pane) = &mut shell.main else {
+        panic!("not on the requests");
+    };
+    pane.chosen.as_mut().expect("a request is chosen").check = Check::Done;
+    shell
+}
+
+/// A match on the page, and the add dialog over it: at rest and while a contact
+/// is added.
+pub(super) fn matched_states() -> Vec<(String, Shell)> {
+    let over = |step| {
+        let card = AddPhase::CardRead {
+            card: card_found(5),
+            step,
+        };
+        Shell {
+            add: super::add::flow(Way::Card, card).add,
+            ..matched(NAME)
+        }
+    };
+    vec![
+        ("matched".to_owned(), matched(NAME)),
+        ("matched, add dialog".to_owned(), over(AddStep::Preview)),
+        (
+            "matched, adding".to_owned(),
+            over(AddStep::Adding(Op::new(0))),
+        ),
+    ]
+}
+
 /// Every state of the page, the panel and the questions.
-fn every_state() -> Vec<(String, Shell)> {
+pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = Vec::new();
     for trust in [
         RequestTrust::NotCompared,
@@ -604,22 +642,111 @@ fn a_number_that_matches_turns_the_accept_on_and_is_said_once() {
     let html = run.html();
     assert!(html.contains(&say(compare::TITLE)), "{html}");
     assert!(html.contains("safety-number"), "{html}");
+    assert_eq!(region(&html), "");
     let field = FieldForm::Number;
     assert!(run.page.submit(field.form(), &[(field.field(), "12345")]));
     let typed = TypedNumber::new("12345".to_owned());
     assert!(run.chat.calls().contains(&ChatCall::Verify(key(11), typed)));
     let html = run.html();
-    assert!(
-        html.contains(&format!("role=\"status\">{}</p>", say(one::MATCHED_TITLE))),
-        "{html}"
-    );
-    assert!(html.contains(&say(one::MATCHED_TEXT)), "{html}");
-    assert!(!button_of(&html, ShellControl::RequestAccept).contains("disabled"));
+    assert_eq!(region(&html), format!("<p>{}</p>", say(one::MATCHED_TITLE)));
+    assert_eq!(html.matches(&say(one::MATCHED_TITLE)).count(), 1, "{html}");
+    assert_shows_the_match(&html);
+    // The next press ends it, and no dialog that closes brings it back.
+    assert!(run.press(ShellControl::NewMessage));
+    assert_eq!(region(&run.html()), "");
+    assert!(run.press(ShellControl::CloseAdd));
+    let html = run.html();
+    assert_eq!(region(&html), "");
+    assert_shows_the_match(&html);
     // After another start of the app the words are the ones of the stored trust.
     let html = Run::at(chosen(RequestTrust::Compared)).html();
     assert!(html.contains(&say(one::COMPARED)), "{html}");
     assert!(html.contains(&say(one::MATCHED_TEXT)), "{html}");
     assert!(!html.contains(&say(one::MATCHED_TITLE)), "{html}");
+}
+
+/// The panel says that the number was compared, and offers the accept.
+#[track_caller]
+fn assert_shows_the_match(html: &str) {
+    assert!(html.contains(&say(one::COMPARED)), "{html}");
+    assert!(html.contains(&say(one::MATCHED_TEXT)), "{html}");
+    assert!(!button_of(html, ShellControl::RequestAccept).contains("disabled"));
+}
+
+/// The page while the number of its request, whose keys changed, is compared.
+fn checking() -> Shell {
+    comparing(Number::Shown(number()), Check::Checking(Op::new(4)))
+}
+
+/// The answer `answer` of the comparison of [`checking`].
+fn compared(answer: Result<Trust, NumberFault>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::Verified {
+        op: Op::new(4),
+        account: key(11),
+        answer,
+    })
+}
+
+/// The answer of the read of the requests that runs in `run`: `rows`.
+#[track_caller]
+fn read_again(run: &mut Run, rows: Vec<RequestLine>) {
+    let op = run.model().requests.loading.expect("a read runs");
+    run.apply(ShellEvent::Port(PortAnswer::RequestsLoaded {
+        op,
+        answer: Ok(request_list(rows)),
+    }));
+}
+
+#[test]
+fn a_match_that_comes_under_the_add_dialog_or_the_settings_is_shown_and_not_said() {
+    for (open, close) in [
+        (ShellControl::NewMessage, ShellControl::CloseAdd),
+        (ShellControl::UserSettings, ShellControl::SettingsBack),
+    ] {
+        let mut run = Run::at(checking());
+        assert!(run.press(open), "{open:?}");
+        run.apply(compared(Ok(Trust::Verified)));
+        let html = run.html();
+        assert!(!html.contains(&say(one::MATCHED_TITLE)), "{open:?}: {html}");
+        assert!(run.press(close), "{close:?}");
+        let html = run.html();
+        assert_eq!(region(&html), "", "{close:?}");
+        assert_shows_the_match(&html);
+    }
+}
+
+#[test]
+fn nothing_but_the_answer_that_the_numbers_match_is_said_of_a_request() {
+    let said_nothing = |run: &Run, what: &str| assert_eq!(region(&run.html()), "", "{what}");
+    for fault in NUMBER_FAULTS {
+        let mut run = Run::at(checking());
+        run.apply(compared(Err(*fault)));
+        if *fault != NumberFault::NotAContact {
+            said_nothing(&run, &format!("{fault:?}"));
+        }
+    }
+    let row = |trust| vec![named(11, trust)];
+    // The keys changed while the number was compared; a list read later says that
+    // an older comparison counts.
+    let mut run = Run::at(checking());
+    run.apply(compared(Ok(Trust::KeysChangedVerified)));
+    said_nothing(&run, "changed keys");
+    read_again(&mut run, row(RequestTrust::Compared));
+    assert_shows_the_match(&run.html());
+    said_nothing(&run, "a list that says compared");
+    // A list that marks the keys as changed takes the words of a match away.
+    let mut run = Run::at(checking());
+    run.apply(compared(Ok(Trust::Verified)));
+    assert_ne!(region(&run.html()), "");
+    read_again(&mut run, row(RequestTrust::KeysChanged));
+    said_nothing(&run, "a request that changed");
+    // Another request arrives.
+    let mut run = Run::at(chosen(RequestTrust::Compared));
+    run.apply(ShellEvent::Runtime(ChatEvent::RequestsChanged));
+    let mut rows = row(RequestTrust::Compared);
+    rows.push(request(12, None, SEEN_MS));
+    read_again(&mut run, rows);
+    said_nothing(&run, "a request that arrives");
 }
 
 #[test]
@@ -685,7 +812,10 @@ fn the_place_of_the_messages_is_a_marker_and_no_text_says_there_are_none() {
     }
     // The notice of a message with no sender keeps its marker as well.
     let mut shell = open_with_two();
-    shell.unnamed = vec![crate::port::chat::MessageText::new("hi".to_owned())];
+    shell.unnamed = vec![LocalLine {
+        number: 0,
+        text: MessageText::new("hi".to_owned()),
+    }];
     let html = Run::at(shell).html();
     assert!(html.contains(&say(UNNAMED.title)), "{html}");
     assert!(marked_parts(&html).contains(&marker), "{html}");
@@ -840,14 +970,33 @@ fn a_name_is_never_in_a_button_a_title_or_a_sentence() {
     }
 }
 
+/// A row with too little room puts the chip and the time on a line of their
+/// own. With no line break, or with words that ask for no room, the words
+/// shrink to nothing and nobody sees who asks. A long date stays inside the
+/// row, and the arrow stays beside the chip.
+#[test]
+fn a_row_breaks_into_lines_before_its_words_lose_their_room() {
+    let sheet = sheet();
+    for (selector, wanted) in [
+        (".request-row", "flex-wrap: wrap"),
+        (".request-row", "gap: 14px"),
+        (".request-words", "flex: 1 1 130px"),
+        (".request-meta", "max-width: calc(100% - 30px)"),
+        (".request-meta", "margin-inline-end: 30px"),
+        (".request-row > .icon", "margin-inline-start: -30px"),
+    ] {
+        let body = rule_body(&sheet, selector).unwrap_or_else(|| panic!("no rule {selector}"));
+        let found = declarations(&body);
+        assert!(
+            found.iter().any(|declaration| declaration == wanted),
+            "{selector} has no {wanted}: {found:?}"
+        );
+    }
+}
+
 #[test]
 fn every_state_draws_ruled_classes_and_takes_nothing_from_outside() {
-    let sheet = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the sheet is an asset");
-    let sheet = without_comments(sheet);
+    let sheet = sheet();
     for (name, shell) in every_state() {
         let run = Run::at(shell);
         let html = run.html();

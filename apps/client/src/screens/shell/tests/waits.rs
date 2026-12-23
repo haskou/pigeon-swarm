@@ -1,0 +1,419 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a wait shows: a chat that is not read yet says so and never looks
+//! empty, and a call that takes long says in words what is being done.
+
+use std::collections::BTreeSet;
+
+use super::alias::over_ada;
+use super::conversation::{ada, chatting, pending, read};
+use super::stream::{OTHER_LIVE_PARTS, region, regions, without_copy_lines};
+use super::{Run, requests, say, username};
+use crate::model::shell::{
+    AddPhase, AddStep, Alias, Conversation, Op, Origin, PortAnswer, SendTicket, Shell, ShellEvent,
+    Way,
+};
+use crate::port::chat::{
+    AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, HistorySlice, MessageText,
+    SendOutcome, Trust,
+};
+use crate::port::doubles::chat::{card_found, contact, found, key, own_line, row, slice, told};
+use crate::port::username::{HeldNow, UsernameFault, Written};
+use crate::screens::shell::handlers::ShellControl;
+use crate::test_probes::{PAYLOADS, catalogue, escaped};
+use crate::text::first_run::node;
+use crate::text::requests::request;
+use crate::text::shell::{add, alias as alias_text, chat};
+use crate::text::username::ends;
+use crate::text::{Key, Language, NoArgs, Texts};
+
+/// The words of `key` in `language`, as the page draws them.
+fn words(key: Key<NoArgs>, language: Language) -> String {
+    escaped(Texts::new(catalogue().0, language).plain(key).as_str())
+}
+
+/// How often `html` has the element with the start of a chat that holds no message.
+fn starts(html: &str) -> usize {
+    html.matches("<div class=\"intro-card\">").count()
+}
+
+/// The chat with Ada, just opened: its first page is asked for.
+fn opening() -> Shell {
+    chatting(ada(Trust::NotVerified), Conversation::new(key(1)))
+}
+
+/// The answer `answer` of the newest page of Ada.
+fn page(answer: Result<HistorySlice, HistoryFault>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::PageLoaded {
+        with: key(1),
+        older: None,
+        answer,
+    })
+}
+
+#[test]
+fn a_chat_that_is_not_read_yet_says_so_in_its_frame_and_looks_empty_only_once_it_is() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let loading = words(chat::LOADING, language);
+        let mut run = Run::speaking(opening(), language);
+        let html = run.html();
+        for frame in ["class=\"chat-head\"", "class=\"composer\""] {
+            assert!(html.contains(frame), "{frame}: {html}");
+        }
+        assert_eq!(html.matches(&loading).count(), 1, "{html}");
+        assert_eq!(starts(&html), 0, "{html}");
+        // The opening of a chat announces nothing.
+        assert_eq!(region(&html), "");
+
+        run.apply(page(Ok(slice(Vec::new()))));
+        let html = run.html();
+        assert!(!html.contains(&loading), "{html}");
+        assert_eq!(starts(&html), 1, "{html}");
+    }
+}
+
+#[test]
+fn an_empty_chat_that_is_read_again_does_not_go_back_to_the_words() {
+    let mut run = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new())));
+    run.apply(ShellEvent::Runtime(ChatEvent::Received { from: key(1) }));
+    let html = run.html();
+    assert!(!html.contains(&say(chat::LOADING)), "{html}");
+    assert_eq!(starts(&html), 1, "{html}");
+}
+
+#[test]
+fn a_chat_whose_first_message_was_stored_and_is_not_drawn_yet_is_read_and_not_empty() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let loading = words(chat::LOADING, language);
+        let empty = chatting(ada(Trust::NotVerified), read(Vec::new()));
+        let mut run = Run::speaking(pending(empty, 0, "first of all", None), language);
+        // The message is stored, and the page read after it failed.
+        run.apply(ShellEvent::Port(PortAnswer::Sent {
+            to: key(1),
+            text: MessageText::new("first of all".to_owned()),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(0),
+            answer: Ok(SendOutcome {
+                row: row(0),
+                warned: false,
+                slice: slice(Vec::new()),
+            }),
+        }));
+        let html = run.html();
+        assert_eq!(html.matches(&loading).count(), 1, "{html}");
+        assert_eq!(starts(&html), 0, "{html}");
+
+        let stored = own_line(0, "first of all", told(0, Delivery::Sent));
+        run.apply(page(Ok(slice(vec![stored]))));
+        let html = run.html();
+        assert!(!html.contains(&loading), "{html}");
+        assert_eq!(starts(&html), 0, "{html}");
+        assert!(html.contains("first of all"), "{html}");
+    }
+}
+
+#[test]
+fn a_first_page_that_was_not_read_says_why_and_neither_that_it_is_read_nor_that_it_is_empty() {
+    let mut run = Run::at(opening());
+    run.apply(page(Err(HistoryFault::Damaged)));
+    let html = run.html();
+    assert!(!html.contains(&say(chat::LOADING)), "{html}");
+    assert_eq!(starts(&html), 0, "{html}");
+}
+
+/// The add dialog over a chat, on Ana at `step`.
+fn adding(step: AddStep) -> Shell {
+    over_a_chat(
+        Way::Username,
+        AddPhase::Chosen {
+            typed: super::add::typed("ana"),
+            found: vec![found(5, "ana")],
+            chosen: found(5, "ana"),
+            step,
+        },
+    )
+}
+
+/// The add dialog over a chat, on the card that was read, at `step`.
+fn adding_a_card(step: AddStep) -> Shell {
+    let card = card_found(5);
+    over_a_chat(Way::Card, AddPhase::CardRead { card, step })
+}
+
+/// The add dialog at `phase` on `way`, over the chat with Ada.
+fn over_a_chat(way: Way, phase: AddPhase) -> Shell {
+    Shell {
+        add: super::add::flow(way, phase).add,
+        ..chatting(ada(Trust::NotVerified), read(Vec::new()))
+    }
+}
+
+/// The alias dialog of Ada in the state `alias`, over a chat: no press opens it
+/// there, and the chat still leaves the region to it.
+fn naming_over_a_chat(alias: Alias) -> Shell {
+    Shell {
+        alias: Some(alias),
+        ..chatting(ada(Trust::NotVerified), read(Vec::new()))
+    }
+}
+
+/// The save of the alias of Ada that runs.
+fn saving() -> Alias {
+    Alias::Saving {
+        with: key(1),
+        op: Op::new(0),
+    }
+}
+
+/// Before, during and after each of the calls that a dialog makes, and its words.
+fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 4] {
+    let steps = || {
+        [
+            AddStep::Preview,
+            AddStep::Adding(Op::new(0)),
+            AddStep::Refused(AddFault::Store),
+        ]
+    };
+    let asking = |fault| Alias::Asking {
+        with: key(1),
+        fault,
+    };
+    let aliases = || [asking(None), saving(), asking(Some(AliasFault::Store))];
+    [
+        (Box::new(steps().map(adding)), add::ADDING),
+        (Box::new(steps().map(adding_a_card)), add::ADDING),
+        (Box::new(aliases().map(over_ada)), alias_text::SAVING),
+        (
+            Box::new(aliases().map(naming_over_a_chat)),
+            alias_text::SAVING,
+        ),
+    ]
+}
+
+#[test]
+fn a_dialog_says_once_what_it_does_while_it_does_it_and_the_region_is_there_before() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        for (stages, key) in dialogs() {
+            let [before, during, after] = *stages;
+            let said = words(key, language);
+            // One region in the page: the dialog has it, the chat behind has none.
+            assert_eq!(region(&Run::speaking(before, language).html()), "");
+            let html = Run::speaking(during, language).html();
+            assert_eq!(region(&html), format!("<p>{said}</p>"));
+            assert_eq!(html.matches(&said).count(), 1, "{html}");
+            // Its one button is off; the page behind it may have others.
+            let (_, dialog) = html.split_once("role=\"dialog\"").expect("the dialog");
+            assert_eq!(dialog.matches("disabled=true").count(), 1, "{html}");
+            assert_eq!(region(&Run::speaking(after, language).html()), "");
+        }
+    }
+}
+
+#[test]
+fn the_username_page_says_once_that_the_change_is_sent_and_the_region_is_there_before() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        assert_eq!(
+            region(&Run::speaking(username::showing(None), language).html()),
+            ""
+        );
+        let html = Run::speaking(username::sending(), language).html();
+        for key in [ends::SENDING_TITLE, ends::SENDING_TEXT] {
+            let said = words(key, language);
+            assert!(region(&html).contains(&said), "{html}");
+            assert_eq!(html.matches(&said).count(), 1, "{html}");
+        }
+    }
+}
+
+#[test]
+fn the_words_of_an_add_go_with_its_answer_and_the_chat_has_its_region_again() {
+    let mut run = Run::at(adding(AddStep::Adding(Op::new(0))));
+    assert_eq!(region(&run.html()), format!("<p>{}</p>", say(add::ADDING)));
+    run.apply(ShellEvent::Port(PortAnswer::Added {
+        op: Op::new(0),
+        answer: Err(AddFault::Store),
+    }));
+    let html = run.html();
+    assert!(!html.contains(&say(add::ADDING)), "{html}");
+    assert_eq!(region(&html), "");
+    assert!(run.press(ShellControl::CloseAdd));
+    assert_eq!(region(&run.html()), "");
+}
+
+/// The texts that the shell may read aloud in `language`, as the region holds
+/// them: the closed list of point 11 of section 3 of the security rules. The two
+/// answers of a Copy button are apart: they stand under their box.
+fn spoken_texts(language: Language) -> Vec<Vec<String>> {
+    [
+        &[chat::CUT_SPOKEN_MORE][..],
+        &[chat::CUT_SPOKEN_ALL],
+        &[add::ADDING],
+        &[alias_text::SAVING],
+        &[ends::SENDING_TITLE, ends::SENDING_TEXT],
+        &[request::MATCHED_TITLE],
+    ]
+    .iter()
+    .map(|keys| keys.iter().map(|key| words(*key, language)).collect())
+    .collect()
+}
+
+/// The texts between the tags of `region`.
+fn texts_in(region: &str) -> Vec<String> {
+    region
+        .split('<')
+        .filter_map(|part| part.split_once('>'))
+        .map(|(_, text)| text.to_owned())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+#[test]
+fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
+    let mut states = super::language::every_state();
+    for (stages, _) in dialogs() {
+        states.extend((*stages).map(|shell| ("a dialog".to_owned(), shell)));
+    }
+    states.extend(requests::every_state());
+    states.extend(requests::matched_states());
+    states.extend(super::node_copy::answered());
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let list = spoken_texts(language);
+        let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));
+        let (mut said, mut answered) = (BTreeSet::new(), BTreeSet::new());
+        for (name, shell) in &states {
+            let html = Run::speaking(shell.clone(), language).html();
+            for live in OTHER_LIVE_PARTS {
+                assert!(!html.contains(live), "{name}: {live} in {html}");
+            }
+            // The box of a node ID has its own region. One of them speaks at a
+            // time, and there is none of the others in that page.
+            let (html, lines) = without_copy_lines(&html);
+            let all = regions(&html);
+            assert!(all.len() <= usize::from(lines.is_empty()), "{name}: {html}");
+            let spoken: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
+            assert!(spoken.len() <= 1, "{name}: {spoken:?}");
+            for line in spoken {
+                assert!(
+                    answers.iter().any(|answer| answer == line),
+                    "{name}: {line}"
+                );
+                answered.insert(line.to_owned());
+            }
+            // A chat with no dialog of its own words over it has its region.
+            if html.contains("class=\"chat-stream") {
+                assert_eq!(all.len(), 1, "{name}: {html}");
+            }
+            // So has the panel of a request, unless the add dialog has it.
+            if html.contains("class=\"request-panel\"") {
+                assert_eq!(all.len(), 1, "{name}: {html}");
+            }
+            let Some(region) = all.first() else { continue };
+            let texts = texts_in(region);
+            // A match under the add dialog is not said.
+            let matched = [words(request::MATCHED_TITLE, language)];
+            assert!(shell.add.is_none() || texts != matched, "{name}: {region}");
+            if region.is_empty() {
+                assert_eq!(texts, Vec::<String>::new(), "{name}");
+            } else {
+                assert!(region.starts_with('<'), "{name}: {region}");
+                assert!(list.contains(&texts), "{name}: {region}");
+            }
+            for refused in [
+                "<bdi",
+                "<button",
+                "<input",
+                "<a ",
+                "<form",
+                "tabindex",
+                " id=",
+                "aria-label",
+                "aria-description",
+                " title=",
+            ] {
+                assert!(!region.contains(refused), "{name}: {refused} in {region}");
+            }
+            said.insert(texts);
+        }
+        // Each text of the list was heard in a state, and so was the silence.
+        assert_eq!(said.len(), list.len() + 1, "{said:?}");
+        assert_eq!(answered.len(), answers.len(), "{answered:?}");
+    }
+}
+
+#[test]
+fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request() {
+    // An add of `name`, a save of an alias for `name`, and a request of `name`
+    // whose number matched.
+    let regions = |name: &str, language| {
+        let phase = AddPhase::Chosen {
+            typed: super::add::typed("ana"),
+            found: vec![found(5, name)],
+            chosen: found(5, name),
+            step: AddStep::Adding(Op::new(0)),
+        };
+        [
+            Shell {
+                add: super::add::flow(Way::Username, phase).add,
+                ..chatting(contact(1, name), read(Vec::new()))
+            },
+            Shell {
+                alias: Some(saving()),
+                ..chatting(contact(1, name), read(Vec::new()))
+            },
+            requests::matched(name),
+        ]
+        .map(|shell| {
+            let html = Run::speaking(shell, language).html();
+            (region(&html).to_owned(), html)
+        })
+    };
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let plain = regions("Ana", language);
+        for payload in PAYLOADS {
+            for ((kept, before), (region, after)) in plain.iter().zip(regions(payload, language)) {
+                assert_eq!(*kept, region, "{payload}");
+                assert_ne!(*before, after, "the payload is not in the page: {payload}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_words_of_an_alias_go_with_its_answer() {
+    let answered = |answer| {
+        let mut run = Run::at(over_ada(saving()));
+        let said = format!("<p>{}</p>", say(alias_text::SAVING));
+        assert_eq!(region(&run.html()), said);
+        run.apply(ShellEvent::Port(PortAnswer::AliasSet {
+            op: Op::new(0),
+            with: key(1),
+            answer,
+        }));
+        run.html()
+    };
+    // Saved: the dialog goes, and its region with it.
+    let html = answered(Ok(()));
+    assert!(!html.contains("role=\"dialog\""), "{html}");
+    assert_eq!(regions(&html), Vec::<&str>::new());
+    assert!(!html.contains(&say(alias_text::SAVING)), "{html}");
+    let html = answered(Err(AliasFault::Store));
+    assert!(html.contains("role=\"dialog\""), "{html}");
+    assert_eq!(region(&html), "");
+}
+
+#[test]
+fn the_words_of_a_username_go_with_its_answer() {
+    for outcome in [Ok(()), Err(UsernameFault::Unreachable)] {
+        let mut run = Run::at(username::sending());
+        assert_ne!(region(&run.html()), "");
+        run.apply(ShellEvent::Port(PortAnswer::UsernameWritten {
+            op: Op::new(9),
+            answer: Written {
+                outcome,
+                held: HeldNow::Read(None),
+            },
+        }));
+        let html = run.html();
+        assert_eq!(region(&html), "", "{outcome:?}");
+        assert!(!html.contains(&say(ends::SENDING_TITLE)), "{html}");
+    }
+}

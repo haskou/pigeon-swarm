@@ -92,7 +92,7 @@ fn plant_entry(script: &Script, peer: &Peer, text: &str) {
         name: name(text),
         keys: BOTH,
     };
-    let record = sign_step(
+    let records = sign_step(
         &peer.account,
         &step,
         network(b"public").as_proto(),
@@ -101,10 +101,13 @@ fn plant_entry(script: &Script, peer: &Peer, text: &str) {
     )
     .unwrap();
     let (full, by_name) = keys_of(text, &peer.account_id());
-    script
-        .names
-        .plant(HandleIndexKind::FullHandle, full, record.clone());
-    script.names.plant(HandleIndexKind::Name, by_name, record);
+    let keys = [
+        (HandleIndexKind::FullHandle, full),
+        (HandleIndexKind::Name, by_name),
+    ];
+    for ((index, key), record) in keys.into_iter().zip(records) {
+        script.names.plant(index, key, record);
+    }
 }
 
 pub(super) fn bob() -> Peer {
@@ -225,8 +228,8 @@ async fn a_name_that_breaks_a_rule_is_refused_at_the_call_with_no_dial() {
 }
 
 /// A refusal of a node comes back typed through the queue (the table of the six answers is
-/// `profile/username/tests/outcomes.rs`), and the error carries neither the account nor the name
-/// nor a key.
+/// `profile/username/tests/outcomes.rs`). The error carries no key and no account, and its
+/// `Display` and `Debug` texts show no username; the program reads the username from the field.
 #[tokio::test]
 async fn a_refusing_node_comes_back_typed_and_the_error_carries_no_key_or_account_bytes() {
     Box::pin(within(async {
@@ -250,7 +253,7 @@ async fn a_refusing_node_comes_back_typed_and_the_error_carries_no_key_or_accoun
         else {
             panic!("{published:?}");
         };
-        let HandleError::Username(UsernameError::NodeRefused { held, refused }) = &error else {
+        let HandleError::Username(UsernameError::NodeRefused { held, refused, .. }) = &error else {
             unreachable!("matched above");
         };
         assert_eq!(*held, IndexKeys::NONE);

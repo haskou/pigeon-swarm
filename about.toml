@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# cargo-about configuration of the third-party notices of the Linux binaries that M1 ships
-# (`pigeon-node`, `pigeon-cli`): `just notices` writes notices/<package>.txt, `just notices-check`
+# cargo-about configuration of the third-party notices of the products
+# (`pigeon-node`, `pigeon-cli`, `pigeon-client`): `just notices` writes notices/<package>.txt, `just notices-check`
 # (stage `product`) regenerates them and fails when a file is stale. Run offline and locked: no request
 # to a licence service. docs/dev.md, "Third-party notices", says when to regenerate.
 #
@@ -35,7 +35,8 @@ accepted = [
     "AGPL-3.0-only",
 ]
 
-# The Linux triples of the binaries (ADR 0020 section 3.2); Windows and macOS bundles are a later card.
+# The Linux triples of the binaries (ADR 0020 section 3.2). `pigeon-client` adds its macOS triples in
+# PAC_NOTICES_PACKAGES of tools/dev/product-artifact-check.sh.
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 # Build dependencies stay IN: `sqlcipher-src` and `openssl-src` are build dependencies of `libsqlite3-sys`
@@ -133,6 +134,29 @@ license = "MIT"
 path = "LICENSE.txt"
 license = "MIT"
 checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+# dpi (`Apache-2.0 AND MIT`): its Apache text, then the MIT notices of the libm, musl and CORE-MATH code it ports.
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+# type-map (`MIT/Apache-2.0`): the whole LICENSE-MIT, which holds three MIT texts.
+[type-map.clarify]
+license = "MIT"
+
+[[type-map.clarify.files]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "b47fb719a40d9ef9c8e3be525c41ce129c46d613cfc96a91bddd7c19dcebf7a1"
 
 # protobuf-parse: its own MIT text, then the Google BSD-3-Clause text it carries for src/proto/google/.
 [protobuf-parse.clarify]

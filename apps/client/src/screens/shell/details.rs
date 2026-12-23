@@ -8,20 +8,21 @@
 //! a contact are not built, and neither is blocking: each is a not-built
 //! marker. "Set alias" and "Delete" open their dialogs. A contact the user gave
 //! a name shows that name in the head and, under it, the name the contact
-//! chose. A contact held by username also has a confirm row and a
-//! profile label that are markers: its profile is not fetched.
+//! chose. The fingerprint of every contact stands under the head. A contact
+//! held by username also has a confirm row and a profile label that are
+//! markers: its profile is not fetched.
 
 use dioxus::prelude::*;
 
 use super::Fixed;
 use super::compare::Compare;
 use super::handlers::ShellControl;
-use super::parts::{LineView, PersonNote, chip_icon, chip_kind};
+use super::parts::{Fingerprint, LineView, PersonNote, chip_icon, chip_kind};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::Chip;
 use crate::components::dialog::use_return;
 use crate::components::texts::texts;
-use crate::components::untrusted::{MessageBody, Untrusted};
+use crate::components::untrusted::{Untrusted, Written};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
 use crate::model::shell::strings::RECEIVED_PICTURE;
@@ -31,7 +32,7 @@ use crate::model::shell::strings::profile::read_fault;
 use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
 use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line};
 use crate::model::shell::{Check, ContactProfile, Details, Number, Unalias};
-use crate::port::chat::{ContactLine, Trust};
+use crate::port::chat::{AccountHex, ContactLine, ContactName, Trust};
 use crate::port::profile::PictureState;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::history::erase;
@@ -42,10 +43,18 @@ use crate::text::{Key, Named, NoArgs, UserText};
 
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is
-/// on the page twice.
+/// on the page twice. `own` is the own name as the contact sees it.
 #[component]
-pub fn DetailsView(details: Details, row: ContactLine, covered: bool, unalias: Unalias) -> Element {
+pub fn DetailsView(
+    details: Details,
+    row: ContactLine,
+    covered: bool,
+    unalias: Unalias,
+    own: Option<UserText>,
+) -> Element {
     let name = UserText::new(row.name.text().to_owned());
+    let head = whole_name(&row.name, &row.hex);
+    let known = row.chosen.as_ref().map(|known| whole_name(known, &row.hex));
     let chosen = row
         .chosen
         .as_ref()
@@ -66,14 +75,15 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool, unalias: U
                     colour: UserColour::of(row.account.bytes()),
                 }
                 h2 { class: "details-name",
-                    Untrusted { text: name.clone() }
+                    Untrusted { text: head }
                 }
                 Chip { kind: chip_kind(tone), label: words.plain(label), icon: chip_icon(tone) }
             }
             if !covered {
-                if let Some(chosen) = chosen.clone() {
+                Fingerprint { hex: row.hex.digits().to_owned() }
+                if let Some(known) = known {
                     p { class: "details-done",
-                        LineView { line: Line::Named(alias::CHOSEN_LINE), name: chosen }
+                        LineView { line: Line::Named(alias::CHOSEN_LINE), name: known }
                     }
                 }
                 if let Some(notice) = refused {
@@ -90,10 +100,21 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool, unalias: U
                     }
                 }
                 ProfileCard { profile: details.profile.clone() }
-                Body { details, name, chosen, trust: row.trust, held }
+                Body { details, name, own, chosen, trust: row.trust, held }
             }
         }
     }
+}
+
+/// `name` as the details write it: the whole id `hex` in the place of a name
+/// nobody chose. This page is the one place that shows the whole id.
+fn whole_name(name: &ContactName, hex: &AccountHex) -> UserText {
+    let text = if name.is_named() {
+        name.text()
+    } else {
+        hex.digits()
+    };
+    UserText::new(text.to_owned())
 }
 
 /// The profile of the contact, as the account library verified it: the bio as
@@ -114,7 +135,7 @@ fn ProfileCard(profile: ContactProfile) -> Element {
                 || matches!(view.banner, PictureState::Present);
             rsx! {
                 if !view.bio.is_empty() {
-                    MessageBody { text: UserText::new(view.bio.text().to_owned()) }
+                    Written { text: UserText::new(view.bio.text().to_owned()) }
                 }
                 if picture {
                     // Not built yet: show the picture of a profile.
@@ -130,6 +151,7 @@ fn ProfileCard(profile: ContactProfile) -> Element {
 fn Body(
     details: Details,
     name: UserText,
+    own: Option<UserText>,
     chosen: Option<UserText>,
     trust: Trust,
     held: bool,
@@ -147,6 +169,7 @@ fn Body(
             }
             Compare {
                 name,
+                own,
                 number: match details.number {
                     Number::Shown(number) => Some(number),
                     Number::Hidden | Number::Loading(_) | Number::Failed(_) => None,

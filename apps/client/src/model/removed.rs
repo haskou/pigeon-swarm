@@ -10,7 +10,7 @@
 //! rules of a page of each.
 
 use crate::model::shell::delivery::drawn_of;
-use crate::model::shell::{Contacts, Conversation, Drawn, Mark, Refusal};
+use crate::model::shell::{Contacts, Conversation, Drawn, Mark, MessageKey, Refusal};
 use crate::port::chat::{
     AccountKey, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault, HistoryPosition,
     HistorySlice, ListFault, Me, Rest, StoredRequests,
@@ -71,6 +71,8 @@ pub enum RemovedEvent {
     ChatPressed(AccountKey),
     /// "Show older messages".
     OlderPressed,
+    /// "Show more of it" under a message that is not drawn whole.
+    MoreTextPressed(MessageKey),
     /// "Show more contacts".
     MorePressed,
     /// "Lock Pigeon Swarm".
@@ -99,6 +101,22 @@ pub enum RemovedEvent {
     },
     /// The account is closed.
     Locked,
+}
+
+impl RemovedEvent {
+    /// A press of the person that is not "Show more of it": it ends what the
+    /// page says of the last one.
+    const fn is_another_press(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadPressed
+                | Self::BackPressed
+                | Self::ChatPressed(_)
+                | Self::OlderPressed
+                | Self::MorePressed
+                | Self::LockPressed
+        )
+    }
 }
 
 /// What the driver must do after an event was taken. Each one reads the
@@ -173,8 +191,12 @@ impl Removed {
 
     /// Takes an event. The only way the state changes.
     pub fn apply(&mut self, event: RemovedEvent) -> Outcome {
+        let another_press = event.is_another_press();
         match self.step(event) {
-            Ok((next, effect)) => {
+            Ok((mut next, effect)) => {
+                if another_press && let Some(chat) = &mut next.chat {
+                    chat.cuts.quiet();
+                }
                 *self = next;
                 Outcome::Moved(effect)
             }
@@ -250,6 +272,16 @@ impl Removed {
                 };
                 Ok((self.with_chat(next), effect))
             }
+            RemovedEvent::MoreTextPressed(message) => {
+                self.unlocked()?;
+                let mut chat = self.chat.clone().ok_or(Refusal::Unexpected)?;
+                let MessageKey::Stored(row) = message else {
+                    return Err(Refusal::Unexpected);
+                };
+                let text = chat.line(row).ok_or(Refusal::Unexpected)?.text.clone();
+                chat.cuts.more(message, text.as_text())?;
+                Ok((self.with_chat(chat), RemovedEffect::None))
+            }
             RemovedEvent::MorePressed => {
                 self.unlocked()?;
                 let cursor = self.contacts.more.ok_or(Refusal::Unexpected)?;
@@ -298,7 +330,7 @@ impl Removed {
                     .filter(|chat| chat.with == with)
                     .ok_or(Refusal::Unexpected)?;
                 // No message is followed: no node is asked, so its state stays as it was read.
-                let (next, _) = chat.answered(older, answer);
+                let (next, _) = chat.answered(older, answer)?;
                 Ok((self.with_chat(next), RemovedEffect::None))
             }
             RemovedEvent::Locked if self.locking => {

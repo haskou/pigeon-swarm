@@ -174,6 +174,10 @@ pub struct UsernamePage {
     pub edit: NameEdit,
     /// The operation whose read is waited for.
     pub asked: Option<Op>,
+    /// The username typed when the account was made, until a change of the
+    /// username went well. In memory only: it goes with the shell when the app
+    /// locks or closes.
+    pub offered: Option<TypedName>,
 }
 
 impl UsernamePage {
@@ -185,6 +189,7 @@ impl UsernamePage {
             read: NameRead::Idle,
             edit: NameEdit::EMPTY,
             asked: None,
+            offered: None,
         }
     }
 
@@ -207,6 +212,18 @@ impl UsernamePage {
                 None
             }
         }
+    }
+
+    /// The username the form starts with: the one that is published, else the
+    /// one typed when the account was made, which replaced any other, else the
+    /// one that is held.
+    #[must_use]
+    pub fn first_name(&self) -> Option<&str> {
+        let published = self.held().filter(|held| held.is_published());
+        published
+            .map(|held| held.name.as_str())
+            .or_else(|| self.offered.as_ref().map(TypedName::text))
+            .or_else(|| self.held().map(|held| held.name.as_str()))
     }
 
     /// Why the last change did not finish, for the line or the notice that
@@ -540,6 +557,10 @@ pub(super) fn written(shell: &Shell, op: Op, answer: Written) -> Step {
     let Written { outcome, held } = answer;
     if let HeldNow::Read(held) = &held {
         hold(&mut next, held.clone());
+    }
+    // A name used after the first run counts from now on.
+    if outcome.is_ok() {
+        next.username.offered = None;
     }
     next.username.edit = if !next.username.open {
         NameEdit::EMPTY

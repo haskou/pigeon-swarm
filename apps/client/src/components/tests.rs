@@ -13,6 +13,7 @@ mod checkbox;
 mod chip;
 mod code_box;
 mod dialog;
+mod end_mark;
 mod facts;
 mod field;
 mod gate;

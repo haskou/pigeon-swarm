@@ -52,7 +52,7 @@ pub struct Requests {
 }
 
 impl Requests {
-    /// The list before the account is open.
+    /// The list before this device was asked for it.
     #[must_use]
     pub const fn unread() -> Self {
         Self {
@@ -76,6 +76,24 @@ impl Requests {
         self.list.as_ref().map_or(0, |list| list.unreadable)
     }
 
+    /// The first list, as the store gave it.
+    pub(super) fn first(answer: Result<RequestList, ListFault>) -> Self {
+        let (list, fault) = match answer {
+            Ok(list) => (Some(list), None),
+            Err(fault) => (None, Some(fault)),
+        };
+        Self {
+            list,
+            fault,
+            ..Self::unread()
+        }
+    }
+
+    /// Whether `answer` is the list that is shown, with no fault.
+    pub(super) fn shows(&self, answer: &Result<RequestList, ListFault>) -> bool {
+        self.fault.is_none() && answer.as_ref().ok() == self.list.as_ref()
+    }
+
     /// How many requests wait, for the entry in the side column. `None` while
     /// that is not known: before the first read, after a read that failed, and
     /// when the only requests are ones this device cannot read.
@@ -89,7 +107,7 @@ impl Requests {
     }
 
     /// Whether the page has something to show: a list, a read that runs, or
-    /// why one failed. Before the account opens it has not.
+    /// why one failed. Before the store was read it has not.
     #[must_use]
     pub const fn known(&self) -> bool {
         self.list.is_some() || self.fault.is_some() || self.loading.is_some()
@@ -172,16 +190,26 @@ impl Chosen {
         matches!(self.check, Check::Checking(_))
     }
 
+    /// The person did something else: a comparison that ended is said no more.
+    pub(super) const fn quiet(&mut self) {
+        if matches!(self.check, Check::Done) {
+            self.check = Check::Idle;
+        }
+    }
+
     /// Takes `line`, the same request as the list says it now. A number shown
     /// for keys that changed since is dropped, and a comparison that is no
-    /// longer asked for closes.
+    /// longer asked for closes. While the keys are marked as changed no
+    /// comparison counts as ended, so a list read later cannot say one did.
     fn refresh(&mut self, line: RequestLine) {
         let changed = line.trust == RequestTrust::KeysChanged;
         if changed && self.line.trust != RequestTrust::KeysChanged {
             self.number = Number::Hidden;
             self.check = Check::Idle;
         }
-        if !changed {
+        if changed {
+            self.quiet();
+        } else {
             self.check = match self.check {
                 Check::Typing => Check::Idle,
                 Check::Refused(fault) if !matches!(fault, NumberFault::NotChanged) => Check::Idle,
@@ -391,12 +419,18 @@ pub(super) fn changed(shell: &Shell) -> Step {
     if !matches!(shell.link, super::Link::Open(_)) {
         return Err(Refusal::Unexpected);
     }
-    let mut next = shell.clone();
-    if next.requests.loading.is_some() {
-        next.requests.again.get_or_insert(Overtaken::ByEvent);
-        return Ok((next, ShellEffect::None));
+    Ok(due_after((shell.clone(), ShellEffect::None)))
+}
+
+/// This shell with the requests read once more: after `effect`, which may read
+/// the contacts first, and after a read of the requests that runs, whose answer
+/// is shown. So the read is one, whoever asked.
+pub(super) fn due_after((mut shell, effect): (Shell, ShellEffect)) -> (Shell, ShellEffect) {
+    if effect == ShellEffect::None && shell.requests.loading.is_none() {
+        return shell.reading_requests();
     }
-    Ok(next.reading_requests())
+    shell.requests.again.get_or_insert(Overtaken::ByEvent);
+    (shell, effect)
 }
 
 /// The answer of `requests` of the operation `op`. The contacts that are due

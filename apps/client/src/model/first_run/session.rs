@@ -3,6 +3,7 @@
 //! person only: no password, no seed, no typed group.
 
 use crate::port::first_run::{AccountNumber, LowerTierChoice, NodeAddress, Tier};
+use crate::port::username::TypedName;
 
 /// What happened to a seed of this flow before the one the gate is about to
 /// show. The gate says so, because notes of an earlier seed are worthless.
@@ -44,6 +45,9 @@ pub struct Session {
     pub(super) offered_tier: Option<Tier>,
     /// The account number. Known only once the account is open.
     pub(super) account_number: Option<AccountNumber>,
+    /// The username the person typed for the new account, for the page that
+    /// publishes it. Kept in memory only: a lock forgets it.
+    pub(super) typed_username: Option<TypedName>,
     /// The app was locked and the flow starts again on the unlock gate. Gone
     /// once an unlock opens the account.
     pub(super) locked: Option<LockNote>,
@@ -61,6 +65,7 @@ impl Session {
             tier: None,
             offered_tier: None,
             account_number: None,
+            typed_username: None,
             locked: None,
         }
     }
@@ -130,6 +135,20 @@ impl Session {
         self.account_number.as_ref()
     }
 
+    /// The username typed for the new account, once the names step ended.
+    #[must_use]
+    pub const fn typed_username(&self) -> Option<&TypedName> {
+        self.typed_username.as_ref()
+    }
+
+    /// This session with the username `typed` for the new account.
+    pub(super) fn with_typed_username(&self, typed: TypedName) -> Self {
+        Self {
+            typed_username: Some(typed),
+            ..self.clone()
+        }
+    }
+
     /// The session after the setup was stopped: the backend dropped the
     /// password and the seed, so the choices that belong to them start again.
     /// The node stays, and so does what happened to the seed.
@@ -142,6 +161,7 @@ impl Session {
             tier: None,
             offered_tier: None,
             account_number: None,
+            typed_username: None,
             locked: None,
         }
     }
@@ -225,6 +245,13 @@ impl Session {
     #[must_use]
     pub(crate) fn account_number_set(mut self, number: AccountNumber) -> Self {
         self.account_number = Some(number);
+        self
+    }
+
+    /// This session with the username `typed` for the new account.
+    #[must_use]
+    pub(crate) fn typed_username_set(mut self, typed: TypedName) -> Self {
+        self.typed_username = Some(typed);
         self
     }
 }

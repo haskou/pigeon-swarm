@@ -7,11 +7,12 @@
 use super::conversation::{chatting, conversation, listed};
 use super::{moved, refused};
 use crate::model::shell::{
-    ComposerPhase, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
-    ShellEvent, UserEvent,
+    ComposerPhase, MessageKey, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell,
+    ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{Delivery, Direction, Line, MessageText, SendFault, SendOutcome, Trust};
-use crate::port::doubles::chat::{at, key, line, own_line, sent_at, slice, told};
+use crate::port::doubles::chat::{at, key, line, own_line, row, sent_at, slice, told};
+use crate::text::cut::LINES_PER_PIECE;
 
 /// `text` as a message.
 fn text(text: &str) -> MessageText {
@@ -440,4 +441,35 @@ fn a_stored_answer_after_a_switch_of_chat_drops_its_pending_row() {
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
     moved(&mut shell, answer("hola", ticket, Ok(sent_at(1, "hola"))));
     assert!(shell.pending.is_empty());
+}
+
+#[test]
+fn a_message_shown_whole_while_it_was_sent_stays_whole_once_stored_and_says_nothing_new() {
+    let tall = vec!["a line"; LINES_PER_PIECE + 1].join("\n");
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit(&tall)));
+    let press = UserEvent::MorePressed(MessageKey::Pending(ticket));
+    moved(&mut shell, ShellEvent::User(press));
+    assert!(conversation(&shell).cuts.last().is_some());
+    moved(&mut shell, answer(&tall, ticket, Ok(sent_at(1, &tall))));
+    let cuts = &conversation(&shell).cuts;
+    assert_eq!(cuts.pieces(MessageKey::Stored(row(1))), 2);
+    assert_eq!(cuts.pieces(MessageKey::Pending(ticket)), 1);
+    assert_eq!(cuts.last(), None, "it was said of the row that went");
+}
+
+#[test]
+fn a_send_that_is_stored_leaves_what_was_said_of_another_message() {
+    let tall = vec!["a line"; LINES_PER_PIECE + 1].join("\n");
+    let mut shell = chatting(
+        listed(),
+        1,
+        slice(vec![line(0, Direction::Received, &tall, 0)]),
+    );
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    let long = MessageKey::Stored(row(0));
+    moved(&mut shell, ShellEvent::User(UserEvent::MorePressed(long)));
+    moved(&mut shell, answer("hola", ticket, Ok(sent_at(1, "hola"))));
+    let last = conversation(&shell).cuts.last().expect("still said");
+    assert_eq!(last.message, long);
 }

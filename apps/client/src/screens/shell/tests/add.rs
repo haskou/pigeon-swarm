@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 
 use dioxus::html::SerializedClipboardData;
 
-use super::{Run, notice_said, open, open_with_two, say};
-use crate::app::{ASSETS, STYLESHEET_PATH};
+use super::{Run, notice_said, open, open_with_two, say, sheet};
 use crate::components::icon::IconName;
 use crate::components::qr::path_data;
 use crate::model::shell::strings::{self, add as text_strings};
@@ -24,7 +23,7 @@ use crate::screens::shell::card_column::CARD_TEXT;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
 use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, english, escaped,
-    has_rule_for, marked_parts, without_comments,
+    has_rule_for, marked_parts,
 };
 use crate::text::arguments::Counted;
 use crate::text::requests::accept;
@@ -727,12 +726,7 @@ fn no_state_of_the_flow_takes_anything_from_outside_or_repeats_an_id() {
 
 #[test]
 fn every_class_of_the_flow_has_a_rule_in_the_style_sheet() {
-    let sheet = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the sheet is an asset");
-    let sheet = without_comments(sheet);
+    let sheet = sheet();
     for shell in every_flow_state() {
         for class in classes_of(&Run::at(shell).html()) {
             assert!(has_rule_for(&sheet, &class), "no rule for .{class}");

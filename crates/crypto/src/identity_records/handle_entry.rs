@@ -4,16 +4,16 @@
 //!
 //! Every path that takes in an entry runs the refusal order of spec 3.6.4 and
 //! stops at the first failure. [`PendingHandleEntry::check`] runs steps 1 to 8
-//! (size cap, decode and canonical re-encode, exact lengths in
-//! `pigeon-proto`; field rules; canonical classical key; `pq_key_hash`;
-//! `AccountId`; the storage key) and runs no signature. The node runs the rest
-//! of step 8 against what it holds (seal, version, slots), then
+//! (size cap, decode and canonical re-encode, exact lengths in `pigeon-proto`;
+//! field rules; canonical classical key; `pq_key_hash`; `AccountId`; the
+//! storage key of the index the record names) and runs no signature. The node
+//! runs the rest of step 8 against what it holds (seal, version, slots), then
 //! [`PendingHandleEntry::verify_signatures_gated`] asks the verification gate
 //! and runs steps 9 (`XEdDSA`) and 10 (ML-DSA-87); a client with no gate calls
 //! [`PendingHandleEntry::verify_signatures`]. Only these give a
-//! [`VerifiedHandleEntry`]. The PQ key is the
-//! one the entry carries: it is trusted because the `AccountId` commits to it
-//! (step 7), before any signature.
+//! [`VerifiedHandleEntry`]. The PQ key is the one the entry carries: it is
+//! trusted because the `AccountId` commits to it (step 7), before any
+//! signature.
 
 use std::fmt;
 
@@ -26,7 +26,7 @@ use pigeon_proto::identity_records::{NetworkId, RecordSignature};
 use super::{AccountKeys, RecordSigner};
 use crate::account::AccountId;
 use crate::dual_signature::{DualSignature, dual_sign, dual_verify};
-use crate::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
+use crate::handle::index_key::{HandleIndexKey, IndexKind};
 use crate::handle::name::{HandleName, HandleNameError, ReservedNames};
 use crate::identity::IdentityPublicKey;
 use crate::identity_pq::IdentityPqPublicKey;
@@ -120,12 +120,8 @@ impl PendingHandleEntry {
         if keys.account_id.as_bytes() != &signed.fields.account_id {
             return Err(HandleEntryError::WrongAccount);
         }
-        let index_key = match context.received_under.kind() {
-            IndexKind::FullHandle => {
-                HandleIndexKey::full_handle(&name, &HandleSuffix::of(&keys.account_id))
-            }
-            IndexKind::Name => HandleIndexKey::name(&name),
-        };
+        // By the index the record is signed for, never by the one it came under.
+        let index_key = HandleIndexKey::of(signed.fields.index.into(), &name, &keys.account_id);
         if index_key != *context.received_under {
             return Err(HandleEntryError::WrongIndexKey);
         }
@@ -339,6 +335,8 @@ impl fmt::Debug for VerifiedHandleEntry {
 pub struct HandleEntryDraft<'a> {
     /// Entry or withdrawal (a withdrawal carries the old name).
     pub kind: HandleKind,
+    /// The index the record is for.
+    pub index: IndexKind,
     /// The canonical name.
     pub name: &'a HandleName,
     /// The network to publish in.
@@ -357,7 +355,7 @@ impl RecordSigner<'_> {
     /// `published_at` is the later of the clock and the `published_at` of the
     /// replaced record, so a record never expires before the one it replaces
     /// (spec 3.6.4). The replaced record must be this account's, under the
-    /// same name and network, with a lower version.
+    /// same name, network and index, with a lower version.
     ///
     /// # Errors
     ///
@@ -368,6 +366,7 @@ impl RecordSigner<'_> {
         let published_at = self.check_supersedes(draft)?;
         let fields = HandleEntry {
             kind: draft.kind,
+            index: draft.index.into(),
             name: HandleNameField::new(draft.name.as_bytes().to_vec())?,
             account_id: *self.keys.account_id.as_bytes(),
             identity_public_key: self.keys.identity.serialize(),
@@ -396,7 +395,10 @@ impl RecordSigner<'_> {
         if replaced.account_id() != self.keys.account_id() {
             return Err(HandleEntryError::WrongAccount);
         }
-        if replaced.name() != draft.name || replaced.network_id() != draft.network_id {
+        if replaced.name() != draft.name
+            || replaced.network_id() != draft.network_id
+            || replaced.index_key().kind() != draft.index
+        {
             return Err(HandleEntryError::SupersedesOtherKey);
         }
         if draft.version <= replaced.version() {
@@ -435,7 +437,8 @@ pub enum HandleEntryError {
     /// the signer, the replaced record is another account's.
     #[error("the handle entry keys do not belong to its account")]
     WrongAccount,
-    /// Step 8: the key recomputed from the entry is not the key it came under.
+    /// Step 8: the key recomputed from the entry (its index, name and account)
+    /// is not the key it came under.
     #[error("the handle entry is not under its own key")]
     WrongIndexKey,
     /// Steps 9 and 10: one of the two signatures, or both, does not verify.
@@ -449,7 +452,7 @@ pub enum HandleEntryError {
         /// The replaced record's version.
         known: u64,
     },
-    /// The replaced record is under another name or network.
+    /// The replaced record is under another name, network or index.
     #[error("the replaced handle entry is under another key")]
     SupersedesOtherKey,
     /// A library refused to sign; nothing about the input.

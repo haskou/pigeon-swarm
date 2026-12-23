@@ -4,18 +4,17 @@
 use std::collections::BTreeSet;
 
 use super::variants::{LINK_STATES, LIST_FAULTS, START_FAULTS};
-use super::{Run, held, open, open_with, open_with_two, say, unpublished, with_more};
-use crate::app::{ASSETS, STYLESHEET_PATH};
+use super::{Run, held, open, open_with, open_with_two, say, sheet, unpublished, with_more};
 use crate::components::icon::IconName;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings;
-use crate::model::shell::{Link, Shell};
+use crate::model::shell::{Link, LocalLine, Shell};
 use crate::port::chat::{LinkState, ListFault, MessageText, StartFault};
-use crate::port::doubles::chat::{ChatCall, ChatScript, contact, me};
+use crate::port::doubles::chat::{ChatCall, ChatScript, Waits, contact, me};
 use crate::port::first_run::Tier;
 use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
-    marked_parts, without_comments,
+    marked_parts,
 };
 use crate::text::shell::{home, side};
 
@@ -34,8 +33,14 @@ fn link(state: LinkState) -> Shell {
 fn with_unnamed() -> Shell {
     let mut shell = open();
     shell.unnamed = vec![
-        MessageText::new("first".to_owned()),
-        MessageText::new("second\nline".to_owned()),
+        LocalLine {
+            number: 0,
+            text: MessageText::new("first".to_owned()),
+        },
+        LocalLine {
+            number: 1,
+            text: MessageText::new("second\nline".to_owned()),
+        },
     ];
     shell
 }
@@ -91,7 +96,7 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
     let run = Run::with(
         Shell::new(),
         ChatScript {
-            hold_start: true,
+            waits: Waits::Start,
             hold: true,
             ..ChatScript::opened()
         },
@@ -104,18 +109,23 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
         "{html}"
     );
     assert!(
-        html.contains("<p class=\"user-bar-name\"><bdi>You</bdi></p>"),
-        "{html}"
-    );
-    // The own account is not known yet: the fill of the style sheet.
-    assert!(
-        html.contains("<span class=\"avatar avatar-32\" aria-hidden=\"true\">Y</span>"),
+        html.contains("<p class=\"user-bar-name\"><bdi>Sam Rivera</bdi></p>"),
         "{html}"
     );
     assert!(html.contains(&say(home::QUIET_TITLE)), "{html}");
     assert!(!html.contains("shell-notice"), "{html}");
     // One open, and the pump waits for the first event.
-    assert_eq!(run.chat.calls(), [ChatCall::Start, ChatCall::NextEvent]);
+    assert_eq!(
+        run.chat.calls(),
+        [
+            ChatCall::OwnPerson,
+            ChatCall::Contacts(None, 0),
+            ChatCall::Chats(None, 0),
+            ChatCall::Requests,
+            ChatCall::Start,
+            ChatCall::NextEvent
+        ]
+    );
 }
 
 #[test]
@@ -365,12 +375,7 @@ fn no_state_takes_anything_from_outside_the_app() {
 
 #[test]
 fn every_class_the_shell_draws_has_a_rule_in_the_style_sheet() {
-    let sheet = ASSETS
-        .iter()
-        .find(|asset| asset.path == STYLESHEET_PATH)
-        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
-        .expect("the sheet is an asset");
-    let sheet = without_comments(sheet);
+    let sheet = sheet();
     for (name, shell) in every_state() {
         for class in classes_of(&Run::at(shell).html()) {
             assert!(has_rule_for(&sheet, &class), "{name}: no rule for .{class}");

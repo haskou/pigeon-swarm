@@ -26,6 +26,35 @@ fn on_ada() -> Shell {
     details(Trust::NotVerified, Number::Hidden, Check::Idle)
 }
 
+/// The states of the dialog, by name, over the details of Ada.
+pub(super) fn states() -> Vec<(String, Shell)> {
+    let with = key(1);
+    let asking = |fault| Removal::Asking { with, fault };
+    let mut dialogs = vec![
+        ("delete asking".to_owned(), asking(None)),
+        (
+            "delete deleting".to_owned(),
+            Removal::Deleting {
+                with,
+                op: Op::new(0),
+            },
+        ),
+    ];
+    for fault in FAULTS {
+        dialogs.push((format!("delete {fault:?}"), asking(Some(fault))));
+    }
+    dialogs
+        .into_iter()
+        .map(|(name, removal)| {
+            let shell = Shell {
+                removal: Some(removal),
+                ..on_ada()
+            };
+            (name, shell)
+        })
+        .collect()
+}
+
 /// The opening tag of the text button (not the cross, not the backdrop) that
 /// submits the form of `control`.
 fn button_of(html: &str, control: ShellControl) -> String {

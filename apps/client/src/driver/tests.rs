@@ -6,22 +6,25 @@ use std::cell::RefCell;
 use std::fmt::{Debug, Display};
 use std::rc::Rc;
 
-use super::{Carried, reveal, run, run_sync};
+use super::{Carried, copy_node_id, reveal, run, run_sync};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeEvent,
-    NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, SeedGateEvent,
+    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeCopyEvent,
+    NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, SeedGateEvent,
     SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
+use crate::model::shell::Op;
+use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
     reached_node,
 };
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck,
-    LowerTierChoice, NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
+    LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
     PublishFault, SeedFault, SendAgainFault, Tier, Unfinished, UnlockAnswer, UnlockPolicy,
     Unlocked, Unsendable, UsernameText,
 };
+use crate::port::public_copy::PublicCopy;
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
 use crate::test_probes::implements;
 
@@ -859,4 +862,22 @@ fn the_state_of_the_flow_never_holds_what_was_typed_or_shown_as_a_secret() {
     for shown in ["aaaa", "gggg", "pppp"] {
         assert!(!printed.contains(shown), "{printed}");
     }
+}
+
+#[test]
+fn a_node_id_is_copied_and_its_answer_keeps_its_number() {
+    let pasteboard = PasteboardDouble::default();
+    let seen = RefCell::new(Vec::new());
+    let id = NodeId::new("12D3KooWOfATest".to_owned());
+    let waits = copy_node_id(&pasteboard, Op::new(7), id.clone(), collect(&seen));
+    assert_eq!(pasteboard.copied(), [PublicCopy::NodeId(id)]);
+    pasteboard.answer(Ok(()));
+    block_on(waits);
+    assert_eq!(
+        *seen.borrow(),
+        [Event::NodeCopy(NodeCopyEvent::Answered {
+            op: Op::new(7),
+            answer: Ok(()),
+        })]
+    );
 }

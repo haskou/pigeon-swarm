@@ -6,9 +6,9 @@ and the deletion of the account data. `NOTICES`, `REMOVED_READ` and `REMOVED_DEL
 the one source of every new string drawn here; the English table in README.md is printed from them (`python3 -B design/client/_nest/notices.py`)."""
 
 from components import LOGO, todo
-from flows import body, shell as settings_shell
+from flows import body, code_box, shell as settings_shell
 from kit import F, IC, IMG, LINE, SP, T, X
-from msgreq_copy import NOTICES, NOTICES_REUSED, PROPOSED, REMOVED_DELETE, REMOVED_READ, REMOVED_REUSED, SAMPLE_SEEN
+from msgreq_copy import FOLDER_COPY, NOTICES, NOTICES_REUSED, PASSWORD_MEMORY, PASSWORD_REUSED, REMOVED_DELETE, REMOVED_READ, REMOVED_REUSED, SAMPLE_SEEN
 from screens import (ALICE, DESK_H, DESK_W, ME, avatar, btn, chip, day, delivery, desktop, field, gate, mac_composer, mac_header, mac_history, mac_messages, mac_rows, message,
                      modal, note, rail, rows_of, scrim)
 
@@ -17,8 +17,9 @@ OTHER_KEY = "3F6T-HW48-K7Q2-M9XD"
 THIS_KEY = "W5JR-8N2C-QT4E-B7XA"
 THIRD_KEY = "9Q0B-T5ZN-1WCE-J8PV"
 CARD_W = 640
+PROFILE_FOLDER = "/home/sam/.local/share/pigeon-swarm"
 KEEP_W = (87, 134)   # the width of the ready button "Keep it" in each language, so that nothing moves
-TEXTS = {**NOTICES, **REMOVED_READ, **REMOVED_DELETE, **NOTICES_REUSED, **REMOVED_REUSED, **PROPOSED}
+TEXTS = {**PASSWORD_REUSED, **NOTICES, **REMOVED_READ, **REMOVED_DELETE, **NOTICES_REUSED, **REMOVED_REUSED}
 
 
 def t(key, lang=ENGLISH, count=None):
@@ -260,21 +261,54 @@ def ask_twice(lang, keep, delete, *between, ready=True):
     return [F("Keep", first, w="fill", clip=False), LINE(), *between, F("Delete", delete, w="fill", clip=False)]
 
 
-def delete_question(name, lang=ENGLISH, ready=True, typed=False, fault=None):
-    """"Keep it" is first and has the focus; Escape and the close button mean the same. The deletion is off until a password is typed."""
+def gate_notice(lang, cause):
+    """Why the password could not be checked: "Nothing was deleted", then the notice of the unlock for that cause, as it is there."""
+    said = PASSWORD_MEMORY[lang] if cause == "first-run-unlock-memory" else t(cause + ("-notice-text" if cause == "first-run-unlock-lost" else "-text"), lang)
+    return F("Refused", T(t("removed-delete-refused-title", lang), "body/strong", w="fill"), note(said, t(cause + "-title", lang), "warn", "alert"), d="v", w="fill", gap=8)
+
+
+def delete_question(name, lang=ENGLISH, ready=True, typed=False, line=None, cause=None):
+    """"Keep it" is first and has the focus; Escape and the close button mean the same. The deletion is off until a password is typed.
+    After a refusal the account is still open and the field is empty. `line`: the reason in one sentence; `cause`: the notice of the unlock."""
     label = t("removed-delete-action", lang)
     delete = btn(label, "danger") if typed else btn(label, state="disabled")
-    wrong = fault == "first-run-unlock-wrong-password"
-    said = note(t(fault, lang), t("removed-delete-refused-title", lang), "danger" if wrong else "warn", "alert") if fault else None
-    secret = field(t("first-run-unlock-password-label", lang), "•••••••••••••" if typed else "", "focus" if typed or fault and not wrong else "error" if wrong else "filled")
+    wrong = line == "removed-delete-wrong-password"
+    said = note(t(line, lang), t("removed-delete-refused-title", lang), "danger" if wrong else "warn", "alert") if line else gate_notice(lang, cause) if cause else None
+    secret = field(t("first-run-unlock-password-label", lang), "•••••••••••••" if typed else "", "focus" if typed else "error" if wrong else "filled")
     answers = ask_twice(lang, "removed-delete-keep", delete, *[k for k in (said, secret) if k], ready=ready)
-    if typed or fault:
+    if typed:
         answers[0] = F("Keep", btn(t("removed-delete-keep", lang)), w="fill")
-    ask = modal("Confirm dialog", body(t("removed-delete-body", lang)), T(t("removed-delete-note", lang), "support", "text/2", w="fill"), *answers, title=t("removed-delete-title", lang))
+    ask = modal("Confirm dialog", body(t("removed-delete-body", lang)), body(FOLDER_COPY["profile-remove-copy-text"][lang]), T(t("removed-delete-note", lang), "support", "text/2", w="fill"), *answers, title=t("removed-delete-title", lang))
     ask["kids"][1]["clip"] = False
     behind = removed(name, lang, offer=True, focus=False)
     behind["kids"] = [*behind["kids"], scrim(ask)]
     return behind
+
+
+def key_lost(name, lang=ENGLISH, shown=True, small=False):
+    """The device key is gone, so no password can be checked: no field and no deletion, only "Keep it" and the help to delete by hand. `shown`: False
+    when the name of the folder cannot be drawn as it is; then neither the folder nor the help is there. The title with the close button and the foot with
+    "Keep it" are always in view; the text between them scrolls when it is taller than the window. `small`: that, in the smallest window."""
+    help_ = [body(t("removed-delete-lost-by-hand", lang)), code_box(t("removed-delete-lost-folder", lang), PROFILE_FOLDER)] if shown else []
+    words = [body(t("removed-delete-body", lang)), T(t("removed-delete-note", lang), "support", "text/2", w="fill"), LINE(), gate_notice(lang, "first-run-unlock-lost"), body(t("removed-delete-lost-text", lang)), *help_]
+    ask = modal("Confirm dialog", *([scroll_area(words, 430, .7)] if small else words), title=t("removed-delete-title", lang), foot=[btn(t("removed-delete-keep", lang), state="focus"), SP()])
+    behind = removed(name, lang, offer=True, focus=False)
+    shade = scrim(ask)
+    if small:
+        behind["w"], behind["h"] = shade["w"], shade["h"] = 960, 640
+    behind["kids"] = [*behind["kids"], shade]
+    return behind
+
+
+def folder_page(name, title, text, lang=ENGLISH, restore=False, again=False):
+    """A folder that the start cannot use. It never offers a deletion. The way to the restore writes nothing."""
+    label = lambda key, focus: btn(t(key, lang), state="focus") if focus else btn(t(key, lang), "neutral")
+    to_restore = label("first-run-existing-restore-title", restore and not again) if restore else None
+    close = label("first-run-unlock-close-app-label", not (restore or again))
+    above = F("Restore", to_restore, w="fill", clip=False) if restore and again else None
+    last = label("common-try-again", True) if again else to_restore or close
+    row = F("Actions", None if last is close else close, SP(), last, w="fill", cross="center", clip=False)
+    return gate(name, heading(t(title, lang), focus=False), body(t(text, lang)), *([above] if above else []), row, w=CARD_W)
 
 
 def stopped(name, lang=ENGLISH, ready=True, kept=False):
@@ -282,7 +316,7 @@ def stopped(name, lang=ENGLISH, ready=True, kept=False):
     answers = ([F("Actions", SP(), btn(t("first-run-unlock-close-app-label", lang), state="focus"), w="fill", clip=False)] if kept
                else ask_twice(lang, "removed-delete-keep", btn(t("removed-stopped-delete", lang), "danger") if ready else
                               X("Button", {"Kind": "danger", "Label": t("removed-stopped-delete", lang), "Icon": False}, name=t("removed-stopped-delete", lang), over={"Label": {"fill": "text/2"}}), ready=ready))
-    return gate(name, heading(t("removed-stopped-title", lang), focus=False), body(t("removed-stopped-text", lang)), *answers, w=CARD_W)
+    return gate(name, heading(t("removed-stopped-title", lang), focus=False), body(t("removed-stopped-text", lang)), body(FOLDER_COPY["profile-remove-copy-text"][lang]), *answers, w=CARD_W)
 
 
 def deleting(name, lang=ENGLISH):
@@ -296,8 +330,9 @@ def delete_ended(name, title, *kids, lang=ENGLISH, leave="shell-user-menu-lock",
 
 
 def refused(name, lang=ENGLISH, why=None):
-    """The first call was refused before anything was deleted. The profile is closed by then, so the one button goes to the unlock."""
-    return delete_ended(name, "removed-delete-refused-title", *([note(t(why + "-text", lang), t(why + "-title", lang), "warn", "alert")] if why else []), lang=lang, leave="common-continue", again=False)
+    """Refused after the account was closed and before anything was deleted, so the one button goes to the unlock. Without `why` no reason is known."""
+    said = note(t(why + "-text", lang), t(why + "-title", lang), "warn", "alert") if why else body(t("removed-delete-refused-text", lang))
+    return delete_ended(name, "removed-delete-refused-title", said, lang=lang, leave="common-continue", again=False)
 
 
 def not_finished(name, *kids, lang=ENGLISH):
@@ -355,14 +390,23 @@ def lines(lang=ENGLISH):
     elsewhere = "first-run-notice-open-elsewhere"
     deletion = [removed("DN-25 Removed device / with the deletion of the account data", lang, offer=True), delete_question("DN-26 Removed device / delete the account data?", lang),
                 delete_question("DN-26b Removed device / the question is not ready yet", lang, ready=False), delete_question("DN-26c Removed device / the password is typed", lang, typed=True),
-                delete_question("DN-26d Removed device / wrong password", lang, fault="first-run-unlock-wrong-password"),
-                delete_question("DN-26e Removed device / a device is being linked, words not final", lang, fault="removed-delete-linking-text"), deleting("DN-27 Removed device / deleting", lang)]
+                delete_question("DN-26d Removed device / wrong password", lang, line="removed-delete-wrong-password"),
+                delete_question("DN-26e Removed device / the account is still being sent", lang, line="removed-delete-linking-text"),
+                delete_question("DN-26f Removed device / password not checked, key store", lang, cause="first-run-unlock-temporary"),
+                delete_question("DN-26g Removed device / password not checked, not enough free memory", lang, cause="first-run-unlock-memory"),
+                delete_question("DN-26h Removed device / password not checked, no memory was given", lang, cause="first-run-unlock-alloc-failed"),
+                delete_question("DN-26i Removed device / password not checked, unexpected result", lang, cause="first-run-unlock-adapter-fault"),
+                key_lost("DN-26j Removed device / device key unavailable, deletion by hand", lang), key_lost("DN-26k Removed device / device key unavailable, folder not shown", lang, shown=False),
+                key_lost("DN-26l Removed device / device key unavailable, smallest window", lang, small=True), deleting("DN-27 Removed device / deleting", lang)]
     ends = [refused("DN-28 Removed device / nothing was deleted, key store", lang, "first-run-unlock-temporary"), refused("DN-28c Removed device / nothing was deleted, no known reason", lang),
             not_finished("DN-28b Removed device / did not finish, open elsewhere", note(t(elsewhere + "-text", lang), t(elsewhere + "-title", lang), "warn", "alert"), lang=lang),
             not_finished("DN-29 Removed device / the deletion did not finish", body(t("removed-delete-partial-text", lang)), lang=lang),
             left_over("DN-30 Removed device / an entry in the key store is left", "removed-delete-left-entry", lang), left_over("DN-30b Removed device / a small file is left", "removed-delete-left-file", lang),
             left_over("DN-30c Removed device / a damaged file is left", "removed-delete-left-damaged", lang, again=False), first_screen("DN-31 Removed device / the end, the first screen", lang)]
-    halfway = [stopped("DN-32 Start / a deletion that stopped half way", lang), stopped("DN-32b Start / the question is not ready yet", lang, ready=False), stopped("DN-32c Start / after Keep it", lang, kept=True)]
+    halfway = [stopped("DN-32 Start / a deletion that stopped half way", lang), stopped("DN-32b Start / the question is not ready yet", lang, ready=False), stopped("DN-32c Start / after Keep it", lang, kept=True),
+               folder_page("DN-33 Start / the folder cannot be read", "first-run-welcome-folder-unusable-title", "first-run-welcome-folder-unusable-text", lang, restore=True, again=True),
+               folder_page("DN-33b Start / the folder does not exist", "first-run-welcome-folder-missing-title", "first-run-welcome-folder-missing-text", lang),
+               folder_page("DN-34 Start / the key file cannot be used", "removed-key-file-title", "removed-key-file-text", lang, restore=True)]
     return kinds, several, answering, around, read_only, deletion, ends, halfway
 
 

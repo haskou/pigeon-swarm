@@ -13,4 +13,10 @@ exclude_re = [
     'crates/(macos/src/sys/|platform/src/keystore/keychain/calls\.rs|platform/src/owner_only/macos\.rs)',
     # reason: the wipe of the token Vec in the Drop of the generated RegisterRequest shows only in freed memory, which no safe test can read (card PS-1076)
     'crates/proto/src/mailbox_v1/register\.rs:[0-9]+:[0-9]+: replace <impl Drop for wire::RegisterRequest>::drop with \(\)',
+    # reason: no test of the gate can reach it: the gate has no X server and builds no macOS code; the ignored tests the_real_clipboard_... show it by hand on X11 and on macOS (card PS-229)
+    'crates/platform/src/pasted_secret\.rs:[0-9]+:[0-9]+: replace clear_if_still_held with \(\)$',
+    # reason: no test of the gate can reach it: the gate has no X server and builds no macOS code; the ignored tests the_real_clipboard_... show it by hand on X11 and on macOS (card PS-229)
+    'crates/platform/src/pasted_secret/selections\.rs:[0-9]+:[0-9]+: replace read_text -> Result<String, arboard::Error> with Ok\((String::new\(\)|"xyzzy"\.into\(\))\)$',
+    # reason: no test of the gate can reach it: the gate has no X server and builds no macOS code; the ignored tests the_real_clipboard_... show it by hand on X11 and on macOS (card PS-229)
+    'crates/platform/src/pasted_secret/selections\.rs:[0-9]+:[0-9]+: replace clear -> Result<\(\), arboard::Error> with Ok\(\(\)\)$',
 ]

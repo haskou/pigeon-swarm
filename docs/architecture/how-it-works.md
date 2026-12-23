@@ -1744,7 +1744,8 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
 
 - **The record.** A username is a `HandleEntry`: a name, the account, both identity public keys, a
   version and a time, signed twice (XEdDSA and ML-DSA-87) by the account. A withdrawal is the same
-  record with another kind. The node checks the size, the form, the keys and the held version
+  record with another kind. Each record also says for which of the two keys it is, so an account
+  signs one record per key and a copy sent under the other key is refused. The node checks the size, the form, the keys and the held version
   before it checks any signature, and stores only a record whose two signatures it verified itself
   (ADR 0030 section 2.1).
 - **The node's store.** One table in `directory.db`, one row per network, index kind, key and

@@ -39,7 +39,7 @@ use crate::text::{Message, UserText};
 
 /// "Message requests" over the chats of the side column, with how many wait.
 /// It has no second line while that is not known, and it is off until the
-/// account is open. `open` when the main pane shows the page.
+/// store was read. `open` when the main pane shows the page.
 #[component]
 pub fn Entry(requests: Requests, open: bool) -> Element {
     let words = texts();

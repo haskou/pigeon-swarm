@@ -10,15 +10,16 @@ use dioxus::prelude::*;
 use super::{RemovedControl, RemovedScreen};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
+use crate::model::shell::MessageKey;
 use crate::port::chat::{
     ChatBackend, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery, Direction,
     HistoryFault, HistorySlice, ListFault, NotDeliveredWhy, Rest, StoredRequests, Trust,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, contact, key, line, me, own_line, slice, told,
+    ChatCall, ChatDouble, ChatScript, Waits, at, contact, key, line, me, own_line, row, slice, told,
 };
 use crate::port::first_run::Tier;
-use crate::screens::shell::handlers::row_form;
+use crate::screens::shell::handlers::{more_form, row_form};
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::test_probes::{
     Page, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
@@ -26,6 +27,8 @@ use crate::test_probes::{
     without_comments,
 };
 use crate::text::common::words as common;
+use crate::text::cut::LINES_PER_PIECE;
+use crate::text::history::erase;
 use crate::text::notices::{seed, this_device};
 use crate::text::removed::reading as text;
 use crate::text::shell::{chat as chat_text, notice, side};
@@ -138,6 +141,20 @@ fn with_own_message(state: Delivery) -> ChatScript {
     )
 }
 
+/// A profile with a chat with Alice whose one message has two pieces.
+fn with_a_long_message() -> ChatScript {
+    let text = vec!["a line"; LINES_PER_PIECE * 2].join("\n");
+    stored(
+        vec![contact(1, "Alice Martin")],
+        slice(vec![line(0, Direction::Received, &text, 1_000)]),
+    )
+}
+
+/// The form of "Show more of it" under that message.
+fn long_form() -> String {
+    more_form(MessageKey::Stored(row(0)), Some(at(0)))
+}
+
 /// Every delivery state, and its line in English and Spanish as the page has it.
 /// A message that waits says that it is not delivered: this device never sends it.
 const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
@@ -218,6 +235,7 @@ fn every_state() -> Vec<(&'static str, Run)> {
             Run::in_chat(stored(vec![contact(1, "Ada")], slice(Vec::new())), 0),
         ),
         ("a chat not read", Run::in_chat(unreadable, 0)),
+        ("a long message", Run::in_chat(with_a_long_message(), 0)),
         (
             "a message that waits",
             Run::in_chat(with_own_message(Delivery::Waiting), 0),
@@ -227,6 +245,26 @@ fn every_state() -> Vec<(&'static str, Run)> {
             Run::in_chat(with_own_message(Delivery::NotDelivered(None)), 0),
         ),
     ]
+}
+
+#[test]
+fn the_own_messages_of_a_person_who_cannot_be_read_still_say_whose_they_are() {
+    let html = Run::in_chat(
+        ChatScript {
+            person: None,
+            ..with_chats()
+        },
+        0,
+    )
+    .html();
+    assert!(
+        html.contains("<span class=\"message-name\"><bdi>You</bdi></span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<span class=\"avatar avatar-40\" aria-hidden=\"true\">Y</span>"),
+        "{html}"
+    );
 }
 
 #[test]
@@ -348,6 +386,39 @@ fn older_messages_are_read_from_the_oldest_one_shown() {
 }
 
 #[test]
+fn a_chat_that_is_still_read_says_so_and_is_called_empty_only_once_it_was_read() {
+    let empty = stored(vec![contact(1, "Ada")], slice(Vec::new()));
+    let html = Run::in_chat(
+        ChatScript {
+            waits: Waits::Page,
+            ..empty.clone()
+        },
+        0,
+    )
+    .html();
+    assert!(html.contains(&say(chat_text::LOADING)), "{html}");
+    assert!(!html.contains(&say(erase::EMPTY)), "{html}");
+    let html = Run::in_chat(empty, 0).html();
+    assert!(!html.contains(&say(chat_text::LOADING)), "{html}");
+    assert!(html.contains(&say(erase::EMPTY)), "{html}");
+}
+
+#[test]
+fn a_long_message_is_cut_and_the_one_status_region_says_when_all_of_it_is_shown() {
+    let mut run = Run::in_chat(with_a_long_message(), 0);
+    let html = run.html();
+    assert_eq!(html.matches("a line</p>").count(), LINES_PER_PIECE);
+    assert!(html.contains(&say(chat_text::CUT_TEXT)), "{html}");
+    assert_eq!(html.matches("role=\"status\"").count(), 1, "{html}");
+    run.submit(&long_form());
+    let html = run.html();
+    assert_eq!(html.matches("a line</p>").count(), 2 * LINES_PER_PIECE);
+    assert!(!html.contains(&say(chat_text::CUT_TEXT)), "{html}");
+    let said = format!("role=\"status\"><p>{}</p>", say(chat_text::CUT_SPOKEN_ALL));
+    assert!(html.contains(&said), "{html}");
+}
+
+#[test]
 fn no_state_offers_an_action_or_a_field() {
     // Every form of every state is a control that reads, goes back or locks: no composer,
     // request, contact, username or linking action, and no "Try again" under a message.
@@ -356,6 +427,7 @@ fn no_state_offers_an_action_or_a_field() {
         .filter_map(|control| control.form())
         .map(str::to_owned)
         .chain((0..4).map(row_form))
+        .chain([long_form()])
         .collect();
     for (name, run) in every_state() {
         let html = run.html();

@@ -37,15 +37,18 @@
 
 use std::mem::discriminant;
 
+use super::node_copy::NodeCopy;
+use super::shell::Op;
 use crate::port::first_run::{
-    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, ReachedNode, UnlockPolicy,
-    UsernameText,
+    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, NodeId, ReachedNode,
+    UnlockPolicy, UsernameText,
 };
 
 pub mod check;
 pub mod finishing;
 pub mod names;
 pub mod node;
+pub mod node_copy;
 pub mod protect;
 pub mod ready;
 pub mod seed;
@@ -61,6 +64,7 @@ pub use check::{CheckEvent, CheckNotes, MismatchEvent, MismatchStep};
 pub use finishing::{Finishing, FinishingEvent};
 pub use names::{Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress};
 pub use node::{NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep};
+pub use node_copy::NodeCopyEvent;
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
@@ -77,6 +81,11 @@ pub struct FirstRun {
     session: Session,
     /// The generation of the forms.
     forms: FormGeneration,
+    /// The last press of a Copy button, while its page is on screen.
+    copy: Option<NodeCopy>,
+    /// The number the next press of a Copy button takes. It never starts
+    /// again, so a late answer finds no other press.
+    next_copy: u64,
 }
 
 /// Where the flow stands. Each stage is one screen, with its sub-states.
@@ -136,6 +145,9 @@ pub enum Event {
     Ready(ReadyEvent),
     /// For [`Stage::Unlock`].
     Unlock(UnlockEvent),
+    /// For the stages that show a whole node ID: [`Stage::Node`] and the retry
+    /// of [`Stage::Finishing`].
+    NodeCopy(NodeCopyEvent),
 }
 
 impl Event {
@@ -154,7 +166,8 @@ impl Event {
             | Self::Mismatch(_)
             | Self::Finishing(_)
             | Self::Names(_)
-            | Self::Ready(_) => false,
+            | Self::Ready(_)
+            | Self::NodeCopy(_) => false,
         }
     }
 }
@@ -210,6 +223,13 @@ pub enum Effect {
     OpenToRead,
     /// Close the account the unlock opened.
     CloseUnlocked,
+    /// Copy the ID to the pasteboard. The answer comes back with `op`.
+    CopyNodeId {
+        /// The press.
+        op: Op,
+        /// The ID on screen.
+        id: NodeId,
+    },
 }
 
 /// What [`FirstRun::apply`] did with an event.
@@ -246,6 +266,8 @@ struct Next {
     session: Session,
     /// What the driver must do.
     effect: Effect,
+    /// The press of a Copy button that stays: only the Copy events keep one.
+    copy: Option<NodeCopy>,
 }
 
 impl Next {
@@ -255,12 +277,19 @@ impl Next {
             stage,
             session: session.clone(),
             effect: Effect::None,
+            copy: None,
         }
     }
 
     /// This step with the session `session`.
     fn keeping(mut self, session: Session) -> Self {
         self.session = session;
+        self
+    }
+
+    /// This step with the press `copy` of a Copy button.
+    fn copying(mut self, copy: NodeCopy) -> Self {
+        self.copy = Some(copy);
         self
     }
 
@@ -282,6 +311,8 @@ impl FirstRun {
             stage: Stage::Welcome(Welcome::Idle),
             session: Session::new(),
             forms: FormGeneration::first(),
+            copy: None,
+            next_copy: 0,
         }
     }
 
@@ -294,6 +325,8 @@ impl FirstRun {
             stage: Stage::Welcome(Welcome::Idle),
             session: Session::after_lock(note),
             forms: FormGeneration::first(),
+            copy: None,
+            next_copy: 0,
         }
     }
 
@@ -306,6 +339,8 @@ impl FirstRun {
             stage,
             session,
             forms: FormGeneration::first(),
+            copy: None,
+            next_copy: 0,
         }
     }
 
@@ -364,6 +399,12 @@ impl FirstRun {
         &self.session
     }
 
+    /// The last press of a Copy button, while its page is on screen.
+    #[must_use]
+    pub const fn node_copy(&self) -> Option<&NodeCopy> {
+        self.copy.as_ref()
+    }
+
     /// The generation of the forms: the key of a form with a secret field.
     #[must_use]
     pub const fn forms(&self) -> FormGeneration {
@@ -382,6 +423,10 @@ impl FirstRun {
                 let changed = discriminant(&next.stage) != discriminant(&self.stage);
                 self.stage = next.stage;
                 self.session = next.session;
+                self.copy = next.copy;
+                if matches!(next.effect, Effect::CopyNodeId { .. }) {
+                    self.next_copy = self.next_copy.wrapping_add(1);
+                }
                 (Outcome::Moved(next.effect), changed)
             }
             Err(refusal) => (Outcome::Refused(refusal), false),
@@ -408,6 +453,7 @@ impl FirstRun {
             Event::Names(event) => names::route(stage, session, event),
             Event::Ready(event) => ready::route(stage, session, event),
             Event::Unlock(event) => unlock::route(stage, session, event),
+            Event::NodeCopy(event) => node_copy::route(self, event),
         }
     }
 }

@@ -57,7 +57,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 11] = [
+const NOT_BUILT: [NotBuilt; 10] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
@@ -65,7 +65,6 @@ const NOT_BUILT: [NotBuilt; 11] = [
     strings::LINK_DEVICE,
     strings::RESTORE_FROM_SEED,
     strings::NODE_DISCOVERY,
-    strings::NODE_COPY,
     strings::MEMORY_MESSAGE,
     strings::FULL_USERNAME,
     strings::USERNAME_REFUSALS,
@@ -387,12 +386,13 @@ fn a_node_that_did_not_answer_says_that_nothing_was_sent_and_offers_both_ways() 
 }
 
 #[test]
-fn before_signing_a_refusal_and_a_missing_read_back_are_told_as_no_known_cause() {
-    // The first records are signed before any request leaves, so these two
+fn before_signing_a_refusal_a_full_node_and_a_missing_read_back_are_told_as_no_known_cause() {
+    // The first records are signed before any request leaves, so these three
     // cannot be the fault of a state that still offers an address. Whatever
     // reaches it says nothing about a cause.
     let unknown = finishing::publish_fault(PublishFault::Unclassified);
     assert_eq!(finishing::publish_fault(PublishFault::Refused), unknown);
+    assert_eq!(finishing::publish_fault(PublishFault::NodeFull), unknown);
     assert_eq!(
         finishing::publish_fault(PublishFault::NotServedBack),
         unknown
@@ -410,6 +410,7 @@ fn every_fault_of_the_address_state_has_words_and_says_what_happened_to_the_acco
             PublishFault::RegistrationClosed => "The owner of the node",
             PublishFault::AddressRefused
             | PublishFault::Refused
+            | PublishFault::NodeFull
             | PublishFault::NotServedBack
             | PublishFault::Unclassified => "Your account was not sent.",
         };
@@ -433,6 +434,10 @@ fn every_fault_of_a_signed_account_has_a_line_and_the_lines_are_told_apart() {
             // A setting of the node, not a failure of the person or the app.
             assert_eq!(words.title, "This node does not accept new accounts");
             assert_eq!(words.tone, Tone::Warn);
+        } else if fault == PublishFault::NodeFull {
+            // Not closed for ever: the owner can make room.
+            assert_eq!(words.title, "This node has no room for new accounts");
+            assert_eq!(words.tone, Tone::Warn);
         } else {
             assert_eq!(words.title, "What happened");
             assert_eq!(words.tone, Tone::Danger);
@@ -452,6 +457,8 @@ fn every_fault_of_a_signed_account_has_a_line_and_the_lines_are_told_apart() {
     assert!(line(PublishFault::NotServedBack).contains("not what this device had sent"));
     assert!(line(PublishFault::AddressRefused).contains("could not use the address"));
     assert!(line(PublishFault::RegistrationClosed).contains("ask the owner"));
+    assert!(line(PublishFault::NodeFull).contains("takes no more accounts now"));
+    assert!(line(PublishFault::NodeFull).contains("ask its owner to make room"));
     assert!(line(PublishFault::Unclassified).contains("does not know why"));
     let mut distinct: Vec<_> = lines.iter().map(|(_, text)| text.clone()).collect();
     distinct.sort_unstable();

@@ -66,9 +66,10 @@ fn the_two_indexes_of_one_key_hold_their_rows_apart() {
 }
 
 #[test]
-fn a_record_is_stored_under_each_key_and_served_whole() {
+fn each_key_holds_and_serves_whole_the_record_that_is_signed_for_it() {
     let node = Node::open(10);
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
+    assert_ne!(record.bytes(FULL), record.bytes(NAME));
     assert_eq!(node.publish(FULL, &record), accepted(1));
     assert_eq!(node.publish(NAME, &record), accepted(1));
     let by_full = node
@@ -79,8 +80,8 @@ fn a_record_is_stored_under_each_key_and_served_whole() {
         .store
         .search(&network(), &record.name_key, None)
         .unwrap();
-    assert_eq!(by_full.records, vec![record.bytes.clone()]);
-    assert_eq!(by_name.records, vec![record.bytes.clone()]);
+    assert_eq!(by_full.records, [record.bytes(FULL)]);
+    assert_eq!(by_name.records, [record.bytes(NAME)]);
     assert_eq!(by_full.next_after, None);
     assert_eq!(node.rows_of(&alice()), 2);
 }
@@ -111,7 +112,7 @@ fn a_lower_or_equal_version_is_stale_with_the_held_version() {
         );
     }
     let served = node.store.search(&network(), &held.name_key, None).unwrap();
-    assert_eq!(served.records, vec![held.bytes]);
+    assert_eq!(served.records, [held.bytes(NAME)]);
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn a_held_record_later_than_the_clock_plus_the_skew_does_not_make_a_lower_time_s
     assert_eq!(work.classical_signature_checks, 1);
     assert_eq!(work.post_quantum_signature_checks, 1);
     let served = node.store.search(&network(), &held.name_key, None).unwrap();
-    assert_eq!(served.records, vec![lower.bytes]);
+    assert_eq!(served.records, [lower.bytes(NAME)]);
 }
 
 #[test]
@@ -156,7 +157,7 @@ fn a_withdrawal_replaces_the_entry_and_is_served_as_the_tombstone() {
         .store
         .search(&network(), &record.name_key, None)
         .unwrap();
-    assert_eq!(served.records, vec![withdrawal.bytes]);
+    assert_eq!(served.records, [withdrawal.bytes(NAME)]);
     assert_eq!(node.rows_of(&alice()), 1);
 }
 
@@ -174,28 +175,103 @@ fn a_lost_tombstone_does_not_let_the_old_entry_come_back() {
 }
 
 #[test]
-fn a_record_under_the_key_of_another_kind_or_name_is_invalid_for_each_index() {
+fn a_record_under_the_hash_of_another_index_or_name_is_invalid_for_each_index() {
     let node = Node::open(10);
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     let other = entry(&alice(), HandleKind::Entry, "alicia", 1, NOW);
-    let wrong = HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey);
-    assert_eq!(
-        node.publish_under(FULL, record.name_key, &record.bytes),
-        wrong
-    );
-    assert_eq!(
-        node.publish_under(NAME, record.full_handle_key, &record.bytes),
-        wrong
-    );
-    assert_eq!(
-        node.publish_under(FULL, other.full_handle_key, &record.bytes),
-        wrong
-    );
-    assert_eq!(
-        node.publish_under(NAME, other.name_key, &record.bytes),
-        wrong
-    );
+    for (kind, key) in [
+        (FULL, record.name_key),
+        (NAME, record.full_handle_key),
+        (FULL, other.full_handle_key),
+        (NAME, other.name_key),
+    ] {
+        assert_eq!(
+            node.publish_under(kind, key, record.bytes(kind)),
+            HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey)
+        );
+    }
     assert_eq!(node.rows_of(&alice()), 0);
+}
+
+/// How many rows `table` holds.
+fn rows_in(node: &Node, table: &str) -> i64 {
+    node.raw()
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .expect("count")
+}
+
+/// A record is public, so anyone can send it under the other key of the same name and account.
+/// Each of the four copies is refused, and the node keeps nothing of it.
+#[test]
+fn a_copy_under_the_right_key_of_the_other_index_is_refused_and_leaves_nothing() {
+    for kind in [HandleKind::Entry, HandleKind::Withdrawal] {
+        for (signed_for, sent_under) in [(FULL, NAME), (NAME, FULL)] {
+            let node = Node::open(10);
+            let record = entry(&alice(), kind, "alice", 1, NOW);
+            work_count::reset();
+            let outcome = node.publish_copy(signed_for, sent_under, &record);
+            let work = work_count::take();
+            assert_eq!(
+                outcome,
+                HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey),
+                "{kind:?} for {signed_for:?} under {sent_under:?}"
+            );
+            assert_eq!(
+                (
+                    work.classical_signature_checks,
+                    work.post_quantum_signature_checks
+                ),
+                (0, 0)
+            );
+            for table in [
+                "handle_records",
+                "handle_network_bytes",
+                "admitted_identities",
+            ] {
+                assert_eq!(rows_in(&node, table), 0, "{table}");
+            }
+            // The control: the same bytes under their own key are taken and fill each table.
+            assert_eq!(node.publish(signed_for, &record), accepted(1));
+            for table in [
+                "handle_records",
+                "handle_network_bytes",
+                "admitted_identities",
+            ] {
+                assert_eq!(rows_in(&node, table), 1, "{table}");
+            }
+        }
+    }
+}
+
+/// The withdrawal of the name key has a higher version than the entry of the full handle, so only
+/// the index it is signed for keeps it from taking the full handle back.
+#[test]
+fn a_copied_withdrawal_of_a_higher_version_leaves_the_held_entry_of_the_other_key() {
+    for (held_under, signed_for) in [(FULL, NAME), (NAME, FULL)] {
+        let node = Node::open(10);
+        let held = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
+        let withdrawal = entry(&alice(), HandleKind::Withdrawal, "alice", 2, NOW + 1);
+        for kind in [FULL, NAME] {
+            assert_eq!(node.publish(kind, &held), accepted(1));
+        }
+        assert_eq!(node.publish(signed_for, &withdrawal), accepted(2));
+
+        let copied = node.publish_copy(signed_for, held_under, &withdrawal);
+
+        let served = match held_under {
+            FULL => node.store.lookup(&network(), &held.full_handle_key),
+            NAME => node.store.search(&network(), &held.name_key, None),
+        };
+        assert_eq!(
+            copied,
+            HandlePublishOutcome::Refused(HandleRefusedStep::IndexKey),
+            "sent under {held_under:?}"
+        );
+        assert_eq!(served.unwrap().records, [held.bytes(held_under)]);
+        assert_eq!(node.rows_of(&alice()), 2);
+    }
 }
 
 #[test]
@@ -293,7 +369,7 @@ fn a_record_older_than_ninety_days_is_not_served_and_frees_its_slot() {
         .store
         .search(&network(), &record.name_key, None)
         .unwrap();
-    assert_eq!(served.records, vec![fresh.bytes]);
+    assert_eq!(served.records, [fresh.bytes(NAME)]);
 }
 
 #[test]
@@ -385,8 +461,8 @@ fn a_rename_leaves_the_tombstone_under_the_old_keys_and_the_entry_under_the_new(
         .store
         .search(&network(), &renamed.name_key, None)
         .unwrap();
-    assert_eq!(old_name.records, vec![withdrawal.bytes]);
-    assert_eq!(new_name.records, vec![renamed.bytes]);
+    assert_eq!(old_name.records, [withdrawal.bytes(NAME)]);
+    assert_eq!(new_name.records, [renamed.bytes(NAME)]);
     assert_eq!(node.rows_of(&account), 4);
 }
 

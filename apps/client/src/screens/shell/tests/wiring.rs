@@ -37,7 +37,15 @@ fn the_shell_opens_the_account_once_when_it_is_first_drawn() {
     let run = Run::new();
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::Start, ChatCall::Requests, ChatCall::NextEvent]
+        [
+            ChatCall::OwnPerson,
+            ChatCall::Contacts(None, 0),
+            ChatCall::Chats(None, 0),
+            ChatCall::Requests,
+            ChatCall::Start,
+            ChatCall::Requests,
+            ChatCall::NextEvent
+        ]
     );
     assert_eq!(run.model().link, Link::Open(LinkState::Connected));
     assert_eq!(run.model().me, Some(me("Sam Rivera", "sam")));
@@ -51,8 +59,10 @@ fn a_shell_that_is_open_already_does_not_open_again() {
 
 #[test]
 fn the_contacts_the_open_read_are_rows_at_once() {
+    let start = report(me("Sam Rivera", "sam"), vec![contact(1, "Ada")]);
     let script = ChatScript {
-        start: Ok(report(me("Sam Rivera", "sam"), vec![contact(1, "Ada")])),
+        contacts: Ok(start.contacts.clone()),
+        start: Ok(start),
         hold: true,
         ..ChatScript::opened()
     };
@@ -164,14 +174,8 @@ fn every_press_in_every_state_is_stopped_before_the_webview_navigates() {
         failed(StartFault::Refused),
         failed(StartFault::NotOpen),
     ] {
-        for control in ShellControl::FIXED {
+        for control in Run::at(shell.clone()).shown() {
             let mut run = Run::at(shell.clone());
-            let Some(form) = control.form() else {
-                continue;
-            };
-            if !run.page.shows_id(form) {
-                continue;
-            }
             assert!(run.press(control), "{control:?} left the page");
             presses += 1;
         }

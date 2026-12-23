@@ -3,10 +3,11 @@
 //! the own node: at the open, at each read, and never for another error.
 
 use pigeon_sdk::error::TransportError;
-use pigeon_sdk::node_address::ConnectFailure;
+use pigeon_sdk::node_address::{ConnectFailure, KnownNode, NodeEndpoint};
+use pigeon_sdk::port::{NodeProbe, ProbedNode};
 
 use super::*;
-use crate::backend::chat::own_node::another_answered;
+use crate::backend::chat::own_node::{NotItself, another_answered, ask_on};
 use crate::port::chat::{NodeAnswer, StartFault};
 use crate::port::doubles::{PLANTED_NODE_ID, node_address};
 
@@ -29,7 +30,7 @@ fn another() -> HandleError {
 }
 
 /// The rig whose session is on the node [`stored`].
-fn rig_on_stored(double: Recording) -> Rig {
+pub(super) fn rig_on_stored(double: Recording) -> Rig {
     let rig = Rig::new(double);
     if let Some(session) = rig.shared.borrow_mut().session.as_mut() {
         session.node = Some(stored());
@@ -58,7 +59,7 @@ impl Rig {
 
     /// One open up to the inbox, which may fail.
     async fn try_begin(&self) -> Result<u8, StartFault> {
-        begin(&self.shared, &self.double, &self.network, &self.roles, NODE).await
+        begin(&self.shared, &self.double, &self.place()).await
     }
 }
 
@@ -143,4 +144,69 @@ fn a_node_with_no_id_in_its_address_is_never_told() {
         until("the second read", || rig.count(&read()) == 2).await;
         assert_eq!(rig.answers(), []);
     });
+}
+
+/// A probe that ends as it says.
+struct Probe(fn(&NodeEndpoint) -> Result<ProbedNode, TransportError>);
+
+impl NodeProbe for Probe {
+    fn authenticated_node(
+        &self,
+        endpoint: &NodeEndpoint,
+    ) -> impl Future<Output = Result<ProbedNode, TransportError>> {
+        std::future::ready((self.0)(endpoint))
+    }
+}
+
+/// The answer of the node with the id `id` at `endpoint`.
+fn answer_of(id: &str, endpoint: &NodeEndpoint) -> ProbedNode {
+    let text = format!("/dns/mynode.example.org/tcp/2049/p2p/{id}");
+    let known = KnownNode::parse(&text).expect("a stored address");
+    ProbedNode::new(*known.peer_id(), endpoint.multiaddr())
+}
+
+#[test]
+fn what_the_question_to_the_own_node_finds_is_one_fault_of_the_start_each() {
+    const AWAY: NotItself = NotItself::Fault(StartFault::Unreachable);
+    let table: [(Probe, Result<(), NotItself>); 9] = [
+        (Probe(|at| Ok(answer_of(PLANTED_NODE_ID, at))), Ok(())),
+        (
+            Probe(|at| {
+                let other = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+                Ok(answer_of(other, at))
+            }),
+            Err(NotItself::Another),
+        ),
+        (
+            Probe(|_| Err(TransportError::connect(ConnectFailure::NodeIdChanged))),
+            Err(NotItself::Another),
+        ),
+        (
+            Probe(|_| Err(TransportError::connect(ConnectFailure::DnsLookupFailed))),
+            Err(AWAY),
+        ),
+        (
+            Probe(|_| Err(TransportError::connect(ConnectFailure::DestinationRefused))),
+            Err(AWAY),
+        ),
+        (
+            Probe(|_| Err(TransportError::connect(ConnectFailure::ConnectionRefused))),
+            Err(AWAY),
+        ),
+        (Probe(|_| Err(TransportError::TimedOut)), Err(AWAY)),
+        (
+            Probe(|_| Err(TransportError::UnexpectedResponse)),
+            Err(NotItself::Fault(StartFault::Refused)),
+        ),
+        (
+            Probe(|_| Err(TransportError::InvalidAddress)),
+            Err(NotItself::Fault(StartFault::Unclassified)),
+        ),
+    ];
+    run(async {
+        for (row, (probe, found)) in table.iter().enumerate() {
+            assert_eq!(ask_on(probe, &stored()).await, *found, "row {row}");
+        }
+    });
+    assert_eq!(NotItself::Another.fault(), StartFault::Unreachable);
 }

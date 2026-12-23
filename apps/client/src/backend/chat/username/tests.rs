@@ -3,6 +3,7 @@
 //! far the node confirmed it.
 
 use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::handle::name::HandleName;
 
 use super::*;
 
@@ -190,6 +191,7 @@ fn a_refusal_that_names_no_key_is_not_understood() {
     let held = PublicationState::NotPublished.keys();
     for error in [
         UsernameError::NodeRefused {
+            name: HandleName::normalize("alice").unwrap(),
             held,
             refused: Vec::new(),
         },

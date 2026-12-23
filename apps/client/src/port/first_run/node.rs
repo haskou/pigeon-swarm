@@ -95,7 +95,9 @@ impl NodeId {
         Self(text)
     }
 
-    /// The whole id as text, the form that is copied.
+    /// The whole id as text, the form the Copy button writes: no space in it.
+    /// A selection of the box on screen copies the spaces of
+    /// [`NodeId::grouped`] too: the same id, another text.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.0
@@ -189,6 +191,13 @@ impl ReachedNode {
     #[must_use]
     pub const fn origin(&self) -> IdOrigin {
         self.origin
+    }
+
+    /// `true` when nothing named the id before the handshake: the person is
+    /// shown all of it, to compare it with the one the owner gave.
+    #[must_use]
+    pub const fn is_to_compare(&self) -> bool {
+        matches!(self.origin, IdOrigin::Learned)
     }
 
     /// `true` when the node is reached through a name that is looked up each

@@ -16,6 +16,7 @@ use crate::port::space::{ClearFault, Fullness, KEEP_MAX, KEEP_MIN, KeepNewest, S
 use crate::screens::shell::handlers::{
     FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl, erase_chat_form,
 };
+use crate::screens::shell::settings::form_key;
 use crate::test_probes::{escaped, marked_parts};
 use crate::text::Language;
 use crate::text::history::{erase, full, keep, settings as page};
@@ -518,6 +519,61 @@ fn a_space_that_was_not_read_says_so_and_a_read_in_progress_says_so() {
     }))
     .html();
     assert!(html.contains(&say(keep::SPACE_LOADING)), "{html}");
+}
+
+/// The page of [`loaded`], whose space is at `read` instead.
+fn reading(read: Read, form: Option<Form>) -> KeepPage {
+    KeepPage {
+        read,
+        form,
+        ..loaded(space(40, None))
+    }
+}
+
+/// Whether the page `settings` draws the form of the retention.
+fn draws_the_form(settings: KeepPage) -> bool {
+    Run::at(settings_page(settings))
+        .html()
+        .contains("class=\"keep-form\"")
+}
+
+#[test]
+fn the_form_waits_for_the_stored_setting() {
+    for read in [Read::NotAsked, Read::Loading(Op::new(0))] {
+        assert!(!draws_the_form(reading(read, None)), "{read:?}");
+    }
+    assert!(draws_the_form(loaded(space(40, Some(newest(500))))));
+}
+
+#[test]
+fn a_failed_read_draws_no_form() {
+    assert!(!draws_the_form(reading(
+        Read::Failed(SpaceFault::Store),
+        None
+    )));
+}
+
+#[test]
+fn the_key_of_the_form_does_not_change_when_the_space_is_read_again() {
+    for (choice, typed, keep) in [
+        (Choice::All, "1000", None),
+        (Choice::Newest, "500", Some(newest(500))),
+    ] {
+        let sent = Some(Form {
+            choice,
+            typed: typed.to_owned(),
+            invalid: false,
+        });
+        let again = reading(Read::Loading(Op::new(3)), sent.clone());
+        assert!(draws_the_form(again.clone()), "{choice:?}");
+        for read in [
+            Read::Loaded(space(20, keep)),
+            Read::Failed(SpaceFault::Store),
+        ] {
+            let ended = reading(read, sent.clone());
+            assert_eq!(form_key(&again), form_key(&ended), "{read:?}");
+        }
+    }
 }
 
 /// Sends the retention form of a page with `keep`: the choice and the number.

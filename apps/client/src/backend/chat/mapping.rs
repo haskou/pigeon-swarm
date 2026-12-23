@@ -26,14 +26,32 @@ use crate::port::chat::{
 pub(super) const fn start_fault(error: &HandleError) -> StartFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => StartFault::Closed,
-        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
-            Reach::Unreachable => StartFault::Unreachable,
-            Reach::Refused => StartFault::Refused,
-            Reach::AddressRefused => StartFault::Unclassified,
-        },
+        HandleError::Sdk(SdkError::Transport(transport)) => start_reach(transport),
         HandleError::Sdk(SdkError::RegistrationRefused) => StartFault::Refused,
         HandleError::Sdk(SdkError::OwnDeviceRemoved) => StartFault::DeviceRemoved,
         _ => StartFault::Unclassified,
+    }
+}
+
+/// Why the own node was not reached for the open.
+pub(super) const fn start_reach(transport: &TransportError) -> StartFault {
+    match reach(transport) {
+        Reach::Unreachable => StartFault::Unreachable,
+        Reach::Refused => StartFault::Refused,
+        Reach::AddressRefused => StartFault::Unclassified,
+    }
+}
+
+/// Why an accept and a send have no inbox to go out of: what the last open came
+/// to, `open`. With none, the account is still being opened. An account that is
+/// not open any more answers as a runtime that holds none does.
+pub(super) const fn no_inbox_fault(open: Option<StartFault>) -> SendFault {
+    match open {
+        None | Some(StartFault::Unreachable) => SendFault::Unreachable,
+        Some(StartFault::Refused) => SendFault::Refused,
+        Some(StartFault::DeviceRemoved) => SendFault::DeviceRemoved,
+        Some(StartFault::NotOpen | StartFault::Closed) => SendFault::Closed,
+        Some(StartFault::Unclassified) => SendFault::Unclassified,
     }
 }
 

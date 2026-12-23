@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the double answers to the calls on the open account and its own person.
 
-use super::{ChatCall, ChatDouble};
+use super::{ChatCall, ChatDouble, Waits};
 use crate::port::chat::{
     CardFault, CardText, ChatEvent, PortFuture, SessionPort, StartFault, StartReport,
 };
@@ -14,7 +14,7 @@ impl SessionPort for ChatDouble {
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
         self.record(ChatCall::Start);
         let script = self.script.borrow();
-        if script.hold_start {
+        if script.waits == Waits::Start {
             return Box::pin(std::future::pending());
         }
         Box::pin(std::future::ready(script.start.clone()))

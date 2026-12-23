@@ -97,6 +97,8 @@ pub struct ColumnRow {
 pub struct Column {
     /// The rows, top first.
     pub rows: Vec<ColumnRow>,
+    /// Whether the store said which rows there are, so no row means no chat.
+    pub known: bool,
     /// Whether more rows can be read.
     pub more: bool,
     /// The read of more rows runs.
@@ -131,6 +133,7 @@ impl Shell {
         }
         Column {
             rows,
+            known: self.lists_known(),
             more: !whole || self.contacts.more.is_some(),
             loading: if whole {
                 self.contacts.loading && self.contacts.more.is_some()

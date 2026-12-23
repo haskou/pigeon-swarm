@@ -15,6 +15,7 @@ use pigeon_sdk::{
     RecheckSettings,
 };
 
+use super::own_node::{self, NotItself};
 use super::session::LastRenewal;
 use super::username::{self, Renewal, renew_if_due};
 use crate::port::username::OwnName;
@@ -53,6 +54,10 @@ pub(super) trait Account: Clone + 'static {
         &self,
         network: &NetworkId,
     ) -> impl Future<Output = Result<Option<OwnName>, HandleError>>;
+
+    /// Whether the own node `node` answers. This is no call of the library: it
+    /// runs beside its one thread.
+    fn node_answers(&self, node: &str) -> impl Future<Output = Result<(), NotItself>>;
 
     /// Opens the inbox of `network`.
     fn publish_inbox(
@@ -118,6 +123,10 @@ impl Account for Handle {
         network: &NetworkId,
     ) -> impl Future<Output = Result<Option<OwnName>, HandleError>> {
         username::read(self, network, LastRenewal::KeysKept)
+    }
+
+    fn node_answers(&self, node: &str) -> impl Future<Output = Result<(), NotItself>> {
+        own_node::ask(node)
     }
 
     fn publish_inbox(

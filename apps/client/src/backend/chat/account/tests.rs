@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The life of the chat runtime on a recording double of the account: the
-//! open, the receive loop and what a command of the person does to it
-//! (`person`), the rotation tick, the daily renewal of the own
+//! open, the tries of an open whose node is away (`reopen`), the receive loop
+//! and what a command of the person does to it (`person`), the rotation tick, the daily renewal of the own
 //! username (`renewal`) and the quit, each as the calls
 //! the account sees. The library cannot run these without a node; the same
 //! run on a real node is in `tests/chat_backend.rs`.
@@ -12,6 +12,7 @@
 mod own_node;
 mod person;
 mod renewal;
+mod reopen;
 
 use std::future::Future;
 use std::time::Duration;
@@ -26,6 +27,7 @@ use zeroize::Zeroizing;
 use super::recording::{Call, INBOX, Recording};
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once};
+use crate::backend::chat::reopen::Place;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::shut_down;
 use crate::backend::chat::timing::{BACKOFF_START, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW};
@@ -92,9 +94,18 @@ impl Rig {
         }
     }
 
+    /// Where the account opens.
+    fn place(&self) -> Place {
+        Place {
+            network: self.network.clone(),
+            roles: self.roles.clone(),
+            node: NODE.to_owned(),
+        }
+    }
+
     /// The open as `start` makes it, up to the inbox.
     async fn begin(&self) -> u8 {
-        begin(&self.shared, &self.double, &self.network, &self.roles, NODE)
+        begin(&self.shared, &self.double, &self.place())
             .await
             .expect("the open works")
     }

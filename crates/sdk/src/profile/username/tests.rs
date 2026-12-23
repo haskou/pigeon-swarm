@@ -9,10 +9,13 @@ use std::time::Duration;
 
 use pigeon_core::account::Account;
 use pigeon_core::handle_publication::{
-    HandleStep, HeldName, IndexKeys, PublicationRefusal, PublicationState, Published,
+    HandleStep, HeldName, IndexKeys, PublicationRefusal, PublicationState, Published, sign_step,
 };
 use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
+use pigeon_crypto::identity_records::handle_entry::{
+    HandleEntryContext, HandleEntryError, VerifiedHandleEntry,
+};
 use pigeon_crypto::mothers;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
@@ -37,6 +40,17 @@ const NAME: IndexKeys = IndexKeys {
     full_handle: false,
     name: true,
 };
+const FULL: IndexKeys = IndexKeys {
+    full_handle: true,
+    name: false,
+};
+
+const fn keys_with(index: IndexKind) -> IndexKeys {
+    match index {
+        IndexKind::FullHandle => FULL,
+        IndexKind::Name => NAME,
+    }
+}
 
 fn stored(kind: IndexKind) -> KeyOutcome {
     KeyOutcome {
@@ -183,12 +197,57 @@ impl Scene {
         self.clock.advance(Duration::from_secs(seconds));
     }
 
-    /// The records of `node` as the verifier of a client reads them.
-    fn read(
+    /// The record of `alice` that this account signs as `version` at `at` for the key of `index`.
+    fn signed_for(&self, kind: HandleKind, index: IndexKind, version: u64, at: u64) -> Vec<u8> {
+        let step = HandleStep {
+            kind,
+            name: name("alice"),
+            keys: keys_with(index),
+        };
+        let records = sign_step(&self.account, &step, &network(), version, at).unwrap();
+        assert_eq!(records.len(), 1, "one record for one key");
+        records.into_iter().next().unwrap()
+    }
+
+    /// Asserts that each record of `sent` is for the key it was sent under and for no other: a
+    /// reader at `now` takes it there and refuses it at the key step under the other key of the
+    /// name. Returns the kind, the version and the time of each.
+    #[track_caller]
+    fn signed_per_key(
         &self,
-        node: &Node,
-        at: usize,
-    ) -> pigeon_crypto::identity_records::handle_entry::VerifiedHandleEntry {
+        sent: &[(IndexKind, [u8; 32], Vec<u8>)],
+        now: u64,
+    ) -> Vec<(HandleKind, u64, u64)> {
+        let mut signed = Vec::new();
+        for (at, (kind, key, record)) in sent.iter().enumerate() {
+            let read = |key: &HandleIndexKey| {
+                let context = HandleEntryContext {
+                    network_id: &network(),
+                    received_under: key,
+                    now,
+                };
+                VerifiedHandleEntry::verify(record, &self.config.rules(), &context)
+            };
+            let entry = read(&HandleIndexKey::received(*kind, *key))
+                .unwrap_or_else(|refusal| panic!("record {at} under its key: {refusal:?}"));
+            let other_key = match kind {
+                IndexKind::FullHandle => HandleIndexKey::name(entry.name()),
+                IndexKind::Name => {
+                    HandleIndexKey::full_handle(entry.name(), &HandleSuffix::of(entry.account_id()))
+                }
+            };
+            assert_eq!(
+                read(&other_key).err(),
+                Some(HandleEntryError::WrongIndexKey),
+                "record {at} under the other key"
+            );
+            signed.push((entry.kind(), entry.version(), entry.published_at()));
+        }
+        signed
+    }
+
+    /// The records of `node` as the verifier of a client reads them.
+    fn read(&self, node: &Node, at: usize) -> VerifiedHandleEntry {
         let (kind, key, record) = &node.sent[at];
         let found = verify_served(
             std::slice::from_ref(record),
@@ -204,7 +263,7 @@ impl Scene {
 }
 
 #[test]
-fn the_first_name_in_state_three_signs_one_record_and_sends_it_under_both_keys() {
+fn the_first_name_in_state_three_signs_one_record_for_each_key_as_one_version() {
     let scene = Scene::new();
     let mut node = Node::default();
     let outcome = block_on(scene.publish(
@@ -227,11 +286,10 @@ fn the_first_name_in_state_three_signs_one_record_and_sends_it_under_both_keys()
         (node.sent[1].0, node.sent[1].1),
         (IndexKind::Name, name_key)
     );
-    assert_eq!(node.sent[0].2, node.sent[1].2, "one signature per version");
-    let entry = scene.read(&node, 0);
+    assert_ne!(node.sent[0].2, node.sent[1].2, "one record for each key");
     assert_eq!(
-        (entry.version(), entry.kind(), entry.published_at()),
-        (1, HandleKind::Entry, NOW)
+        scene.signed_per_key(&node.sent, NOW),
+        [(HandleKind::Entry, 1, NOW); 2]
     );
     let kept = scene.own().unwrap();
     assert_eq!(kept.last_version(), 1);
@@ -392,6 +450,16 @@ fn a_rename_a_day_later_withdraws_the_old_name_under_both_keys_then_publishes_th
             (IndexKind::Name, new_name),
         ]
     );
+    let at = NOW + DAY;
+    assert_eq!(
+        scene.signed_per_key(&node.sent[2..], at),
+        [
+            (HandleKind::Withdrawal, 2, at),
+            (HandleKind::Withdrawal, 2, at),
+            (HandleKind::Entry, 3, at),
+            (HandleKind::Entry, 3, at),
+        ]
+    );
     let (withdrawal, entry) = (scene.read(&node, 2), scene.read(&node, 4));
     assert_eq!(
         (
@@ -422,8 +490,9 @@ fn a_step_the_node_did_not_finish_is_sent_again_as_signed_and_no_version_is_spen
     assert!(matches!(failed, Err(UsernameError::Transport(_))));
     let kept = scene.own().unwrap();
     assert_eq!(kept.pending().unwrap().unsent(), NAME);
-    let first_bytes = node.sent[0].2.clone();
-    assert_eq!(kept.pending().unwrap().record(), first_bytes.as_slice());
+    let (left, signed) = kept.pending().unwrap().next_unsent().unwrap();
+    assert_eq!(left, IndexKind::Name);
+    assert_ne!(signed, node.sent[0].2, "the record of the other key");
     node.fail_on = None;
     let outcome = block_on(scene.publish(&mut node, &want)).unwrap();
     assert_eq!(
@@ -434,7 +503,11 @@ fn a_step_the_node_did_not_finish_is_sent_again_as_signed_and_no_version_is_spen
     );
     assert_eq!(node.sent.len(), 2);
     assert_eq!(node.sent[1].0, IndexKind::Name);
-    assert_eq!(node.sent[1].2, first_bytes);
+    assert_eq!(node.sent[1].2, signed, "as it was signed at first");
+    assert_eq!(
+        scene.signed_per_key(&node.sent, NOW),
+        [(HandleKind::Entry, 1, NOW); 2]
+    );
     let done = scene.own().unwrap();
     assert!(done.pending().is_none());
     assert_eq!(done.last_version(), 1);
@@ -472,6 +545,46 @@ fn a_kept_step_survives_a_restart_and_is_finished_by_the_next_call() {
             .last_version(),
         1
     );
+}
+
+/// The full handle is answered and the answer of the name key is lost. Both records were signed
+/// before the first one left, so the app sends the second one after a restart and signs nothing.
+#[test]
+fn after_a_restart_between_the_keys_the_kept_record_of_the_name_key_is_sent_as_signed() {
+    let scene = Scene::new();
+    let mut node = Node {
+        fail_on: Some(2),
+        ..Node::default()
+    };
+    let want = wanted("alice", PublicationState::FindableByName);
+    assert!(block_on(scene.publish(&mut node, &want)).is_err());
+    let kept = scene.own().unwrap();
+    let pending = kept.pending().unwrap();
+    assert_eq!(pending.unsent(), NAME, "the full handle was answered");
+    let (_, signed) = pending.next_unsent().unwrap();
+    let Scene {
+        path,
+        clock,
+        account,
+        config,
+        _directory,
+        profile,
+    } = scene;
+    drop(profile);
+    clock.advance(Duration::from_hours(1));
+    let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
+    let reopened =
+        Profile::open_or_create_in(&path, PASSWORD.as_bytes(), SEED, &environment).unwrap();
+    let mut second = Node::default();
+
+    block_on(reopened.publish_username(&account, &network(), &want, &config, &mut second)).unwrap();
+
+    let name_key = *HandleIndexKey::name(&name("alice")).as_bytes();
+    assert_eq!(second.sent, [(IndexKind::Name, name_key, signed.to_vec())]);
+    let done = own_handles::load(&reopened.database, &network())
+        .unwrap()
+        .unwrap();
+    assert_eq!((done.last_version(), done.pending()), (1, None));
 }
 
 #[test]
@@ -528,21 +641,7 @@ fn the_configuration_refuses_a_skew_outside_60_to_3600_and_a_bad_list() {
 #[test]
 fn a_served_record_under_another_key_or_expired_is_dropped_and_the_highest_version_stays() {
     let scene = Scene::new();
-    let step = |kind| HandleStep {
-        kind,
-        name: name("alice"),
-        keys: BOTH,
-    };
-    let sign = |kind, version: u64, at: u64| {
-        pigeon_core::handle_publication::sign_step(
-            &scene.account,
-            &step(kind),
-            &network(),
-            version,
-            at,
-        )
-        .unwrap()
-    };
+    let sign = |kind, version: u64, at: u64| scene.signed_for(kind, IndexKind::Name, version, at);
     let (_, name_key) = scene.keys_of("alice");
     let (full_key, _) = scene.keys_of("alice");
     let old = sign(HandleKind::Entry, 1, NOW);
@@ -603,6 +702,71 @@ fn a_served_record_under_another_key_or_expired_is_dropped_and_the_highest_versi
         at,
     );
     assert!(wrong_key.is_empty());
+}
+
+/// The records under the full-handle key and under the name key of `alice` that a node serves.
+fn serving(scene: &Scene, full: Vec<Vec<u8>>, by_name: Vec<Vec<u8>>) -> Node {
+    let (full_key, name_key) = scene.keys_of("alice");
+    Node {
+        served: [(full_key, full), (name_key, by_name)].into(),
+        ..Node::default()
+    }
+}
+
+fn lookup(scene: &Scene, node: &mut Node) -> HandleLookup {
+    let suffix = HandleSuffix::of(&scene.account.account_id().unwrap());
+    block_on(
+        scene
+            .profile
+            .lookup_handle(&network(), &name("alice"), &suffix, &scene.config, node),
+    )
+    .unwrap()
+}
+
+fn search(scene: &Scene, node: &mut Node) -> Vec<AccountHandle> {
+    block_on(
+        scene
+            .profile
+            .search_handles(&network(), &name("alice"), &scene.config, node),
+    )
+    .unwrap()
+}
+
+/// A node that puts the records of one key under the other: the reader drops them, whatever the
+/// node checked.
+#[test]
+fn a_record_signed_for_the_other_key_is_dropped_by_a_lookup_and_by_a_search() {
+    use HandleKind::{Entry, Withdrawal};
+    let scene = Scene::new();
+    let full = |kind, version| scene.signed_for(kind, IndexKind::FullHandle, version, NOW);
+    let by_name = |kind, version| scene.signed_for(kind, IndexKind::Name, version, NOW);
+    for kind in [Entry, Withdrawal] {
+        let mut node = serving(&scene, vec![by_name(kind, 2)], vec![full(kind, 2)]);
+        assert_eq!(
+            lookup(&scene, &mut node),
+            HandleLookup::NotFound,
+            "{kind:?}"
+        );
+        assert_eq!(search(&scene, &mut node), [], "{kind:?}");
+    }
+    // A copied withdrawal of a higher version does not drop the entry that is for the key.
+    let mut node = serving(
+        &scene,
+        vec![full(Entry, 1), by_name(Withdrawal, 2)],
+        vec![by_name(Entry, 1), full(Withdrawal, 2)],
+    );
+    let HandleLookup::Accounts(found) = lookup(&scene, &mut node) else {
+        panic!("the entry for the full handle was dropped");
+    };
+    assert!(
+        matches!(found.as_slice(), [LookedUp::Found(entry)] if entry.version == 1),
+        "{found:?}"
+    );
+    let listed: Vec<u64> = search(&scene, &mut node)
+        .iter()
+        .map(|entry| entry.version)
+        .collect();
+    assert_eq!(listed, [1]);
 }
 
 mod far_future;

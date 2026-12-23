@@ -12,7 +12,7 @@
 
 /// The classes of the elements whose text is data of a person or of an
 /// account, not words of the client.
-const DATA_CLASSES: [&str; 8] = [
+const DATA_CLASSES: [&str; 9] = [
     "avatar",
     "seed-chars",
     "seed-check",
@@ -20,6 +20,7 @@ const DATA_CLASSES: [&str; 8] = [
     "card-text",
     "message-body",
     "code-value",
+    "request-number",
     "field-text",
 ];
 
@@ -104,7 +105,9 @@ fn check_attributes(tag: &str, left: &mut Vec<String>) {
     let class = attribute(tag, "class").unwrap_or_default();
     // The characters of a seed or of a number are spelled one by one, so the
     // name of those elements holds the letters themselves.
-    let spelled = class.contains("seed-group") || class.contains("code-value");
+    let spelled = ["seed-group", "code-value", "request-number"]
+        .iter()
+        .any(|one| class.contains(one));
     for name in NAMING {
         let Some(value) = attribute(tag, name) else {
             continue;

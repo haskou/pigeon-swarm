@@ -142,8 +142,8 @@ struct Request {
     account: AccountId,
     /// The node of the own account; `None` for an account that is read only.
     node: Option<String>,
-    /// The inbox, once it is open.
-    rid: Option<ReceiverId>,
+    /// The inbox, or why none is open.
+    rid: Result<ReceiverId, SendFault>,
     /// One send at a time.
     lock: Rc<Mutex<()>>,
     /// The gate of the inbox loop.
@@ -167,7 +167,7 @@ fn request_of(shared: &SharedState, key: AccountKey) -> Result<Request, Missing>
         handle: session.handle.clone(),
         account,
         node: session.node.clone(),
-        rid: session.rid,
+        rid: session.inbox(),
         lock: Rc::clone(&session.send_lock),
         gate: Rc::clone(&session.loop_gate),
     })
@@ -184,7 +184,7 @@ pub(super) async fn accept(
         Missing::Request => AcceptFault::Gone,
     })?;
     let roles = accept_roles(request.node.as_deref())?;
-    let rid = request.rid.ok_or(AcceptFault::Unclassified)?;
+    let rid = request.rid.map_err(folded)?;
     let network = connector::public_network().ok_or(AcceptFault::Unclassified)?;
     let step = accept_held(&request, asked, rid, &network, roles);
     let done = one_send(&request.lock, &request.gate, step).await;

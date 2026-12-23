@@ -10,6 +10,8 @@ use super::parts::{LineView, PersonNote, SafetyBlock};
 use super::{Desk, Fixed};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
+use crate::components::icon::{Icon, IconSize};
+use crate::components::note::NoteKind;
 use crate::components::texts::texts;
 use crate::model::shell::Check;
 use crate::model::shell::strings::Line;
@@ -18,10 +20,16 @@ use crate::port::chat::{NumberFault, SafetyNumber};
 use crate::text::UserText;
 use crate::text::shell::trust as key;
 
-/// The comparison with the contact `name`. `number` is the own number when
-/// this view shows it; `check` is where the comparison is.
+/// The comparison with the contact `name`, who sees this person as `own`.
+/// `number` is the own number when this view shows it; `check` is where the
+/// comparison is.
 #[component]
-pub fn Compare(name: UserText, number: Option<SafetyNumber>, check: Check) -> Element {
+pub fn Compare(
+    name: UserText,
+    own: Option<UserText>,
+    number: Option<SafetyNumber>,
+    check: Check,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let busy = matches!(check, Check::Checking(_));
@@ -45,6 +53,9 @@ pub fn Compare(name: UserText, number: Option<SafetyNumber>, check: Check) -> El
             if let Some(number) = number {
                 p { class: "compare-label", "{words.plain(key::YOUR_SCREEN)}" }
                 SafetyBlock { number }
+            }
+            if let Some(own) = own {
+                WhereNote { own }
             }
             form {
                 id: FieldForm::Number.form(),
@@ -70,6 +81,26 @@ pub fn Compare(name: UserText, number: Option<SafetyNumber>, check: Check) -> El
                 }
             }
             Fixed { control: ShellControl::NotNow }
+        }
+    }
+}
+
+/// Where the contact finds the number on their screen: their row "Verify" with
+/// `own`, the name they see of this person. It stands under the words that ask
+/// to take the number over a call and never over this chat. The name of the
+/// contact is not in it: a name could read as an instruction of the app.
+#[component]
+fn WhereNote(own: UserText) -> Element {
+    let kind = NoteKind::Info;
+    rsx! {
+        div { class: kind.class(), role: "note",
+            Icon { name: kind.icon(), size: IconSize::Px17 }
+            div { class: "note-words",
+                p { class: "note-title", "{texts().plain(key::WHERE_TITLE)}" }
+                p { class: "note-text",
+                    LineView { line: Line::Named(key::WHERE_TEXT), name: own }
+                }
+            }
         }
     }
 }

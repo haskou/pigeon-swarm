@@ -3,7 +3,7 @@
 """Screens of the Nest design file, built only from instances of the main components, tokens and text styles."""
 
 from components import A, LOGO, STK, todo
-from msgreq_copy import COPY
+from msgreq_copy import COPY, MESSAGE_STATES, USERNAME
 from kit import F, IC, IMG, LINE, SP, T, X
 from usercolor import sample
 
@@ -55,7 +55,7 @@ def rows(open_alice=True, in_call=False, only_alice=False, preview="See you at s
     return F("Chats",
              row("Alice Martin", "In a call" if in_call else preview, "18:03", ALICE, "open" if open_alice else "default", call=in_call),
              row("Bruno", "Sent the photos", "Yesterday", dict(BRUNO, img=A + "av-bruno.jpg")),
-             row("Chen Wei", "Thanks, got it", "Mon", who("C", "chen#M2RT-5HXA-9QKD-7B3F", A + "av-chen.jpg")),
+             row("Chen Wei", "Thanks, got it", "Sun", who("C", "chen#M2RT-5HXA-9QKD-7B3F", A + "av-chen.jpg")),
              row("Dana", "Missed call", "28 Nov", who("D", "dana#W8NC-3EJ6-TY1P-QZ5L"), danger=True),
              row("Eli", "Happy birthday!!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
 
@@ -105,7 +105,13 @@ def message(who, name, time, *content, hovered=False, person=None):
              w="fill", pad=(5, 20), gap=14, fill="bg/hover" if hovered else None)
 
 
+# The day line of a chat always holds the whole date; the frames are drawn on 22 December 2026.
+DAYS = {"Today": "Tuesday, 22 December 2026", "Yesterday": "Monday, 21 December 2026",
+        "Hoy": "martes, 22 de diciembre de 2026", "Ayer": "lunes, 21 de diciembre de 2026"}
+
+
 def day(label):
+    label = DAYS.get(label, label)
     return F("Day", X("Day line", {"Label": label}, w="fill"), d="v", w="fill", pad=(10, 20, 6, 20))
 
 
@@ -184,7 +190,7 @@ def desktop(name, main_kids, x, in_call=False, overlay=None, panel=None, communi
         communities = False
         side_args.setdefault("plain", True)
     if not communities:
-        side_args.setdefault("status", "Connected · Home node")
+        side_args.setdefault("status", "Connected")
     return F(name, rail(communities=communities, add=not mac), side(in_call=in_call, **side_args), F("Main", *main_kids, d="v", w="fill", h="fill", fill="bg/chat", clip=True), panel,
              *(overlay if isinstance(overlay, list) else [overlay]), w=DESK_W, h=DESK_H, fill="bg/rail", x=x, y=0, clip=True)
 
@@ -255,9 +261,9 @@ def mobile_screens():
     add = [title_bar("Add a contact"), LINE(),
            F("Body", F("Ways", X("Segment", {"State": "on", "Label": "Username"}), X("Segment", {"Label": "Link"}), X("Segment", {"Label": "Code"}), X("Segment", {"Label": "QR"}), gap=4, pad=4,
                        r="radius/pill", fill="bg/field"),
-             field("Username", "alice", "focus", "Ask your friend for it. It looks like alice or alice#K7Q2."), T("People we found", "label", "text/3"),
-             found("Alice Martin", "alice#K7Q2-M9XD-3F6T-HW48", dict(ALICE, img=None), FINGERPRINTS["alice#K7Q2-M9XD-3F6T-HW48"]),
-             found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"]),
+             field("Username", "alice", "focus", "Ask your friend for it. It looks like alice or alice#K7Q2-M9XD-3F6T-HW48."), T("People we found", "label", "text/3"),
+             found("Alice Martin", "alice#K7Q2-M9XD-3F6T-HW48", dict(ALICE, img=None), FINGERPRINTS["alice#K7Q2-M9XD-3F6T-HW48"], narrow=True),
+             found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"], narrow=True),
              note("Check the letters after the # with your friend.", "Names are not unique.", "warn"), SP(d="v"), btn("See profile", w="fill"),
              d="v", w="fill", h="fill", gap=14, pad=(16, 16, 34, 16))]
     sheet = picker(cell=86, width=390, sheet=True)
@@ -381,35 +387,8 @@ def foot(left, right):
 
 
 SEED = "lmsc pyw7 y0l1 75mm hpn4 bpr1 hgc4 7xnv 3my6 ozo9 lihv x0tc 02d4 a8zv sa09 xk9h".split()
-
-
-def first_run_screens():
-    welcome = gate("First run / welcome",
-                   F("Hero", IMG(LOGO, 112, 112, name="Logo", mode="fit"), w="fill", main="center"),
-                   T("Welcome to Pigeon Swarm", "title", w="fill", align="center"),
-                   T("Chat and call the people you care about. Nobody in the middle can read or listen, not even the nodes that carry your messages.", "body", "text/2", w="fill", align="center"),
-                   F("Facts", chip("No email", "info"), chip("No phone number", "info"), chip("No company server", "info"), w="fill", gap=8, main="center"),
-                   F("Choices", btn("Create an account", w="fill"), btn("I already have an account", "neutral", w="fill"), d="v", w="fill", gap=10), w=460)
-    node = gate("First run / choose a node", T("Step 1 of 4", "support", "text/3"), T("Choose a node", "title"),
-                T("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.", "body", "text/2", w="fill"),
-                field("Node address", "Paste the address you were given", "empty", "The owner of the node can give you the address or a QR code."),
-                F("Found", T("Found on your network", "support/strong", "text/2"),
-                  F("Node", IC("server", 20, "teal"), T("Home node on 192.168.1.20", "body/strong"), w="fill", pad=(14, 16), gap=12, cross="center", r="radius/sm", stroke="border/strong"), d="v", w="fill", gap=6),
-                foot(btn("Back", "ghost"), btn("Connect")))
-    grid = F("Seed", *[F(f"Row {r + 1}", *[X("Seed group", {"Number": str(r * 4 + c + 1), "Group": SEED[r * 4 + c]}, w="fill") for c in range(4)], w="fill", gap=8) for r in range(4)],
-             d="v", w="fill", gap=8)
-    seed = gate("First run / recovery seed", T("Step 3 of 4", "support", "text/3"), T("Your recovery seed", "title"),
-                T("Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.", "body", "text/2", w="fill"), grid,
-                T("0 is the number zero and o is a letter. 1 is the number one and l is a letter.", "support", "text/2", w="fill"),
-                foot(btn("Cancel setup", "ghost"), btn("Continue")))
-    you = gate("First run / how people see you", F("Head", T("How people see you", "title"), T("You can change all of this later in My account.", "body", "text/2"), d="v", w="fill"),
-               field("Display name", "Sam Rivera", "filled", "Anything you like. It does not have to be unique."),
-               field("Username", "sam", "focus", "Lowercase letters, numbers, dot and underscore."),
-               note(HANDLE_NOTE, "Your full username is sam#4HTD-9P2K-XW6M-R3QA"),
-               F("Find me", X("Radio card", {"State": "on", "Title": "People can find me by name", "Text": "Searching for “sam” in a network you are in shows you."}, w="fill"),
-                 X("Radio card", {"Title": "Only with my full username, link or QR code", "Text": "You decide who gets it."}, w="fill"), d="v", w="fill", gap=10),
-               foot(SP(), btn("Done")))
-    return place([welcome, node, seed, you])
+# The check letter of each group of this sample, as the crypto library gives them (ADR 0001, section 2.1.2). The screens draw them; nothing here computes one.
+SEED_CHECKS = "u u u l w g a d y g e z h w q v".split()
 
 
 def empty_main(extra=None):
@@ -425,19 +404,24 @@ def person(name, username, who, selected=False):
 
 
 FINGERPRINTS = {"alice#K7Q2-M9XD-3F6T-HW48": "05A1 7C3E 9B24 F6D0", "alice#9ZP4-E6WT-B2NH-J5RC": "9C42 1E7A B803 D5F1"}
-HANDLE_NOTE = "The second part comes from your account, so nobody else can have this exact full username. The safety number shows who someone is."
+HANDLE_NOTE = USERNAME["username-full-text"][0]
 
 
-def keys_lost(name, pronoun="her"):
+def keys_lost(name):
     """The title and the two sentences of a changed key. The mark appears only when there is proof that the contact's
     old key signed conflicting keys, so the key may have been stolen or broken; linking another device or restoring an account never causes it."""
     return (f"{name}’s key may have been stolen or broken",
-            {"paused": f"Sending is paused. Talk to {pronoun} outside Pigeon Swarm, for example on a call you trust, before you trust this chat.",
-             "warning": f"You can still write, but do not trust this chat until you have talked to {pronoun} outside Pigeon Swarm."})
+            {"paused": f"Sending is paused. Talk to {name} outside Pigeon Swarm, for example on a call you trust, before you trust this chat.",
+             "warning": f"You can still write, but do not trust this chat until you have talked to {name} outside Pigeon Swarm."})
 
 
-def found(name, handle, person_, fingerprint):
-    """One result of a search by name: never selected, labelled not verified, with the fingerprint of the account."""
+def found(name, handle, person_, fingerprint, narrow=False):
+    """One result of a search by name: never selected, labelled not verified, with the fingerprint of the account. `narrow`: on the phone the chip
+    is beside the name, so the username and the fingerprint have a whole line each and are never cut: they are there to be compared."""
+    if narrow:
+        lines = [T(handle, "code/small", "text/2", w="fill"), T("Fingerprint", "support", "text/3"), T(fingerprint, "code/small", "text/2", w="fill")]
+        return F(name, avatar(40, **person_), F("Words", F("Name", T(name, "body/strong", w="fill"), chip("Not verified", "warn", "alert"), w="fill", gap=8, cross="center"), *lines, d="v", w="fill", gap=3),
+                 w="fill", gap=12, pad=(10, 12), r="radius/sm", stroke="border/soft")
     return F(name, avatar(40, **person_), F("Words", T(name, "body/strong"), T(handle, "code/small", "text/2"), T(f"Fingerprint {fingerprint}", "code/small", "text/3"), d="v", w="fill", gap=1),
              chip("Not verified", "warn", "alert"), w="fill", gap=12, pad=(10, 12), cross="center", r="radius/sm", stroke="border/soft")
 
@@ -445,13 +429,12 @@ def found(name, handle, person_, fingerprint):
 def contact_screens():
     empty = [empty_main()]
     add = modal("Add a contact", F("Two columns",
-                                   F("Search", field("Username, invite link or code", "alice", "focus", glyph="search"),
-                                     T("2 people named “alice” in the Public network", "support", "text/2"),
+                                   F("Search", field("Username", "alice", "focus", glyph="search"),
+                                     T("2 people named “alice” in the Public network. This search looks only in that network.", "support", "text/2", w="fill"),
                                      found("Alice Martin", "alice#K7Q2-M9XD-3F6T-HW48", dict(ALICE, img=None), FINGERPRINTS["alice#K7Q2-M9XD-3F6T-HW48"]),
                                      found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"]),
-                                     note("Anyone can call themselves alice. The letters after the # tell two people apart: ask your friend for theirs, or use their link or QR code. "
-                                          "A search by name may also miss people.", "Names are not unique.", "warn"), d="v", w="fill", gap=12),
-                                   F("Invite", qr(), T("Your invite", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
+                                     note("Anyone can call themselves alice. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.", "Names are not unique.", "warn"), d="v", w="fill", gap=12),
+                                   F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                                      F("Share", btn("Copy link", "neutral", True, "link"), btn("Scan", "neutral", True), gap=8), d="v", w=200, gap=10, cross="center"),
                                    w="fill", gap=20), w=760, title="Add a contact")
     who = modal("Who is this", profile_top(ALICE, 560),
@@ -461,7 +444,7 @@ def contact_screens():
                   note("Your first message arrives as a request. Alice chooses whether to accept it."), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
                 w=560, pad=False, foot=[btn("Back", "ghost"), SP(), btn("Send a message")])
     first = [header(chip="unverified", person=HELD_ALICE), LINE(),
-             F("Messages", F("Start", intro_card(True), w="fill", pad=(0, 20, 14, 20)), day("Tuesday, 3 November"),
+             F("Messages", F("Start", intro_card(True), w="fill", pad=(0, 20, 14, 20)), day("Tuesday, 3 November 2026"),
                message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("sent")),
                d="v", w="fill", h="fill", main="max", pad=(0, 0, 8, 0), clip=True),
              held_note(),
@@ -474,7 +457,7 @@ def contact_screens():
 
 
 def history(nudge=False):
-    kids = [day("Thursday, 12 November"),
+    kids = [day("Thursday, 12 November 2026"),
             message("them", "Alice Martin", "20:41", "Best pasta I had all year. Look at that sky on the way home", IMG(A + "photo-sunset.jpg", 300, 200, r=14, name="Photo")),
             F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
             day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please"),
@@ -489,7 +472,7 @@ def details(verified=False, width=340):
                T("Worked out on this device from what you already see as a member. Nothing is asked to any node.", "support", "text/2", w="fill"), d="v", w="fill", gap=6) if verified else None
     return F("Chat details", profile_top(ALICE, width),
              F("Words", F("Name", T("Alice Martin", "heading"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/3"), d="v"),
-               chip("Verified by you on 3 Dec") if verified else chip("Not verified yet", "warn", "alert"),
+               chip("Verified by you") if verified else chip("Not verified yet", "warn", "alert"),
                T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill"), common,
                menu(("shield", "Verify Alice", "Compare a number, once", True, False), ("key", "Keys and devices", "2 devices", True, False)),
                menu(("image", "Photos, files and links", None, False, False), ("bell", "Notifications", None, False, False), ("ban", "Block Alice", None, False, True, "contact-block")),
@@ -672,7 +655,6 @@ def settings_screens():
 CHEN = who("C", "chen#M2RT-5HXA-9QKD-7B3F", A + "av-chen.jpg")
 DANA = who("D", "dana#W8NC-3EJ6-TY1P-QZ5L")
 BRUNO_PIC = dict(BRUNO, img=A + "av-bruno.jpg")
-BRUNO_ID = "bruno#T8VN-2C5J-QH7E-M4XB"
 ALICE_ID = "alice#K7Q2-M9XD-3F6T-HW48"
 HELD_ALICE = dict(ALICE, img=None)  # a contact held by username: the profile is not fetched, so no picture or banner
 SAMPLE_CARD = "AgFLN1EyTTlYRDNGNlRIVzQ4AQAyL2lwNC8xOTIuMTY4LjEuMjAvdGNwLzQwMDEvcDJwL…"
@@ -695,8 +677,23 @@ def mac_rows(open_alice=True, in_call=False, only_alice=False, preview="See you 
     if only_alice:
         return F("Chats", row("Alice Martin", preview, "17:20", HELD_ALICE if held else ALICE, "open" if open_alice else "default"), d="v", w="fill")
     return F("Chats", row("Alice Martin", preview, "18:03", ALICE, "open" if open_alice else "default"),
-             row("Bruno", "Thanks, see you there", "Yesterday", BRUNO_PIC), row("Chen Wei", "Got it, thank you", "Mon", CHEN),
+             row("Bruno", "Thanks, see you there", "Yesterday", BRUNO_PIC), row("Chen Wei", "Got it, thank you", "Sun", CHEN),
              row("Dana", "Talk soon", "28 Nov", DANA), row("Eli", "Happy birthday!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
+
+
+def state_row(name, person, words, glyph=None, color="text/3", preview=None, time=None, open=False):
+    """A row of the list whose last line starts with a state in the words of the app: an icon and a colour that no text of a person can draw. The words wrap and are never cut. `time`: None when the app has no time for it."""
+    last = F("Last", IC(glyph, 13, color) if glyph else None, T(words, "support", color, w="hug" if preview else "fill") if words else None,
+             T(preview, "support", "text/2", w="fill", lines=1) if preview else None, w="fill", gap=6, cross="center")
+    return F(f"Row {name}", avatar(40, **person), F("Who", T(name, "body/strong", w="fill", lines=1), last, d="v", w="fill"), T(time, "time", "text/3", name="Time") if time else None,
+             w="fill", pad=(8, 10), gap=12, cross="center", r="radius/sm", fill="bg/active" if open else None)
+
+
+def with_first_row(frame, row):
+    """The frame of a chat window with `row` in the place of the first row of its list."""
+    column = next(kid for kid in frame["kids"] if kid["name"] == "Side column")
+    next(kid for kid in column["kids"] if kid["name"] == "List")["kids"][0]["kids"][0] = row
+    return frame
 
 
 def mac_header(chip_kind="ok", panel_open=False, person=None):
@@ -727,7 +724,7 @@ def delivery(kind, why=None):
         line = T("Not delivered. Alice may not have it.", "label", "danger")
         words = F("Words", line, T(why, "label", "text/3"), d="v", gap=2) if why else line
         return F("Delivery: not delivered", IC("alert", 14, "danger"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
-    words, glyph, color = {"queued": ("Waiting to send. Pigeon Swarm keeps trying while it is open.", "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
+    words, glyph, color = {"queued": (MESSAGE_STATES["shell-chat-waiting"][0], "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
                            "sent": ("Sent", "check", "text/3"), "delivered": ("Delivered", "check", "teal")}[kind]
     return F(f"Delivery: {kind}", IC(glyph, 13, color), T(words, "label", color), gap=6, cross="center")
 
@@ -737,7 +734,7 @@ def mac_messages(*kids, top=False):
 
 
 def mac_history(shown="delivered"):
-    return mac_messages(day("Thursday, 12 November"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
+    return mac_messages(day("Thursday, 12 November 2026"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
                         F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
                         day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please"),
                         day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?", "I booked the table by the window."),
@@ -746,10 +743,10 @@ def mac_history(shown="delivered"):
 
 
 def older_history():
-    older = [day("Monday, 9 November"), message("them", "Alice Martin", "19:02", "Did you get my keys back from the pottery class?"),
+    older = [day("Monday, 9 November 2026"), message("them", "Alice Martin", "19:02", "Did you get my keys back from the pottery class?"),
              message("me", "Sam Rivera", "19:10", "Yes, they are on the shelf by the door"), message("them", "Alice Martin", "19:11", "Perfect, thank you"),
-             day("Tuesday, 10 November"), message("me", "Sam Rivera", "08:20", "Good morning. Coffee on Thursday?"), message("them", "Alice Martin", "08:41", "Yes, ten o’clock"),
-             day("Thursday, 12 November"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
+             day("Tuesday, 10 November 2026"), message("me", "Sam Rivera", "08:20", "Good morning. Coffee on Thursday?"), message("them", "Alice Martin", "08:41", "Yes, ten o’clock"),
+             day("Thursday, 12 November 2026"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
              F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
              day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please")]
     loading = F("Loading older", IC("clock", 14, "text/3"), T("Loading older messages…", "support", "text/3"), w="fill", main="center", gap=8, pad=(14, 0, 4, 0), cross="center")
@@ -788,9 +785,9 @@ def mac_menu(*items):
 def mac_details(state="unverified", width=340):
     """The panel of one contact. `state`: unverified, verified, changed (a verified contact, sending paused) or
     changed-unverified (an unverified contact, a warning only)."""
-    verdict = {"unverified": chip("Not verified yet", "warn", "alert"), "held": chip("Not verified yet", "warn", "alert"), "verified": chip("Verified by you on 3 Dec"), "changed": chip("Keys changed", "warn", "alert"),
+    verdict = {"unverified": chip("Not verified yet", "warn", "alert"), "held": chip("Not verified yet", "warn", "alert"), "verified": chip("Verified by you"), "changed": chip("Keys changed", "warn", "alert"),
                "changed-unverified": chip("Keys changed", "warn", "alert")}[state]
-    check = {"unverified": ("shield", "Verify Alice", "Compare a number, once"), "held": ("shield", "Verify Alice", "Compare a number, once"), "verified": ("shield", "Safety number", "Compared on 3 December"),
+    check = {"unverified": ("shield", "Verify Alice", "Compare a number, once"), "held": ("shield", "Verify Alice", "Compare a number, once"), "verified": ("shield", "Safety number", "You compared it"),
              "changed": ("shield", "Compare the number again", None), "changed-unverified": ("shield", "Verify Alice", "Compare a number, once")}[state]
     title, said = keys_lost("Alice")
     alert = (note(said["paused"] + " Then compare the number again.", title, "danger", "alert") if state == "changed"
@@ -801,8 +798,8 @@ def mac_details(state="unverified", width=340):
                 else T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill")),
                (mac_menu((*check, True, False), ("user", "Confirm Alice", None, True, False, "held-confirm"), ("key", "Keys and devices", None, True, False)) if state == "held"
                 else mac_menu((*check, True, False), ("key", "Keys and devices", "2 devices", True, False))),
-               mac_menu(("user", "Rename Alice", "Only you see the new name", True, False), ("ban", "Block Alice", "Stops her writing to you", True, True, "contact-block"),
-                        ("x", "Delete Alice", "Removes her from your contacts", True, True)),
+               mac_menu(("user", "Set alias", "Only you see the alias", True, False), ("ban", "Block Alice", "Stops them writing to you", True, True, "contact-block"),
+                        ("x", "Delete Alice", "Removes them from your contacts", True, True)),
                d="v", w="fill", gap=12, pad=(0, 18, 18, 18)),
              d="v", w=width, h="fill", fill="bg/panel", clip=True)
 
@@ -833,12 +830,12 @@ def safety_block():
 
 def compare_modal(error=False):
     typed = "30517 88204 61973 02458 77410 39562 14086 9" if not error else "30517 88204 61973 02458 77410 39562 14086 95723 60139 48275 21794 05386"
-    return modal("Compare numbers", T("Alice sees a number on her screen. Ask her to read it to you or show it on a call you trust, not in this chat. Type it here. You only do this once.",
+    return modal("Compare numbers", T("Alice sees a number on their screen. Ask them to read it to you or show it on a call you trust, not in this chat. Type it here. You only do this once.",
                                        "body", "text/2", w="fill"),
                  F("Two columns", F("Number", T("Your screen", "label", "text/3"), safety_block(), d="v", gap=8),
                    F("Where", note("Chat details → Verify Sam. Both of you see the same number.", "Where does Alice find it?"), d="v", w="fill"), w="fill", gap=20),
-                 field("Number on Alice’s screen", typed, "error" if error else "focus",
-                       "That is not the number for you and Alice. Nothing changed. Check each group with Alice and type it again." if error else "Twelve groups of five digits. Type them as Alice shows them."),
+                 field("Number on their screen", typed, "error" if error else "focus",
+                       "That is not the number for you and Alice. Check each group with Alice and type it again. If it still does not match, do not trust this chat." if error else "Twelve groups of five digits. Type them as they show them."),
                  w=760, title="Check that this is really Alice", foot=[btn("Not now", "ghost"), SP(), btn("Compare")])
 
 
@@ -847,7 +844,7 @@ def who_with_number():
                  F("Words", F("Name", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/2"), d="v"), chip("Not verified", "warn", "alert"),
                    T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "body", "text/2", w="fill"),
                    F("Number", T("Your safety number with Alice", "label", "text/3"), safety_block(), d="v", gap=8),
-                   note("Alice sees the same number. Compare it with her on a call you trust before you rely on this chat."), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
+                   note("Alice sees the same number. Compare it together on a call you trust before you rely on this chat."), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
                  w=560, pad=False, foot=[btn("Back", "ghost"), SP(), btn("Type Alice’s number", "neutral"), btn("Send a message")])
 
 
@@ -856,16 +853,16 @@ def add_modal(mode="username", refusal=None):
     tabs = F("Ways", X("Segment", {"State": "on" if mode == "username" else "off", "Label": "Username"}), X("Segment", {"State": "on" if mode == "card" else "off", "Label": "Contact card"}),
              gap=4, pad=4, r="radius/pill", fill="bg/field")
     if mode == "username":
-        left = [field("Username or invite link", "alice", "focus", glyph="search"), T("2 people named “alice” in the Public network. This search looks only in that network.", "support", "text/2", w="fill"),
+        left = [field("Username", "alice", "focus", glyph="search"), T("2 people named “alice” in the Public network. This search looks only in that network.", "support", "text/2", w="fill"),
                 found("Alice Martin", ALICE_ID, dict(ALICE, img=None), FINGERPRINTS[ALICE_ID]), found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"]),
-                note("Anyone can call themselves alice. The letters after the # tell two people apart: ask your friend for theirs, or use their link. A search by name may also miss people.",
+                note("Anyone can call themselves alice. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.",
                      "Names are not unique.", "warn", "alert")]
     elif refusal:
         left = [field("Contact card", SAMPLE_CARD[:40], "error", refusal), T("Paste the whole card, with nothing before or after it.", "support", "text/2")]
     else:
         left = [field("Contact card", SAMPLE_CARD, "focus", "Paste the card your friend sent you."), T("This card is for", "support", "text/2"),
                 found("Alice Martin", ALICE_ID, dict(ALICE, img=None), FINGERPRINTS[ALICE_ID]), note("The card gives Alice’s account number. Check the letters after the # with her.", None, "info"),
-                F("Add", SP(), btn("Add Alice"), w="fill")]
+                F("Add", SP(), btn("Add this contact"), w="fill")]
     invite = F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                btn("Copy card text", "neutral", True, "link"), F("Scan", btn("Scan a code", "neutral", True), todo("contact-qr-scan"), gap=8, cross="center"), d="v", w=240, gap=10, cross="center")
     return modal("Add a contact", F("Two columns", F("Search", tabs, *left, d="v", w="fill", gap=12), invite, w="fill", gap=20), w=780, title="Add a contact")
@@ -874,7 +871,7 @@ def add_modal(mode="username", refusal=None):
 def not_found_modal():
     return modal("Add a contact", F("Two columns",
                                     F("Search", F("Ways", X("Segment", {"State": "on", "Label": "Username"}), X("Segment", {"Label": "Contact card"}), gap=4, pad=4, r="radius/pill", fill="bg/field"),
-                                      field("Username or invite link", "alicia", "error", "No one has this username. Check the spelling, or ask for their link.", glyph="search"),
+                                      field("Username", "alicia", "error", "No one has this username. Check the spelling, or ask for their contact card.", glyph="search"),
                                       d="v", w="fill", gap=12),
                                     F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                                       btn("Copy card text", "neutral", True, "link"), F("Scan", btn("Scan a code", "neutral", True), todo("contact-qr-scan"), gap=8, cross="center"), d="v", w=240, gap=10, cross="center"),
@@ -886,16 +883,16 @@ def publish_modal(state="ask"):
     per network; publishing by name is never preselected."""
     if state == "done":
         return modal("Username published", F("Done", IC("check", 22, "teal"), F("Words", T("Your username is published", "body/strong"),
-                                                                                  T("People who search for “sam” in the Public network can find you.", "body", "text/2", w="fill"),
+                                                                                  T("People who use your node can now find you by the name sam.", "body", "text/2", w="fill"),
                                                                                   d="v", w="fill", gap=2), w="fill", gap=12, cross="center", pad=(14, 16), r="radius/md", fill="teal/bg"),
                      chip("Public network", "line", "globe"), w=560, title="Publish my username", foot=[SP(), btn("Done")])
     name = field("Username", "sam" if state == "ask" else "samuel", "filled" if state == "ask" else "error",
-                 "Lowercase letters, numbers, dot and underscore." if state == "ask" else "You can change your username once in 24 hours. Try again after 18:20 tomorrow.")
+                 "Lowercase letters, numbers, dot and underscore." if state == "ask" else "Your last username was published less than 24 hours ago. You can change it in about 14 hours. This change was not made.")
     return modal("Publish my username", T("People add you by this name. It is public in the network shown below. You choose this for each network.", "body", "text/2", w="fill"),
                  F("Where", T("Network", "label", "text/3"), chip("Public network", "line", "globe"), d="v", gap=6), name,
-                 F("Find me", X("Radio card", {"Title": "Do not publish a username here", "Text": "Nobody finds you here by username. People can still add you with a link or QR code."}, w="fill"),
-                   X("Radio card", {"State": "on", "Title": "Only with my full username, link or QR code", "Text": "You decide who gets it."}, w="fill"),
-                   X("Radio card", {"Title": "People can find me by name", "Text": "Searching for “sam” in the Public network shows you. Anyone can search it."}, w="fill"), d="v", w="fill", gap=10),
+                 F("Find me", X("Radio card", {"Title": "Do not publish a username here", "Text": "People can still add you with your contact card."}, w="fill"),
+                   X("Radio card", {"State": "on", "Title": "Only with my full username", "Text": "You decide who gets it."}, w="fill"),
+                   X("Radio card", {"Title": "People can find me by name", "Text": "Anyone who searches for this name can find you."}, w="fill"), d="v", w="fill", gap=10),
                  note(HANDLE_NOTE, "Your full username is sam#4HTD-9P2K-XW6M-R3QA"),
                  w=560, title="Publish my username", foot=[btn("Not now", "link"), SP(), btn("Save")])
 
@@ -905,7 +902,7 @@ def user_menu():
     head = F("Who", X("Avatar", {"Size": "36", "Initial": ""}, name="Avatar", img=LOGO), F("Words", T("Sam Rivera", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/3"), d="v"),
              w="fill", gap=12, pad=(14, 16), cross="center")
     return F("User menu", head, LINE(), F("Pages", mac_menu(("user", "My account", None, True, False), ("device", "Devices", None, True, False),
-                                                           ("shield", "Security and recovery", None, True, False), ("server", "Node", None, True, False)), d="v", w="fill", pad=8),
+                                                           ("shield", "Security and recovery", None, True, False), ("server", "Nodes", None, True, False)), d="v", w="fill", pad=8),
              d="v", w=288, r="radius/lg", fill="bg/panel", stroke="border/strong", shadow=True, clip=True, at=(80, 560))
 
 
@@ -929,17 +926,17 @@ def add_refusals():
 
 def find_refusals():
     return refusal_sheet("Contacts / refusals, find a person", "When a search or a found entry is refused", "Nobody is added. Each text says what to do next.", [
-        ("NotFound", "No one has this username.", "Check the spelling, or ask for their link.", "warn"),
+        ("NotFound", "No one has this username.", "Check the spelling, or ask for their contact card.", "warn"),
         ("Stale", "This entry is out of date.", "Search again. The person may have changed their username.", "warn"),
-        ("RecordMismatch", "This result could not be trusted.", "Nobody was added. Ask for the person’s link instead.", "danger"),
+        ("RecordMismatch", "This result could not be trusted.", "Nobody was added. Ask for the person’s contact card instead.", "danger"),
         ("Transport", "Could not reach the node.", "Check your connection and try again.", "warn")])
 
 
 def compare_refusals():
     return refusal_sheet("Contacts / refusals, compare numbers", "When a comparison is refused", "Nothing about the contact changes. Each text says what to do next.", [
         ("NumberMismatch", "That is not the number for you and Alice.", "Check each group with Alice and type it again. If it still does not match, do not trust this chat.", "danger"),
-        ("NotAContact", "Alice is not in your contacts.", "Add her first, then compare numbers.", "warn"),
-        ("ReconfirmRequired", "Alice’s key may have been stolen or broken.", "Talk to her outside Pigeon Swarm, then use “Compare the number again” in her details. A normal check cannot clear this.", "danger"),
+        ("NotAContact", "Alice is not in your contacts.", "Add Alice first, then compare numbers.", "warn"),
+        ("ReconfirmRequired", keys_lost("Alice")[0], keys_lost("Alice")[1]["paused"] + " Then compare the number again.", "danger"),
         ("NotChanged", "There is nothing to confirm.", "Alice’s key has not changed since you last checked.", "warn"),
         ("Retry", "This contact changed while you were checking.", "Open it again and try once more.", "warn")])
 
@@ -956,11 +953,11 @@ def accept_refusals():
 
 def publish_refusals():
     return refusal_sheet("Contacts / refusals, publish my username", "When publishing a username is refused", "Each text says what is kept and what to do next.", [
-        ("ReservedName", "That username is not available.", "Choose another one.", "warn"),
-        ("RenameTooSoon", "You can change your username once in 24 hours.", "Try again after the time shown.", "warn"),
-        ("NodeRefused", "The node did not take all of it.", "Try again. Your username may be only partly published until it works.", "warn"),
-        ("RenameIncomplete", "Your username change stopped halfway.", "The old name is withdrawn and the new one was not taken. Choose a name again, or publish the old one again.", "danger"),
-        ("Transport", "Could not reach the node.", "Your change is kept and goes out again. Check your connection and try again.", "warn"),
+        ("ReservedName", "That name is kept for Pigeon Swarm.", "Choose another one.", "warn"),
+        ("RenameTooSoon", "Try again later", "Your last username was published less than 24 hours ago. You can change it in about 14 hours. This change was not made.", "warn"),
+        ("NodeRefused", "Your node did not accept your username", "Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published.", "warn"),
+        ("RenameIncomplete", "Your new username was not accepted", "sam is withdrawn, and your node did not take all of the new username. People may not find you until you publish again.", "danger"),
+        ("Transport", "Could not reach the node.", "Check your connection and try again.", "warn"),
         ("VersionExhausted", "This network cannot take another change to your username.", "Your username stays as it is.", "warn")])
 
 
@@ -968,7 +965,7 @@ def mac_contact_frames():
     """The contact screens of the first macOS release, in lines of five."""
     shell = lambda name, main, **kw: desktop(name, main, 0, mac=True, **kw)
     empty = [empty_main()]
-    not_published = [empty_main(F("Publish", note("Nobody can look you up by username until you publish it. People can still add you with your contact card.", "Your username is not published", "warn", "alert"),
+    not_published = [empty_main(F("Publish", note(USERNAME["shell-home-not-published-text"][0], USERNAME["shell-home-not-published-title"][0], "warn", "alert"),
                                   btn("Publish my username", "neutral", True, "globe"), d="v", w="fill", gap=10))]
     people = lambda **kw: [contact_list_main(**kw)]
     entry = [shell("Contacts / user menu", empty, chats="none", overlay=user_menu(), settings_open=True),
@@ -989,11 +986,11 @@ def mac_contact_frames():
     more = [shell("Contacts / contact keys changed", people(alice="Keys changed", selected="Alice"), open_alice=False, panel=mac_details("changed")),
             shell("Contacts / contact keys changed, not verified", people(alice="Keys changed", selected="Alice"), open_alice=False, panel=mac_details("changed-unverified")),
             shell("Contacts / rename a contact", people(selected="Alice"), open_alice=False, panel=mac_details("verified"),
-                  overlay=scrim(modal("Rename", field("Name only you see", "Alice Martin", "focus", "Only you see this. Alice’s own name stays the same for everyone else."), w=520, title="Rename Alice",
+                  overlay=scrim(modal("Rename", field("Alias only you see", "Alice Martin", "focus", "Only you see this. Alice’s own name stays the same for everyone else."), w=520, title="Alias for Alice",
                                       foot=[btn("Cancel", "ghost"), SP(), btn("Save")]))),
             shell("Contacts / delete a contact", people(selected="Alice"), open_alice=False, panel=mac_details("verified"),
-                  overlay=scrim(modal("Delete", T("This removes Alice from your contacts on this device. You will have to add her again to write to her.", "body", "text/2", w="fill"),
-                                      note("Deleting does not stop Alice from writing to you.", "She can still write to you", "warn"), w=520,
+                  overlay=scrim(modal("Delete", T("This removes Alice from your contacts on this device, with your chat. To write to them again, you have to add them again. You cannot undo this.", "body", "text/2", w="fill"),
+                                      note("Deleting does not stop Alice from writing to you.", "Alice can still write to you", "warn"), w=520,
                                       title="Delete Alice?", foot=[btn("Cancel", "neutral", state="focus"), SP(), btn("Delete contact", "danger")])))]
     unreadable = [
             shell("Contacts / unreadable contact", people(selected="Dana"), open_alice=False,
@@ -1029,7 +1026,7 @@ def mac_chat_frames():
             shell("Chat / held contact, send refused", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent")), held_note(),
                                                                           F("Refusal", note("Your node refused the message. Try again later.", "Not sent.", "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
                                                                           mac_composer(typed="Are you free on Thursday?")], chats="held"),
-            shell("Chat / held contact, records did not check", htop() + [held(), held_note(), F("Refusal", note("Nothing was sent.", "This contact’s records did not check out.", "danger", "alert"),
+            shell("Chat / held contact, records did not check", htop() + [held(), held_note(), F("Refusal", note("Nothing was sent.", "This contact's records did not check out.", "danger", "alert"),
                                                                                                     d="v", w="fill", pad=(0, 16, 8, 16)), mac_composer(typed="Hi Alice!")], chats="held"),
             shell("Chat / held contact, answered", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent"),
                                                                                 message("them", "Alice Martin", "17:31", "Sam! Of course, hello.", person=HELD_ALICE)), mac_composer()], chats="held"),

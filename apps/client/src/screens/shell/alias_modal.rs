@@ -19,6 +19,7 @@ use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
 use crate::model::shell::Alias;
@@ -102,6 +103,7 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
                     autofocus: true,
                 }
             }
+            Doing { now: busy.then_some(Work::SavingAlias) }
             if let Some(notice) = note {
                 NoticeBox { notice }
             }

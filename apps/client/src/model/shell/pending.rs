@@ -155,6 +155,10 @@ impl Shell {
         let chat = self.chat().filter(|chat| chat.with == to);
         let after = chat.and_then(Conversation::newest);
         let known = chat.is_some_and(Conversation::read_newest);
+        if let Some(chat) = self.chat_mut().filter(|chat| chat.with == to) {
+            // An own message is always drawn, after all that came before it.
+            chat.draw_all();
+        }
         self.pending.entry(to).or_default().push(Pending {
             ticket,
             origin,

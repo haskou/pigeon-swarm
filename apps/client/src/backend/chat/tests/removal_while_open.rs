@@ -15,13 +15,15 @@ use tokio::task::LocalSet;
 
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once};
+use crate::backend::chat::reopen::Place;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::shut_down;
 use crate::backend::connector::public_network;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, ChatEvent, LinkState};
 
-/// The node of the account. The in-memory network proves the id it names.
+/// The node of the account. The in-memory network proves the id it names. It is not in the form of
+/// a saved node (`dns4`, not `dns`), so the start asks no real node whether it answers.
 const NODE: &str =
     "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
@@ -49,11 +51,15 @@ async fn running(handle: &Handle) -> (SharedState, UnboundedReceiver<ChatEvent>)
         NODE.to_owned(),
         AccountKey::new([9; 32]),
     ));
-    let network = public_network().expect("the public network id is valid");
-    let roles = roles_of(NODE).expect("one node gives roles");
-    let inbox = begin(&shared, handle, &network, &roles, NODE)
+    let place = Place {
+        network: public_network().expect("the public network id is valid"),
+        roles: roles_of(NODE).expect("one node gives roles"),
+        node: NODE.to_owned(),
+    };
+    let inbox = begin(&shared, handle, &place)
         .await
         .expect("the open works");
+    let Place { network, roles, .. } = place;
     assert!(spawn_once(
         &shared, handle, &network, &roles, inbox, NO_TICK
     ));

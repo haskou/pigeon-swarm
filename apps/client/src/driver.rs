@@ -11,10 +11,12 @@
 //! one effect that needs it takes it out and moves it into the call of the
 //! backend. An effect that does not find the secret it needs calls nothing.
 //!
-//! Three entries:
+//! Four entries:
 //!
 //! - [`reveal`] performs [`Effect::RevealSeed`]. It is apart because the
 //!   screen builds its seed node inside the call, on the thread of the UI.
+//! - [`copy_node_id`] performs [`Effect::CopyNodeId`]. It is apart because it
+//!   asks the pasteboard and not the account backend.
 //! - [`run_sync`] performs the effects that answer at once (the check of the
 //!   typed group, the drop of a seed) inside the handler of the event, so a
 //!   typed group is checked before the handler returns.
@@ -25,10 +27,14 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, NodeFormEvent, NodeSite,
-    Outcome, ProtectEvent, ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent,
+    NodeSite, Outcome, ProtectEvent, ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
-use crate::port::first_run::{FirstRunBackend, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy};
+use crate::model::shell::Op;
+use crate::port::first_run::{
+    FirstRunBackend, NodeId, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy,
+};
+use crate::port::public_copy::{self, PublicPasteboard};
 use crate::secret::SecretText;
 
 /// The secret that travels with an effect.
@@ -57,6 +63,25 @@ impl Carried {
 #[must_use]
 pub fn reveal(backend: &dyn FirstRunBackend, show: &mut dyn FnMut(SeedSheet<'_>)) -> Event {
     Event::SeedGate(SeedGateEvent::Revealed(backend.reveal_seed(show)))
+}
+
+/// Performs [`Effect::CopyNodeId`] with [`public_copy::copy_node_id`] and hands
+/// the answer to `apply` with the number `op`.
+///
+/// The model refuses an answer that comes late, and nothing follows one it
+/// takes: no step of the first run waits for a copy.
+pub fn copy_node_id<Apply>(
+    pasteboard: &dyn PublicPasteboard,
+    op: Op,
+    id: NodeId,
+    mut apply: Apply,
+) -> impl Future<Output = ()> + use<Apply>
+where
+    Apply: FnMut(Event) -> Outcome,
+{
+    public_copy::copy_node_id(pasteboard, id, async move |answer| {
+        let _ = apply(Event::NodeCopy(NodeCopyEvent::Answered { op, answer }));
+    })
 }
 
 /// The event of the node form at `site` for `event`.
@@ -109,7 +134,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::OpenUnlocked(_)
         | Effect::ReadStateAgain
         | Effect::OpenToRead
-        | Effect::CloseUnlocked => Rest::NotMine(effect, carried),
+        | Effect::CloseUnlocked
+        | Effect::CopyNodeId { .. } => Rest::NotMine(effect, carried),
     }
 }
 
@@ -219,8 +245,9 @@ async fn perform(
             Rest::Done
         }
         // A seed is revealed only by `reveal`, from the handler that holds
-        // the place its node goes to.
-        Effect::RevealSeed | Effect::None => Rest::Done,
+        // the place its node goes to, and an ID is copied only by
+        // `copy_node_id`, from the press of its button.
+        Effect::RevealSeed | Effect::CopyNodeId { .. } | Effect::None => Rest::Done,
         Effect::ConfirmGroup | Effect::DiscardSeed => Rest::NotMine(effect, carried),
     }
 }

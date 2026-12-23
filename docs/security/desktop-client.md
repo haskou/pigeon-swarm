@@ -223,6 +223,8 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    | The initialization scripts that take away connections (rule 2) and switch the context menu off | process to page | Rules 2 and 7 |
    | The navigation callback | page to process | Rule 3 |
    | The download callbacks of `wry` | page to system | Rule 3 |
+   | The pasteboard write of the Copy button: `pigeon_platform::clipboard::write_public_text` | process to system | Public values only: the port takes `PublicCopy`, which holds a node ID and nothing else (rule 28) |
+   | The read, comparison and clear of the pasteboard for a seed that was just accepted: `pigeon_platform::pasted_secret::clear_if_still_held`, and nothing else | system to process, process to system | Rule 28. Nothing that was read leaves that function. Built, and not called yet: the client has no restore of an account from its seed |
    | The drag-and-drop callback, the file panel and the media-capture answer of `wry` | system to process, page to system | Rule 8 |
    | A custom event handler (`Config::with_custom_event_handler`, `DesktopService::create_wry_event_handler`, `use_wry_event_handler`): every event of `tao`, with the addresses the system asks the app to open | system to process | The client installs none (rule 37) |
 
@@ -427,9 +429,24 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     `onkeydown`; each hears Escape and nothing else (the scope presses the cancel control of its screen, which
     opens the question; it is drawn beside the dialog, never around it).
     The field component that meets this rule is built (`components/secret_field.rs`: no value held, no key or input
-    listener), and the whole client may listen only for submit, toggle, copy, cut and the `keydown` of
-    `components/dialog.rs` (`the_client_listens_only_for_submit_toggle_copy_cut_and_the_key_down_of_a_dialog` and
+    listener), and the whole client may listen only for submit, toggle, copy, cut, the `keydown` of
+    `components/dialog.rs` and the `visible` of `components/end_mark.rs`
+    (`the_client_listens_only_for_submit_toggle_copy_cut_the_key_of_a_dialog_and_the_end_mark` and
     `the_page_script_sends_no_key_but_escape` in `apps/client/tests/source_rules.rs`; open decision 7).
+
+    The end mark is an empty element after the last message of a conversation. The runtime tells the process when it
+    comes into the window or leaves it. The event carries the boxes of the element and of the window and the time; it
+    carries no text, no key, no field and no name, and it does not bubble. The client reads one yes or no from it, for
+    the chat, its opening, the message, the press and the last drawing of waiting messages the mark was drawn with, and
+    uses it on this device only, to keep the messages a person reads in their place. A message that comes while the end
+    of the chat is out of view waits undrawn. It is drawn when the end is in view again, when the person sends a message
+    or one of the person is stored, and when the history was numbered anew. A message that waits is in the history like
+    any other. One that this device could not store waits in memory only: the newest 50 of a contact are kept, and they
+    go with the lock. A press on "Show more of it" at the end, and the drawing of messages that waited, count as leaving
+    the end until the mark drawn with them answers. While no event came for a mark, no new message starts to wait
+    because of it. An event that does not say that the mark is in view counts as no. The value is never logged, stored
+    or sent, and no receipt depends on it. It says that the end of the chat was laid out in the window, not that a
+    person looked: a window behind another one counts. No scroll listener exists.
 
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
@@ -927,17 +944,54 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     sends nothing to the process), and every drop on the window is consumed before WebKit sees it
     (`consume_drop`). Not measured with real input: a drag of a selection out of the window (needs the user's grant
     of the input tool).
-    Paste into a secret field is allowed (SEC-08). What happens to the pasteboard after a seed was pasted is not
-    specified (open decision 11).
+    The client itself puts a text on the pasteboard in one place: the Copy button beside a whole node ID, a public
+    value.
+    The port takes `PublicCopy`, a closed type whose only variant is a `NodeId`
+    (`apps/client/src/port/public_copy.rs`): a `SecretText`, a `String` or a `&str` does not compile in its place, and
+    there is no conversion from one. The adapter `apps/client/src/backend/public_copy.rs` is the only caller of
+    `pigeon_platform::clipboard::write_public_text`. That function takes any text, so the compiler does not keep a
+    second caller out. The adapter writes the whole ID, without the spaces the page draws between its groups. The call
+    can block, so it runs on a thread of its own, and nothing waits for it, not even the end of the app. At most one
+    write runs and one waits; a newer press takes the place of the one that waits, so the last press is the last
+    write. The page says "Copied" only after the write of the last press reported success, under the box that was
+    pressed and only while that box shows the same ID. It never says that the ID is the right one: the person compares
+    it with the ID the owner of the node gave. On Linux this process serves the copied text, so without a clipboard
+    manager it is gone when the app ends.
+    Paste into a secret field is allowed (SEC-08). The rule for a pasted seed: once the seed of the restore field is
+    accepted, the client tries to remove it from the pasteboard with
+    `pigeon_platform::pasted_secret::clear_if_still_held`: one read, a comparison with the text of the field in which
+    white space does not count, and a clear only if they are equal; on Linux also for the PRIMARY selection. A text that
+    is not accepted stays where it is: it may not be a seed, and clearing it would delete data of the user. The function
+    reports nothing, so no text of the client says that the pasteboard was cleared. Section 5 lists what this cannot
+    reach.
+    Not built: the restore field, so nothing calls the clear, and the client clears no pasteboard today. Built for it:
+    the function, measured on macOS ([checks](desktop-client-webview-checks.md)) and on X11 (a private X server where
+    another program owned both selections), and the adapter `apps/client/src/backend/pasted_seed.rs`, the only code of
+    the client that names the function. The adapter takes the seed as a `SecretText` by value and lends it to one call on
+    a thread of its own, which nothing waits for. The text is wiped when the call returns; a seed that comes while a call
+    runs is wiped at once and clears nothing. The clear and the Copy button share no lock of the client or of
+    `pigeon-platform`, so a program that keeps the read waiting does not hold up a copy.
 
     **Why:** the pasteboard is readable by every program of the user, and on macOS it can be synchronised to other
     devices and kept by a pasteboard manager.
 
-    **Held by:** a render test (no copy control; the seed text carries the mark that makes it not selectable); a
-    wiring test that no handler of a secret field writes to the pasteboard; a webview run for each secret field:
+    **Held by:** a render test (no copy control on a secret; the seed text carries the mark that makes it not
+    selectable); for the Copy button, `the_copy_control_is_drawn_only_beside_a_node_id`,
+    `the_port_takes_a_node_id_and_no_text` and `the_last_press_is_the_last_write`; for the clear of an accepted seed,
+    `another_text_is_never_cleared` (`pigeon-platform`), `the_call_returns_while_the_clipboard_hangs`,
+    `a_second_call_is_dropped_while_one_runs` and `the_seed_is_wiped_before_another_can_be_taken`;
+    `copy_is_stopped_on_a_secret_field`, `cut_is_stopped_on_a_secret_field` and
+    `copy_and_cut_are_stopped_on_the_whole_seed_screen`; no test holds that a handler gives no secret to
+    `write_public_text`: the port type and the review do; a webview run for each secret field:
     type a planted secret, "Show", Select All, then Copy, Cut and a drag of the selection out of the window, after
     which the pasteboard and the drop target hold no planted text. On the seed view: Select All and Copy, after
     which the pasteboard holds no seed character. WKWebView: run by the harness, except the drag (manual step).
+
+    **Run by hand:** the read and the clear of the real pasteboard. The gate has no X server and builds no macOS code, so
+    `the_real_clipboard_loses_the_planted_text` and `the_real_clipboard_keeps_another_text` of `pigeon-platform` are
+    ignored there. Whoever changes `crates/platform/src/pasted_secret.rs` or a file of its folder runs both, for each
+    change, on X11 (another program owns both selections) and on a Mac. The two runs are a step of the release check: a
+    release that carries such a change waits for them.
 
 ### 2.8 The Edit menu on macOS
 
@@ -1142,6 +1196,28 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     (`no_command_moves_a_read_of_the_inbox` and `no_command_moves_the_read_before_a_retry`,
     `apps/client/src/backend/chat/account/tests/person.rs`).
 
+35c. **An account whose node is away is opened again by itself, and shows what it keeps meanwhile.** The app reads the
+    own name, the contacts, the chats and the message requests from the profile before it asks any node. Then it asks
+    the own node for its id, on a connection that names no account, and only a node that proves the saved id is asked to
+    open the inbox (`apps/client/src/backend/chat/open.rs`). Once the account is open the message requests are read
+    again. When the node does not answer, the client asks again after 1 second, then after pauses twice as long, 30
+    seconds at most (`BACKOFF_MAX` of `apps/client/src/backend/chat/timing.rs`), until the account is open, it is locked
+    or the app is closed. "Try again" asks at once. Only silence and another node at the address keep the tries going.
+    Any other answer ends them, to a try or to a press: a refusal, an address that cannot be used, an internal error of
+    the node and a full queue of the library included. Then only the person asks again.
+
+    **Why:** an app that shows an empty list while its node is away looks as if every chat was lost. The library runs
+    one call at a time, and the opening of an inbox lasts until a silent node times out: asked first, on a connection
+    of its own, such a node holds up no read of the profile. What waits for a contact goes out only once the inbox is
+    open, in the order of rule 35a.
+
+    **Held by:** the tests of `apps/client/src/backend/chat/account/tests/reopen.rs` on a paused clock (among them
+    `a_node_that_is_away_is_asked_after_growing_pauses_that_have_an_upper_bound`), for the message requests
+    `the_stored_requests_show_with_the_node_away_and_are_read_once_more_after_the_open` and
+    `the_message_requests_show_with_the_node_away_and_are_read_once_more_when_it_is_back`, and on a real node
+    `an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_itself`
+    (`apps/client/tests/chat_backend/away.rs`).
+
 ### 2.12 No switch weakens protection
 
 36. **Nothing outside the code changes the tier, the capture protection or the seed display.** No start
@@ -1253,12 +1329,45 @@ Every screen of the client meets all of these:
     the key listener of the dialog (`components/dialog.rs`), and the focus goes back to the control that opened it
     (that control is drawn again with `autofocus`). The shell model refuses a message, a retry and a change of chat while
     a dialog is open, so the rule does not rest on the page alone (SEC-31).
-11. A message request is shown apart from the chats and never as a known person (SEC-54). The name is text the
+11. The conversation has one status region (`role="status"`, without `aria-live`), beside the list of messages and
+    never around it. It takes no focus and holds no control. It holds nothing, or one of three messages of the client
+    that take no value: two after a press on "Show more of it", one after a received message is drawn in the open
+    chat. So a contact cannot choose a word that is read aloud. A received message is announced at most once in
+    30 seconds; the ones that come in that time are announced once, at its end. A message request that arrives, another
+    chat, the opening of a chat, an older page, an own message and a delivery state announce nothing. The conversation
+    announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit. Not built yet: the
+    message for a received message, and its rate.
+
+    The add dialog, the dialog of an alias and the page of the own username have the region in place of the
+    conversation (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing
+    there is heard. The shell never has more than one region in the page, except for the boxes of a whole node ID
+    below. This one holds nothing, or, while the call that the person started there runs, the words for it: that the
+    contact is being added, that the alias is being saved, or that the change of the username is being sent. These are
+    constant messages of the client. They take no value, so no name, alias or username is read aloud, and they never
+    say that the call worked. Nothing that a contact, a stranger or a node sends starts them. They are written once for
+    each call and go with its answer; a page that is opened again while its call still runs may say them again.
+
+    The panel of a message request has the region in the same way, unless the add dialog lies over it. It holds
+    nothing, or, after the account library answered that the number the person just typed matches, one constant
+    message that says that the numbers match. It never says who the sender is, and it holds no name, no account
+    number and no part of the safety number. Only that answer writes it: not a stored state, a list that is read
+    again or a request that arrives. The next press of the person ends it, and an answer that comes while a dialog
+    or the settings lie over the panel is not read aloud: the panel shows it. A number that does not match is shown
+    and not read aloud, and "Accept" stays off.
+
+    Each box of a whole node ID on the Nodes page and in its question has a region of its own: the line under the box
+    (`apps/client/src/components/code_box.rs`). It holds nothing, or, after a press on the Copy button of that box, one
+    of two constant messages: that the ID was copied, or that it was not and how to copy it with the keyboard. The box
+    takes the answer and no text, so no ID, no name and nothing that a node sends is read aloud by it. At most one box
+    holds a message, the one that was pressed last, and the next press ends it. A page with such a box has no region of
+    another kind. The node step of the first run has the same box. No other text is spoken.
+12. A message request is shown apart from the chats and never as a known person (SEC-54). The name is text the
     sender chose: isolated, cut at 32 characters (`cut_name` in `src/text/names.rs`), never in a dialog title or a
     sentence, in no button but the row of the list, where it is an isolated element of its own, and always beside
-    the account number. The state reads "Not confirmed", or "Number compared" when the account library says that the number was compared, so it is the same after a restart; no text
-    says "verified" before the accept. A request gives no notification, and its messages are not shown yet: their
-    place holds the not-built-yet marker, and no text says that a request has no message.
+    the account number. The state reads "Not confirmed", or "Number compared" when the account library says that the
+    number was compared, so it is the same after a restart; no text says "verified" before the accept. A request gives
+    no notification, and its messages are not shown yet: their place holds the not-built-yet marker, and no text says
+    that a request has no message.
     An accept is refused while the keys of the sender are marked as changed: at the button and at the confirmation
     (`may_accept` in `src/model/shell/requests.rs`), and in the backend, which reads the trust again right before
     the accept, because the list may be old (`accept_checked` in `src/backend/chat/requests.rs`, the only file that
@@ -1270,6 +1379,9 @@ Every screen of the client meets all of these:
     nothing: the lists are read again from the store. A message that arrives during a read of the list never drops
     the answer of that read, so messages from outside cannot keep the list away. "All requests deleted" is not said
     while a request is left or cannot be read.
+    With no open inbox (rule 35c) the stored requests show, and comparing a number and deleting work, because they ask
+    no node. An accept is then refused before any call of the library, with nothing sent, and says why the inbox did
+    not open, as a send does (`inbox` in `src/backend/chat/session.rs`).
     Deleting removes the request and its session on this device. The sender is not told. A message that the sender
     goes on writing on the removed session is refused by the library: usually no new request appears and this device
     shows nothing. A new request appears when the sender starts a new session (`Handle::delete_message_request`).
@@ -1281,8 +1393,9 @@ Every screen of the client meets all of these:
     `an_open_question_closes_when_a_newer_request_of_the_account_took_its_place`,
     `a_request_whose_place_a_newer_one_took_is_not_accepted_and_not_deleted`,
     `a_read_overtaken_by_messages_again_and_again_still_shows_the_list_and_its_actions`,
-    `all_deleted_is_never_said_beside_a_request_that_cannot_be_read` and
-    `lock_drops_the_requests_and_an_answer_after_it_is_refused`.
+    `all_deleted_is_never_said_beside_a_request_that_cannot_be_read`,
+    `lock_drops_the_requests_and_an_answer_after_it_is_refused` and
+    `with_no_inbox_an_accept_and_a_send_say_why_it_did_not_open_and_call_no_library`.
 
 ## 4. Idle auto-lock: not specified
 
@@ -1350,11 +1463,23 @@ What these rules do not protect against:
   (macOS 27.3).
 - **Window restoration data and app-switcher snapshots on macOS.** Window not restorable and AppKit persistent
   state ignored, built and measured (rule 26). App-switcher snapshots: not measured.
-- **The pasteboard.** A pasted seed stays where the user copied it from (open decision 11). A pasteboard history
-  manager is a program of the user (threat model section 2.3); a copy that Universal Clipboard already sent to
-  another device is out of this process's reach. Copy and Cut of a revealed secret field put nothing on the
-  pasteboard (rule 28, measured); a drag is refused and a drop consumed (rule 28, built), not measured with real
-  input.
+- **The pasteboard.** Until the restore field is built, nothing clears a pasted seed (rule 28). The clear after an
+  accepted seed is best effort. It does not reach: a copy in a pasteboard history (a history manager is a program of
+  the user, threat model section 2.3; some may put the last entry back after a clear, not measured); a copy that
+  Universal Clipboard already sent to another device; what another program read before; the file or note the seed was
+  copied from; a seed that was pasted but not submitted, was refused, or was edited after the paste; a Wayland
+  session, where without XWayland nothing happens and with it the compositor decides (not measured); Windows, where
+  the function does nothing; a macOS that denies the client the read. The client does not look at the macOS setting
+  before it reads. So a macOS that asks before a program reads the pasteboard can show its question because of the
+  clear, when the person pasted nothing at that moment; without an answer nothing is cleared. macOS 27.3 let the read
+  through without a question; the settings "ask" and "deny" are not measured. While that question is open, or while an
+  X11 owner holds its answer back, the call does not return, and the accepted seed stays in the memory of this process
+  until it returns or the process ends. Measured on X11 with an owner that never answers: about 24 seconds for each
+  selection. An owner that keeps sending has no bound (not measured). What the user copies between the start of the
+  read and the clear can be lost, and on X11 a slow owner of the selection makes that time seconds long. This includes
+  a node ID of the Copy button: the page says "Copied" and there is nothing to paste. No secret is exposed. Copy and
+  Cut of a revealed secret field put nothing on the pasteboard (rule 28, measured); a drag is refused and a drop
+  consumed (rule 28, built), not measured with real input.
 - **Name lookups and connections outside the policy.** DNS prefetch, preconnect and WebRTC were measured and are
   closed on WKWebView by the copy (rule 2). The request filter is not built; WebKitGTK is not measured.
 - **User defaults and environment variables read by AppKit, the system webview and WebKitGTK.** Whoever writes the
@@ -1416,11 +1541,10 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 10. **T1 on macOS.** Decided and built: only a build with an Apple-issued signature sets up a Keychain key
     (ADR 0008 section 2.3 rule 3). Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
     profiles share the store.
-11. **The pasteboard after a seed paste, and the Edit menu at run time.** This process can clear the general
-    pasteboard after a paste into the seed field, guarded by its change count so a later copy of the user is never
-    removed; that changes the user's clipboard, so it needs the user's decision on that trade-off only. Pasteboard
-    history managers are programs of the user (threat model section 2.3); a copy Universal Clipboard already sent
-    is out of reach. The Edit menu part is measured and built (rule 29).
+11. **The pasteboard after a seed paste, and the Edit menu at run time.** Decided: after the seed is accepted, the
+    pasteboard is cleared only if it still holds that seed (rule 28), so another text of the user is not removed, except
+    one that is copied while the clear runs (section 5). The function and its adapter are built; the call comes with the
+    restore field, which is not built. The Edit menu part is measured and built (rule 29).
 12. **Closing the last window on macOS.** Needs a product decision: quit, or stay running.
 13. **Idle auto-lock.** Needs a product decision: whether, after how long, and what happens to work in progress.
 14. **Log lines of the runtime.** The request dump is gone and the system log was measured (rule 33). Needs the

@@ -53,8 +53,9 @@ pub fn ActionButton(
     #[props(default)] marker: Option<&'static str>,
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
+    #[props(default)] spoken: Option<Message>,
 ) -> Element {
     rsx! {
-        Button { kind, label, form, busy, wide, autofocus, marker, icon, small }
+        Button { kind, label, form, busy, wide, autofocus, marker, icon, small, spoken }
     }
 }

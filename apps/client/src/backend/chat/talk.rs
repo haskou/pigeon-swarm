@@ -233,7 +233,7 @@ fn talk_of<A: Account>(shared: &SharedState<A>, key: AccountKey) -> Result<Talk<
     let session = state.session.as_ref().ok_or(SendFault::Closed)?;
     Ok(Talk {
         handle: session.handle.clone(),
-        rid: session.rid.ok_or(SendFault::Unclassified)?,
+        rid: session.inbox()?,
         account: *session.accounts.get(&key).ok_or(SendFault::Unclassified)?,
         card: session.cards.get(&key).cloned(),
         node: session.node.clone().ok_or(SendFault::Unclassified)?,

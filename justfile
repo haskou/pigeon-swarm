@@ -114,7 +114,7 @@ card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types_ui))"
 # Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
 # set covers the `cargo check` of the workspace), a standalone `cargo check` of each of those crates (`members`),
 # the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
-# reuse, flows); `product`, `wasm` and `secret-service` when a package they cover is in that set (the table is
+# reuse, flows); `product` (or `notices-check`), `wasm` and `secret-service` when a package they cover is in that set (the table is
 # in `_card-tier`). Keeps going after a red stage and exits non-zero when any was red. The tests of the
 # dependents are the reviewer's run, `ci-crate-review`. The full `just ci` is the milestone gate. Example:
 # `./dev just ci-crate pigeon-sdk`. With crypto or platform in the set run it as `DEV_WASM=1 ./dev just ci-crate ...`
@@ -146,7 +146,7 @@ ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
 # stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
-# is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli.
+# is in it, else `notices-check` (a line of `product`) when the client is, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli.
 # Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from this process,
 # an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches a stage
 # (ADR 0029, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
@@ -198,7 +198,7 @@ _card-tier mode packages:
         if [[ $mode != group ]]; then stages+=(test); fi
         stages+=(doc)
         if [[ $mode != group ]]; then stages+=(guards reuse flows); fi
-        if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); fi
+        if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); elif has_any pigeon-client; then stages+=(notices-check); fi
         if has_any pigeon-crypto pigeon-platform; then stages+=(wasm); fi
         if [[ $mode != group ]] && has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
     fi
@@ -212,7 +212,7 @@ _card-tier mode packages:
             test) if [[ $mode == review ]]; then cmd=(card-test "$review_tests" "${given[@]}"); else cmd=(card-test package "${given[@]}"); fi ;;
             doc) cmd=(card-doc "${closure[@]}") ;;
             guards) cmd=(guards-card) ;;
-            reuse | flows | product | wasm | secret-service) cmd=("$1") ;;
+            reuse | flows | product | notices-check | wasm | secret-service) cmd=("$1") ;;
             *) fail "unknown stage $1" ;;
         esac
     }
@@ -1428,7 +1428,7 @@ test:
 # (they read only the justfile); the checker's own tests run first here, because they read
 # the real recipes, the notices and the source that a crate diff changes.
 # `notices check` is the `notices-check` recipe below, spelled as the checker call that `wiring` reads:
-# the third-party notices files of the two binaries are what cargo-about generates now.
+# the third-party notices files of the products are what cargo-about generates now.
 product:
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
@@ -1437,14 +1437,15 @@ product:
     bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli
     bash tools/dev/product-member-check.sh
 
-# Regenerates the third-party notices of the Linux binaries (notices/pigeon-node.txt and
-# notices/pigeon-cli.txt) with cargo-about, offline and locked (about.toml, about.hbs). Run it after every
-# Cargo.lock change and commit the files (docs/dev.md, "Third-party notices").
+# Regenerates the third-party notices of the products (notices/pigeon-node.txt, notices/pigeon-cli.txt
+# and notices/pigeon-client.txt) with cargo-about, offline and locked (about.toml, about.hbs). Run it after every
+# change of Cargo.lock or of the dependencies or features of a product, and commit the files (docs/dev.md, "Third-party notices").
 notices:
     bash tools/dev/product-artifact-check.sh notices write
 
 # The same regeneration into a temporary folder: exit 1, naming the file, when a notices file is stale or
-# lacks a required text, or when about.toml `accepted` differs from deny.toml. Runs in `product`.
+# lacks a required text, or when about.toml `accepted` differs from deny.toml. Runs in `product`, and
+# alone in the card tier of a change that reaches the client and no crate of `product`.
 notices-check:
     bash tools/dev/product-artifact-check.sh notices check
 

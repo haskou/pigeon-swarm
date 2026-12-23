@@ -289,6 +289,7 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
             Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
             Some(Some(
                 ChatEvent::Link(_)
+                | ChatEvent::Opened(_)
                 | ChatEvent::OwnNode { .. }
                 | ChatEvent::UsernameChanged
                 | ChatEvent::Delivery { .. }

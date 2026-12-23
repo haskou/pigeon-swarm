@@ -10,7 +10,8 @@
 //! account is open, and a notice when the node it keeps could not be read.
 //!
 //! The id of a node that nothing named before is drawn whole, in groups of
-//! four, to be compared with the one the owner gave. A node whose id was named
+//! four, to be compared with the one the owner gave, with a button that copies
+//! it. A node whose id was named
 //! by the typed address or by the account shows its end only, as the label of a
 //! node that was already compared. An id the settings file lists is no such
 //! name: that node is drawn with its whole id.
@@ -18,12 +19,10 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::ready::spoken;
 use super::{Act, Flow, NoticeBox, Unbuilt, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
-use crate::components::code_box::CodeBox;
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
@@ -34,12 +33,13 @@ use crate::components::texts::texts;
 use crate::model::first_run::strings::node::{self as notices, Feedback};
 use crate::model::first_run::strings::{self, SetupStep, finishing};
 use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
+use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::strings::nodes::UNREADABLE;
-use crate::port::first_run::{IdOrigin, NodeEntry, NodeId, NodeRefusal, ReachedNode};
+use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode};
+use crate::screens::node_copy::NodeIdBox;
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, not_publishable, steps};
-use crate::text::spoken::SpokenWords;
-use crate::text::{Key, Message, NoArgs, UserText};
+use crate::text::{Key, NoArgs, UserText};
 
 /// The characters at the end of an id that name a node already compared.
 const ID_LABEL_CHARACTERS: usize = 5;
@@ -122,6 +122,8 @@ fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
 /// `another` names the button "Choose another node", for a node that takes no
 /// new accounts: the person is not asked to connect to it again.
 ///
+/// `copy` is the last press of the Copy button beside a whole ID.
+///
 /// A phase that waits for the backend draws the field as it was, with its
 /// button busy; a refusal never draws a node.
 #[component]
@@ -130,6 +132,7 @@ pub(crate) fn NodeFormBody(
     controls: NodeControls,
     #[props(default)] failed: bool,
     #[props(default)] another: bool,
+    #[props(default)] copy: Option<NodeCopy>,
     children: Element,
 ) -> Element {
     match form.phase {
@@ -156,10 +159,10 @@ pub(crate) fn NodeFormBody(
             }
         },
         NodePhase::Reached(node) => rsx! {
-            ReachedView { node, controls, saving: false }
+            ReachedView { node, controls, copy, saving: false }
         },
         NodePhase::Saving(node) => rsx! {
-            ReachedView { node, controls, saving: true }
+            ReachedView { node, controls, copy, saving: true }
         },
     }
 }
@@ -234,14 +237,16 @@ fn TypingForm(
 /// The node that was reached: its name and port, its id, what the id means
 /// and the one choice to use it.
 #[component]
-fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Element {
+fn ReachedView(
+    node: ReachedNode,
+    controls: NodeControls,
+    copy: Option<NodeCopy>,
+    saving: bool,
+) -> Element {
     let words = texts();
     // The id of the node of the account is known: there is nothing to compare.
     let (compare, reached) = match controls.asks_for {
-        AsksFor::AnyNode => (
-            node.origin() == IdOrigin::Learned,
-            notices::reached_text(node.origin()),
-        ),
+        AsksFor::AnyNode => (node.is_to_compare(), notices::reached_text(node.origin())),
         AsksFor::TheSameNode => (false, not_publishable::ADDRESS_REACHED),
     };
     let rows = vec![Fact::new(
@@ -261,7 +266,13 @@ fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Eleme
         }
         Facts { rows }
         if compare {
-            NodeIdBox { id: node.id().clone(), label: words.plain(key::ID_LABEL) }
+            NodeIdBox {
+                id: node.id().clone(),
+                place: NodeBox::Reached,
+                form: Control::NodeIdCopy.form(),
+                copy,
+            }
+            Act { control: Control::NodeIdCopy }
         } else {
             Facts {
                 rows: vec![id_ends(node.id())],
@@ -311,28 +322,10 @@ pub(crate) fn id_ends(id: &NodeId) -> Fact {
     )
 }
 
-/// The whole id of a node, in groups of four, in the code face, under `label`.
+/// The screen in the state `state`. `copy` is the last press of its Copy
+/// button.
 #[component]
-pub(crate) fn NodeIdBox(id: NodeId, label: Message) -> Element {
-    let words = texts();
-    let spoken_words = SpokenWords::of(&words);
-    let grouped = id.grouped();
-    rsx! {
-        CodeBox {
-            label,
-            value: UserText::new(grouped.clone()),
-            spoken: UserText::new(spoken(&grouped, &spoken_words)),
-            spoken_lang: spoken_words.language().tag(),
-            help: Message::empty(),
-        }
-        // Not built yet: the Copy button of the design.
-        Unbuilt { part: strings::NODE_COPY }
-    }
-}
-
-/// The screen in the state `state`.
-#[component]
-pub fn NodeView(state: NodeStep) -> Element {
+pub fn NodeView(state: NodeStep, #[props(default)] copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let body = match state.purpose {
         NodeFor::NewAccount => key::BODY,
@@ -354,6 +347,7 @@ pub fn NodeView(state: NodeStep) -> Element {
             NodeFormBody {
                 form: state.form,
                 controls: STEP_CONTROLS,
+                copy,
                 // Not built yet: the part "Found on your network" of the
                 // design, a node found on the local network. The app does not
                 // look for nodes on the local network yet.

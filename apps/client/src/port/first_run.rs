@@ -312,6 +312,10 @@ pub enum PublishFault {
     /// new accounts, or the account has no admission it accepts. The node says
     /// one answer for both. Only the first publication at a node can tell.
     RegistrationClosed,
+    /// The node answered that it takes no more accounts now: it holds as many
+    /// as its owner allows. The answer comes to the first send, after the first
+    /// records are signed for this node, so the account can go to no other one.
+    NodeFull,
     /// The node did not serve the records back as they were published.
     NotServedBack,
     /// Anything else: an answer the client cannot read, a fault of this device

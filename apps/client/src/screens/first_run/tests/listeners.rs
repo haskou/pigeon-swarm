@@ -287,11 +287,8 @@ fn every_state_listens_only_for_the_closed_list_also_after_each_of_its_controls(
     for (name, stage, session) in every_state() {
         let run = Run::at(stage.clone(), session.clone());
         assert_allowed(&run, &name);
-        for control in Control::ALL {
+        for control in run.shown() {
             let mut run = Run::at(stage.clone(), session.clone());
-            if !run.page.shows_id(control.form()) {
-                continue;
-            }
             run.submit(control, &FIELDS);
             assert_allowed(&run, &format!("{name} after {control:?}"));
         }

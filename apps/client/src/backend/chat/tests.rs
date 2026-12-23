@@ -12,6 +12,7 @@ use crate::port::chat::{ChatEvent, ContactsPort, ListFault, MessageText, Session
 use crate::port::doubles::block_on;
 use crate::test_probes::implements;
 
+mod no_inbox;
 mod removal_while_open;
 
 /// The values of a profile with no settings file.

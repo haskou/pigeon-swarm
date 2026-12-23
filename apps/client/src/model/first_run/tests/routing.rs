@@ -10,12 +10,13 @@ use std::mem::discriminant;
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
 use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
-    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeFor,
-    NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect, ProtectEvent,
-    ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, RevealField, SeedGate,
-    SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent,
+    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeCopyEvent,
+    NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect,
+    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, RevealField,
+    SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent,
     UnlockState, Welcome, WelcomeEvent,
 };
+use crate::model::shell::Op;
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
     AccountNode, AfterPublish, CreateFault, Findability, GroupCheck, HeldAccount, LowerTierChoice,
@@ -47,21 +48,22 @@ const fn group_of_stage(stage: &Stage) -> usize {
     }
 }
 
-/// The place of the stage that takes `event`.
-const fn group_of_event(event: &Event) -> usize {
+/// The places of the stages that take `event`: one, but for the Copy button.
+const fn groups_of_event(event: &Event) -> &'static [usize] {
     match event {
-        Event::Welcome(_) => 0,
-        Event::Existing(_) => 1,
-        Event::Node(_) => 2,
-        Event::Protect(_) => 3,
-        Event::SeedGate(_) => 4,
-        Event::SeedShown(_) => 5,
-        Event::Check(_) => 6,
-        Event::Mismatch(_) => 7,
-        Event::Finishing(_) => 8,
-        Event::Names(_) => 9,
-        Event::Ready(_) => 10,
-        Event::Unlock(_) => 11,
+        Event::Welcome(_) => &[0],
+        Event::Existing(_) => &[1],
+        Event::Node(_) => &[2],
+        Event::Protect(_) => &[3],
+        Event::SeedGate(_) => &[4],
+        Event::SeedShown(_) => &[5],
+        Event::Check(_) => &[6],
+        Event::Mismatch(_) => &[7],
+        Event::Finishing(_) => &[8],
+        Event::Names(_) => &[9],
+        Event::Ready(_) => &[10],
+        Event::Unlock(_) => &[11],
+        Event::NodeCopy(_) => &[2, 8],
     }
 }
 
@@ -500,6 +502,13 @@ fn events() -> Vec<Event> {
     all.extend(seed_events());
     all.extend(late_events());
     all.extend(unlock_events());
+    all.extend([
+        Event::NodeCopy(NodeCopyEvent::Pressed),
+        Event::NodeCopy(NodeCopyEvent::Answered {
+            op: Op::new(0),
+            answer: Ok(()),
+        }),
+    ]);
     all
 }
 
@@ -536,7 +545,7 @@ fn trials() -> Vec<Trial> {
 fn the_samples_hold_every_stage_and_every_group_of_events() {
     let every: BTreeSet<usize> = (0..GROUPS).collect();
     let of_stages: BTreeSet<usize> = stages().iter().map(group_of_stage).collect();
-    let of_events: BTreeSet<usize> = events().iter().map(group_of_event).collect();
+    let of_events: BTreeSet<usize> = events().iter().flat_map(groups_of_event).copied().collect();
     assert_eq!(of_stages, every);
     assert_eq!(of_events, every);
 }
@@ -545,7 +554,7 @@ fn the_samples_hold_every_stage_and_every_group_of_events() {
 fn an_event_of_another_stage_is_refused_as_such() {
     let mut seen = 0;
     for trial in trials() {
-        if group_of_stage(trial.before.stage()) == group_of_event(&trial.event) {
+        if groups_of_event(&trial.event).contains(&group_of_stage(trial.before.stage())) {
             assert_ne!(
                 trial.outcome,
                 Outcome::Refused(Refusal::WrongStage),

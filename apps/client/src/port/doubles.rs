@@ -33,6 +33,7 @@ macro_rules! every_variant {
 pub(crate) use every_variant;
 
 pub(crate) mod chat;
+pub(crate) mod pasteboard;
 
 /// The group asked back at place `number`, from 1 to 16.
 pub(crate) fn group(number: u8) -> GroupAsked {

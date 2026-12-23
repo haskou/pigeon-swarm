@@ -48,6 +48,14 @@ fn a_secret_text_gives_the_typed_text_to_the_backend() {
 }
 
 #[test]
+fn a_secret_text_lends_its_wiping_text_whole_and_uncopied() {
+    let pasted = secret("PLANTEDX7Q");
+    let lent: &zeroize::Zeroizing<String> = pasted.wiping_text();
+    assert_eq!(lent.as_str(), "PLANTEDX7Q");
+    assert!(std::ptr::eq(lent.as_ptr(), pasted.as_str().as_ptr()));
+}
+
+#[test]
 fn two_equal_fields_are_ready() {
     assert_eq!(
         judge(&entry("four random words", "four random words")),

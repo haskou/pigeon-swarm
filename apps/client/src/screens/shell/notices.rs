@@ -5,19 +5,18 @@
 
 use dioxus::prelude::*;
 
-use super::Fixed;
-use super::handlers::ShellControl;
+use super::handlers::{ShellControl, more_form};
 use super::parts::PersonNote;
+use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::inert;
 use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
-use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::nodes::BANNER;
 use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED, start_fault};
-use crate::port::chat::MessageText;
+use crate::model::shell::{Cuts, Link, LocalLine, MessageKey};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::UserText;
 use crate::text::common::words;
@@ -68,9 +67,11 @@ pub fn OtherNodeBanner(name: UserText, way: bool, behind_dialog: bool) -> Elemen
     }
 }
 
-/// The messages from senders this device cannot name yet, newest last.
+/// The messages from senders this device cannot name yet, newest last. `cuts`
+/// says how much of each is drawn.
 #[component]
-pub fn UnnamedNotice(messages: Vec<MessageText>) -> Element {
+pub fn UnnamedNotice(messages: Vec<LocalLine>, cuts: Cuts) -> Element {
+    let desk = use_context::<Desk>();
     if messages.is_empty() {
         return rsx! {};
     }
@@ -80,8 +81,15 @@ pub fn UnnamedNotice(messages: Vec<MessageText>) -> Element {
             // Not built yet: the messages of a request, kept until it is
             // accepted or deleted.
             Unbuilt { part: REQUEST_TEXTS }
-            for message in messages {
-                MessageBody { text: UserText::new(message.as_text().to_owned()) }
+            for (key, text) in messages.into_iter().map(|one| (MessageKey::Session(one.number), one.text)) {
+                MessageBody {
+                    key: "{more_form(key, None)}",
+                    text: UserText::new(text.as_text().to_owned()),
+                    pieces: cuts.pieces(key),
+                    completed: cuts.completed(key),
+                    form: more_form(key, None),
+                    onmore: move |()| desk.press(ShellControl::MoreText(key)),
+                }
             }
         }
     }

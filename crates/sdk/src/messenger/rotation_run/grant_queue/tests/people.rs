@@ -24,10 +24,10 @@ use pigeon_crypto::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::test_mesh::Mesh;
 use crate::test_network::network;
+use crate::test_support::mesh::Mesh;
 use crate::{
-    error::SdkError,
+    error::{SdkError, TransportError},
     mailbox_vault::MailboxVault as _,
     messenger::{
         Messenger, RotationRunReport, RoundOutcome, RoundReport,
@@ -40,7 +40,7 @@ use crate::{
         test_mailboxes::add_own_mailbox,
     },
     test_profile_net::address,
-    test_signing,
+    test_support::signing,
 };
 
 const PASSWORD: &str = "rotation killer test password";
@@ -97,6 +97,18 @@ impl GrantQueue for TakingQueue {
             .borrow_mut()
             .extend(messages.iter().map(|message| Taken { peer: message.peer }));
         std::future::ready(Ok(()))
+    }
+}
+
+/// A queue no node answers for.
+pub(super) struct RefusingQueue;
+
+impl GrantQueue for RefusingQueue {
+    fn queue(
+        &self,
+        _messages: &[RotationGrantMessage],
+    ) -> impl Future<Output = Result<(), SdkError>> {
+        std::future::ready(Err(SdkError::Transport(TransportError::TimedOut)))
     }
 }
 
@@ -279,7 +291,7 @@ impl Correspondent {
         for number in 1..=device_count {
             let other = (number > 1).then(|| {
                 Account::for_device(
-                    crate::test_seed::from_provisioning(seed).unwrap(),
+                    crate::test_support::seed::from_provisioning(seed).unwrap(),
                     DeviceId::new(number).unwrap(),
                     RegistrationId::generate(),
                 )
@@ -292,7 +304,7 @@ impl Correspondent {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated
             };
-            let mut records = test_signing::first_records(
+            let mut records = signing::first_records(
                 account,
                 key,
                 network_ids(&[PUBLIC.to_vec()]).unwrap(),
@@ -326,7 +338,7 @@ impl Correspondent {
         }
         let first_records = first_records.expect("device 1");
         let signer_keys = (first.identity().unwrap(), first.identity_pq().unwrap());
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&signer_keys.0, &signer_keys.1).unwrap(),
             FIRST_VERSION,
             &devices,

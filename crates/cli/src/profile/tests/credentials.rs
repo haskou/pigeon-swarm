@@ -2,8 +2,8 @@
 //! `unlock` and `change-password` (flows F04 and F05) at the level
 //! of the command functions: real profiles, the real Argon2id at the test cost
 //! of this crate's unit tests (`profile_environment`), scripted standard input.
-//! The unit-test machine has no session bus, so these profiles are on tier
-//! T2; the T1 path of the same commands is proven by the F04 flow against the
+//! The environment of the unit tests has no key store, so these profiles are on
+//! tier T2; the T1 path of the same commands is proven by the F04 flow against the
 //! sidecar (`e2e/flows/f04_unlock_with_factor`) and by the SDK tests of
 //! `Profile::change_password`.
 

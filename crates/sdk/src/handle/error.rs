@@ -6,10 +6,12 @@ use pigeon_core::full_handle::FullHandleError;
 use pigeon_crypto::handle::name::HandleNameError;
 
 use crate::{
+    AnswerError,
     error::{DeleteRequestError, SdkError, TrustError},
     linking::{LinkingError, SendError, StepFourError},
     profile::{
         ProfileError,
+        own_exit::OwnExitError,
         username::{UsernameConfigError, UsernameError},
     },
 };
@@ -70,10 +72,28 @@ pub enum HandleError {
     /// No offer can be made: the ids of the offers ran out.
     #[error("no more linking offers can be made")]
     OfferLimit,
-    /// The password gate refused: a wrong password, or a key store that could not answer. The
-    /// offer is over and no account was sent.
+    /// The password gate refused, for any cause: a wrong password, or a key store that could not
+    /// answer. The profile is open and the handle goes on. Of a
+    /// [`link_send`](crate::Handle::link_send) the offer is over and no account was sent; of a
+    /// [`delete_this_device_profile`](crate::Handle::delete_this_device_profile) nothing was
+    /// deleted.
     #[error("the password gate refused")]
     Gate(#[source] ProfileError),
+    /// The profile cannot be deleted while a linking sends the account: no password was checked
+    /// and nothing was changed. The send takes about 12 minutes at most.
+    #[error("the account is being sent to a new device")]
+    LinkingSendRunning,
+    /// The deletion of the profile started after the session was closed, and did not end as asked:
+    /// the error says what was removed and what is left. The handle is over and the lock of the
+    /// profile is free.
+    #[error("the deletion of the profile did not end as asked")]
+    Deletion(#[source] OwnExitError),
+    /// The change of the password was refused, before its write or because the write failed: nothing
+    /// was changed, the old password stays the one, and the handle goes on. A wrong current
+    /// password, a new password that breaks a rule (with the place of the character), a key store
+    /// that could not answer and an error of the disk are all this one variant.
+    #[error("the password was not changed")]
+    PasswordUnchanged(#[source] ProfileError),
     /// The send of the account failed and the offer is over. A refusal before the put (a removed
     /// device, an own record that cannot be read) left nothing at the node; after a transport
     /// error in the put the account may have reached the new device, so a front end must not tell
@@ -114,6 +134,12 @@ pub enum HandleError {
     /// record of it does not read back. Nothing was removed.
     #[error(transparent)]
     DeleteRequest(#[from] DeleteRequestError),
+    /// The answer to an own-device change was refused: the change is unknown (never listed by this
+    /// handle, or replaced by a newer list), or it was answered already and the first answer
+    /// stands. Nothing was written. A record that does not read or a store that fails is
+    /// [`HandleError::Sdk`], not this.
+    #[error(transparent)]
+    OwnDeviceAnswer(#[from] AnswerError),
     /// The setting that refuses the first messages of strangers does not read back. Until it is
     /// set again it counts as on: this device drops those messages.
     #[error("the setting that refuses strangers is damaged and counts as on until it is set")]

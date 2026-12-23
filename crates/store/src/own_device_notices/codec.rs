@@ -8,11 +8,12 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pigeon_proto::identity_records::{
     DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID,
 };
+use pigeon_proto::mailbox_v1::limits::CURVE25519_KEY_TYPE;
 
 use super::{ChangeId, NoticeId, StoredNotice};
 use crate::error::{OwnDeviceError, StoreError};
@@ -102,9 +103,57 @@ impl Notices {
         out.finish()
     }
 
-    /// Reads a record back, refusing anything [`Self::encode`] would not have
-    /// written or the writers would not have made (module documentation).
+    /// Reads a record back and checks every key it holds: the layout
+    /// ([`RawNotices::parse`]), then each distinct key once
+    /// ([`RawNotices::checked`]).
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
+        RawNotices::parse(record)?.checked(|_| true)
+    }
+}
+
+/// The subject of a notice as stored: its key still unchecked.
+enum RawSubject {
+    /// `ObservationFull`.
+    None,
+    /// A device id and the 33 bytes of a key.
+    Key(DeviceId, [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]),
+    /// The aggregate: the count of keys.
+    Count(u32),
+}
+
+/// One notice whose layout was checked and whose key was not.
+pub(super) struct RawNotice {
+    notice_id: u64,
+    change_id: u64,
+    kind: OwnDeviceNoticeKind,
+    list_version: u64,
+    raised_at_unix_seconds: u64,
+    answer: NoticeAnswerState,
+    subject: RawSubject,
+}
+
+impl RawNotice {
+    /// Whether the notice is still pending.
+    pub(super) fn is_pending(&self) -> bool {
+        self.answer == NoticeAnswerState::Pending
+    }
+}
+
+/// A record whose layout and relations were checked (the first step of every read) and whose keys
+/// were not (the second step, [`RawNotices::checked`]).
+pub(super) struct RawNotices {
+    next_notice_id: u64,
+    next_change_id: u64,
+    notices: Vec<RawNotice>,
+}
+
+impl RawNotices {
+    /// The first step of a read: every check of the record except the check of a key for canonical
+    /// form. It refuses anything [`Notices::encode`] would not have written or the writers would
+    /// not have made (module documentation): the format, the ids and their order, the count, the
+    /// kind, the answer, the subject (its device id and the length and type byte of its key) and the
+    /// relations between the notices. It checks no key and makes no curve operation.
+    pub(super) fn parse(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
         let next_notice_id = reader.u64().map_err(layout)?;
         let next_change_id = reader.u64().map_err(layout)?;
@@ -115,25 +164,77 @@ impl Notices {
         if count > MAX_NOTICES || (count == 0 && next_notice_id <= 1) {
             return Err(malformed());
         }
-        let mut notices: Vec<StoredNotice> = Vec::with_capacity(count);
+        let mut notices: Vec<RawNotice> = Vec::with_capacity(count);
         for _ in 0..count {
-            let stored = read_notice(&mut reader, next_notice_id, next_change_id)?;
+            let notice = read_notice(&mut reader, next_notice_id, next_change_id)?;
             let in_order = notices
                 .last()
-                .is_none_or(|last| last.notice_id < stored.notice_id);
+                .is_none_or(|last| last.notice_id < notice.notice_id);
             if !in_order {
                 return Err(malformed());
             }
-            notices.push(stored);
+            notices.push(notice);
         }
         reader.finish().map_err(layout)?;
-        let decoded = Self {
+        let parsed = Self {
             next_notice_id,
             next_change_id,
-            stored: notices,
+            notices,
         };
-        decoded.check_relations()?;
-        Ok(decoded)
+        parsed.check_relations()?;
+        Ok(parsed)
+    }
+
+    /// The version the single `ObservationFull` record stores, if it exists.
+    pub(super) fn observation_full_version(&self) -> Option<u64> {
+        self.notices
+            .iter()
+            .find(|notice| notice.kind == OwnDeviceNoticeKind::ObservationFull)
+            .map(|notice| notice.list_version)
+    }
+
+    /// The second step of a read: the notices `wanted` selects, each with its key checked for
+    /// canonical form. The same 33 bytes are checked once in this call, whatever number of notices
+    /// name them, and a key of a notice that is not selected is not checked. The first key that
+    /// fails refuses the read. No key leaves unchecked, and no check is kept for another call.
+    pub(super) fn checked(
+        self,
+        wanted: impl Fn(&RawNotice) -> bool,
+    ) -> Result<Notices, StoreError> {
+        let mut checked_keys: HashMap<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES], DeviceAuthPublicKey> =
+            HashMap::new();
+        let mut stored = Vec::new();
+        for raw in self.notices.into_iter().filter(|raw| wanted(raw)) {
+            let notice = match raw.subject {
+                RawSubject::None => OwnDeviceNotice::new(raw.kind, None),
+                RawSubject::Count(count) => OwnDeviceNotice::aggregate(count),
+                RawSubject::Key(device_id, bytes) => {
+                    let key = if let Some(key) = checked_keys.get(&bytes) {
+                        *key
+                    } else {
+                        let key = DeviceAuthPublicKey::from_serialized(&bytes)
+                            .map_err(|_| malformed())?;
+                        checked_keys.insert(bytes, key);
+                        key
+                    };
+                    OwnDeviceNotice::new(raw.kind, Some((device_id, key)))
+                }
+            }
+            .map_err(|_| malformed())?;
+            stored.push(StoredNotice {
+                notice_id: NoticeId(raw.notice_id),
+                change_id: ChangeId(raw.change_id),
+                notice,
+                list_version: raw.list_version,
+                raised_at_unix_seconds: raw.raised_at_unix_seconds,
+                answer: raw.answer,
+            });
+        }
+        Ok(Notices {
+            next_notice_id: self.next_notice_id,
+            next_change_id: self.next_change_id,
+            stored,
+        })
     }
 
     /// At most one `ObservationFull` record, at most one aggregate record, and
@@ -141,21 +242,21 @@ impl Notices {
     /// in one pass with a map from change id to state.
     fn check_relations(&self) -> Result<(), StoreError> {
         let full_records = self
-            .stored
+            .notices
             .iter()
-            .filter(|stored| stored.notice.kind() == OwnDeviceNoticeKind::ObservationFull)
+            .filter(|notice| notice.kind == OwnDeviceNoticeKind::ObservationFull)
             .count();
         let aggregate_records = self
-            .stored
+            .notices
             .iter()
-            .filter(|stored| is_aggregate(stored))
+            .filter(|notice| matches!(notice.subject, RawSubject::Count(_)))
             .count();
-        let mut state_of_change: BTreeMap<ChangeId, NoticeAnswerState> = BTreeMap::new();
-        let one_state_per_change = self.stored.iter().all(|stored| {
+        let mut state_of_change: BTreeMap<u64, NoticeAnswerState> = BTreeMap::new();
+        let one_state_per_change = self.notices.iter().all(|notice| {
             *state_of_change
-                .entry(stored.change_id)
-                .or_insert(stored.answer)
-                == stored.answer
+                .entry(notice.change_id)
+                .or_insert(notice.answer)
+                == notice.answer
         });
         if full_records <= 1 && aggregate_records <= 1 && one_state_per_change {
             Ok(())
@@ -165,12 +266,12 @@ impl Notices {
     }
 }
 
-/// One notice, with every field decoded strictly.
+/// One notice, with every field decoded strictly but its key.
 fn read_notice(
     reader: &mut RecordReader<'_>,
     next_notice_id: u64,
     next_change_id: u64,
-) -> Result<StoredNotice, StoreError> {
+) -> Result<RawNotice, StoreError> {
     let notice_id = reader.u64().map_err(layout)?;
     let change_id = reader.u64().map_err(layout)?;
     if !(1..next_notice_id).contains(&notice_id) || !(1..next_change_id).contains(&change_id) {
@@ -182,29 +283,38 @@ fn read_notice(
     let raised_at_unix_seconds = reader.u64().map_err(layout)?;
     let answer =
         NoticeAnswerState::from_byte(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
-    let notice = match reader.u8().map_err(layout)? {
-        SUBJECT_NONE => OwnDeviceNotice::new(kind, None),
-        SUBJECT_KEY => {
+    let subject = match reader.u8().map_err(layout)? {
+        SUBJECT_NONE if !kind.names_a_key() => RawSubject::None,
+        SUBJECT_KEY if kind.names_a_key() => {
             let device_id = DeviceId::new(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
-            let key = DeviceAuthPublicKey::from_serialized(
-                reader.take(DEVICE_AUTH_PUBLIC_KEY_BYTES).map_err(layout)?,
-            )
-            .map_err(|_| malformed())?;
-            OwnDeviceNotice::new(kind, Some((device_id, key)))
+            let bytes: [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES] = reader
+                .take(DEVICE_AUTH_PUBLIC_KEY_BYTES)
+                .map_err(layout)?
+                .try_into()
+                .map_err(|_| malformed())?;
+            // A record whose key has another type byte is refused by the layout, before any key is
+            // checked.
+            if bytes[0] != CURVE25519_KEY_TYPE {
+                return Err(malformed());
+            }
+            RawSubject::Key(device_id, bytes)
         }
         SUBJECT_COUNT if kind == OwnDeviceNoticeKind::DeviceAddedAndRemoved => {
-            OwnDeviceNotice::aggregate(reader.u32().map_err(layout)?)
+            match reader.u32().map_err(layout)? {
+                0 => return Err(malformed()),
+                count => RawSubject::Count(count),
+            }
         }
         _ => return Err(malformed()),
-    }
-    .map_err(|_| malformed())?;
-    Ok(StoredNotice {
-        notice_id: NoticeId(notice_id),
-        change_id: ChangeId(change_id),
-        notice,
+    };
+    Ok(RawNotice {
+        notice_id,
+        change_id,
+        kind,
         list_version,
         raised_at_unix_seconds,
         answer,
+        subject,
     })
 }
 

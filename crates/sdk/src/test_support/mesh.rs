@@ -23,25 +23,47 @@ use std::{
 };
 
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
+    account::ACCOUNT_ID_LEN,
+    clock::MaybeSend,
+    identity_records::{
+        device_list::RemoteDevice,
+        linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
+    },
+    mailbox_key::MailboxKey,
+    mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::PutSigner,
 };
 use pigeon_proto::directory::{
     DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, OneTimePrekey, RecordKind,
 };
 use pigeon_proto::{
     mailbox_id::MailboxId,
-    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
+    mailbox_v1::{
+        ErrorCode as MailboxErrorCode, IntroBlobNames, IntroTicket, LinkingBundleBytes,
+        MailboxBlobDigests,
+    },
 };
 
-use crate::scripted::kind_key;
 use crate::{
     error::{IntroSendError, TransportError},
     port::{
-        DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, NodeConnector, OutboundNode,
-        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit, ViaClient,
+        DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, LinkingConnector, LinkingNode,
+        NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
+        ViaClient,
     },
 };
+
+/// The peer id that every node of the mesh proves.
+const NODE_PEER_ID: &[u8] = b"mesh node";
+
+/// The key under which a table of records holds a record of `kind`.
+pub(crate) const fn kind_key(kind: RecordKind) -> u8 {
+    match kind {
+        RecordKind::IdentityDoc => 0,
+        RecordKind::DeviceList => 1,
+        RecordKind::Profile => 2,
+    }
+}
 
 /// One directory request the network saw.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -578,7 +600,7 @@ pub(crate) struct MeshDirectory<E = MeshEvent> {
 
 impl<E: From<MeshEvent> + Clone + Send> DirectoryNode for MeshDirectory<E> {
     fn node_peer_id(&self) -> Vec<u8> {
-        b"mesh node".to_vec()
+        NODE_PEER_ID.to_vec()
     }
 
     fn request(
@@ -695,7 +717,7 @@ impl<E: From<MeshEvent> + Clone + Send> OwnMailboxNode for MeshOwn<E> {
     }
 }
 
-/// A class N connection: it takes the `Put`s and the intro sends.
+/// A class N connection: it takes the `Put`s and the intro sends, and refuses every linking request.
 pub(crate) struct MeshOutbound<E = MeshEvent> {
     mesh: Mesh<E>,
     address: String,
@@ -841,4 +863,85 @@ impl<E: From<MeshEvent> + Clone + Send> NodeConnector for Mesh<E> {
     }
 }
 
+/// The refusal a node gives to a linking request that it does not serve.
+fn refused<T>() -> std::future::Ready<Result<T, TransportError>> {
+    ready(Err(TransportError::Rejected(MailboxErrorCode::Denied)))
+}
+
+/// No node of the mesh serves a linking code: a class N connection answers each of these requests
+/// with the refusal of [`refused`].
+impl<E: From<MeshEvent> + Clone + Send> LinkingNode for MeshOutbound<E> {
+    fn node_peer_id(&self) -> Vec<u8> {
+        NODE_PEER_ID.to_vec()
+    }
+
+    fn publish_linking_bundle(
+        &mut self,
+        _bundle: &VerifiedLinkingBundle,
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn fetch_linking_bundle(
+        &mut self,
+        _account_id: &[u8; ACCOUNT_ID_LEN],
+    ) -> impl Future<Output = Result<LinkingBundleBytes, TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn close_linking(
+        &mut self,
+        _identity: &TemporaryIdentity,
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn reserve_linking_intro(
+        &mut self,
+        _bundle: &VerifiedLinkingBundle,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<IntroTicket, TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn put_linking_intro(
+        &mut self,
+        _bundle: &VerifiedLinkingBundle,
+        _ticket: IntroTicket,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn read_linking_intro(
+        &mut self,
+        _identity: &TemporaryIdentity,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
+        refused()
+    }
+
+    fn confirm_linking_intro(
+        &mut self,
+        _identity: &TemporaryIdentity,
+        _names: &IntroBlobNames,
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend {
+        refused()
+    }
+}
+
+/// The mesh refuses every linking connection: a handle opened on it can start, and a command that
+/// dials a linking code is answered with a refusal.
+impl<E: From<MeshEvent> + Clone + Send> LinkingConnector for Mesh<E> {
+    type Node = MeshOutbound<E>;
+
+    fn connect_linking(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<MeshOutbound<E>, TransportError>> + MaybeSend {
+        refused()
+    }
+}
+
+#[cfg(test)]
 mod tests;

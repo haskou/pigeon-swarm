@@ -23,7 +23,10 @@ use pigeon_proto::{
     mailbox_id::MailboxId,
     mailbox_v1::{ErrorCode, MailboxBlobDigests},
 };
-use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::{
+    error::{MailboxError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 
 use crate::{
     error::{SdkError, TransportError},
@@ -232,6 +235,63 @@ impl MailboxVault for RemovedAfterSends {
 
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
         self.inner.mark_registered(mailbox, node_address)
+    }
+}
+
+/// A vault whose store cannot write that a node accepted a version, or whose
+/// mailbox another handle moved on before a rotation. The rest is the draft
+/// vault.
+pub(super) struct ForgetfulVault {
+    inner: SharedVault,
+    changed_meanwhile: bool,
+}
+
+impl ForgetfulVault {
+    pub(super) const fn new(inner: SharedVault) -> Self {
+        Self {
+            inner,
+            changed_meanwhile: false,
+        }
+    }
+
+    pub(super) const fn changed_meanwhile(inner: SharedVault) -> Self {
+        Self {
+            inner,
+            changed_meanwhile: true,
+        }
+    }
+}
+
+impl MailboxVault for ForgetfulVault {
+    fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
+        self.inner.refuse_when_removed()
+    }
+
+    fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+        self.inner.load(network)
+    }
+
+    fn create(&self, network: &SdkNetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        self.inner.create(network, clock)
+    }
+
+    fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        if self.changed_meanwhile {
+            return Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged));
+        }
+        self.inner.rotate(mailbox, clock)
+    }
+
+    fn registered_version(
+        &self,
+        mailbox: &OwnMailbox,
+        node_address: &str,
+    ) -> Result<Option<u64>, StoreError> {
+        self.inner.registered_version(mailbox, node_address)
+    }
+
+    fn mark_registered(&self, _: &OwnMailbox, _: &str) -> Result<(), StoreError> {
+        Err(StoreError::BackendFault(None))
     }
 }
 

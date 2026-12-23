@@ -4,7 +4,8 @@
 //! This test runs in the same nextest stage as the tests of the dependent crate
 //! and of this crate, and guards every product-path test of that stage. The
 //! integration tests of the dependent crate link the library without
-//! `cfg(test)`, so the ports they build take `os_keychain_source()`, and so does
+//! `cfg(test)`, so an environment without `test_cost()` or `without_key_store()`
+//! takes `os_keychain_source()`, and so does
 //! the one product path of this crate, `forget_key_store_attempts`; the
 //! integration tests of this crate use the store doubles. These tests stay on tier
 //! T2 only because the `./dev` image runs them outside a desktop session. This

@@ -10,7 +10,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use super::{Account, OwnListError, new_key};
 use crate::{
     own_list::operation::RunGrant, profile::own_records::MAX_LISTING_ATTEMPTS,
-    test_signing::listing_grant,
+    test_support::signing::listing_grant,
 };
 
 fn account() -> Account {

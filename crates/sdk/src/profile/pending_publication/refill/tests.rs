@@ -128,7 +128,7 @@ impl Device {
         let profile = Profile::open_in(
             &directory.path().join("profile.db"),
             PASSWORD,
-            &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
+            &crate::test_support::seed::from_provisioning(seed_bytes()).unwrap(),
             &PlatformFiles,
             &Environment::for_open().with_wall_clock(ManualClock::at_unix_secs(at).wall_clock()),
         )
@@ -260,7 +260,7 @@ impl Device {
 /// `profile` and records the answer that the node did not add the last
 /// `rejected` keys; returns the ids in the order of the batch.
 fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec<u32> {
-    let identity = crate::test_seed::from_provisioning(seed_bytes())
+    let identity = crate::test_support::seed::from_provisioning(seed_bytes())
         .unwrap()
         .identity()
         .unwrap();

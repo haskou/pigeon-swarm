@@ -9,6 +9,10 @@
 //!   has no temporary left;
 //! - before a rewrite, and a failure leaves the file unchanged.
 //!
+//! A creation that stopped after its link leaves the key file with two names, which the judgement
+//! of the profile folder refuses. [`remove_second_names_of_key_file`] clears those alone, before
+//! that judgement.
+//!
 //! **The binding rule.** The name removed is always rebuilt from the path of the target and the
 //! digits found, never taken from the listing. The listing is compared ignoring ASCII case. The
 //! digits are never parsed, so no number is too long and leading zeros match. The bytes of a
@@ -23,6 +27,8 @@ use std::path::{Path, PathBuf};
 use pigeon_fsio::barrier::directory_of;
 
 use super::{KeyFileTarget, SiblingFile, TargetRole, remove_at, temporary_path};
+#[cfg(unix)]
+use crate::{data_dir::DataDirError, profile_lock::ProfileLock};
 
 /// What stands between a file name and the digits of a numbered temporary.
 pub(super) const NUMBERED_MARK: &str = ".tmp-";
@@ -70,6 +76,14 @@ pub(super) fn numbered_path(base: &Path, digits: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The file name of `temporary`, for [`DataDirError::Sweep`].
+#[cfg(unix)]
+pub(super) fn entry_name(temporary: &Path) -> String {
+    temporary
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
 /// The digits when `entry` names a numbered temporary of `file_name`: the name
 /// and the mark in any ASCII case, then one or more ASCII digits to the end. The
 /// bytes are compared as they are, so an entry that is not text matches nothing.
@@ -101,6 +115,63 @@ pub(super) fn remove_temporaries(path: &Path) -> io::Result<()> {
         }
     }
     first_failure.map_or(Ok(()), Err)
+}
+
+/// Removes every `<key file>.tmp-<digits>` that is the key file of `lock` itself
+/// under a second name, when the key file belongs to `user`. The key file keeps
+/// its own name, and a temporary that is another file stays for the sweep of the
+/// next rewrite or removal. `folder` names the profile folder in the error.
+///
+/// A listing that fails removes nothing or not all: the judgement of the entries,
+/// which reads the folder itself, then refuses what is left.
+///
+/// # Errors
+///
+/// [`DataDirError::Sweep`] for the first temporary that cannot be removed.
+#[cfg(unix)]
+pub(crate) fn remove_second_names_of_key_file(
+    folder: &Path,
+    lock: &mut ProfileLock,
+    user: u32,
+) -> Result<(), DataDirError> {
+    let not_named = |source| DataDirError::Read {
+        path: folder.to_owned(),
+        source,
+    };
+    let key_file = lock
+        .sibling_target(SiblingFile::KeyFile)
+        .into_path()
+        .map_err(not_named)?;
+    let base = temporary_path(&key_file).map_err(not_named)?;
+    let (found, _) = list_numbered(&key_file);
+    for digits in found {
+        let temporary = numbered_path(&base, &digits);
+        if is_second_name(&temporary, &key_file, user) {
+            remove_at(&temporary).map_err(|source| DataDirError::Sweep {
+                path: folder.to_owned(),
+                entry: entry_name(&temporary),
+                source,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `temporary` is the regular file `key_file` of `user` under another
+/// name: the same inode of the same device, no link followed.
+#[cfg(unix)]
+fn is_second_name(temporary: &Path, key_file: &Path, user: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let (Ok(temporary), Ok(key_file)) = (
+        fs::symlink_metadata(temporary),
+        fs::symlink_metadata(key_file),
+    ) else {
+        return false;
+    };
+    key_file.is_file()
+        && key_file.uid() == user
+        && (temporary.dev(), temporary.ino()) == (key_file.dev(), key_file.ino())
 }
 
 /// Whether `<path>.tmp` or a `<path>.tmp-<digits>` is there, by the names the sweep

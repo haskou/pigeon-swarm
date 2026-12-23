@@ -17,10 +17,10 @@ use crate::{
     profile::devices::grants::send::{PeerDevice, SendContent},
 };
 
-const AGE_LIMIT: Duration = Duration::from_hours(7 * 24);
+pub(super) const AGE_LIMIT: Duration = Duration::from_hours(7 * 24);
 
 /// Takes the directory that serves the records of `alice`: what Bob's device seals for her with.
-fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
+pub(super) fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
     std::mem::replace(
         &mut alice.served,
         DirectoryClient::new(MemoryDirectory::default()),
@@ -28,7 +28,7 @@ fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
 }
 
 /// The acknowledgement of the copy of `run`, sealed by Bob's device after it read the text.
-async fn acknowledgement(
+pub(super) async fn acknowledgement(
     run: &Scene<'_>,
     bob: &Party,
     records: &mut DirectoryClient<MemoryDirectory>,
@@ -63,12 +63,12 @@ fn junk(count: usize) -> Vec<Vec<u8>> {
 }
 
 impl Scene<'_> {
-    fn reads(&self) -> usize {
+    pub(super) fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
 
     /// Polls the inbox until it gives nothing.
-    async fn read_to_empty(&mut self) {
+    pub(super) async fn read_to_empty(&mut self) {
         for _ in 0..100 {
             if self.inbox.poll().await.unwrap().is_none() {
                 return;

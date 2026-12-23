@@ -36,10 +36,10 @@ use crate::test_network::network;
 pub(super) const SEED_TEXT: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// The password of the drafter the tests make.
-pub(super) use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+pub(super) use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 pub(super) fn seed() -> Seed {
-    crate::test_seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
+    crate::test_support::seed::from_provisioning(SEED_TEXT).expect("a canonical seed")
 }
 
 pub(super) fn drafter() -> MemoryDrafter {

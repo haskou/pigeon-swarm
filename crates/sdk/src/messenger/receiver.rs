@@ -442,14 +442,15 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         // Both sources were read and neither gave a blob to handle: only now
         // may a key be wiped, and only a round that opens blobs counts. The same
         // round is the first one over every page waiting at its start, after
-        // which the expired seen message ids may be swept.
+        // which the expired seen message ids may be swept. The prune of the history needs no
+        // answer: a node that refuses its reads must not keep the rows the user chose to delete.
         if take == Take::Everything {
             self.keep_prekeys_after_reads().await;
             if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
                 self.seat.caught_up();
                 self.profile.sweep_seen_ids();
-                self.profile.prune_history_when_due();
             }
+            self.profile.prune_history_when_due();
         }
         match (mailbox, intro) {
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),

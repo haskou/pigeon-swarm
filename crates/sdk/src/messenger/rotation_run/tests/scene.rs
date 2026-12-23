@@ -40,7 +40,7 @@ use crate::{
     new_device_draft::ProfileEnvironment,
     node_roles::NodeRoles,
     profile::Profile,
-    test_signing,
+    test_support::signing,
 };
 
 const PASSWORD: &str = "rotation test password";
@@ -104,7 +104,7 @@ impl Correspondent {
             self.account.identity_pq().unwrap(),
         );
         let signer = RecordSigner::new(&signer_keys.0, &signer_keys.1).unwrap();
-        test_signing::device_list(&signer, version, &devices).unwrap()
+        signing::device_list(&signer, version, &devices).unwrap()
     }
 
     /// The signed list at `version` that revokes device `device_id` of the
@@ -120,7 +120,7 @@ impl Correspondent {
             self.account.identity_pq().unwrap(),
         );
         let signer = RecordSigner::new(&signer_keys.0, &signer_keys.1).unwrap();
-        test_signing::device_list(&signer, version, &devices).unwrap()
+        signing::device_list(&signer, version, &devices).unwrap()
     }
 }
 
@@ -177,7 +177,7 @@ impl Scene {
         let profile = open(&path, seed, &clock);
         let account = profile.account(seed).unwrap();
         let network = NetworkId::new(name.to_vec()).unwrap();
-        let records = test_signing::first_records(
+        let records = signing::first_records(
             &account,
             profile.device_key_for_test(),
             network_ids(&[name.to_vec()]).unwrap(),
@@ -249,7 +249,7 @@ impl Scene {
         for number in 1..=device_count {
             let other_device = (number > 1).then(|| {
                 Account::for_device(
-                    crate::test_seed::from_provisioning(seed).unwrap(),
+                    crate::test_support::seed::from_provisioning(seed).unwrap(),
                     DeviceId::new(number).unwrap(),
                     RegistrationId::generate(),
                 )
@@ -261,13 +261,9 @@ impl Scene {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated
             };
-            let mut records = test_signing::first_records(
-                account,
-                key,
-                network_ids(networks).unwrap(),
-                &self.clock,
-            )
-            .unwrap();
+            let mut records =
+                signing::first_records(account, key, network_ids(networks).unwrap(), &self.clock)
+                    .unwrap();
             let batch = first_batch(
                 &account.batch_signer(key).unwrap(),
                 &mut records.private_prekeys,
@@ -296,7 +292,7 @@ impl Scene {
         let first_records = first_records.expect("device 1");
         let identity = first.identity().unwrap();
         let identity_pq = first.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             FIRST_VERSION,
             &devices,
@@ -346,24 +342,35 @@ impl Scene {
     }
 
     /// The own device signs and observes the next own list: `change` edits the
-    /// devices, the list is one version above the last, and the observation
-    /// step takes it as a list received from a node.
+    /// devices, and the list is one version above the last.
     fn observe_next_own_list(&mut self, change: impl FnOnce(&mut DeviceSet)) {
+        let list = self.sign_next_own_list(change);
+        self.observe_own_list(&list);
+    }
+
+    /// The next own list, signed and not observed yet: `change` edits the
+    /// devices, and the list is one version above the last.
+    fn sign_next_own_list(&mut self, change: impl FnOnce(&mut DeviceSet)) -> Vec<u8> {
         change(&mut self.own_devices);
         self.own_version += 1;
         let identity = self.account.identity().unwrap();
         let identity_pq = self.account.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             self.own_version,
             &self.own_devices,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The observation step takes `list` as a list received from a node. It
+    /// borrows the scene shared, so a test calls it while a messenger is open.
+    pub(super) fn observe_own_list(&self, list: &[u8]) {
         self.profile
             .observe_received_own_list(
                 &self.account.account_id().unwrap(),
                 self.account.keys().unwrap(),
-                &list,
+                list,
             )
             .unwrap();
     }
@@ -412,7 +419,7 @@ impl Scene {
         )
         .unwrap();
         let account = profile.account(self.seed).unwrap();
-        let mut records = test_signing::first_records(
+        let mut records = signing::first_records(
             &account,
             profile.device_key_for_test(),
             network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
@@ -454,7 +461,7 @@ impl Scene {
         let own = self.account.account_id().unwrap();
         let identity = self.account.identity().unwrap();
         let identity_pq = self.account.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             self.own_version,
             &self.own_devices,
@@ -475,8 +482,15 @@ impl Scene {
     /// The account removed this device: a list lists the own key as revoked
     /// (spec section 3.2.1 D15 and D16; ADR 0027 section 2.4).
     pub(super) fn remove_this_device(&mut self) {
+        let list = self.sign_the_removal_of_this_device();
+        self.observe_own_list(&list);
+    }
+
+    /// The list of [`Self::remove_this_device`], for a test that observes it
+    /// later, while a messenger is open.
+    pub(super) fn sign_the_removal_of_this_device(&mut self) -> Vec<u8> {
         let own_key = self.profile.signer().public_key().unwrap();
-        self.observe_next_own_list(|devices| devices.revoke(&own_key).unwrap());
+        self.sign_next_own_list(|devices| devices.revoke(&own_key).unwrap())
     }
 
     /// The own list grows to `count` active devices, so the records a first
@@ -493,7 +507,7 @@ impl Scene {
         let identity_pq = self.account.identity_pq().unwrap();
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
         self.own_version += 1;
-        let list = test_signing::device_list(&signer, self.own_version, &self.own_devices).unwrap();
+        let list = signing::device_list(&signer, self.own_version, &self.own_devices).unwrap();
         let doc = signer
             .identity_doc(
                 self.own_version,

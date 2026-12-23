@@ -146,8 +146,8 @@ struct NodeState {
     answers: VecDeque<Result<(), TransportError>>,
     /// A confirm of the own mailbox waits for ever (a node that does not answer).
     holds_confirms: bool,
-    /// The read of the intro queue fails (a node that does not answer on the named connection).
-    intro_unreadable: bool,
+    /// The sources whose reads fail (a node that does not answer on that connection).
+    unreadable: Vec<BlobSource>,
 }
 
 /// The most reads or subscribes of one source that a test lets the receiver make. The tests run on
@@ -209,9 +209,14 @@ impl Node {
         self.state().holds_confirms = held;
     }
 
-    /// The reads of the intro queue fail while `failing` is set.
-    pub(super) fn fail_intro_reads(&self, failing: bool) {
-        self.state().intro_unreadable = failing;
+    /// The reads of `source` fail while `failing` is set.
+    pub(super) fn fail_reads(&self, source: BlobSource, failing: bool) {
+        let mut state = self.state();
+        let unreadable = &mut state.unreadable;
+        unreadable.retain(|failed| *failed != source);
+        if failing {
+            unreadable.push(source);
+        }
     }
 
     /// The node serves the whole queue, not the first 64 blobs.
@@ -382,7 +387,12 @@ impl OwnMailboxNode for OwnConnection {
         &mut self,
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(self.0.read(BlobSource::Mailbox)))
+        let unreadable = self.0.state().unreadable.contains(&BlobSource::Mailbox);
+        ready(if unreadable {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(self.0.read(BlobSource::Mailbox))
+        })
     }
 
     fn subscribe_mailbox(
@@ -442,7 +452,7 @@ impl IntroNode for NamedConnection {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        let unreadable = self.0.state().intro_unreadable;
+        let unreadable = self.0.state().unreadable.contains(&BlobSource::IntroQueue);
         ready(if unreadable {
             Err(TransportError::TimedOut)
         } else {

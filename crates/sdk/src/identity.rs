@@ -55,6 +55,13 @@ pub use reconcile::{ReconcileError, Reconciled};
 /// private.
 pub struct AccountCreation(());
 
+/// The witness for the tests of the keep, which stand in for account creation. A free function
+/// and not an associated one, so no message of the compiler about a hand-made witness points at it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) const fn for_tests() -> AccountCreation {
+    AccountCreation(())
+}
+
 /// A seed that was made and not yet confirmed by the user.
 pub struct PendingIdentity {
     seed: PendingSeed,
@@ -135,6 +142,9 @@ impl ConfirmedIdentity {
     ///
     /// Use [`Profile::check_new_in`] first, before the seed is shown. Argon2id
     /// runs for about a second and uses 256 MiB.
+    ///
+    /// It uses the key store of this computer, in a test too. A test takes
+    /// `open_profile_in` with `test_cost()` or `without_key_store()`.
     ///
     /// # Errors
     /// [`ProfileError`]; [`ProfileError::AccountMismatch`] when a profile is

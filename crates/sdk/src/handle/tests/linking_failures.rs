@@ -12,7 +12,7 @@ use crate::{
     error::{SdkError, TransportError},
     handle::HandleError,
     linking::{LinkingError, StepFourError},
-    test_seed::{device_id, permanent_key},
+    test_support::seed::{device_id, permanent_key},
 };
 
 #[tokio::test]

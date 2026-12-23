@@ -27,7 +27,7 @@ use crate::{
     identifiers::AccountId as SdkAccountId,
     messenger::{MessageId, SendReport},
     port::NodeConnector,
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The age limit of a kept text at the default settings: seven days.
@@ -48,6 +48,8 @@ pub(super) struct Kept<'a> {
     pub(super) directory: Arc<Mutex<MemoryDirectory>>,
     pub(super) directory_up: Arc<AtomicBool>,
     pub(super) directory_budget: Arc<AtomicUsize>,
+    /// What the own mailbox serves.
+    pub(super) post: OwnPost,
     pub(super) clock: ManualClock,
 }
 
@@ -105,9 +107,25 @@ pub(super) fn both_devices_list(first: &Party, second: &Party, version: u64) -> 
 }
 
 impl<'a> Kept<'a> {
-    /// Alice holds Bob as a contact (his list was fetched once, nothing was sent) and the
+    /// Alice accepted Bob as a contact (his list was fetched once, nothing was sent) and the
     /// directory is up.
     pub(super) async fn stored(
+        alice: &'a Party,
+        bob: &Party,
+        node: OneNode,
+        clock: ManualClock,
+    ) -> Self {
+        let run = Self::looked_up(alice, bob, node, clock).await;
+        alice
+            .profile
+            .add_correspondent_crypto(&bob.account_id())
+            .unwrap();
+        run
+    }
+
+    /// As [`Kept::stored`], and Alice only looked Bob up: she holds him as a contact and never
+    /// accepted him.
+    pub(super) async fn looked_up(
         alice: &'a Party,
         bob: &Party,
         node: OneNode,
@@ -136,12 +154,13 @@ impl<'a> Kept<'a> {
         let (mesh, directory) = (node.mesh.clone(), Arc::clone(&node.directory));
         let directory_up = Arc::new(AtomicBool::new(true));
         let directory_budget = Arc::new(AtomicUsize::new(usize::MAX));
+        let post = OwnPost::default();
         let watched = Watched {
             node,
             reads: Arc::new(AtomicUsize::new(0)),
             directory_up: Arc::clone(&directory_up),
             directory_budget: Arc::clone(&directory_budget),
-            post: OwnPost::default(),
+            post: post.clone(),
         };
         let messenger =
             Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
@@ -162,6 +181,7 @@ impl<'a> Kept<'a> {
             directory,
             directory_up,
             directory_budget,
+            post,
             clock,
         }
     }

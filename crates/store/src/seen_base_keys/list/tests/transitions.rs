@@ -44,7 +44,7 @@ fn accepting_a_request_by_each_door_removes_its_head_and_keeps_its_list_byte_for
     type Add = fn(&Database, &Holder);
     let doors: [(&str, Add); 3] = [
         ("add", |database, holder| {
-            correspondents::add(database, &holder.account).unwrap();
+            correspondents::add_for_a_test(database, &holder.account).unwrap();
         }),
         ("add_in", |database, holder| {
             database
@@ -114,7 +114,7 @@ fn the_delete_of_an_accepted_contact_removes_its_list_and_keeps_every_row() {
     let (listed, others) = (entries(PAIR, 1..=4), entries((8, 10), 1..=2));
     for (holder, entries) in [(&deleted, &listed), (&other, &others)] {
         contacts::replace(database, &holder.account, None, &holder.contact).unwrap();
-        correspondents::add(database, &holder.account).unwrap();
+        correspondents::add_for_a_test(database, &holder.account).unwrap();
         plant_listed(database, holder, entries);
     }
 
@@ -137,7 +137,7 @@ fn the_delete_of_a_contact_removes_a_malformed_list_without_decoding_it() {
     let database = &profile.database;
     let holder = Holder::of(&mothers::seed_a().unwrap());
     contacts::replace(database, &holder.account, None, &holder.contact).unwrap();
-    correspondents::add(database, &holder.account).unwrap();
+    correspondents::add_for_a_test(database, &holder.account).unwrap();
     plant_list(database, &holder, &[0x01, 9]);
 
     delete_contact(database, &holder);

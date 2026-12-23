@@ -164,6 +164,11 @@ fn rows() -> Vec<Row> {
         Trigger::NodeAccepted,
         Some(AWAITING_RESEAL),
     ));
+    rows.push((
+        Some(QUEUED_RESEAL),
+        Trigger::Acknowledged,
+        Some(DeliveryState::Acknowledged),
+    ));
     for queued in QUEUED_MESSAGES {
         rows.push((
             Some(queued),
@@ -350,12 +355,21 @@ fn an_acknowledgement_ends_a_copy_awaiting_it_as_acknowledged_in_either_round() 
 }
 
 #[test]
-fn an_acknowledgement_of_no_copy_a_queued_copy_or_a_finished_one_changes_nothing() {
+fn an_acknowledgement_ends_a_queued_copy_of_the_re_sealed_round_and_of_no_other_kind() {
+    assert_eq!(
+        transition(Some(QUEUED_RESEAL), Trigger::Acknowledged),
+        Ok(Some(DeliveryState::Acknowledged)),
+        "a node took the first copy of the text"
+    );
+    assert_refused_on(&[QUEUED_CONTROL, QUEUED_FIRST], Trigger::Acknowledged);
+}
+
+#[test]
+fn an_acknowledgement_of_no_copy_or_a_finished_one_changes_nothing() {
     assert_eq!(
         transition(None, Trigger::Acknowledged),
         refused(None, Trigger::Acknowledged)
     );
-    assert_refused_on(&QUEUED, Trigger::Acknowledged);
     assert_refused_on(&TERMINALS, Trigger::Acknowledged);
 }
 

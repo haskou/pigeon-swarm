@@ -13,7 +13,7 @@ use crate::{
     profile::{Profile, environment::ProfileEnvironment, tests::log_capture::Capture},
     test_files::sibling,
     test_network::fixed_peer_id,
-    test_seed::PASSWORD,
+    test_support::seed::PASSWORD,
 };
 
 const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();

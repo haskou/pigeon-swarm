@@ -106,6 +106,10 @@ pub enum RefusalNotice {
     LockBroken(UserText),
     /// Another user may reach this folder, parent or entry.
     NotPrivate(UserText),
+    /// This file of the folder has a second name, and nobody knows whose.
+    SecondName(UserText),
+    /// This temporary file of an earlier setup cannot be removed.
+    Leftover(UserText),
     /// A link or a file is in the place of this folder.
     LinkOrFile(UserText),
     /// This folder could not be made or opened.
@@ -161,15 +165,20 @@ pub fn form(refusal: &StartRefusal) -> RefusalForm {
             | DataDirError::NotOwned { path: object, .. }
             | DataDirError::OpenToOthers { path: object, .. }
             | DataDirError::ExtendedAcl { object, .. } => RefusalNotice::NotPrivate(shown(object)),
-            DataDirError::ForeignEntry { path, entry, .. }
-            | DataDirError::HardLinked { path, entry, .. } => {
+            DataDirError::ForeignEntry { path, entry, .. } => {
                 RefusalNotice::NotPrivate(shown(&path.join(entry)))
+            }
+            DataDirError::HardLinked { path, entry, .. } => {
+                RefusalNotice::SecondName(shown(&path.join(entry)))
+            }
+            DataDirError::Sweep { path, entry, .. } => {
+                RefusalNotice::Leftover(shown(&path.join(entry)))
             }
             DataDirError::Symlink { path } | DataDirError::NotADirectory { path } => {
                 RefusalNotice::LinkOrFile(shown(path))
             }
-            // The last three belong to the lock of the node; `prepare` never
-            // answers them.
+            // The last two belong to the lock of the node: the folder of a
+            // profile never answers them.
             DataDirError::NoName { path }
             | DataDirError::ParentMissing { path, .. }
             | DataDirError::Missing { path }
@@ -177,8 +186,7 @@ pub fn form(refusal: &StartRefusal) -> RefusalForm {
             | DataDirError::Open { path, .. }
             | DataDirError::Read { path, .. }
             | DataDirError::Locked { path }
-            | DataDirError::Lock { path, .. }
-            | DataDirError::Sweep { path, .. } => RefusalNotice::NoAccess(shown(path)),
+            | DataDirError::Lock { path, .. } => RefusalNotice::NoAccess(shown(path)),
             DataDirError::Unsupported { .. } => return RefusalForm::NoWindow,
         },
         StartRefusal::InUse { folder } => RefusalNotice::InUse(shown(folder)),

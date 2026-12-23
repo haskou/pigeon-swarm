@@ -4,14 +4,20 @@
 //! write key, registration version + 1 submitted once to the class U node on a
 //! class U connection, never on one that fetched a `DeviceList`.
 
+use std::time::Duration;
+
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 
 use super::{
     due_scene, outcomes,
+    pacing::run_on,
     queue::Queue,
     scene::{NAMED_NODE, OWN_NODE, one_node_roles},
 };
-use crate::mailbox_vault::MailboxVault as _;
+use crate::{
+    mailbox_vault::MailboxVault as _,
+    messenger::{PendingStep, RoundOutcome},
+};
 
 #[tokio::test]
 async fn the_rotation_registers_version_plus_one_with_a_new_write_key() {
@@ -93,6 +99,42 @@ async fn with_one_reachable_node_the_registration_still_travels_on_a_class_u_con
         !scene.mesh.directory_connections().is_empty(),
         "the directory requests use a connection of their own"
     );
+}
+
+/// The node holds an older version of the mailbox, so it still takes the old
+/// write key: only the current version counts as accepted. A rotation deletes
+/// the records of its mailbox, so the older one is written after it, as by
+/// another handle that read the mailbox before.
+#[tokio::test]
+async fn an_older_version_the_node_accepted_does_not_stand_for_the_new_one() {
+    let scene = due_scene();
+    let messenger = scene.messenger();
+    let before = scene.mailbox();
+    scene.mesh.take_class_u_down();
+    let waiting = run_on(&scene, &messenger).await;
+    assert_eq!(
+        outcomes(&waiting),
+        vec![RoundOutcome::Pending(PendingStep::Registration)]
+    );
+    scene.profile.mark_registered(&before, OWN_NODE).unwrap();
+    let rotated = scene.mailbox();
+    assert_eq!(rotated.registration_version(), 2);
+    assert_eq!(
+        scene
+            .profile
+            .registered_version(&rotated, OWN_NODE)
+            .unwrap(),
+        Some(1),
+        "precondition: the record names the older version"
+    );
+    scene.mesh.bring_class_u_up();
+    scene.advance(Duration::from_secs(60));
+
+    let run = run_on(&scene, &messenger).await;
+
+    assert_eq!(scene.mesh.registered_versions(), vec![2]);
+    assert_eq!(scene.mesh.own_connections().len(), 2);
+    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
 }
 
 #[tokio::test]

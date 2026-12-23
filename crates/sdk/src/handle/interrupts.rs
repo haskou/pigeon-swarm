@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What can happen to the owner thread while a command runs: the shutdown request, the caller who
-//! stopped waiting, and the re-check of the own device list, which runs beside every command and
-//! never waits behind one (ADR 0028 section 2.9, "Caller cancels" and
-//! "Re-check beside every command").
+//! What can happen to the owner thread while a command runs: the shutdown request, the request to
+//! delete the profile, the caller who stopped waiting, and the re-check of the own device list,
+//! which runs beside every command and never waits behind one (ADR 0028 section 2.9, "Caller
+//! cancels", "Shutdown and drop order" and "Re-check beside every command").
 
 use std::{
     convert::Infallible,
@@ -10,7 +10,12 @@ use std::{
     pin::{Pin, pin},
 };
 
-use super::{command::Reply, lifecycle::Shutdown, wire::Wire};
+use super::{
+    command::Reply,
+    deletion::{DeletionRequest, Deletions},
+    lifecycle::Shutdown,
+    wire::Wire,
+};
 
 /// How far a command may be cut short once it started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +72,18 @@ impl<'messenger> Recheck<'messenger> {
 pub(super) struct Interrupts<'messenger> {
     pub(super) recheck: Recheck<'messenger>,
     pub(super) shutdown: Shutdown,
+    pub(super) deletions: Deletions<'messenger>,
+}
+
+/// What a command that runs does with a request to delete the profile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnDeletion {
+    /// The password is checked at once, and only a right one cuts the command.
+    Decide,
+    /// The request waits until the command ended.
+    Wait,
+    /// The request is refused at once: the command may take minutes.
+    Refuse,
 }
 
 impl Interrupts<'_> {
@@ -77,20 +94,64 @@ impl Interrupts<'_> {
         self.shutdown.is_requested() || reply.caller_gone()
     }
 
+    /// Checks the password of a request to delete the profile ([`Deletions::decide`]).
+    pub(super) fn decide(&mut self, request: DeletionRequest) {
+        let shutdown = &self.shutdown;
+        self.deletions.decide(request, || shutdown.is_requested());
+    }
+
     /// Runs `operation` while the re-check advances, until it ends or, when `care` allows it,
-    /// until shutdown is requested or `reply` has no caller left. `None` when it was cut short.
+    /// until shutdown is requested, a deletion of the profile is allowed or `reply` has no caller
+    /// left. `None` when it was cut short.
     pub(super) async fn drive<T: Wire, Output>(
         &mut self,
         care: Care,
         reply: &mut Reply<T>,
         operation: impl Future<Output = Output>,
     ) -> Option<Output> {
+        let on_deletion = match care {
+            Care::Whole => OnDeletion::Wait,
+            Care::Interruptible => OnDeletion::Decide,
+        };
+        self.drive_with(care, on_deletion, reply, operation).await
+    }
+
+    /// [`Interrupts::drive`] for the send of a linking, which can take minutes: a request to
+    /// delete the profile is refused meanwhile, so nobody waits for it without an answer.
+    pub(super) async fn drive_linking_send<T: Wire, Output>(
+        &mut self,
+        care: Care,
+        reply: &mut Reply<T>,
+        operation: impl Future<Output = Output>,
+    ) -> Option<Output> {
+        self.drive_with(care, OnDeletion::Refuse, reply, operation)
+            .await
+    }
+
+    async fn drive_with<T: Wire, Output>(
+        &mut self,
+        care: Care,
+        on_deletion: OnDeletion,
+        reply: &mut Reply<T>,
+        operation: impl Future<Output = Output>,
+    ) -> Option<Output> {
         let mut operation = pin!(operation);
-        tokio::select! {
-            biased;
-            never = self.recheck.advance() => match never {},
-            output = &mut operation => Some(output),
-            () = cut_short(&mut self.shutdown, reply, care) => None,
+        loop {
+            let request = tokio::select! {
+                biased;
+                never = self.recheck.advance() => match never {},
+                output = &mut operation => return Some(output),
+                () = cut_short(&mut self.shutdown, reply, care) => return None,
+                request = self.deletions.asked(), if on_deletion != OnDeletion::Wait => request,
+            };
+            if on_deletion == OnDeletion::Refuse {
+                request.refuse_during_a_linking_send();
+                continue;
+            }
+            self.decide(request);
+            if self.deletions.is_allowed() {
+                return None;
+            }
         }
     }
 }

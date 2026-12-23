@@ -170,13 +170,13 @@ async fn an_intro_read_that_fails_holds_the_sweep_back_until_the_intro_queue_is_
     let fixture = Fixture::new();
     plant_expired(&fixture, 1);
     let node = Node::default();
-    node.fail_intro_reads(true);
+    node.fail_reads(BlobSource::IntroQueue, true);
     let mut receiver = fixture.receiver(&node);
 
     receiver.poll().await.unwrap();
     assert!(holds(&fixture, 1), "the intro pages were not read");
 
-    node.fail_intro_reads(false);
+    node.fail_reads(BlobSource::IntroQueue, false);
     receiver.poll().await.unwrap();
     assert!(!holds(&fixture, 1), "both sources were read dry");
 }

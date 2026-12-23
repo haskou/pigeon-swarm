@@ -198,7 +198,7 @@ fn a_key_refused_to_this_build_is_never_removed_by_a_retry_or_a_new_account() {
         open_on(&store, &path),
         create_on(&store, &path),
     ];
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let new_account = with_key_store(&store, || {
         Profile::create_with_seed_as_device(
             &path,
@@ -418,7 +418,7 @@ fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let recovered = with_key_store(&store, || {
         Profile::create_with_seed_as_device(
             &path,

@@ -264,9 +264,10 @@ pub(super) struct Worker<D> {
     custody: Custody,
     /// The time budget of the derivation of the key, from the settings file.
     unlock_budget: UnlockBudget,
-    /// Makes the environment of an unlock. The product passes the default
-    /// one; a test passes one that reads a fixed amount of free memory.
-    unlock_environment: fn() -> ProfileEnvironment,
+    /// Makes the environment of every profile call. The product passes the
+    /// default one; a test passes one without a key store, or one that reads a
+    /// fixed amount of free memory.
+    environment_maker: fn() -> ProfileEnvironment,
     /// The account the unlock opened, until the app takes it.
     unlocked: Option<Unlocked>,
     /// How nodes are reached.
@@ -276,21 +277,27 @@ pub(super) struct Worker<D> {
     chat: Option<ChatInbox>,
 }
 
-/// The environment of every profile call: that of the default entries of the
-/// library with the unlock budget of the settings file, so key files are read
-/// and written at the product cost and no other. The client names no cost of
-/// its own.
+/// The environment of every profile call: the one `maker` gives, with the unlock
+/// budget of the settings file. The product passes the maker of the default
+/// entries of the library, so key files are read and written at the product cost
+/// and no other. The client names no cost of its own.
 ///
-/// Every environment of the worker is this one, or the one the unlock maker
-/// builds followed by `with_unlock_budget`; a call on any other environment
+/// Every environment of the worker is this one; a call on any other environment
 /// would take the default budget.
-fn base_environment(unlock_budget: UnlockBudget) -> ProfileEnvironment {
-    ProfileEnvironment::for_open().with_unlock_budget(unlock_budget)
+fn base_environment(
+    maker: fn() -> ProfileEnvironment,
+    unlock_budget: UnlockBudget,
+) -> ProfileEnvironment {
+    maker().with_unlock_budget(unlock_budget)
 }
 
 /// The base environment with the lower-tier choice of the person.
-fn environment(unlock_budget: UnlockBudget, choice: LowerTierChoice) -> ProfileEnvironment {
-    base_environment(unlock_budget).with_first_run_choice(mapping::first_run_choice(choice))
+fn environment(
+    maker: fn() -> ProfileEnvironment,
+    unlock_budget: UnlockBudget,
+    choice: LowerTierChoice,
+) -> ProfileEnvironment {
+    base_environment(maker, unlock_budget).with_first_run_choice(mapping::first_run_choice(choice))
 }
 
 impl<D: DirectoryConnector> Worker<D> {
@@ -302,7 +309,7 @@ impl<D: DirectoryConnector> Worker<D> {
         database: PathBuf,
         chat: Option<ChatInbox>,
         unlock_budget: UnlockBudget,
-        unlock_environment: fn() -> ProfileEnvironment,
+        environment_maker: fn() -> ProfileEnvironment,
         reach: Reach<D>,
     ) -> Self {
         Self {
@@ -311,7 +318,7 @@ impl<D: DirectoryConnector> Worker<D> {
             database,
             custody: Custody::default(),
             unlock_budget,
-            unlock_environment,
+            environment_maker,
             unlocked: None,
             reach,
             chat,
@@ -413,7 +420,7 @@ impl<D: DirectoryConnector> Worker<D> {
         if !self.profile_dir.is_dir() {
             return ProfileStart::FolderMissing;
         }
-        let environment = base_environment(self.unlock_budget);
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
         let exists = Profile::exists_in(&self.database, &environment);
         // The label is read only for a folder that holds a profile; it takes
         // no lock and asks no key store.
@@ -425,9 +432,12 @@ impl<D: DirectoryConnector> Worker<D> {
     /// What this device offers a new profile. It writes nothing and keeps
     /// nothing: the creation runs the selection again.
     fn protection_offer(&self) -> Result<Tier, ProtectRefusal> {
-        Profile::protection_offer_in(&base_environment(self.unlock_budget))
-            .map_err(|error| mapping::protect_refusal(&error))
-            .and_then(|offer| mapping::offered_tier(offer.tiers()))
+        Profile::protection_offer_in(&base_environment(
+            self.environment_maker,
+            self.unlock_budget,
+        ))
+        .map_err(|error| mapping::protect_refusal(&error))
+        .and_then(|offer| mapping::offered_tier(offer.tiers()))
     }
 
     /// Checks the password before any seed is shown. A password that passes
@@ -441,7 +451,7 @@ impl<D: DirectoryConnector> Worker<D> {
         Profile::check_new_in(
             &self.database,
             password.as_bytes(),
-            &environment(self.unlock_budget, choice),
+            &environment(self.environment_maker, self.unlock_budget, choice),
         )
         .map_err(|error| mapping::protect_refusal(&error))?;
         self.custody.password = Some(password);
@@ -465,7 +475,7 @@ impl<D: DirectoryConnector> Worker<D> {
             .open_profile_in(
                 &self.database,
                 password.as_bytes(),
-                &environment(self.unlock_budget, choice),
+                &environment(self.environment_maker, self.unlock_budget, choice),
             )
             .map_err(|error| mapping::create_fault(&error))?;
         let tier = mapping::tier(identity.key_protection().level());
@@ -514,7 +524,7 @@ impl<D: DirectoryConnector> Worker<D> {
         let Some(password) = self.custody.password.take() else {
             return AfterPublish::NotRead(UnlockFault::Unclassified);
         };
-        let environment = base_environment(self.unlock_budget);
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
         let opened = opening::open(&self.database, &password, &environment, None);
         drop(password);
         match opened {
@@ -608,7 +618,7 @@ impl<D: DirectoryConnector> Worker<D> {
             .password
             .as_ref()
             .ok_or(SessionFault::Unclassified)?;
-        let environment = base_environment(self.unlock_budget);
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
         match opening::open(&self.database, password, &environment, None) {
             Ok(Found::Confirmed(profile)) => Ok(profile),
             Ok(Found::Unfinished { .. }) => {
@@ -727,8 +737,7 @@ impl<D: DirectoryConnector> Worker<D> {
         };
         // The library tells, with no value, when the raise of the key
         // parameters starts.
-        let environment = (self.unlock_environment)()
-            .with_unlock_budget(self.unlock_budget)
+        let environment = base_environment(self.environment_maker, self.unlock_budget)
             .with_raise_starts(move || {
                 // The screen may have stopped listening: nothing is lost.
                 let _ = raise.send(());

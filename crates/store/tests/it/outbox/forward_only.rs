@@ -77,7 +77,7 @@ fn each_ending_moves_a_queued_copy_to_its_terminal_state_and_drops_the_blob() {
             (0, 1)
         );
         assert!(
-            head_of_line(&profile.database, &device)
+            head_of_line(&profile.database, &device, |_| false)
                 .unwrap()
                 .copy
                 .is_none()

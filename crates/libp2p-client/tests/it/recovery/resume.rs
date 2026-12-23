@@ -437,6 +437,12 @@ async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing
 mod race {
     use super::*;
 
+    /// The environment of every profile of the race: the product cost, without a
+    /// key store.
+    fn environment() -> ProfileEnvironment {
+        ProfileEnvironment::for_open().without_key_store()
+    }
+
     /// A smoke test of the whole flow under a real race. Which branch refuses the loser depends on
     /// the timing of the two Argon2id runs, so this test is not the evidence for any single rule:
     /// the refusal of an existing profile is
@@ -445,12 +451,12 @@ mod race {
     /// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
     /// and the exclusive create itself is `key_files/create_race_tests.rs` of `pigeon-platform`.
     /// Its race window is the length of the Argon2id runs, so every profile of it stays at the
-    /// product cost, through the default entries (R-REAL 6).
+    /// product cost (R-REAL 6).
     #[test]
     fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
         let (_node, address) = NodeProcess::busy_identities();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let first = runtime.block_on(first_device_in(&address, ProfileEnvironment::for_open()));
+        let first = runtime.block_on(first_device_in(&address, environment()));
         let directory = tempfile::tempdir().unwrap();
         let path = recovered_path(&directory);
         let barrier = std::sync::Barrier::new(2);
@@ -462,10 +468,11 @@ mod race {
                         scope.spawn(|| {
                             let runtime = tokio::runtime::Runtime::new().unwrap();
                             let candidate = runtime
-                                .block_on(begin_recovery(
+                                .block_on(begin_recovery_in(
                                     &crate::support::connector(),
                                     &address,
                                     &first.seed,
+                                    environment(),
                                 ))
                                 .unwrap();
                             barrier.wait();
@@ -507,7 +514,7 @@ mod race {
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
             sdk_device(id(2)),
-            &ProfileEnvironment::for_open(),
+            &environment(),
         )
         .unwrap();
         assert_eq!(reopened.device_id(), sdk_device(id(2)));

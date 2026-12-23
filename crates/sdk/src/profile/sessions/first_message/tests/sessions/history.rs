@@ -52,7 +52,7 @@ use crate::{
         },
         history::fault_hook,
     },
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The texts and directions of the conversation `owner` holds with `peer`, newest first.

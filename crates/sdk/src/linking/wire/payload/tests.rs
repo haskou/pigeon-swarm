@@ -54,8 +54,9 @@ const NO_ACCOUNTS: &[[u8; 32]] = &[];
 /// The account that sent the payloads of these tests: the one of the sample
 /// existing device, the account of its seed's two keys that N2 verifies.
 fn sender() -> AccountId {
-    let seed = crate::test_seed::from_provisioning(crate::linking::wire::test_support::SEED)
-        .expect("seed");
+    let seed =
+        crate::test_support::seed::from_provisioning(crate::linking::wire::test_support::SEED)
+            .expect("seed");
     *seed_account_keys(&seed).expect("keys").account_id()
 }
 
@@ -96,8 +97,9 @@ fn the_seed_of_a_provisioning_is_the_seed_of_the_account() {
         &clock,
     );
     let seed = bound.take_seed().expect("canonical seed");
-    let reference = crate::test_seed::from_provisioning(crate::linking::wire::test_support::SEED)
-        .expect("seed");
+    let reference =
+        crate::test_support::seed::from_provisioning(crate::linking::wire::test_support::SEED)
+            .expect("seed");
     assert_eq!(
         seed.identity()
             .expect("identity")

@@ -695,14 +695,39 @@ folder without one.
     exits with no window and before it opens a key store or the profile (rule 36).
 
     Once the messages are parsed, `profile_dir::prepare` (`apps/client/src/profile_dir.rs`) hands the folder to
-    `data_dir::prepare` of `pigeon-platform`, as the settings file does (rule 19): a missing folder is made with mode
-    `0700` (its parent must exist), and a link in place of the folder, a folder that is not the user's or that the
-    group or others can reach, a parent or an ancestor that another user can change, a file in place of the folder and
-    an entry with a second name are each refused, never repaired. The client goes on with the folder the platform
-    resolved. Two instances on two folders run side by side. Off unix the platform judges no folder and answers
-    `Unsupported`; the path goes on as typed only while `target_gate` refuses the target, because no profile is opened
-    there (rule 23). On a target the gate admits, `Unsupported` is a refusal of its own, so no profile opens in an
-    unjudged folder.
+    `data_dir::prepare_held` of `pigeon-platform`, whose judgement is the one the settings file gets (rule 19): a
+    missing folder is made with mode `0700` (its parent must exist), and a link in place of the folder, a folder that is
+    not the user's or that the group or others can reach, a parent or an ancestor that another user can change, a file in
+    place of the folder and an entry with a second name are each refused, never repaired, with the one exception below.
+    The client goes on with the folder the platform resolved. Two instances on two folders run side by side. Off unix
+    the platform judges no folder and answers `Unsupported`; the start then ends as the refusal of the target when
+    `target_gate` refuses it (rule 23). On a target the gate admits, `Unsupported` is a refusal of its own, so no
+    profile opens in an unjudged folder.
+
+    **A first setup that stopped halfway.** The key file `profile.db.rootkey` is made as a hard link of its temporary
+    `profile.db.rootkey.tmp-<digits>`, which is then removed
+    ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). A stop between the two, or a
+    removal that failed, leaves one file with two names, and the judgement alone would refuse every later start. So the
+    start clears that second name before it judges the entries. It works in this order:
+
+    1. the folder and its ancestors are judged;
+    2. the files that the locks open are judged by the rule of the entries, where they are there;
+    3. `client.lock` is taken (rule 23);
+    4. only when the key file has a second name, the lock of the profile is tried once. A creation holds that lock from
+       its link to its removal, so no creation is halfway while the start holds it;
+    5. each numbered temporary that is the key file itself is removed: the same file of the same disk, a regular file of
+       the user, no link followed. The name `profile.db.rootkey` is never the one removed;
+    6. every entry is judged.
+
+    Any other second name, a file of another owner and a second name found while another program holds the profile are
+    left alone and refused in step 6. A temporary that is another file is left where it is and judged as any entry, so it
+    refuses the start only for what refuses any entry (a foreign owner, a second name). The command-line client does not
+    take `client.lock`, so a creation that it runs at that moment can refuse the start once. The start then says that the
+    file has a second name and what can have made it; it does not say that another user has access, because nothing shows
+    that. A temporary that cannot be removed is refused with words of its own.
+    What opens afterwards depends on where the setup stopped. When only the removal failed, the account opens. When the
+    setup ended before its database was moved into place, no account was made yet: the unlock says so and the app offers
+    a new setup.
 
     **A refused start.** Every refusal prints one line on standard error. One function, `form` in
     `apps/client/src/start_refusal.rs`, says which refusals also open a window:
@@ -731,17 +756,22 @@ folder without one.
     languages with a hostile path (`apps/client/src/screens/start_refusal/tests.rs`); the cases of the folder
     judgement (a missing folder made with mode `0700`, a link and a dangling link, a folder open to the group, an
     unsafe ancestor, a missing parent, a file in place, a hard-linked entry) in
-    `crates/platform/src/data_dir/tests.rs`; the wiring in `apps/client/src/profile_dir/tests.rs` (the folder kept is
-    the resolved one, the refusal and its cause, `Unsupported` taken only on a target the gate refuses) and
+    `crates/platform/src/data_dir/tests.rs`; the second names of the key file, the one that goes and each one that is
+    refused, and the locks around them in `crates/platform/src/data_dir/profile_folder/tests.rs`, and the start after a
+    setup that stopped halfway (`a_first_setup_that_left_two_names_of_the_key_file_does_not_stop_the_next_start`; on a
+    real account `an_account_whose_key_file_kept_its_temporary_opens_whole_at_the_next_start` and
+    `a_setup_that_ended_before_its_temporary_went_does_not_block_a_new_one` of `apps/client/tests/sdk_backend.rs`); the
+    wiring in `apps/client/src/profile_dir/tests.rs` (the folder kept is the resolved one, the refusal and its cause,
+    `Unsupported` as the refusal of the target only where the gate refuses it) and
     `apps/client/tests/start_refusal.rs` (the binary ends the start on a link). No test starts the binary with no
     argument: it would open the profile of the person who runs the tests.
 
-23. **A second start and a second open are refused.** Right after the folder is judged, the client takes the lock
-    `client.lock` in it (`start_folder::open`, through `ProfileLock::acquire` of `pigeon-platform`) and holds it to the
-    end of the process. A second start on the same folder ends before a backend starts and says that the folder is in
-    use; a lock file that cannot be opened or locked says so in other words. The file is empty and never deleted. It
-    does not replace the lock of the profile, which every program that opens the account takes, the command-line
-    client among them.
+23. **A second start and a second open are refused.** Once the folder itself is judged and before its entries are, the
+    start takes the lock `client.lock` in it (`data_dir::prepare_held` of `pigeon-platform`, through
+    `ProfileLock::acquire`) and the client holds it to the end of the process. A second start on the same folder ends
+    before a backend starts and says that the folder is in use; a lock file that cannot be opened or locked says so in
+    other words. The file is empty and never deleted. It does not replace the lock of the profile, which every program
+    that opens the account takes, the command-line client among them.
 
     A second open of the profile gets `ProfileError::AlreadyOpen` from the SDK, which takes `ProfileLock::acquire`
     before it reads any file (`crates/platform/src/profile_lock.rs`; built, Linux and macOS), and shows its own
@@ -752,7 +782,9 @@ folder without one.
 
     **Held by:** for the start, `a_folder_whose_client_lock_is_held_is_in_use_and_no_backend_starts`,
     `a_start_holds_its_folder_for_as_long_as_it_runs` and `a_folder_in_the_place_of_the_client_lock_is_a_broken_lock`
-    of `apps/client/tests/start_refusal.rs`; for the open, a wiring test that starts a second open on a held directory
+    of `apps/client/tests/start_refusal.rs`, and
+    `a_second_start_is_told_the_folder_is_in_use_before_its_files_are_judged` of
+    `apps/client/src/start_folder/tests.rs`; for the open, a wiring test that starts a second open on a held directory
     and gets the refusal (`a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays` and
     `two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner` of
     `apps/client/tests/sdk_backend.rs`), and the screen test that the refusal shows its own words
@@ -1023,20 +1055,40 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     ([threat model section 2.6](threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed)).
 
     **Held by:** a wiring test with a test clock (started once after unlock, alive across a long receive, stopped at
-    lock); a test in which a revocation arrives while the app stays open and is shown. The second needs a public
-    test double of the network from the SDK, which does not exist yet.
+    lock); and `a_revocation_while_the_app_is_open_reaches_the_runtime`
+    (`apps/client/src/backend/chat/tests/removal_while_open.rs`), which opens a real handle on the in-memory network of
+    the SDK (`pigeon_sdk::test_support::OwnDeviceScene`, signed lists, a clock the test moves), starts the chat runtime
+    as `start` does, moves the clock of the re-check past its longest interval and waits for the runtime to report
+    `LinkState::DeviceRemoved`. The scene speaks SDK types only: its API gives a client test no seed, key, signer, send
+    permit, crypto type or protocol type.
+
+    The scene is held out of the product by four rules, and no scan of the client artifact is claimed: the module
+    exists only under `cfg(test)` or the `test-support` feature of `pigeon-sdk`; the client names that feature only
+    under `[dev-dependencies]` (`tools/guards` rule `sdk-test-support`, which refuses a normal edge that enables it,
+    with `product-member-check` and the resolver of the workspace); `SendPermit::for_test`, which makes a permit with
+    no check, stays `cfg(test)` of the SDK (the feature also compiles the `_for_test` accessors of `Profile`, among
+    them `device_key_for_test` and `send_permit_for_test`, which refuses a removed device; no client test calls one);
+    and `tools/dev/product-artifact-check.sh` finds no symbol of the module in `pigeon-node` and `pigeon-cli`. `just
+    product` does not build `pigeon-client`, so the artifact check gives no proof about the client binary: the dev-only
+    edge is the hold.
 
 35. **`run_due_rotations` runs at the open and on every tick.** The client calls `Handle::run_due_rotations` for
     each network when the profile opens and then every `ROTATION_TICK`, 10 seconds, while it is unlocked
     ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread);
     `crates/sdk/src/messenger/rotation_run/driver.rs`). The client takes the constant from the SDK and holds no
-    number of its own.
+    number of its own. A call while a round waits sends nothing: a round that did not complete is tried again after
+    60 s, the wait doubling up to 16 min, with no cap. While the app is open and the device is awake, the next attempt
+    starts at most 16 minutes and one tick after the last one failed, later only by the call the account library is
+    running at that moment; a clock set back restarts the wait. The deadline is between 1 and 48 hours after the device
+    learned the removal. The old write keys end at the first attempt after it that the node accepts, so no text of the
+    client promises 48 hours: a closed app, a sleeping device or a node that cannot be reached has no bound in hours.
 
     **Why:** the rotation of the write keys after a revocation has a deadline, and the owned handle runs no loop for
     it: the two rotation drivers of `Messenger` are not commands of `Handle` (ADR 0028 section 2.9), so the front
     end makes the call on its tick.
 
-    **Held by:** a wiring test with a test clock (one call at the open, one for each tick, none after lock).
+    **Held by:** a wiring test with a test clock (one call at the open, one for each tick, none after lock), and the
+    tests of `crates/sdk/src/messenger/rotation_run/tests/pacing.rs` for the retry.
 
 35a. **What waits for a contact goes out again by itself, slowly, and never before the inbox was read.** At the
     open and then every 10 seconds the client may send again what waits for one contact, whoever wrote it and in

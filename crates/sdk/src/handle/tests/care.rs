@@ -8,16 +8,17 @@ use pigeon_crypto::clock::{Timer as _, timeout};
 use pigeon_platform::timer::TokioTimer;
 
 use super::{
-    fixture::{Home, network, roles, start, until, within},
+    fixture::{Home, PASSWORD, network, roles, start, until, within},
     net::{Net, Script},
 };
 use crate::{
     ContactCard, MessagingTarget,
     handle::{
         ContactListPageSize, ConversationListPageSize, GatePassword, HistoryPageSize,
-        LinkConfirmation, LinkingCodeText, MessageRequestPageSize, OutgoingText, PreviewLength,
-        TypedSafetyNumber, TypedSeed,
+        LinkConfirmation, LinkingCodeText, MessageRequestPageSize, NewPassword, OutgoingText,
+        OwnDeviceChangeId, PreviewLength, TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
+        deletion::{self, DeletionRequest, Deletions},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
         linking::OfferId,
@@ -29,6 +30,11 @@ use crate::{
     messenger::MessageId,
     profile::devices::own_observation::tests::Scene,
 };
+
+/// A change id of an owner thread that never ran: its command is built, not served.
+fn own_device_change_id() -> OwnDeviceChangeId {
+    OwnDeviceChangeId::of(0, crate::ChangeId::new(1))
+}
 
 fn receiver() -> ReceiverId {
     Receivers::<Net>::new(ReceiverIds::of_a_new_owner())
@@ -165,6 +171,15 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
+        ),
+        (
+            "ChangePassword",
+            Command::ChangePassword {
+                current: Slot::new(GatePassword::new("password").unwrap()),
+                new: Slot::new(NewPassword::new("a different long passphrase 42").unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
         ),
         (
             "CheckPaperSeed",
@@ -334,16 +349,36 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
-/// The command that deletes a contact: one store transaction, which must not stop half way.
+/// The commands on one stored contact: the delete is one store transaction, which must not stop
+/// half way, and the name the user gave it is one store call.
 fn contact_rows(account: &AccountId) -> Vec<Row> {
-    vec![(
-        "DeleteContact",
-        Command::DeleteContact {
-            account: Slot::new(*account),
-            reply: Reply::channel().0,
-        },
-        Care::Whole,
-    )]
+    vec![
+        (
+            "DeleteContact",
+            Command::DeleteContact {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetContactLocalName",
+            Command::SetContactLocalName {
+                account: Slot::new(*account),
+                name: Slot::new(None),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ContactLocalName",
+            Command::ContactLocalName {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
 }
 
 /// The read of the contact list: store reads and signature checks on the owner thread, with no
@@ -464,7 +499,7 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
     ]
 }
 
-/// The commands of the durable outbox: two store reads and one resend, which is a `Whole` command
+/// The commands of the durable outbox: four store reads and one resend, which is a `Whole` command
 /// because a copy must not stop between the node taking it and its row saying so.
 fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     vec![
@@ -480,6 +515,23 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             "OutboxStates",
             Command::OutboxStates {
                 ids: Slot::new(vec![MessageId::from_bytes([7; 16])]),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeliveryOfRows",
+            Command::DeliveryOfRows {
+                ids: Slot::new(Vec::new()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ContactsToSend",
+            Command::ContactsToSend {
+                cursor: Slot::new(None),
+                size: Slot::new(ContactListPageSize::default()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -520,6 +572,29 @@ fn state_rows() -> Vec<Row> {
         (
             "StopRecheck",
             Command::StopRecheck {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "OwnDevices",
+            Command::OwnDevices {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "OwnDeviceNotices",
+            Command::OwnDeviceNotices {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "AnswerOwnDeviceChange",
+            Command::AnswerOwnDeviceChange {
+                change: Slot::new(own_device_change_id()),
+                answer: Slot::new(crate::NoticeAnswer::Mine),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -680,7 +755,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 60, "one row per command");
+    assert_eq!(table.len(), 68, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -801,21 +876,37 @@ const STILL_RUNNING: Duration = Duration::from_millis(100);
 enum Reason {
     Shutdown,
     CallerLeft,
+    /// A request to delete the profile with the right password.
+    AllowedDeletion,
 }
 
 /// A held operation (a run of due rotations behind a stalling node never ends by itself) driven
 /// under the signals of the session: `Some(None)` when it was cut short, `None` when it still ran
 /// after the time given.
 async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>> {
+    let home = Home::new();
+    let profile = (home.opener())().unwrap();
     let (shared, shutdown, _end) = lifecycle();
+    let (ask, asked) = deletion::requests();
     let mut interrupts = Interrupts {
         recheck: Recheck::stopped(),
         shutdown,
+        deletions: Deletions::new(asked, &profile),
     };
     let (mut reply, answer) = Reply::<Duration>::channel();
+    let (deletion_reply, _waiting) = Reply::<()>::channel();
     match reason {
         Reason::Shutdown => shared.request_shutdown(),
         Reason::CallerLeft => drop(answer),
+        Reason::AllowedDeletion => ask
+            .try_send(DeletionRequest::DeleteThisDeviceProfile {
+                password: Slot::new(
+                    GatePassword::new(std::str::from_utf8(PASSWORD).unwrap()).unwrap(),
+                ),
+                reply: deletion_reply,
+            })
+            .ok()
+            .unwrap(),
     }
     timeout(
         &TokioTimer,
@@ -827,9 +918,13 @@ async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>
 }
 
 #[tokio::test]
-async fn a_shutdown_or_a_caller_that_left_cuts_a_held_interruptible_command() {
+async fn a_shutdown_an_allowed_deletion_or_a_caller_that_left_cuts_a_held_interruptible_command() {
     within(async {
-        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+        for reason in [
+            Reason::Shutdown,
+            Reason::CallerLeft,
+            Reason::AllowedDeletion,
+        ] {
             assert_eq!(
                 drive_a_held_operation(Care::Interruptible, reason).await,
                 Some(None),
@@ -841,9 +936,13 @@ async fn a_shutdown_or_a_caller_that_left_cuts_a_held_interruptible_command() {
 }
 
 #[tokio::test]
-async fn a_shutdown_or_a_caller_that_left_never_cuts_a_whole_command() {
+async fn a_shutdown_an_allowed_deletion_or_a_caller_that_left_never_cuts_a_whole_command() {
     within(async {
-        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+        for reason in [
+            Reason::Shutdown,
+            Reason::CallerLeft,
+            Reason::AllowedDeletion,
+        ] {
             assert_eq!(
                 drive_a_held_operation(Care::Whole, reason).await,
                 None,

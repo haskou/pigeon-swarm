@@ -80,7 +80,11 @@ fn sent_bytes(text_len: usize) -> u64 {
 
 fn chunk(database: &Database) -> Result<PruneStep, StoreError> {
     database.transaction(|transaction| {
-        prune_chunk_in(transaction, &account(), &OutboxSettings::default(), NOW)
+        prune_chunk_in(
+            transaction,
+            &account(),
+            &mut PruneRun::new(OutboxSettings::default(), NOW),
+        )
     })
 }
 
@@ -199,8 +203,7 @@ fn with_retention_off_the_chunk_deletes_nothing_and_a_conversation_with_no_row_s
         database.transaction(|transaction| prune_chunk_in(
             transaction,
             &other,
-            &OutboxSettings::default(),
-            NOW,
+            &mut PruneRun::new(OutboxSettings::default(), NOW),
         )),
         Ok(PruneStep::Skipped(SkipReason::WithinSetting))
     );

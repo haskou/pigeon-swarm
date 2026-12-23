@@ -23,7 +23,7 @@ use crate::{
     identifiers::AccountId as SdkAccountId,
     messenger::{Delivery, DeviceDelivery},
     port::{DirectoryConnector, NodeConnector},
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The ids of the rows of the conversation with `peer`, newest first, as a history page of

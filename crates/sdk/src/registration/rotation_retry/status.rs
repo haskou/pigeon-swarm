@@ -1,26 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The status of a pending rotation, as a UI shows it (spec section 3.2.1, row
-//! `retrying` of the own-key states): public, with no key, no mailbox id and no
-//! record. The retry that fills it is the parent module.
+//! The status of a pending rotation, as a UI shows it (ADR 0025 rows W6 and
+//! W8): public, with no key, no mailbox id, no contact and no record. The
+//! parent module fills it for the registration of a mailbox, and
+//! `messenger::pacing` for the messages of a round.
 
 use crate::identifiers::NetworkId;
 
-/// Why a rotation is pending: what the last failed `Register` was answered with.
+/// Why a rotation is pending: how its last attempt ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "why a rotation registration is retried (quota or no answer): the two causes a caller shows"
+    reason = "why a rotation waits: a caller shows each cause, a cause added later must break the match"
 )]
 pub enum RotationRetryCause {
-    /// The node answered `QUOTA_EXCEEDED`: the commit bound of the mailbox.
+    /// The node answered `QUOTA_EXCEEDED`: the commit bound of the mailbox, or
+    /// a full node, which the device cannot tell apart.
     QuotaExceeded,
-    /// The node did not answer before the request timed out, or ended the stream.
+    /// The node could not be reached, or gave no answer that says whether it
+    /// took the new write key.
     NoAnswer,
+    /// The node answered and did not take the new write key.
+    Refused,
+    /// The node took the new write key, and the messages that tell the contacts
+    /// about it are not all delivered.
+    GrantMessages,
+    /// This device could not read or write its own data.
+    LocalFailure,
 }
 
-/// A rotation whose new write key no node has accepted yet, as a UI shows it
-/// ("your devices are being updated, retrying"). It carries no key, no mailbox
-/// id and no record: only the network, why, and how often it failed.
+/// A rotation that waits for its next attempt, as a UI shows it: its new write
+/// key is not accepted by a node yet, or its messages are not all delivered. It
+/// leaves the status when it no longer waits. It carries no key, no mailbox id
+/// and no record: only the network, why, and how often it failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRotation {
     pub(super) network: NetworkId,
@@ -51,14 +62,14 @@ impl PendingRotation {
         &self.network
     }
 
-    /// What the last failed attempt was answered with.
+    /// How the last failed attempt ended.
     #[must_use]
     pub const fn cause(&self) -> RotationRetryCause {
         self.cause
     }
 
-    /// How many `Register`s of this rotation failed so far: 1 after the first
-    /// refusal.
+    /// How many attempts of the step it waits for failed in a row: 1 after the
+    /// first. The messages count from 1 again after the registration.
     #[must_use]
     pub const fn failed_attempts(&self) -> u32 {
         self.failed_attempts

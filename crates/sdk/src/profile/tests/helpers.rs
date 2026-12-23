@@ -7,11 +7,11 @@ use super::*;
 use crate::profile::environment::kdf_cost_of_this_build;
 
 pub(super) const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
-pub(super) use crate::test_seed::PASSWORD;
+pub(super) use crate::test_support::seed::PASSWORD;
 
 /// The seed of [`SEED`].
 pub(super) fn seed() -> Seed {
-    crate::test_seed::from_provisioning(SEED).unwrap()
+    crate::test_support::seed::from_provisioning(SEED).unwrap()
 }
 
 pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
@@ -114,7 +114,7 @@ pub(super) fn open_with(
     files: &dyn FileSystem,
     environment: &Environment,
 ) -> Result<Profile, ProfileError> {
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     Profile::open_in(path, PASSWORD.as_bytes(), &seed, files, environment)
 }
 

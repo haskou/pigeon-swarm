@@ -10,8 +10,9 @@
 //! the shared walk; on Linux the mode bits carry every grant.
 
 use std::{
-    fs,
-    os::fd::OwnedFd,
+    ffi::OsStr,
+    fs, io,
+    os::{fd::OwnedFd, unix::ffi::OsStrExt as _},
     path::{Path, PathBuf},
 };
 
@@ -269,13 +270,6 @@ fn link_count(stat: &Stat) -> u64 {
 /// the directory was loose survives a later `chmod 700`. On macOS the
 /// extended ACL of each entry is read below `resolved`, the path the leaf was
 /// opened at, so the configured parent is not resolved a second time.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(
-        unused_variables,
-        reason = "the extended ACL of an entry is read on macOS only; elsewhere the mode bits carry every grant"
-    )
-)]
 pub(super) fn require_entries_of_trusted_owners(
     path: &Path,
     resolved: &Path,
@@ -292,35 +286,76 @@ pub(super) fn require_entries_of_trusted_owners(
         if name == c"." || name == c".." {
             continue;
         }
-        let stat = statat(leaf, name, AtFlags::SYMLINK_NOFOLLOW).map_err(read_error)?;
-        let is_directory = FileType::from_raw_mode(stat.st_mode).is_dir();
-        judge_entry(stat.st_uid, is_directory, link_count(&stat), user).map_err(|refusal| {
-            let entry = name.to_string_lossy().into_owned();
-            match refusal {
-                EntryRefusal::ForeignOwner { owner } => DataDirError::ForeignEntry {
-                    path: path.to_owned(),
-                    entry,
-                    owner,
-                    user,
-                },
-                EntryRefusal::HardLinked { links } => DataDirError::HardLinked {
-                    path: path.to_owned(),
-                    entry,
-                    links,
-                },
+        let name = OsStr::from_bytes(name.to_bytes());
+        require_trusted_entry(path, resolved, leaf, name, user)?;
+    }
+    Ok(())
+}
+
+/// [`require_trusted_entry`] for a name that may not be there, which is no
+/// refusal: for the files that are opened before the entries are judged.
+pub(super) fn require_trusted_entry_if_there(
+    path: &Path,
+    resolved: &Path,
+    leaf: &OwnedFd,
+    name: &OsStr,
+    user: u32,
+) -> Result<(), DataDirError> {
+    match require_trusted_entry(path, resolved, leaf, name, user) {
+        Err(DataDirError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+            Ok(())
+        }
+        judged => judged,
+    }
+}
+
+/// Judges the entry `name` of the open directory by [`judge_entry`] and, on
+/// macOS, by its extended ACL; the entry is never followed.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        unused_variables,
+        reason = "the extended ACL of an entry is read on macOS only; elsewhere the mode bits carry every grant"
+    )
+)]
+fn require_trusted_entry(
+    path: &Path,
+    resolved: &Path,
+    leaf: &OwnedFd,
+    name: &OsStr,
+    user: u32,
+) -> Result<(), DataDirError> {
+    let stat =
+        statat(leaf, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|errno| DataDirError::Read {
+            path: path.to_owned(),
+            source: errno.into(),
+        })?;
+    let is_directory = FileType::from_raw_mode(stat.st_mode).is_dir();
+    judge_entry(stat.st_uid, is_directory, link_count(&stat), user).map_err(|refusal| {
+        let entry = name.to_string_lossy().into_owned();
+        match refusal {
+            EntryRefusal::ForeignOwner { owner } => DataDirError::ForeignEntry {
+                path: path.to_owned(),
+                entry,
+                owner,
+                user,
+            },
+            EntryRefusal::HardLinked { links } => DataDirError::HardLinked {
+                path: path.to_owned(),
+                entry,
+                links,
+            },
+        }
+    })?;
+    #[cfg(target_os = "macos")]
+    {
+        let entry_path = resolved.join(name);
+        crate::owner_only::judge_path_no_follow(&entry_path).map_err(|_refusal| {
+            DataDirError::ExtendedAcl {
+                path: path.to_owned(),
+                object: entry_path.clone(),
             }
         })?;
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::unix::ffi::OsStrExt as _;
-            let entry_path = resolved.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
-            crate::owner_only::judge_path_no_follow(&entry_path).map_err(|_refusal| {
-                DataDirError::ExtendedAcl {
-                    path: path.to_owned(),
-                    object: entry_path.clone(),
-                }
-            })?;
-        }
     }
     Ok(())
 }

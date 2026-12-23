@@ -6,10 +6,14 @@
 use std::error::Error as _;
 use std::path::Path;
 
-use pigeon_platform::data_dir::{DataDirError, private_tempdir, set_permission_bits};
+use pigeon_platform::data_dir::{
+    DataDirError, HeldFolderError, private_tempdir, set_permission_bits,
+};
+use pigeon_platform::profile_lock::LockError;
+use pigeon_platform::target_gate::TargetRefused;
 use pigeon_test_support::files;
 
-use super::{ProfileDirError, prepare, resolved};
+use super::{NotPrepared, ProfileDirError, not_prepared, prepare};
 
 fn link(original: &Path, link: &Path) {
     let made = files::command("ln")
@@ -33,10 +37,8 @@ fn the_folder_kept_is_the_one_the_parent_resolves_to() {
 
     // A link above the folder is followed once, so every later open uses the
     // resolved name.
-    assert_eq!(
-        prepare(&alias.join("profile")).expect("a folder to use"),
-        real.join("profile")
-    );
+    let (folder, _lock) = prepare(&alias.join("profile")).expect("a folder to use");
+    assert_eq!(folder, real.join("profile"));
 }
 
 #[test]
@@ -45,36 +47,47 @@ fn a_refusal_of_the_platform_is_this_error_with_the_platform_cause() {
     let alias = guard.path().join("alias");
     link(guard.path(), &alias);
 
-    let error = prepare(&alias).expect_err("a link is refused");
+    let refusal = prepare(&alias).expect_err("a link is refused");
 
+    let NotPrepared::Refused(error) = refusal else {
+        panic!("not a refusal of the folder: {refusal:?}");
+    };
     assert!(matches!(error, ProfileDirError::Folder(_)));
     assert_eq!(error.to_string(), "the profile folder was refused");
     let cause = error.source().expect("the cause of the platform");
     assert!(cause.to_string().contains("symbolic link"), "{cause}");
 }
 
-#[test]
-fn a_target_the_gate_refuses_goes_on_with_the_path_as_typed() {
-    let typed = Path::new("/profile");
-    let unsupported = DataDirError::Unsupported {
-        path: typed.to_owned(),
-    };
+/// The answer of a platform that judges no folder.
+fn unsupported() -> HeldFolderError {
+    HeldFolderError::Folder(DataDirError::Unsupported {
+        path: Path::new("/profile").to_owned(),
+    })
+}
 
-    assert_eq!(
-        resolved(typed, Err(unsupported), true).expect("kept"),
-        typed
+#[test]
+fn a_folder_nobody_judges_on_a_refused_target_is_the_refusal_of_the_target() {
+    let typed = Path::new("/profile");
+
+    let refusal = not_prepared(typed, unsupported(), Some(TargetRefused));
+
+    assert!(
+        matches!(
+            &refusal,
+            NotPrepared::NotLocked { folder, cause: LockError::TargetRefused(_) }
+                if folder == typed
+        ),
+        "{refusal:?}"
     );
 }
 
 #[test]
-fn a_target_the_gate_admits_never_goes_on_unjudged() {
-    let typed = Path::new("/profile");
-    let unsupported = DataDirError::Unsupported {
-        path: typed.to_owned(),
+fn a_folder_nobody_judges_on_an_admitted_target_is_refused_as_unjudged() {
+    let refusal = not_prepared(Path::new("/profile"), unsupported(), None);
+
+    let NotPrepared::Refused(error) = refusal else {
+        panic!("not a refusal of the folder: {refusal:?}");
     };
-
-    let error = resolved(typed, Err(unsupported), false).expect_err("an unjudged folder");
-
     assert!(matches!(error, ProfileDirError::Unjudged(_)));
     assert_eq!(
         error.to_string(),
@@ -84,29 +97,23 @@ fn a_target_the_gate_admits_never_goes_on_unjudged() {
 }
 
 #[test]
-fn every_other_refusal_of_the_platform_ends_the_start_on_either_target() {
-    let typed = Path::new("/profile");
-    for target_refused in [true, false] {
+fn every_other_refusal_of_the_folder_stays_one_on_either_target() {
+    let path = || Path::new("/profile").to_owned();
+    for target_refused in [Some(TargetRefused), None] {
         let refusals = [
-            DataDirError::Symlink {
-                path: typed.to_owned(),
-            },
-            DataDirError::Missing {
-                path: typed.to_owned(),
-            },
+            DataDirError::Symlink { path: path() },
+            DataDirError::Missing { path: path() },
             DataDirError::NotOwned {
-                path: typed.to_owned(),
+                path: path(),
                 owner: 0,
                 user: 1000,
             },
         ];
         for refused in refusals {
+            let refusal = not_prepared(&path(), HeldFolderError::Folder(refused), target_refused);
             assert!(
-                matches!(
-                    resolved(typed, Err(refused), target_refused),
-                    Err(ProfileDirError::Folder(_))
-                ),
-                "the refusal was taken on a target refused = {target_refused}"
+                matches!(refusal, NotPrepared::Refused(ProfileDirError::Folder(_))),
+                "{refusal:?} on a target refused = {target_refused:?}"
             );
         }
     }

@@ -26,7 +26,7 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{Home, PASSWORD, network, roles, runtime, start, start_with, within},
+    fixture::{Home, PASSWORD, network, no_deletions, roles, runtime, start, start_with, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
@@ -486,6 +486,7 @@ async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
             &profile,
             connector,
             shutdown,
+            no_deletions(&profile),
             UsernameConfig::standard().unwrap(),
         );
 

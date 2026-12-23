@@ -23,7 +23,7 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use crate::profile::UserAuthorization;
-pub(crate) use crate::test_seed::permanent_key;
+pub(crate) use crate::test_support::seed::permanent_key;
 use crate::{
     directory::DirectoryClient,
     error::TransportError,

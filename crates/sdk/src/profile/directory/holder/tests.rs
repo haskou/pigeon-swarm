@@ -3,7 +3,7 @@
 //! `DeviceList`, the contact made by the acceptance rules. Each test names one
 //! way a device id can fail to have the holder a caller asks for.
 
-use crate::test_seed::device_id as device;
+use crate::test_support::seed::device_id as device;
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -30,7 +30,7 @@ fn contact_listing(devices: &DeviceSet) -> StoredContact {
     let doc = signer
         .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
         .unwrap();
-    let list = crate::test_signing::device_list(&signer, 1, devices).unwrap();
+    let list = crate::test_support::signing::device_list(&signer, 1, devices).unwrap();
     accept_from(
         Source::Served,
         None,

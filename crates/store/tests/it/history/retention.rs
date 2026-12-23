@@ -19,7 +19,7 @@ use pigeon_store::database::Database;
 use pigeon_store::error::{HistoryError, StoreError};
 use pigeon_store::history::{self, Cursor, PruneStep};
 use pigeon_store::outbox::{
-    PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in,
+    PendingCopy, PruneRun, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in,
 };
 use pigeon_store::seen_messages::{Insert, insert_shown_in, sweep};
 
@@ -63,7 +63,11 @@ fn send(database: &Database, account: &AccountId, count: u64) {
 fn chunk(database: &Database, account: &AccountId) -> PruneStep {
     database
         .transaction(|transaction| {
-            history::prune_chunk_in(transaction, account, &OutboxSettings::default(), NOW)
+            history::prune_chunk_in(
+                transaction,
+                account,
+                &mut PruneRun::new(OutboxSettings::default(), NOW),
+            )
         })
         .unwrap()
 }

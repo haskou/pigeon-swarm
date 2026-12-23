@@ -20,15 +20,29 @@ fn base() -> (tempfile::TempDir, PathBuf) {
     (guard, resolved)
 }
 
-/// The names in `folder`.
+/// The names in `folder`, sorted.
 fn names(folder: &Path) -> Vec<String> {
-    files::read_dir(folder)
+    let mut names: Vec<String> = files::read_dir(folder)
         .expect("the listing")
         .map(|entry| {
             let entry = entry.expect("an entry");
             entry.file_name().to_string_lossy().into_owned()
         })
-        .collect()
+        .collect();
+    names.sort();
+    names
+}
+
+/// A profile folder below `base` whose key file kept the temporary of its
+/// creation as a second name, beside a database called `database`.
+fn with_two_names_of_the_key_file(base: &Path, database: &str) -> PathBuf {
+    let profile = base.join("profile");
+    drop(open(&profile).expect("the first start makes the folder"));
+    files::write(profile.join(database), b"the database").expect("the database");
+    let key_file = profile.join("profile.db.rootkey");
+    files::write(&key_file, b"the sealed key").expect("the key file");
+    files::hard_link(&key_file, profile.join("profile.db.rootkey.tmp-0")).expect("its temporary");
+    profile
 }
 
 #[test]
@@ -101,6 +115,48 @@ fn a_folder_is_in_use_while_the_first_start_holds_it_and_free_after() {
 
     drop(first);
     open(&profile).expect("a start after the first one ended");
+}
+
+/// The database is in place when only the removal of the temporary failed. It
+/// still has its staging name when the setup ended before that removal.
+#[test]
+fn a_first_setup_that_left_two_names_of_the_key_file_does_not_stop_the_next_start() {
+    for database in ["profile.db", "profile.db.creating"] {
+        let (_guard, base) = base();
+        let profile = with_two_names_of_the_key_file(&base, database);
+
+        let folder = open(&profile).expect("a folder to use");
+
+        let mut expected = [
+            "client.lock",
+            "profile.db.lock",
+            "profile.db.rootkey",
+            database,
+        ];
+        expected.sort_unstable();
+        assert_eq!(names(folder.path()), expected);
+        let read = |name: &str| files::read(profile.join(name)).expect("a file of the account");
+        assert_eq!(read("profile.db.rootkey"), b"the sealed key");
+        assert_eq!(read(database), b"the database");
+    }
+}
+
+#[test]
+fn a_second_start_is_told_the_folder_is_in_use_before_its_files_are_judged() {
+    let (_guard, base) = base();
+    let profile = with_two_names_of_the_key_file(&base, "profile.db");
+    let _first = ProfileLock::acquire(&profile.join("client")).expect("the lock is free");
+
+    let second = open(&profile).expect_err("the second start");
+
+    assert!(
+        matches!(&second, StartRefusal::InUse { folder } if *folder == profile),
+        "{second:?}"
+    );
+    assert!(
+        profile.join("profile.db.rootkey.tmp-0").exists(),
+        "a start without the client lock removes nothing"
+    );
 }
 
 #[test]

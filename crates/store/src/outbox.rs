@@ -63,11 +63,12 @@ pub use contact_gone::drop_for_deleted_contact_in;
 pub use continuation::{reroute_in, reseal_in};
 pub use copy::{QueuedCopy, Route};
 pub use drops::{
-    drop_address_in, drop_every_copy_in, drop_history_gone_in, drop_key_in, drop_outside_in,
-    drop_queued_for_account, expire_account_in,
+    ExpiredCopies, drop_address_in, drop_every_copy_in, drop_history_gone_in, drop_key_in,
+    drop_outside_in, drop_queued_for_account, expire_account_in,
 };
 pub use ending::{acknowledge_in, finish_in};
 pub use held::{awaiting_record, delivery_state, terminal_record};
+pub use history_hold::PruneRun;
 pub use keep::{PendingOfAddress, keep_pending_in, pending_of_address};
 pub use pending::PendingCopy;
 pub use pruning::prune_terminal_in;

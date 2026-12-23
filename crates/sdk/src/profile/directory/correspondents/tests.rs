@@ -18,8 +18,8 @@ use pigeon_crypto::{
 };
 
 use crate::profile::Profile;
-use crate::test_seed::account_id_of;
-use crate::test_seed::pq_key_of;
+use crate::test_support::seed::account_id_of;
+use crate::test_support::seed::pq_key_of;
 
 const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -67,9 +67,13 @@ impl Owner {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(networks).unwrap();
-        let records =
-            crate::test_signing::first_records(&account, &device_key, networks, &TestClock)
-                .unwrap();
+        let records = crate::test_support::signing::first_records(
+            &account,
+            &device_key,
+            networks,
+            &TestClock,
+        )
+        .unwrap();
         let account_id = account.account_id().unwrap();
         self.profile
             .accept_contact_crypto(&account_id, &records.identity_doc, &records.device_list)

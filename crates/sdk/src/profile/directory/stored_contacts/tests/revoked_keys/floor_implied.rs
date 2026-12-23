@@ -26,7 +26,7 @@ use crate::{
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
     test_network::network,
-    test_signing::{CheckpointEntry, checkpoint_list, live, tombstone},
+    test_support::signing::{CheckpointEntry, checkpoint_list, live, tombstone},
 };
 
 /// The floor of every compacting list of these tests.

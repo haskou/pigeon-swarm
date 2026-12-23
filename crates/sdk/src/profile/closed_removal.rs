@@ -63,6 +63,10 @@ impl Profile {
     /// without a profile, so that it gets no lock file; what is removed is decided
     /// by the second look, under the lock that is then held to the last removal.
     ///
+    /// A copy of the folder names the same item of the key store. When that item
+    /// was the second factor of the profile, the copy does not open after this
+    /// call, even with the right password.
+    ///
     /// A call that failed or was stopped can be made again. A link in the folder
     /// is removed as a link, never the file it names.
     ///

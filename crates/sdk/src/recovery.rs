@@ -62,7 +62,7 @@ impl TypedSeedProof {
     pub(crate) fn for_test(account: &pigeon_core::account::Account) -> Self {
         Self {
             account_id: account.account_id().expect("the test account has an id"),
-            grant: crate::test_signing::listing_grant(account),
+            grant: crate::test_support::signing::listing_grant(account),
         }
     }
 }

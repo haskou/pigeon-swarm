@@ -61,7 +61,7 @@ zeroize = { workspace = true }
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
 # The test-only first records of `pigeon-core` (`registration::first_records_for_tests`),
-# which `test_signing` calls because the product function needs the creation witness of a
+# which `test_support::signing` calls because the product function needs the creation witness of a
 # confirmed seed; never under `[dependencies]` (`tools/guards` rule `test-support`).
 pigeon-core = { workspace = true, features = ["test-support"] }
 # The crate itself with `test-support`: the integration binaries in `tests/` link
@@ -94,15 +94,27 @@ tempfile = { workspace = true }
 trybuild = { workspace = true }
 
 [features]
-# Exposes the `_for_test` methods, the one way to reach the device signing key,
-# the own mailboxes and the kept grants from outside the crate: the integration
-# tests play devices that sign and write with their own keys (ADR 0027 section
-# 2.4); the methods it exposes include `ProfileEnvironment::test_cost`, the one
-# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature turns on
-# no `test-support` of `pigeon-crypto`, which a test crate names itself; it
-# forwards only to the `test-support` of `pigeon-store`, whose device key reader
-# `DeviceState::auth_key_for_tests` backs `Profile::device_key_for_test`. A
-# product build must never compile any of these methods, so enable it from
-# `[dev-dependencies]` or a test command line only; `tools/guards` reports a
-# product edge that enables it (`sdk-test-support`).
-test-support = ["pigeon-store/test-support"]
+# What the feature turns on. In this crate: the `_for_test` methods, the one way to reach the
+# device signing key, the own mailboxes and the kept grants from outside the crate (the
+# integration tests play devices that sign and write with their own keys, ADR 0027 section 2.4;
+# they include `ProfileEnvironment::test_cost`, the one way to lower the Argon2id cost, ADR 0002
+# section 2.3), and the module `test_support` with the in-memory network, the fixed seeds, the
+# signers of the test records and `OwnDeviceScene`, which a front end drives to see a change of
+# the own device list while its app is open (it opens a handle on a paused clock, so `tokio` needs
+# `test-util`). In the crates below it turns on their `test-support` too, because the signers and
+# the scene call the test-only twins of the record signers (`pigeon-crypto`, `pigeon-core`), the
+# fixed seeds (`pigeon_crypto::mothers`), the clocks that a test moves by hand (`pigeon-platform`),
+# the device key reader that backs `Profile::device_key_for_test` (`pigeon-store`) and the absent
+# key store that backs `ProfileEnvironment::without_key_store` (`pigeon-key-protection`, ADR 0008
+# section 2.13). A product
+# build must never compile any of it, so enable the feature from `[dev-dependencies]` or a test
+# command line only; `tools/guards` reports a product edge that enables it (`sdk-test-support`),
+# and `tools/dev/product-artifact-check.sh` finds no symbol of it in a product binary.
+test-support = [
+    "pigeon-core/test-support",
+    "pigeon-crypto/test-support",
+    "pigeon-key-protection/test-support",
+    "pigeon-platform/test-support",
+    "pigeon-store/test-support",
+    "tokio/test-util",
+]

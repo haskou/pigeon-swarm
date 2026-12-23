@@ -21,11 +21,11 @@ use pigeon_crypto::account::AccountId;
 
 use super::VerifiedListFetch;
 use crate::{
-    contacts::StoredContact,
+    contacts::{Source, StoredContact},
     directory::{DirectoryClient, OwnAccount},
     error::{SdkError, StoreCause, is_refusal},
     port::DirectoryNode,
-    profile::{ContactListLearner, Profile},
+    profile::{ContactListLearner, Profile, ReadContact},
 };
 
 /// The receiver asks for the learning fetch of a held contact's list on its class N connection
@@ -42,23 +42,24 @@ impl<N: DirectoryNode> ContactListLearner for DirectoryClient<N> {
 
 impl Profile {
     /// The list of `peer` fetched from `directory` and accepted against
-    /// `document`, the proven `IdentityDoc` of `peer`; the stored contact,
-    /// whose active devices count as fetched in this open (step 1 of a send, so
-    /// the seals ask no second time). Errors: `Transport`, `PeerRecord`, and
-    /// the acceptance of a contact.
+    /// `document`, the proven `IdentityDoc` of `peer`; the contact with the
+    /// record it is stored as, on which a send accepts the account
+    /// ([`Profile::accept_fetched`]). Its active devices count as fetched in
+    /// this open (step 1 of a send, so the seals ask no second time). Errors:
+    /// `Transport`, `PeerRecord`, and the acceptance of a contact.
     pub(crate) async fn fetch_and_accept_contact<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
         document: &[u8],
-    ) -> Result<StoredContact, SdkError> {
+    ) -> Result<ReadContact, SdkError> {
         let list = directory
             .fetch_device_list(*peer.as_bytes())
             .await?
             .of_contact(&OwnAccount::of_profile(self))?;
-        let contact = self.accept_contact_crypto(peer, document, &list)?;
-        self.record_fetched_devices(&contact);
-        Ok(contact)
+        let stored = self.accept_answers_into_basis(Source::Served, peer, &[(document, &list)])?;
+        self.record_fetched_devices(stored.contact());
+        Ok(stored)
     }
 
     /// The list of `account` fetched from `directory` and stored with its

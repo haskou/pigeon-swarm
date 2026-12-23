@@ -62,7 +62,7 @@ fn a_copy_awaiting_its_acknowledgement_is_queued_again_as_one_row_of_the_same_me
         state_of_copy(&profile.database, &id(1, 0)).unwrap(),
         Some(RESEALED)
     );
-    let head = head_of_line(&profile.database, &device)
+    let head = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -91,7 +91,7 @@ fn the_re_sealed_copy_goes_behind_the_copies_queued_ahead_of_it_at_the_next_sequ
         })
         .unwrap();
 
-    let ahead = head_of_line(&profile.database, &device)
+    let ahead = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -331,7 +331,7 @@ fn a_re_seal_is_admitted_while_the_awaiting_caps_are_full_and_the_acknowledgemen
 }
 
 #[test]
-fn an_acknowledgement_that_arrives_while_the_re_sealed_copy_is_queued_changes_nothing() {
+fn an_acknowledgement_that_arrives_while_the_re_sealed_copy_is_queued_ends_it_and_frees_its_row() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
@@ -348,11 +348,15 @@ fn an_acknowledgement_that_arrives_while_the_re_sealed_copy_is_queued_changes_no
         .transaction(|transaction| acknowledge_in(transaction, &all, &device, &id(1, 0), NOW + 8))
         .unwrap();
 
-    assert!(!moved);
+    assert!(moved);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(RESEALED),
-        "the re-seal is still sent"
+        Some(DeliveryState::Acknowledged)
+    );
+    assert_eq!(
+        queued_rows(&profile.database),
+        0,
+        "the second copy is not sent any more"
     );
 }
 
@@ -471,7 +475,7 @@ fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_
     let names = profile.database.names_with_prefix("outbox.q.v1.").unwrap();
     assert!(names[0].contains(".0000000000000001."), "{names:?}");
     assert!(names[1].contains(".0000000000000002."), "{names:?}");
-    let first = head_of_line(&profile.database, &device)
+    let first = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -497,7 +501,7 @@ fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_
             )
         })
         .unwrap();
-    let next = head_of_line(&profile.database, &device)
+    let next = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -573,7 +577,7 @@ fn a_failed_transaction_leaves_the_old_copy_live() {
         before
     );
     assert!(
-        head_of_line(&profile.database, &device)
+        head_of_line(&profile.database, &device, |_| false)
             .unwrap()
             .copy
             .unwrap()

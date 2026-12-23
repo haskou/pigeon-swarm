@@ -1,33 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The store holds 3 199 notices and no more.
 
+use super::planted::{Planted, Subject, record};
 use super::support::{NOTICES_RECORD, Owner, RAISED_AT, commit, set_of};
 use crate::own_records::support::Profile;
+use pigeon_crypto::identity_records::device_list::observation::notice::{
+    NoticeAnswerState, OwnDeviceNoticeKind,
+};
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{OwnDeviceError, StoreError};
 use pigeon_store::own_device_notices::notices;
 
-/// A notices record of `count` pending `DeviceAdded` notices of change 1, in
-/// the stored layout (module documentation of `own_device_notices`).
+/// A notices record of `count` pending `DeviceAdded` notices of change 1, at list version 2.
 fn planted_notices(count: u64) -> Vec<u8> {
     let key = device_auth_public_key().serialize();
-    let mut record = vec![0x02];
-    record.extend_from_slice(&(count + 1).to_be_bytes());
-    record.extend_from_slice(&2u64.to_be_bytes());
-    record.extend_from_slice(&u32::try_from(count).expect("fits").to_be_bytes());
-    for notice_id in 1..=count {
-        record.extend_from_slice(&notice_id.to_be_bytes());
-        record.extend_from_slice(&1u64.to_be_bytes());
-        record.push(0x01);
-        record.extend_from_slice(&2u64.to_be_bytes());
-        record.extend_from_slice(&RAISED_AT.to_be_bytes());
-        record.push(0x01);
-        // The subject: a device id and a key follow.
-        record.push(0x01);
-        record.push(2);
-        record.extend_from_slice(&key);
-    }
-    record
+    let planted: Vec<Planted> = (0..count)
+        .map(|_| Planted {
+            change: 1,
+            kind: OwnDeviceNoticeKind::DeviceAdded,
+            answer: NoticeAnswerState::Pending,
+            list_version: 2,
+            raised_at_unix_seconds: RAISED_AT,
+            subject: Subject::Key { device_id: 2, key },
+        })
+        .collect();
+    record(&planted)
 }
 
 #[test]

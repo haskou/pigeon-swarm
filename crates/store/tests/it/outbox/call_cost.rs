@@ -193,7 +193,7 @@ impl LargeCopyProfile {
     /// it.
     fn assert_the_large_copy_fails_its_page_check(&self) {
         assert_eq!(
-            head_of_line(self.database(), &self.devices[LARGE]).err(),
+            head_of_line(self.database(), &self.devices[LARGE], |_| false).err(),
             Some(StoreError::ContainerAuthentication),
             "the changed page belongs to the large copy"
         );

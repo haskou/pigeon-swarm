@@ -104,20 +104,22 @@ pub(super) async fn while_unlocked<T>(
 /// The lines for the change from the status that was shown last (`before`) to
 /// `now`, both ascending by network: one line for each rotation that became
 /// pending or whose cause or count of failed attempts changed, then one for
-/// each that left the status. An unchanged status gives no line.
+/// each network that left the status. An unchanged status gives no line.
 fn status_lines(before: &[PendingRotation], now: &[PendingRotation]) -> Vec<String> {
     let pending = now
         .iter()
         .filter(|rotation| !before.contains(rotation))
         .map(pending_line);
-    let cleared = before
+    let mut cleared: Vec<&NetworkId> = before
         .iter()
-        .filter(|rotation| {
-            !now.iter()
-                .any(|current| current.network() == rotation.network())
-        })
-        .map(|rotation| cleared_line(rotation.network()));
-    pending.chain(cleared).collect()
+        .map(PendingRotation::network)
+        .filter(|network| !now.iter().any(|current| current.network() == *network))
+        .collect();
+    // One network has an entry for its registration and one for each round.
+    cleared.dedup();
+    pending
+        .chain(cleared.into_iter().map(cleared_line))
+        .collect()
 }
 
 /// `mailbox rotation pending in network <network>: <cause>, failed
@@ -126,6 +128,9 @@ fn pending_line(rotation: &PendingRotation) -> String {
     let cause = match rotation.cause() {
         RotationRetryCause::QuotaExceeded => "the node refused it for lack of quota",
         RotationRetryCause::NoAnswer => "the node did not answer",
+        RotationRetryCause::Refused => "the node refused it",
+        RotationRetryCause::GrantMessages => "the messages to your contacts are not all delivered",
+        RotationRetryCause::LocalFailure => "this device could not read or write its data",
     };
     format!(
         "mailbox rotation pending in network {}: {cause}, failed attempts: {}; trying again",
@@ -134,8 +139,8 @@ fn pending_line(rotation: &PendingRotation) -> String {
     )
 }
 
-/// `mailbox rotation no longer pending in network <network>`: a node accepted
-/// the new write key, so the status left the list.
+/// `mailbox rotation no longer pending in network <network>`: the rotation no
+/// longer waits, so the status left the list.
 fn cleared_line(network: &NetworkId) -> String {
     format!(
         "mailbox rotation no longer pending in network {}",

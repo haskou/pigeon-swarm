@@ -49,6 +49,7 @@ use pigeon_client::port::first_run::{
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
 use pigeon_client::secret::{AnswerShape, SecretText, answer_shape};
+use pigeon_client::start_folder;
 use pigeon_sdk::{OpenedAccount, UnfinishedState};
 use pigeon_test_support::child_test::run_child_test;
 
@@ -90,9 +91,15 @@ fn block_on<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+/// The environment of the library without a key store: a profile of these tests
+/// leaves no item in the one of the user.
+fn no_key_store() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().without_key_store()
+}
+
 /// A backend for the profile folder `dir`.
 fn start(dir: &Path) -> SdkFirstRunBackend {
-    match SdkFirstRunBackend::start(dir.to_path_buf()) {
+    match SdkFirstRunBackend::start_with_environment(dir.to_path_buf(), no_key_store) {
         Ok(backend) => backend,
         Err(error) => panic!("the backend does not start: {error}"),
     }
@@ -694,6 +701,73 @@ fn put_the_database_back_to_its_staging_name(dir: &Path) {
     }
 }
 
+/// Gives the key file in `dir` the second name that its creation leaves when
+/// the temporary was not removed.
+fn leave_the_temporary_of_the_key_file(dir: &Path) {
+    let key_file = dir.join(format!("{PROFILE_DATABASE_FILE}.rootkey"));
+    let temporary = dir.join(format!("{PROFILE_DATABASE_FILE}.rootkey.tmp-0"));
+    if let Err(error) = pigeon_test_support::files::hard_link(&key_file, &temporary) {
+        panic!("the key file gets no second name: {error}");
+    }
+}
+
+/// The folder `dir`, judged and held as a start of the app does it.
+fn judged_and_held(dir: &Path) -> start_folder::StartFolder {
+    match start_folder::open(dir) {
+        Ok(held) => held,
+        Err(refusal) => panic!("the start was refused: {refusal:?}"),
+    }
+}
+
+/// The account number that the account in `dir` shows, opened the way the app
+/// starts: the folder is judged and held first.
+fn number_after_a_start(dir: &Path) -> String {
+    let held = judged_and_held(dir);
+    let backend = start(held.path());
+    let number = match unlock_with(&backend, PASSWORD, UnlockPolicy::Checked) {
+        Ok(unlocked) => unlocked.account_number.text().to_owned(),
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    };
+    backend.shut_down();
+    number
+}
+
+#[test]
+fn an_account_whose_key_file_kept_its_temporary_opens_whole_at_the_next_start() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let number = number_after_a_start(dir.path());
+    leave_the_temporary_of_the_key_file(dir.path());
+
+    assert_eq!(number_after_a_start(dir.path()), number);
+}
+
+/// The database gets its place only after the temporary went, so a setup that
+/// ended between the two made no account. The start is not refused, and the
+/// person can make the account.
+#[test]
+fn a_setup_that_ended_before_its_temporary_went_does_not_block_a_new_one() {
+    let dir = folder();
+    make_account(dir.path());
+    put_the_database_back_to_its_staging_name(dir.path());
+    leave_the_temporary_of_the_key_file(dir.path());
+
+    let held = judged_and_held(dir.path());
+    let backend = start(held.path());
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::IncompleteCreation)
+    );
+    backend.shut_down();
+    drop(held);
+
+    make_account(dir.path());
+    let held = judged_and_held(dir.path());
+    let backend = start(held.path());
+    unlock_never_signed(&backend);
+    backend.shut_down();
+}
+
 /// Makes an account in `dir` under [`PASSWORD`] and stops its backend, as a
 /// person who made the account and closed the app before any node took it: it
 /// is never signed. Gives its protection.
@@ -735,7 +809,7 @@ fn unfinished_state(dir: &Path) -> Option<UnfinishedState> {
     let opened = OpenedAccount::open_in(
         &dir.join(PROFILE_DATABASE_FILE),
         PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
+        &no_key_store(),
         None,
     );
     match opened {
@@ -825,8 +899,12 @@ fn start_over(
     directories: &MemoryDirectories,
     clock: Arc<dyn Clock>,
 ) -> SdkFirstRunBackend {
-    match SdkFirstRunBackend::start_with_directories(dir.to_path_buf(), directories.clone(), clock)
-    {
+    match SdkFirstRunBackend::start_with_directories(
+        dir.to_path_buf(),
+        no_key_store,
+        directories.clone(),
+        clock,
+    ) {
         Ok(backend) => backend,
         Err(error) => panic!("the backend does not start: {error}"),
     }
@@ -1200,7 +1278,7 @@ fn no_raise() -> ProfileEnvironment {
 /// A backend whose unlock never writes the key file again, for a test that
 /// compares the files before and after an unlock.
 fn start_with_no_raise(dir: &Path) -> SdkFirstRunBackend {
-    match SdkFirstRunBackend::start_with_unlock_environment(dir.to_path_buf(), no_raise) {
+    match SdkFirstRunBackend::start_with_environment(dir.to_path_buf(), no_raise) {
         Ok(backend) => backend,
         Err(error) => panic!("the backend does not start: {error}"),
     }
@@ -1314,7 +1392,7 @@ fn try_anyway_has_no_effect_after_a_refusal_that_is_not_for_memory() {
 /// the derivation needs.
 const FREE_BYTES: u64 = 100 << 20;
 
-/// The environment of an unlock on a computer with [`FREE_BYTES`] free.
+/// The environment on a computer with [`FREE_BYTES`] free, without a key store.
 fn short_memory() -> ProfileEnvironment {
     memory_of(FREE_BYTES)
 }
@@ -1329,11 +1407,12 @@ fn memory_of(available: u64) -> ProfileEnvironment {
         Box::new(FixedMemory(reading)),
         Box::new(ManualMonotonicClock::stopped()),
     )
+    .without_key_store()
 }
 
 /// A backend whose unlock sees [`FREE_BYTES`] of free memory.
 fn start_short_of_memory(dir: &Path) -> SdkFirstRunBackend {
-    match SdkFirstRunBackend::start_with_unlock_environment(dir.to_path_buf(), short_memory) {
+    match SdkFirstRunBackend::start_with_environment(dir.to_path_buf(), short_memory) {
         Ok(backend) => backend,
         Err(error) => panic!("the backend does not start: {error}"),
     }

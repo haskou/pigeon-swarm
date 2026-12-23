@@ -59,7 +59,7 @@ fn the_per_device_cap_refuses_the_next_copy_and_keeps_the_queued_ones() {
         Err(full(CapKind::Device))
     );
     assert_eq!(queued_rows(&profile.database), 16);
-    let oldest = head_of_line(&profile.database, &device)
+    let oldest = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();

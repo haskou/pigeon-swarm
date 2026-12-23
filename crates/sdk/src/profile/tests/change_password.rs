@@ -20,6 +20,7 @@ use crate::profile::PasswordRefusal;
 
 use super::super::{
     key_protection::KeyStoreClass,
+    password_change::ChangeFailure,
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::helpers::kind_on_disk;
@@ -60,7 +61,7 @@ fn t1_profile(path: &Path) -> (Profile, CountingKeyStore) {
 
 fn change_on(
     store: &CountingKeyStore,
-    profile: &mut Profile,
+    profile: &Profile,
     current: &str,
     new: &str,
 ) -> Result<(), ProfileError> {
@@ -106,7 +107,7 @@ fn is_wrong_password_or_factor(result: &Result<Profile, ProfileError>) -> bool {
 fn a_changed_password_opens_the_profile_with_the_new_password() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
+    let profile = t2_profile(&path);
     let first_key = public_key_of(&profile);
 
     profile
@@ -132,7 +133,7 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
 fn a_changed_password_refuses_the_old_password() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
+    let profile = t2_profile(&path);
 
     profile
         .change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes())
@@ -213,7 +214,7 @@ fn a_refused_change_changes_nothing() {
     {
         let directory = tempfile::tempdir().unwrap();
         let path = database_path(&directory);
-        let mut profile = t2_profile(&path);
+        let profile = t2_profile(&path);
         let before = files_of(directory.path());
 
         let refused = profile.change_password(current, new);
@@ -243,16 +244,18 @@ fn a_refused_change_changes_nothing() {
 fn a_failed_key_file_write_keeps_the_old_password_valid() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
+    let profile = t2_profile(&path);
     let before = files_of(directory.path());
     let failing = Forwarding(WritesFail::new(true));
 
-    let failed = profile.change_password_in(
-        PASSWORD.as_bytes(),
-        NEW_PASSWORD.as_bytes(),
-        &failing,
-        &Environment::without_raise(),
-    );
+    let failed = profile
+        .change_password_in(
+            PASSWORD.as_bytes(),
+            NEW_PASSWORD.as_bytes(),
+            &failing,
+            &Environment::without_raise(),
+        )
+        .map_err(ChangeFailure::into_error);
 
     assert!(
         matches!(
@@ -282,14 +285,14 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
 fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     assert_eq!(kind_on_disk(&path), T1_KIND);
     let locator_before = std::fs::read(sibling(&path, T1_LOCATOR)).unwrap();
     let key_file_before = std::fs::read(sibling(&path, KEY_FILE)).unwrap();
     let items_before = store.item_names();
     let reads_before = store.count(is_raw_output);
 
-    change_on(&store, &mut profile, PASSWORD, NEW_PASSWORD).unwrap();
+    change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
 
     assert_eq!(kind_on_disk(&path), T1_KIND, "the tier does not change");
     assert_eq!(
@@ -316,9 +319,9 @@ fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator(
 fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let first_key = public_key_of(&profile);
-    change_on(&store, &mut profile, PASSWORD, NEW_PASSWORD).unwrap();
+    change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
     drop(profile);
 
     let reopened = open_with(&store, &path, NEW_PASSWORD).unwrap();
@@ -333,10 +336,10 @@ fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
 fn a_t1_change_with_a_wrong_password_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let before = files_of(directory.path());
 
-    let refused = change_on(&store, &mut profile, "not the password", NEW_PASSWORD);
+    let refused = change_on(&store, &profile, "not the password", NEW_PASSWORD);
 
     assert!(matches!(
         refused,
@@ -352,12 +355,12 @@ fn a_t1_change_with_a_wrong_password_changes_nothing() {
 fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong_password() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let name = store.item_names().remove(0);
     store.overwrite_item(&name, [0x5a; 32]);
     let before = files_of(directory.path());
 
-    let refused = change_on(&store, &mut profile, PASSWORD, NEW_PASSWORD);
+    let refused = change_on(&store, &profile, PASSWORD, NEW_PASSWORD);
 
     assert!(matches!(
         refused,
@@ -373,13 +376,13 @@ fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong
 fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let before = files_of(directory.path());
     let mut locked = Script::present();
     locked.read_back = Some(LOCKED);
     store.set_script(locked);
 
-    let refused = change_on(&store, &mut profile, PASSWORD, NEW_PASSWORD).unwrap_err();
+    let refused = change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap_err();
 
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
     assert_eq!(files_of(directory.path()), before);
@@ -390,13 +393,13 @@ fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry()
 fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let before = files_of(directory.path());
     let mut lost = Script::present();
     lost.read_back = Some(FactorSourceError::KeyLost(KeyLossReason::KeyMissing));
     store.set_script(lost);
 
-    let refused = change_on(&store, &mut profile, PASSWORD, NEW_PASSWORD).unwrap_err();
+    let refused = change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap_err();
 
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::KeyLost));
     assert_eq!(files_of(directory.path()), before);
@@ -407,10 +410,10 @@ fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
 fn a_changed_password_with_a_character_it_cannot_hold_names_where_and_asks_no_store() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let calls_before = store.calls();
 
-    let refused = change_on(&store, &mut profile, PASSWORD, "a new \u{E000} passphrase");
+    let refused = change_on(&store, &profile, PASSWORD, "a new \u{E000} passphrase");
 
     let error = refused.err().unwrap();
     assert_eq!(
@@ -424,10 +427,10 @@ fn a_changed_password_with_a_character_it_cannot_hold_names_where_and_asks_no_st
 fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let calls_before = store.calls();
 
-    let refused = change_on(&store, &mut profile, PASSWORD, "");
+    let refused = change_on(&store, &profile, PASSWORD, "");
 
     assert!(matches!(
         refused,
@@ -443,7 +446,7 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 fn a_t1_current_password_that_is_not_utf8_asks_the_store_nothing_and_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let (mut profile, store) = t1_profile(&path);
+    let (profile, store) = t1_profile(&path);
     let before = files_of(directory.path());
     let calls_before = store.calls();
 

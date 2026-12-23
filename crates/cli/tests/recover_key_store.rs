@@ -41,9 +41,10 @@ use notice_support::{OneDevice, account_with_one_device};
 
 /// The environment `notice_support` makes and opens its profiles in here: the
 /// one of the default entries, at the product cost, because the binary these
-/// tests spawn is a product build and refuses a key file at the test cost.
+/// tests spawn is a product build and refuses a key file at the test cost. The
+/// key store is the real one of the stage: it is the subject of these tests.
 fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironment {
-    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open()
+    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().with_real_key_store()
 }
 
 /// The password of the recovered profile; the marker lets a test prove that no

@@ -12,12 +12,13 @@ use crate::history::pointer::Pointer;
 use crate::history::states::{RowDelivery, states_of_rows};
 use crate::message_requests::RequestHead;
 use crate::message_requests::tests::fixtures::Stranger;
+use crate::outbox::PruneRun;
 use crate::{contact_removal, correspondents, message_requests};
 
 /// Stores the contact of `person` and accepts it as a correspondent: a conversation of the list.
 fn store(database: &Database, person: &Stranger) {
     store_contact(database, &person.account, None, &person.contact()).unwrap();
-    correspondents::add(database, &person.account).unwrap();
+    correspondents::add_for_a_test(database, &person.account).unwrap();
 }
 
 fn list(database: &Database, start: usize, size: usize) -> ConversationList {
@@ -308,7 +309,7 @@ fn an_open_message_request_is_not_listed_and_is_listed_once_it_is_accepted() {
     assert_eq!(accounts(&before), [friend.account]);
     assert_eq!(before.order(), [*friend.account.as_bytes()]);
 
-    correspondents::add(database, &stranger.account).unwrap();
+    correspondents::add_for_a_test(database, &stranger.account).unwrap();
 
     let after = list(database, 0, 16);
     assert_eq!(accounts(&after), [stranger.account, friend.account]);
@@ -556,8 +557,7 @@ fn a_prune_keeps_the_time_and_the_newest_row_of_the_conversation() {
             prune_chunk_in(
                 transaction,
                 &person.account,
-                &OutboxSettings::default(),
-                1_800_000_000,
+                &mut PruneRun::new(OutboxSettings::default(), 1_800_000_000),
             )
         })
         .unwrap();

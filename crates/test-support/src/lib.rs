@@ -8,8 +8,10 @@
 //! nothing and no member names it outside `[dev-dependencies]` (ADR 0004
 //! section 9), so no product build contains it. [`child_test`] runs one test
 //! of the calling binary again in a child process; [`trybuild`] holds the
-//! error-code rule of the compile-fail harnesses.
+//! error-code rule of the compile-fail harnesses; [`login_keychain`] holds the
+//! rule that keeps a test out of the login keychain of a person.
 
 pub mod child_test;
 pub mod files;
+pub mod login_keychain;
 pub mod trybuild;

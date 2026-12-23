@@ -7,8 +7,8 @@
 //! item 4), checks the random generator and refuses `SSLKEYLOGFILE`
 //! ([`refuse_key_log_env`]), in this order, through [`secure_process`].
 //!
-//! Every native target but Linux is refused before any profile file is
-//! created or read ([`target_gate`]).
+//! Every native target but Linux and macOS is refused before any profile file
+//! is created or read ([`target_gate`]).
 //!
 //! Fixed-length secret buffers live in locked memory, out of core dumps on
 //! Linux, through [`locked_memory`] (ADR 0001 section 2.7.1 rule 11).

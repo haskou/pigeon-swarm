@@ -37,25 +37,28 @@ const FORMAT_ACCEPTED: u8 = 1;
 /// The whole value of an accepted correspondent's record.
 const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
 
-/// Adds `account_id` to the accepted correspondents. Adding an account that
-/// is already in the set changes nothing and succeeds.
+/// As [`add_in`], in a transaction of its own and with no check of the trust record: for tests
+/// only, because a user action accepts an account through the rule of the SDK.
+///
+/// # Errors
+///
+/// As [`add_in`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn add_for_a_test(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
+    database.transaction(|transaction| add_in(transaction, account_id))
+}
+
+/// Adds `account_id` to the accepted correspondents with the other writes of the
+/// [`Transaction`], or not at all. Adding an account that is already in the set changes nothing
+/// and succeeds. It reads no trust record: the caller applies the rule of an acceptance in the
+/// same transaction (ADR 0021 section 2.5).
 ///
 /// # Errors
 ///
 /// [`ContactError::CorrespondentMalformed`] when the stored record of the account
 /// is not the one this module writes (it is not overwritten);
 /// [`StoreError::BackendFault`].
-pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
-    database.transaction(|transaction| add_in(transaction, account_id))
-}
-
-/// As [`add`], inside a [`Transaction`]: the account is added with the other
-/// writes of the transaction or not at all (a contact stored by a user action
-/// and its acceptance commit together).
-///
-/// # Errors
-///
-/// As [`add`].
 pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
     add_with_requests_removed(transaction, account_id.as_bytes())
 }
@@ -69,7 +72,7 @@ pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(
 ///
 /// # Errors
 ///
-/// As [`add`].
+/// As [`add_in`].
 pub fn add_carried_in(
     transaction: &Transaction<'_>,
     account_id: &[u8; ACCOUNT_ID_LEN],

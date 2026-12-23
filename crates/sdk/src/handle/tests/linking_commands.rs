@@ -14,7 +14,7 @@ use crate::{
     error::SdkError,
     handle::{CheckCodeText, HandleError, LinkConfirmation},
     linking::{LinkingError, SendError},
-    test_seed::permanent_key,
+    test_support::seed::permanent_key,
 };
 
 fn in_progress(error: &HandleError) -> bool {

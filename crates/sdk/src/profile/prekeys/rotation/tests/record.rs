@@ -60,7 +60,7 @@ async fn a_retired_pair_held_without_its_record_is_a_typed_error_and_nothing_is_
         .unwrap()
         .unwrap();
     let mut rotated = held_of(&device.profile).unwrap();
-    let identity = crate::test_seed::from_provisioning(super::seed_bytes())
+    let identity = crate::test_support::seed::from_provisioning(super::seed_bytes())
         .unwrap()
         .identity()
         .unwrap();

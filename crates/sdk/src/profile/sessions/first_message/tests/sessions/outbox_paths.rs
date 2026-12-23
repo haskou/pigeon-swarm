@@ -468,6 +468,8 @@ pub(super) struct OwnPost(Arc<std::sync::Mutex<Post>>);
 #[derive(Default)]
 struct Post {
     blobs: Vec<Vec<u8>>,
+    /// What the mailbox holds after the next answered read.
+    arrives: Option<Vec<Vec<u8>>>,
     mode: PostMode,
 }
 
@@ -488,15 +490,23 @@ impl OwnPost {
         self.0.lock().unwrap().blobs = blobs;
     }
 
+    /// `blobs` arrive in the mailbox right after its next answered read.
+    pub(super) fn arrive_after_a_read(&self, blobs: Vec<Vec<u8>>) {
+        self.0.lock().unwrap().arrives = Some(blobs);
+    }
+
     pub(super) fn set_mode(&self, mode: PostMode) {
         self.0.lock().unwrap().mode = mode;
     }
 
     /// The answer of one read; `None` for a read that never ends.
     fn answer(&self) -> Option<Result<Vec<Vec<u8>>, TransportError>> {
-        let post = self.0.lock().unwrap();
+        let mut post = self.0.lock().unwrap();
         match post.mode {
-            PostMode::Answers => Some(Ok(post.blobs.clone())),
+            PostMode::Answers => {
+                let next = post.arrives.take().unwrap_or_else(|| post.blobs.clone());
+                Some(Ok(std::mem::replace(&mut post.blobs, next)))
+            }
             PostMode::Refuses => Some(Err(TransportError::TimedOut)),
             PostMode::Hangs => None,
         }
@@ -537,6 +547,17 @@ impl NodeConnector for Watched {
     }
 }
 
+thread_local! {
+    /// What runs when a connection to the directory opens: another handle that writes while a
+    /// node is asked. Empty unless a test sets it.
+    static BEFORE_DIRECTORY: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Sets the directory hook of this test until the returned guard is dropped.
+pub(super) fn set_before_directory(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_DIRECTORY, Box::new(hook))
+}
+
 impl DirectoryConnector for Watched {
     type Node = SharedDirectory;
 
@@ -544,6 +565,7 @@ impl DirectoryConnector for Watched {
         &self,
         address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
+        hook_slot::run(&BEFORE_DIRECTORY, |hook| hook());
         let connecting = self.node.connect_directory(address);
         let budget = self
             .directory_budget
@@ -677,7 +699,7 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
     }
 }
 
-const DENIED: TransportError = TransportError::Rejected(ErrorCode::Denied);
+pub(super) const DENIED: TransportError = TransportError::Rejected(ErrorCode::Denied);
 
 #[tokio::test]
 async fn a_denied_put_reads_the_own_mailbox_once_and_a_grant_that_did_not_change_is_not_tried_again()

@@ -51,10 +51,11 @@ fn blocked_on_stdin() -> (Child, tempfile::TempDir) {
     {
         let _lock = exclusive_memory_lock();
         drop(
-            pigeon_sdk::Profile::open_or_create(
+            pigeon_sdk::Profile::open_or_create_in(
                 &profile,
                 PASSWORD.as_bytes(),
                 pigeon_crypto::mothers::provisioning_a(),
+                &pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store(),
             )
             .unwrap(),
         );

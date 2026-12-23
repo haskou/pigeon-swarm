@@ -5,8 +5,9 @@
 //! 2.3).
 //!
 //! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
-//! every constructor takes it from [`T1Store::of_this_target`], which takes no
-//! argument, so no caller or integration test can hand a profile another store.
+//! every constructor takes it from [`T1Store::of_this_target`]. Only the
+//! `test-support` calls of [`ProfileEnvironment`] make it absent, and no product
+//! build has them.
 //! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
 //! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
 //! its public name for every entry of a profile. The clock is
@@ -37,6 +38,22 @@ use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
 use pigeon_key_protection::{ports::Ports, t1_store::T1Store};
 
+/// How the environments of a profile get their T1 store. A profile keeps the
+/// value of its environment for its whole life, its deletion included (ADR 0008
+/// section 2.13 rule (a)).
+#[derive(Clone, Copy)]
+pub(crate) struct KeyStoreOf(fn() -> T1Store);
+
+impl KeyStoreOf {
+    /// The store of this target: the only value a product build can name.
+    pub(crate) const THIS_TARGET: Self = Self(os_keychain_of_this_build);
+
+    /// The store.
+    pub(crate) fn make(self) -> T1Store {
+        (self.0)()
+    }
+}
+
 /// The platform side of the unlock chain: memory reading, a monotonic clock and
 /// the one raise attempt of this process (ADR 0002 section 2.5). The password
 /// rule is [`PasswordRule::Mandatory`]: every wrap this client writes or reads
@@ -54,9 +71,12 @@ pub(crate) struct Environment {
     timer: Arc<dyn Timer>,
     /// The one raise attempt of this process ([`gate_of_this_build`]).
     gate: &'static UpgradeGate,
-    /// The T1 store of this target (see the module documentation): never a
-    /// parameter of a constructor.
+    /// The T1 store that `key_store` made (see the module documentation): never
+    /// a parameter of a constructor.
     os_keychain: T1Store,
+    /// Where `os_keychain` came from, for the profile to keep: both have one
+    /// setter, [`Environment::with_key_store`], so they cannot differ.
+    key_store: KeyStoreOf,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
     /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
@@ -132,7 +152,8 @@ impl Environment {
             wall_clock: Arc::new(SystemClock),
             timer: Arc::new(TokioTimer),
             gate: gate_of_this_build(),
-            os_keychain: os_keychain_of_this_build(),
+            os_keychain: KeyStoreOf::THIS_TARGET.make(),
+            key_store: KeyStoreOf::THIS_TARGET,
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: CryptoUnlockBudget::DEFAULT,
             linking_clocks: None,
@@ -196,6 +217,19 @@ impl Environment {
     pub(crate) const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
         self.kdf_cost = cost;
         self
+    }
+
+    /// This environment with the T1 store that `key_store` makes: the one setter
+    /// of the store and of where it came from.
+    pub(crate) fn with_key_store(mut self, key_store: KeyStoreOf) -> Self {
+        self.os_keychain = key_store.make();
+        self.key_store = key_store;
+        self
+    }
+
+    /// Where the T1 store of this environment comes from.
+    pub(crate) const fn key_store(&self) -> KeyStoreOf {
+        self.key_store
     }
 
     /// The Argon2id cost policy of this environment: the one the key files of
@@ -309,6 +343,8 @@ const _: fn(Environment, CryptoUnlockBudget) -> Environment = Environment::with_
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
+const _: fn(Environment, KeyStoreOf) -> Environment = Environment::with_key_store;
+const _: fn(KeyStoreOf) -> fn() -> T1Store = |KeyStoreOf(make)| make;
 const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
     Environment::with_linking_clocks;
 const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;

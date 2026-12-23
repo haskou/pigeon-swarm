@@ -31,15 +31,16 @@ use crate::{
 };
 
 /// The password of the profile of `Scene`: the open below fails loudly if it ever changes.
-const SCENE_PASSWORD: &[u8] = b"own observation test password";
+pub(super) const SCENE_PASSWORD: &[u8] = b"own observation test password";
 
 /// The longest interval of the re-check (ADR 0027 O1: 45 minutes) and one minute more.
-const PAST_EVERY_INTERVAL: Duration = Duration::from_mins(46);
+pub(super) const PAST_EVERY_INTERVAL: Duration = Duration::from_mins(46);
 
-/// A profile on disk with its first records, and a list that revokes its own key.
+/// A profile on disk with its first records, and the list that its directory serves to the
+/// re-check: the list of `removal` revokes its own key.
 pub(super) struct Removal {
     _directory: tempfile::TempDir,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     list: Vec<u8>,
     account: AccountId,
 }
@@ -50,26 +51,32 @@ pub(super) fn removal() -> Removal {
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();
     devices.revoke(&scene.own_key()).unwrap();
-    let (list, account) = (scene.list(2, &devices), scene.account_id());
-    let Scene {
-        directory,
-        path,
-        profile,
-        ..
-    } = scene;
-    drop(profile);
-    Removal {
-        _directory: directory,
-        path,
-        list,
-        account,
-    }
+    let list = scene.list(2, &devices);
+    Removal::serving(scene, list)
 }
 
 impl Removal {
     /// Has the directory of `script` serve the list that removes this device.
     pub(super) fn serve_on(&self, script: &Script) {
         script.serve_list(self.list.clone());
+    }
+
+    /// The profile of `scene`, closed, with `list` as the list that its directory serves.
+    pub(super) fn serving(scene: Scene, list: Vec<u8>) -> Self {
+        let account = scene.account_id();
+        let Scene {
+            directory,
+            path,
+            profile,
+            ..
+        } = scene;
+        drop(profile);
+        Self {
+            _directory: directory,
+            path,
+            list,
+            account,
+        }
     }
 
     /// The opener of the profile with `monotonic` as the clock the re-check is timed on.
@@ -95,10 +102,19 @@ impl Removal {
     /// A handle on a paused runtime with one receiver in `public` and the re-check started. Its
     /// first check failed, because no directory connection is served yet; from here on the
     /// directory serves the removing list.
-    async fn running(
+    pub(super) async fn running(
         &self,
         script: &Arc<Script>,
         monotonic: &ManualMonotonicClock,
+    ) -> (Handle, ReceiverId) {
+        self.running_with(script, self.opener(monotonic)).await
+    }
+
+    /// As [`Removal::running`], with `open` as the opener of the profile.
+    pub(super) async fn running_with(
+        &self,
+        script: &Arc<Script>,
+        open: impl FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
     ) -> (Handle, ReceiverId) {
         let mut paused = runtime();
         paused.start_paused(true);
@@ -107,7 +123,7 @@ impl Removal {
             HandleLimits::default(),
             Arc::new(SystemClock),
             Net(Arc::clone(script)),
-            self.opener(monotonic),
+            open,
         )
         .await
         .unwrap();
@@ -184,7 +200,7 @@ async fn the_messenger_refuses_a_removed_device() -> SdkError {
     refused
 }
 
-fn connections(script: &Script) -> [usize; 3] {
+pub(super) fn connections(script: &Script) -> [usize; 3] {
     [
         Script::count(&script.own_connects),
         Script::count(&script.outbound_connects),

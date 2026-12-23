@@ -20,7 +20,7 @@ fn flood(bob: &Bob, count: usize) -> Vec<Sender> {
 }
 
 fn accept(bob: &Receiver, from: &Sender) {
-    correspondents::add(&bob.profile.database, &from.account_id()).unwrap();
+    correspondents::add_for_a_test(&bob.profile.database, &from.account_id()).unwrap();
 }
 
 #[test]

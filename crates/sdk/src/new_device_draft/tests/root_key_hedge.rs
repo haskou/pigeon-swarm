@@ -16,7 +16,7 @@ const CHILD_TEST: &str = "new_device_draft::tests::root_key_hedge::child";
 
 fn drafter(wall_clock: pigeon_platform::clock::WallClock) -> MemoryDrafter {
     MemoryDrafter::new(
-        crate::test_seed::NEW_DEVICE_PASSWORD,
+        crate::test_support::seed::NEW_DEVICE_PASSWORD,
         ProfileEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),

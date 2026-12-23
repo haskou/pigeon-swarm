@@ -14,6 +14,9 @@ use pigeon_platform::{
 use super::{Environment, UnlockBudget};
 use crate::profile::key_protection::FirstRunChoice;
 
+#[cfg(feature = "test-support")]
+mod test_support;
+
 /// The one `Environment` of a profile under a public name, for the key
 /// derivation of a new device's draft (ADR 0025 section 2.8.5) and every entry
 /// of a profile, so the two unlock chains cannot drift apart. Each setter takes
@@ -23,6 +26,8 @@ pub struct ProfileEnvironment(Environment);
 
 impl ProfileEnvironment {
     /// The real memory reading and the suspend-counting clock of this process.
+    /// It uses the key store of this computer, in a test too. A test takes
+    /// `test_cost()` or `without_key_store()`.
     #[must_use]
     pub fn system() -> Self {
         Self(Environment::system())
@@ -31,6 +36,8 @@ impl ProfileEnvironment {
     /// The environment of the default entries of a profile: the default unlock
     /// budget, a first run that follows the selection, the platform clocks and
     /// the Argon2id cost of the build (the production cost but in unit tests).
+    /// It uses the key store of this computer, in a test too. A test takes
+    /// `test_cost()` or `without_key_store()`.
     #[must_use]
     pub fn for_open() -> Self {
         Self(Environment::for_open())
@@ -38,23 +45,11 @@ impl ProfileEnvironment {
 
     /// An environment over the given ports, sharing the one raise attempt of this
     /// process (a test passes a memory reading that never allows a raise).
+    /// It uses the key store of this computer, in a test too. A test takes
+    /// `test_cost()` or `without_key_store()`.
     #[must_use]
     pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self(Environment::with_ports(memory, clock))
-    }
-
-    /// This environment at the test Argon2id cost; a profile opened or created
-    /// in it uses that cost for its whole life. The only change is the cost:
-    /// the derivation is the real Argon2id. No product build has this method
-    /// (ADR 0002 section 2.3): it exists only with the `test-support` feature.
-    #[cfg(feature = "test-support")]
-    #[inline(never)]
-    #[must_use]
-    pub fn test_cost(self) -> Self {
-        Self(
-            self.0
-                .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
-        )
     }
 
     /// This environment with `budget` as the unlock time budget of the raise of

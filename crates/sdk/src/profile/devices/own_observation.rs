@@ -38,6 +38,7 @@ use pigeon_crypto::{
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Transaction,
+    error::StoreError,
     offered_keys::OfferedKeys,
     own_device_notices::{self, ChangeId as StoreChangeId},
 };
@@ -55,6 +56,10 @@ pub use self::notices::{
     StoredNotice,
 };
 pub use self::queries::AnswerError;
+#[cfg(test)]
+use self::read_back_hook::before_read_back;
+#[cfg(test)]
+pub(crate) use self::read_back_hook::set_before_read_back;
 use crate::profile::Profile;
 use crate::{
     error::{RecordCause, SdkError},
@@ -69,6 +74,8 @@ mod events;
 mod intended_check;
 mod notices;
 mod queries;
+#[cfg(test)]
+mod read_back_hook;
 mod rotation_join;
 
 /// A keep of bytes that no gated operation signed through the keep path (ADR
@@ -289,20 +296,22 @@ impl Profile {
         })
     }
 
-    /// Queues the event of the notices a commit raised. Called after the
-    /// commit, never inside it (ADR 0027 section 2.5). A notice that cannot be
-    /// read back stays in the store and is reported at the next unlock.
+    /// Wakes the owned handle and, when a stream was taken, queues the event of
+    /// the notices a commit raised. Called after the commit, never inside it (ADR 0027 section
+    /// 2.5). The wake comes first and does not depend on the read-back: the
+    /// notices are stored, so a front end that is told to list them finds them
+    /// even when the read for the event fails: the notice stays in the store and
+    /// is reported when a stream is taken.
     pub(in crate::profile) fn report(&self, change: Option<StoreChangeId>) {
         let Some(change_id) = change else {
             return;
         };
-        match own_device_notices::notices(&self.database) {
-            Ok(all) => {
-                let notices: Vec<StoredNotice> = all
-                    .iter()
-                    .filter(|notice| notice.change_id() == change_id)
-                    .map(StoredNotice::from_store)
-                    .collect();
+        self.events.wake();
+        if !self.events.is_taken() {
+            return;
+        }
+        match self.read_back(change_id) {
+            Ok(notices) => {
                 self.events.emit(OwnDeviceEvent::OwnDeviceListNotice {
                     change_id: ChangeId::from_store(change_id),
                     notices,
@@ -312,6 +321,19 @@ impl Profile {
                 tracing::warn!(error = %chain_text(&error), "raised notices could not be read back for the event");
             }
         }
+    }
+
+    /// The notices of `change_id` as the store holds them now, in ascending notice id
+    /// order.
+    fn read_back(&self, change_id: StoreChangeId) -> Result<Vec<StoredNotice>, StoreError> {
+        if let Some(fault) = before_read_back() {
+            return Err(fault);
+        }
+        Ok(own_device_notices::notices(&self.database)?
+            .iter()
+            .filter(|notice| notice.change_id() == change_id)
+            .map(StoredNotice::from_store)
+            .collect())
     }
 }
 
@@ -343,6 +365,12 @@ fn check_anchor_key(
             RecordError::InvalidKey,
         )))
     }
+}
+
+/// Nothing runs before the read-back of a report in a product build.
+#[cfg(not(test))]
+const fn before_read_back() -> Option<StoreError> {
+    None
 }
 
 #[cfg(test)]

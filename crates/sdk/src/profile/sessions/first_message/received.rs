@@ -163,10 +163,10 @@ impl Profile {
     /// message a duplicate: nothing is stored or handed out, and
     /// [`ShownBefore`] carries the acknowledgement the copy is owed.
     ///
-    /// An acknowledgement the message carries ends the copy it names only when
-    /// that copy awaits it under the address of the device the open bound
-    /// (`Profile::acknowledge_copy`); it is never shown or written to the
-    /// history. A store that cannot write the move leaves the copy awaiting.
+    /// An acknowledgement the message carries ends the copy it names only when that copy awaits
+    /// it, or was sealed again and is still queued, under the address of the device the open bound
+    /// (`Profile::acknowledge_copy`); it is never shown or written to the history. A store that
+    /// cannot write the move leaves the copy awaiting.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,

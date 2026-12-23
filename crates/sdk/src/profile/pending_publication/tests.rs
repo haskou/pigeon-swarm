@@ -62,7 +62,7 @@ impl Disk {
         let opened = Profile::open_in(
             &directory.path().join("profile.db"),
             PASSWORD,
-            &crate::test_seed::from_provisioning(SEED).unwrap(),
+            &crate::test_support::seed::from_provisioning(SEED).unwrap(),
             &PlatformFiles,
             &Environment::for_open().with_wall_clock(clock.wall_clock()),
         );
@@ -83,7 +83,7 @@ pub(super) fn publication_at(
     bundle_version: u64,
     batch_sequence: u64,
 ) -> (PendingPublication, PrivatePrekeys) {
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let identity = seed.identity().unwrap();
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();

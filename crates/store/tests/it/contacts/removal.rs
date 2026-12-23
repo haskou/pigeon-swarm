@@ -129,7 +129,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
         .unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
-    correspondents::add(database, &account).unwrap();
+    correspondents::add_for_a_test(database, &account).unwrap();
     database
         .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
         .unwrap();
@@ -290,7 +290,7 @@ fn an_account_that_is_no_contact_is_refused_with_a_typed_error_and_nothing_is_wr
     let database = &profile.database;
     let (stranger, _) = account_of(BOB_SEED);
     // Records of other families under the account of a stranger stay: only a contact is deleted.
-    correspondents::add(database, &stranger).unwrap();
+    correspondents::add_for_a_test(database, &stranger).unwrap();
     database
         .transaction(|transaction| {
             history::record_sent(

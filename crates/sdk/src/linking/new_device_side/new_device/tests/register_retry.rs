@@ -52,7 +52,7 @@ use crate::{
     registration::retry::RetrySchedule,
 };
 
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
 
 /// No test of this file waits longer: a mutant that sleeps the schedule of an
@@ -71,7 +71,8 @@ const FIVE_MINUTES: RetrySchedule =
 const AN_HOUR: RetrySchedule = RetrySchedule::new(Duration::from_hours(1), Duration::from_hours(1));
 
 fn draft() -> Box<dyn DeviceDraft> {
-    let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
+    let seed =
+        crate::test_support::seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
     MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))

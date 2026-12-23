@@ -19,6 +19,7 @@ mod command;
 mod contact_calls;
 mod contact_list;
 mod conversations;
+mod deletion;
 mod delivery;
 mod error;
 mod history;
@@ -29,9 +30,12 @@ mod linking;
 mod local_contact_name;
 mod local_name_calls;
 mod message_requests;
+mod new_password;
 mod outbox;
+mod own_device_notices;
 mod owner;
 mod paper_check_calls;
+mod password_calls;
 mod payload;
 mod profile_calls;
 mod receivers;
@@ -52,7 +56,7 @@ mod wire;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use pigeon_crypto::clock::Clock;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub use self::contact_list::{ContactListCursor, ContactListPage, ContactRow, ContactTrustState};
 pub use self::conversations::{ConversationListCursor, ConversationPage, ConversationRow};
@@ -77,7 +81,9 @@ pub use self::local_contact_name::{LocalContactName, LocalContactNameError};
 pub use self::message_requests::{
     DeletedMessageRequests, MessageRequestCursor, MessageRequestPage, MessageRequestRow,
 };
+pub use self::new_password::NewPassword;
 pub use self::outbox::{ToSendCursor, ToSendPage, ToSendRow};
+pub use self::own_device_notices::{OwnDeviceChange, OwnDeviceChangeId, OwnDeviceNoticeWake};
 pub use self::paper_check_calls::PaperSeedCheck;
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;
@@ -87,6 +93,7 @@ pub use self::username_status::UsernameStatus;
 use self::{
     call::{Back, Call, Taking},
     command::{Command, Reply},
+    deletion::DeletionRequest,
     delivery::{Handed, Returned, unnamed, unnamed_offer},
     lifecycle::{Shared, lifecycle},
     owner::OwnerParts,
@@ -121,7 +128,12 @@ pub struct Handle {
     commands: mpsc::Sender<Command>,
     /// The way back to the owner thread of what a caller left unread (module `delivery`).
     returns: mpsc::UnboundedSender<Returned>,
+    /// The requests to delete the profile, which do not wait behind the commands.
+    deletions: mpsc::Sender<DeletionRequest>,
     shared: Arc<Shared>,
+    /// The wake of the own-device notices (module `own_device_notices`): it holds no part of the
+    /// owner thread, which it outlives only as a closed signal.
+    wake: watch::Receiver<()>,
 }
 
 impl Handle {
@@ -205,6 +217,7 @@ impl Handle {
         let usernames = limits.resolve_usernames()?;
         let (commands, queue) = mpsc::channel(limits.queue_depth());
         let (returns, returned) = mpsc::unbounded_channel();
+        let (deletions, asked) = deletion::requests();
         let (shared, shutdown, end) = lifecycle();
         // A test of this crate waits, at the end of its `within`, until every owner thread it
         // started was joined, the thread of a spawn it dropped before the answer included.
@@ -217,6 +230,7 @@ impl Handle {
             commands: queue,
             returned,
             shutdown,
+            deletions: asked,
             opened,
             usernames,
         };
@@ -230,10 +244,12 @@ impl Handle {
         end.reap(owner).map_err(HandleError::Spawn)?;
         let shared = Arc::new(shared);
         match opening.await {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(wake)) => Ok(Self {
                 commands,
                 returns,
+                deletions,
                 shared,
+                wake,
             }),
             // The thread is ending: wait for it, so "the profile is not open" is true when the
             // error arrives and a new open of the same file does not find the lock held.
@@ -254,7 +270,9 @@ impl Handle {
     /// it opened is handed to the waiting call, and with none waiting it is dropped with the receiver,
     /// as the library does), a send in progress completes, and a queued command never runs. A
     /// `link_send` whose send began completes too, and the close waits for it, about 12 minutes at
-    /// most (see [`Handle::link_send`]). Every clone may call it; later calls complete at once.
+    /// most (see [`Handle::link_send`]); a change of the password that started completes too, and
+    /// the close waits for its two key derivations. Every clone may call it; later calls complete
+    /// at once.
     ///
     /// # Errors
     /// [`HandleError::ActorPanicked`] when the thread ended by a panic.

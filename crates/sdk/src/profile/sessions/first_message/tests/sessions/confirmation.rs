@@ -40,7 +40,7 @@ pub(super) fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> V
     let identity = alice.account.identity().unwrap();
     let identity_pq = alice.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    test_signing::device_list(&signer, version, devices).unwrap()
+    signing::device_list(&signer, version, devices).unwrap()
 }
 
 /// Alice's list at `version` with her key revoked, and a new device holding her

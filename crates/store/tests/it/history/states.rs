@@ -15,7 +15,7 @@ use pigeon_store::error::{HistoryError, StoreError};
 use pigeon_store::history::{
     self, CopyOfRow, RowCopy, RowDelivery, SentRow, add_sent_copy_in, states_of_rows,
 };
-use pigeon_store::outbox::drop_address_in;
+use pigeon_store::outbox::{PruneRun, drop_address_in};
 
 use super::support::{account_a, delete_conversation};
 use crate::outbox::support::{
@@ -308,7 +308,11 @@ fn a_row_pruned_by_the_retention_is_unknown_and_so_are_its_copies() {
     profile
         .database
         .transaction(|transaction| {
-            history::prune_chunk_in(transaction, &account, &settings(|_| {}), NOW)
+            history::prune_chunk_in(
+                transaction,
+                &account,
+                &mut PruneRun::new(settings(|_| {}), NOW),
+            )
         })
         .unwrap();
 

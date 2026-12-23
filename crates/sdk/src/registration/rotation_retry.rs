@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retry of the `Register` of a rotation: one that a node answers `QUOTA_EXCEEDED` for the
-//! commit bound of its mailbox, or that gets no answer, is sent again on the schedule of
-//! [`retry`](super::retry) and shown as a status (spec section 3.2.1, rows W6 and W7; section
-//! 4.5.3; ADR 0021 sections 2.3 and 4, "Rotation race").
+//! The retry of the `Register` of a rotation: one that no node accepted is sent again on the
+//! schedule of [`retry`](super::retry), whatever ended the attempt, and shown as a status (ADR
+//! 0025 rows W6 and W7; ADR 0021 sections 2.3.1 and 4, "Rotation race").
 //!
 //! The caller drives it, one call per tick of the rotation run, and the injected [`Clock`] is read:
 //! nothing sleeps here. One [`RotationRegisterRetry`] holds the wait of every mailbox of the device
@@ -11,41 +10,43 @@
 //! doubling to 16 min per mailbox, and a clock set back restarts the wait, spec section 4.5.3);
 //! otherwise the newest local version is sent, so the versions made while it waited coalesce (the
 //! commit bound counts commits, ADR 0021 section 2.3). A version signed and failed is sent again as
-//! the same bytes, because a second signature is other bytes that a node holding the first answers
-//! `DENIED`. The retry never gives up: the old write key may still be valid at the node.
+//! the same bytes, also after an attempt that sent nothing, because a second signature is other
+//! bytes that a node holding the first answers `DENIED`. The retry never gives up: the old write
+//! key may still be valid at the node.
 //! Further reasoning: ADR 0021 section 2.15.
 
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
 };
 use pigeon_proto::{identity_records::NetworkId as ProtoNetworkId, mailbox_v1::ErrorCode};
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::{
+    error::{MailboxError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 
 use self::kept_record::{KeptRecord, registers};
 pub use self::status::{PendingRotation, RotationRetryCause};
-use super::{
-    Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule, sign_record,
-};
+use super::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetryWait, sign_record};
 use crate::{
-    error::{SdkError, TransportError},
+    error::{SdkError, StoreCause, TransportError, is_refusal},
     identifiers::NetworkId,
     mailbox_vault::{self, MailboxVault},
     port::OwnMailboxNode,
 };
 
 /// Whether the node already accepted the mailbox, which decides what a
-/// `QUOTA_EXCEEDED` means (spec section 4.5.3, ADR 0021 section 2.3).
+/// failure means (ADR 0021 section 2.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RegisterKind {
     /// A node that already accepted an earlier version of this mailbox (a
-    /// rotation): `QUOTA_EXCEEDED` is the commit bound of the mailbox and the
-    /// `Register` is sent again.
+    /// rotation): it may still accept the old write key, so the `Register` is
+    /// sent again after every failure.
     Replace,
     /// A node that never accepted this mailbox: `QUOTA_EXCEEDED` is the node
     /// being full, which waiting does not mend; it is reported to the caller,
@@ -65,8 +66,8 @@ pub(crate) enum RotationRegisterOutcome {
     /// A node accepted the newest version; the mailbox as it stands after that.
     /// The mailbox no longer has a status.
     Registered(OwnMailbox),
-    /// The call sent the `Register` and it failed in a way that is retried:
-    /// the mailbox has a status and is sent again after the next wait.
+    /// The call sent the `Register` and no node accepted it, in a way that is
+    /// retried: the mailbox has a status and is sent again after the next wait.
     Retrying,
     /// The wait since the last failed `Register` is not over: nothing was sent.
     Waiting,
@@ -80,19 +81,13 @@ enum Unanswered {
     Retrying,
 }
 
-/// A mailbox whose last `Register` failed in a way that is retried.
+/// A mailbox whose last attempt to register failed in a way that is retried.
 struct Failing {
-    /// The record signed for the version that failed, sent again as it is
-    /// while that version is the newest.
-    record: MailboxRegistration,
+    /// The record signed last, sent again as it is while its version is the
+    /// newest. `None` while no attempt came as far as a signature.
+    record: Option<MailboxRegistration>,
     cause: RotationRetryCause,
-    failed_attempts: u32,
-    /// The waits still to come for this mailbox.
-    schedule: RetrySchedule,
-    /// The reading of the device clock at the last failure.
-    failed_at: SystemTime,
-    /// How long to wait after `failed_at` for the next send.
-    wait: Duration,
+    wait: RetryWait,
 }
 
 /// The waits and the status of the rotations of one device, one per mailbox.
@@ -114,24 +109,18 @@ impl RotationRegisterRetry {
     /// `network` to `node` (the class U connection of `node_address`), unless
     /// the wait after its last failure has not passed on `clock`.
     ///
-    /// A `Register` answered `QUOTA_EXCEEDED` (only for `kind` `Replace`) or
-    /// with no answer (`TimedOut`, `Request`) starts or continues the wait: 60 s
-    /// first, doubling for each further failure up to 16 min, never giving up.
-    /// The newest version is read from `vault` at every send, so rotations made
-    /// while it waited coalesce into one `Register`; a version that was signed
-    /// and failed is sent again as the same bytes. Nothing in here rotates a
+    /// For `kind` `Replace` every failure starts or continues the wait: 60 s
+    /// first, doubling up to 16 min, never giving up. Nothing in here rotates a
     /// key, but a `DENIED` takes the rotate-once path of
-    /// [`ensure_registered_with`]. A node that accepted the version is recorded
-    /// with `vault` and ends the status. Every other answer, and
-    /// `QUOTA_EXCEEDED` for `kind` `Insert`, is returned as an error with no
-    /// wait and no status.
+    /// [`ensure_registered_with`]. For `Insert` only no answer waits; every other
+    /// failure is returned as an error with no wait and no status.
     ///
     /// # Errors
-    /// [`SdkError::NoNodeAddress`] when the vault holds no mailbox for
-    /// `network`; [`SdkError::OwnDeviceRemoved`] when the device was removed
-    /// (asked for every send); [`SdkError::RegistrationRefused`] when the node
-    /// refuses the record also after one rotation; [`SdkError::Transport`] for
-    /// an answer that is not retried.
+    /// With no wait: [`SdkError::NoNodeAddress`] when the vault holds no mailbox
+    /// for `network`, [`SdkError::OwnDeviceRemoved`] when the device was removed
+    /// (asked for every send). After the wait of a `Replace` was started: the
+    /// failure of the device itself (a store that fails, a record that cannot be
+    /// signed).
     pub(crate) async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
         &self,
         node: &mut N,
@@ -141,7 +130,10 @@ impl RotationRegisterRetry {
         network: &ProtoNetworkId,
         kind: RegisterKind,
     ) -> Result<RotationRegisterOutcome, SdkError> {
-        let mailbox = mailbox_vault::load_for(vault, network)?.ok_or(SdkError::NoNodeAddress)?;
+        let mailbox = match mailbox_vault::load_for(vault, network) {
+            Ok(mailbox) => mailbox.ok_or(SdkError::NoNodeAddress)?,
+            Err(error) => return self.ended_with(network, kind, None, error.into(), clock),
+        };
         let mut turn = Turn {
             retry: self,
             network,
@@ -150,14 +142,52 @@ impl RotationRegisterRetry {
             first_send: true,
             signed: None,
         };
-        match ensure_registered_with(&mut turn, node, node_address, vault, clock, mailbox).await? {
-            Ensured::Registered(registered) => {
-                self.lock().remove(network);
+        match ensure_registered_with(&mut turn, node, node_address, vault, clock, mailbox).await {
+            Ok(Ensured::Registered(registered)) => {
+                self.end_wait(network);
                 Ok(RotationRegisterOutcome::Registered(registered))
             }
-            Ensured::Stopped(Unanswered::Waiting) => Ok(RotationRegisterOutcome::Waiting),
-            Ensured::Stopped(Unanswered::Retrying) => Ok(RotationRegisterOutcome::Retrying),
+            Ok(Ensured::Stopped(Unanswered::Waiting)) => Ok(RotationRegisterOutcome::Waiting),
+            Ok(Ensured::Stopped(Unanswered::Retrying)) => Ok(RotationRegisterOutcome::Retrying),
+            Err(error) => self.ended_with(network, kind, turn.signed, error, clock),
         }
+    }
+
+    /// The end of a call that no transport failure of a send explains: `error`
+    /// came from the node's second `DENIED`, from another handle that moved the
+    /// mailbox on, or from this device. A `Replace` waits after each of them with
+    /// the record it `signed`; a removed device waits for nothing.
+    ///
+    /// # Errors
+    /// `error` itself, unless the node or another handle is its cause.
+    fn ended_with(
+        &self,
+        network: &ProtoNetworkId,
+        kind: RegisterKind,
+        signed: Option<MailboxRegistration>,
+        error: SdkError,
+        clock: &dyn Clock,
+    ) -> Result<RotationRegisterOutcome, SdkError> {
+        if matches!(kind, RegisterKind::Insert) || matches!(error, SdkError::OwnDeviceRemoved) {
+            return Err(error);
+        }
+        if matches!(
+            error,
+            SdkError::RegistrationRefused
+                | SdkError::Store(StoreCause(StoreError::Mailbox(
+                    MailboxError::OwnMailboxChanged
+                )))
+        ) {
+            self.failed(network, signed, RotationRetryCause::Refused, clock.now());
+            return Ok(RotationRegisterOutcome::Retrying);
+        }
+        self.failed(
+            network,
+            signed,
+            RotationRetryCause::LocalFailure,
+            clock.now(),
+        );
+        Err(error)
     }
 
     /// Whether the mailbox of `network` waits for its next send at `clock`: a
@@ -165,16 +195,9 @@ impl RotationRegisterRetry {
     /// not use. A reading of `clock` before the last failure restarts the wait
     /// from that reading.
     pub(crate) fn is_waiting(&self, network: &ProtoNetworkId, clock: &dyn Clock) -> bool {
-        let now = clock.now();
-        let mut failing = self.lock();
-        let Some(entry) = failing.get_mut(network) else {
-            return false;
-        };
-        // A clock set back: the wait restarts from this reading.
-        entry.failed_at = entry.failed_at.min(now);
-        now.duration_since(entry.failed_at)
-            .unwrap_or(Duration::ZERO)
-            < entry.wait
+        self.lock()
+            .get_mut(network)
+            .is_some_and(|entry| !entry.wait.is_over(clock.now()))
     }
 
     /// The rotations that are waiting for a node to accept their `Register`,
@@ -187,34 +210,58 @@ impl RotationRegisterRetry {
             .map(|(network, entry)| PendingRotation {
                 network: NetworkId::from_proto(network.clone()),
                 cause: entry.cause,
-                failed_attempts: entry.failed_attempts,
+                failed_attempts: entry.wait.failed_attempts(),
             })
             .collect()
     }
 
-    /// Records that `record` failed with `cause` at `now`: the first failure
+    /// Records that an attempt failed with `cause` at `now`: the first failure
     /// of the mailbox starts the schedule, every later one takes the next wait.
+    /// `record` is what the attempt signed; with none, the one kept before stays.
     fn failed(
         &self,
         network: &ProtoNetworkId,
-        record: MailboxRegistration,
+        record: Option<MailboxRegistration>,
         cause: RotationRetryCause,
         now: SystemTime,
     ) {
         let mut failing = self.lock();
-        let entry = failing.entry(network.clone()).or_insert_with(|| Failing {
-            record,
-            cause,
-            failed_attempts: 0,
-            schedule: RetrySchedule::PRODUCTION,
-            failed_at: now,
-            wait: Duration::ZERO,
-        });
-        entry.record = record;
-        entry.cause = cause;
-        entry.failed_attempts = entry.failed_attempts.saturating_add(1);
-        entry.failed_at = now;
-        entry.wait = entry.schedule.next_delay();
+        if let Some(entry) = failing.get_mut(network) {
+            entry.record = record.or(entry.record);
+            entry.cause = cause;
+            entry.wait.failed_again(now);
+        } else {
+            let first = Failing {
+                record,
+                cause,
+                wait: RetryWait::after_first_failure(now),
+            };
+            failing.insert(network.clone(), first);
+        }
+    }
+
+    /// Records an attempt that ended with `cause` before it sent anything (no
+    /// connection to the node): it takes the next wait, and the record signed
+    /// before it is kept.
+    pub(crate) fn failed_with_no_send(
+        &self,
+        network: &ProtoNetworkId,
+        cause: RotationRetryCause,
+        clock: &dyn Clock,
+    ) {
+        self.failed(network, None, cause, clock.now());
+    }
+
+    /// Ends the wait and the status of the mailbox of `network`: its newest
+    /// version is accepted, or no round of it is due.
+    pub(crate) fn end_wait(&self, network: &ProtoNetworkId) {
+        self.lock().remove(network);
+    }
+
+    /// Ends every wait and the status with it: the device was removed and
+    /// registers nothing more.
+    pub(crate) fn end_every_wait(&self) {
+        self.lock().clear();
     }
 
     /// The record to send for the stored version of `mailbox`: the one kept
@@ -232,7 +279,7 @@ impl RotationRegisterRetry {
         let kept = self
             .lock()
             .get(mailbox.network())
-            .map(|entry| entry.record)
+            .and_then(|entry| entry.record)
             .filter(|record| {
                 registers(
                     record,
@@ -244,6 +291,15 @@ impl RotationRegisterRetry {
         match kept {
             Some(record) => Ok(record),
             None => sign_record(mailbox),
+        }
+    }
+
+    /// Keeps `record` as the bytes of the next send of the mailbox of `network`
+    /// while it waits; the cause, the count and the wait stay. A mailbox with no
+    /// wait keeps none.
+    fn keep_for_the_next_send(&self, network: &ProtoNetworkId, record: MailboxRegistration) {
+        if let Some(entry) = self.lock().get_mut(network) {
+            entry.record = Some(record);
         }
     }
 
@@ -269,7 +325,7 @@ impl RotationRegisterRetry {
         let mut once = KeptRecord { retry: self };
         match ensure_registered_with(&mut once, node, node_address, vault, clock, mailbox).await? {
             Ensured::Registered(registered) => {
-                self.lock().remove(&network);
+                self.end_wait(&network);
                 Ok(registered)
             }
             Ensured::Stopped(never) => match never {},
@@ -283,17 +339,16 @@ impl RotationRegisterRetry {
     }
 }
 
-/// What a failed `Register` was, if it is retried: a node that did not answer,
-/// or `QUOTA_EXCEEDED` for a mailbox the node already holds.
-const fn retried_cause(error: &TransportError, kind: RegisterKind) -> Option<RotationRetryCause> {
-    if is_no_answer(error) {
-        return Some(RotationRetryCause::NoAnswer);
-    }
-    match (error, kind) {
-        (TransportError::Rejected(ErrorCode::QuotaExceeded), RegisterKind::Replace) => {
-            Some(RotationRetryCause::QuotaExceeded)
-        }
-        _ => None,
+/// Why a `Register` that failed with `error` is sent again, or `None` when it is
+/// not: an insert only after no answer, a replace after every failure.
+fn retried_cause(error: &TransportError, kind: RegisterKind) -> Option<RotationRetryCause> {
+    match kind {
+        RegisterKind::Insert => is_no_answer(error).then_some(RotationRetryCause::NoAnswer),
+        RegisterKind::Replace => Some(match error {
+            TransportError::Rejected(ErrorCode::QuotaExceeded) => RotationRetryCause::QuotaExceeded,
+            refused if is_refusal(refused) => RotationRetryCause::Refused,
+            _ => RotationRetryCause::NoAnswer,
+        }),
     }
 }
 
@@ -358,7 +413,7 @@ impl Turn<'_> {
             return Err(error);
         };
         self.retry
-            .failed(self.network, record, cause, self.clock.now());
+            .failed(self.network, Some(record), cause, self.clock.now());
         Ok(Some(Unanswered::Retrying))
     }
 }

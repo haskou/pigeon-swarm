@@ -11,6 +11,7 @@ use pigeon_crypto::{
     log_forms::{self, Watched},
 };
 use pigeon_sdk::DeviceFingerprint;
+use pigeon_test_support::login_keychain;
 
 use super::{
     Live, NEW_PASSWORD, NUMBERS_QUESTION_END, PASSWORD, Run, SENT_LINE, Scene, W1, W2, memory_slot,
@@ -30,6 +31,10 @@ fn with_password(arguments: &[&str], password: &str) -> super::Run {
 
 #[test]
 fn a_device_is_linked_end_to_end_by_two_cli_processes() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();

@@ -226,7 +226,8 @@ fn a_replayed_first_message_is_refused_after_the_sending_key_was_revoked() {
         .add(alice.device.account.device_id(), alice_key)
         .unwrap();
     devices.revoke(&alice_key).unwrap();
-    let revoking = crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+    let revoking =
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &revoking)
         .unwrap();

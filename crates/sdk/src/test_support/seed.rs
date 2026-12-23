@@ -43,7 +43,6 @@ pub(crate) fn from_provisioning(bytes: &[u8]) -> Result<Seed, SeedError> {
     Seed::from_provisioning(bytes)
 }
 
-/// The public post-quantum identity key of the account of `seed`.
 /// The ML-DSA-87 key of the account of `seed`, as the key of another identity.
 pub(crate) fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
     *Account::from_seed_bytes(seed, RegistrationId::generate())
@@ -88,4 +87,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         write!(text, "{byte:02x}").unwrap();
         text
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hex;
+
+    #[test]
+    fn hex_is_two_lower_case_digits_a_byte() {
+        assert_eq!(hex(&[0x00, 0x0a, 0xff]), "000aff");
+    }
 }

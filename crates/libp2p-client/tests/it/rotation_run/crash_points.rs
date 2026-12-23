@@ -57,7 +57,7 @@ const OPENS_TO_SETTLE: usize = 2;
 
 /// How the node answered a probe `Put`.
 #[derive(Debug, PartialEq, Eq)]
-enum Answer {
+pub(super) enum Answer {
     Accepted,
     Denied,
     Other(String),
@@ -65,7 +65,7 @@ enum Answer {
 
 /// A `Put` into `mailbox` at `address`, signed with `key`, by a sender that is
 /// no profile: what a holder of that key can do at the node.
-async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
+pub(super) async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
     let sender = support::TestSender::new();
     let mut node = crate::support::connector()
         .connect_outbound(address)

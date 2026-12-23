@@ -12,7 +12,7 @@ use pigeon_core::registration::custody::Ledger;
 
 use super::{LEDGER_RECORD_NAME, StoredLedger, sorted};
 use crate::profile::pending_publication::tests::publication;
-use crate::test_seed::publish_request;
+use crate::test_support::seed::publish_request;
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, StoreCause},

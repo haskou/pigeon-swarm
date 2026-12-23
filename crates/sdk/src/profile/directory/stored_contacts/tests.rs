@@ -3,6 +3,7 @@
 //! directory, Argon2id at its production cost, accounts and records really
 //! signed. A restart is the profile dropped and opened again from its file.
 
+mod accept;
 mod compaction;
 mod contact_add;
 mod fixture;
@@ -33,6 +34,19 @@ thread_local! {
     /// store of the contact they make (see `before_fold_store`); empty unless a
     /// test sets it.
     static BEFORE_FOLD_STORE: HookSlot<Hook> = const { hook_slot::empty() };
+    /// What runs between the commit of the fetched contact and the transaction that accepts its
+    /// account (see `before_accept_commit`); empty unless a test sets it.
+    static BEFORE_ACCEPT_COMMIT: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Runs the acceptance hook of this test, if it set one.
+pub(super) fn run_before_accept_commit_hook() {
+    hook_slot::run(&BEFORE_ACCEPT_COMMIT, |hook| hook());
+}
+
+/// Sets the acceptance hook of this test until the returned guard is dropped.
+pub(in crate::profile) fn set_before_accept_commit(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_ACCEPT_COMMIT, Box::new(hook))
 }
 
 /// Runs the hook of this test, if it set one (see [`hook_slot::run`]: a hook

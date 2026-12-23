@@ -21,7 +21,9 @@ use super::{
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
     message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    new_password::NewPassword,
     outbox::{ToSendCursor, ToSendPage},
+    own_device_notices::{OwnDeviceChange, OwnDeviceChangeId},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -32,7 +34,7 @@ use super::{
 };
 use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, MessagingTarget, NetworkId,
-    NodeRoles, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile,
+    NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile,
     RecheckSettings, SafetyNumber, StoredNode,
     error::TransportError,
     identifiers::{AccountId, DeviceId},
@@ -44,7 +46,7 @@ use crate::{
     node_address::KnownNode,
     own_recheck::NetworkNodes,
     profile::{
-        HistoryUsage,
+        HistoryUsage, PasswordChanged,
         username::{AccountHandle, HandleLookup, UsernameOutcome},
     },
 };
@@ -84,11 +86,15 @@ wire_public!(MessagingTarget);
 wire_public!(NetworkId);
 wire_public!(NetworkNodes);
 wire_public!(NodeRoles);
+wire_public!(NoticeAnswer);
 wire_public!(OfferId);
 wire_public!(OfferStarted);
+wire_public!(OwnDeviceChange);
+wire_public!(OwnDeviceChangeId);
 wire_public!(OwnDeviceRow);
 wire_public!(OwnProfile);
 wire_public!(PaperSeedCheck);
+wire_public!(PasswordChanged);
 wire_public!(PendingRotation);
 wire_public!(PreviewLength);
 wire_public!(ProfileEdit);
@@ -111,11 +117,12 @@ wire_public!(WantedUsername);
 wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
-// message, the two secrets of the linking commands, the number a user typed, the seed a user
-// typed, the contacts of the user (a page of the contact list), the names the user gave them, the
-// contacts with a part of their newest message (a page of the conversation list) and the
-// strangers that wrote to the user (a page of the message requests). None has `Debug` or
-// `Display`, which `wire_secret!` asserts.
+// message, the password of the gate, the code of a linking offer, the new password of a password
+// change, the number a user typed, the seed a user typed, the contacts of the user (a page of the
+// contact list), the names the user gave them, the contacts that have something to send, the
+// contacts with a part of their newest message (a page of the conversation list) and the strangers
+// that wrote to the user (a page of the message requests). None has `Debug` or `Display`, which
+// `wire_secret!` asserts.
 wire_secret!(ContactListPage);
 wire_secret!(ConversationPage);
 wire_secret!(GatePassword);
@@ -125,6 +132,7 @@ wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
 wire_secret!(LocalContactName);
 wire_secret!(MessageRequestPage);
+wire_secret!(NewPassword);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
 wire_secret!(ToSendPage);

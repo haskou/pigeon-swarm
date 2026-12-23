@@ -263,7 +263,7 @@ pub(super) fn session_bytes_of(database: &Database, stranger: &Stranger) -> u64 
 
 /// The accepted-correspondent record of `stranger`.
 pub(super) fn accept(database: &Database, stranger: &Stranger) {
-    correspondents::add(database, &stranger.account).unwrap();
+    correspondents::add_for_a_test(database, &stranger.account).unwrap();
 }
 
 /// A revoked-key entry of device `id`.

@@ -29,7 +29,9 @@
 //! The node of the tests with a node is started by `e2e/harness/sdk_flow.sh
 //! --client` (flow F34), which gives it the busy request rate and room for the
 //! accounts of every test that shares it. To run one test by hand, start a node
-//! as that script does.
+//! as that script does. On macOS they stop before the account is made: its
+//! profile would put an item in the login keychain.
+//!
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
 

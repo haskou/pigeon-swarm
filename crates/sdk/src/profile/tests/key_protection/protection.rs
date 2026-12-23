@@ -171,7 +171,7 @@ fn a_password_change_refuses_a_key_file_that_claims_another_level() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
-    let mut profile = create_on(&store, &path).unwrap();
+    let profile = create_on(&store, &path).unwrap();
     let mut bytes = key_file_bytes(&path);
     bytes[MODE_OFFSET] = 0x03;
     bytes[KIND_OFFSET] = T2_KIND;
@@ -191,7 +191,7 @@ fn a_password_change_refuses_a_key_file_that_claims_another_level() {
 fn a_password_change_refuses_a_key_file_that_claims_another_mode() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
+    let profile = t2_profile(&path);
     let stored = key_file_bytes(&path);
     let database_key = &stored[stored.len() - WrappedDatabaseKey::LEN..];
     // Version 1, no password, kind `none`, no flags; salt, nonce and sealed

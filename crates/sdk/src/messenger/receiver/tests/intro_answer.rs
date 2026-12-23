@@ -66,7 +66,7 @@ use crate::{
         test_hook,
     },
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
 
 mod strangers;
@@ -76,14 +76,14 @@ mod strangers;
 /// contact sees it. The account is not a correspondent yet.
 fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> RemoteDevice {
     let account = Account::for_device(
-        crate::test_seed::from_provisioning(seed).unwrap(),
+        crate::test_support::seed::from_provisioning(seed).unwrap(),
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
     let listed: Vec<Vec<u8>> = networks.iter().map(|name| name.to_vec()).collect();
     let records =
-        test_signing::first_records(&account, &key, network_ids(&listed).unwrap(), &SystemClock)
+        signing::first_records(&account, &key, network_ids(&listed).unwrap(), &SystemClock)
             .unwrap();
     let contact = fixture
         .scene
@@ -243,7 +243,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
     let account = profile.account(&seed).unwrap();
     let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
-    let mut records = test_signing::first_records(
+    let mut records = signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -357,7 +357,7 @@ fn list_of(of: &Peer, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = of.account.identity().unwrap();
     let identity_pq = of.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    test_signing::device_list(&signer, version, devices).unwrap()
+    signing::device_list(&signer, version, devices).unwrap()
 }
 
 /// The list of `of`'s account that revokes the key of `of`'s device and lists

@@ -144,7 +144,7 @@ pub(super) fn keep_revoking(
     let identity = party.account.identity().unwrap();
     let identity_pq = party.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let intended = test_signing::device_list_with_intent(
+    let intended = signing::device_list_with_intent(
         &signer,
         version,
         devices,

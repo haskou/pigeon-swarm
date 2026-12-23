@@ -18,7 +18,7 @@ use crate::{
     error::TransportError,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
     scripted::ScriptedNode,
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 const ACCOUNT: [u8; 32] = [1; 32];

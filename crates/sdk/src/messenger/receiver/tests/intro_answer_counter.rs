@@ -59,7 +59,7 @@ use crate::{
         devices::grants::gate::IntroAnswer,
     },
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
 
 const PASSWORD: &str = "intro answer counterexample password";
@@ -110,7 +110,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     let account = profile.account(seed).unwrap();
     let key = profile.device_key_for_test();
     let mut published = DirectoryClient::new(MemoryDirectory::default());
-    let mut records = test_signing::first_records(
+    let mut records = signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),

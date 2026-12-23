@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     error::SdkError, linking::Publish, own_list::served_shows_revoked,
-    profile::own_observation::tests::Scene, recovery::TypedSeedProof, test_signing::live,
+    profile::own_observation::tests::Scene, recovery::TypedSeedProof, test_support::signing::live,
 };
 
 /// The floor of the full lists: above the version that listed the second device.

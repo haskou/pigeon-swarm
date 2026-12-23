@@ -6,7 +6,7 @@
 //! They live beside the delivery of the rotation; the scene of the acceptance
 //! tests of the run (`rotation_run/tests/`) is private to that module, so
 //! these tests bring their own (`people`) and use the shared network of
-//! `crate::test_mesh`. Real profiles on
+//! `crate::test_support::mesh`. Real profiles on
 //! `SQLCipher` files, real keys, real signed records, real bundles and real
 //! libsignal sessions; only the transport and, where a test says so, the queue
 //! are doubles.
@@ -25,6 +25,8 @@
 //!   receiver's one `DeviceList` fetch confirms the sending device.
 //! - `removal` (rows W11 and D16): a removal the sibling step learns stops
 //!   the run, and its round does not complete.
+//! - `retry`: a retry sends nothing to a device whose message a node took or refused at the
+//!   version, and asks only for the lists of the accounts that still miss a message.
 //! - `scope`: a run touches only the mailbox of the network whose nodes it is given; the grant
 //!   gate comes before any request about a correspondent; a correspondent whose records cannot be
 //!   read is passed over and counted.
@@ -36,6 +38,7 @@ mod delivery;
 mod people;
 mod receipt;
 mod removal;
+mod retry;
 mod rounds;
 mod scope;
 mod sealing;

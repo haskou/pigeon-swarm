@@ -20,7 +20,8 @@ impl Profile {
     /// it has no key file yet (ADR 0028 section 2.5.8); a new one applies the
     /// set-time password checks (ADR 0002 section 2.2). `seed_bytes` hedges a
     /// new root key and names the account. Blocking: Argon2id takes about a
-    /// second and 256 MiB.
+    /// second and 256 MiB. It uses the key store of this computer, in a
+    /// test too. A test takes `test_cost()` or `without_key_store()`.
     ///
     /// # Errors
     /// `Protection`, `Password`, `Seed`, `AccountMismatch`, `Store`,

@@ -54,7 +54,7 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
         )
         .unwrap();
     let list_two = signed_by(alice, |signer| {
-        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION + 1, &devices).unwrap()
     });
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &list_two)
@@ -171,7 +171,7 @@ fn alices_pair_list(
         devices.revoke(&second.0.public_key().unwrap()).unwrap();
     }
     signed_by(alice, |signer| {
-        crate::test_signing::device_list(signer, version, &devices).unwrap()
+        crate::test_support::signing::device_list(signer, version, &devices).unwrap()
     })
 }
 
@@ -292,7 +292,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_message_finds_no_holder
         .add(second.1, second.0.public_key().unwrap())
         .unwrap();
     let held_two = signed_by(&alice, |signer| {
-        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
     });
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &held_two)
@@ -332,7 +332,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_binding_is_refused() {
         .add(second.1, second.0.public_key().unwrap())
         .unwrap();
     let held_two = signed_by(&alice, |signer| {
-        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
     });
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &held_two)

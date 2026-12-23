@@ -22,6 +22,7 @@ use pigeon_key_protection::{
 use pigeon_store::{
     database::Database,
     key_files::{FileSystem, KeyFiles},
+    own_device_notices,
 };
 
 use crate::profile::{
@@ -139,6 +140,7 @@ impl Profile {
             account_id,
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
+            key_store: environment.key_store(),
             protection,
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
@@ -156,23 +158,27 @@ impl Profile {
             history_retention_schedule: RetentionSchedule::default(),
             contact_events,
             vault,
-            _lock: lock,
+            lock: Mutex::new(lock),
         })
     }
 }
 
-/// The notices reported at every unlock and the sweeps of revoked rows, from
-/// the store only, before the profile is returned and the key files are cleaned
-/// up; returns the two event hubs. Errors: the store errors of a read or a
+/// The layout check of the own-device notices, the notices of the contacts
+/// reported at every unlock and the sweeps of revoked rows, from the store
+/// only, before the profile is returned and the key files are cleaned up;
+/// returns the two event hubs. Errors: the store errors of a read or a
 /// sweep.
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
     queue_drop: &QueueDrop,
 ) -> Result<(EventHub, ContactEventHub), ProfileError> {
-    // The pending notices are reported at every unlock, before any network
-    // request (ADR 0027 section 2.4); read from the store only.
-    let events = EventHub::at_unlock(database)?;
+    // The open reads the layout of the notices record and no key (ADR 0028
+    // section 2.10): a record whose layout does not decode refuses the open. The
+    // pending notices are read when the stream is taken or listed, from the
+    // store only (ADR 0027 section 2.4).
+    own_device_notices::check_notices_layout(database)?;
+    let events = EventHub::new();
     // The notices of removed contact devices too, from the store only (ADR
     // 0011 section 2.6, merge list, point 6.6).
     let contact_events = ContactEventHub::at_unlock(database)?;

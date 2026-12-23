@@ -8,8 +8,9 @@
 //! queued copies of that device are sent.
 
 use pigeon_core::outbox::{
+    inbox_read::{OwnMailboxes, QueuedAge},
     left::{AddressToSend, AwaitingCopy, Left},
-    state::{DropReason, Trigger},
+    state::{DeliveryState as CoreState, DropReason, Trigger},
 };
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
@@ -72,10 +73,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// the next attempt ([`ResendReport::to_send`]). The counts of the run are zero for an address
     /// that waits, so a caller that retries decides on what is left, never on them.
     ///
-    /// The inbox comes first: when the wait of a copy that a node took is over, the own mailbox of
-    /// `inbox` is fetched once, and nothing in it is opened, handed out or confirmed. Until the
-    /// own mailboxes were read to empty the copy stays sent and
-    /// [`ResendReport::waiting_for_inbox`] counts it: read the inbox of every network of the
+    /// The inbox comes first: when the wait of a copy that a node took is over, or a copy that was
+    /// sealed again is still queued at its age limit, the own mailbox of `inbox` is fetched once,
+    /// and nothing in it is opened, handed out or confirmed. Until the own mailboxes were read to
+    /// empty the copy keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts
+    /// it: read the inbox of every network of the
     /// profile until it gives nothing, then resend again at once. If that resend still counts
     /// copies, or the inbox cannot be read, wait as after a failed send before the next try.
     ///
@@ -156,30 +158,37 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(ResendReport::default());
         }
         let mut report = ResendReport::default();
-        // The age limit needs no node and no holder: it runs first, under every address of the
-        // account, so a contact whose nodes are gone still gives its room back.
-        report.failed += self.profile.expire_queued_for_account(&claimed)?;
+        // The age limit needs no node of the contact and no holder: it runs first, under every
+        // address of the account, so a contact whose nodes are gone still gives its room back.
+        let aged = self
+            .profile
+            .expire_queued_for_account(&claimed, &OwnMailboxes::unread())?;
+        report.failed += aged.ended;
         if !self.profile.queues_account(&claimed)? {
             return Ok(report);
         }
         // The look waits for the own mailbox node, so everything below is read after it.
-        let mailboxes = self.look_when_due(inbox, &claimed).await?;
+        let mailboxes = self
+            .look_when_due(inbox, &claimed, aged.waiting_for_inbox > 0)
+            .await?;
         // What the stored contact says before any other node is asked: the devices whose copies
         // could go, and whether the contact exists at all.
         let Some(held) = self.profile.contact_crypto(&claimed)? else {
             report.dropped = self.profile.drop_queued_for_gone_contact(&claimed)?;
             return Ok(report);
         };
+        let aged = self.end_aged_after_look(&claimed, aged, &mailboxes, &mut report)?;
         let before: Vec<RemoteDevice> = held.active_holders();
         // The copies a node took and nothing acknowledged: the local rules end the ones they end
         // before any other node is asked, and the rest wait for the list of the contact below.
         let due_reseals = self.settle_awaiting(&claimed, &before, &mailboxes, &mut report)?;
         // The kept texts the local rules end or let move, before any other node is asked.
         let due_pending = self.settle_pending(&claimed, &before, &mut report)?;
-        // Nothing to send and nothing to seal: no other node is asked.
+        // Nothing to send and nothing to seal: no other node is asked. A copy that waits for the
+        // inbox is queued and not sent.
         if due_reseals.is_empty()
             && due_pending.is_empty()
-            && !self.profile.holds_unsent_copy(&claimed)?
+            && (aged.all_wait_for_the_inbox() || !self.profile.holds_unsent_copy(&claimed)?)
         {
             return Ok(report);
         }
@@ -259,7 +268,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
         match self.store_fetched(&mut directory, &peer, &document).await {
-            Ok(contact) => Ok((directory, contact)),
+            Ok(stored) => Ok((directory, stored.into_contact())),
             Err(refused) => Err(self.block_or(&peer, refused)),
         }
     }
@@ -288,8 +297,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// Sends the copies of `device` in the order they were queued, until the queue is empty or one
     /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is not
-    /// counted (a resend ends the copies past the limit before it comes here); the send gate runs
-    /// before every send.
+    /// counted (a resend ends the copies past the limit before it comes here); one that waits for
+    /// the inbox at that limit is passed over and stays queued; the send gate runs before every
+    /// send.
     pub(super) async fn flush_address(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -310,10 +320,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 return Ok(flush);
             };
             let now = self.profile.outbox_now()?;
-            if settings.is_expired(copy.enqueued_at(), now) {
-                self.profile
-                    .end_queued_copy(device, copy.id(), Trigger::AgeLimit)?;
-                continue;
+            match self.profile.age_at_send(&copy, now) {
+                QueuedAge::Within => {}
+                QueuedAge::WaitsForInbox => continue,
+                QueuedAge::Ends => {
+                    self.profile
+                        .end_queued_copy(device, copy.id(), Trigger::AgeLimit)?;
+                    continue;
+                }
             }
             // A verified contact whose identity changed keeps its copies queued, not dropped.
             if self.profile.send_gate(peer).is_err() {
@@ -348,6 +362,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         .end_queued_copy(device, copy.id(), Trigger::CustodianRefused)?;
                     flush.failed += 1;
                 }
+                // The read of the own mailbox after a `DENIED` brought the acknowledgement of the
+                // first copy: nothing waits.
+                Attempt::Retry
+                    if self.profile.queue_state(&address, copy.id())?
+                        == Some(CoreState::Acknowledged) => {}
                 Attempt::Retry => {
                     self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
                     flush.still_queued += 1;

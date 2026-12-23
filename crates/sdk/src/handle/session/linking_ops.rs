@@ -107,7 +107,7 @@ where
         let profile = self.profile;
         let driven = self
             .interrupts
-            .drive(
+            .drive_linking_send(
                 mode,
                 &mut reply,
                 Box::pin(profile.send_linking(confirmed, authorization)),

@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the hold reads of one account: a queued or pending row, the lowest history index of the
-//! awaiting rows, and an awaiting row that is not canonical; the rows of another account are not
-//! read.
+//! What the hold reads of one account: a queued row that may still go out or a pending row, the
+//! lowest history index of the awaiting rows, and an awaiting row that is not canonical; the rows
+//! of another account are not read, and a run of the prune reads the value of a queued copy once.
 
+use pigeon_core::history::retention::{RetentionSetting, SkipReason};
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{Admission, Trigger};
+use pigeon_core::outbox::state::{Admission, CopyKind, Round, Trigger};
 use pigeon_crypto::mothers;
 use pigeon_crypto::session::record::SessionRecordAddress;
 
-use super::{HistoryHold, history_hold_in};
-use crate::database::{Database, RawRecords};
-use crate::outbox::names::awaiting_name;
+use super::{HistoryHold, PruneRun, history_hold_in};
+use crate::database::conformance::recording::{CallLog, Recording};
+use crate::database::conformance::{MemoryStore, Planting};
+use crate::database::{Database, RawRecords, Tables};
+use crate::error::StoreError;
+use crate::history::{PruneStep, SentRow, prune_chunk_in, record_sent, set_retention};
+use crate::outbox::names::{awaiting_name, queued_name};
 use crate::outbox::test_support::{Profile, account, address_of, id};
 use crate::outbox::{
     PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in, reseal_in,
@@ -24,7 +30,12 @@ fn hold(database: &Database) -> HistoryHold {
 }
 
 fn hold_at(database: &Database, now: u64) -> HistoryHold {
-    history_hold_in(database, &account(), &OutboxSettings::default(), now).unwrap()
+    history_hold_in(
+        database,
+        &account(),
+        &mut PruneRun::new(OutboxSettings::default(), now),
+    )
+    .unwrap()
 }
 
 fn queue(database: &Database, address: &SessionRecordAddress, byte: u8, history_index: u64) {
@@ -231,6 +242,111 @@ fn resealed(database: &Database, address: &SessionRecordAddress, byte: u8, histo
             )
         })
         .unwrap();
+}
+
+/// Seals the awaiting copy again: the new seal is queued.
+fn queued_again(database: &Database, address: &SessionRecordAddress, byte: u8, history_index: u64) {
+    awaiting(database, address, byte, history_index);
+    let copy = QueuedCopy::new(
+        id(byte),
+        NOW,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Reseal { history_index },
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    database
+        .transaction(|transaction| {
+            reseal_in(transaction, &OutboxSettings::default(), address, &copy)
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_run_of_the_prune_reads_the_value_of_a_waiting_copy_once_for_all_its_chunks() {
+    let (_, key, _) = crate::test_fixture::real_keys("prune reads unit test password");
+    let log = CallLog::default();
+    let backend = Recording {
+        inner: MemoryStore::new().handle(Tables::Create).unwrap(),
+        log: std::sync::Arc::clone(&log),
+    };
+    let database = Database::with_backend(Box::new(backend), &key, Tables::Create).unwrap();
+    let device = address_of(1, mothers::device_auth_public_key());
+    queued_again(&database, &device, 1, 3);
+    queued_again(&database, &device, 2, 4);
+    database
+        .transaction(|transaction| {
+            for time in 0..300 {
+                record_sent(
+                    transaction,
+                    &HistorySettings::default(),
+                    &account(),
+                    time,
+                    b"a text",
+                    &SentRow::to_one_device(),
+                )?;
+            }
+            set_retention(transaction, Some(RetentionSetting::new(100).unwrap()))
+        })
+        .unwrap();
+    log.lock().unwrap().clear();
+    let settings = OutboxSettings::default();
+    let limit = NOW + settings.max_age().as_secs();
+    let mut run = PruneRun::new(settings, limit);
+
+    let steps: Vec<Result<PruneStep, StoreError>> = (0..3)
+        .map(|_| {
+            database.transaction(|transaction| prune_chunk_in(transaction, &account(), &mut run))
+        })
+        .collect();
+
+    assert_eq!(
+        steps,
+        [
+            Ok(PruneStep::Pruned { rows: 100 }),
+            Ok(PruneStep::Pruned { rows: 100 }),
+            Ok(PruneStep::Skipped(SkipReason::WithinSetting)),
+        ]
+    );
+    let values = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(operation, name)| *operation == "read_row" && name.starts_with("outbox.q."))
+        .count();
+    assert_eq!(values, 2, "two copies, three chunks");
+}
+
+#[test]
+fn a_queued_copy_of_the_re_sealed_round_holds_the_rows_until_its_age_limit() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    queued_again(&profile.database, &device, 1, 3);
+    let limit = NOW + OutboxSettings::default().max_age().as_secs();
+    let held = |now| hold_at(&profile.database, now).unfinished_copy;
+
+    assert!(held(limit - 1), "it may still go out");
+    assert!(!held(limit), "it is not sent any more");
+
+    // A first copy past its age limit ends at the next drain, and holds until then.
+    queue(&profile.database, &device, 2, 9);
+    assert!(held(limit), "beside a copy that waits for the inbox");
+}
+
+#[test]
+fn a_queued_row_of_the_re_sealed_round_that_is_not_canonical_is_an_unfinished_copy() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    let kind = CopyKind::Message(Round::Reseal);
+    RawRecords::put(
+        &profile.database,
+        &queued_name(&device, 1, kind, &id(1)),
+        &[1, 2, 3],
+    )
+    .unwrap();
+
+    let limit = NOW + OutboxSettings::default().max_age().as_secs();
+    assert!(hold_at(&profile.database, limit).unfinished_copy);
 }
 
 #[test]

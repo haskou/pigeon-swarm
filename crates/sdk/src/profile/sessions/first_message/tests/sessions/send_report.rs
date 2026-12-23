@@ -55,7 +55,7 @@ async fn a_send_to_a_contact_whose_list_has_no_active_device_is_an_error_that_wr
 async fn a_send_after_the_revocation_of_every_device_learns_it_and_refuses_with_nothing_written() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
-    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    let mut run = Kept::looked_up(&alice, &bob, node, clock).await;
     assert_eq!(
         alice
             .profile

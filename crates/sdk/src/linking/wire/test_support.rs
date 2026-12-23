@@ -35,7 +35,7 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::payload::CarriedGrant;
-use crate::{profile::Profile, test_signing};
+use crate::{profile::Profile, test_support::signing};
 
 #[path = "tests/accounts.rs"]
 mod accounts;
@@ -50,21 +50,21 @@ pub(crate) use self::{accounts::*, scripted_node::*, sealing::*};
 pub(crate) const PROFILE_PASSWORD: &str = "linking unit test profile password";
 pub(crate) const PROFILE_FILE: &str = "profile.db";
 
-/// The first records of a test account, signed through `test_signing`.
+/// The first records of a test account, signed through `crate::test_support::signing`.
 fn first_records(
     account: &Account,
     device_key: &DeviceAuthKey,
     networks: Vec<NetworkId>,
     clock: &dyn Clock,
 ) -> FirstRecords {
-    test_signing::first_records(account, device_key, networks, clock).expect("records")
+    signing::first_records(account, device_key, networks, clock).expect("records")
 }
 
-/// A `DeviceList` of the account at `version`, signed through `test_signing`.
+/// A `DeviceList` of the account at `version`, signed through `crate::test_support::signing`.
 fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = account.identity().expect("identity");
     let identity_pq = account.identity_pq().expect("identity pq");
-    test_signing::device_list(
+    signing::device_list(
         &RecordSigner::new(&identity, &identity_pq).unwrap(),
         version,
         devices,

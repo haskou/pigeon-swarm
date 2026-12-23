@@ -4,16 +4,19 @@
 //! a class N directory connection for every grantee of `Profile::grantees`. Per
 //! grantee, in this order: the grant gate on the contact the profile holds
 //! (`Profile::held_contact_grant_refusal`), so an account no grant of the
-//! mailbox may go to causes no request; one learning fetch of its `DeviceList`;
-//! one message to send per active device of that list. Nothing is sealed here:
-//! the delivery seals each message at the intro size, and passes a device that
-//! cannot be sealed for over (`grant_queue.rs`). A grantee whose stored contact
-//! can no longer be read is passed over and counted; a node that does not
-//! answer with a refusal leaves the round waiting for its messages.
+//! mailbox may go to causes no request; nor does one whose every held device
+//! had its turn at this version (`RotationPacing::is_served`); one learning
+//! fetch of its `DeviceList`; one message to send per active device of that
+//! list. Nothing is sealed here: the delivery seals each message (`grant_queue.rs`).
+//! A grantee whose stored contact can no longer be read is passed over and
+//! counted; a node that does not answer ends the collection, which hands on what
+//! it has.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::error::{ContactError, StoreError};
+use pigeon_store::{
+    error::{ContactError, StoreError},
+    own_mailboxes::OwnMailbox,
+};
 
 use super::RotationGrantMessage;
 use crate::{
@@ -21,7 +24,7 @@ use crate::{
     directory::DirectoryClient,
     error::{SdkError, StoreCause},
     identifiers::{DeviceId, NetworkId as SdkNetworkId},
-    messenger::Messenger,
+    messenger::{Messenger, pacing::GrantRecipient},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
 };
 
@@ -29,29 +32,34 @@ use crate::{
 /// passed over because a record of theirs could not be read.
 pub(super) struct CollectedGrants {
     pub(super) messages: Vec<RotationGrantMessage>,
+    /// Whether every grantee was reached; a node that did not answer leaves the
+    /// rest for the next attempt.
+    pub(super) complete: bool,
     pub(super) unreadable_contacts: usize,
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Step 3: the grant-only messages of the mailbox in `network`, collected on a
-    /// class N directory connection to `address`, or `None` when a node did not
-    /// answer.
+    /// Step 3: the grant-only messages for the newest version of `mailbox`,
+    /// collected on a class N directory connection to `address`, up to the first
+    /// grantee no node answered for.
     pub(super) async fn collect_grants(
         &self,
         address: &str,
-        network: &NetworkId,
-    ) -> Result<Option<CollectedGrants>, SdkError> {
+        mailbox: &OwnMailbox,
+    ) -> Result<CollectedGrants, SdkError> {
+        let mut collected = CollectedGrants {
+            messages: Vec::new(),
+            complete: false,
+            unreadable_contacts: 0,
+        };
         let Ok(node) = self.connector.connect_directory(address).await else {
-            return Ok(None);
+            return Ok(collected);
         };
         let mut directory = DirectoryClient::new(node);
         let grantees = self.profile.grantees()?;
-        let mut collected = CollectedGrants {
-            messages: Vec::new(),
-            unreadable_contacts: grantees.skipped,
-        };
+        collected.unreadable_contacts = grantees.skipped;
         for peer in grantees.accounts {
-            let contact = match self.grantable_contact(&mut directory, &peer, network).await {
+            let contact = match self.grantable_contact(&mut directory, &peer, mailbox).await {
                 Ok(Some(contact)) => contact,
                 Ok(None) => continue,
                 Err(error) if is_unreadable_contact(&error) => {
@@ -60,25 +68,28 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 }
                 // `learn_contact_list` turns a refusal into the held list, so
                 // a transport error here is always a node that did not answer.
-                Err(SdkError::Transport(_)) => return Ok(None),
+                Err(SdkError::Transport(_)) => return Ok(collected),
                 Err(other) => return Err(other),
             };
-            for (device_id, _key) in contact.device_list_crypto().devices().active() {
+            for (device_id, device_key) in contact.device_list_crypto().devices().active() {
                 collected.messages.push(RotationGrantMessage {
                     peer,
                     device_id: DeviceId::from_crypto(device_id),
-                    network: SdkNetworkId::from_proto(network.clone()),
+                    device_key,
+                    network: SdkNetworkId::from_proto(mailbox.network().clone()),
+                    version: mailbox.registration_version(),
                 });
             }
         }
-        Ok(Some(collected))
+        collected.complete = true;
+        Ok(collected)
     }
 
-    /// The contact of `peer` for a grant of the mailbox in `network`: the grant
-    /// gate on the contact the profile holds first (row W10), so a peer no
-    /// grant may go to causes no request on `directory`; then the learning
-    /// fetch of `Profile::learn_contact_list`. `None` when the gate refuses or no
-    /// contact is held.
+    /// The contact of `peer` for a grant of `mailbox`: the grant gate on the
+    /// contact the profile holds first (row W10), so a peer no grant may go to
+    /// causes no request on `directory`; then the learning fetch of
+    /// `Profile::learn_contact_list`. `None` when the gate refuses, no contact is
+    /// held, or every device of the held one had its turn.
     ///
     /// # Errors
     /// As `Profile::learn_contact_list`, and [`SdkError::PeerRecord`] for a
@@ -87,16 +98,34 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
-        network: &NetworkId,
+        mailbox: &OwnMailbox,
     ) -> Result<Option<StoredContact>, SdkError> {
         if self
             .profile
-            .held_contact_grant_refusal(peer, network)?
+            .held_contact_grant_refusal(peer, mailbox.network())?
             .is_err()
+            || self.misses_no_message(peer, mailbox)?
         {
             return Ok(None);
         }
         self.profile.learn_contact_list(directory, peer).await
+    }
+
+    /// Whether the held contact of `peer` has active devices and the message of
+    /// each had its turn at the version of `mailbox`.
+    fn misses_no_message(&self, peer: &AccountId, mailbox: &OwnMailbox) -> Result<bool, SdkError> {
+        let Some(contact) = self.profile.contact_crypto(peer)? else {
+            return Ok(false);
+        };
+        let devices = contact.device_list_crypto().devices().active();
+        Ok(!devices.is_empty()
+            && devices.iter().all(|(device_id, device_key)| {
+                self.rotation.is_served(
+                    mailbox.network(),
+                    mailbox.registration_version(),
+                    &GrantRecipient::new(peer, DeviceId::from_crypto(*device_id), device_key),
+                )
+            }))
     }
 }
 

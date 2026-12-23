@@ -10,16 +10,16 @@ use pigeon_core::history::retention::RetentionSetting;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    DeliveryState, InboxOutcome, MessageId, ResendReport,
+    DeliveryState, InboxOutcome, MessageId, NoticeAnswer, ResendReport,
     error::SdkError,
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
         ConversationListCursor, ConversationListPageSize, ConversationPage, ConversationRow,
         DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
         LinkingCodeText, LocalContactName, MessageRequestCursor, MessageRequestPage,
-        MessageRequestPageSize, MessageRequestRow, OutgoingText, PaperSeedCheck, PreviewLength,
-        TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
-        typed_text::bounded_wiping_copy,
+        MessageRequestPageSize, MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange,
+        OwnDeviceChangeId, PaperSeedCheck, PreviewLength, TypedSafetyNumber,
+        TypedSafetyNumberError, TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
     profile::HistoryUsage,
@@ -65,6 +65,15 @@ fn a_gate_password_is_not_debug_display_clone_or_serde() {
     assert!(!implements!(GatePassword: Clone));
     assert!(!implements!(GatePassword: Serialize));
     assert!(!implements!(GatePassword: DeserializeOwned));
+}
+
+#[test]
+fn a_new_password_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(NewPassword: Debug));
+    assert!(!implements!(NewPassword: Display));
+    assert!(!implements!(NewPassword: Clone));
+    assert!(!implements!(NewPassword: Serialize));
+    assert!(!implements!(NewPassword: DeserializeOwned));
 }
 
 #[test]
@@ -263,4 +272,16 @@ fn the_cursor_the_page_size_and_the_preview_length_of_the_conversations_are_publ
     assert!(!implements!(ConversationListPageSize: Serialize));
     assert!(implements!(PreviewLength: Debug));
     assert!(!implements!(PreviewLength: Serialize));
+}
+
+#[test]
+fn the_own_device_notice_types_are_public_data_with_debug_and_no_serde() {
+    assert!(implements!(OwnDeviceChange: Debug));
+    assert!(!implements!(OwnDeviceChange: Serialize));
+    assert!(!implements!(OwnDeviceChange: DeserializeOwned));
+    assert!(implements!(OwnDeviceChangeId: Debug));
+    assert!(!implements!(OwnDeviceChangeId: Serialize));
+    assert!(!implements!(OwnDeviceChangeId: DeserializeOwned));
+    assert!(implements!(NoticeAnswer: Debug));
+    assert!(!implements!(NoticeAnswer: Serialize));
 }

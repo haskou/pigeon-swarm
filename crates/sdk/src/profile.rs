@@ -47,6 +47,7 @@ pub use self::devices::{
     rotation_schedule::{RotationDelay, RotationDelayError},
 };
 pub use self::directory::contact_device_notices;
+pub(crate) use self::directory::stored_contacts::ReadContact;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{
     NodeFaultCause, PasswordRefusal, PasswordRefusalKind, ProfileError, StoredRecord,
@@ -63,6 +64,7 @@ pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 use self::own_mailbox_reads::EmptyReads;
 use self::own_node::ReadingNodes;
+pub use self::password_change::PasswordChanged;
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 pub use self::sessions::device_send::VerifiedListFetch;
 #[cfg(test)]
@@ -76,20 +78,21 @@ pub(crate) use self::sessions::first_message::{
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
+pub use self::stored_profile::StoredProfile;
 pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
     devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
     directory::contact_device_notices::ContactEventHub,
-    environment::Environment,
+    environment::{Environment, KeyStoreOf},
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
-use pigeon_key_protection::held_lock::FileLock;
+use pigeon_key_protection::{held_lock::FileLock, t1_store::T1Store};
 pub use pigeon_store::key_files::ProfileRemoved;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
@@ -126,7 +129,7 @@ pub struct Profile {
     /// `IntroSigner` it gives, each made for one use (ADR 0028 section 2.5.2).
     signer: DeviceSigner,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
-    /// 2.8.4), made at open and handed out only as clones; `_lock` keeps every
+    /// 2.8.4), made at open and handed out only as clones; `lock` keeps every
     /// other open of the file out.
     linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
@@ -140,6 +143,9 @@ pub struct Profile {
     /// The Argon2id cost of the environment this profile was opened or created in
     /// (ADR 0002 section 2.3): every later key-file read and write runs under it.
     kdf_cost: KdfCost,
+    /// The key store of the environment this profile was opened or created in
+    /// (ADR 0008 section 2.13 rule (a)): its deletion asks this store.
+    key_store: KeyStoreOf,
     /// How the root key is protected: from the token of the unlock that opened
     /// the profile, or from the wrap its creation sealed and opened again;
     /// never from a re-read of the key file (ADR 0008 section 2.3).
@@ -193,8 +199,9 @@ pub struct Profile {
     /// database closes and before the lock is released. Zeroizes on drop.
     vault: Vault,
     /// The single-open lock of the profile file, declared last so it is released
-    /// after the database is closed (`held_lock`).
-    _lock: Box<dyn FileLock>,
+    /// after the database is closed (`held_lock`). The `Mutex` only lends it through a shared
+    /// reference, to one change of the password at a time ([`Profile::change_password`]).
+    lock: Mutex<Box<dyn FileLock>>,
 }
 
 impl Profile {
@@ -202,6 +209,26 @@ impl Profile {
     /// wait that is not a deadline.
     pub(crate) fn timer(&self) -> &dyn Timer {
         self.timer.as_ref()
+    }
+
+    /// The key store of the environment this profile was opened or created in.
+    pub(crate) fn key_store(&self) -> T1Store {
+        self.key_store.make()
+    }
+
+    /// The environment of a confirmation by password on this open profile: no
+    /// raise, at the Argon2id cost and with the key store of the profile.
+    fn confirmation_environment(&self) -> Environment {
+        Environment::without_raise()
+            .with_kdf_cost(self.kdf_cost)
+            .with_key_store(self.key_store)
+    }
+
+    /// This profile with `timer` for its pauses, so a test holds one of them.
+    #[cfg(test)]
+    pub(crate) fn with_timer(mut self, timer: Arc<dyn Timer>) -> Self {
+        self.timer = timer;
+        self
     }
 
     /// The one-time prekey ids this device has used (ADR 0014 section 2.6 rule
@@ -279,7 +306,7 @@ mod open_mode;
 mod own_mailbox_reads;
 mod own_node;
 pub mod own_recheck;
-mod password_change;
+pub(crate) mod password_change;
 pub(crate) mod pending_publication;
 pub(crate) mod prekeys;
 mod removal;
@@ -288,6 +315,7 @@ mod sessions;
 #[cfg(test)]
 mod sharing;
 mod sibling_grant_send;
+mod stored_profile;
 pub(crate) mod stored_seed;
 mod stranger_setting;
 #[cfg(test)]

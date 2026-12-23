@@ -184,7 +184,8 @@ impl ResendReport {
     }
 
     /// The copies that ended as `Failed` in this run: past their age limit at
-    /// its start (every address of the account, before any node is asked),
+    /// its start (every address of the account, before any node is asked; one
+    /// sealed again only once the own mailboxes were read to empty),
     /// refused for good by the node they were bound to, or sent and never
     /// acknowledged (the re-sealed round, or a re-seal that found no queued
     /// room). A copy that crossed its age limit while the run was sending ends
@@ -217,13 +218,14 @@ impl ResendReport {
     }
 
     /// The copies a node took whose wait is over and that this run neither ended nor sealed again,
-    /// because their acknowledgement may still wait in an own mailbox: it was not read to empty
-    /// (new blobs, a full answer, a node that did not answer, or another network whose mailbox was
-    /// not read lately). They stay sent. Above zero, read the inbox of every network of the
-    /// profile until it gives nothing, then resend again at once. If that resend still counts
-    /// copies, or the inbox cannot be read, wait as after a failed send before the next try:
-    /// [`ResendReport::next_attempt`] is not after now for such a copy, and a node can keep a
-    /// mailbox from ever running empty.
+    /// and the copies sealed again that are still queued past their age limit and that it did not
+    /// end, because their acknowledgement may still wait in an own mailbox: it was not read to
+    /// empty (new blobs, a full answer, a node that did not answer, or another network whose
+    /// mailbox was not read lately). They keep their state, and none is sent. Above zero, read the
+    /// inbox of every network of the profile until it gives nothing, then resend again at once. If
+    /// that resend still counts copies, or the inbox cannot be read, wait as after a failed send
+    /// before the next try: [`ResendReport::next_attempt`] is not after now for such a copy, and a
+    /// node can keep a mailbox from ever running empty.
     #[must_use]
     pub const fn waiting_for_inbox(&self) -> usize {
         self.waiting_for_inbox

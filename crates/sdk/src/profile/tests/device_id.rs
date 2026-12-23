@@ -7,7 +7,7 @@ use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files::sibling;
-use crate::test_seed::device_id as id;
+use crate::test_support::seed::device_id as id;
 use pigeon_key_protection::held_lock::{FileLock, HeldLock};
 use std::path::PathBuf;
 

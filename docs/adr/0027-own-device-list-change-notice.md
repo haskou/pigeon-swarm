@@ -301,7 +301,9 @@ intended change, the device is in the **removed** state, whatever the answer: it
 sends nothing for the account, except the account seal and what the seal design allows after it (not built yet; ADR 0022 section 2.4 gives the reason; planned for milestone M2.9). CB1
 rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (ADR 0011 section 2.6.3 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. A revocation of its own key that this device kept and that no node confirmed stays unpublished: the removed device sends neither the kept bytes nor a list signed again, and the user revokes the key from another device of the account, or, when none is active, from a device recovered from the seed (ADR 0025 section 10, 'A revocation that no node confirmed'). The key adds no authority beyond the seed: its only holder is this profile, sealed with the seed. It does **not**
 wipe its data by itself: an automatic wipe would give every seed thief a remote wipe of the owner's history and
-evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile, and linking again from a
+evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile behind the password
+confirmation (`Handle::delete_this_device_profile`: the password is checked with the profile open, and a wrong one
+deletes nothing), and linking again from a
 remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 point 1). The
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
@@ -349,7 +351,11 @@ the held list and the observed set and in every writer that adds a notice; the a
 `VerifiedDeviceList` calls, commits through the store, and then:
 
 - emits `OwnDeviceListNotice { change_id, notices }` on its event stream after each commit that raised notices;
-- emits `PendingOwnDeviceListNotices { notices }` at every unlock while any notice is pending;
+- emits `PendingOwnDeviceListNotices { notices }` first on its event stream while any notice is pending. The stream is made
+  when it is taken, and the pending event is read from the store at that moment: a commit before it needs no event of its
+  own, because the read has it, and a raise queues an event only for a stream that was taken. The owned handle of ADR 0028
+  section 2.9 takes none: it lists the stored notices and takes a wake that carries no payload (a front end that never takes the stream has
+  no queue). A notices record that does not decode makes the stream an error, never an empty stream;
 - offers `pending_own_device_notices()` (a query) and `answer_own_device_list_change(change_id, answer)` (the only
   way out of `pending`; `answer` is `Mine` or `NotMine`).
 

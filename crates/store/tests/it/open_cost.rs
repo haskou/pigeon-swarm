@@ -15,11 +15,17 @@
 //! (a wall clock is not a test oracle). Each test fills for about 40 minutes, so it runs by hand
 //! with the profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the
 //! command is in ADR 0028 section 2.10. The asserts are on what the fill built.
+//!
+//! The own-device notices of the profile (ADR 0027 section 2.4) are measured at their maximum, by
+//! the delta of the open and the time of each call, in `measure_the_open_cost_of_the_own_device_notices`;
+//! `OPEN_COST_NOTICES=1` adds them to the fill of the two full-profile rows.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::own_records::own_device_notices::planted::{Planted, Subject, record as planted_record};
 use pigeon_core::base_key_list::{
     ACCOUNT_BASE_KEY_CAP, AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room,
 };
@@ -35,8 +41,13 @@ use pigeon_core::seen_messages::{EXPIRY, TOTAL_CAP};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
-use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
 use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::identity_records::device_list::observation::{
+    notice::{NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind},
+    transition::ObservedTransition,
+};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
@@ -59,6 +70,7 @@ use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
     states_of_copies,
 };
+use pigeon_store::own_device_notices::{self, ChangeId, StoredNotice};
 use pigeon_store::seen_base_keys::{BaseKeyEntry, ENTRY_LEN, insert_listed_in, read_list_in};
 use pigeon_store::seen_messages::{Insert, OwedAck, insert_owed_in, sweep};
 use pigeon_store::sessions::{SessionRows, account_bytes_in};
@@ -1389,6 +1401,10 @@ fn measure_full_profile(label: &str, settings: OutboxSettings) {
     fill_requests(&profile.database, requests, &SharedKeys::new());
     fill_accepted(&profile.database);
     assert_request_rows(&profile.database, requests);
+    let with_notices = env_number::<u8>(NOTICES_VARIABLE).is_some();
+    if with_notices {
+        fill_full_notices(&profile.database);
+    }
     let with_requests = timed_opens(&mut profile);
     println!(
         "{label}: open with {requests} worst message requests and one accepted account added, \
@@ -1399,6 +1415,9 @@ fn measure_full_profile(label: &str, settings: OutboxSettings) {
     outbox.fill(&profile.database);
     outbox.next_id = 1 << 40;
     measure(label, &mut profile, &mut outbox);
+    if with_notices {
+        print_notice_calls(label, &profile.database);
+    }
     println!("{label}: total {:?}", total.elapsed());
 }
 
@@ -1529,4 +1548,472 @@ fn measure_the_open_cost_of_a_message_request_and_of_an_accepted_account() {
          ({verdict} of {ACCEPTED_CEILING_MS} ms)"
     );
     print_predictions(per_request_ms);
+}
+
+/// The variable that adds the own-device notices at their maximum to the fill of the two
+/// full-profile rows (any number): the open, the page and the sums then include them.
+const NOTICES_VARIABLE: &str = "OPEN_COST_NOTICES";
+
+/// The most notices a profile holds: `3 x 1 024 + 125 + 1 + 1` (ADR 0027 section 2.4, "Bound").
+const MAX_NOTICES: usize = 3_199;
+
+/// The observed set holds at most this many keys (ADR 0027 section 2.1).
+const MAX_OBSERVED_KEYS: usize = MAX_DEVICE_ENTRIES;
+
+/// The seed prefix of the own account of the notice fills, apart from the accounts above.
+const OWN_SEED_PREFIX: u8 = b'n';
+
+/// The record of the notices (`own.device_list_notices.v1`, ADR 0027 section 10.1); its encoder is
+/// `own_records::own_device_notices::planted`.
+const NOTICES_RECORD: &str = "own.device_list_notices.v1";
+const ANSWER_PENDING: NoticeAnswerState = NoticeAnswerState::Pending;
+const ANSWER_MINE: NoticeAnswerState = NoticeAnswerState::Mine;
+
+/// The version of the list that carried a planted notice.
+const PLANTED_LIST_VERSION: u64 = 2;
+
+/// The reads of one call that are timed, as for the pages above.
+const CALL_READS: usize = 5;
+
+/// The open, the slowest page (the 50 history rows of 127 copies each) and the larger send of the
+/// range maximum of every outbox cap, in milliseconds: the last row of the table of ADR 0028 section 2.10, from which
+/// the delta of the notices predicts the sum. A run of the full fill with `OPEN_COST_NOTICES` prints
+/// the measured sum instead.
+const RANGE_MAXIMUM_OPEN_MS: f64 = 710.0;
+const RANGE_MAXIMUM_PAGE_MS: f64 = 161.0;
+const RANGE_MAXIMUM_SEND_MS: f64 = 23.7;
+
+/// A change of a planted notices record: its id, how many notices it holds, and its answer.
+struct PlantedChange {
+    id: u64,
+    notices: usize,
+    answer: NoticeAnswerState,
+}
+
+/// `count` changes of one notice each, ids 1 upwards, every one with `answer`.
+fn single_changes(count: usize, answer: NoticeAnswerState) -> Vec<PlantedChange> {
+    (1..=u64::try_from(count).unwrap())
+        .map(|id| PlantedChange {
+            id,
+            notices: 1,
+            answer,
+        })
+        .collect()
+}
+
+/// The notices record of `changes` in its stored layout: notice ids from 1 in order, each notice
+/// a `DeviceAdded` of one key at 69 bytes, the keys cycling over `MAX_OBSERVED_KEYS` distinct ones
+/// (a real record names the keys of the observed set, at most that many), except the last notice of a record that reaches
+/// `MAX_NOTICES`, which is the one aggregate (the store holds one, ADR 0027 section 2.10 point 4).
+fn planted_notices(changes: &[PlantedChange]) -> Vec<u8> {
+    let total: usize = changes.iter().map(|change| change.notices).sum();
+    let keys: Vec<[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES]> = fresh_keys(MAX_OBSERVED_KEYS)
+        .iter()
+        .map(DeviceAuthPublicKey::serialize)
+        .collect();
+    let mut planted = Vec::with_capacity(total);
+    for change in changes {
+        for _ in 0..change.notices {
+            let notice_id = planted.len() + 1;
+            let aggregate = total == MAX_NOTICES && notice_id == MAX_NOTICES;
+            planted.push(Planted {
+                change: change.id,
+                kind: if aggregate {
+                    OwnDeviceNoticeKind::DeviceAddedAndRemoved
+                } else {
+                    OwnDeviceNoticeKind::DeviceAdded
+                },
+                answer: change.answer,
+                list_version: PLANTED_LIST_VERSION,
+                raised_at_unix_seconds: NOW,
+                subject: if aggregate {
+                    Subject::Count(897)
+                } else {
+                    Subject::Key {
+                        device_id: 2,
+                        key: keys[notice_id % keys.len()],
+                    }
+                },
+            });
+        }
+    }
+    planted_record(&planted)
+}
+
+/// The own account of the notice fills: real identity keys, this device's key, and the lists it
+/// signs.
+struct OwnAccount {
+    identity: IdentityPrivateKey,
+    identity_pq: IdentityPqKey,
+    own: DeviceAuthPublicKey,
+}
+
+impl OwnAccount {
+    fn new() -> Self {
+        let seed = Seed::from_provisioning(&seed_bytes(OWN_SEED_PREFIX, 0)).unwrap();
+        Self {
+            identity: seed.identity().unwrap(),
+            identity_pq: seed.identity_pq().unwrap(),
+            own: mothers::device_auth_public_key(),
+        }
+    }
+
+    fn signer(&self) -> RecordSigner<'_> {
+        RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
+    }
+
+    fn account_id(&self) -> AccountId {
+        *self.signer().keys().account_id()
+    }
+
+    /// A list of `entries` keys, the most a list holds when it is `MAX_OBSERVED_KEYS`: this
+    /// device's key under id 1, then revoked keys (each is added and revoked at once, which gives
+    /// its id back) and, last, one live key under each of the other `MAX_DEVICE_ID - 1` ids. The
+    /// keys come from `keys`, in that order.
+    fn set(&self, entries: usize, keys: &[DeviceAuthPublicKey]) -> DeviceSet {
+        let mut set = DeviceSet::new();
+        set.add(DeviceId::new(1).unwrap(), self.own).unwrap();
+        let others = entries - 1;
+        let live = others.min(usize::from(MAX_DEVICE_ID) - 1);
+        for key in &keys[..others - live] {
+            set.add(DeviceId::new(2).unwrap(), *key).unwrap();
+            set.revoke(key).unwrap();
+        }
+        for (index, key) in keys[others - live..others].iter().enumerate() {
+            let id = u8::try_from(index).unwrap() + 2;
+            set.add(DeviceId::new(id).unwrap(), *key).unwrap();
+        }
+        set
+    }
+
+    /// The baseline of an account created with `set`: nothing is observed before it.
+    fn baseline(&self, set: &DeviceSet) -> ObservedTransition {
+        let signer = self.signer();
+        let list = signer.device_list_for_tests(1, set).unwrap();
+        let verified = VerifiedDeviceList::verify(&list, signer.keys(), None).unwrap();
+        ObservedTransition::account_creation(&verified, &self.own).unwrap()
+    }
+
+    /// The observation of the list of `set` at version 2, which reaches this device after
+    /// `baseline`.
+    fn observe(&self, set: &DeviceSet, baseline: &ObservedTransition) -> ObservedTransition {
+        let signer = self.signer();
+        let list = signer.device_list_for_tests(2, set).unwrap();
+        ObservedTransition::observe_received(
+            &list,
+            signer.keys(),
+            baseline.observed(),
+            baseline.anchor(),
+        )
+        .unwrap()
+    }
+}
+
+/// `count` fresh device keys.
+fn fresh_keys(count: usize) -> Vec<DeviceAuthPublicKey> {
+    (0..count)
+        .map(|_| mothers::device_auth_public_key())
+        .collect()
+}
+
+/// Commits `transition` in a transaction of its own, as the sdk does inside its keep.
+fn commit(
+    database: &Database,
+    transition: &ObservedTransition,
+) -> Result<Option<ChangeId>, StoreError> {
+    database.transaction(|transaction| own_device_notices::commit_in(transaction, transition, NOW))
+}
+
+/// The median of `CALL_READS` times of `call`, which gets the number of the read.
+fn median_of(mut call: impl FnMut(usize) -> Duration) -> Duration {
+    let mut times: Vec<Duration> = (0..CALL_READS).map(&mut call).collect();
+    times.sort();
+    times[CALL_READS / 2]
+}
+
+/// Times `work`.
+fn timed<T>(work: impl FnOnce() -> T) -> (T, Duration) {
+    let started = Instant::now();
+    let done = work();
+    (done, started.elapsed())
+}
+
+/// The observed set and the anchor of `account`'s list of `MAX_OBSERVED_KEYS` keys in `database`,
+/// through the writer of the store, and the keys and the baseline that made them.
+fn store_full_observed_set(
+    database: &Database,
+    account: &OwnAccount,
+) -> (Vec<DeviceAuthPublicKey>, ObservedTransition) {
+    let keys = fresh_keys(MAX_OBSERVED_KEYS - 1);
+    let baseline = account.baseline(&account.set(MAX_OBSERVED_KEYS, &keys));
+    assert_eq!(
+        commit(database, &baseline),
+        Ok(None),
+        "a baseline raises no notice"
+    );
+    let stored = own_device_notices::load_observed_set(database, &account.account_id()).unwrap();
+    assert_eq!(stored.len(), MAX_OBSERVED_KEYS);
+    (keys, baseline)
+}
+
+/// Stores the notices record of `changes`, as the sdk's commits leave it.
+fn store_notices(database: &Database, changes: &[PlantedChange]) {
+    database
+        .put(NOTICES_RECORD, &planted_notices(changes))
+        .unwrap();
+}
+
+/// The changes of the shapes a to d: (a) every notice in a change of its own, (b) the notices in
+/// as few changes as the writers allow, which is `MAX_NOTICES` over the most one commit raises
+/// (a list of `MAX_OBSERVED_KEYS` entries gives at most that many), four, (d) as (a) with every
+/// change answered but the last.
+fn changes_of_shape(shape: char) -> Vec<PlantedChange> {
+    match shape {
+        'a' => single_changes(MAX_NOTICES, ANSWER_PENDING),
+        'b' => {
+            let each = MAX_NOTICES.div_ceil(4);
+            (1..=4_u64)
+                .map(|id| PlantedChange {
+                    id,
+                    notices: if id < 4 { each } else { MAX_NOTICES - 3 * each },
+                    answer: ANSWER_PENDING,
+                })
+                .collect()
+        }
+        'd' => {
+            let mut changes = single_changes(MAX_NOTICES, ANSWER_MINE);
+            changes.last_mut().unwrap().answer = ANSWER_PENDING;
+            changes
+        }
+        other => panic!("no shape {other}"),
+    }
+}
+
+/// The pending notices grouped by change, as the handle's list does (the sdk converts each notice
+/// and groups them in a map from the change id): the number of changes.
+fn grouped(pending: &[StoredNotice]) -> usize {
+    let mut changes: BTreeMap<ChangeId, Vec<StoredNotice>> = BTreeMap::new();
+    for notice in pending {
+        changes
+            .entry(notice.change_id())
+            .or_default()
+            .push(notice.clone());
+    }
+    changes.len()
+}
+
+/// Adds the own-device notices at their maximum to a full profile: the observed set and anchor of
+/// `MAX_OBSERVED_KEYS` keys and `MAX_NOTICES` pending notices, each in a change of its own.
+fn fill_full_notices(database: &Database) {
+    let account = OwnAccount::new();
+    store_full_observed_set(database, &account);
+    store_notices(database, &changes_of_shape('a'));
+    assert_eq!(
+        own_device_notices::notices(database).unwrap().len(),
+        MAX_NOTICES
+    );
+}
+
+/// Prints the calls on the notices of a full profile: the list read (every pending notice, each
+/// distinct key checked once, converted), the list (that read and the grouping) and one answer.
+fn print_notice_calls(label: &str, database: &Database) {
+    let read = median_of(|_| timed(|| own_device_notices::pending_notices(database).unwrap()).1);
+    let pending = own_device_notices::pending_notices(database).unwrap();
+    let group = median_of(|_| timed(|| grouped(&pending)).1);
+    let answer = median_of(|read| {
+        let change = ChangeId::new(u64::try_from(read).unwrap() + 1);
+        timed(|| own_device_notices::answer(database, change, NoticeAnswer::Mine).unwrap()).1
+    });
+    println!(
+        "{label}: notices: {} pending; list read {read:?}, grouping {group:?} (list {:?}), \
+         one answer {answer:?}",
+        pending.len(),
+        read + group
+    );
+}
+
+/// The open of a profile that holds `rows` and the own-device notices of `shape`, with the call
+/// times of the shape.
+fn measure_notice_shape(
+    shape: char,
+    with_observed_set: bool,
+) -> (Duration, Duration, Duration, Duration) {
+    let mut profile = Profile::new();
+    if with_observed_set {
+        store_full_observed_set(&profile.database, &OwnAccount::new());
+    }
+    store_notices(&profile.database, &changes_of_shape(shape));
+    let opens = timed_opens(&mut profile);
+    // What the open of a profile reads of the notices: the layout, no key.
+    let layout = median_of(|_| {
+        timed(|| own_device_notices::check_notices_layout(&profile.database).unwrap()).1
+    });
+    let read =
+        median_of(|_| timed(|| own_device_notices::pending_notices(&profile.database).unwrap()).1);
+    let pending = own_device_notices::pending_notices(&profile.database).unwrap();
+    let group = median_of(|_| timed(|| grouped(&pending)).1);
+    let set = if with_observed_set { "with" } else { "without" };
+    println!(
+        "notices {shape} ({set} the observed set of {MAX_OBSERVED_KEYS} keys): {} notices, {} pending in {} changes; \
+         open {opens:?}; layout read of the open {layout:?}; list read {read:?}, grouping {group:?}",
+        own_device_notices::notices(&profile.database)
+            .unwrap()
+            .len(),
+        pending.len(),
+        {
+            let mut ids: Vec<u64> = pending
+                .iter()
+                .map(|notice| notice.change_id().get())
+                .collect();
+            ids.dedup();
+            ids.len()
+        },
+    );
+    (opens[REOPENS / 2], layout, read, group)
+}
+
+/// Shape (e): one answer on a full record, each of five answers on a change of its own.
+fn measure_answer_on_a_full_record() {
+    let profile = Profile::new();
+    store_notices(&profile.database, &changes_of_shape('a'));
+    let answer = median_of(|read| {
+        let change = ChangeId::new(u64::try_from(read).unwrap() + 1);
+        timed(|| own_device_notices::answer(&profile.database, change, NoticeAnswer::Mine).unwrap())
+            .1
+    });
+    println!("notices e: one answer on {MAX_NOTICES} notices {answer:?}");
+}
+
+/// Shape (f): one commit that raises one notice on a record of `MAX_NOTICES - 1` notices, with the
+/// observed set at its maximum, and the read-back of the notices that follows it (the wake itself
+/// costs a store of one value).
+fn measure_a_raise_on_a_full_record() {
+    let times: Vec<(Duration, Duration)> = (0..CALL_READS)
+        .map(|_| {
+            let profile = Profile::new();
+            let account = OwnAccount::new();
+            let (keys, baseline) = store_full_observed_set(&profile.database, &account);
+            store_notices(
+                &profile.database,
+                &single_changes(MAX_NOTICES - 1, ANSWER_PENDING),
+            );
+            // The list revokes the first live key: one `SiblingRemoved` notice.
+            let mut set = account.set(MAX_OBSERVED_KEYS, &keys);
+            set.revoke(&keys[MAX_OBSERVED_KEYS - 1 - (usize::from(MAX_DEVICE_ID) - 1)])
+                .unwrap();
+            let transition = account.observe(&set, &baseline);
+            let (change, commit_time) = timed(|| commit(&profile.database, &transition));
+            assert!(change.unwrap().is_some(), "the list raised a notice");
+            let (all, read_back) =
+                timed(|| own_device_notices::notices(&profile.database).unwrap());
+            assert_eq!(all.len(), MAX_NOTICES);
+            (commit_time, read_back)
+        })
+        .collect();
+    let commit_time = median_of(|read| times[read].0);
+    let read_back = median_of(|read| times[read].1);
+    println!(
+        "notices f: one raise on {} notices: commit {commit_time:?}, read-back for the event \
+         {read_back:?}",
+        MAX_NOTICES - 1
+    );
+}
+
+/// Shape (g): the observation and the commit of a list of `MAX_OBSERVED_KEYS` entries that reaches
+/// a device whose observed set holds its own key alone.
+fn measure_a_list_of_the_most_entries() {
+    let times: Vec<(Duration, Duration)> = (0..CALL_READS)
+        .map(|_| {
+            let profile = Profile::new();
+            let account = OwnAccount::new();
+            let baseline = account.baseline(&account.set(1, &[]));
+            commit(&profile.database, &baseline).unwrap();
+            let keys = fresh_keys(MAX_OBSERVED_KEYS - 1);
+            let set = account.set(MAX_OBSERVED_KEYS, &keys);
+            let (transition, observe_time) = timed(|| account.observe(&set, &baseline));
+            let (change, commit_time) = timed(|| commit(&profile.database, &transition));
+            assert!(change.unwrap().is_some(), "the list raised notices");
+            (observe_time, commit_time)
+        })
+        .collect();
+    let observe_time = median_of(|read| times[read].0);
+    let commit_time = median_of(|read| times[read].1);
+    println!(
+        "notices g: a list of {MAX_OBSERVED_KEYS} entries: observation (decode, signatures) \
+         {observe_time:?}, commit {commit_time:?}"
+    );
+}
+
+#[test]
+fn the_notice_fill_stores_the_records_the_open_cost_is_measured_at() {
+    let profile = Profile::new();
+    let account = OwnAccount::new();
+    store_full_observed_set(&profile.database, &account);
+    for (shape, changes, pending) in [
+        ('a', MAX_NOTICES, MAX_NOTICES),
+        ('b', 4, MAX_NOTICES),
+        ('d', MAX_NOTICES, 1),
+    ] {
+        store_notices(&profile.database, &changes_of_shape(shape));
+        let all = own_device_notices::notices(&profile.database).unwrap();
+        assert_eq!(all.len(), MAX_NOTICES, "{shape}");
+        let pending_notices = own_device_notices::pending_notices(&profile.database).unwrap();
+        assert_eq!(pending_notices.len(), pending, "{shape}");
+        assert_eq!(grouped(&all), changes, "{shape}");
+        let stored = profile.database.get(NOTICES_RECORD).unwrap().unwrap();
+        let keyed = 34 + 2 + DEVICE_AUTH_PUBLIC_KEY_BYTES;
+        assert_eq!(stored.len(), 21 + (MAX_NOTICES - 1) * keyed + 39, "{shape}");
+    }
+    assert_eq!(
+        own_device_notices::load_observed_set(&profile.database, &account.account_id())
+            .unwrap()
+            .len(),
+        MAX_OBSERVED_KEYS
+    );
+}
+
+#[test]
+#[ignore = "measurement of the cost of the own-device notices, run by hand in the release profile"]
+fn measure_the_open_cost_of_the_own_device_notices() {
+    let empty = timed_opens(&mut Profile::new());
+    println!("notices: open of the empty profile {empty:?}");
+    let empty_ms = millis(empty[REOPENS / 2]);
+    let (a_open, ..) = measure_notice_shape('a', false);
+    let (b_open, ..) = measure_notice_shape('b', false);
+    let (c_open, layout, read, group) = measure_notice_shape('a', true);
+    let (d_open, ..) = measure_notice_shape('d', true);
+    measure_answer_on_a_full_record();
+    measure_a_raise_on_a_full_record();
+    measure_a_list_of_the_most_entries();
+    let key = mothers::device_auth_public_key().serialize();
+    let decodes = median_of(|_| {
+        timed(|| {
+            for _ in 0..MAX_NOTICES {
+                DeviceAuthPublicKey::from_serialized(&key).unwrap();
+            }
+        })
+        .1
+    });
+    println!("notices: {MAX_NOTICES} decodes of a device key alone {decodes:?}");
+    let delta = |open: Duration| millis(open) - empty_ms;
+    println!(
+        "notices: delta of the open: a {:.3} ms, b {:.3} ms, c (a and the observed set) {:.3} ms, d {:.3} ms",
+        delta(a_open),
+        delta(b_open),
+        delta(c_open),
+        delta(d_open)
+    );
+    let open = env_number("OPEN_COST_RANGE_MAXIMUM_OPEN_MS").unwrap_or(RANGE_MAXIMUM_OPEN_MS);
+    let page = env_number("OPEN_COST_RANGE_MAXIMUM_PAGE_MS").unwrap_or(RANGE_MAXIMUM_PAGE_MS);
+    let send = env_number("OPEN_COST_RANGE_MAXIMUM_SEND_MS").unwrap_or(RANGE_MAXIMUM_SEND_MS);
+    let (layout, list) = (millis(layout), millis(read + group));
+    let added = delta(c_open) + layout;
+    println!(
+        "notices: sum of the rule with the page: open {open} + c {:.3} + the layout read of the open {layout:.3} + page {page} + larger send {send} = {:.1} ms; \
+         with the list: open {open} + c {:.3} + the layout read of the open {layout:.3} + list {list:.3} + larger send {send} = {:.1} ms",
+        delta(c_open),
+        open + added + page + send,
+        delta(c_open),
+        open + added + list + send,
+    );
 }

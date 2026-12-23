@@ -40,8 +40,8 @@ pub(super) fn home_with(plant: impl FnOnce(&Profile)) -> Home {
     home
 }
 
-/// The account of `seed` as a contact the user added: its records really signed, stored with its
-/// correspondent record in the one transaction of the add.
+/// The account of `seed` as a contact the user added: its records really signed, and its
+/// correspondent record written once they were stored.
 pub(super) fn added(profile: &Profile, seed: &[u8; 64]) -> Peer {
     let peer = Peer::new(seed);
     let (doc, list) = (
@@ -81,7 +81,7 @@ fn verify(profile: &Profile, peer: &Peer) {
 
 /// A node serves, for the account of `peer`, a document with another post-quantum key that the
 /// pinned identity key signed: the profile refuses it and marks the contact changed.
-fn change_keys(profile: &Profile, peer: &Peer, other_seed: &[u8; 64]) {
+pub(super) fn change_keys(profile: &Profile, peer: &Peer, other_seed: &[u8; 64]) {
     let served = peer.served_with_pq_key_of(&Peer::new(other_seed));
     let refused = profile.accept_contact_crypto(
         &peer.account_id(),

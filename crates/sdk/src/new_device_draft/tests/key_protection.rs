@@ -47,7 +47,7 @@ use crate::{
 
 use crate::profile::test_environment::a_locked_store;
 /// The password the drafter of `super::drafter` sets.
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// The kind byte of tier T1, `os-keychain` (ADR 0008 section 2.8).
 const T1_KIND: u8 = 0x10;

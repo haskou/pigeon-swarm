@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a node of the fan-out tests answers to one `Put` or one intro send,
 //! and how each answer reaches the shared in-memory network
-//! (`crate::test_mesh`).
+//! (`crate::test_support::mesh`).
 
 use pigeon_proto::mailbox_v1::ErrorCode as MailboxErrorCode;
 
 use crate::error::{IntroSendError, TransportError};
-pub(super) use crate::test_mesh::{Ask, Mesh, MeshDirectory, MeshOutbound};
+pub(super) use crate::test_support::mesh::{Ask, Mesh, MeshDirectory, MeshOutbound};
 
 /// What the node answers to one `Put` or one intro send.
 #[derive(Clone, Copy, Debug)]

@@ -38,7 +38,7 @@ fn pair_list(first: &Sender, second: &Sender, version: u64, second_revoked: bool
         devices.revoke(&second.key.public_key().unwrap()).unwrap();
     }
     signed_by(first, |signer| {
-        crate::test_signing::device_list(signer, version, &devices).unwrap()
+        crate::test_support::signing::device_list(signer, version, &devices).unwrap()
     })
 }
 

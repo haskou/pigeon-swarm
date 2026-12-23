@@ -131,9 +131,9 @@ PAC_MARKERS=(
     # The writer of a session row with no check of its bytes (`pigeon-store`); the
     # product writes rows only through `SessionRows`.
     plant_row_for_a_test
-    # The raw-bytes writer and remover of contact rows, and the row type of the planter above.
-    plant_bytes_for_a_test
-    remove_row_for_a_test
+    # The raw-bytes writer and remover of contact rows, the row type of the planter above, and the
+    # acceptance of an account that reads no trust record (`pigeon-store`).
+    plant_bytes_for_a_test remove_row_for_a_test add_for_a_test
     PlantedRow
     # The reader of a test double of the session store; the product makes one per read
     # inside `pigeon-crypto`.
@@ -180,7 +180,7 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
-    # The feature-gated `test_support` modules: `pigeon-sdk` (setters of settings for tests), `pigeon-key-protection` (file system and lock
+    # The feature-gated `test_support` modules: `pigeon-sdk` (setters of settings, the in-memory network and the own-device scene of tests), `pigeon-key-protection` (file system and lock
     # doubles), `pigeon-keys` (key helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
     # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key.
     test_support

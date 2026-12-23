@@ -6,7 +6,7 @@
 //! gate, any other folder on the welcome. "Create a new account" looks again,
 //! and a folder that holds an account leads to the same gate.
 
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, Unlock, strings};
+use super::{Effect, Next, NodeStep, Refusal, SeedHistory, Session, Stage, Step, Unlock, strings};
 use crate::port::first_run::ProfileStart;
 
 /// The welcome screen.
@@ -117,9 +117,14 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
     }
 }
 
-/// The welcome after an unlock found the leftover of an unfinished creation.
+/// The welcome after an unlock found the leftover of an unfinished creation. A
+/// creation starts only once its seed was shown and checked, so there are notes
+/// of a seed that opens nothing, and the next gate says so.
 pub(super) fn interrupted(session: &Session) -> Next {
-    Next::to(Stage::Welcome(Welcome::Interrupted), session)
+    Next::to(
+        Stage::Welcome(Welcome::Interrupted),
+        &session.with_seed_history(SeedHistory::Interrupted),
+    )
 }
 
 /// The stage after the backend looked at the profile folder for a new

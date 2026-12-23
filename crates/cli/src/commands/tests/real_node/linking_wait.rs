@@ -224,7 +224,7 @@ fn assert_the_next_receive_shows_the_message(
         expect_sender: None,
     };
     let expected = read_input(MESSAGE, false).unwrap();
-    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
 
     let received = run_bounded(Box::pin(receive(
         &receiving,

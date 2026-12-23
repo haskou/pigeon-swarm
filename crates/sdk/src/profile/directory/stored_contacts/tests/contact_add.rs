@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Adding a contact from the answers of a card's nodes
 //! (`Profile::add_contact_from_answers`, ADR 0021 section 2.5, ADR 0011 section
-//! 2.6): the contact and its correspondent record are stored in one transaction,
-//! and only when no answer was refused. The profile is a real `SQLCipher` file
-//! and every record is really signed.
+//! 2.6): the contact is stored first and becomes a correspondent in a second
+//! transaction, only when no answer was refused (an account marked changed: `accept.rs`).
+//! The profile is a real `SQLCipher` file and every record is really signed.
 
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
@@ -172,7 +172,7 @@ fn records_of_another_account_store_nothing_for_either_account() {
 }
 
 #[test]
-fn a_failed_correspondent_write_rolls_back_the_new_contact() {
+fn a_failed_correspondent_write_leaves_the_new_contact_as_one_that_was_only_looked_up() {
     let (_disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 1, 1);
@@ -190,12 +190,9 @@ fn a_failed_correspondent_write_rolls_back_the_new_contact() {
             ContactError::CorrespondentMalformed
         ))))
     );
-    assert!(
-        profile
-            .contact_crypto(&alice.account_id())
-            .unwrap()
-            .is_none()
-    );
+    let stored = held(&profile, &alice);
+    assert_eq!(stored.identity_doc_bytes(), doc.as_slice());
+    assert_eq!(stored.device_list_bytes(), list.as_slice());
     assert_eq!(
         profile
             .database

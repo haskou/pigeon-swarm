@@ -68,8 +68,8 @@ impl GrantRefusal {
 /// answer. A failed connection or request, a timeout, a node that reports
 /// an internal failure and a `Put` timestamp outside the node's window
 /// (the own clock) are no answer about the request: a later try can
-/// succeed. The rotation passes over what a node refused and waits for the
-/// next run on everything else (`messenger/rotation_run.rs`).
+/// succeed. The rotation passes over what a node refused and waits for its
+/// next attempt on everything else (`messenger/rotation_run.rs`).
 pub(crate) const fn is_refusal(error: &TransportError) -> bool {
     match error {
         TransportError::Rejected(code) => !matches!(code, ErrorCode::Internal),
@@ -361,6 +361,17 @@ pub enum SdkError {
     /// at the moment it would be sealed.
     #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
     VerifiedIdentityChanged,
+    /// The identity of this account is marked changed (a record signed by its identity key
+    /// carries another post-quantum key) and the user never accepted the account, so it does not
+    /// become an accepted correspondent: no request is accepted, no first message is sent and no
+    /// contact is added. Nothing was sealed or sent; the account stays as it was held, and an
+    /// open message request still waits. The user compares the safety number of the account,
+    /// reconfirms it, and does the action again. It carries no digit, key or account.
+    #[error(
+        "the identity of this account changed before you accepted it; compare its safety number \
+         with the person over a channel you trust, then reconfirm it and try again"
+    )]
+    ChangedIdentityNotAccepted,
     /// The custody ledger of the one-time prekeys is damaged: the stored bytes
     /// do not decode, or do not encode back to themselves. It carries no key or
     /// id. The profile records are left as they were.

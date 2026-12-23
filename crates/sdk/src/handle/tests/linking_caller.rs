@@ -4,7 +4,7 @@
 //! or a close arrived.
 
 use super::{
-    fixture::{network, roles, until, within},
+    fixture::{Home, network, no_deletions, roles, until, within},
     link_scene::LinkScene,
     net::Script,
 };
@@ -137,11 +137,14 @@ fn shutdown_is_requested_by_the_request_and_by_the_last_handle_going() {
 
 #[test]
 fn a_command_is_cut_by_a_request_to_shut_down_or_by_a_departed_caller_and_by_nothing_else() {
+    let home = Home::new();
+    let profile = (home.opener())().unwrap();
     let cut = |shutdown_requested: bool, caller_left: bool| {
         let (shared, shutdown, _end) = lifecycle();
         let interrupts = Interrupts {
             recheck: Recheck::stopped(),
             shutdown,
+            deletions: no_deletions(&profile),
         };
         let (reply, answer) = Reply::<()>::channel();
         if shutdown_requested {

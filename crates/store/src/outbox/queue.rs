@@ -214,17 +214,18 @@ pub struct HeadOfLine {
     pub malformed_deleted: usize,
 }
 
-/// Reads the canonical queued copy of `address` with the lowest sequence, and
-/// only that value: the names are ordered in code, never by the backend, and
-/// the values are read from the lowest on until one is the canonical copy of
-/// its name. Every row examined that is not one, and every name that is not
-/// canonical, is deleted.
+/// Reads the canonical queued copy of `address` with the lowest sequence that `passes_over` does
+/// not name, and only the values up to it: the names are ordered in code, never by the backend,
+/// and the values are read from the lowest on until one is the canonical copy of its name and is
+/// not passed over. A copy that is passed over keeps its row. Every row examined that is not the
+/// canonical copy of its name, and every name that is not canonical, is deleted.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
 pub fn head_of_line(
     database: &Database,
     address: &SessionRecordAddress,
+    passes_over: impl Fn(&QueuedCopy) -> bool,
 ) -> Result<HeadOfLine, StoreError> {
     let rows = read_address_rows(database, address)?;
     let mut malformed = rows.malformed;
@@ -235,11 +236,14 @@ pub fn head_of_line(
             .filter(|copy| {
                 queued_name(address, copy.sequence(), copy.attempt().kind(), copy.id()) == row.name
             });
-        if copy.is_some() {
-            head = copy;
-            break;
+        match copy {
+            Some(copy) if passes_over(&copy) => {}
+            Some(copy) => {
+                head = Some(copy);
+                break;
+            }
+            None => malformed.push(row.name),
         }
-        malformed.push(row.name);
     }
     delete_names(database, &malformed)?;
     Ok(HeadOfLine {

@@ -74,7 +74,7 @@ impl Disk {
     /// Opens the profile as the recovery that made it does, whatever its
     /// unconfirmed mark says.
     fn open_unconfirmed(&self) -> Profile {
-        let seed = crate::test_seed::from_provisioning(self.seed).unwrap();
+        let seed = crate::test_support::seed::from_provisioning(self.seed).unwrap();
         Profile::open_unconfirmed_with_seed(
             &self.path,
             PASSWORD.as_bytes(),
@@ -140,7 +140,7 @@ impl Person {
             self.account.identity().unwrap(),
             self.account.identity_pq().unwrap(),
         );
-        crate::test_signing::device_list(
+        crate::test_support::signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             version,
             &self.first_device(),
@@ -168,7 +168,7 @@ impl Person {
 
     /// The set with the first device only.
     fn first_device(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
+        crate::test_support::seed::first_devices(
             self.account.device_id(),
             self.device_key.public_key().unwrap(),
         )

@@ -49,26 +49,21 @@ use notice_support::{
 
 /// The environment `notice_support` makes and opens its profiles in here: the
 /// one of the default entries, at the product cost, because the binary these
-/// tests spawn is a product build and refuses a key file at the test cost.
+/// tests spawn is a product build and refuses a key file at the test cost, but
+/// without a key store, so no profile leaves an item in the one of the user.
 fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironment {
-    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open()
+    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store()
 }
 
 /// The account of somebody else, for whom a served list of the account under
-/// test is the list of a contact: the way a test reads what a node serves. Its
-/// profile is password-only when the OS key store cannot answer, so a test that
-/// stopped the store still gets the account.
+/// test is the list of a contact: the way a test reads what a node serves.
 fn another_account() -> pigeon_sdk::directory::OwnAccount {
     let directory = tempfile::tempdir().unwrap();
     let profile = pigeon_sdk::Profile::open_or_create_in(
         &directory.path().join("another.db"),
         b"notices test password of another account",
         pigeon_crypto::mothers::provisioning_b(),
-        &notice_fixture_environment()
-            .test_cost()
-            .with_first_run_choice(
-                pigeon_sdk::profile::FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
-            ),
+        &notice_fixture_environment().test_cost(),
     )
     .unwrap();
     pigeon_sdk::directory::OwnAccount::of_profile(&profile)

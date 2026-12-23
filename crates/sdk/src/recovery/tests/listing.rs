@@ -20,7 +20,7 @@ use crate::{
 async fn a_list_the_node_serves_back_is_confirmed_at_the_version_above_the_fetched_one() {
     let directory = tempfile::tempdir().unwrap();
     let (_path, profile) = recovery_profile(&directory);
-    let seed = crate::test_seed::from_provisioning(SEED.as_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED.as_bytes()).unwrap();
     let account = Account::for_device(
         seed,
         profile.crypto_device_id(),

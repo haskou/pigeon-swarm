@@ -5,11 +5,12 @@
 //!
 //! A run walks every stored contact and, for each, one transaction per chunk until a chunk deletes
 //! nothing, so the store writer is free between chunks. It runs after the first receive round of
-//! an open, then every [`pigeon_core::history::retention::PRUNE_PERIOD`], and at once when the
-//! user turns retention on or lowers the count. It never fails its caller: a store that fails
-//! ends the run for that conversation and the next run tries again. Nothing it logs names an
-//! account, a row or a text. The match on a chunk's step lists every variant
-//! (`wildcard_enum_match_arm` is denied on the function).
+//! an open that hands out nothing, whether the node answered the reads or not, then every
+//! [`pigeon_core::history::retention::PRUNE_PERIOD`], and at once when the user turns retention on
+//! or lowers the count. It never fails its caller: a store that fails ends the run for that
+//! conversation and the next run tries again. Nothing it logs names an account, a row or a text.
+//! The match on a chunk's step lists every variant (`wildcard_enum_match_arm` is denied on the
+//! function).
 
 use std::sync::{Mutex, PoisonError};
 
@@ -21,6 +22,7 @@ use pigeon_store::{
     contacts,
     error::StoreError,
     history::{self, PruneStep},
+    outbox::PruneRun,
 };
 
 use crate::{
@@ -151,10 +153,10 @@ impl Profile {
     /// this conversation.
     #[deny(clippy::wildcard_enum_match_arm)] // step enum: list every variant, no `_`
     fn prune_conversation(&self, account: &pigeon_crypto::account::AccountId, now: u64) {
-        let outbox = self.outbox_settings();
+        let mut run = PruneRun::new(self.outbox_settings(), now);
         loop {
             let step = self.transact_with::<_, StoreError>(|transaction| {
-                history::prune_chunk_in(transaction, account, &outbox, now)
+                history::prune_chunk_in(transaction, account, &mut run)
             });
             match step {
                 Ok(PruneStep::Pruned { .. }) => {}
@@ -173,9 +175,9 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
-    /// Whether the prune ran in this open, with retention on or off.
-    pub(crate) fn history_prune_ran_for_a_test(&self) -> bool {
-        self.history_retention_schedule.state().is_some()
+    /// When the prune last ran in this open (unix seconds), with retention on or off.
+    pub(crate) fn history_prune_time_for_a_test(&self) -> Option<u64> {
+        *self.history_retention_schedule.state()
     }
 }
 

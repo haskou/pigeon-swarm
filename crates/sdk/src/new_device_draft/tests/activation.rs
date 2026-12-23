@@ -11,7 +11,7 @@ use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
-pub(super) use crate::test_seed::device_id as device;
+pub(super) use crate::test_support::seed::device_id as device;
 use pigeon_test_support::files;
 use std::{
     fs, io,
@@ -53,7 +53,7 @@ use crate::{
 };
 
 pub(super) use crate::test_files::sibling;
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A profile of the account of [`seed`], on a device that is not the first.
 pub(super) const DEVICE: u8 = 3;
@@ -123,7 +123,7 @@ pub(super) fn leaked_list(
     devices: &DeviceSet,
 ) -> (&'static VerifiedDeviceList, &'static [u8]) {
     let bytes: &'static [u8] = Box::leak(
-        crate::test_signing::device_list(signer, version, devices)
+        crate::test_support::signing::device_list(signer, version, devices)
             .unwrap()
             .into(),
     );
@@ -584,7 +584,7 @@ fn a_seed_of_another_account_is_refused_and_nothing_is_written() {
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let other_text = format!("{}abcd", "0123456789".repeat(6));
-    let other = crate::test_seed::from_provisioning(other_text.as_bytes()).unwrap();
+    let other = crate::test_support::seed::from_provisioning(other_text.as_bytes()).unwrap();
 
     let result = drafted.drafter.activate_in(
         &listed(&drafted, &other, device(DEVICE)),

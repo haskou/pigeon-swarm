@@ -196,17 +196,41 @@ fn a_folder_others_can_reach_names_the_object_to_correct() {
             },
             "/home/ada/profile/planted.db",
         ),
-        (
-            DataDirError::HardLinked {
-                path: folder(),
-                entry: "profile.db".to_owned(),
-                links: 2,
-            },
-            "/home/ada/profile/profile.db",
-        ),
     ] {
         assert_window(&judged(refused), RefusalNotice::NotPrivate, object);
     }
+}
+
+#[test]
+fn a_file_with_a_second_name_names_that_file_and_blames_no_other_user() {
+    let refusal = judged(DataDirError::HardLinked {
+        path: folder(),
+        entry: "profile.db".to_owned(),
+        links: 2,
+    });
+    assert_window(
+        &refusal,
+        RefusalNotice::SecondName,
+        "/home/ada/profile/profile.db",
+    );
+    let line = chain_text(refusal.error());
+    assert!(!line.contains("another user"), "{line}");
+}
+
+#[test]
+fn a_temporary_that_cannot_be_removed_says_so_and_names_it() {
+    let refusal = judged(DataDirError::Sweep {
+        path: folder(),
+        entry: "profile.db.rootkey.tmp-0".to_owned(),
+        source: failed(),
+    });
+    assert_window(
+        &refusal,
+        RefusalNotice::Leftover,
+        "/home/ada/profile/profile.db.rootkey.tmp-0",
+    );
+    let line = chain_text(refusal.error());
+    assert!(!line.contains("another user"), "{line}");
 }
 
 #[test]
@@ -243,11 +267,6 @@ fn a_folder_that_cannot_be_made_or_opened_says_so() {
         DataDirError::Locked { path: folder() },
         DataDirError::Lock {
             path: folder(),
-            source: failed(),
-        },
-        DataDirError::Sweep {
-            path: folder(),
-            entry: "node.key.tmp".to_owned(),
             source: failed(),
         },
     ] {

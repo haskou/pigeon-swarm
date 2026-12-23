@@ -26,14 +26,15 @@ pub(super) mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";
 
-/// The environment of a drafter: unknown memory (no raise) and a stopped
-/// clock. The Argon2id cost is the production one, which `test_cost` lowers for
+/// The environment of a drafter: unknown memory (no raise), a stopped clock and
+/// no key store. The Argon2id cost is the production one, which `test_cost` lowers for
 /// the callers that do not test the cost.
 fn drafter_environment() -> ProfileEnvironment {
     ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
+    .without_key_store()
 }
 
 /// The real drafter at the test cost of ADR 0002 section 2.3.

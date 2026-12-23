@@ -10,7 +10,7 @@ use crate::{
     error::SdkError,
     profile::{own_observation::tests::Scene, pending_publication::PublicationState},
     scripted::ScriptedNode,
-    test_seed::publish_request,
+    test_support::seed::publish_request,
 };
 
 #[tokio::test]

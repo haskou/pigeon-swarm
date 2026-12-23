@@ -21,7 +21,7 @@ use super::{
     Live, NETWORK_HEX, PASSWORD, Run, SEND_QUESTION_END, SENT_LINE, Scene, W1, WRONG_PASSWORD,
     failure, memory_slot, shown_code, up_to_the_send_question,
 };
-use pigeon_test_support::files;
+use pigeon_test_support::{files, login_keychain};
 
 /// The refusal of every text that is not a linking code (R1).
 const NOT_A_CODE: &str = "nothing was sent: this is not a valid linking code";
@@ -64,6 +64,10 @@ fn sent_nothing(run: &Run) {
 /// against one new device, which still receives nothing at the end.
 #[test]
 fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_line() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
@@ -134,6 +138,10 @@ fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_li
 
 #[test]
 fn a_refused_check_code_sends_nothing() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
@@ -297,6 +305,10 @@ fn spliced(code: &str, other: &[u8], range: std::ops::Range<usize>) -> String {
 
 #[test]
 fn a_code_that_does_not_match_the_fetched_bundle_is_refused() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();

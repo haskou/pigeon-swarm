@@ -77,7 +77,7 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
      home comes from the user database (`pigeon_macos::user::home_of_effective_user`) and no variable is read. A base that is not a full
      path is refused and never ignored, because another folder than the one the user meant would open. A base that is missing is refused
      and never made, because its disk may not be mounted. The module makes only `.local` and `.local/share`, one by one with mode `0700`,
-     under a home that exists; `data_dir::prepare` then makes and judges the profile folder itself, its ancestors included. The parents
+     under a home that exists; `data_dir::prepare_held` then makes, locks and judges the profile folder itself, its ancestors included. The parents
      are made before that judgement, so under a home that it then refuses these two empty folders can stay. Every other
      target gets `DefaultDirError::Unsupported`. The crate `dirs` is not used: it skips a relative value without a word and reads `HOME` on macOS;
    - the admission of native targets (`target_gate`): every native target but Linux and macOS is refused before any
@@ -450,22 +450,25 @@ without the check is an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` a
 the feature in their `[dev-dependencies]`, and so does `pigeon-libp2p-client`. These crates cannot:
 
 - `pigeon-cli` opens profiles (production Argon2id) in its tests through `sdk`, and section 13.2 gives it no `crypto`
-  edge. A feature of `sdk` that forwards `pigeon-crypto/test-support` is refused by the `crypto-test-support` rule,
-  so the feature cannot travel through `sdk`.
+  edge. The `test-support` feature of `sdk` forwards `pigeon-crypto/test-support`, but
+  `tools/dev/nextest-groups-check.py` asks every package for an entry of its own (section 13.3), so the holder never
+  depends on what `sdk` forwards.
 - `pigeon-client` reaches `crypto` through `sdk`: the desktop start-up runs the generator check of `sdk`, so every
   test build of the client links `crypto`, and the holder would be compiled out of `-p pigeon-client` the same way.
 - `pigeon-crypto` itself: its unit tests have `cfg(test)`, but its integration binaries (`tests/*.rs`) link the
   library without it.
 
-The self edge of `pigeon-sdk` is of another kind: it has no `crypto` feature to forward. Its self dev-dependency compiles
-`Profile::device_key_for_test`, the one way for the integration tests of `sdk` to reach the device signing key without a
-`SendPermit` (ADR 0027 section 2.4), and `ProfileEnvironment::test_cost` (ADR 0002 section 2.3), and no product build
-carries either.
+The self edge of `pigeon-sdk` is of another kind: `sdk` has its own dev entry on `pigeon-crypto`, so the holder does
+not need it. Its self dev-dependency compiles `Profile::device_key_for_test`, the one way for the integration tests of
+`sdk` to reach the device signing key without a `SendPermit` (ADR 0027 section 2.4), `ProfileEnvironment::test_cost`
+(ADR 0002 section 2.3), `ProfileEnvironment::without_key_store` and `ProfileEnvironment::with_real_key_store` (ADR 0008
+section 2.13) and the module `test_support`, and no product build carries any of them.
 
-The edge of `pigeon-libp2p-client` to `pigeon-store` carries no feature. The tests of `pigeon-libp2p-client` open the databases of test profiles, so they
-name `pigeon-store`; its library must not, because the store opens key files and holds mailbox keys. The edge of
-`pigeon-libp2p-client` to `pigeon-sdk` with `test-support` needs no row: the crate may depend on `sdk` (section 3), and
-the rule `sdk-test-support` refuses the feature outside `[dev-dependencies]`.
+The edge of `pigeon-libp2p-client` to `pigeon-store` carries no feature. The tests of `pigeon-libp2p-client` open the
+databases of test profiles, so they name `pigeon-store`; its library must not, because the store opens key files and
+holds mailbox keys. The edges of `pigeon-libp2p-client`, `pigeon-cli` and `pigeon-client` to `pigeon-sdk` with
+`test-support` need no row: these crates may depend on `sdk` (section 3), and the rule `sdk-test-support` refuses the
+feature outside `[dev-dependencies]`.
 
 The edges to `pigeon-test-support` are of one more kind: `pigeon-test-support` is a leaf with no dependency that holds the thin wrappers of the
 `std::fs` mutators and readers and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
@@ -897,6 +900,8 @@ file, or a status file that makes `health` report a healthy node. So
    `chmod 700`.
 
 `prepare_locked` and `check_locked` take, between the directory (2) and its entries (3), the exclusive lock of the data directory on `node.lock` inside it (ADR 0031 section 5.3 rule 1): taken once, never waiting, not inherited by a child process, and held by the `DataDirLock` for its holder's life. Under the lock they remove the temporaries that a crash of a node key write left, names rebuilt from the closed grammar `<sealed file>.tmp-<digits>` and `node-proof.public.v1.tmp` and never read, so a crash between the link and the unlink of a create does not fail the entries check.
+
+`prepare_held` (`data_dir/profile_folder.rs`) is `prepare` for the profile folder of a program that runs on it, the desktop client. Between the directory (2) and its entries (3) it judges, by the rule of the entries, the files that its two locks open, takes the lock `<holder>.lock` of the program and gives it to the caller. When the key file of the profile has a second name it also takes the lock of the profile, removes each numbered temporary that is the key file itself (ADR 0008 section 2.10, "The temporaries") and holds that lock until the entries are judged. A lock of the profile that is not free removes nothing and refuses nothing by itself: the entries are judged as they are.
 
 A missing directory is created by `prepare` with mode `0700` (never
 below a missing parent, and never inside an unsafe one); an existing

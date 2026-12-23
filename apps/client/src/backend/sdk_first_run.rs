@@ -103,8 +103,8 @@ impl std::error::Error for BackendStartError {
 }
 
 /// The values of a profile with no settings file, as the library types them.
-/// For the entries that serve no file: [`SdkFirstRunBackend::start`],
-/// [`SdkFirstRunBackend::start_with_unlock_environment`] and
+/// For the two entries that serve no file,
+/// [`SdkFirstRunBackend::start_with_environment`] and
 /// [`SdkFirstRunBackend::start_with_directories`]. The product starts through
 /// [`read_settings`].
 ///
@@ -160,17 +160,6 @@ impl Drop for Joined {
 }
 
 impl SdkFirstRunBackend {
-    /// Starts the account worker for the profile in `profile_dir`, with no
-    /// app behind it: "Open Pigeon Swarm" answers that it could not hand the
-    /// account over. Nothing is read or written yet, and no folder is made.
-    /// It serves no settings file: every value is a default.
-    ///
-    /// # Errors
-    /// [`BackendStartError`] when the runtime or the thread cannot start.
-    pub fn start(profile_dir: PathBuf) -> Result<Self, BackendStartError> {
-        Self::start_with(profile_dir, defaults_for_no_file()?, None)
-    }
-
     /// Starts the account worker for the profile in `profile_dir`; the
     /// account goes to the chat runtime of `chat` when the person opens the
     /// app.
@@ -191,38 +180,44 @@ impl SdkFirstRunBackend {
         )
     }
 
-    /// As [`Self::start`], with the environment the unlock opens the account
-    /// in made by `unlock_environment`: a test passes one that reads a fixed
-    /// amount of free memory, so a refusal for memory can be had on any
-    /// machine. The product passes the default one and nothing else. It
-    /// serves no settings file: every value is a default.
+    /// Starts the account worker for the profile in `profile_dir`, with no
+    /// app behind it: "Open Pigeon Swarm" answers that it could not hand the
+    /// account over. Nothing is read or written yet, and no folder is made.
+    /// It serves no settings file: every value is a default.
+    ///
+    /// `environment_maker` makes the environment of every profile call: a test
+    /// passes one without a key store, so it leaves no item in the one of the
+    /// user, or one that reads a fixed amount of free memory, so a refusal for
+    /// memory can be had on any machine. The product passes the default one and
+    /// nothing else.
     ///
     /// # Errors
     /// [`BackendStartError`] when the runtime or the thread cannot start.
-    pub fn start_with_unlock_environment(
+    pub fn start_with_environment(
         profile_dir: PathBuf,
-        unlock_environment: fn() -> ProfileEnvironment,
+        environment_maker: fn() -> ProfileEnvironment,
     ) -> Result<Self, BackendStartError> {
         Self::start_all(
             profile_dir,
             defaults_for_no_file()?,
             None,
-            unlock_environment,
+            environment_maker,
             Reach::of_the_product(),
         )
     }
 
-    /// As [`Self::start`], with the first publication sent, and sent again,
-    /// through `directories` at the time of `clock`: a test passes directories
-    /// in memory, so every answer of a node can be had with no node. The
-    /// product passes its one connector and the clock of the system. Which
-    /// account counts as confirmed is still decided by the account library,
-    /// from the profile. It serves no settings file: every value is a default.
+    /// As [`Self::start_with_environment`], with the first publication sent,
+    /// and sent again, through `directories` at the time of `clock`: a test
+    /// passes directories in memory, so every answer of a node can be had with
+    /// no node. The product passes its one connector and the clock of the
+    /// system. Which account counts as confirmed is still decided by the
+    /// account library, from the profile.
     ///
     /// # Errors
     /// [`BackendStartError`] when the runtime or the thread cannot start.
     pub fn start_with_directories<D: DirectoryConnector + 'static>(
         profile_dir: PathBuf,
+        environment_maker: fn() -> ProfileEnvironment,
         directories: D,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, BackendStartError> {
@@ -230,7 +225,7 @@ impl SdkFirstRunBackend {
             profile_dir,
             defaults_for_no_file()?,
             None,
-            ProfileEnvironment::for_open,
+            environment_maker,
             Reach {
                 connector: Connector::new(),
                 directories,
@@ -243,7 +238,7 @@ impl SdkFirstRunBackend {
         profile_dir: PathBuf,
         library: LibrarySettings,
         chat: Option<ChatInbox>,
-        unlock_environment: fn() -> ProfileEnvironment,
+        environment_maker: fn() -> ProfileEnvironment,
         reach: Reach<D>,
     ) -> Result<Self, BackendStartError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -261,7 +256,7 @@ impl SdkFirstRunBackend {
                     database,
                     chat,
                     library.unlock_budget,
-                    unlock_environment,
+                    environment_maker,
                     reach,
                 )
                 .run(&queue);

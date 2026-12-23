@@ -20,7 +20,7 @@ use super::{
 use crate::{
     ContactDeviceEvents,
     profile::Profile,
-    test_signing::{CheckpointEntry, live, tombstone},
+    test_support::signing::{CheckpointEntry, live, tombstone},
 };
 
 /// The keys v11 revokes, which leave a tombstone only until the floor of v20.

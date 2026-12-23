@@ -43,10 +43,13 @@ pub enum OwnExitError {
     /// The profile's own seed could not be opened.
     #[error(transparent)]
     Profile(#[from] ProfileError),
-    /// A file of the profile could not be removed before the key file went:
-    /// the key file goes only after every database file, and the locators only
-    /// after the key file, so the profile still opens, and a deletion after
-    /// the next open tries again.
+    /// A file of the profile could not be removed. The key file is kept, since
+    /// it goes only after every database file, and the locators only after it.
+    /// The database may already be gone: then the profile opens no more,
+    /// [`Profile::stored_in`] answers that a key file is there without its
+    /// database, and [`Profile::remove_in`] finishes the removal. While the
+    /// database is there the profile still opens, and a deletion after the next
+    /// open tries again.
     #[error("a file of this device's profile could not be removed ({0:?})")]
     FilesNotRemoved(std::io::ErrorKind),
     /// The key store is not ready (locked, not answering, or still holding an
@@ -139,7 +142,12 @@ impl Profile {
     /// Removes the profile of this device from the disk: database, key file,
     /// locators and the T1 item. Final for this device; its key stays listed
     /// until another device revokes it. `authorization` is spent first, even on
-    /// a refused call.
+    /// a refused call. The item goes from the key store of the environment the
+    /// profile was opened in.
+    ///
+    /// A copy of the folder names the same item of the key store. When that item
+    /// was the second factor of the profile, the copy does not open after this
+    /// call, even with the right password.
     ///
     /// # Errors
     /// `OwnExitError`, named per cause (nothing removed, or what is left).
@@ -147,11 +155,8 @@ impl Profile {
         self,
         authorization: UserAuthorization,
     ) -> Result<(), OwnExitError> {
-        self.delete_this_device_profile_through(
-            authorization,
-            &PlatformFiles,
-            &T1Store::of_this_target(),
-        )
+        let source = self.key_store();
+        self.delete_this_device_profile_through(authorization, &PlatformFiles, &source)
     }
 
     /// [`Profile::delete_this_device_profile`] through the store's file-system

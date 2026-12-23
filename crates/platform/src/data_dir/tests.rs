@@ -375,7 +375,15 @@ fn a_file_with_a_second_name_is_refused() {
     }
     let message = error.to_string();
     assert!(message.contains("2 hard links"), "{message}");
-    assert!(message.contains("recreate the data directory"), "{message}");
+    assert!(
+        message.contains("this program, a copy or backup program, or a person"),
+        "{message}"
+    );
+    assert!(
+        message.contains("find the other name before you remove one"),
+        "{message}"
+    );
+    assert!(!message.contains("another user"), "{message}");
 }
 
 #[test]

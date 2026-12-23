@@ -115,13 +115,13 @@ async fn a_first_message_from_a_sibling_revoked_only_by_a_learned_list_is_refuse
 /// the joint list.
 fn full_list_without_the_second(siblings: &Siblings, floor: u64) -> Vec<u8> {
     let account = &siblings.one.account;
-    crate::test_signing::checkpoint_list(
+    crate::test_support::signing::checkpoint_list(
         &account.identity().unwrap(),
         &account.identity_pq().unwrap(),
         50,
         floor,
         1,
-        &[crate::test_signing::live(
+        &[crate::test_support::signing::live(
             account.device_id().get(),
             key_of(&siblings.one),
             1,

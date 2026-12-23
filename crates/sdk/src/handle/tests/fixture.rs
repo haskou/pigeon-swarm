@@ -23,7 +23,10 @@ use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use super::net::{Net, Script};
 use crate::{
     ContactCard, NetworkId, NodeRoles, Profile, ProfileError,
-    handle::{Handle, HandleError, HandleLimits},
+    handle::{
+        Handle, HandleError, HandleLimits,
+        deletion::{Deletions, requests},
+    },
     new_device_draft::ProfileEnvironment,
     node_address::KnownNode,
 };
@@ -81,6 +84,11 @@ impl Home {
         })
         .await
     }
+}
+
+/// The requests of nobody to delete `profile`, for a test of the signals of the owner thread.
+pub(super) fn no_deletions(profile: &Profile) -> Deletions<'_> {
+    Deletions::new(requests().1, profile)
 }
 
 /// The builder of the runtime of a normal owner thread.

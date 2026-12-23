@@ -86,7 +86,7 @@ pub(super) async fn hold_everything_of(
         .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
         .unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
-    correspondents::add(database, &account).unwrap();
+    correspondents::add_for_a_test(database, &account).unwrap();
     database
         .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
         .unwrap();

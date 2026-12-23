@@ -28,10 +28,10 @@ async fn a_first_text_kept_while_no_node_of_the_card_answers_is_sealed_and_read_
     let roles = roles_of(&address);
     let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
-    // Alice holds Bob as a contact: his list was fetched once, nothing was sent.
+    // Alice added Bob as a contact: his list was fetched once, nothing was sent.
     alice_device
         .messenger
-        .confirm_senders(&bob_device.card)
+        .add_contact(&bob_device.card)
         .await
         .unwrap();
     let dead = card_with_no_live_node(&bob);

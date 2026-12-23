@@ -10,18 +10,7 @@ use std::{
     },
 };
 
-use pigeon_core::account::Account;
-use pigeon_crypto::{
-    device_auth::DeviceAuthKey,
-    identity_records::{
-        RecordSigner,
-        device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
-    },
-    mailbox_key::MailboxKey,
-    mailbox_write_key::MailboxWriteKey,
-    mothers,
-    registration_id::RegistrationId,
-};
+use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey};
 use pigeon_proto::{
     directory::{DirectoryResponse, ErrorCode},
     mailbox_id::MailboxId,
@@ -32,33 +21,11 @@ use crate::faulty::{Connection, FaultPlan, Faulty, Op, Rule};
 use crate::{
     error::{IntroSendError, TransportError},
     port::{IntroNode, NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
-    test_mesh::Mesh,
-    test_seed::device_id,
+    test_support::{account::TestAccount, mesh::Mesh},
 };
 
 const MAILBOX: [u8; 32] = [3; 32];
 const ADDRESS: &str = "node";
-
-/// The two devices of one contact, as a verified device list shows them.
-fn contact_devices() -> (RemoteDevice, RemoteDevice) {
-    let account =
-        Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();
-    let (identity, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let mut devices = DeviceSet::new();
-    for id in [1, 2] {
-        let key = DeviceAuthKey::generate_for_tests().unwrap();
-        devices
-            .add(device_id(id), key.public_key().unwrap())
-            .unwrap();
-    }
-    let bytes = crate::test_signing::device_list(&signer, 2, &devices).unwrap();
-    let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
-    (
-        list.active_device(device_id(1)).unwrap(),
-        list.active_device(device_id(2)).unwrap(),
-    )
-}
 
 fn connector(rules: impl IntoIterator<Item = Rule>) -> (Faulty<Mesh>, Mesh) {
     let mesh = Mesh::default();
@@ -108,7 +75,7 @@ async fn a_held_put_is_answered_as_stored_and_the_node_never_sees_it() {
 async fn a_held_intro_is_kept_for_the_test_and_handed_over_once() {
     let (holding, held_mesh) = connector([Rule::on(Op::SendIntro).holds()]);
     let (plain, plain_mesh) = connector([]);
-    let (first, _) = contact_devices();
+    let (first, _) = TestAccount::provisioning_a().two_devices();
     let mut held_node = holding.connect_outbound(ADDRESS).await.unwrap();
     let mut plain_node = plain.connect_outbound(ADDRESS).await.unwrap();
 
@@ -136,7 +103,7 @@ async fn a_held_intro_is_kept_for_the_test_and_handed_over_once() {
 
 #[tokio::test]
 async fn a_ticket_refusal_for_one_device_leaves_the_other_device_through() {
-    let (first, second) = contact_devices();
+    let (first, second) = TestAccount::provisioning_a().two_devices();
     let rule = Rule::on(Op::SendIntro)
         .to(first.device_id())
         .refuses_ticket();

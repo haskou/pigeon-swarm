@@ -99,11 +99,11 @@ pub fn finish_in(
 }
 
 /// Ends copy `id` of `address` as `Acknowledged` at `now`, in the caller's
-/// transaction, when it awaits its acknowledgement under exactly that address:
-/// the one move an acknowledgement makes ([`finish_in`] with
-/// [`Trigger::Acknowledged`]). Returns whether it moved; an acknowledgement of a
-/// copy that is unknown, queued, finished or of another address changes
-/// nothing and is no error.
+/// transaction, when it awaits its acknowledgement under exactly that address, or was sealed again
+/// and is still queued there: the one move an acknowledgement makes ([`finish_in`] with
+/// [`Trigger::Acknowledged`]). Returns whether it moved; an acknowledgement of a copy that is
+/// unknown, queued and never taken by a node, finished or of another address changes nothing and is
+/// no error.
 ///
 /// # Errors
 /// [`OutboxError::RecordMalformed`] for a row of the copy that is not

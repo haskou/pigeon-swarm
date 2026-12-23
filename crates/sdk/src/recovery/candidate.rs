@@ -91,6 +91,9 @@ impl RecoveryCandidate {
 /// asks a node, or that asks again after a failure, uses [`RecoverySeed`], which
 /// this call is made of.
 ///
+/// The profile of the candidate uses the key store of this computer, in a test
+/// too. A test takes `test_cost()` or `without_key_store()`.
+///
 /// # Errors
 /// [`RecoveryError::Seed`] for a seed that is not canonical;
 /// [`RecoveryError::NoIdentity`] when the node holds no `IdentityDoc` for the

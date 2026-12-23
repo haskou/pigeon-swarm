@@ -125,7 +125,7 @@ fn a_pending_text_reads_as_pending_by_address_and_by_id() {
     );
     assert_eq!(state_of_copy(&profile.database, &id(1, 1)).unwrap(), None);
     assert!(
-        head_of_line(&profile.database, &device)
+        head_of_line(&profile.database, &device, |_| false)
             .unwrap()
             .copy
             .is_none()
@@ -434,7 +434,7 @@ fn a_pending_text_becomes_a_queued_copy_under_the_same_id_through_the_kept_admis
         ),
         (0, 2)
     );
-    let head = head_of_line(&profile.database, &device)
+    let head = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();
@@ -1122,7 +1122,7 @@ fn a_pending_text_is_sealed_over_the_route_the_seal_chose_and_not_one_it_was_kep
 
     seal(&profile, &settings(|_| {}), &device, &sealed).unwrap();
 
-    let head = head_of_line(&profile.database, &device)
+    let head = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
         .unwrap();

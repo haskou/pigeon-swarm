@@ -2,9 +2,10 @@
 //! Process hardening at start-up: no core dumps (ADR 0001 section 2.7.2 item 4).
 //!
 //! That item requires core dumps to be off for every process that holds
-//! secrets. First, the target must be admitted ([`crate::target_gate`]): every
-//! native target but Linux gets [`HardenError::TargetRefused`] before any system
-//! call. What the hardening does on each platform once its target is admitted:
+//! secrets. First, the target must be admitted ([`crate::target_gate`]): Linux
+//! and macOS are, `wasm32` is outside the rule, and every other native target
+//! gets [`HardenError::TargetRefused`] before any system call. What the
+//! hardening does on each platform once its target is admitted:
 //!
 //! | Platform | Behaviour |
 //! |---|---|

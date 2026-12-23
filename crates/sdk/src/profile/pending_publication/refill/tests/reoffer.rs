@@ -19,7 +19,7 @@ use super::{
     Answer, Device, PEER, PUBLIC, PoolNode, RefillError, Refilled, START, ids_of, public, refill,
     seed_bytes, set_before_answer, sorted, spend,
 };
-use crate::{directory::PrekeyReceipt, error::SdkError, test_signing};
+use crate::{directory::PrekeyReceipt, error::SdkError, test_support::signing};
 
 pub(super) const OTHER_NODE: &[u8] = b"another node";
 
@@ -47,7 +47,7 @@ pub(super) fn remove_this_device(device: &Device) {
     let profile = &device.profile;
     let seed = seed_bytes();
     let account = profile.account(seed).unwrap();
-    let records = test_signing::first_records(
+    let records = signing::first_records(
         &account,
         profile.device_key_for_test(),
         network_ids(&[PUBLIC.to_vec()]).unwrap(),
@@ -73,7 +73,7 @@ pub(super) fn remove_this_device(device: &Device) {
     devices.revoke(&own_key).unwrap();
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
-    let removing = test_signing::device_list(
+    let removing = signing::device_list(
         &RecordSigner::new(&identity, &identity_pq).unwrap(),
         FIRST_VERSION + 1,
         &devices,

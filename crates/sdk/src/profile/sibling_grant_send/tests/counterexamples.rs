@@ -28,7 +28,7 @@ use pigeon_crypto::{
 
 use super::scene::stored_devices;
 use super::scene::{Household, clock, public};
-use crate::test_signing;
+use crate::test_support::signing;
 
 /// The first records of device `id` of the account of `seed`, made for a fresh
 /// device key; the node serves the bundle and its one-time prekeys in the slot
@@ -39,12 +39,12 @@ fn serve_a_bundle_made_by(
     id: u8,
 ) -> pigeon_core::registration::FirstRecords {
     let account = Account::for_device(
-        crate::test_seed::from_provisioning(seed).unwrap(),
+        crate::test_support::seed::from_provisioning(seed).unwrap(),
         DeviceId::new(id).unwrap(),
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let mut records = test_signing::first_records(
+    let mut records = signing::first_records(
         &account,
         &key,
         network_ids(&[public().as_bytes().to_vec()]).unwrap(),
@@ -80,7 +80,7 @@ async fn an_own_list_signed_by_another_account_gives_no_bundle_fetch_and_no_blob
     let identity_pq = other.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let devices: DeviceSet = home.listing();
-    home.serve(test_signing::device_list(&signer, 3, &devices).unwrap());
+    home.serve(signing::device_list(&signer, 3, &devices).unwrap());
 
     let result = home.run().await;
 

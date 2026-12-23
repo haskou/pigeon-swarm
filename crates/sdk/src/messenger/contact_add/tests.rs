@@ -22,10 +22,11 @@ use crate::{
         own_observation::tests::{Scene, device},
         username::AccountHandle,
     },
-    test_mesh::{Ask, Mesh},
     test_profile_net::{Peer, Served},
+    test_support::mesh::{Ask, Mesh},
 };
 
+mod changed;
 mod kept_nodes;
 mod readd;
 

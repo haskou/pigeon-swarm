@@ -23,7 +23,9 @@ use super::{
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
     message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    new_password::NewPassword,
     outbox::{ToSendCursor, ToSendPage},
+    own_device_notices::{OwnDeviceChange, OwnDeviceChangeId},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -34,8 +36,8 @@ use super::{
 };
 use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, MessagingTarget, NetworkId, NodeRoles,
-    OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings,
-    SafetyNumber, StoredNode,
+    NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile,
+    RecheckSettings, SafetyNumber, StoredNode,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -45,7 +47,7 @@ use crate::{
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
-    profile::HistoryUsage,
+    profile::{HistoryUsage, PasswordChanged},
 };
 
 /// The answer of one command: sent once, by the owner thread.
@@ -128,6 +130,8 @@ commands! {
         StoredNode {} -> Option<StoredNode>,
         KeepNode { node: KnownNode } -> (),
         OwnDevices {} -> Vec<OwnDeviceRow>,
+        OwnDeviceNotices {} -> Vec<OwnDeviceChange>,
+        AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
@@ -156,6 +160,7 @@ commands! {
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         CheckPaperSeed { typed: TypedSeed } -> PaperSeedCheck,
+        ChangePassword { current: GatePassword, new: NewPassword } -> PasswordChanged,
         RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
         RotationStatus {} -> Vec<PendingRotation>,
         StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
@@ -231,6 +236,8 @@ impl Command {
             | Self::StoredNode { .. }
             | Self::KeepNode { .. }
             | Self::OwnDevices { .. }
+            | Self::OwnDeviceNotices { .. }
+            | Self::AnswerOwnDeviceChange { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }
@@ -248,6 +255,7 @@ impl Command {
             | Self::VerifyContact { .. }
             | Self::ReconfirmContact { .. }
             | Self::CheckPaperSeed { .. }
+            | Self::ChangePassword { .. }
             | Self::RotationStatus { .. }
             | Self::StartRecheck { .. }
             | Self::StopRecheck { .. }

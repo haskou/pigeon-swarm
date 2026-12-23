@@ -52,7 +52,7 @@ use crate::{
         history::fault_hook,
         sessions::device_send::{EnqueueError, Entry, test_hook},
     },
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The wait before a copy nothing acknowledged is sealed again.
@@ -1271,5 +1271,6 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
 }
 
 mod inbox_first;
+mod queued_again;
 mod request_settle;
 mod sender_time;

@@ -7,19 +7,26 @@
 //! this thread. [`Handle::spawn_confirmed`](crate::Handle::spawn_confirmed) hands over a profile
 //! opened elsewhere, which moves into this thread once and is a local of it from then on. The
 //! locals drop in the order the claims need: the session (receivers, re-check), the messenger with
-//! its connector, the profile with its key and file lock, then the runtime. A panic unwinds through
-//! the same order; its payload is neither logged nor returned (the process hook belongs to the
+//! its connector, the profile with its key and file lock, then the runtime. A session that ended
+//! for a deletion gives the profile, after the messenger dropped, to the deletion, which removes
+//! the files under the lock the profile holds (module `deletion`). A panic unwinds through the
+//! same order; its payload is neither logged nor returned (the process hook belongs to the
 //! binary). The end of the thread is signalled by the reaper that joins it (module `lifecycle`),
 //! never from inside.
 
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
-    command::Command, delivery::Returned, error::HandleError, lifecycle::Shutdown,
-    session::Session, shared::SharedConnector,
+    command::Command,
+    deletion::{AllowedDeletion, DeletionRequest, Deletions},
+    delivery::Returned,
+    error::HandleError,
+    lifecycle::Shutdown,
+    session::Session,
+    shared::SharedConnector,
 };
 use crate::{
     messenger::Messenger,
@@ -35,8 +42,10 @@ pub(super) struct OwnerParts<C> {
     /// What callers left unread, told to the owner before every command.
     pub(super) returned: mpsc::UnboundedReceiver<Returned>,
     pub(super) shutdown: Shutdown,
+    /// The requests to delete the profile, which do not wait behind the commands.
+    pub(super) deletions: mpsc::Receiver<DeletionRequest>,
     /// Told once whether the profile opened.
-    pub(super) opened: oneshot::Sender<Result<(), HandleError>>,
+    pub(super) opened: oneshot::Sender<Result<watch::Receiver<()>, HandleError>>,
     /// The username configuration of the username commands, validated at spawn.
     pub(super) usernames: UsernameConfig,
 }
@@ -53,6 +62,7 @@ where
         commands,
         returned,
         shutdown,
+        deletions,
         opened,
         usernames,
     } = parts;
@@ -74,9 +84,13 @@ where
         commands,
         returned,
         shutdown,
+        deletions,
         usernames,
     };
-    runtime.block_on(serve(&profile, connector, clock, serving, opened));
+    let allowed = runtime.block_on(serve(&profile, connector, clock, serving, opened));
+    if let Some(deletion) = allowed {
+        deletion.run(profile);
+    }
 }
 
 /// What the session serves with once the profile is open.
@@ -84,17 +98,20 @@ struct Serving {
     commands: mpsc::Receiver<Command>,
     returned: mpsc::UnboundedReceiver<Returned>,
     shutdown: Shutdown,
+    deletions: mpsc::Receiver<DeletionRequest>,
     usernames: UsernameConfig,
 }
 
-/// Builds the messenger, reports the open and serves until the end.
+/// Builds the messenger, reports the open and serves until the end: the deletion the session ended
+/// for, if it did.
 async fn serve<C>(
     profile: &Profile,
     connector: C,
     clock: Arc<dyn Clock>,
     serving: Serving,
-    opened: oneshot::Sender<Result<(), HandleError>>,
-) where
+    opened: oneshot::Sender<Result<watch::Receiver<()>, HandleError>>,
+) -> Option<AllowedDeletion>
+where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
     let connector = SharedConnector::new(connector);
@@ -102,20 +119,24 @@ async fn serve<C>(
         Ok(messenger) => messenger,
         Err(error) => {
             let _ = opened.send(Err(HandleError::Sdk(error)));
-            return;
+            return None;
         }
     };
     // A caller that stopped waiting for the open leaves nobody to serve.
-    if opened.send(Ok(())).is_err() {
-        return;
+    if opened.send(Ok(profile.own_device_notice_wake())).is_err() {
+        return None;
     }
     let Serving {
         commands,
         returned,
         shutdown,
+        deletions,
         usernames,
     } = serving;
-    Session::new(&messenger, profile, connector, shutdown, usernames)
-        .run(commands, returned)
-        .await;
+    let deletions = Deletions::new(deletions, profile);
+    Session::new(
+        &messenger, profile, connector, shutdown, deletions, usernames,
+    )
+    .run(commands, returned)
+    .await
 }

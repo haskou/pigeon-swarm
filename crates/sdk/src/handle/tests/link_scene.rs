@@ -4,13 +4,16 @@
 //! and a handle on that profile whose linking connections reach a scripted node. Only the wire is a
 //! double: the checks, the gate, the seal and step four are the library's.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
+    clock::Timer, device_auth::DeviceAuthPublicKey,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
 };
-use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_platform::{
+    clock::{ManualClock, SystemClock},
+    timer::TokioTimer,
+};
 use zeroize::Zeroizing;
 
 use super::{
@@ -28,13 +31,13 @@ use crate::{
     linking::{
         OwnLinking, ReplyBody, ReplyEvent,
         test_support::{
-            Existing, NewDevice, PROFILE_PASSWORD, SEED, ScriptedConnector, code_text,
-            manual_clock, millis_now, node_address, seal_after_r3,
+            Existing, NewDevice, PROFILE_FILE, PROFILE_PASSWORD, SEED, ScriptedConnector,
+            code_text, manual_clock, millis_now, node_address, seal_after_r3,
         },
         write_reply,
     },
     profile::test_mailboxes::add_own_mailbox,
-    test_seed::{device_id, first_devices},
+    test_support::seed::{device_id, first_devices},
 };
 
 /// A nonce with no uniform run, so a search of a log for it cannot match by accident.
@@ -73,7 +76,7 @@ pub(super) struct LinkScene {
     /// The linking state of the profile on the owner thread, to give it the reply a poll would.
     pub(super) state: OwnLinking,
     clock: Arc<ManualClock>,
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
 }
 
 impl LinkScene {
@@ -83,6 +86,15 @@ impl LinkScene {
 
     /// A scene whose code was made `age` ago.
     pub(super) async fn of(device: Device, age: Duration) -> Self {
+        Self::made(device, age, Arc::new(TokioTimer)).await
+    }
+
+    /// A ready scene whose profile pauses on `timer`, a pause between two puts among them.
+    pub(super) async fn pausing_on(timer: Arc<dyn Timer>) -> Self {
+        Self::made(Device::Ready, Duration::ZERO, timer).await
+    }
+
+    async fn made(device: Device, age: Duration, timer: Arc<dyn Timer>) -> Self {
         let clock = manual_clock();
         let mut existing = Existing::with_seed(SEED, clock.as_ref());
         let made_at = millis_now(clock.as_ref()) - u64::try_from(age.as_millis()).unwrap();
@@ -91,6 +103,7 @@ impl LinkScene {
         let code = code_text(&address, &new.bundle, NONCE);
         let node = ScriptedConnector::serving(&peer, &new.bundle);
         let (folder, profile) = existing.take_profile();
+        let profile = profile.with_timer(timer);
         match device {
             Device::Ready => keep_the_records(&profile, &existing),
             Device::Removed => remove_this_device(&profile, &existing),
@@ -118,8 +131,13 @@ impl LinkScene {
             new,
             state,
             clock,
-            _folder: folder,
+            folder,
         }
+    }
+
+    /// The path of the database of the existing device.
+    pub(super) fn database(&self) -> PathBuf {
+        self.folder.path().join(PROFILE_FILE)
     }
 
     /// An offer of the code of another new device, which the node serves from now on.

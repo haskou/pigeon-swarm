@@ -7,7 +7,7 @@
 
 use crate::{
     scripted::{NoDirectoryNode, NoOutbound, NoOwn, ServesRecord},
-    test_mesh::{Mesh, MeshOutbound},
+    test_support::mesh::{Mesh, MeshOutbound},
 };
 use std::{
     collections::VecDeque,

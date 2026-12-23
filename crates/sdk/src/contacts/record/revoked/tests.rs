@@ -8,7 +8,7 @@
 //! The state of a joined list is made by `VerifiedDeviceList::reload_state`;
 //! the tests name no raw set (this crate has no constructor of one).
 
-use crate::test_seed::device_id as id;
+use crate::test_support::seed::device_id as id;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
@@ -28,7 +28,7 @@ fn alice() -> Account {
 
 /// The list `devices` at `version`, signed by `account`.
 fn signed(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
-    crate::test_signing::device_list(&account.signer(), version, devices).unwrap()
+    crate::test_support::signing::device_list(&account.signer(), version, devices).unwrap()
 }
 
 /// `bytes` verified and joined to `known`.

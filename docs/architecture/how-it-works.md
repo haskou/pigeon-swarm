@@ -297,7 +297,8 @@ Commands: `pigeon-cli add-contact`, then `pigeon-cli verify`
 5. You pipe the number into `verify`. If all 60 digits match, the contact is marked verified.
    If they differ, nothing is recorded.
 6. If a verified contact's identity changes later, `send` stops until you run `reconfirm` with
-   the number compared again.
+   the number compared again. An account whose identity changed before you accepted it is not
+   accepted at all until you do the same.
 
 ```mermaid
 sequenceDiagram
@@ -1213,7 +1214,7 @@ receiver shows a text once, by its message id: the original and its new seal bot
 acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
 per sender and expire).
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
-for a stored contact that could not be sealed yet, because no node gave the keys of the contact,
+for an accepted contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
 queued, and is sealed by the next resend that reaches a node; it is dropped when its contact, its
 device or its conversation is gone and fails as expired after 7 days. The
@@ -1461,10 +1462,14 @@ A contact is marked changed when a record signed by its identity key carries ano
 key than the pinned one (section 4.3). A verified contact stays verified, and `send` refuses it
 until `reconfirm`, which accepts the changed key after the user has typed the number again. A
 changed contact that was never verified still gets the message, with one warning line on standard
-error.
+error, but only when the user had accepted it before the change. An account that was marked before
+it was accepted, for example the writer of an open message request, is refused, verified or not:
+the answer to its request, a first `send` and `add-contact` end with one error that says to compare
+the safety number and reconfirm it, nothing is sent, and the request waits. After `reconfirm` the
+same action goes on. A person with a new seed has another account, so the rule does not touch them.
 
-Source: `pigeon-cli` `commands::contacts`; `pigeon-sdk` `contacts`, `contact_card`;
-`pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
+Source: `pigeon-cli` `commands::contacts`; `pigeon-core` `contacts::trust`; `pigeon-sdk` `contacts`,
+`contact_card`, `profile::directory::stored_contacts::accept`; `pigeon-crypto` `safety_number`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md)
 section 2.11.
 
 ### 5.7 Local chat history
@@ -1496,8 +1501,9 @@ The user may also turn on a retention rule (`set_history_retention`; off by defa
 conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
 hundred rows at a time. The setting is stored in the profile, so it holds across opens. The rule
 runs after the first receive round of each open, every 24 hours, and at once when it is turned on
-or lowered. A conversation with a text that is still queued or kept for a node is not touched; for a text
-not yet acknowledged, that row and every newer one stay, and only the rows below it are deleted.
+or lowered. A conversation with a text that may still go out to a node is not touched; for a text
+not yet acknowledged that may still be sealed again, that row and every newer one stay, and only the
+rows below it are deleted.
 The ids of the messages already shown stay, so a deleted text cannot come back.
 `history_retention` reads the setting.
 
@@ -1868,6 +1874,13 @@ else holds the seed. A device that sees its own key removed signs and sends noth
 the account. When a verified list of a contact gains a revoked key, the profile keeps a notice
 about that too; the SDK exposes it, and no command prints it yet.
 
+An app that holds the owned handle of the SDK lists the pending notices grouped by change
+(`Handle::own_device_notices`), answers one change as "mine" or "not mine"
+(`Handle::answer_own_device_change`) and is woken when a notice is raised or answered
+(`Handle::own_device_notice_wake`), which carries no notice itself: the stored list is read again. The
+answer is local: it signs, revokes and sends nothing. A device that was removed still lists and answers
+its notices and shows its history, and refuses every send.
+
 Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-store`
 `own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`;
 `pigeon-cli` `notices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
@@ -1888,7 +1901,7 @@ may still hold the write key, so every remaining device registers its mailbox ag
 write key, at a time drawn at random some hours later, and sends the new grant, through the intro
 queue, to every active device of each accepted correspondent and to its own other devices.
 `receive` and the desktop client run the rotation that is due and retry it on a doubling schedule
-when a node does not answer; `receive` writes each change of its state on standard error.
+when it does not complete; `receive` writes each change of its state on standard error.
 A contact that has not yet seen the new list still accepts the messages of the revoked device.
 
 While unlocked, a device fetches its own `DeviceList` at the unlock and again at a random interval

@@ -111,6 +111,6 @@ pub(crate) fn store_contact(database: &Database, seed: &[u8]) -> AccountId {
 /// An accepted contact: the contact of seed number `number` and its correspondent record.
 pub(crate) fn store_real_contact(database: &Database, number: u32) -> AccountId {
     let account = store_contact(database, &seed_bytes(b'c', number));
-    correspondents::add(database, &account).unwrap();
+    correspondents::add_for_a_test(database, &account).unwrap();
     account
 }

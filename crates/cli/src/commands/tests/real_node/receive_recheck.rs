@@ -67,7 +67,7 @@ fn open(path: &std::path::Path, seed: &str) -> Profile {
 fn receive_checks_at_its_start_and_a_silent_node_does_not_stop_it() {
     let fixture = account_with_a_second_device();
     let profile = open(&fixture.first_profile, &fixture.seed);
-    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
     let args = receiving(fixture.address.clone(), fixture.first_profile.clone());
     let input = read_input(&b""[..], false).unwrap();
 

@@ -272,7 +272,7 @@ pub struct TransitionRefused {
 /// # Errors
 /// [`TransitionRefused`] for every pair the table has no row for: a seal over
 /// an existing copy, a trigger with no copy, a move out of a terminal state,
-/// an acknowledgement of a copy that does not await one, a second re-seal, a
+/// an acknowledgement of a copy that no node took in any round, a second re-seal, a
 /// prune of a queued copy or of one awaiting its acknowledgement.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn transition(
@@ -331,12 +331,17 @@ const fn from_queued(kind: CopyKind, trigger: Trigger) -> Option<DeliveryState> 
             CopyKind::Message(_) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
             CopyKind::Control => None,
         },
+        // A node took the first copy of a text of the re-sealed round, so its acknowledgement can
+        // arrive while the second one waits to go out.
+        Trigger::Acknowledged => match kind {
+            CopyKind::Message(Round::Reseal) => Some(DeliveryState::Acknowledged),
+            CopyKind::Control | CopyKind::Message(Round::First) => None,
+        },
         Trigger::AgeLimit | Trigger::CustodianRefused | Trigger::Dropped(_) => {
             trigger.ends_any_queued()
         }
         Trigger::Kept
         | Trigger::Sealed(_)
-        | Trigger::Acknowledged
         | Trigger::ResealDue
         | Trigger::Unconfirmed(_)
         | Trigger::Pruned => None,

@@ -17,7 +17,7 @@ use pigeon_proto::directory::{
 
 use super::{Created, TestClock, created_identity, node_at, reopened_profile_at};
 use crate::{
-    FirstPublication, PublishRequest,
+    FirstPublication, PublishRequest, StoredNode,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     faulty::{Connection, FaultPlan, Faulty, Op, Rule},
@@ -28,7 +28,7 @@ use crate::{
     },
     scripted::{Dial, ScriptedDirectories, ScriptedNode},
     test_network::network,
-    test_seed::publish_request,
+    test_support::seed::publish_request,
 };
 
 const KEYS: usize = 3;
@@ -373,6 +373,50 @@ async fn another_address_of_the_same_node_is_served_and_kept() {
     assert_eq!(node.address().to_string(), other_host);
 }
 
+/// The node that a person chose before the resend.
+fn keep_node_9(profile: &Profile) {
+    profile
+        .keep_node(&StoredNode::from_text(&node_at(9)).unwrap())
+        .unwrap();
+}
+
+fn kept_node(profile: &Profile) -> String {
+    let node = profile.stored_node().unwrap().unwrap();
+    node.address().to_string()
+}
+
+#[tokio::test]
+async fn a_resend_that_a_node_took_replaces_the_kept_node() {
+    let (created, connector, _plan) = lost_at(IDENTITY_DOC).await;
+    keep_node_9(&created.identity.profile);
+
+    created
+        .identity
+        .resend_first_publication(&connector, &node_at(1), &TestClock)
+        .await
+        .unwrap();
+
+    assert_eq!(kept_node(&created.identity.profile), node_at(1));
+}
+
+#[tokio::test]
+async fn a_resend_that_no_node_took_leaves_the_kept_node() {
+    let (created, _connector, _plan) = lost_at(IDENTITY_DOC).await;
+    keep_node_9(&created.identity.profile);
+
+    let refused = created
+        .identity
+        .resend_first_publication(
+            &ScriptedDirectories::new(&[Dial::ProvesAnother]),
+            &node_at(1),
+            &TestClock,
+        )
+        .await;
+
+    assert!(matches!(refused, Err(SdkError::Transport(_))));
+    assert_eq!(kept_node(&created.identity.profile), node_at(9));
+}
+
 #[tokio::test]
 async fn a_node_that_proves_another_peer_gets_no_request_and_the_state_stays() {
     let (created, _connector, _plan) = lost_at(IDENTITY_DOC).await;
@@ -566,8 +610,8 @@ async fn a_kept_device_list_above_the_first_version_sends_nothing() {
     let (identity_key, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity_key, &identity_pq).unwrap();
     let own_key = created.identity.profile.signer().public_key().unwrap();
-    let devices = crate::test_seed::first_devices(account.device_id(), own_key);
-    let second = crate::test_signing::device_list(&signer, 2, &devices).unwrap();
+    let devices = crate::test_support::seed::first_devices(account.device_id(), own_key);
+    let second = crate::test_support::signing::device_list(&signer, 2, &devices).unwrap();
     let (doc, _) = kept(&created.identity.profile, &account_of(&created))
         .own_records
         .unwrap();
@@ -632,7 +676,7 @@ fn unconfirmed_over_list(
     let (identity_key, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity_key, &identity_pq).unwrap();
     let own_key = created.identity.profile.signer().public_key().unwrap();
-    let devices = crate::test_seed::first_devices(account.device_id(), own_key);
+    let devices = crate::test_support::seed::first_devices(account.device_id(), own_key);
     let doc = signer
         .identity_doc(
             FIRST_VERSION,
@@ -668,7 +712,7 @@ fn unconfirmed_over_list(
 #[tokio::test]
 async fn a_first_list_that_holds_this_device_alone_is_sent() {
     let created = unconfirmed_over_list(|signer, devices| {
-        crate::test_signing::device_list(signer, FIRST_VERSION, devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION, devices).unwrap()
     });
     let connector = ScriptedDirectories::honest();
 
@@ -696,7 +740,7 @@ async fn a_first_list_with_a_tombstone_sends_nothing() {
             )
             .unwrap();
         devices.revoke(&other).unwrap();
-        crate::test_signing::device_list(signer, FIRST_VERSION, &devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION, &devices).unwrap()
     });
     let (connector, plan) = losing_first(IDENTITY_DOC);
 
@@ -713,7 +757,7 @@ async fn a_first_list_that_holds_another_device_sends_nothing() {
                 crate::profile::devices::own_observation::tests::new_key(),
             )
             .unwrap();
-        crate::test_signing::device_list(signer, FIRST_VERSION, &devices).unwrap()
+        crate::test_support::signing::device_list(signer, FIRST_VERSION, &devices).unwrap()
     });
     let (connector, plan) = losing_first(IDENTITY_DOC);
 
@@ -944,7 +988,7 @@ pub(super) fn remove_this_device(created: &Created) {
     let (identity_key, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity_key, &identity_pq).unwrap();
     let own_key = profile.signer().public_key().unwrap();
-    let mut devices = crate::test_seed::first_devices(account.device_id(), own_key);
+    let mut devices = crate::test_support::seed::first_devices(account.device_id(), own_key);
     devices
         .add(
             crate::profile::devices::own_observation::tests::device(2),
@@ -952,7 +996,7 @@ pub(super) fn remove_this_device(created: &Created) {
         )
         .unwrap();
     devices.revoke(&own_key).unwrap();
-    let list = crate::test_signing::device_list(&signer, 2, &devices).unwrap();
+    let list = crate::test_support::signing::device_list(&signer, 2, &devices).unwrap();
     profile
         .observe_received_own_list(signer.keys().account_id(), signer.keys(), &list)
         .unwrap();

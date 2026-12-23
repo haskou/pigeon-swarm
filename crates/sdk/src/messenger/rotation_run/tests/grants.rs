@@ -128,6 +128,30 @@ async fn a_device_the_held_list_revokes_gets_no_message_even_when_a_node_serves_
     );
 }
 
+/// No device of the held list had its turn, because there is none: the contact
+/// may have listed a new one since.
+#[tokio::test]
+async fn a_correspondent_whose_held_list_has_no_active_device_is_asked_for_its_list() {
+    let scene = due_scene(&[(SEED_B, 1)]);
+    let b = &scene.correspondents[0];
+    scene
+        .profile
+        .accept_contact_crypto(&b.id(), &b.identity_doc, &b.list_revoking(2, 1))
+        .unwrap();
+
+    let run = scene.run().await;
+
+    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    assert!(
+        scene.mesh.asks().contains(&(
+            super::scene::NAMED_NODE.to_owned(),
+            Ask::List(*b.id().as_bytes())
+        )),
+        "its list was fetched"
+    );
+    assert_eq!(run.queue.recipients(), Vec::new());
+}
+
 #[tokio::test]
 async fn no_message_goes_to_a_device_of_this_account() {
     let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);

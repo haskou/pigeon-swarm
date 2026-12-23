@@ -35,7 +35,7 @@ use crate::{
     error::TransportError,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
     profile::own_observation::tests::device,
-    test_mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
+    test_support::mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
 };
 
 /// What a node answers to one publish of a `Profile`.
@@ -268,12 +268,14 @@ impl Peer {
     }
 
     pub(crate) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signed(|signer| crate::test_signing::device_list(signer, version, devices).unwrap())
+        self.signed(|signer| {
+            crate::test_support::signing::device_list(signer, version, devices).unwrap()
+        })
     }
 
     /// The first device alone.
     pub(crate) fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
+        crate::test_support::seed::first_devices(
             self.account.device_id(),
             self.device_key.public_key().unwrap(),
         )

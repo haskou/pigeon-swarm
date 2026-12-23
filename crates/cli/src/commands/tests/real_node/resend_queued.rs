@@ -37,7 +37,7 @@ use crate::{
     args::{NetworkIdBytes, ReceiveArgs, ResendArgs, SendArgs},
     input::read_input,
     notice_support::{OneDevice, PASSWORD, account_with_one_device, reopen},
-    notices::NoticeReporter,
+    profile::notice_reporter,
 };
 use send_to_a_card::card_of;
 
@@ -510,7 +510,7 @@ fn a_resend_with_an_unread_inbox_ends_nothing_and_says_to_receive_first() {
         expect_sender: None,
     };
     let input = read_input(&b"the answer"[..], false).unwrap();
-    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut notices = notice_reporter(&profile).unwrap();
     block_on(receive(&read, &input, &profile, &mut notices)).unwrap();
     // As the note says: again, until it finds no message.
     let last = ReceiveArgs {

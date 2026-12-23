@@ -4,8 +4,8 @@
 use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Problem, Refusal, Session, Stage, Unlock,
-    UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
+    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Problem, Refusal, SeedHistory, Session,
+    Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -364,7 +364,10 @@ fn the_leftover_of_an_unfinished_setup_sends_the_person_back_to_the_welcome() {
     );
     assert_eq!(effect, Effect::None);
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
-    assert_eq!(flow.session(), &Session::new());
+    assert_eq!(
+        flow.session(),
+        &Session::new().seed_history_set(SeedHistory::Interrupted)
+    );
 }
 
 #[test]

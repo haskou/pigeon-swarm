@@ -21,7 +21,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );
-    let first = test_signing::first_records(
+    let first = signing::first_records(
         &contact,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),

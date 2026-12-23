@@ -19,9 +19,11 @@ use crate::profile::Profile;
 /// failure to remove a file, and what a removal kept, is logged by its class and
 /// not returned, because the error the caller reports is the one that ended the recovery; the
 /// leftover makes the next recovery on this path fail with `AlreadyExists` instead of reuse it, and
-/// a kept T1 name is removed by the next clean-up at this path.
+/// a kept T1 name is removed by the next clean-up at this path. The item goes from the key store of
+/// the environment the profile was made in.
 pub(super) fn discard_new_profile(profile: Profile) {
-    discard_through(profile, &PlatformFiles, &T1Store::of_this_target());
+    let source = profile.key_store();
+    discard_through(profile, &PlatformFiles, &source);
 }
 
 /// As [`discard_new_profile`], through `files`, the store's file-system port,

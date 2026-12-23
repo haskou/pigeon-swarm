@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The profile folder of one instance: made for its owner only and judged
-//! before anything is opened in it (`docs/security/desktop-client.md` section
-//! 2.5, rule 22).
+//! The profile folder of one instance: made for its owner only, judged and
+//! locked before the profile is opened in it (`docs/security/desktop-client.md`
+//! section 2.5, rules 22 and 23).
 //!
-//! [`crate::start_folder::open`] calls [`prepare`] once, before the client lock,
-//! the backends and the window. The judgement is the one of
-//! `pigeon-platform` ([`pigeon_platform::data_dir::prepare`]): a missing
-//! folder is made with mode `0700` (its parent must exist); a link, a folder
-//! that is not the user's or that the group or others can reach, an ancestor
-//! that another user can change, and an entry of a foreign user or with a
-//! second name are refused and never repaired. The client holds no platform
-//! `cfg` and no file call: it keeps the folder the platform resolved, so no
-//! later open goes through a link swapped in after the check. The cases of the
-//! judgement live with the platform (`data_dir`); this module only wires it.
-//!
-//! A second instance on the same folder passes here and is refused by the
-//! client lock right after it (rule 23); two folders run side by side.
+//! [`crate::start_folder::open`] calls [`prepare`] once, before the backends
+//! and the window. The judgement, its order and the two locks are those of
+//! `pigeon-platform` ([`pigeon_platform::data_dir::prepare_held`]): a folder
+//! that others can reach and an entry of a foreign user or with a second name
+//! are refused, never repaired. The one thing it clears is what a stopped
+//! first setup left, a temporary that is the key file itself. The client holds
+//! no platform `cfg` and no file call: it keeps the folder the platform
+//! resolved. The cases live with the platform; this module only wires it.
 
 use std::path::{Path, PathBuf};
 
-use pigeon_platform::data_dir::{self, DataDir, DataDirError};
-use pigeon_platform::target_gate;
+use pigeon_platform::data_dir::{self, DataDirError, HeldFolderError};
+use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_platform::target_gate::{self, TargetRefused};
 use thiserror::Error;
+
+use crate::backend::sdk_first_run::PROFILE_DATABASE_FILE;
+
+/// The name the lock of a running client is taken for. The platform adds
+/// `.lock` to it: the file is `client.lock`, it stays empty and is never
+/// deleted (ADR 0008 section 2.10).
+const LOCKED_NAME: &str = "client";
 
 /// Why the profile folder was refused. The start ends on it before the profile,
 /// a backend or the window of the app is opened.
@@ -37,38 +40,67 @@ pub enum ProfileDirError {
     Unjudged(#[source] DataDirError),
 }
 
-/// Makes the folder `typed` for its owner only when it is missing, judges it,
-/// and gives the folder the platform resolved.
+/// Why [`prepare`] gave no folder.
+#[derive(Debug)]
+pub enum NotPrepared {
+    /// The folder was refused.
+    Refused(ProfileDirError),
+    /// The lock of the client could not be taken in the folder.
+    NotLocked {
+        /// The folder: as the platform resolved it, or as typed on a target
+        /// that opens no profile.
+        folder: PathBuf,
+        /// Why there is no lock.
+        cause: LockError,
+    },
+}
+
+/// Makes the folder `typed` for its owner only when it is missing, judges it
+/// and takes the lock of the client in it. Gives the folder the platform
+/// resolved, and the lock.
 ///
-/// The platform judges no folder off unix and answers `Unsupported`. That is
-/// taken only on a target that `target_gate` refuses: no profile is opened or
-/// made there, so the path goes on as typed and the client lock refuses the
-/// target. On a target the gate admits, `Unsupported` is a refusal.
+/// The platform judges no folder off unix and answers `Unsupported`. On a
+/// target that `target_gate` refuses, that is the refusal of the target; on a
+/// target the gate admits, it is a refusal of its own, so no profile opens in
+/// an unjudged folder.
 ///
 /// # Errors
 ///
-/// [`ProfileDirError::Folder`]: the platform refused the folder.
-/// [`ProfileDirError::Unjudged`]: the target may open profiles and the
-/// platform cannot judge its folders.
-pub fn prepare(typed: &Path) -> Result<PathBuf, ProfileDirError> {
-    let target_refused = target_gate::clear_this_build().is_err();
-    resolved(typed, data_dir::prepare(typed), target_refused)
+/// [`NotPrepared::Refused`] with [`ProfileDirError::Folder`] when the platform
+/// refused the folder and with [`ProfileDirError::Unjudged`] when it cannot
+/// judge it; [`NotPrepared::NotLocked`] when the lock of the client is held,
+/// cannot be used, or is refused with the target.
+pub fn prepare(typed: &Path) -> Result<(PathBuf, ProfileLock), NotPrepared> {
+    match data_dir::prepare_held(typed, LOCKED_NAME, PROFILE_DATABASE_FILE) {
+        Ok((folder, lock)) => Ok((folder.path().to_owned(), lock)),
+        Err(refusal) => {
+            let target_refused = target_gate::clear_this_build().err();
+            Err(not_prepared(typed, refusal, target_refused))
+        }
+    }
 }
 
-/// The folder to use after the platform judged `typed`, on a target that is
-/// refused (`target_refused`) or not.
-fn resolved(
+/// The answer to `refusal`, on a target that is refused (`target_refused`) or
+/// not.
+fn not_prepared(
     typed: &Path,
-    judged: Result<DataDir, DataDirError>,
-    target_refused: bool,
-) -> Result<PathBuf, ProfileDirError> {
-    match judged {
-        Ok(folder) => Ok(folder.path().to_owned()),
-        Err(DataDirError::Unsupported { .. }) if target_refused => Ok(typed.to_owned()),
-        Err(unsupported @ DataDirError::Unsupported { .. }) => {
-            Err(ProfileDirError::Unjudged(unsupported))
+    refusal: HeldFolderError,
+    target_refused: Option<TargetRefused>,
+) -> NotPrepared {
+    match (refusal, target_refused) {
+        (HeldFolderError::Lock { folder, cause }, _) => NotPrepared::NotLocked { folder, cause },
+        (HeldFolderError::Folder(DataDirError::Unsupported { .. }), Some(refused)) => {
+            NotPrepared::NotLocked {
+                folder: typed.to_owned(),
+                cause: LockError::TargetRefused(refused),
+            }
         }
-        Err(refusal) => Err(ProfileDirError::Folder(refusal)),
+        (HeldFolderError::Folder(unsupported @ DataDirError::Unsupported { .. }), None) => {
+            NotPrepared::Refused(ProfileDirError::Unjudged(unsupported))
+        }
+        (HeldFolderError::Folder(refused), _) => {
+            NotPrepared::Refused(ProfileDirError::Folder(refused))
+        }
     }
 }
 

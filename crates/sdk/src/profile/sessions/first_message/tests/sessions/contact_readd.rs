@@ -37,7 +37,7 @@ fn list_of(alice: &Sender, version: u64, others: &[(u8, &DeviceAuthPublicKey, bo
             devices.revoke(key).unwrap();
         }
     }
-    crate::test_signing::device_list(&signer, version, &devices).unwrap()
+    crate::test_support::signing::device_list(&signer, version, &devices).unwrap()
 }
 
 /// `alice` as a sender that attaches `list` to its messages instead of its first list.

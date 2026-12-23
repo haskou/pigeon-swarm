@@ -31,7 +31,7 @@ fn a_creation_clears_an_incomplete_creation_and_creates() {
             let store = CountingKeyStore::new(script.clone());
             let old_key_file = plant_a_creation_stopped_before_its_rename(&store, &path);
             let old_items = store.item_names();
-            let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+            let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
 
             let created = with_key_store(&store, || {
                 if recovery {

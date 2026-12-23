@@ -3,8 +3,8 @@
 //! 2.6.2): a text of an accepted correspondent hands one acknowledgement, which
 //! is sealed on the stored session and queued as a control copy by a `Put`
 //! only, and never past its share of the total cap; a stranger's text hands
-//! none; the acknowledgement ends only the copy of its id that awaits it under
-//! the address of the device it came from.
+//! none; the acknowledgement ends only the copy of its id that awaits it, or was
+//! sealed again and is still queued, under the address of the device it came from.
 //! Real `SQLCipher` files, real libsignal sessions, real signed records; the
 //! only double is the directory connection.
 

@@ -9,9 +9,10 @@
 //! One copy serves the integration tests (`tests/notices.rs`) and the unit
 //! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared). Every
 //! profile here is made and opened in the environment the including crate root
-//! names (`notice_fixture_environment`): the unit tests, which run the commands
+//! names (`notice_fixture_environment`), but for a test that passes its own: the unit tests, which run the commands
 //! in process, give the test cost of the commands; `tests/notices.rs`, which
-//! spawns the product binary, gives the product cost (ADR 0002 section 2.3).
+//! spawns the product binary, gives the product cost (ADR 0002 section 2.3) without a key store
+//! (ADR 0008 section 2.13).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -31,6 +32,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
     PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    new_device_draft::ProfileEnvironment,
     node_address::{ThirdPartyAddresses, TypedNodes},
     own_recheck::{UniformDraw, check_own_device_list},
     recovery::begin_recovery_in,
@@ -162,11 +164,17 @@ pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
 /// Makes one node with one account: the first device created and published, the
 /// way `create-identity` does it. Nothing recovers it yet.
 pub fn account_with_one_device() -> OneDevice {
+    account_with_one_device_in(&super::notice_fixture_environment())
+}
+
+/// As [`account_with_one_device`], with the profile of the first device made in
+/// `environment`.
+pub fn account_with_one_device_in(environment: &ProfileEnvironment) -> OneDevice {
     let (node, address) = identity_node();
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
     let SeedTexts { canonical, checked } =
-        runtime().block_on(create_first_device(&address, &first_profile));
+        runtime().block_on(create_first_device(&address, &first_profile, environment));
     OneDevice {
         node,
         address,
@@ -185,7 +193,8 @@ pub fn account_with_a_second_device() -> Fixture {
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");
     let seed = runtime().block_on(async {
-        let seed = create_first_device(&address, &first_profile)
+        let environment = super::notice_fixture_environment();
+        let seed = create_first_device(&address, &first_profile, &environment)
             .await
             .canonical;
         let candidate = recovery_of(&address, &seed).await;
@@ -259,10 +268,14 @@ impl SeedTexts {
     }
 }
 
-/// Creates and publishes the first device the way `create-identity` does, and
-/// returns the seed texts. The profile is closed when this returns.
-async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
-    let (mut identity, seed) = new_identity(profile);
+/// Creates and publishes the first device the way `create-identity` does, its
+/// profile in `environment`, and returns the seed texts. The profile is closed when this returns.
+async fn create_first_device(
+    address: &str,
+    profile: &Path,
+    environment: &ProfileEnvironment,
+) -> SeedTexts {
+    let (mut identity, seed) = new_identity_in(profile, environment);
     identity
         .publish(
             &connector(),
@@ -362,6 +375,14 @@ pub fn lost_first_send_at(extra: &[&str]) -> LostFirstSend {
 /// to the profile: the seed was shown and confirmed, the profile is on disk
 /// under [`PASSWORD`], and nothing was published.
 pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
+    new_identity_in(profile, &super::notice_fixture_environment())
+}
+
+/// As [`new_identity`], in `environment`.
+fn new_identity_in(
+    profile: &Path,
+    environment: &ProfileEnvironment,
+) -> (DeviceIdentity, SeedTexts) {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
@@ -377,11 +398,7 @@ pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
         panic!("the asked group was refused");
     };
     let identity = confirmed
-        .open_profile_in(
-            profile,
-            PASSWORD.as_bytes(),
-            &super::notice_fixture_environment(),
-        )
+        .open_profile_in(profile, PASSWORD.as_bytes(), environment)
         .unwrap();
     (identity, seed)
 }
@@ -411,7 +428,7 @@ impl UniformDraw for FirstNode {
 /// the report of the pending notices (the stream a front end reads at unlock).
 pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
     let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
-    let events = profile.own_device_events().unwrap();
+    let events = profile.own_device_events().unwrap().unwrap();
     (profile, events)
 }
 

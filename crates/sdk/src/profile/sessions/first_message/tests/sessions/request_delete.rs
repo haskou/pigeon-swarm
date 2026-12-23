@@ -157,7 +157,7 @@ async fn a_first_message_with_no_text_builds_an_empty_request_again_after_a_dele
 }
 
 /// Whether `owner` holds a request of `from`.
-fn holds_request_of(owner: &Party, from: &Party) -> bool {
+pub(super) fn holds_request_of(owner: &Party, from: &Party) -> bool {
     owner
         .profile
         .listed_requests()

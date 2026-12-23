@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The table of the rule that the inbox comes first: which reads are a proof, and which verdicts
-//! need one.
+//! The table of the rule that the inbox comes first: which reads are a proof, which verdicts need
+//! one, and which queued copies need one at their age limit.
 
 use super::*;
 use crate::outbox::state::DropReason;
@@ -132,4 +132,48 @@ fn every_other_mailbox_needs_its_own_empty_read() {
         waits(ResealVerdict::Reseal, DUE_AT, None, &[read, read]),
         "the reads of the others do not stand for the drained mailbox"
     );
+}
+
+/// The end of the age limit of seven days of a text sent at `SENT_AT`.
+const AGE_END: u64 = SENT_AT + 7 * 24 * 3600;
+
+/// What the age limit does at `now` to a queued copy of `kind`, with these reads.
+fn age(kind: CopyKind, now: u64, looked: Option<MailboxRead>, others: &[Option<u64>]) -> QueuedAge {
+    queued_age(
+        &OutboxSettings::default(),
+        kind,
+        SENT_AT,
+        now,
+        &OwnMailboxes {
+            looked,
+            others: others.to_vec(),
+        },
+    )
+}
+
+#[test]
+fn only_a_copy_of_the_re_sealed_round_waits_for_the_inbox_at_its_age_limit() {
+    for (kind, unproven) in [
+        (CopyKind::Control, QueuedAge::Ends),
+        (CopyKind::Message(Round::First), QueuedAge::Ends),
+        (CopyKind::Message(Round::Reseal), QueuedAge::WaitsForInbox),
+    ] {
+        for looked in [None, Some(EMPTY)] {
+            assert_eq!(age(kind, AGE_END - 1, looked, &[]), QueuedAge::Within);
+        }
+        assert_eq!(age(kind, AGE_END, None, &[]), unproven, "{kind:?}");
+        assert_eq!(age(kind, AGE_END, Some(EMPTY), &[]), QueuedAge::Ends);
+    }
+}
+
+#[test]
+fn at_the_age_limit_every_other_mailbox_needs_an_empty_read_that_began_at_it_or_later() {
+    let reseal = CopyKind::Message(Round::Reseal);
+    for (others, expected) in [
+        ([Some(AGE_END), Some(AGE_END)], QueuedAge::Ends),
+        ([Some(AGE_END), Some(AGE_END - 1)], QueuedAge::WaitsForInbox),
+        ([None, Some(AGE_END)], QueuedAge::WaitsForInbox),
+    ] {
+        assert_eq!(age(reseal, AGE_END, Some(EMPTY), &others), expected);
+    }
 }

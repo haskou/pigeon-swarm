@@ -42,7 +42,7 @@ fn create_with_choice_over(
     files: &dyn FileSystem,
     choice: FirstRunChoice,
 ) -> Result<Profile, ProfileError> {
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     with_key_store(store, || {
         Profile::open_in(
             path,

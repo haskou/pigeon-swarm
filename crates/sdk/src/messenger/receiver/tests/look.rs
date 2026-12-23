@@ -83,7 +83,7 @@ async fn a_blob_kept_for_a_local_cause_is_no_empty_read() {
 async fn a_failing_intro_queue_does_not_hold_the_copies() {
     let fixture = Fixture::new();
     let node = Node::default();
-    node.fail_intro_reads(true);
+    node.fail_reads(BlobSource::IntroQueue, true);
     let mut receiver = fixture.receiver(&node);
 
     assert!(receiver.poll().await.unwrap().is_none());

@@ -24,7 +24,8 @@ impl Profile {
     /// item through `source`, in the order of `KeyFiles::remove_profile`, with
     /// the lock this profile holds, released after the last removal. The handle
     /// without the lock (unit tests only) removes nothing and gets
-    /// `AlreadyOpen`. A failure comes before the key file went.
+    /// `AlreadyOpen`. A lock that a password change poisoned removes nothing
+    /// and gives `LockPoisoned`. A failure comes before the key file went.
     pub(crate) fn remove_files(
         self,
         files: &dyn FileSystem,
@@ -37,6 +38,7 @@ impl Profile {
             account_id: _,
             database_path,
             kdf_cost,
+            key_store: _,
             protection: _,
             wall_clock: _,
             timer: _,
@@ -54,13 +56,16 @@ impl Profile {
             history_retention_schedule: _,
             contact_events,
             vault,
-            _lock: lock,
+            lock,
         } = self;
         // The database is closed first: an open database file cannot be
         // removed on every platform. The lock is not released here.
         drop(database);
         drop((signer, linking, events, contact_events, vault));
-        let lock = lock.into_profile_lock()?;
+        let lock = lock
+            .into_inner()
+            .map_err(|_| ProfileError::LockPoisoned)?
+            .into_profile_lock()?;
         // At the cost the profile was opened at, like every other read of its
         // key files.
         remove_under(lock, &database_path, kdf_cost, files, source)

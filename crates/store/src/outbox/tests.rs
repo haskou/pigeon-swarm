@@ -7,6 +7,7 @@
 //! sequence is planted, which no sequence of calls can reach.
 
 use pigeon_core::outbox::attempt::Attempt;
+use pigeon_core::outbox::inbox_read::OwnMailboxes;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, DropReason, Round, Trigger};
 use pigeon_crypto::mothers;
@@ -124,7 +125,7 @@ fn every_malformed_form_is_never_returned_and_is_deleted() {
         let good = profile.database.get(&name).unwrap().unwrap().to_vec();
         plant(&profile.database, &name, &damage(good));
 
-        let head = head_of_line(&profile.database, &device).unwrap();
+        let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
         assert!(head.copy.is_none(), "{what}");
         assert_eq!(head.malformed_deleted, 1, "{what}");
@@ -149,11 +150,17 @@ fn an_over_age_row_that_is_not_the_copy_of_its_name_is_not_ended_by_the_expiry()
         let expired = profile
             .database
             .transaction(|transaction| {
-                expire_account_in(transaction, &OutboxSettings::default(), &account(), LATER)
+                expire_account_in(
+                    transaction,
+                    &OutboxSettings::default(),
+                    &account(),
+                    LATER,
+                    &OwnMailboxes::unread(),
+                )
             })
             .unwrap();
 
-        assert_eq!(expired, 0, "{what}");
+        assert_eq!(expired.ended, 0, "{what}");
         assert_eq!(
             profile.database.get(&name).unwrap().map(|row| row.to_vec()),
             Some(damaged),
@@ -176,11 +183,17 @@ fn an_over_age_copy_under_the_name_of_another_id_is_not_ended_and_the_honest_one
     let expired = profile
         .database
         .transaction(|transaction| {
-            expire_account_in(transaction, &OutboxSettings::default(), &account(), LATER)
+            expire_account_in(
+                transaction,
+                &OutboxSettings::default(),
+                &account(),
+                LATER,
+                &OwnMailboxes::unread(),
+            )
         })
         .unwrap();
 
-    assert_eq!(expired, 1);
+    assert_eq!(expired.ended, 1);
     assert_eq!(profile.database.get(&honest).unwrap(), None);
     assert!(profile.database.get(&other).unwrap().is_some());
     assert_eq!(
@@ -231,7 +244,7 @@ fn a_copy_stored_under_the_name_of_another_id_is_malformed_and_the_honest_copy_s
     let other = queued_name(&device, 0, CopyKind::Control, &id(0));
     plant(&profile.database, &other, &value);
 
-    let head = head_of_line(&profile.database, &device).unwrap();
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
     assert_eq!(head.copy.unwrap().id(), &id(1));
     assert_eq!(head.malformed_deleted, 1);
@@ -262,7 +275,7 @@ fn a_name_with_a_bad_sequence_or_a_bad_kind_letter_is_never_the_head_and_is_dele
         plant(&profile.database, name, &value);
     }
 
-    let head = head_of_line(&profile.database, &device).unwrap();
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
 
     assert_eq!(head.copy.unwrap().id(), &id(1));
     assert_eq!(head.malformed_deleted, 4);
@@ -486,7 +499,9 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
         })
         .unwrap();
     enqueue(&profile.database, &device, 2);
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), 0);
 }
 
@@ -532,7 +547,9 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
             )
         })
         .unwrap();
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), u64::MAX);
 }
 

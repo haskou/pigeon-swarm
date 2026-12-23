@@ -19,10 +19,13 @@ use pigeon_platform::timer::TokioTimer;
 use tokio::sync::Notify;
 
 use super::{
-    AFTER_EVERY_DEADLINE, BEFORE_EVERY_DEADLINE, SEED_B,
+    AFTER_EVERY_DEADLINE, BEFORE_EVERY_DEADLINE, SEED_B, due_scene,
+    mesh::Mesh,
+    outcomes,
     queue::Queue,
     scene::{Scene, two_node_roles},
 };
+use crate::messenger::{Messenger, RoundOutcome};
 
 /// The tick of the loop in a test (virtual time: the tokio clock is paused).
 pub(super) const TEST_TICK: Duration = Duration::from_millis(5);
@@ -50,7 +53,16 @@ pub(super) async fn driven<T>(
     tick: Duration,
     script: impl AsyncFnOnce(&Scene) -> T,
 ) -> T {
-    let messenger = scene.messenger();
+    driven_on(scene, &scene.messenger(), tick, script).await
+}
+
+/// [`driven`] on the open `messenger`, for a test that reads its status.
+async fn driven_on<T>(
+    scene: &Scene,
+    messenger: &Messenger<'_, Mesh>,
+    tick: Duration,
+    script: impl AsyncFnOnce(&Scene) -> T,
+) -> T {
     let queue = Queue::default().logging_into(scene.mesh.clone());
     let roles = two_node_roles();
     let stop = Notify::new();
@@ -158,4 +170,35 @@ async fn the_driver_ends_when_the_stop_future_completes_and_runs_nothing_after()
         "a locked profile runs no rotation"
     );
     assert_eq!(scene.due_rounds(), vec![scene.network.clone()]);
+}
+
+/// The profile locks while a round waits for its registration: nothing runs on, and the next open
+/// does not wait for the end of the wait. It sends the version that is stored.
+#[tokio::test(start_paused = true)]
+async fn the_driver_that_stops_while_a_round_waits_dials_no_more_and_the_next_open_registers_the_stored_version()
+ {
+    let scene = due_scene();
+    scene.mesh.take_class_u_down();
+    let messenger = scene.messenger();
+
+    let waiting = driven_on(&scene, &messenger, TEST_TICK, async |scene| {
+        TokioTimer.sleep(TEST_TICK * 10).await;
+        assert_eq!(scene.mesh.own_connections().len(), 1, "one dial, ten ticks");
+        messenger.rotation_status().len()
+    })
+    .await;
+
+    assert_eq!(waiting, 1, "the round waits when the driver stops");
+    scene.advance(Duration::from_mins(16));
+    TokioTimer.sleep(TEST_TICK * 10).await;
+    assert_eq!(
+        scene.mesh.own_connections().len(),
+        1,
+        "the wait is over and nothing dials"
+    );
+    drop(messenger);
+    scene.mesh.bring_class_u_up();
+    let next_open = scene.run().await;
+    assert_eq!(outcomes(&next_open), vec![RoundOutcome::Completed]);
+    assert_eq!(scene.mesh.registered_versions(), vec![2], "no further key");
 }

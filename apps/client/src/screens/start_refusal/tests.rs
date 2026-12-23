@@ -47,7 +47,7 @@ fn cleaned(path: &str) -> UserText {
 /// A notice, and its sentence in English and in Spanish with `{}` for the path.
 type Row = (fn(UserText) -> RefusalNotice, &'static str, &'static str);
 
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 9] = [
     (
         RefusalNotice::InUse,
         "Pigeon Swarm is already running with this profile folder: {}. Use the window that is open. If you see none, wait a moment and open the app again.",
@@ -62,6 +62,16 @@ const ROWS: [Row; 7] = [
         RefusalNotice::NotPrivate,
         "Pigeon Swarm did not open the profile folder, because another user of this computer may be able to read or change {}. No account was opened. Remove that access, then open the app again.",
         "Pigeon Swarm no abrió la carpeta de perfil, porque otro usuario de este equipo podría leer o cambiar {}. No se abrió ninguna cuenta. Quita ese acceso y vuelve a abrir la aplicación.",
+    ),
+    (
+        RefusalNotice::SecondName,
+        "Pigeon Swarm did not open the profile folder, because a file in it has a second name on this disk: {}. A copy or backup program can make one, and so can a person who had access to the folder. No account was opened. Do not delete the file: your account may need it. Close every other program that uses this folder, then open the app again.",
+        "Pigeon Swarm no abrió la carpeta de perfil, porque un archivo que hay en ella tiene un segundo nombre en este disco: {}. Puede crearlo un programa de copias, y también una persona que haya tenido acceso a la carpeta. No se abrió ninguna cuenta. No borres el archivo: tu cuenta puede necesitarlo. Cierra cualquier otro programa que use esta carpeta y vuelve a abrir la aplicación.",
+    ),
+    (
+        RefusalNotice::Leftover,
+        "Pigeon Swarm could not remove a temporary file that an earlier setup left in the profile folder: {}. No account was opened. Check that the disk and the folder are not read-only, then open the app again.",
+        "Pigeon Swarm no pudo quitar un archivo temporal que una configuración anterior dejó en la carpeta de perfil: {}. No se abrió ninguna cuenta. Comprueba que el disco y la carpeta no sean de solo lectura y vuelve a abrir la aplicación.",
     ),
     (
         RefusalNotice::LinkOrFile,

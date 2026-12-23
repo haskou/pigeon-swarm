@@ -115,7 +115,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// account could not be resolved, or its list not fetched): keeps the text for every active
     /// device of the stored contact of the card and reports each as [`Delivery::Queued`], or
     /// returns `error` when nothing may be kept ([`keepable`], a text only, a stored contact
-    /// of the card, an open send gate).
+    /// of the card that is an accepted correspondent, an open send gate). An account that was
+    /// never accepted, an open message request included, keeps nothing: its text would go later
+    /// without the checks of an acceptance.
     ///
     /// # Errors
     /// `error`; [`SdkError::OutboxFull`] and [`SdkError::HistoryWrite`] for a keep a cap
@@ -136,6 +138,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(peer) = self.profile.held_contact_account_crypto(card)? else {
             return Err(error);
         };
+        if !self.profile.is_correspondent_crypto(&peer)? {
+            return Err(error);
+        }
         let keep = Keep {
             text,
             row,

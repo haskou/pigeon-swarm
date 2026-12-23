@@ -82,7 +82,7 @@ fn the_deletion_ends_the_text_copies_of_the_conversation_but_not_the_control_cop
     assert_eq!(awaiting_rows(&profile.database), 0);
     assert_eq!(queued_rows(&profile.database), 1, "the control copy stays");
     assert_eq!(
-        head_of_line(&profile.database, &one)
+        head_of_line(&profile.database, &one, |_| false)
             .unwrap()
             .copy
             .unwrap()

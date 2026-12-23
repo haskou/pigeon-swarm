@@ -12,6 +12,7 @@
 
 use pigeon_core::outbox::{
     MessageId,
+    inbox_read::{OwnMailboxes, QueuedAge, queued_age},
     settings::OutboxSettings,
     state::{DeliveryState, DropReason, Trigger, transition},
 };
@@ -205,31 +206,62 @@ pub fn drop_every_copy_in(
     )
 }
 
+/// What the age limit did to the queued copies of one account ([`expire_account_in`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExpiredCopies {
+    /// The copies that ended as `Failed(Expired)`.
+    pub ended: usize,
+    /// The copies past the limit that keep their state until the own mailboxes were read to empty.
+    pub waiting_for_inbox: usize,
+    /// The copies under the limit: the ones a node may be asked to take.
+    pub sendable: usize,
+}
+
+impl ExpiredCopies {
+    /// Whether copies are queued and every one of them waits for the inbox: no node of the contact
+    /// has anything to take.
+    #[must_use]
+    pub const fn all_wait_for_the_inbox(&self) -> bool {
+        self.waiting_for_inbox > 0 && self.sendable == 0
+    }
+}
+
 /// Ends as `Failed(Expired)` every queued copy of every device of `account`
 /// that is past the age limit at `now`, in the caller's transaction, whatever
-/// the address holds today. It reads at most one account's share of the queue
-/// (`per_account` rows) and needs no node. Returns how many copies it ended. A
-/// name or value that is not canonical is left for the reader of its address
-/// to delete.
+/// the address holds today. A copy of the re-sealed round ends only when `mailboxes` proves that
+/// no acknowledgement of its first copy waits ([`queued_age`]); else it stays and is counted. It
+/// reads at most one account's share of the queue (`per_account` rows) and needs no node. A name or
+/// value that is not canonical is not counted and is left for the reader of its address to delete.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn expire_account_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     account: &AccountId,
     now: u64,
-) -> Result<usize, StoreError> {
+    mailboxes: &OwnMailboxes,
+) -> Result<ExpiredCopies, StoreError> {
     let ending = ending_of(Trigger::AgeLimit)?;
     let range = NameRange::queued_account(account);
     let rows = RawRecords::read_name_range(transaction, &range.first, &range.end)?;
-    let mut expired = 0;
+    let mut expired = ExpiredCopies::default();
     for (name, value) in rows.into_iter().take(settings.per_account() as usize) {
         let Some((identity, copy)) = canonical_queued(&name, &value) else {
             continue;
         };
-        if !settings.is_expired(copy.enqueued_at(), now) {
-            continue;
+        let kind = copy.attempt().kind();
+        match queued_age(settings, kind, copy.enqueued_at(), now, mailboxes) {
+            QueuedAge::Within => {
+                expired.sendable += 1;
+                continue;
+            }
+            QueuedAge::WaitsForInbox => {
+                expired.waiting_for_inbox += 1;
+                continue;
+            }
+            QueuedAge::Ends => {}
         }
         RawRecords::delete(transaction, &name)?;
         write_terminal(
@@ -239,7 +271,7 @@ pub fn expire_account_in(
             ending,
             now,
         )?;
-        expired += 1;
+        expired.ended += 1;
     }
     prune_over_cap(transaction, settings, now)?;
     Ok(expired)

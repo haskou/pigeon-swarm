@@ -12,6 +12,7 @@ use super::{
     command::Command,
     contact_list::Revisions,
     conversations::Order,
+    deletion::{AllowedDeletion, Deletions},
     delivery::Returned,
     interrupts::{Interrupts, Recheck},
     lifecycle::Shutdown,
@@ -33,6 +34,7 @@ mod messenger_ops;
 mod outbox_ops;
 mod own_device_ops;
 mod paper_check_ops;
+mod password_ops;
 mod receiver_ops;
 mod trust_ops;
 mod username_ops;
@@ -62,19 +64,22 @@ where
     to_send: Revisions,
     /// The same for the list of conversations, whose order is the account bytes of the counters.
     conversations: Revisions<Order>,
+    /// The number of this owner thread: the first half of the id of an own-device change.
+    owner: u64,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// A session over `messenger` and its `profile`, ending when `shutdown` fires. `connector` is
-    /// the one `messenger` was built with.
+    /// A session over `messenger` and its `profile`, ending when `shutdown` fires or when one of
+    /// `deletions` is allowed. `connector` is the one `messenger` was built with.
     pub(super) fn new(
         messenger: &'messenger Messenger<'profile, C>,
         profile: &'profile Profile,
         connector: C,
         shutdown: Shutdown,
+        deletions: Deletions<'messenger>,
         usernames: UsernameConfig,
     ) -> Self {
         let ids = ReceiverIds::of_a_new_owner();
@@ -84,6 +89,7 @@ where
             interrupts: Interrupts {
                 recheck: Recheck::stopped(),
                 shutdown,
+                deletions,
             },
             messenger,
             profile,
@@ -94,40 +100,45 @@ where
             message_requests: Revisions::new(owner),
             to_send: Revisions::new(owner),
             conversations: Revisions::new(owner),
+            owner,
         }
     }
 
-    /// Serves `commands` until shutdown is requested or every handle is gone. A command that is
-    /// still queued then never runs: its caller gets `Closed` as its reply drops with it.
+    /// Serves `commands` until shutdown is requested, every handle is gone or a deletion of the
+    /// profile was allowed, which it returns for the owner thread to run. A command that is still
+    /// queued then never runs: its caller gets `Closed` as its reply drops with it.
     pub(super) async fn run(
         mut self,
         mut commands: mpsc::Receiver<Command>,
         mut returned: mpsc::UnboundedReceiver<Returned>,
-    ) {
+    ) -> Option<AllowedDeletion> {
         while let Some(command) = self.next_command(&mut commands, &mut returned).await {
             self.execute(command).await;
         }
         drop(commands);
+        self.interrupts.deletions.take_allowed()
     }
 
-    /// The next command, or `None` at shutdown. The shutdown comes first in the order of the
-    /// branches, so a queued command never starts once it was requested. What callers left
-    /// unread comes before the next command, so a call that read its answer has said so before
-    /// its next call runs.
+    /// The next command, or `None` at shutdown and once a deletion was allowed. The shutdown comes
+    /// first in the order of the branches and a request to delete the profile before the queue, so
+    /// a queued command never starts once either was seen. What callers left unread comes before
+    /// the next command, so a call that read its answer has said so before its next call runs.
     async fn next_command(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
         returned: &mut mpsc::UnboundedReceiver<Returned>,
     ) -> Option<Command> {
-        loop {
+        while !self.interrupts.deletions.is_allowed() {
             tokio::select! {
                 biased;
                 never = self.interrupts.recheck.advance() => match never {},
                 () = self.interrupts.shutdown.fired() => return None,
+                request = self.interrupts.deletions.asked() => self.interrupts.decide(request),
                 Some(told) = returned.recv() => self.take_back(told),
                 command = commands.recv() => return command,
             }
         }
+        None
     }
 
     /// Runs one command and gives its answer.
@@ -149,6 +160,12 @@ where
             Command::StoredNode { reply } => self.stored_node(reply),
             Command::KeepNode { node, reply } => self.keep_node(node, reply),
             Command::OwnDevices { reply } => self.own_devices(reply),
+            Command::OwnDeviceNotices { reply } => self.own_device_notices(reply),
+            Command::AnswerOwnDeviceChange {
+                change,
+                answer,
+                reply,
+            } => self.answer_own_device_change(change, answer, reply),
             Command::PublishOwnProfile { roles, edit, reply } => {
                 self.publish_own_profile(mode, roles, edit, reply).await;
             }
@@ -186,6 +203,11 @@ where
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
             Command::ReconfirmContact { peer, typed, reply } => self.reconfirm(peer, typed, reply),
             Command::CheckPaperSeed { typed, reply } => self.check_paper_seed(typed, reply),
+            Command::ChangePassword {
+                current,
+                new,
+                reply,
+            } => self.change_password(current, new, reply),
             Command::Send {
                 receiver,
                 target,

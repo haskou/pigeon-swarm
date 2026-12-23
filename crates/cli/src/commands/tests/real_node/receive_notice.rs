@@ -85,7 +85,7 @@ fn receive_reads_a_message_sent_after_the_stream_is_up_at_its_notice_before_the_
     };
     let expected = read_input(MESSAGE, false).unwrap();
     let profile = reopen(&inbox_owner.first_profile, PASSWORD.as_bytes());
-    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
 
     let (received, sent) = block_on(async {
         tokio::time::timeout(DEADLINE, async {

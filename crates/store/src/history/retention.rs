@@ -11,9 +11,10 @@
 //! A chunk is one transaction that reads the setting, the counter, the open copies of the account
 //! and the lowest row that an awaiting copy may still read back for a new seal, asks the verdict,
 //! and only then deletes `[low, end)` and the pointers of its sent rows and writes the counter and
-//! the total. No fact is carried from one chunk to the next, so a send between two chunks makes the
-//! next one skip. The match on the verdict lists every variant (`wildcard_enum_match_arm` is
-//! denied on the function).
+//! the total. The chunks of one run share only its time and the names of the queued copies that are
+//! past sending at that time ([`PruneRun`]), which no send can change, so a send between two chunks
+//! makes the next one skip. The match on the verdict lists every variant
+//! (`wildcard_enum_match_arm` is denied on the function).
 
 use pigeon_core::history::charge::{Usage, sent_row_bytes};
 use pigeon_core::history::retention::{
@@ -21,7 +22,6 @@ use pigeon_core::history::retention::{
     prune_verdict,
 };
 use pigeon_core::history::row_id::RowId;
-use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::record::RecordReader;
 use pigeon_crypto::account::AccountId;
 
@@ -31,7 +31,7 @@ use super::window::Window;
 use super::{MAX_PAGE_ROWS, pointer, read_window, record, total};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
-use crate::outbox::history_hold_in;
+use crate::outbox::{PruneRun, history_hold_in};
 
 const _: () = assert!(PRUNE_CHUNK_ROWS == MAX_PAGE_ROWS as u64);
 
@@ -115,9 +115,10 @@ fn active_setting(reader: &impl RawRecords) -> Result<Option<RetentionSetting>, 
 
 /// Runs one chunk of the prune of the conversation with `account` in the caller's transaction: at
 /// most [`MAX_PAGE_ROWS`] rows. Every fact is read, and the verdict reached, before the first
-/// write; a chunk that fails leaves the transaction to roll back whole. `outbox` and `now` (unix
-/// seconds) say which copies awaiting their acknowledgement may still be sealed again: only those
-/// keep the row of their text and the rows after it.
+/// write; a chunk that fails leaves the transaction to roll back whole. `run` is the one run all
+/// the chunks belong to: it says which copies awaiting their acknowledgement may still be sealed
+/// again (only those keep the row of their text and the rows after it) and carries what an earlier
+/// chunk read of the queued copies.
 ///
 /// # Errors
 /// [`HistoryError::HistoryMalformed`] for a counter or total the writer would not write;
@@ -127,14 +128,13 @@ fn active_setting(reader: &impl RawRecords) -> Result<Option<RetentionSetting>, 
 pub fn prune_chunk_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
-    outbox: &OutboxSettings,
-    now: u64,
+    run: &mut PruneRun,
 ) -> Result<PruneStep, StoreError> {
     let Some(setting) = active_setting(transaction)? else {
         return Ok(PruneStep::Off);
     };
     let rows = counter::read(transaction, account.as_bytes())?;
-    let hold = history_hold_in(transaction, account, outbox, now)?;
+    let hold = history_hold_in(transaction, account, run)?;
     let facts = PruneFacts {
         low: rows.low(),
         next: rows.next(),

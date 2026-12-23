@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The schedule of the client retry of a `Register` that got no answer (ADR
-//! 0021 section 2.3, "A `Register` that gets no answer"; spec section 4.5.3).
+//! 0021 section 2.3, "A `Register` that gets no answer"), and [`RetryWait`],
+//! the wait of a rotation step on it (ADR 0021 sections 2.3.1 and 2.6.1).
 //!
 //! A node that drops a `Register` before it answers (its class is full, or the
 //! source prefix is over its rate) ends the stream with no answer, and the
@@ -11,7 +12,7 @@
 //! whole wait (the linking reply, `REPLY_DEADLINE`) and a later retry of the
 //! rotation share it.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The wait before the first resend of a `Register`: 60 seconds, the refill
 /// time of one commit of `MAILBOX_COMMIT_BURST` (one a minute) and the retry
@@ -54,6 +55,52 @@ impl RetrySchedule {
     }
 }
 
+/// The wait of one step of a rotation that failed and is tried again on
+/// [`RetrySchedule::PRODUCTION`], on the wall clock of the device. It never ends
+/// by itself, and its holder keeps why the step failed.
+pub(crate) struct RetryWait {
+    /// The waits still to come.
+    schedule: RetrySchedule,
+    /// The reading of the device clock at the last failure.
+    failed_at: SystemTime,
+    /// How long to wait after `failed_at` for the next attempt.
+    wait: Duration,
+    failed_attempts: u32,
+}
+
+impl RetryWait {
+    /// The wait after the first failure of a step, at `now`.
+    pub(crate) fn after_first_failure(now: SystemTime) -> Self {
+        let mut schedule = RetrySchedule::PRODUCTION;
+        let wait = schedule.next_delay();
+        Self {
+            schedule,
+            failed_at: now,
+            wait,
+            failed_attempts: 1,
+        }
+    }
+
+    /// The step failed once more, at `now`: the next wait of the schedule.
+    pub(crate) fn failed_again(&mut self, now: SystemTime) {
+        self.failed_attempts = self.failed_attempts.saturating_add(1);
+        self.failed_at = now;
+        self.wait = self.schedule.next_delay();
+    }
+
+    /// Whether the next attempt may start at `now`. A reading before the last
+    /// failure is a clock set back: the wait restarts from that reading.
+    pub(crate) fn is_over(&mut self, now: SystemTime) -> bool {
+        self.failed_at = self.failed_at.min(now);
+        now.duration_since(self.failed_at).unwrap_or(Duration::ZERO) >= self.wait
+    }
+
+    /// How many attempts failed in a row.
+    pub(crate) const fn failed_attempts(&self) -> u32 {
+        self.failed_attempts
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +124,36 @@ mod tests {
         let mut schedule = RetrySchedule::new(Duration::MAX, Duration::MAX);
         assert_eq!(schedule.next_delay(), Duration::MAX);
         assert_eq!(schedule.next_delay(), Duration::MAX);
+    }
+
+    const START: SystemTime = SystemTime::UNIX_EPOCH;
+
+    const fn seconds(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_wait_is_over_at_60_seconds_and_doubles_with_every_failure_up_to_16_minutes() {
+        let mut wait = RetryWait::after_first_failure(START);
+        let mut failed_at = START;
+        for (attempt, length) in (1..).zip([60, 120, 240, 480, 960, 960]) {
+            assert_eq!(wait.failed_attempts(), attempt);
+            assert!(!wait.is_over(failed_at + seconds(length - 1)), "{length}");
+            assert!(wait.is_over(failed_at + seconds(length)), "{length}");
+            failed_at += seconds(length);
+            wait.failed_again(failed_at);
+        }
+    }
+
+    #[test]
+    fn a_clock_set_back_restarts_the_wait_from_its_reading_each_time() {
+        let now = START + seconds(10_000);
+        let mut wait = RetryWait::after_first_failure(now);
+
+        assert!(!wait.is_over(now - seconds(3_600)));
+        assert!(!wait.is_over(now - seconds(3_541)));
+        assert!(!wait.is_over(now - seconds(7_200)));
+        assert!(!wait.is_over(now - seconds(7_141)));
+        assert!(wait.is_over(now - seconds(7_140)));
     }
 }

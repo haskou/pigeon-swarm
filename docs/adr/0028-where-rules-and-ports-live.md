@@ -410,10 +410,10 @@ does not stand in for either.
 | 12 | `events` | `EventHub` | `Events` | |
 | 13 | `contact_events` | `ContactEventHub` | `Events` | |
 | 14 | `root_key` | `RootKey` | `Vault` | holds the root key |
-| 15 | `_lock` | `HeldLock` | stays, declared last | released after the database is closed (drop order of the fields) |
+| 15 | `lock` | `Mutex<Box<dyn FileLock>>` | stays, declared last | released after the database is closed (drop order of the fields); the `Mutex` lends it through a shared reference to one password change at a time |
 
 `Profile` ends with 12 fields: the six handles and `linking`, `device_id`, `account_id`, `database_path`, `kdf_cost`,
-`_lock`. `_lock` stays last, so `Records` drops before it. The open chain makes `Vault` and `DeviceSigner` once
+`lock`. `lock` stays last, so `Records` drops before it. The open chain makes `Vault` and `DeviceSigner` once
 (`open/from.rs`, the only constructor of `Profile`) and the create chain reaches them through the open chain.
 
 #### 2.5.2 The six types
@@ -1160,22 +1160,26 @@ and the send permit are the ones of the messenger, and the error is the one it r
 
 | Command | Calls |
 |---|---|
-| `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name; `confirm_senders` takes a card the contact issued or a target (`MessagingTarget`, ADR 0021 section 2.16) |
+| `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name; `confirm_senders` takes a card the contact issued or a target (`MessagingTarget`, ADR 0021 section 2.16). `add_contact` refuses an account marked changed that was never accepted (`SdkError::ChangedIdentityNotAccepted`, the rule of `pigeon_core::contacts::trust::accept_gate`; ADR 0021 section 2.5) |
 | `target_of_contact` | `Messenger::target_of_contact`: the target of a contact this profile holds, for the calls that take a card or a target; it reads the store only and dials no node, names the nodes kept with the contact or, when it has none, `roles.named()`, and no mailbox node (a send to it `Put`s only at the node of a held grant, ADR 0021 section 2.16.1), and refuses an account the profile holds no contact for with `ProfileNotAContact` inside `HandleError::Sdk`. The target is public data with no `encode` |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name (`fetch_contact_profile` takes a card or a target); the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
 | `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the record `node.address.v1` in `SQLCipher`, the home of the node of the account: a caller that opens the account must take the node from here when there is one; a file outside the encrypted profile is not authenticated, so it may only give a start value to a profile that kept none. `keep_node` and the publication of the account (`DeviceIdentity::publish`, `Profile::resend_first_publication`) replace it; `publish_inbox` writes it only when there is no record, so opening an inbox never replaces the node a person chose, and a record that cannot be read stays as it was (layout: `u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
 | `keep_node` | `Messenger::keep_node` with a `KnownNode` (an endpoint and a node id in the stored form; the type proves the form, not a handshake, so the caller keeps only a node whose id a handshake proved and that the person chose): replaces the record above, also a malformed one (`SdkError::NodeAddressMalformed`); it asks no node, and a failed write, or a stored row that fails its tag, is the error of the call and leaves the old record |
-| `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
+| `own_devices` | `Profile::own_device_rows`: the keys of the own account with their state (active, standby, revoked), from the held list and the observed set; no node |
+| `own_device_notices` | `Profile::pending_own_device_notices` grouped by change: the changes with a pending notice, ascending by change id, each with its notices in notice id order. It reads the stored record on the owner thread and asks no node, so it lists on a removed device too. The layout of the whole record is checked and the key of each returned notice, each distinct key once (section 2.10); a record that does not decode is `SdkError::OwnRecordInvalid`, never an empty list. The change id is an `OwnDeviceChangeId`: it carries the number of the owner thread that listed it and has no constructor from numbers, so the id of another handle is compared and refused before any store read. The change and the id are `wire_public` (a key, a device id and counts: the kinds of ADR 0027 section 2.4 carry no secret and no message text) |
+| `answer_own_device_change` | `Profile::answer_own_device_list_change`: "mine" or "not mine" for one change, a `Whole` command that writes the notices record alone (the two answers differ only in the stored state byte). It signs, revokes, rotates, sends and dials nothing, and it works on a removed device. An id of another handle or a change that no longer exists is `HandleError::OwnDeviceAnswer(AnswerError::UnknownChange)`; a change answered already is `AlreadyAnswered` and the first answer stands; a notices record that does not decode or a store that fails is `HandleError::Sdk` and nothing is written. A taken answer fires the wake |
+| `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists. An account marked changed that was never accepted is refused as by `add_contact` |
 | `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
 | `withdraw_username`, `rename_username` | `Profile::publish_username` with what the store holds: a withdrawal is the held name in the state not published (nothing held: `Unchanged`, no node dialled), a rename is the new name in the held state (nothing published: `HandleError::NoUsername`); the store is read on the owner thread when the command runs, so no other command changes it between, and a rename keeps the library's limit of one per 24 hours |
 | `renew_username_if_due` | `Profile::renew_username_if_due` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out: the step an earlier call left kept goes first, then one entry for the held name under every key it holds when the oldest held entry is `renew_after_days` old (`Unchanged` otherwise); a removed device is refused, and a call with no kept step and no renewal due dials no node |
 | `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the full username, the time from which a rename is allowed, the time from which the name is renewed, whether a signed step is still to send); the full username is a `FullHandle` of the held name and `HandleSuffix::of` the own account id, written by its `Display` as `name#XXXX-XXXX-XXXX-XXXX` and absent while the name is not published, because it would find nobody; no other part of the account is in the view; it reads the store and asks no node; the seed is not unsealed |
 | `find_username`, `find_full_handle`, `search_usernames` | `Profile::lookup_handle` and `Profile::search_handles` over the same node; reads, so they may be cut short (`Care::Interruptible`); each record is verified before it is shown, a search reads at most four pages. `find_full_handle` first reads the typed text with `FullHandle::parse` (text that is not a full handle is `HandleError::FullHandle`, nothing is queued and no character of it is kept), then runs the lookup of `find_username` |
-| `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
+| `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit. All four take any account the profile holds a contact of, the writer of an open message request included, so the number of an account whose acceptance was refused can be read and reconfirmed |
 | `check_paper_seed` | `check_paper_seed` of `pigeon_crypto` (ADR 0001 section 2.5.2) with the `AccountId` the profile was bound to at open; the seed of the profile is not unsealed and no node is asked. The typed seed is a `TypedSeed`, a `wire_secret` type handed by value, so its one copy is wiped on every answer; the answer `PaperSeedCheck` is a match, no match, the groups to retype (numbered from 1) or a format error, and never names a character |
+| `change_password` | `Profile::change_password` over the open profile (ADR 0008 section 2.10, "The change while the profile is open"): the current password is a `GatePassword`, the new one a `NewPassword`, checked by the rules of a new password when it is made. A refusal is `HandleError::PasswordUnchanged` and means that nothing was changed; `PasswordChanged` says whether the write was confirmed. No node is asked; the two key derivations run on the owner thread, so the other calls wait |
 | `contact_list` | the contacts the user accepted (the one enumeration of the accepted correspondents this profile holds a contact of, ADR 0021 section 2.5; never a stranger whose first message was not answered, never the own account), each with its account, the name to show, the name the user gave it (`ContactRow::local_name`, below), the username it was added by and one trust state (verified, not verified, keys changed; keys changed wins). **Name.** The display name of the held profile, verified again on the path of `contact_profile` with the keys the contact record pins. The fallback is the account id in hexadecimal: when no profile is held, when the profile or the contact record does not verify, and when no character of the name draws anything (white space, the default ignorable code points of Unicode, U+2800); `ContactRow::has_display_name` tells the two apart. **Username.** `ContactRow::username` is the name the contact was added by (`add_contact_from_entry` keeps the name of the entry in the contact record, ADR 0011 section 2.6.7), or `None` for a contact added any other way; it is read from the contact record with no signature check, one more record read and decode for each contact. It is a label the account showed once: never looked up again, so it can be out of date, never part of the order, and never an identity (the contact is its account). The bare name is not unique: several accounts, so several rows, can carry the same username, and a front end tells them apart by the suffix it derives from `account_id` (spec 3.6.6 item 1). **Local name.** `ContactRow::local_name` is the name the user gave the contact, read from its own row of the profile file (one more point read for each contact, no signature check) and given apart from the name above, which stays what the contact chose; a stored local name that does not read back gives `None` and keeps the row. **Order.** By the local name when the user gave one, else by that name, in lower case (the lower-case mapping of Unicode, no locale, no normalization, no collation), then by the name as written, then by the bytes of the account id. It is not the order of a language: a name that starts with a letter outside ASCII comes after `z`, and a front end that wants the order of the user's language reads every page and sorts the rows itself. **Pages.** A `ContactListCursor` is a position in that order, in pages of a `ContactListPageSize`. Every call reads the list anew, so a page shows the names and the trust states of the moment. The owner thread remembers the order of the accounts of the list it read last and numbers every change of it (`handle/contact_list/revision.rs`; the orders are compared account by account, with no digest). A cursor carries that number and the number of its owner thread and has no constructor from numbers; a cursor of another order or of another handle is refused with `HandleError::ContactListChanged` and no row, because its position would skip a contact or give one twice. A trust state or a name that changes and moves no row keeps the cursor. **Damage.** It reads the store and asks no node. A contact record of an accepted correspondent that names no account or does not read back (a stored username that is not canonical, a record held beside a tombstone; the contact of a stranger is never read), and a correspondent or trust record that is not in the form the store writes, leave the contact out and are counted in the page (a malformed trust record is never read as not verified). A contact record that can be read and no longer verifies keeps its row, with the fallback name and the trust state its trust record stores: the trust state of a row is that stored state and does not say that this call checked the stored keys (a contact with no held profile gets no signature check). Only a failure of the database is `HandleError::Sdk`, and it is the error of the whole call, never a shorter list. The page is a `wire_secret` type: it holds the contact graph of the user |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
-| `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names, to a card the contact issued or a target (`target_of_contact`); the plaintext is passed as a slice, never copied |
+| `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names, to a card the contact issued or a target (`target_of_contact`); the plaintext is passed as a slice, never copied. An account marked changed that was never accepted is refused with `SdkError::ChangedIdentityNotAccepted`: nothing is sent or kept and its request waits; after `reconfirm_contact` the same call goes on |
 | `run_due_rotations` | `Messenger::run_due_rotations` with the grant queue that belongs to the thread (a `GrantQueue` is not `Send`, so it is not a parameter) |
 | `start_own_list_recheck`, `stop_own_list_recheck` | the re-check of `Messenger::own_list_recheck`, run beside the commands |
 | `linking_status`, `cancel_linking` | the linking state of the profile reduced to a view and to one wipe (`cancel_linking` also ends the live offer and the sent one, see "Linking"); no guard and no `&OwnLinking` crosses |
@@ -1258,7 +1262,8 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
   refuse it
   and no cap is copied, and keeps the typed bytes in a buffer of their exact size, which `link_send` passes to
   `Profile::authorize` as a slice, without a copy, and drops, wiped, on every path (the queue full, the handle closed, an
-  unknown offer, a refused gate, a sent account). The password is spent by one `link_send`.
+  unknown offer, a refused gate, a sent account). The password is spent by one `link_send`; `change_password` and
+  `delete_this_device_profile` take the same type for the current password.
 - *An offer nobody can name ends.* The owner places the offer, then answers. When the caller left before it read the
   answer, the `OfferId` is lost, so the offer (its nonce and its node connection) would stay with no time limit and every
   later `link_offer` would say `LinkingInProgress` while `linking_status` says `None`. The answer therefore goes through
@@ -1278,6 +1283,7 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 
 | Value | Setting |
 |---|---|
+| Requests to delete the profile | 1 place, beside the queue and never behind it; a second request while one waits is `HandleError::Busy` |
 | Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 66 MB |
 | A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
 | Worst case in the queue | 32 commands of at most 257 991 bytes (the largest text) is about 8.3 MB |
@@ -1305,18 +1311,18 @@ the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
-`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `keep_node`, `own_devices`, `publish_own_profile`, `contact_profile`, `contact_trust`,
-`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `rotation_status`, `start_own_list_recheck`,
+`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `keep_node`, `own_devices`, `own_device_notices`, `answer_own_device_change`, `publish_own_profile`, `contact_profile`, `contact_trust`,
+`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `check_paper_seed`, `change_password`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_list`, `conversations`, `message_requests`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `resend_queued` and `target_of_contact`: 51, as the
+`delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_list`, `conversations`, `message_requests`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `resend_queued` and `target_of_contact`: 54, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
 reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
-receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. One
-`Whole` command asks once whether it may still go on: `link_send`, after the gate and before anything is put (see
-"Linking"). Each dial and each request of
+receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. Two
+`Whole` commands ask once whether they may still go on: `link_send`, after the gate and before anything is put (see
+"Linking"), and `change_password`, before it reads or writes anything. Each dial and each request of
 a connector is bounded by 30 s (`OPERATION_TIMEOUT` of `crates/libp2p-client/src/transport.rs`); a `Whole` command is
 bounded by that times the dials and requests it makes (a few for `contact_card`, `add_contact`, `confirm_senders` and
 `publish_inbox`; one per device of the correspondent for `send`, `accept` and the grant fan-out of `publish_inbox`);
@@ -1347,7 +1353,21 @@ Closing a receiver drops what it still parked, as the library does.
 thread has been joined and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
 never blocks a UI or an async thread: a bare drop releases the file lock shortly after, and `close().await` releases it
 before it returns (a reopen inside that window fails closed on the held lock with `OpenFailed`, never a second writer).
-The loop polls the signal before it takes the next command, so a queued command never starts after shutdown. The thread
+The loop polls the signal before it takes the next command, so a queued command never starts after shutdown.
+
+`delete_this_device_profile` ends the thread the same way, once the password was right. It is not in the queue either: its
+channel holds one request (a second one is `Busy`), and the loop looks at it before the next command. A request that
+arrives while an `Interruptible` command runs is decided between two polls of that command: the key derivation of
+`Profile::authorize` runs on the owner thread, a refusal (`HandleError::Gate`, whatever its cause) cuts nothing, and only
+an accepted password drops the command as a shutdown does. It waits for a `Whole` command to end, except a `link_send`,
+which may take minutes: then it is refused with `HandleError::LinkingSendRunning` and no password is checked. A caller
+that left, or a shutdown that came, before the password was accepted leaves everything as it was. After the session and
+the messenger dropped, in the order below, the thread gives the profile by value to
+`Profile::delete_this_device_profile`: the lock the profile took at its open is held up to the last removal, so no other
+opener finds the profile in between. A refusal from there on is another variant, `HandleError::Deletion`, because the
+handle is over. The answer is given after the thread was joined, as for `close`, so the lock is free when it arrives.
+
+The thread
 drops, in this order: the queue of commands (a command still in it gets `Closed`), what callers left unread, the
 receivers, the re-check and the shutdown wait, the connector clone of the session, the live offer (its nonce and its
 node connection), the messenger (and with it the last connector clone and the connections), the profile (database
@@ -1407,19 +1427,26 @@ are not wiped: the names are text of public records). Never `Wire`: key types, `
 `Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
 `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`, `LinkingCode`, `PermittedSigner`,
 `DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
-`wire_secret`, spent by one `link_send`. `sdk` has no `serde`
+`wire_secret`, spent by one `link_send`, one `change_password` or one `delete_this_device_profile`, and `NewPassword` is `wire_secret`, spent by one
+`change_password`. `sdk` has no `serde`
 dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
-(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `ContactListPage`, `ContactRow`, `LinkingCodeText`, `GatePassword`, `TypedSafetyNumber` and `TypedSeed` to none of
-`Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `HistoryPage`, `HistoryMessage`, `ContactListPage`, `ContactRow`, `LinkingCodeText`, `GatePassword`, `NewPassword`, `TypedSafetyNumber` and `TypedSeed` to none of
+`Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control (`OwnDeviceChange`, `OwnDeviceChangeId` and `NoticeAnswer` are public data with `Debug` and no serde), and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
 public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside needs a
 security review. `Command` and `Reply` have no `Debug`, and no `#[instrument]` covers a function of the thread
 without `skip_all`.
 
+**Own-device notices.** The handle takes no payload stream of the profile. It lists the stored notices (`own_device_notices`) and takes a wake (`own_device_notice_wake`, an `OwnDeviceNoticeWake` with an async `next`): a `watch` with no payload that the profile fires right after a commit that raised notices and after a taken answer. The wake fires before the profile reads the notices back for an event, so a read-back that fails cannot keep the app from being told; and it fires whether or not any stream exists. Several firings before a read are one wake, so it needs no bound; a new wake is ready at once, so a front end lists when it starts; it ends, after an unseen wake is given first, when the owner thread ends, and it holds no clone of the shared state of the handle, so it does not keep the thread alive. The profile makes an event stream only when a front end takes it (ADR 0027 section 2.5), so a handle has no queue that grows while the app is open. The list is a command like the others: it waits for the command in flight (a `receive` up to its 60 s, a `link_send` up to about twelve minutes), and the wake is how the app learns that something came during that wait. The detection delay is the one of the re-check: the first check of a network runs when the re-check starts, the next ones 15 to 45 minutes apart, or 5 minutes after a check that failed while none has worked (ADR 0027 section 10). A removed device still lists, answers and shows its history, and the re-check stops there, but every send is refused. A removal that the device made through its own gated operation raises no notice. A request whose permit was taken before a commit may finish after it; nothing in this section claims that nothing leaves after the commit.
+
 **Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Trust` (the refusal of a trust command), `Closed`, `Busy`, `Spawn`, `OpenFailed`,
 `UnknownReceiver`, `ReceiverExists`, `ReceiverLimit`, `RecheckRunning`, `ReceiveWaitTooLong`, `UnknownOffer`,
-`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour`, `HistoryCursorOutOfRange`, `HistoryDamaged`, `ContactListChanged` (a cursor of the contact list
-whose order changed, or of another handle), `Username` (the refusal of a username
+`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `PasswordUnchanged` (the refusal of a password change: nothing
+was changed), `LinkingSendRunning` (the profile cannot be deleted while a linking sends the account; nothing was
+changed), `Deletion` (the deletion of the profile did not end as asked; the handle is over), `Send`, `StepFour`, `HistoryCursorOutOfRange`, `HistoryDamaged`, `ContactListChanged` (a cursor of the contact list
+whose order changed, or of another handle), `OwnDeviceAnswer` (an answer to an own-device change that no change takes: `UnknownChange` or `AlreadyAnswered`; it carries no key), `MessageRequestsChanged` (the same for the list of message requests),
+`DeleteRequest` (the refusal of the delete of a message request), `FullHandle` (a typed text that is not a full handle;
+nothing is queued), `Username` (the refusal of a username
 publication or read: it names key kinds and node answers, never a key, an account or a name), `UsernameName` (a
 typed name that breaks a rule of the format; names the rule, nothing is queued), `NoUsername` (a rename with no published
 name), `UsernameConfig` and `ActorPanicked`. A panic on the owner
@@ -1458,8 +1485,10 @@ spawns a handle implements `LinkingConnector` (refusing) where it has none.
 **Claims.** S1: no private or secret key, profile, signer, permit, authorization or grant is on the channel (a public
 device key crosses in `LinkedView`). The secrets that cross are only the `wire_secret` types of `classes.rs`: message
 plaintext (`OutgoingText`, `InboxOutcome`, `HistoryPage`), the linking code text,
-the gate password, the typed safety number, `Handed` and `Ticket`, and the page of the contact list (the contact graph,
-no key and no plaintext). The profile, the keys, the receivers, the messenger and every
+the current and the new password, the typed safety number, the typed seed, the local contact name, `Handed` and
+`Ticket`, the page of the contact list (the contact graph, no key and no plaintext), the page of the contacts that have
+something to send, the page of the conversation list (with a part of the newest message of each) and the page of the
+message requests. The profile, the keys, the receivers, the messenger and every
 guard are built on the owner thread and die there; the command set is closed (the compile-fail cases of
 `wire_*` and the list in `classes.rs`). S2: the receivers drop before the re-check and the messenger, the messenger before
 the profile, and the root key is zeroized and the lock released before `close` returns. S3: the handle adds no way to
@@ -1641,28 +1670,35 @@ The prune is a sequence of chunks, each one transaction of at most 100 rows (`MA
 reads the setting, the counter, the outbox rows of the account and the lowest history index of the account's awaiting rows
 that may still be sealed again,
 asks the pure verdict `prune_verdict(low, next, N, floor, unfinished copy)`, and only then deletes the rows `[low, end)` and
-writes the counter (a new `low`) and the total in the same transaction. No fact is carried from one chunk to the next, so a
+writes the counter (a new `low`) and the total in the same transaction. The chunks of one run share its time and the names of
+the queued copies found past sending at that time (`PruneRun`), which nothing can change, and no other fact, so a
 send or a keep between two chunks makes the next one skip, and the store writer is free between chunks. The verdict, in this
-order: skip when the account has a queued (`q`) or a pending (`p`) outbox row, or an awaiting row that is not a record the
-writer writes; skip when `next - low <= N`; otherwise delete `[low, min(low + 100, next - N, floor))`, where `floor` is the lowest history
+order: skip when the account has a pending (`p`) outbox row, a queued (`q`) row that may still go out, or a queued or awaiting row
+that is not a record the writer writes; skip when `next - low <= N`; otherwise delete `[low, min(low + 100, next - N, floor))`, where `floor` is the lowest history
 index of the account's awaiting (`s`) rows that may still be sealed again (none: no limit), and skip when that range is empty. An
 awaiting row may be sealed again in its first round and below the age limit of its text (`OutboxSettings::may_seal_again`). A
 conversation with a copy that is not yet taken, or that a new seal may still follow, therefore keeps every row it may still read
 (section 2.6.2 of ADR 0021). A copy that awaits its acknowledgement after that holds no row: it has no time limit of its own ("The
 inbox comes first" there), so a node that never lets the mailbox run empty would otherwise keep rows the user chose to delete on the
-disk for ever. A copy whose row was pruned ends as `Dropped(HistoryGone)`. A run with a clock that gives no time prunes nothing.
+disk for ever. For the same reason a queued copy that
+was sealed again and is past its age limit holds no row: it is never sent, and it waits only for the inbox. Its round is in its row
+name, so the value of a queued row is read only for a copy of that round, and once in a run whatever the number of its chunks. An awaiting copy whose row was pruned ends as `Dropped(HistoryGone)`. A run with a clock that gives no time prunes nothing.
 A chunk whose range is not exactly the rows the counter says is `HistoryDamaged` and changes nothing. A prune moves `low`
 only: `next` and every index stay, so no index is used twice, a page and a delete work from `low`, and a text that was pruned
 cannot come back from a replay, because no seen message id and no eviction watermark is ever removed by a prune.
 
 The sdk runs the prune over every stored contact, chunk by chunk until a chunk deletes nothing: after the first receive round of
-each open (the round that reads the mailbox and the intro queue with nothing new left, `Receiver::poll`), then once every 24 hours
+each open that hands out nothing (`Receiver::poll`), whether the node answered the reads of the mailbox and the intro queue or refused
+one or both, so a node cannot keep the rows by refusing its reads; a later refused read starts no second run.
+An open that gets no receiver, because the node cannot be reached or refuses the registration, runs no prune: the rows above the
+count that were added since the last run stay until an open that gets one, or until the user lowers the count. Milestone M2.5, a
+mailbox at more than one node, closes it. Then once every 24 hours
 (`pigeon_core::schedule::period_elapsed`, the one due rule that the sweep of the seen ids shares), and at once when `set_history_retention` turns retention on or lowers the count, in the owner thread, so
 a large first prune delays the next command by the time of its chunks. A run never fails its caller; when a store fails it logs the error chain of that error, and nothing else (no count, no account, no text).
 
 **Cost of the whole open.** The threshold above is the history family alone. `Database::open` reads and checks every row
 of every family (ADR 0002 section 2.12), so the time of an unlock is the sum of all of them, and the threshold of the whole
-is **1 000 ms** for `Database::open` of a profile whose capped families are all full: release profile, median of 5
+is **1 000 ms** for the unlock of a profile whose capped families are all full (`Database::open` and the reads of the profile open that follow it and read a family: the own-device notices below; the reads listed under "Outside the measured figure" are not in it): release profile, median of 5
 reopens, the key derivation (Argon2id) not included, on the reference box above. It is the unlock budget of ADR 0002
 section 2.5.1 (1 000 ms of key derivation time by default), so at the default budget the check of the records at most
 doubles the time of an unlock. A smaller value is not chosen because the history and the seen message ids alone already take about 0.42 s at the
@@ -1699,7 +1735,25 @@ sessions.
 
 *Covered by a cap, and filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7).
 
-*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants, own records), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C` (0.333 ms); the user decides that number. The nodes kept with a contact added by its card (ADR 0021 section 2.16.1, item 4) are one row of at most 770 bytes for each such contact, written only by an add of the user and by nothing received; the open reads the row as any other and parses no address in it. By the row and size costs of this section, 1 000 such contacts with rows of that size add about 3.7 ms to an open: an estimate, not a measurement.
+*Families grown only by the user's own actions* (not in the measurement, no sender can add to them): the rows the user's own actions create (correspondents, received grants and the own records other than the notices below), and the seen base keys and list of each account the user accepted, so the open time of the base keys grows with the number of accepted accounts times the cost of one at `C` (0.333 ms); the user decides that number. The nodes kept with a contact added by its card (ADR 0021 section 2.16.1, item 4) are one row of at most 770 bytes for each such contact, written only by an add of the user and by nothing received; the open reads the row as any other and parses no address in it. By the row and size costs of this section, 1 000 such contacts with rows of that size add about 3.7 ms to an open: an estimate, not a measurement.
+
+*The own-device notices* (ADR 0027 section 2.4): at most 3 199 notices (about 221 KB), which only a holder of the seed can add (a list signed with the identity keys), so the family is not one "grown only by the user's own actions", and it is measured: by its delta, on a fill of its own. The fill of the table below holds no notices, so their cost is added to its sums here. The threshold covers the read of this record at the profile open: the open reads the notices for their layout alone (`check_notices_layout`, 0.69 ms with 3 199 notices) and checks no key, and so do the loads of the observed set and the anchor, which read the layout for the version of the one `ObservationFull` record. The list of the pending notices is a call after the open, held to the same sum as a page. A key is checked for canonical form in every read that returns it, once for each distinct key of a read (a record names at most the 1 024 keys of the observed set), and a read that returns no key checks none; so a record whose only fault is a key that is not canonical no longer refuses the open or a send permit, and it makes the list (when that key is pending), the event stream, an answer and every commit of an own list fail with a typed error until the record is repaired. A removal already stored in the observed set still refuses every send, because the removed state is read from the observed set, which keeps its full check; a new removal cannot be stored while the record is damaged. Only a writer with the database key can damage the record.
+
+Measured (release, `--cpu-shares=262144`, a fill of 3 199 pending notices that name 1 024 distinct keys, the observed set of 1 024 keys and its anchor, delta of the open, median of 5): the open grows by 0.94 ms, the layout read is 0.69 ms, the list of every notice (one change each) reads in 33.2 ms and groups in 0.25 ms (one pending notice: 0.7 ms), one answer on a full record takes 34.8 ms, one raise on 3 198 notices commits in 48.4 ms and its read-back for an event (made only for a stream that was taken, so never on the owned handle) takes 35.5 ms, and a 1 024-entry list is observed in 34.5 ms and committed in 1.2 ms. The first check of the own list after the unlock (ADR 0027 section 10) runs on the same thread and is in none of the sums below: item (5) of "Outside the measured figure".
+
+*The sums of the rule with the notices* are added, not measured: no full fill ran with the notices. The open, the pages and the larger send are the measured medians of the two rows of the table below (range maximum of every outbox cap: 710, 161 for the slowest history page, 147 for the slowest conversation page, 23.7; default caps: 690, 133, 140, 10.9); 0.94, 0.69 and 33.45 (33.2 + 0.25, the list) are the measured medians of the notice fill; the two layout reads that the sweep of the own account adds at the open, when the profile holds a session or a grant of its own account, are derived (2 x 0.69 = 1.38), and its key checks are outside, item (3) below. Each sum is rounded up to 0.1 ms; the table gives the opens and the pages in whole milliseconds.
+
+| Sum, in milliseconds | Range maximum of every outbox cap | Default caps |
+|---|---|---|
+| Open, notices, history page, larger send | 710 + 0.94 + 0.69 + 161 + 23.7 = 896.4 | 690 + 0.94 + 0.69 + 133 + 10.9 = 835.6 |
+| Open, notices, conversation page, larger send | 710 + 0.94 + 0.69 + 147 + 23.7 = 882.4 | 690 + 0.94 + 0.69 + 140 + 10.9 = 842.6 |
+| Open, notices, the notice list in place of the page, larger send | 710 + 0.94 + 0.69 + 33.45 + 23.7 = 768.8 | 690 + 0.94 + 0.69 + 33.45 + 10.9 = 736.0 |
+| The largest sum of the column, with the two layout reads of the sweep of the own account (its key checks are outside, item (3)) | 897.8 | 844.0 |
+| The same, with the full notice list and the slowest page in one go | 931.2 | 877.4 |
+
+The largest sum of the rule, with the two layout reads of the sweep of the own account (its key checks are outside, item (3)), leaves 102.2 ms, and 68.8 ms with the list and the page in one go. Both are under the spread of the single reopens (703 to 871 ms at the range maximum: with the slowest of the five in place of the median the first sum is 1 057.4 ms), and on the loaded run of the default caps (997 ms, below) the same additions give 998.7 ms, 1 000.1 ms with the two layout reads of the sweep and 1 033.5 ms with the list and the page in one go. So the sums hold for the medians on the box and the load of the table, and no more is claimed. A front end shows the notice list before it asks for the page because the notices come before the main view (ADR 0027 section 2.4), not because of these sums. Test: `measure_the_open_cost_of_the_own_device_notices` in `crates/store/tests/it/open_cost.rs` (ignored, run by hand like the others) and the key-check counts of `crates/store/tests/it/own_records/own_device_notices/key_checks.rs`.
+
+*Outside the measured figure.* These costs are not in the figures above, and this section does not claim that the unlock, a page or a send stays within 1 000 ms against them; all are closed in milestone MMAC. The times in this paragraph are derived from 32 microseconds for one key check (measured: 3 199 checks took 103 ms), not measured on a fill. (1) Every send permit loads the observed set and its anchor (`own_device_is_removed`): up to 1 024 key checks each, about 66 ms, and a send takes more than one permit; "the larger send" of the table is the store part only. (2) The unlock reads the device notices of the contacts (`ContactEventHub::at_unlock`), which decodes the contact and its notices, and sweeps the session rows of revoked keys (`revoked_rows::sweep`), which decodes every contact, and a second time each one that holds a session: for a contact with 1 024 revoked keys up to 2 048 key checks, about 66 ms, in each of the two. A stranger can fill 64 message requests this way, about 4.2 s for each of the two; an accepted contact can publish 1 024 revoked keys too, so the count is not held to the 64 requests. The 0.333 ms of an accepted account above (measured) is its open without such a list. (3) The sweep of the own account loads the observed set and the anchor twice when the profile holds a session or a grant of its own account: up to 4 096 key checks, about 131 ms. (4) The page of conversations decodes the whole contact of each row: about 33 ms for each contact with 1 024 revoked keys, on every row of the page; the pages of the table (129 to 147 ms) were measured with contacts that hold no such list. (5) The check of the own list, first when the re-check starts and then at every interval, runs on the owner thread, once for each network and at most 64 side by side: up to 11 264 key checks for each network, about 360 ms, when the own records hold 1 024 entries, which only a holder of the seed can make. A node that serves a forged list of 1 024 entries costs up to 2 048 key checks, about 66 ms, because the keys are checked before the signature. A command given meanwhile waits for it.
 
 *Lowered maximum.* The queued-bytes maximum of the outbox is 32 MiB, its default (range `16 x MAX_QUEUED_VALUE_BYTES` to
 32 MiB). At the former maximum of 512 MiB the open of a full profile took 1.93 s: the open reads and authenticates every
@@ -1715,8 +1769,8 @@ reads a pointer and a row of 257 991 bytes for each id and costs more (221 ms ag
 maximum, so the queued-bytes maximum was lowered to 32 MiB, its default (the open fell to 689 ms and 712 ms, the sums to 937 ms and 968 ms; the last run, after a page stopped reading the value of a queued copy, is in the table below). The order, when a measurement is over the threshold: queued bytes (512, 256, 128, 64, 32 MiB), then
 `awaiting_total` (65 536, 32 768, 16 384), `terminal_total` (16 384, 8 192, 4 096), `total` (16 384, 8 192, 4 096), each
 never below its default and with the relations of `OutboxSettings::new` following. The test files that measure it are
-`crates/store/tests/it/open_cost.rs` (three ignored tests: the delta of a request and of an accepted account, and one fill
-for each row) and, for the history alone, `history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the
+`crates/store/tests/it/open_cost.rs` (four ignored tests: the delta of a request and of an accepted account, one fill
+for each row, and the own-device notices) and, for the history alone, `history/unlock.rs`. A profile of this size takes about 40 minutes to fill (the
 65 536 watermarks need 32 rounds of 2 048 accounts each: a full set gives up one entry per insert and a sweep empties it
 again), so the run is by hand, with the profile files in memory (a commit on disk waits for a sync and is ten times slower)
 and with `cargo test` (the `slow-timeout` of nextest ends a test after 120 s); `OPEN_COST_REQUESTS` sets the number of
@@ -1838,9 +1892,9 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
 10. **Web has no threads.** On `wasm32` the spawn fails closed with `HandleError::Spawn` and nothing opens; a web
     client holds its `Profile` on its one thread through the same command set. Closed in milestone M4 (the web threat model),
     before Gate M4; section 2.7 keeps the web out of scope now.
-11. **No event stream on the handle.** The own-device and contact-device notices of the profile are not a `Messenger`
+11. **No event stream on the handle for the contact-device notices.** The own-device notices are on the handle (the list, the answer and the wake, "Own-device notices" in section 2.9). The notices of removed contact devices are not a `Messenger`
     operation and are not on the handle; they get an owned stream whose payloads are classed through `Wire` like every
-    other. Closed in milestone MMAC (the desktop app runtime builds the owned event stream of the handle).
+    other. Closed in milestone MMAC (the desktop app runtime builds the owned event stream of the handle for that kind).
 
 
 ## Appendix A. The signing sites of the device key

@@ -49,7 +49,7 @@ use crate::{
         Profile, Received, SiblingReport, devices::grants::gate::Held,
         directory::address::sender_address,
     },
-    test_signing,
+    test_support::signing,
 };
 
 const PASSWORD: &str = "sibling step test password";
@@ -124,7 +124,7 @@ impl Household {
             )
             .unwrap();
             let account = profile.account(seed).unwrap();
-            let mut records = test_signing::first_records(
+            let mut records = signing::first_records(
                 &account,
                 profile.device_key_for_test(),
                 network_ids(&[public().as_bytes().to_vec()]).unwrap(),
@@ -226,7 +226,7 @@ impl Household {
         let identity = account.identity().unwrap();
         let identity_pq = account.identity_pq().unwrap();
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-        test_signing::device_list(&signer, version, devices).unwrap()
+        signing::device_list(&signer, version, devices).unwrap()
     }
 
     /// A full list at `version` under the checkpoint `(floor, 1)` that lists
@@ -236,9 +236,9 @@ impl Household {
         let account = &self.rotating().account;
         let entries: Vec<_> = ids
             .iter()
-            .map(|id| test_signing::live(*id, self.device(*id).key, 2))
+            .map(|id| signing::live(*id, self.device(*id).key, 2))
             .collect();
-        test_signing::checkpoint_list(
+        signing::checkpoint_list(
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),
             version,
@@ -294,7 +294,7 @@ impl Household {
         let identity = rotating.account.identity().unwrap();
         let identity_pq = rotating.account.identity_pq().unwrap();
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-        let list = test_signing::device_list_with_intent(
+        let list = signing::device_list_with_intent(
             &signer,
             3,
             &self.listing(),
@@ -382,12 +382,12 @@ impl Household {
     pub(super) fn serve_a_bundle_of_another_account(&self, id: u8) {
         let seed = mothers::provisioning_b();
         let account = Account::for_device(
-            crate::test_seed::from_provisioning(seed).unwrap(),
+            crate::test_support::seed::from_provisioning(seed).unwrap(),
             DeviceId::new(id).unwrap(),
             RegistrationId::generate(),
         );
         let key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = test_signing::first_records(
+        let mut records = signing::first_records(
             &account,
             &key,
             network_ids(&[public().as_bytes().to_vec()]).unwrap(),

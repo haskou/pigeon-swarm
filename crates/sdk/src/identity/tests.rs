@@ -34,7 +34,7 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode
 use crate::directory::DirectoryClient;
 use crate::error::{ConfirmCause, CoreCause, StoreCause};
 use crate::profile::test_environment::a_locked_store;
-use crate::test_seed::publish_request;
+use crate::test_support::seed::publish_request;
 use crate::{
     PublicationStatus,
     profile::{
@@ -44,21 +44,20 @@ use crate::{
     scripted::{MemoryDirectory, ScriptedDirectories, ScriptedNode},
 };
 
-// The witness for the tests of the keep, which stand in for account creation.
-// It is declared here and not in `identity.rs` so that the impl blocks of that
-// file are the same in the library and in its test unit.
-impl AccountCreation {
-    /// The witness for the tests of the keep.
-    pub(crate) const fn for_tests() -> Self {
-        Self(())
-    }
-}
-
 impl DeviceIdentity {
     /// Drops the creation witness, as a first publication that failed after
     /// its signature leaves the identity.
     fn spend_creation_for_tests(&mut self) {
         self.creation = None;
+    }
+}
+
+// The witness for the tests of the keep, which stand in for account creation: the one maker is
+// `for_tests` of `identity.rs`, which a feature build of the test scene also reaches.
+impl AccountCreation {
+    /// The witness for the tests of the keep.
+    pub(crate) const fn for_tests() -> Self {
+        super::for_tests()
     }
 }
 
@@ -687,7 +686,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
     let created = created_identity();
     let account = &created.identity.account;
     let device_key = created.identity.profile.device_key_for_test();
-    let mut records = crate::test_signing::first_records(
+    let mut records = crate::test_support::signing::first_records(
         account,
         device_key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -852,6 +851,29 @@ async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_afte
 }
 
 #[tokio::test]
+async fn a_publication_that_a_node_took_replaces_the_kept_node() {
+    let mut created = created_identity();
+    created
+        .identity
+        .profile
+        .keep_node(&crate::StoredNode::from_text(&node_at(9)).unwrap())
+        .unwrap();
+    let request = PublishRequest {
+        node_address: node_at(1),
+        ..publish_request(2)
+    };
+
+    created
+        .identity
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
+        .await
+        .unwrap();
+
+    let node = created.identity.profile.stored_node().unwrap().unwrap();
+    assert_eq!(node.address().to_string(), node_at(1));
+}
+
+#[tokio::test]
 async fn the_bytes_are_stored_before_the_first_request_leaves() {
     let mut created = created_identity();
     // A node that answers nothing: the first request is the last.
@@ -883,7 +905,7 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     let mut created = created_identity();
     let identity = &mut created.identity;
     let account_id = identity.account.account_id().unwrap();
-    let first = crate::test_signing::first_records(
+    let first = crate::test_support::signing::first_records(
         &identity.account,
         identity.profile.device_key_for_test(),
         network_ids(&[b"public".to_vec()]).unwrap(),

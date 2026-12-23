@@ -36,7 +36,7 @@ use crate::{
             signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
         },
     },
-    test_signing,
+    test_support::signing,
 };
 
 mod answers;
@@ -219,7 +219,7 @@ fn open(directory: &tempfile::TempDir, clock: &ManualClock) -> Profile {
     Profile::open_in(
         &directory.path().join("profile.db"),
         PASSWORD,
-        &crate::test_seed::from_provisioning(seed_bytes()).unwrap(),
+        &crate::test_support::seed::from_provisioning(seed_bytes()).unwrap(),
         &PlatformFiles,
         &Environment::for_open().with_wall_clock(clock.wall_clock()),
     )
@@ -245,7 +245,7 @@ fn first_publication(
     profile: &Profile,
     clock: &ManualClock,
 ) -> (PendingPublication, PrivatePrekeys) {
-    let seed = crate::test_seed::from_provisioning(seed_bytes()).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(seed_bytes()).unwrap();
     let identity = seed.identity().unwrap();
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();
@@ -335,7 +335,7 @@ impl Snapshot {
 /// of the account is kept first, as the creation does).
 fn remove_this_device(profile: &Profile) {
     let account = profile.account(seed_bytes()).unwrap();
-    let records = test_signing::first_records(
+    let records = signing::first_records(
         &account,
         profile.device_key_for_test(),
         network_ids(&[PUBLIC.to_vec()]).unwrap(),
@@ -361,7 +361,7 @@ fn remove_this_device(profile: &Profile) {
     devices.revoke(&own_key).unwrap();
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
-    let removing = test_signing::device_list(
+    let removing = signing::device_list(
         &RecordSigner::new(&identity, &identity_pq).unwrap(),
         FIRST_VERSION + 1,
         &devices,

@@ -11,7 +11,7 @@
 //! sidecar is never deleted and holds no data (ADR 0008 section 2.10).
 //!
 //! Platforms without file locks (the browser) report [`LockError::Io`]. A native target the
-//! rule of [`crate::target_gate`] does not admit (every one but Linux) gets
+//! rule of [`crate::target_gate`] does not admit (every one but Linux and macOS) gets
 //! [`LockError::TargetRefused`] before the path is looked at, before the sidecar is created and
 //! before any lock is tried: no profile is opened or created there.
 

@@ -5,8 +5,11 @@
 //! ([`crate::MessagingTarget`]); both name intro nodes only, and a `Put` goes to the node of the
 //! grant held (section 2.16.1). Per send:
 //! 1. The `IdentityDoc` of the first intro node that answers must name the claimed account; only
-//!    then is the `DeviceList` stored. An identity change refuses a verified contact
-//!    ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one.
+//!    then is the `DeviceList` stored. An identity change of an accepted correspondent refuses a
+//!    verified contact ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one; an
+//!    account that was never accepted is refused, verified or not
+//!    ([`SdkError::ChangedIdentityNotAccepted`]), and before any node is asked when the change is
+//!    stored already.
 //! 2. Each active device gets its own sealed message: a `Put` at the node of the grant when a
 //!    grant is held (a `DENIED` starts the recovery of ADR 0021 section 2.15, then the intro
 //!    queue; any other failure is a retryable [`Delivery::Failed`]), else an intro blob, node by
@@ -28,13 +31,14 @@
 //! [`Delivery::Failed`]; an error means that nothing of the send was committed and a report that
 //! at least one copy was (ADR 0021 section 2.6.2, "What a send reports"). The accepted
 //! correspondent record is written before the first seal, because the grant that goes with the
-//! copy is decided on it; it is the user's act of writing to the account, it is written once, and
-//! it stays on every error after it: the refusal of the first copy and the failure of every
-//! device.
+//! copy is decided on it; it is the user's act of writing to the account, it is written once, in a
+//! transaction that reads the mark of an identity change again on the contact just stored, and it
+//! stays on every error after it: the refusal of the first copy and the failure of every device.
 //!
-//! A text for a stored contact that cannot be sealed yet, because no node gave the list or the
-//! bundle or a session cannot be confirmed, is kept as one pending row per device and reported
-//! as [`Delivery::Queued`]; the drain seals it once the keys arrive (the `pending` module).
+//! A text for an accepted correspondent that cannot be sealed yet, because no node gave the list
+//! or the bundle or a session cannot be confirmed, is kept as one pending row per device and
+//! reported as [`Delivery::Queued`]; the drain seals it once the keys arrive (the `pending`
+//! module). For any other account that failure is the error of the send and nothing is kept.
 //!
 //! Every copy is stored with its session row; one no node took stays queued and is sent again
 //! ([`Messenger::resend_queued`]). A copy a node took awaits its acknowledgement, and one that
@@ -80,7 +84,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messaging_target::{AsMessagingTarget, MessagingTarget},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::{ContentKind, CopyRoute, QueueCopy, SentRow},
+    profile::{ContentKind, CopyRoute, QueueCopy, ReadContact, SentRow},
 };
 
 /// What a send carries to each device, with where its copies come from: a variant holds exactly
@@ -205,8 +209,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// node serves a document of another account or records that do not verify;
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
     /// [`SdkError::VerifiedIdentityChanged`] for a verified contact whose
-    /// identity is marked changed, also when the records a node served just
-    /// showed the change (see the module documentation);
+    /// identity is marked changed, also when another handle stored the mark while the
+    /// node was asked (see the module documentation);
+    /// [`SdkError::ChangedIdentityNotAccepted`] for an account so marked that is no accepted
+    /// correspondent yet, verified or not: only the contact and its mark may have changed;
     /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
     /// pass a bound of the local history, and for the first copy when its row cannot be written
     /// (nothing is sent, sealed or deleted);
@@ -308,6 +314,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;
         let card = target.card();
+        self.profile.refuse_stored_change(card.account_bytes())?;
         // A text that cannot be stored is refused before any node is asked or anything is sealed;
         // the claim is the account the send proves (resolution refuses another one).
         if let Some(text) = text {
@@ -329,15 +336,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Ok(resolved) => resolved,
                 Err(error) => return self.keep_after_step_one(card, network, &content, error),
             };
-        let contact = match self.store_fetched(&mut directory, &peer, &document).await {
-            Ok(contact) => contact,
+        let stored = match self.store_fetched(&mut directory, &peer, &document).await {
+            Ok(stored) => stored,
             Err(refused) => {
                 let error = self.block_or(&peer, refused);
                 return self.keep_after_step_one(card, network, &content, error);
             }
         };
+        self.profile.check_acceptance(&peer)?;
         let gate = self.profile.send_gate(&peer)?;
-        let active: Vec<DeviceId> = contact
+        let active: Vec<DeviceId> = stored
+            .contact()
             .device_list_crypto()
             .devices()
             .active()
@@ -352,7 +361,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if let Content::Text { row, .. } = &content {
             row.reaches(active.len());
         }
-        self.profile.add_correspondent_crypto(&peer)?;
+        self.profile.accept_fetched(stored)?;
         // The acceptance is committed: what its sender owes this account may go now. No grant of
         // the sender's device is held yet when a request is answered, so this mostly finds the
         // entries still owed; the grant that arrives with the answer settles them.
@@ -412,10 +421,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The error of a send whose records `peer`'s node served were refused: the
-    /// block when `peer` is a verified contact marked changed (the refused
-    /// records may be the ones that marked it), else `refused` as it is.
+    /// refusal of the acceptance when `peer` is marked changed and was never
+    /// accepted, the block when it is a verified contact marked changed, else
+    /// `refused` as it is. The refused records marked nothing: the mark is read
+    /// again because another handle may have stored one.
     fn block_or(&self, peer: &AccountId, refused: SdkError) -> SdkError {
-        block_or(&self.profile.send_gate(peer), refused)
+        let refused = block_or(&self.profile.send_gate(peer), refused);
+        self.profile.refusal_of_records(peer, refused)
     }
 
     /// Step 1 of a send (see the module documentation): the account `card`
@@ -441,8 +453,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         SdkError,
     > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
-        let contact = self.store_fetched(&mut directory, &peer, &document).await?;
-        Ok((directory, peer, contact))
+        let stored = self.store_fetched(&mut directory, &peer, &document).await?;
+        Ok((directory, peer, stored.into_contact()))
     }
 
     /// The rest of step 1 once `peer` is proven by `document`: its list fetched
@@ -453,7 +465,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
         peer: &AccountId,
         document: &[u8],
-    ) -> Result<StoredContact, SdkError> {
+    ) -> Result<ReadContact, SdkError> {
         self.profile
             .fetch_and_accept_contact(directory, peer, document)
             .await

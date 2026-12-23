@@ -112,7 +112,8 @@ pub async fn make_removed(dir: &Path, password: &str, choice: LowerTierChoice, n
 }
 
 /// A new account in `dir`: its seed is shown, one group is given back, and the
-/// profile is made.
+/// profile is made without a key store, so it leaves no item in the one of the
+/// user.
 fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity {
     let Ok(mut pending) = begin_identity() else {
         panic!("no seed was made");
@@ -135,7 +136,9 @@ fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity
     match confirmed.open_profile_in(
         &dir.join(PROFILE_DATABASE_FILE),
         password.as_bytes(),
-        &ProfileEnvironment::for_open().with_first_run_choice(choice),
+        &ProfileEnvironment::for_open()
+            .without_key_store()
+            .with_first_run_choice(choice),
     ) {
         Ok(identity) => identity,
         Err(error) => panic!("no profile was made: {error}"),

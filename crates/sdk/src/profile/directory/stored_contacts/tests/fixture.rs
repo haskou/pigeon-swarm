@@ -2,7 +2,7 @@
 //! Real accounts, device keys and signed records for the contact tests. Only
 //! the transport of `resolve_peer` is a double.
 
-pub(super) use crate::test_seed::device_id as device;
+pub(super) use crate::test_support::seed::device_id as device;
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::{account::Account, registration::network_ids};
@@ -50,10 +50,14 @@ impl Person {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[PUBLIC.to_vec()]).unwrap();
-        let first_bundle =
-            crate::test_signing::first_records(&account, &device_key, networks, &test_clock())
-                .unwrap()
-                .device_bundle;
+        let first_bundle = crate::test_support::signing::first_records(
+            &account,
+            &device_key,
+            networks,
+            &test_clock(),
+        )
+        .unwrap()
+        .device_bundle;
         Self {
             account,
             device_key,
@@ -96,7 +100,7 @@ impl Person {
     /// A signed `DeviceList` of `version` over `devices`.
     pub(super) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let signing = self.signer_over(&self.account);
-        crate::test_signing::device_list(
+        crate::test_support::signing::device_list(
             &RecordSigner::new(&signing.identity, &signing.identity_pq).unwrap(),
             version,
             devices,
@@ -106,7 +110,7 @@ impl Person {
 
     /// The set with the first device only.
     pub(super) fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
+        crate::test_support::seed::first_devices(
             self.account.device_id(),
             self.device_key.public_key().unwrap(),
         )

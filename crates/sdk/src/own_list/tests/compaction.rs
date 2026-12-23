@@ -16,7 +16,7 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use super::{Bench, Op, OwnListOperation, OwnListOutcome, publish_noting_the_keep};
 use crate::{
     profile::own_observation::tests::{Scene, new_key},
-    test_signing::{CheckpointEntry, live, tombstone},
+    test_support::signing::{CheckpointEntry, live, tombstone},
 };
 
 /// The version of the lists at the cap.

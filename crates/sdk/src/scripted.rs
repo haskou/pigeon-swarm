@@ -32,6 +32,7 @@ use crate::{
         DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, OutboundNode, OwnIntroQueue,
         OwnMailboxNode, PutPermit, SendPermit, ViaClient,
     },
+    test_support::mesh::kind_key,
 };
 
 /// A connection that answers from a script and remembers the requests.
@@ -130,14 +131,6 @@ pub(crate) struct MemoryDirectory {
     one_time_prekeys: VecDeque<OneTimePrekey>,
     /// Serve a different record than the one stored (a broken node).
     pub(crate) serve_altered_records: bool,
-}
-
-pub(crate) const fn kind_key(kind: RecordKind) -> u8 {
-    match kind {
-        RecordKind::IdentityDoc => 0,
-        RecordKind::DeviceList => 1,
-        RecordKind::Profile => 2,
-    }
 }
 
 impl DirectoryNode for MemoryDirectory {

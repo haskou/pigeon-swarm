@@ -221,8 +221,8 @@ impl Handle {
     /// Turns the retention of the history on or off: `Some` keeps the newest rows of each
     /// conversation, `None` (the default) keeps every row (ADR 0028 section 2.10). Setting it on, or
     /// to a lower count, prunes at once, in transactions of at most 100 rows; the rule then runs
-    /// after the first receive round of each open and every 24 hours. A conversation with a
-    /// queued or pending copy is not pruned, and no seen message id is removed.
+    /// after the first receive round of each open and every 24 hours. A conversation with a copy
+    /// that may still go out is not pruned, and no seen message id is removed.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] for a store failure; nothing changes then.

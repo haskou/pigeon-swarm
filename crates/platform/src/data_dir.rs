@@ -17,17 +17,21 @@
 //! targets get [`DataDirError::Unsupported`].
 //! [`prepare_locked`] and [`check_locked`] add the exclusive lock of the data
 //! directory between the directory and its entries (module `locked`).
+//! [`prepare_held`] is [`prepare`] for the folder of a profile, under the lock
+//! of the program that runs on it (module `profile_folder`).
 //! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 
 mod locked;
+mod profile_folder;
 #[cfg(test)]
 mod tests;
 #[cfg(unix)]
 pub(crate) mod unix;
 
 pub use locked::{DataDirLock, check_locked, prepare_locked};
+pub use profile_folder::{HeldFolderError, prepare_held};
 
 #[cfg(any(test, feature = "test-support"))]
 use std::io;
@@ -177,9 +181,10 @@ pub enum DataDirError {
         /// The user the node runs as.
         user: u32,
     },
-    /// A file of the directory has more than one name.
+    /// A file of the directory has more than one name. Who made the second one
+    /// is not known, and removing the wrong one can lose the file.
     #[error(
-        "data directory {} holds {entry}, which has {links} hard links: another user may keep a second name for it; recreate the data directory",
+        "data directory {} holds {entry}, which has {links} hard links: this program, a copy or backup program, or a person who could reach the directory may have made the second name; find the other name before you remove one",
         .path.display()
     )]
     HardLinked {
@@ -205,8 +210,8 @@ pub enum DataDirError {
         /// Why the lock could not be taken.
         source: std::io::Error,
     },
-    /// A temporary file of a node key file could not be removed.
-    #[error("data directory {}: cannot remove the leftover temporary file {entry} of a node key file; remove it by hand", .path.display())]
+    /// A temporary file of a key file could not be removed.
+    #[error("data directory {}: cannot remove the leftover temporary file {entry} of a key file; remove it by hand", .path.display())]
     Sweep {
         /// The configured path.
         path: PathBuf,

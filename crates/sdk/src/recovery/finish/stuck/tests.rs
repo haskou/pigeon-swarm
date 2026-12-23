@@ -29,7 +29,7 @@ use crate::{
     scripted::OneNode,
 };
 
-const SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_a());
+const SEED: &str = crate::test_support::seed::mother_text(pigeon_crypto::mothers::provisioning_a());
 const PASSWORD: &[u8] = b"a password for the stuck exit tests";
 
 struct TestClock;
@@ -43,7 +43,7 @@ impl Clock for TestClock {
 /// A candidate that found the account of `SEED` with its first device listed.
 async fn candidate() -> RecoveryCandidate {
     let account = Account::from_seed_bytes(SEED.as_bytes(), RegistrationId::generate()).unwrap();
-    let first = crate::test_signing::first_records(
+    let first = crate::test_support::signing::first_records(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -57,7 +57,7 @@ async fn candidate() -> RecoveryCandidate {
             pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
-    let list = crate::test_signing::device_list(
+    let list = crate::test_support::signing::device_list(
         &RecordSigner::new(
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),

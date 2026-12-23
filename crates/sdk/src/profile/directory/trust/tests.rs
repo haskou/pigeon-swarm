@@ -19,7 +19,7 @@ use crate::hook_slot::{self, Armed, Hook, HookSlot};
 use crate::test_profile_net::Peer;
 
 use super::*;
-use crate::test_seed::pq_key_of;
+use crate::test_support::seed::pq_key_of;
 use pigeon_store::error::ContactError;
 
 use crate::error::StoreCause;

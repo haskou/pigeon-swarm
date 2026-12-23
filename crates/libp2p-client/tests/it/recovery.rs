@@ -45,7 +45,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    Profile, ProfileError, RecoveryError, begin_recovery,
+    Profile, ProfileError, RecoveryError,
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     port::{DirectoryConnector, DirectoryNode, ViaClient},
@@ -1090,10 +1090,11 @@ mod production_tuple {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("profile.db");
         drop(
-            Profile::open_or_create(
+            Profile::open_or_create_in(
                 &database,
                 PASSWORD.as_bytes(),
                 pigeon_crypto::mothers::provisioning_a(),
+                &pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store(),
             )
             .unwrap(),
         );

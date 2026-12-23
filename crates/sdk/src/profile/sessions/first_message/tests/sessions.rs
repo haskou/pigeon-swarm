@@ -28,10 +28,11 @@ use crate::{
     error::{PeerBundleCause, SdkError},
     profile::Received,
     scripted::MemoryDirectory,
-    test_signing,
+    test_support::signing,
 };
 use pigeon_crypto::error::DirectoryError;
 
+mod accept_gate;
 mod base_key_lists;
 mod confirmation;
 mod contact_deletion;
@@ -58,6 +59,7 @@ mod own_rows;
 mod own_send;
 mod own_support;
 mod pending;
+mod pending_accepted;
 mod pending_order;
 mod pending_scene;
 mod request_ack;
@@ -151,7 +153,7 @@ async fn party_in(
     let account = profile.account(&seed).unwrap();
     let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
-    let mut records: FirstRecords = crate::test_signing::first_records(
+    let mut records: FirstRecords = crate::test_support::signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -567,7 +569,7 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
     let key = bob.profile.signer().public_key().unwrap();
     devices.add(bob.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
-    let revoking = test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+    let revoking = signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     alice
         .profile
         .accept_contact_crypto(&bob.account_id(), &bob.identity_doc, &revoking)

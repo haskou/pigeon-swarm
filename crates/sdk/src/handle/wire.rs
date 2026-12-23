@@ -10,7 +10,8 @@
 //! `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`,
 //! `LinkingCode`, `PermittedSigner`, `DeviceSigner`, `IntroSigner` and `SendPermit`.
 //! `Password` (the crypto type) is never `Wire`; `GatePassword` is `wire_secret`, spent by one
-//! `LinkSend`.
+//! `LinkSend`, one `ChangePassword` or one deletion of the profile, and `NewPassword` is
+//! `wire_secret`, spent by one `ChangePassword`.
 //!
 //! The enum of the commands is written only by the `commands!` macro below, which classes every
 //! field and every answer.

@@ -146,6 +146,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // The send gate of an identity change: a send-side refusal from the
         // local trust state, which no blob byte opens or refuses.
         | SdkError::VerifiedIdentityChanged
+        // The acceptance of an account marked changed: a refusal of a user action.
+        | SdkError::ChangedIdentityNotAccepted
         // A send to a list with no active device: a send-side refusal no blob byte produces.
         | SdkError::NoActiveDevice
         // The own custody ledger: local state no blob byte can damage.

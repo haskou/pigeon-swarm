@@ -9,8 +9,10 @@
 //! every deadline. One run of the rotation registers version 2 of A's mailbox
 //! at the node with a new write key, and B reads, from its intro queue, the
 //! grant of that version. A lost answer of the node to that registration is
-//! sent again as the same bytes after 60 s (the retry of rows W6 and W7), and
-//! resumes at one further version only at the next open.
+//! sent again as the same bytes after 60 s (the retry of rows W6 and W7); only
+//! the next open, which no longer has those bytes, resumes at one further
+//! version. A node that is down at the deadline gets the new key from the same
+//! open, once it is back.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -39,6 +41,7 @@ use crate::support::rotating::{PAST_EVERY_DEADLINE, Rotating};
 use crate::support::{networks::network, node_process::NodeProcess};
 
 mod crash_points;
+use crash_points::{Answer, put_with};
 
 const PASSWORD: &str = "rotation run test password";
 /// How long B waits for the grant-only message in its intro queue.
@@ -406,4 +409,55 @@ async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_
     );
     assert!(own.rotation_status().is_empty(), "the node accepted it");
     drop((first_inbox, inbox));
+}
+
+/// One dropped connection at the deadline, with an app that stays open: the
+/// round is tried again on the schedule and needs no new open. The node then
+/// refuses the write key the revoked device holds, which it took until that
+/// moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_comes_back_gets_the_new_key_from_the_open_that_met_it_down() {
+    let (mut node, address) = NodeProcess::busy_identities_and_mailboxes_on_a_fixed_port();
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
+    let retry_clock = ManualClock::at_unix_secs(1_800_000_000);
+    let own = Messenger::new(
+        crate::support::connector(),
+        &rotating.profile,
+        Arc::new(retry_clock.clone()),
+    )
+    .unwrap();
+    drop(own.publish_inbox(&network(), &roles).await.unwrap());
+    let old = rotating.mailbox();
+    rotating.revoke_a_listed_device(&address, 2).await;
+    rotating.clock.advance(PAST_EVERY_DEADLINE);
+
+    node.stop();
+    let met_down = run_outcomes(&own, &roles).await;
+    node.restart();
+    assert_eq!(node.address(), address, "the same node at the same address");
+
+    let waiting = vec![RoundOutcome::Pending(PendingStep::Registration)];
+    assert_eq!(met_down, waiting);
+    assert_eq!(
+        own.rotation_status()[0].cause(),
+        RotationRetryCause::NoAnswer
+    );
+    assert_eq!(run_outcomes(&own, &roles).await, waiting, "not before 60 s");
+    assert_eq!(
+        put_with(&address, &old.mailbox_id(), old.write_key()).await,
+        Answer::Accepted,
+        "the node still takes the old key"
+    );
+    retry_clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        run_outcomes(&own, &roles).await,
+        vec![RoundOutcome::Completed]
+    );
+    assert_eq!(own.rotation_status(), Vec::new());
+    assert_eq!(rotating.mailbox().registration_version(), 2, "one new key");
+    assert_eq!(
+        put_with(&address, &old.mailbox_id(), old.write_key()).await,
+        Answer::Denied
+    );
 }

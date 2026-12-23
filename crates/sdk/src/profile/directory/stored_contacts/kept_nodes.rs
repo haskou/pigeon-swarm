@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The nodes of a contact card that are kept with the contact (ADR 0021 section 2.16.1, item 4):
-//! written by the add of a card, in the transaction that stores the contact, and read back by the
-//! one maker of a target. Only a node that served the records that the contact holds after the add
-//! is kept. The row and its bounds are `pigeon_store::kept_nodes`; the form of each
-//! address and "one node once" are checked here, at the write and at each read, by the constructors
-//! of [`ContactCard`]. No other add writes the row: the add by username deletes it, and an account
-//! that a linked device or a message brings leaves it as it is.
+//! written by the add of a card, in the transaction that makes the contact an accepted
+//! correspondent, and read back by the one maker of a target. Only a node that served the records
+//! that the contact holds after the add is kept. The row and its bounds are
+//! `pigeon_store::kept_nodes`; the form of each address and "one node once" are checked here, at
+//! the write and at each read, by the constructors of [`ContactCard`]. No other add writes the
+//! row: the add by username deletes it, and an account that a linked device or a message brings
+//! leaves it as it is.
 
 use std::cell::Cell;
 
@@ -31,10 +32,11 @@ const _: () = assert!(MAX_KEPT_ADDRESS_BYTES == MAX_ADDRESS_BYTES);
 
 impl Profile {
     /// Adds the contact the answers of a card's nodes prove, as
-    /// [`Profile::add_contact_from_answers`], and keeps with it, in the same transaction, the
-    /// nodes that served the records it holds after the add. `answered` are the addresses the
-    /// `answers` came from, in the same order. The one entry point of an add by card. Returns what
-    /// the add did to the nodes kept before; a refused add, or one with no such node, leaves them.
+    /// [`Profile::add_contact_from_answers`], and keeps with it, in the transaction that accepts
+    /// its account, the nodes that served the records it holds after the add. `answered` are the
+    /// addresses the `answers` came from, in the same order. The one entry point of an add by card.
+    /// Returns what the add did to the nodes kept before; a refused add, or one with no such node,
+    /// leaves them.
     ///
     /// # Errors
     /// As [`Profile::add_contact_from_answers`]; [`SdkError::Contact`] for addresses a card
@@ -46,7 +48,7 @@ impl Profile {
         answered: &[String],
     ) -> Result<(StoredContact, KeptNodesWrite), SdkError> {
         let card = ContactCard::new_crypto(account_id, answered)?;
-        // The transaction can run more than once (a lost swap): the last run is the committed one.
+        // Read after the commit only: a transaction that rolls back is the error of the add.
         let written = Cell::new(KeptNodesWrite::Unchanged);
         let keep = |writes: &Transaction<'_>, contact: &StoredContact| {
             let held = (contact.identity_doc_bytes(), contact.device_list_bytes());

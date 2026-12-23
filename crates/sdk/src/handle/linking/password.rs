@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password the gate asks again before a linking sends the account (spec section 3.2, step 2).
+//! The current password, asked again before a linking sends the account (spec section 3.2, step 2),
+//! before the password is changed (ADR 0008 section 2.10) and before the profile of this device is
+//! deleted (ADR 0027 section 2.4).
 
 use pigeon_crypto::{error::PasswordError, password::Password};
 use zeroize::Zeroizing;
 
 /// The password typed at the gate, wiped on drop. It is not [`Password`]: that type never crosses
 /// the channel, because the crypto type is never classed for the queue (ADR 0028 section 2.9).
-/// This one is spent by one `LinkSend`, which passes
-/// its bytes to the gate as they are and drops it on every path out of the command. It has no
+/// This one is spent by one `LinkSend`, one `ChangePassword` or one deletion of the profile, which
+/// passes its bytes on as they are and drops it on every path out. It has no
 /// `Debug`, `Display`, `Clone` or `Serialize`.
 pub struct GatePassword(Zeroizing<Vec<u8>>);
 

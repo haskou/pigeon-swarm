@@ -167,6 +167,7 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
             RETRYABLE,
         ),
         (SdkError::VerifiedIdentityChanged, RETRYABLE),
+        (SdkError::ChangedIdentityNotAccepted, RETRYABLE),
         (SdkError::CustodyLedgerMalformed, RETRYABLE),
         (SdkError::NodeAddressMalformed, RETRYABLE),
     ];

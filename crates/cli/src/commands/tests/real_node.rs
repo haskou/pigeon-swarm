@@ -537,7 +537,7 @@ mod receive_rotation {
     /// Runs `receive` on `profile` to its end, beside `beside`, under the
     /// deadline of a command.
     fn receive_beside(args: &ReceiveArgs, profile: &Profile, beside: impl Future<Output = ()>) {
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let input = read_input(&b""[..], false).unwrap();
         let ended = block_on(async {
             tokio::time::timeout(COMMAND_DEADLINE, async {
@@ -559,7 +559,7 @@ mod receive_rotation {
     /// `receive` ending first is a failure: no message was sent, and its window
     /// outlives the bound of `observed`.
     fn receive_until(args: &ReceiveArgs, profile: &Profile, observed: impl Future<Output = ()>) {
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let input = read_input(&b""[..], false).unwrap();
         block_on(async {
             tokio::select! {

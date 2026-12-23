@@ -41,18 +41,20 @@ use crate::{
 /// device holds is written to with `Put`; any other gets the message through its
 /// intro queue (ADR 0021 section 2.7). A send to a contact whose identity is
 /// marked changed and was never verified writes [`IDENTITY_CHANGED_WARNING`] to
-/// standard error; a verified contact so marked gets nothing sent (spec section
-/// 3.2, "Verification").
+/// standard error; a verified contact so marked gets nothing sent, and neither does
+/// an account that was marked before the user accepted it, whose error says to
+/// reconfirm it (ADR 0025 section 10, "Verification").
 ///
 /// # Errors
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that
 /// cannot be opened with the password, a verified contact whose identity
-/// changed, a contact with no active device (the error says so, and nothing was
-/// written), or [`CommandError::NotDelivered`] when no node took the message for
-/// every device. A text for a contact the profile holds, whose keys no node of the card
-/// could give, is kept (ADR 0021 section 2.6.2, "Pending") and also ends in
-/// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node answers
-/// seals it.
+/// changed, an account marked changed that was never accepted, a contact with no active
+/// device (the error says so, and nothing was written), or
+/// [`CommandError::NotDelivered`] when no node took the message for every device. A
+/// text for an accepted contact, whose keys no node of the card could give, is kept
+/// (ADR 0021 section 2.6.2, "Pending") and also ends in
+/// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node
+/// answers seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
     Box::pin(send_through(
         connector(&args.node, args.dial.third_party),
@@ -254,19 +256,26 @@ pub(super) const TRUST_UNREADABLE_WARNING: &str = "warning: the trust state of t
 /// After a send that failed, a send that discovered the change of an
 /// unverified contact included, writes the line its trust state calls for
 /// ([`warning_after_a_failed_send`]; an error carries no report, so the state is
-/// read from the profile). Best effort: the error of the send is what the
-/// command returns, whatever happens here.
+/// read from the profile). Only for an account the user accepted: the error of any
+/// other account that is marked changed is a refusal that says itself what to do.
+/// Best effort: the error of the send is what the command returns, whatever happens
+/// here.
 fn warn_after_a_failed_send(profile: &Profile, card: &ContactCard, notes: &mut impl Write) {
     let trust = profile
         .held_contact_account(card)
-        .and_then(|held| held.map(|peer| profile.contact_trust(&peer)).transpose());
+        .and_then(|held| match held {
+            Some(peer) if profile.is_correspondent(&peer)? => {
+                profile.contact_trust(&peer).map(Some)
+            }
+            _ => Ok(None),
+        });
     if let Some(line) = warning_after_a_failed_send(&trust) {
         let _ = writeln!(notes, "{line}");
     }
 }
 
 /// The line a failed send writes to standard error for `trust`, the trust
-/// state of the held contact of the card (`None`: no held contact):
+/// state of the accepted contact of the card (`None`: no accepted contact):
 /// [`IDENTITY_CHANGED_WARNING`] when the send gate of the contact warns
 /// ([`ContactTrust::send_warns`]: marked changed and not verified),
 /// [`TRUST_UNREADABLE_WARNING`] when the state could not be read, and nothing
@@ -1031,7 +1040,7 @@ mod tests {
     #[test]
     fn show_hands_the_payload_to_the_output_and_the_sender_to_the_notes() {
         let (_directory, profile) = crate::notice_support::unpublished_profile();
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let (mut notes, mut output) = (Vec::new(), Vec::new());
 
         deliver(
@@ -1069,7 +1078,7 @@ mod tests {
             ..receive_args(false)
         };
         let input = read_input(&b""[..], false).unwrap();
-        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap().unwrap());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

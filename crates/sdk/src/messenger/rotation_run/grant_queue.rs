@@ -10,23 +10,23 @@
 //! device whether or not this device holds a grant of it. Every intro send takes its own
 //! `SendPermit` (row D16).
 //!
-//! The round completes only when its messages are delivered (all or none): a node that does not
-//! answer with a refusal (`crate::error::is_refusal`; an intro route on which no node answered is
-//! such a failure) leaves it pending, and the next run collects and sends again (a receiver that
-//! gets one message twice keeps one grant). A device whose delivery a node refuses, or that no
-//! longer is the active holder of its id, is passed over: it heals by the intro path of its
-//! account (row W8).
-//! Nothing here logs an account, a device, a grant or a blob.
+//! The round completes only when every message had its turn. A node that does not answer with a
+//! refusal (`crate::error::is_refusal`; an intro route on which no node answered is such a failure)
+//! leaves it pending. A device whose delivery a node refuses, or that no longer is the active
+//! holder of its id, is passed over: it heals by the intro path of its account (row W8). A device
+//! that had its turn, either way, gets no second message from a retry (`RotationPacing::serve`):
+//! each one spends an intro ticket of the source prefix, and the last correspondents would find
+//! none. Nothing here logs an account, a device, a grant or a blob.
 
 use std::future::Future;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, device_auth::DeviceAuthPublicKey};
 
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     error::{SdkError, is_refusal},
     identifiers::{DeviceId, NetworkId},
-    messenger::{Delivery, Messenger},
+    messenger::{Delivery, Messenger, pacing::GrantRecipient},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
 };
@@ -36,7 +36,10 @@ use crate::{
 pub struct RotationGrantMessage {
     pub(super) peer: AccountId,
     pub(super) device_id: DeviceId,
+    pub(super) device_key: DeviceAuthPublicKey,
     pub(super) network: NetworkId,
+    /// The registration version whose write key the grant is for.
+    pub(super) version: u64,
 }
 
 impl RotationGrantMessage {
@@ -63,6 +66,11 @@ impl RotationGrantMessage {
     pub const fn network(&self) -> &NetworkId {
         &self.network
     }
+
+    /// The device as the pacing remembers it.
+    fn recipient(&self) -> GrantRecipient {
+        GrantRecipient::new(&self.peer, self.device_id, &self.device_key)
+    }
 }
 
 /// Where the grant-only messages of a round are queued. It stands for the outbox
@@ -75,14 +83,15 @@ impl RotationGrantMessage {
 /// It is neither `Sync` nor `Send`-bound: the product queue delivers through
 /// the profile, whose database connection is not `Sync`, like the run itself.
 pub trait GrantQueue {
-    /// Hands every message of one round on, all or none. `Ok` only when every
-    /// message was accepted by a node: milestone M1 has no outbox, so a caller
-    /// that returned before the nodes took the messages would lose them if the
-    /// app closed after the round completed (spec section 3.11.4, R4: the
-    /// caller keeps the message and retries; here the round stays pending).
+    /// Hands messages of one round on: all of them, or those collected before a
+    /// node stopped answering. `Ok` only when every message given was taken or
+    /// refused by a node: a caller that returned before that would lose the rest
+    /// if the app closed after the round completed.
     ///
     /// # Errors
-    /// Any error leaves the round pending: it is retried at the next run.
+    /// Any error leaves the round pending, and it is tried again after a wait: a
+    /// [`SdkError::Transport`] is a node that did not answer, every other one a
+    /// failure of this device.
     fn queue(
         &self,
         messages: &[RotationGrantMessage],
@@ -109,18 +118,24 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
         }
     }
 
-    /// Delivers every message, and stops at the first one no node answered for.
+    /// Delivers every message that had no turn yet, and stops at the first one no
+    /// node answered for.
     async fn deliver_all(&self, messages: &[RotationGrantMessage]) -> Result<(), SdkError> {
         // No node of a correspondent's mailbox is proven here: the intro queue only.
         let intro = [self.named_node.as_str()];
+        let pacing = &self.messenger.rotation;
         for message in messages {
+            let (network, recipient) = (message.network().as_proto(), message.recipient());
+            if pacing.is_served(network, message.version, &recipient) {
+                continue;
+            }
             let delivery = self
                 .messenger
                 .deliver_grant_by_intro(
                     &intro,
                     message.peer_crypto(),
                     message.device_id().to_crypto(),
-                    message.network().as_proto(),
+                    network,
                 )
                 .await;
             match delivery {
@@ -145,7 +160,7 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
                     | Delivery::Failed(_)
                     | Delivery::Unreachable(_),
                 )
-                | Err(_) => {}
+                | Err(_) => pacing.serve(network, message.version, recipient),
             }
         }
         Ok(())

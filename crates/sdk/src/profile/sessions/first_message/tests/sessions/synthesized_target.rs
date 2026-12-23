@@ -27,8 +27,8 @@ use crate::{
     linking::test_support::ScriptedNode,
     messenger::Delivery,
     port::{LinkingConnector, NodeConnector},
-    test_mesh::Mesh,
     test_network::fixed_peer_id,
+    test_support::mesh::Mesh,
 };
 
 mod kept_nodes;

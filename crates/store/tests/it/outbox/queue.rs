@@ -22,7 +22,7 @@ fn an_enqueued_copy_is_read_back_whole_by_its_address() {
     let queued = copy(id(1, 0), NOW);
     enqueue(&profile.database, &settings(|_| {}), &device, &queued).unwrap();
 
-    let head = head_of_line(&profile.database, &device).unwrap();
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
     assert!(head.copy.as_ref() == Some(&queued));
     assert_eq!(head.malformed_deleted, 0);
     assert_eq!(
@@ -44,7 +44,7 @@ fn the_copies_survive_a_restart() {
     .unwrap();
     profile.restart();
     assert!(
-        head_of_line(&profile.database, &device)
+        head_of_line(&profile.database, &device, |_| false)
             .unwrap()
             .copy
             .is_some()
@@ -144,7 +144,10 @@ fn a_refused_pair_is_refused_before_the_id_is_looked_up() {
 fn drain(profile: &Profile, device: &SessionRecordAddress) -> Vec<MessageId> {
     let all = settings(|_| {});
     let mut order = Vec::new();
-    while let Some(copy) = head_of_line(&profile.database, device).unwrap().copy {
+    while let Some(copy) = head_of_line(&profile.database, device, |_| false)
+        .unwrap()
+        .copy
+    {
         order.push(*copy.id());
         assert!(order.len() <= 1_000, "a finished copy leaves the line");
         profile
@@ -200,7 +203,9 @@ fn the_sequence_starts_at_0_counts_up_and_survives_a_reopen() {
     for low in 0..2 {
         enqueue(&profile.database, &all, &device, &copy(id(1, low), NOW)).unwrap();
     }
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), 0);
 
     profile.restart();
@@ -224,7 +229,7 @@ fn the_sequence_of_each_copy_is_one_above_the_last_and_is_per_address() {
     // Another address starts at 0, whatever the first one holds.
     enqueue(&profile.database, &all, &twelve, &copy(id(2, 0), NOW)).unwrap();
     let sequence_of = |device| {
-        head_of_line(&profile.database, device)
+        head_of_line(&profile.database, device, |_| false)
             .unwrap()
             .copy
             .unwrap()
@@ -264,7 +269,9 @@ fn a_drained_address_starts_again_at_0() {
     assert_eq!(drain(&profile, &device).len(), 2);
 
     enqueue(&profile.database, &all, &device, &copy(id(1, 2), NOW)).unwrap();
-    let head = head_of_line(&profile.database, &device).unwrap().copy;
+    let head = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy;
     assert_eq!(head.unwrap().sequence(), 0);
 }
 
@@ -299,14 +306,14 @@ fn another_address_never_reads_the_copies_of_this_one_not_even_id_12_for_id_1() 
     enqueue(&profile.database, &all, &twelve, &copy(id(12, 0), NOW)).unwrap();
 
     assert!(
-        head_of_line(&profile.database, &one)
+        head_of_line(&profile.database, &one, |_| false)
             .unwrap()
             .copy
             .is_none()
     );
     enqueue(&profile.database, &all, &one, &copy(id(1, 0), NOW)).unwrap();
     assert_eq!(
-        head_of_line(&profile.database, &one)
+        head_of_line(&profile.database, &one, |_| false)
             .unwrap()
             .copy
             .unwrap()
@@ -314,7 +321,7 @@ fn another_address_never_reads_the_copies_of_this_one_not_even_id_12_for_id_1() 
         &id(1, 0)
     );
     assert_eq!(
-        head_of_line(&profile.database, &twelve)
+        head_of_line(&profile.database, &twelve, |_| false)
             .unwrap()
             .copy
             .unwrap()

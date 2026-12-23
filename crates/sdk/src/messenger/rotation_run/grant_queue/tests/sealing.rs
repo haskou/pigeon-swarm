@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     messenger::RoundOutcome,
-    test_mesh::{Fetch, FetchAnswer},
+    test_support::mesh::{Fetch, FetchAnswer},
 };
 
 #[tokio::test]

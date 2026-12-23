@@ -35,7 +35,7 @@ use crate::{
     error::TransportError,
     messenger::Delivery,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
-    test_mesh::Mesh,
+    test_support::mesh::Mesh,
 };
 
 /// The directory of one node that every connection of the connector shares: what

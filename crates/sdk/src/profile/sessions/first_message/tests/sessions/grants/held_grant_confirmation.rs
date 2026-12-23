@@ -211,7 +211,7 @@ async fn each_cheap_check_refuses_with_no_fetch() {
 
     // (a) The sender is the own account, with every other check passing.
     let own = bob.remote();
-    correspondents::add(&bob.profile.database, &bob.account_id()).unwrap();
+    correspondents::add_for_a_test(&bob.profile.database, &bob.account_id()).unwrap();
     assert!(!holds_for(&bob, &own, &networks, b"public"), "own account");
 
     // (c) The network is not one the sender's `IdentityDoc` lists.

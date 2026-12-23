@@ -6,11 +6,13 @@
 //! `Handle::send` with `Messenger::send` on the same state (`recheck.rs`).
 
 mod care;
+mod changed_request;
 mod classes;
 mod confirmed_start;
 mod contact_list;
 mod contacts;
 mod conversations;
+mod deletion;
 mod delivery;
 mod first_check;
 pub(super) mod fixture;
@@ -30,7 +32,10 @@ mod names_node;
 mod net;
 mod operations;
 mod outbox_state;
+mod own_device_notices;
+mod own_device_scene;
 mod own_devices;
+mod password_change;
 mod profiles;
 mod queue;
 mod receivers;

@@ -64,8 +64,9 @@ use crate::{
     port::OwnMailboxNode,
     profile::tests::log_capture::Capture,
     registration::{
-        Ensured, RegisterKind, Resend, RotationRegisterOutcome, RotationRegisterRetry,
-        ensure_registered_with, is_no_answer, sign_record,
+        Ensured, PendingRotation, RegisterKind, Resend, RotationRegisterOutcome,
+        RotationRegisterRetry, RotationRetryCause, ensure_registered_with, is_no_answer,
+        sign_record,
     },
 };
 
@@ -585,13 +586,17 @@ async fn registration_closed_to_the_register_of_a_rotation_run_is_not_a_closed_j
         )
         .await;
 
-    assert_eq!(
-        outcome.err(),
-        Some(SdkError::Transport(TransportError::Rejected(
-            ErrorCode::RegistrationClosed
-        ))),
-        "a node the mailbox is already at is not joined"
+    assert!(
+        matches!(outcome, Ok(RotationRegisterOutcome::Retrying)),
+        "a node the mailbox is already at is not joined: the rotation waits"
     );
+    let causes: Vec<_> = bench
+        .retry
+        .status()
+        .iter()
+        .map(PendingRotation::cause)
+        .collect();
+    assert_eq!(causes, [RotationRetryCause::Refused]);
 }
 
 #[tokio::test]

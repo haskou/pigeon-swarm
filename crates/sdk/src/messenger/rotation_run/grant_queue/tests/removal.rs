@@ -6,8 +6,10 @@
 //! key, the run ends with the removal instead of a completed round, and nothing
 //! after it makes another key or registers anything.
 
-use super::people::{PUBLIC, Rotating, TakingQueue};
-use crate::error::SdkError;
+use std::time::Duration;
+
+use super::people::{PUBLIC, RefusingQueue, Rotating, TakingQueue, roles};
+use crate::{error::SdkError, identifiers::NetworkId, test_network::network};
 
 #[tokio::test]
 async fn a_removal_the_sibling_step_learns_stops_the_run_instead_of_completing_its_round() {
@@ -41,4 +43,31 @@ async fn a_removal_the_sibling_step_learns_stops_the_run_instead_of_completing_i
         vec![2],
         "no further registration"
     );
+}
+
+#[tokio::test]
+async fn a_removal_learned_at_a_retry_leaves_no_waiting_round_in_the_status() {
+    let mut rotating = Rotating::new();
+    rotating.revoke_a_sibling();
+    rotating.pass_every_deadline();
+    rotating.nodes.serve_records(
+        *rotating.account_id().as_bytes(),
+        rotating.scene.identity_doc(),
+        rotating.list_revoking_this_device(),
+    );
+    let messenger = rotating.messenger();
+    let (public, roles) = (NetworkId::from_proto(network(PUBLIC)), roles());
+    messenger
+        .run_due_rotations(&public, &roles, &RefusingQueue)
+        .await
+        .unwrap();
+    assert_eq!(messenger.rotation_status().len(), 1, "the messages wait");
+    rotating.scene.clock.advance(Duration::from_secs(60));
+
+    let retried = messenger
+        .run_due_rotations(&public, &roles, &TakingQueue::default())
+        .await;
+
+    assert_eq!(retried, Err(SdkError::OwnDeviceRemoved));
+    assert_eq!(messenger.rotation_status(), Vec::new());
 }

@@ -31,11 +31,11 @@ const SEED_F: &[u8; 64] = &[b'1'; 64];
 const SEED_G: &[u8; 64] = &[b'2'; 64];
 
 /// The unix seconds the first request is first seen at.
-const FIRST_SEEN: u64 = 1_800_000_000;
+pub(super) const FIRST_SEEN: u64 = 1_800_000_000;
 
 /// The account of `seed` as a request first seen at `first_seen`: the contact its first message made,
 /// really signed, and the head of the request. No correspondent record, no profile.
-fn requested(profile: &Profile, seed: &[u8; 64], first_seen: u64) -> Peer {
+pub(super) fn requested(profile: &Profile, seed: &[u8; 64], first_seen: u64) -> Peer {
     let peer = Peer::new(seed);
     let (doc, list) = (
         peer.identity_doc(),

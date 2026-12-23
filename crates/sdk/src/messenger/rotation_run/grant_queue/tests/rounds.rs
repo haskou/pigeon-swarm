@@ -4,10 +4,19 @@
 //! registration holds the later rounds of its mailbox and no other mailbox
 //! (spec section 4.5.7; row W5 of section 3.2.1).
 
-use super::people::{PUBLIC, Rotating, outcomes, write_key_of};
+use std::time::Duration;
+
+use super::{
+    delivery::MESSAGES_WAIT,
+    people::{PUBLIC, RefusingQueue, Rotating, TakingQueue, outcomes, roles, write_key_of},
+};
 use crate::{
     error::TransportError,
-    messenger::{PendingStep, RoundOutcome},
+    identifiers::NetworkId as SdkNetworkId,
+    messenger::{Messenger, PendingStep, RoundOutcome},
+    registration::RotationRetryCause,
+    test_network::network,
+    test_support::mesh::Mesh,
 };
 
 const WAITS: RoundOutcome = RoundOutcome::Pending(PendingStep::Registration);
@@ -80,22 +89,109 @@ async fn a_round_that_waits_for_its_registration_holds_the_later_round_of_its_ma
     );
 }
 
+/// The network of the second own mailbox of these tests; it stands after `public`.
+const SECOND: &[u8] = b"second";
+
+/// What `messenger` shows of the rounds that wait: network and cause, in order.
+fn shown(messenger: &Messenger<'_, Mesh>) -> Vec<(SdkNetworkId, RotationRetryCause)> {
+    messenger
+        .rotation_status()
+        .iter()
+        .map(|rotation| (rotation.network().clone(), rotation.cause()))
+        .collect()
+}
+
+fn network_id(name: &[u8]) -> SdkNetworkId {
+    SdkNetworkId::from_proto(network(name))
+}
+
+/// The two runs share one messenger, so they share its waits.
 #[tokio::test]
-async fn a_round_that_waits_for_its_registration_does_not_hold_the_round_of_another_mailbox() {
+async fn a_round_that_waits_in_one_network_does_not_hold_the_round_of_another_network() {
     let mut rotating = Rotating::new();
-    rotating.add_mailbox(b"second");
+    rotating.add_mailbox(SECOND);
     rotating.revoke_a_sibling();
     rotating.pass_every_deadline();
-    // The first registration, the one of the run in `public`, gets no answer.
-    rotating
-        .nodes
-        .answer_registrations([Err(TransportError::TimedOut)]);
+    let messenger = rotating.messenger();
+    let (roles, queue) = (roles(), TakingQueue::default());
+    rotating.nodes.take_class_u_down();
+    let waiting = messenger
+        .run_due_rotations(&network_id(PUBLIC), &roles, &queue)
+        .await;
+    rotating.nodes.bring_class_u_up();
 
-    // One run per network, each over the nodes of its own network.
-    let waiting = rotating.run().await;
-    let other = rotating.run_in(b"second").await;
+    let other = messenger
+        .run_due_rotations(&network_id(SECOND), &roles, &queue)
+        .await;
 
     assert_eq!(outcomes(&waiting), vec![WAITS]);
     assert_eq!(outcomes(&other), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.registrations_sent(), vec![2, 2]);
+    assert_eq!(
+        shown(&messenger),
+        vec![(network_id(PUBLIC), RotationRetryCause::NoAnswer)],
+        "the run in one network leaves the wait of the other"
+    );
+}
+
+#[tokio::test]
+async fn the_status_is_ascending_by_network_and_names_the_registration_first() {
+    let mut rotating = Rotating::new();
+    rotating.add_mailbox(SECOND);
+    rotating.revoke_a_sibling();
+    rotating.pass_every_deadline();
+    assert_eq!(rotating.links().len(), 2, "the rounds are sealed");
+    rotating.revoke_a_sibling();
+    rotating.pass_every_deadline();
+    let messenger = rotating.messenger();
+    let roles = roles();
+    // The mailbox in `second` waits for its registration. In `public` the first round registers
+    // and waits for its messages, and the second round waits for its registration.
+    rotating.nodes.answer_registrations([
+        Err(TransportError::TimedOut),
+        Ok(()),
+        Err(TransportError::TimedOut),
+    ]);
+
+    for name in [SECOND, PUBLIC] {
+        messenger
+            .run_due_rotations(&network_id(name), &roles, &RefusingQueue)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        shown(&messenger),
+        vec![
+            (network_id(PUBLIC), RotationRetryCause::NoAnswer),
+            (network_id(PUBLIC), RotationRetryCause::GrantMessages),
+            (network_id(SECOND), RotationRetryCause::NoAnswer),
+        ]
+    );
+}
+
+/// The registration of a round holds the later rounds of its mailbox while it waits; the messages
+/// of a round hold none, also at the retry.
+#[tokio::test]
+async fn the_retry_of_the_messages_of_a_round_leaves_the_wait_of_a_later_registration() {
+    let rotating = two_due_rounds();
+    let messenger = rotating.messenger();
+    rotating
+        .nodes
+        .answer_registrations([Ok(()), Err(TransportError::TimedOut)]);
+    let first = messenger
+        .run_due_rotations(&network_id(PUBLIC), &roles(), &RefusingQueue)
+        .await;
+    assert_eq!(outcomes(&first), vec![MESSAGES_WAIT, WAITS]);
+
+    rotating.scene.clock.advance(Duration::from_secs(60));
+    let second = messenger
+        .run_due_rotations(&network_id(PUBLIC), &roles(), &TakingQueue::default())
+        .await;
+
+    assert_eq!(
+        outcomes(&second),
+        vec![RoundOutcome::Completed, RoundOutcome::Completed]
+    );
+    assert_eq!(rotating.nodes.registrations_sent(), vec![2, 3, 3]);
+    assert_eq!(shown(&messenger), Vec::new());
 }

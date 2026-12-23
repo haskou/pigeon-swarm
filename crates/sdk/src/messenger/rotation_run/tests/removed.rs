@@ -4,11 +4,18 @@
 //! and 2.8 point 4; rows W11 and D16): it rotates nothing, and it sends nothing
 //! (the `SendPermit` refusal).
 
+use std::time::Duration;
+
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 
-use super::{AFTER_EVERY_DEADLINE, SEED_B, outcomes, scene::Scene};
+use super::{
+    AFTER_EVERY_DEADLINE, SEED_B, due_scene, outcomes,
+    queue::Queue,
+    scene::{Scene, two_node_roles},
+};
 use crate::{
     error::SdkError,
+    identifiers::NetworkId as SdkNetworkId,
     messenger::{PendingStep, RoundOutcome},
 };
 
@@ -75,4 +82,37 @@ async fn a_device_removed_after_its_registration_queues_no_grant_only_message() 
         vec![2],
         "nothing more is registered"
     );
+}
+
+/// Whichever step the round waits for: once the device learned its removal, no attempt comes and
+/// no wait is shown.
+#[tokio::test]
+async fn a_device_removed_while_its_round_waits_opens_no_connection_and_shows_no_waiting_round() {
+    for waits_for_its_messages in [false, true] {
+        let mut scene = due_scene();
+        let removal = scene.sign_the_removal_of_this_device();
+        let network = SdkNetworkId::from_proto(scene.network.clone());
+        let messenger = scene.messenger();
+        let refusing = Queue::refusing();
+        if !waits_for_its_messages {
+            scene.mesh.take_class_u_down();
+        }
+        messenger
+            .run_due_rotations(&network, &two_node_roles(), &refusing)
+            .await
+            .unwrap();
+        assert_eq!(messenger.rotation_status().len(), 1, "the round waits");
+        let dialled = scene.mesh.connections();
+        scene.mesh.bring_class_u_up();
+
+        scene.observe_own_list(&removal);
+        scene.advance(Duration::from_secs(60));
+        let run = messenger
+            .run_due_rotations(&network, &two_node_roles(), &Queue::default())
+            .await;
+
+        assert_eq!(run, Err(SdkError::OwnDeviceRemoved));
+        assert_eq!(scene.mesh.connections(), dialled);
+        assert_eq!(messenger.rotation_status(), Vec::new());
+    }
 }

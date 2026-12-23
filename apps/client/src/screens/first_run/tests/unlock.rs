@@ -977,6 +977,24 @@ fn unlock_sends_the_typed_password_once_and_asks_for_the_node_of_the_account() {
 }
 
 #[test]
+fn a_new_setup_after_an_unfinished_one_says_that_the_seed_on_paper_is_worthless() {
+    let mut run = on_the_form(answering(Err(UnlockFault::IncompleteCreation)));
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert!(run.press(Control::WelcomeCreate));
+    run.take_node(NODE);
+    assert!(run.submit(
+        Control::ProtectContinue,
+        &[("password", PLANTED), ("password-repeat", PLANTED)]
+    ));
+
+    let html = run.html();
+    let notice = strings::seed::history(crate::model::first_run::SeedHistory::Interrupted)
+        .expect("words for the notes");
+    assert!(html.contains(&say(notice.title)), "{html}");
+    assert!(html.contains(&say(notice.text)), "{html}");
+}
+
+#[test]
 fn try_anyway_asks_for_the_password_again_and_sends_one_attempt_that_skips_the_check() {
     let short = UnlockState::MemoryShort {
         needed: NEEDED,

@@ -75,17 +75,25 @@ mod test_file_system;
 #[cfg(test)]
 mod test_files;
 #[cfg(test)]
-mod test_mesh;
-#[cfg(test)]
 mod test_network;
 #[cfg(test)]
 mod test_open_files;
 #[cfg(test)]
 mod test_profile_net;
-#[cfg(test)]
-mod test_seed;
-#[cfg(test)]
-mod test_signing;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the unit tests of this crate use more of the module than the scene does"
+    )
+)]
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a failed step of a test scene is a failed test; the module is compiled only for tests"
+)]
+pub mod test_support;
 #[cfg(test)]
 mod test_type_probes;
 #[cfg(test)]
@@ -121,7 +129,8 @@ pub use handle::{
     HandleError, HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
     LinkingStatus, LocalContactName, LocalContactNameError, MessageRequestCursor,
     MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
-    OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId, TypedSafetyNumber,
+    NewPassword, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
+    TypedSafetyNumber,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,
@@ -148,9 +157,9 @@ pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_crypto::random::check_generator;
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
-    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, Profile, ProfileError, ProfileRemoved,
-    RestoreStanding, RetentionError, RetentionSetting, RotationDelay, RotationDelayError,
-    StoredNode, UserAuthorization,
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, PasswordChanged, Profile, ProfileError,
+    ProfileRemoved, RestoreStanding, RetentionError, RetentionSetting, RotationDelay,
+    RotationDelayError, StoredNode, StoredProfile, UserAuthorization,
     contact_device_notices::{
         ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
     },

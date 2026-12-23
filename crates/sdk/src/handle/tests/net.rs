@@ -151,7 +151,8 @@ impl Script {
         self.served_blobs.lock().unwrap().push(blob);
     }
 
-    /// The next connect to the own mailbox panics.
+    /// The next connect to the own mailbox panics, and so does one that waits at the gate once it
+    /// is let through.
     pub(super) fn panic_on_connect(&self) {
         self.panics_on_connect.store(true, Ordering::SeqCst);
     }
@@ -331,13 +332,13 @@ impl NodeConnector for Net {
         self.0.note_dial("own", address);
         self.0.note_thread();
         self.0.own_connects.fetch_add(1, Ordering::SeqCst);
+        if self.0.holds_connects.load(Ordering::SeqCst) {
+            self.0.connect_gate.pass().await;
+        }
         assert!(
             !self.0.panics_on_connect.load(Ordering::SeqCst),
             "the connector panics on purpose"
         );
-        if self.0.holds_connects.load(Ordering::SeqCst) {
-            self.0.connect_gate.pass().await;
-        }
         Ok(Own(Arc::clone(&self.0)))
     }
 

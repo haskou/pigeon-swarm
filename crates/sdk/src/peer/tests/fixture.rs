@@ -2,7 +2,7 @@
 //! Real accounts, device keys and signed records for the tests of `peer`, and
 //! the helpers that break one part of them. Only the transport is a double.
 
-pub(super) use crate::test_seed::device_id as device;
+pub(super) use crate::test_support::seed::device_id as device;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::{
@@ -84,8 +84,13 @@ impl Person {
     /// The first records of the account, signed, and one real one-time prekey.
     pub(super) fn first_records(&self) -> FirstRecords {
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        crate::test_signing::first_records(&self.account, &self.device_key, networks, &TestClock)
-            .unwrap()
+        crate::test_support::signing::first_records(
+            &self.account,
+            &self.device_key,
+            networks,
+            &TestClock,
+        )
+        .unwrap()
     }
 
     pub(super) fn served(&self) -> Served {
@@ -124,7 +129,7 @@ impl Person {
     /// A signed `DeviceList` of `version` over `devices`.
     pub(super) fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let (identity, identity_pq) = self.private_keys();
-        crate::test_signing::device_list(
+        crate::test_support::signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             version,
             devices,
@@ -157,7 +162,7 @@ impl Person {
 
     /// The set with the first device only.
     pub(super) fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
+        crate::test_support::seed::first_devices(
             self.account.device_id(),
             self.device_key.public_key().unwrap(),
         )

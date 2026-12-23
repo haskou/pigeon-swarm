@@ -46,7 +46,7 @@ async fn a_ratchet_message_of_a_request_over_the_byte_bound_is_refused_for_good_
 #[tokio::test]
 async fn the_same_ratchet_message_of_an_accepted_correspondent_is_not_checked() {
     let (alice, bob, established) = bob_holds_a_request_with_a_full_account().await;
-    correspondents::add(&bob.profile.database, &alice.account_id()).unwrap();
+    correspondents::add_for_a_test(&bob.profile.database, &alice.account_id()).unwrap();
 
     let opened = open(&bob, &established);
 

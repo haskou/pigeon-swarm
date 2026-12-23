@@ -33,7 +33,7 @@ use pigeon_proto::identity_records::NetworkId;
 use super::mesh::Mesh;
 use crate::{
     linking::GrantSender, mailbox_vault::MailboxVault as _, messenger::Messenger,
-    node_roles::NodeRoles, profile::Profile, test_signing,
+    node_roles::NodeRoles, profile::Profile, test_support::signing,
 };
 
 const PASSWORD: &str = "fan-out test password";
@@ -150,7 +150,7 @@ impl Scene {
         let seed = mothers::provisioning_a();
         let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), seed).unwrap();
         let account = profile.account(seed).unwrap();
-        let records = test_signing::first_records(
+        let records = signing::first_records(
             &account,
             profile.device_key_for_test(),
             network_ids(&[name.to_vec()]).unwrap(),
@@ -212,7 +212,7 @@ impl Scene {
         for number in 1..=device_count {
             let other_device = (number > 1).then(|| {
                 Account::for_device(
-                    crate::test_seed::from_provisioning(seed).unwrap(),
+                    crate::test_support::seed::from_provisioning(seed).unwrap(),
                     DeviceId::new(number).unwrap(),
                     RegistrationId::generate(),
                 )
@@ -224,7 +224,7 @@ impl Scene {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated
             };
-            let mut records = test_signing::first_records(
+            let mut records = signing::first_records(
                 account,
                 key,
                 network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
@@ -259,7 +259,7 @@ impl Scene {
         let first_records = first_records.expect("device 1");
         let identity = first.identity().unwrap();
         let identity_pq = first.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             FIRST_VERSION,
             &devices,
@@ -353,7 +353,7 @@ impl Scene {
     ) {
         let identity = correspondent.account.identity().unwrap();
         let identity_pq = correspondent.account.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             version,
             devices,
@@ -396,7 +396,7 @@ impl Scene {
         devices.revoke(&own_key).unwrap();
         let identity = self.account.identity().unwrap();
         let identity_pq = self.account.identity_pq().unwrap();
-        let removing = test_signing::device_list(
+        let removing = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             FIRST_VERSION + 1,
             &devices,
@@ -423,7 +423,7 @@ impl Scene {
         let identity = self.account.identity().unwrap();
         let identity_pq = self.account.identity_pq().unwrap();
         let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-        let list = test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+        let list = signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
         let doc = signer
             .identity_doc(
                 FIRST_VERSION + 1,

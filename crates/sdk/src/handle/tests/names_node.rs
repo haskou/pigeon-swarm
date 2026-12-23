@@ -18,7 +18,7 @@ use crate::{
     error::TransportError,
     linking::ListNode,
     port::{DirectoryNode, ViaClient},
-    scripted::kind_key,
+    test_support::mesh::kind_key,
 };
 
 #[derive(Default)]

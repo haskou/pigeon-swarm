@@ -21,7 +21,7 @@ use pigeon_crypto::{
 
 use super::*;
 use crate::error::PeerBundleCause;
-use crate::{contacts::Source, test_signing};
+use crate::{contacts::Source, test_support::signing};
 
 mod removed;
 
@@ -56,12 +56,12 @@ fn scene() -> Scene {
     )
     .unwrap();
     let contact = Account::for_device(
-        crate::test_seed::from_provisioning(SEED).unwrap(),
+        crate::test_support::seed::from_provisioning(SEED).unwrap(),
         DeviceId::new(1).unwrap(),
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let records = test_signing::first_records(
+    let records = signing::first_records(
         &contact,
         &key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -96,7 +96,7 @@ impl Scene {
     fn contact_after(&self, devices: &DeviceSet) -> ReadContact {
         let identity = self.contact.identity().unwrap();
         let identity_pq = self.contact.identity_pq().unwrap();
-        let list = test_signing::device_list(
+        let list = signing::device_list(
             &RecordSigner::new(&identity, &identity_pq).unwrap(),
             FIRST_VERSION + 1,
             devices,

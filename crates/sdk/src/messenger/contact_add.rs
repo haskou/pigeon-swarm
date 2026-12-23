@@ -7,12 +7,15 @@
 //! account. Per node the two keys of the `IdentityDoc` must name that account
 //! (`resolve_claimed_account`, before any signature, spec section 3.13.7); a wrong document or
 //! silence is one refused answer. All answers go to the contact rules together
-//! (`Profile::add_contact_from_card_answers`, ADR 0011 section 2.6, point 6.1); the contact and its
-//! correspondent record are stored in one transaction, only when the fold reports no refusal. The
-//! safety number comes from the verified keys, never from the card. The same transaction keeps the
-//! addresses of the nodes that served the records that the contact holds after the add (ADR 0021
-//! section 2.16.1, item 4), so the contact is still reached after a restart; an add from an entry
-//! removes them.
+//! (`Profile::add_contact_from_card_answers`, ADR 0011 section 2.6, point 6.1), which store the
+//! contact and what the answers taught of it. Then one transaction makes it an accepted
+//! correspondent, only when the fold reported no refusal and its identity is not marked changed:
+//! an account marked changed that was never accepted is refused
+//! ([`SdkError::ChangedIdentityNotAccepted`]), before any node is asked when the mark is stored
+//! already. The safety number comes from the verified keys, never from the card. The transaction
+//! of the acceptance keeps the addresses of the nodes that served the records that the contact
+//! holds after the add (ADR 0021 section 2.16.1, item 4), so the contact is still reached after a
+//! restart; an add from an entry removes them.
 //!
 //! A contact is also added from an entry a username lookup found ([`Messenger::add_contact_from_entry`]): the
 //! entry names an account and no node, so the one node of the directory role of the caller is
@@ -97,7 +100,7 @@ struct Answer {
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// Adds the account `card` names as a contact (see the module documentation):
     /// the contact is stored **unverified** (a held one keeps its trust state),
-    /// is an accepted correspondent in the same transaction, and the returned
+    /// becomes an accepted correspondent, and the returned
     /// [`AddedContact`] carries the safety number to compare out of band and the
     /// trust state. Adding a contact the profile already holds
     /// (a stranger whose first message stored it) keeps its records and its
@@ -114,6 +117,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// records do not verify, belong to another account or are older than the
     /// held ones (nothing is stored, except what a refused record still taught a
     /// held contact, which leaves no correspondent and no number);
+    /// [`SdkError::ChangedIdentityNotAccepted`] for an account whose identity is marked changed
+    /// and that is no accepted correspondent yet, also when another handle stored the mark while
+    /// the nodes were asked: the contact and its mark stay, and nothing else is stored;
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
     /// [`SdkError::Store`] when the profile cannot write or its trust record of
     /// the contact is malformed; [`SdkError::Crypto`]
@@ -152,6 +158,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         username: Option<&HandleName>,
     ) -> Result<AddedContact, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
+        self.profile.refuse_stored_change(claimed)?;
         let nodes = CardNodes::of(addresses)?;
         let (account_id, answers) = self.answers_of_intro_nodes(claimed, &nodes).await?;
         let served: Vec<(&[u8], &[u8])> = answers

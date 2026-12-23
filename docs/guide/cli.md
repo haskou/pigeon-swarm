@@ -779,8 +779,9 @@ Where it gets awkward:
 - **The card is written by `receive`.** There is no command that only writes a
   card, so the run waits and ends on the timeout. What you do: use a short
   `--timeout-secs`, or leave `receive` running to get messages.
-- **A changed contact you never verified is not blocked.** The message goes
-  through, and one line goes to standard error only:
+- **A changed contact you never verified is not blocked when you accepted it
+  before the change.** The message goes through, and one line goes to standard
+  error only:
 
   ```text
   warning: the identity of this contact changed and its safety number was never verified; compare the number with the contact over a channel you trust, then run `reconfirm`
@@ -788,6 +789,15 @@ Where it gets awkward:
 
   What you do: act on that line. It is not on standard output, so a script that
   reads only that stream does not see it.
+- **An account whose identity changed before you accepted it is refused.**
+  `send` and `add-contact` exit with code 1, send nothing and add nobody:
+
+  ```text
+  pigeon-cli: the identity of this account changed before you accepted it; compare its safety number with the person over a channel you trust, then reconfirm it and try again
+  ```
+
+  What you do: get the number from the person over a channel you trust, run
+  `reconfirm` with it and the card, then run the same command again.
 - **The card is only a claim.** `add-contact` stores the contact only when the
   records of the account verify; a card that does not verify, or your own card,
   stores nothing. What you do: ask for a fresh card.
@@ -1313,14 +1323,14 @@ send only after that.
 
 While it runs, `receive` also carries out the rotation of your mailbox that a
 revoked device started, when it is due (see [`devices`](#devices)). If the node
-does not accept the new write key, because it did not answer or refused it for
-lack of quota, the rotation is tried again after 60 seconds, then after longer
+does not accept the new write key, or if the messages to your contacts are not all
+delivered, the rotation is tried again after 60 seconds, then after longer
 waits, and `receive` writes each change of that state on standard error:
 `mailbox rotation pending in network <network>: <cause>, failed attempts: <n>;
 trying again` when a rotation becomes pending or its cause or count changes, and
-`mailbox rotation no longer pending in network <network>` when a node accepts
-it. The network is the hexadecimal of its id. A run with nothing pending writes
-no such line. The lines name no key and no mailbox id.
+`mailbox rotation no longer pending in network <network>` when nothing of it
+waits any more. The network is the hexadecimal of its id. A run with nothing
+pending writes no such line. The lines name no key and no mailbox id.
 
 ## `send`
 
@@ -1353,7 +1363,11 @@ route it took: `route="put"`, `route="intro"`, `route="unreachable"` or
 
 When the identity of the recipient is marked changed (see
 [`reconfirm`](#reconfirm)), `send` refuses a contact you verified: nothing is
-sent and the reason says to reconfirm its safety number. A contact you never
+sent and the reason says to reconfirm its safety number. It also refuses an
+account you had not accepted before the change (you never sent to it, answered
+it or added it), verified or not: the exit code is 1, the reason says to compare
+the safety number and reconfirm it, nothing is sent or kept, and no warning line
+follows. A contact you accepted before and never
 verified still gets the message, and `send` writes one warning line to standard
 error, never to standard output: `warning: the identity of this contact changed
 and its safety number was never verified; ...`. The same line follows a send
@@ -1361,11 +1375,13 @@ that fails, when the profile holds the contact as changed and unverified; if
 the profile cannot read the contact's trust state then, the line says so
 instead, and the send's own error and exit code stay as they are.
 
-A text for a contact the profile holds, whose keys no node of the card could
-give, is kept in the profile and not sent: `send` exits with code 1 and the
+A text for a contact you accepted before (you sent to it, answered it or added
+it), whose keys no node of the card could give, is kept in the profile and not sent: `send` exits with code 1 and the
 reason `the message was not taken by a node for every device of the recipient`,
 the text is shown as queued, and a later `resend` or `send` to the same card
-seals it once a node answers.
+seals it once a node answers. For any other account, for example the writer of a
+message request, nothing is kept: `send` exits with code 1 and the reason of the
+failed fetch.
 
 When the list of devices that a node serves for the recipient has no active
 device (every device was revoked), `send` exits with code 1 and the reason `the
@@ -1477,8 +1493,13 @@ one node (a node whose records do not verify is skipped); a revocation
 that only one of the nodes serves is kept. A card whose records do not verify, a
 card of your own account and a card none of whose nodes answers store nothing and
 print no number. The contact and its entry in the accepted correspondents (the
-accounts you may send a write grant to, ADR 0021 section 2.5) are written in one
-step, so a failure leaves neither. Adding a contact you already hold (for
+accounts you may send a write grant to, ADR 0021 section 2.5) are written in two
+steps, the contact first: a failure in between leaves a contact that is not
+accepted, and adding it again completes it. An account whose identity is marked
+changed and that you had not accepted before is refused: the exit code is 1, the
+reason says to compare its safety number and [`reconfirm`](#reconfirm) it, and it
+is not accepted; when the mark is already in the profile, no node is asked. After
+`reconfirm`, `add-contact` goes on. Adding a contact you already hold (for
 example one whose first message arrived) keeps its records and its pinned
 post-quantum key; adding it again changes nothing.
 
@@ -1607,7 +1628,9 @@ verified, the mark is cleared and the changed key is accepted, so the same key
 is not marked again; standard output says `contact reconfirmed: account <hex>`
 and that the identity key material changed and the safety number did not. A
 number that differs keeps the mark and records nothing. `reconfirm` of a
-contact that is not marked changed is refused.
+contact that is not marked changed is refused. The contact does not have to be
+one you accepted: this is how you go on after `send` or `add-contact` refused an
+account whose identity changed before you accepted it.
 
 ```sh
 printf '%s\n%s\n' "$PASSWORD" "$NUMBER" | ./dev cargo run -q -p pigeon-cli -- reconfirm --profile alice.db --card bob.card
@@ -1678,7 +1701,7 @@ rows of each conversation are kept` or `history retention: off, every row is
 kept`. Turning retention on, or lowering the count, deletes the older rows before
 the command returns; a higher count and `--off` delete nothing. Afterwards the
 older rows are deleted again while `receive` runs, after its first round and then
-once a day. A conversation with a copy still queued or kept is left alone until that
+once a day. A conversation with a copy that may still go out is left alone until that
 copy is settled, and the rows from the oldest text that no acknowledgement answered
 yet stay too.
 

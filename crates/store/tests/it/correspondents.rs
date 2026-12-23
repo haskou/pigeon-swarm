@@ -16,7 +16,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::{
-    accepted_account_ids, add, add_carried_in, add_in, contains, contains_in,
+    accepted_account_ids, add_carried_in, add_for_a_test, add_in, contains, contains_in,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -45,7 +45,7 @@ fn a_correspondent_record_round_trips() {
     let (path, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
 
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
     drop(database);
 
     let database = reopen(&path, &root_key, &wrapped);
@@ -66,7 +66,7 @@ fn an_account_never_added_is_not_a_correspondent() {
     let (_, database_key, _) = real_keys(PASSWORD);
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
-    add(&database, &account_of(SEED_ONE)).unwrap();
+    add_for_a_test(&database, &account_of(SEED_ONE)).unwrap();
 
     assert!(!contains(&database, &account_of(SEED_TWO)).unwrap());
 }
@@ -77,9 +77,9 @@ fn adding_a_correspondent_twice_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
     assert!(contains(&database, &accepted).unwrap());
     assert_eq!(
@@ -105,7 +105,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
         "a damaged record is never read as not a correspondent"
     );
     assert_eq!(
-        add(&database, &damaged),
+        add_for_a_test(&database, &damaged),
         Err(StoreError::Contact(ContactError::CorrespondentMalformed))
     );
     assert_eq!(
@@ -195,7 +195,7 @@ fn a_carried_account_that_is_already_a_correspondent_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
 
     database
         .transaction(|transaction| add_carried_in(transaction, accepted.as_bytes()))
@@ -265,10 +265,10 @@ fn the_listing_holds_the_accepted_correspondents_that_have_a_contact_and_no_othe
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = store_contact(&database, SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
     let stranger = store_contact(&database, SEED_TWO);
     let no_contact = account_of(mothers::provisioning_c());
-    add(&database, &no_contact).unwrap();
+    add_for_a_test(&database, &no_contact).unwrap();
     // The row of a stranger is never read: damaged, it changes nothing.
     plant_contact_row(&database, &contact_row_name(&stranger), b"not a contact");
 
@@ -284,9 +284,9 @@ fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let sound = store_contact(&database, SEED_ONE);
-    add(&database, &sound).unwrap();
+    add_for_a_test(&database, &sound).unwrap();
     let damaged_contact = store_contact(&database, SEED_TWO);
-    add(&database, &damaged_contact).unwrap();
+    add_for_a_test(&database, &damaged_contact).unwrap();
     plant_contact_row(
         &database,
         &contact_row_name(&damaged_contact),
@@ -350,7 +350,7 @@ fn contains_in_refuses_a_record_that_does_not_read_back() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
-    add(&database, &accepted).unwrap();
+    add_for_a_test(&database, &accepted).unwrap();
     database.put(&record_name(&accepted), &[1, 0]).unwrap();
 
     let read = database.transaction(|transaction| contains_in(transaction, &accepted));

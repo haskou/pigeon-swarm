@@ -5,18 +5,16 @@
 
 use std::{
     future::Future,
-    sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, PoisonError},
 };
 
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::error::StoreError;
 
 use super::mesh::{Event, Mesh};
 use crate::{
-    error::{SdkError, TransportError},
+    error::{SdkError, StoreCause, TransportError},
     messenger::{GrantQueue, RotationGrantMessage, RotationRunReport},
 };
 
@@ -31,7 +29,7 @@ pub(super) struct Queued {
 #[derive(Default)]
 pub(super) struct Queue {
     batches: Mutex<Vec<Vec<Queued>>>,
-    refusing: AtomicBool,
+    refusal: Option<SdkError>,
     log: Option<Mesh>,
 }
 
@@ -43,11 +41,21 @@ impl Queue {
         self
     }
 
-    /// A queue that refuses every batch.
+    /// A queue that refuses every batch: no node answered for a message.
     pub(super) fn refusing() -> Self {
-        let queue = Self::default();
-        queue.refusing.store(true, Ordering::SeqCst);
-        queue
+        Self::failing_with(SdkError::Transport(TransportError::TimedOut))
+    }
+
+    /// A queue that refuses every batch because the store of this device fails.
+    pub(super) fn failing_on_this_device() -> Self {
+        Self::failing_with(SdkError::Store(StoreCause(StoreError::BackendFault(None))))
+    }
+
+    fn failing_with(refusal: SdkError) -> Self {
+        Self {
+            refusal: Some(refusal),
+            ..Self::default()
+        }
     }
 
     /// Every message taken so far, in the order they were handed over.
@@ -83,8 +91,8 @@ impl Queue {
 impl Queue {
     /// What the queue does for one batch.
     fn take(&self, messages: &[RotationGrantMessage]) -> Result<(), SdkError> {
-        if self.refusing.load(Ordering::SeqCst) {
-            return Err(SdkError::Transport(TransportError::TimedOut));
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
         }
         let batch = messages
             .iter()

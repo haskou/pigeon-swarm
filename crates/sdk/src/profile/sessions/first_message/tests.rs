@@ -240,12 +240,12 @@ fn sender(word: &str) -> Sender {
 /// A sender that is the device `device_id` of its account.
 fn sender_as_device(word: &str, device_id: u8) -> Sender {
     let account = Account::for_device(
-        crate::test_seed::from_provisioning(&seed_of(word)).unwrap(),
+        crate::test_support::seed::from_provisioning(&seed_of(word)).unwrap(),
         DeviceId::new(device_id).unwrap(),
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let records = crate::test_signing::first_records(
+    let records = crate::test_support::signing::first_records(
         &account,
         &key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -382,7 +382,7 @@ fn receiver_in(batch_size: usize, device_id: u8, environment: &ProfileEnvironmen
     };
     let account = profile.account(&seed).unwrap();
     let key = profile.device_key_for_test();
-    let mut records = crate::test_signing::first_records(
+    let mut records = crate::test_support::signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -977,7 +977,7 @@ fn list_after_the_id_was_reused(alice: &Sender, new_key: &DeviceAuthKey) -> Vec<
             new_key.public_key().unwrap(),
         )
         .unwrap();
-    crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap()
+    crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap()
 }
 
 #[test]
@@ -1040,7 +1040,7 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
         )
         .unwrap();
     let version_two =
-        crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &version_two)
         .unwrap();
@@ -1078,7 +1078,7 @@ fn a_sender_with_no_active_device_in_the_list_in_effect_is_refused() {
         .unwrap();
     devices.revoke(&alice.key.public_key().unwrap()).unwrap();
     let version_two =
-        crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     bob.profile
         .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &version_two)
         .unwrap();
@@ -1170,7 +1170,7 @@ fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_messag
     devices.add(alice.device.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
     alice.device.list_bytes =
-        crate::test_signing::device_list(&signer, FIRST_VERSION, &devices).unwrap();
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION, &devices).unwrap();
     let published = sorted(bob.held_ids());
     let second = bob.first_message_from(&alice, 1, b"second");
 

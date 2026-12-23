@@ -54,7 +54,7 @@ fn identity_of_account(account: &pigeon_core::account::Account) -> Vec<u8> {
 }
 
 fn identity_of_bytes(seed: &[u8]) -> Vec<u8> {
-    identity_of(&crate::test_seed::from_provisioning(seed).unwrap())
+    identity_of(&crate::test_support::seed::from_provisioning(seed).unwrap())
 }
 
 /// Every run of 8 seed characters: a seed copied in part is still found.
@@ -256,7 +256,7 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let seed = crate::test_support::seed::from_provisioning(SEED).unwrap();
     let profile = {
         Profile::create_with_seed_as_device(
             &path,

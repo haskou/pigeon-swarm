@@ -11,7 +11,7 @@ use crate::{
     error::{SdkError, StoreCause},
     profile::{own_observation::tests::Scene, pending_publication::PublicationState},
     scripted::ScriptedNode,
-    test_seed::publish_request,
+    test_support::seed::publish_request,
 };
 
 /// What a refused first publication leaves: nothing sent, no id drawn, no

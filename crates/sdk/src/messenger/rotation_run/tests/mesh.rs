@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The event log of the rotation tests: the shared in-memory network
-//! (`crate::test_mesh`) logs what the nodes saw, and the queue double adds
+//! (`crate::test_support::mesh`) logs what the nodes saw, and the queue double adds
 //! `Queued`, so the ordering tests read one sequence.
 
-use crate::test_mesh::MeshEvent;
-pub(super) use crate::test_mesh::{Ask, Mesh as SharedMesh};
+use crate::test_support::mesh::MeshEvent;
+pub(super) use crate::test_support::mesh::{Ask, Mesh as SharedMesh};
 
 /// The network of a rotation test.
 pub(super) type Mesh = SharedMesh<Event>;

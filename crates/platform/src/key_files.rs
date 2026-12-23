@@ -95,6 +95,8 @@ pub use standard_input::{StandardInputError, read_standard_input_bounded};
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
 pub use temporaries::has_temporaries;
+#[cfg(unix)]
+pub(crate) use temporaries::remove_second_names_of_key_file;
 pub use user_file::write_user_file;
 
 #[cfg(not(unix))]
@@ -169,16 +171,20 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// several callers on one path exactly one link succeeds and the file then
 /// holds that caller's bytes; every other caller gets
 /// [`io::ErrorKind::AlreadyExists`] and never a missing-file error, because
-/// no caller touches the temporary file of another: only a rewrite or a removal
-/// sweeps them, and that holds the profile lock, as the target of a create does
-/// (the sweep of the data directory holds its `DataDirLock`).
+/// no caller touches the temporary file of another: only a rewrite, a removal or
+/// the start of a program on the profile folder sweeps them, and each holds the
+/// profile lock, as the target of a create does (the sweep of the data directory
+/// holds its `DataDirLock`).
 ///
 /// Needs hard links: FAT and exFAT volumes are **not supported** for the
 /// profile directory (the link fails, so creation fails cleanly and nothing
 /// is overwritten). The result of the link is what counts: once it
 /// succeeded, a temporary file that cannot be removed is left behind and is
-/// not an error. A crash between the write and the link leaves one such
-/// file; nothing reads it, and the next rewrite or removal removes it.
+/// not an error: the file then has two names, as after a crash between the link
+/// and that removal, until [`crate::data_dir::prepare_held`] clears the second
+/// one. A crash between the write and the link leaves a temporary that is no
+/// name of the file; nothing reads it, and the next rewrite or removal removes
+/// it.
 ///
 /// # Errors
 ///

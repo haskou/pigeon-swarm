@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The inbox comes first (ADR 0021 section 2.6.2): a copy a node took is sealed again, or ended
 //! because nothing acknowledged it, only after every own mailbox was read to empty, for its
-//! acknowledgement may wait there. [`waits_for_inbox`] is the one place of that rule, pure: the
-//! caller reads the mailbox and passes in what the reads showed.
+//! acknowledgement may wait there. The same holds for the age limit of a copy that was sealed again
+//! and still waits to go out ([`queued_age`]): a node took its first copy. This module is the one
+//! place of that rule, pure: the caller reads the mailbox and passes in what the reads showed.
 //!
 //! The mailbox of the network that is drained is read at the moment of the verdict
 //! ([`OwnMailboxes::looked`]). Every other own mailbox needs an empty read that began at or after
@@ -10,7 +11,11 @@
 //! network, so its acknowledgement may wait in any of them. A read time later than now proves
 //! nothing, so a clock moved either way only delays.
 
-use super::{reseal::ResealVerdict, settings::OutboxSettings};
+use super::{
+    reseal::ResealVerdict,
+    settings::OutboxSettings,
+    state::{CopyKind, Round},
+};
 
 /// What one answered read of an own mailbox showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,14 +73,62 @@ pub fn waits_for_inbox(
         ResealVerdict::NotDue | ResealVerdict::Drop(_) | ResealVerdict::WaitForGate => false,
         ResealVerdict::Expire | ResealVerdict::GiveUp | ResealVerdict::Reseal => {
             let due_at = sent_at.saturating_add(settings.reseal_wait().as_secs());
-            let looked = mailboxes.looked.is_some_and(MailboxRead::is_to_empty);
-            !looked
-                || mailboxes
-                    .others
-                    .iter()
-                    .any(|began| !began.is_some_and(|began| proves(settings, began, due_at, now)))
+            !read_to_empty(settings, due_at, now, mailboxes)
         }
     }
+}
+
+/// What the age limit does to a queued copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueuedAge {
+    /// The copy is under its age limit and may be sent.
+    Within,
+    /// The copy is past its age limit and ends as failed.
+    Ends,
+    /// The copy is past its age limit and is not sent any more, but it keeps its state: a node took
+    /// its first copy, whose acknowledgement may wait in an own mailbox.
+    WaitsForInbox,
+}
+
+/// What the age limit does at `now` to a queued copy of `kind` whose text dates from
+/// `enqueued_at` (unix seconds), with what is known of the own mailboxes.
+#[must_use]
+#[deny(clippy::wildcard_enum_match_arm)]
+pub fn queued_age(
+    settings: &OutboxSettings,
+    kind: CopyKind,
+    enqueued_at: u64,
+    now: u64,
+    mailboxes: &OwnMailboxes,
+) -> QueuedAge {
+    if !settings.is_expired(enqueued_at, now) {
+        return QueuedAge::Within;
+    }
+    match kind {
+        CopyKind::Control | CopyKind::Message(Round::First) => QueuedAge::Ends,
+        CopyKind::Message(Round::Reseal) => {
+            let due_at = enqueued_at.saturating_add(settings.max_age().as_secs());
+            if read_to_empty(settings, due_at, now, mailboxes) {
+                QueuedAge::Ends
+            } else {
+                QueuedAge::WaitsForInbox
+            }
+        }
+    }
+}
+
+/// Whether every own mailbox was read to empty for a copy due since `due_at`.
+fn read_to_empty(
+    settings: &OutboxSettings,
+    due_at: u64,
+    now: u64,
+    mailboxes: &OwnMailboxes,
+) -> bool {
+    mailboxes.looked.is_some_and(MailboxRead::is_to_empty)
+        && mailboxes
+            .others
+            .iter()
+            .all(|began| began.is_some_and(|began| proves(settings, began, due_at, now)))
 }
 
 /// Whether an empty read that began at `began` proves at `now` that nothing waits for a copy due

@@ -290,11 +290,12 @@ fn profile_error_of<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<
 /// The reporter of the notices of a profile that was just opened.
 ///
 /// # Errors
-/// [`CommandError::NoticeStreamTaken`] if the stream of the profile was taken
+/// [`CommandError::Sdk`] if the pending notices cannot be read (a stored record that does not
+/// decode), and [`CommandError::NoticeStreamTaken`] if the stream of the profile was taken
 /// before: a freshly opened profile still holds it.
 pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError> {
     profile
-        .own_device_events()
+        .own_device_events()?
         .map(NoticeReporter::new)
         .ok_or(CommandError::NoticeStreamTaken)
 }

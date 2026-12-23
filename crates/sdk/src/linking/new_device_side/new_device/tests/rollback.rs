@@ -31,11 +31,11 @@ use crate::{
     linking::LinkingError,
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::{DirectoryConnector, NodeConnector},
-    test_mesh::MeshOutbound,
+    test_support::mesh::MeshOutbound,
 };
 
 /// The password the drafted device protects its profile with.
-use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
+use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// The directory node that the rotation of R3 asks first.
 const FIRST_NODE: &str = "/ip4/127.0.0.1/tcp/3";

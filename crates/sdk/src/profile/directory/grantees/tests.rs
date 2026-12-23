@@ -15,7 +15,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::ManualClock;
 
 use crate::profile::Profile;
-use crate::test_seed::pq_key_of;
+use crate::test_support::seed::pq_key_of;
 
 const PASSWORD: &str = "grantees test password";
 
@@ -47,7 +47,7 @@ impl Owner {
     /// The account of `seed` becomes a contact, from records it really signed.
     fn contact(&self, seed: &[u8; 64]) -> AccountId {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-        let records = crate::test_signing::first_records(
+        let records = crate::test_support::signing::first_records(
             &account,
             &DeviceAuthKey::generate_for_tests().unwrap(),
             network_ids(&[b"public".to_vec()]).unwrap(),

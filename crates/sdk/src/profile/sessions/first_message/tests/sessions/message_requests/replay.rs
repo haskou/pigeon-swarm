@@ -86,7 +86,8 @@ fn the_replay_of_an_accepted_contacts_first_message_is_still_refused() {
     let first = stranger(0);
     let message = bob.first_message_from(&first, 0, b"may I write to you?");
     assert!(open_at(&bob, &message, 10).is_ok());
-    pigeon_store::correspondents::add(&bob.profile.database, &first.account_id()).unwrap();
+    pigeon_store::correspondents::add_for_a_test(&bob.profile.database, &first.account_id())
+        .unwrap();
     let before = every_row(&bob);
 
     let replayed = open_at(&bob, &message, 30);

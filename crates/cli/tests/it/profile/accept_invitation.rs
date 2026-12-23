@@ -29,7 +29,7 @@ use std::{
 
 use pigeon_crypto::admission_token::AdmissionToken;
 use pigeon_crypto::log_forms::{self, Watched};
-use pigeon_sdk::{NetworkId, Profile};
+use pigeon_sdk::{NetworkId, Profile, new_device_draft::ProfileEnvironment};
 use pigeon_test_support::files;
 
 use super::{PASSWORD, SEED, exclusive_memory_lock, made_profile, stderr_of, write_password_file};
@@ -179,7 +179,13 @@ fn accept(
 }
 
 fn token_held(profile: &Path) -> bool {
-    let opened = Profile::open_or_create(profile, PASSWORD.as_bytes(), SEED.as_bytes()).unwrap();
+    let opened = Profile::open_or_create_in(
+        profile,
+        PASSWORD.as_bytes(),
+        SEED.as_bytes(),
+        &ProfileEnvironment::for_open().without_key_store(),
+    )
+    .unwrap();
     opened
         .admission_held_for_test(
             &NetworkId::new(b"public".to_vec()).unwrap(),

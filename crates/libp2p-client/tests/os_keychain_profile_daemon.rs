@@ -8,7 +8,7 @@
 //! `key_protection`, `change_password`), and the real reply mapping behind them
 //! by the daemon tests of `pigeon-platform`, so they have no test here.
 //!
-//! The profile entries take their T1 store from `T1Store::of_this_target()` only, so
+//! The default entries and `with_real_key_store()` take the T1 store of this target, so
 //! these tests reach the real `gnome-keyring-daemon` of the session that
 //! `tools/dev/secret-service/session.sh` starts. They are `#[ignore]` and run only
 //! under `just secret-service`; without the daemons they panic, never skip. The
@@ -150,16 +150,19 @@ fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The environment of the profiles these tests open: the one of the product, with
+/// the key store named. The creations go through the default entries, whose store
+/// is a subject here.
+fn real_key_store() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().with_real_key_store()
+}
+
 fn create(database: &Path) -> Result<Profile, ProfileError> {
     Profile::open_or_create(database, PASSWORD.as_bytes(), SEED)
 }
 
 fn open(database: &Path) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(
-        database,
-        PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
+    Profile::open_existing_in(database, PASSWORD.as_bytes(), &real_key_store())
 }
 
 #[test]
@@ -516,12 +519,8 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
         .await
         .unwrap();
     drop(identity);
-    let profile = Profile::open_existing_in(
-        path,
-        EXISTING_PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
-    .unwrap();
+    let profile =
+        Profile::open_existing_in(path, EXISTING_PASSWORD.as_bytes(), &real_key_store()).unwrap();
     let account = profile.device_account().unwrap();
     let account_id = account.account_id().unwrap();
     (profile, account, account_id)
@@ -590,7 +589,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     let existing_linking = existing.linking().clone();
 
     // The new device confirms and replies.
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, real_key_store()).unwrap();
     linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: addresses[NEW_DEVICE_NODE].clone(),
@@ -708,9 +707,5 @@ async fn a_linked_profile_on_a_real_keyring_is_t1_and_reopens() {
 }
 
 fn open_as(database: &Path, password: &str) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(
-        database,
-        password.as_bytes(),
-        &ProfileEnvironment::for_open(),
-    )
+    Profile::open_existing_in(database, password.as_bytes(), &real_key_store())
 }

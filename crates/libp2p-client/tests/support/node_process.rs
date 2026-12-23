@@ -320,13 +320,14 @@ impl NodeProcess {
     }
 
     /// Stops the process and waits for it, which releases the data-directory lock.
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 
-    /// Starts the process again on the same data directory, with the same flags.
-    fn restart(&mut self) {
+    /// Starts the process again on the same data directory, with the same flags. On a fixed port
+    /// it is the same node at the same address, once [`NodeProcess::address`] returned.
+    pub fn restart(&mut self) {
         let started = start(
             self.data.path(),
             &self.operator_key_file,
@@ -414,6 +415,22 @@ impl NodeProcess {
             &[&MAILBOX_FLAGS, &IDENTITY_FLAGS, extra],
             Some(BUSY_REQUESTS_PER_SECOND),
         )
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] on a fixed loopback port, for a test that
+    /// stops the node and starts it again where its clients look for it.
+    pub fn busy_identities_and_mailboxes_on_a_fixed_port() -> (Self, String) {
+        let requests = BUSY_REQUESTS_PER_SECOND.to_string();
+        let rate = [
+            "--requests-per-second",
+            &requests,
+            "--request-burst",
+            &requests,
+        ];
+        let flags = [&MAILBOX_FLAGS[..], &IDENTITY_FLAGS, &rate].concat();
+        let node = Self::spawn_on_port(Self::free_port(), &flags);
+        let address = node.address();
+        (node, address)
     }
 
     /// Starts a node with `flag_groups` and, when `requests` is set, that request

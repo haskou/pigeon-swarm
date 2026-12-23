@@ -3,24 +3,19 @@
 //!
 //! [`choose`] takes the folder the arguments name or, when they name none, the
 //! default folder of the user, and never falls back from one to the other.
-//! [`open`] has the platform make and judge it ([`crate::profile_dir`]), then
-//! takes the lock `client.lock` in it, so a second start on the same folder is
-//! told so before any backend starts (`docs/security/desktop-client.md` rules 22 and
-//! 23). That lock does not replace the lock of `profile.db`, which the account
-//! library takes at each open and which the command line knows alone.
+//! [`open`] has the platform make, judge and lock it ([`crate::profile_dir`]).
+//! The lock `client.lock` tells a second start on the same folder so before any
+//! backend starts (`docs/security/desktop-client.md` rules 22 and 23). It does not
+//! replace the lock of `profile.db`, which the account library takes at each
+//! open and which the command line knows alone.
 
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::default_dir::DefaultDirError;
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 
-use crate::profile_dir;
+use crate::profile_dir::{self, NotPrepared};
 use crate::start_refusal::{ClientLockBroken, StartRefusal};
-
-/// The name the lock of a running client is taken for. The platform adds
-/// `.lock` to it: the file is `client.lock`, it stays empty and is never
-/// deleted (ADR 0008 section 2.10).
-const LOCKED_NAME: &str = "client";
 
 /// The judged profile folder of this start, and the lock that says a client
 /// runs on it. The lock is free when this value is dropped, so `main` keeps it
@@ -54,23 +49,26 @@ pub fn choose(
     named.map_or_else(|| default().map_err(StartRefusal::DefaultFolder), Ok)
 }
 
-/// Has the platform make and judge `folder`, then takes the client lock in it.
+/// Has the platform make, judge and lock `folder`.
 ///
 /// # Errors
-/// [`StartRefusal::Folder`] when the folder is refused; nothing is made in it
-/// then. [`StartRefusal::InUse`] when a client runs on it,
+/// [`StartRefusal::Folder`] when the folder is refused; for an entry it holds,
+/// the empty lock files can already be in it. [`StartRefusal::InUse`] when a
+/// client runs on it,
 /// [`StartRefusal::LockBroken`] when its lock file cannot be used and
 /// [`StartRefusal::Target`] on a target that opens no profile.
 pub fn open(folder: &Path) -> Result<StartFolder, StartRefusal> {
-    let path = profile_dir::prepare(folder).map_err(StartRefusal::Folder)?;
-    match ProfileLock::acquire(&path.join(LOCKED_NAME)) {
-        Ok(lock) => Ok(StartFolder { path, _lock: lock }),
-        Err(LockError::AlreadyHeld) => Err(StartRefusal::InUse { folder: path }),
-        Err(LockError::Io(source)) => Err(StartRefusal::LockBroken {
-            folder: path,
-            cause: ClientLockBroken(source),
+    match profile_dir::prepare(folder) {
+        Ok((path, lock)) => Ok(StartFolder { path, _lock: lock }),
+        Err(NotPrepared::Refused(refused)) => Err(StartRefusal::Folder(refused)),
+        Err(NotPrepared::NotLocked { folder, cause }) => Err(match cause {
+            LockError::AlreadyHeld => StartRefusal::InUse { folder },
+            LockError::Io(source) => StartRefusal::LockBroken {
+                folder,
+                cause: ClientLockBroken(source),
+            },
+            LockError::TargetRefused(refused) => StartRefusal::Target(refused),
         }),
-        Err(LockError::TargetRefused(refused)) => Err(StartRefusal::Target(refused)),
     }
 }
 

@@ -8,8 +8,8 @@
 //! | macOS | `<base>/Pigeon Swarm` | `Library/Application Support` of the home that the user database names; no variable is read |
 //!
 //! This module says where the folder is and makes only `.local` and
-//! `.local/share`. [`crate::data_dir::prepare`] makes and judges the folder
-//! itself, so every refusal of a place that another user can reach is there.
+//! `.local/share`. [`crate::data_dir::prepare_held`] makes, locks and judges the
+//! folder itself, so every refusal of a place that another user can reach is there.
 //! The parents are made before that judgement: under a home that it then
 //! refuses, these two empty folders can stay, with nothing of the profile in
 //! them.
@@ -57,7 +57,7 @@ pub enum DefaultDirError {
 
 /// The default profile folder of the user, with its parents made. The folder
 /// itself may be missing and is not judged: hand it to
-/// [`crate::data_dir::prepare`] before anything is opened in it.
+/// [`crate::data_dir::prepare_held`] before the profile is opened in it.
 ///
 /// # Errors
 ///

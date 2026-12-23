@@ -36,6 +36,7 @@ use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::{
     MessageId,
     attempt::Attempt,
+    inbox_read::{OwnMailboxes, QueuedAge, queued_age},
     settings::OutboxSettings,
     state::{Admission, DeliveryState, DropReason, Trigger},
 };
@@ -257,9 +258,9 @@ impl Profile {
 
     /// Reads an acknowledgement of copy `id` that `sender` sent on its session,
     /// in a transaction of its own: the copy ends as `Acknowledged` only when
-    /// it awaits its acknowledgement under the address of `sender`. Anything
-    /// else (an unknown, queued or finished copy, a copy of another address)
-    /// changes nothing. Returns whether it moved.
+    /// it awaits its acknowledgement under the address of `sender`, or was sealed again and is
+    /// still queued there. Anything else (an unknown or finished copy, a queued one that no node
+    /// took, a copy of another address) changes nothing. Returns whether it moved.
     pub(crate) fn acknowledge_copy(
         &self,
         sender: &RemoteDevice,
@@ -315,24 +316,44 @@ impl Profile {
 
     /// Ends as `Failed(Expired)` every queued copy of every device of
     /// `account` that is past the age limit, under every address of the
-    /// account and in a transaction of its own. It needs no node and no active
-    /// holder, so a contact whose nodes are gone still gives its room back.
-    /// Returns how many copies it ended.
-    pub(crate) fn expire_queued_for_account(&self, account: &AccountId) -> Result<usize, SdkError> {
+    /// account and in a transaction of its own. It needs no active
+    /// holder, so a contact whose nodes are gone still gives its room back. A copy that was sealed
+    /// again ends only when `mailboxes` proves that no acknowledgement of its first copy waits.
+    /// Returns what it did to the queued copies.
+    pub(crate) fn expire_queued_for_account(
+        &self,
+        account: &AccountId,
+        mailboxes: &OwnMailboxes,
+    ) -> Result<outbox::ExpiredCopies, SdkError> {
         let settings = self.outbox_settings();
         let now = self.outbox_now()?;
         Ok(self.database.transaction(|transaction| {
-            outbox::expire_account_in(transaction, &settings, account, now)
+            outbox::expire_account_in(transaction, &settings, account, now, mailboxes)
         })?)
     }
 
     /// The copy of `device` that goes next: the queued one with the lowest
-    /// sequence, or `None`. Rows that are not canonical copies are deleted.
+    /// sequence, or `None`. Rows that are not canonical copies are deleted. A copy that waits for
+    /// the inbox at its age limit is passed over: it is never sent, so it holds no copy behind it.
     pub(crate) fn queue_head(
         &self,
         address: &SessionRecordAddress,
     ) -> Result<Option<QueuedCopy>, SdkError> {
-        Ok(outbox::head_of_line(&self.database, address)?.copy)
+        let now = self.outbox_now()?;
+        let held = |copy: &QueuedCopy| self.age_at_send(copy, now) == QueuedAge::WaitsForInbox;
+        Ok(outbox::head_of_line(&self.database, address, held)?.copy)
+    }
+
+    /// What the age limit does at `now` to `copy` when it is about to be sent, with no read of an
+    /// own mailbox to go by: such a read ends copies in [`Profile::expire_queued_for_account`].
+    pub(crate) fn age_at_send(&self, copy: &QueuedCopy, now: u64) -> QueuedAge {
+        queued_age(
+            &self.outbox_settings(),
+            copy.attempt().kind(),
+            copy.enqueued_at(),
+            now,
+            &OwnMailboxes::unread(),
+        )
     }
 
     /// Whether any copy of the account `account` is queued or awaits its acknowledgement, from

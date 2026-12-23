@@ -6,7 +6,7 @@
 //! device"; tests L1 to L11).
 //!
 //! The existing device is the first device of the account `notice_support`
-//! makes (`account_with_one_device`): created and published through the `sdk`,
+//! makes (`account_with_one_device_in`): created and published through the `sdk`,
 //! with its own mailbox on the node. The new device's profile does not exist
 //! before the test. Each test drives both processes line by line: it writes an
 //! answer only after it read the line the answer belongs to, as a user does.
@@ -35,9 +35,12 @@ use std::{
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::RecordSigner, seed::Seed,
 };
-use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_sdk::{
+    directory::DirectoryClient, new_device_draft::ProfileEnvironment, port::DirectoryConnector,
+};
+use pigeon_test_support::login_keychain;
 
-use super::notice_support::{OneDevice, PASSWORD, account_with_one_device, runtime};
+use super::notice_support::{OneDevice, PASSWORD, account_with_one_device_in, runtime};
 use crate::kdf_slots::KdfSlot;
 
 /// The password of the new device's profile; distinct from the account's.
@@ -158,6 +161,10 @@ struct Run {
 
 impl Live {
     fn spawn(name: &'static str, arguments: &[&str], log: &str) -> Self {
+        assert!(
+            name != "link-device" || !login_keychain::is_the_key_store_of(std::env::consts::OS),
+            "this program would make an item in the login keychain: end the test before"
+        );
         let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
             .env_remove("SSLKEYLOGFILE")
             .env("RUST_LOG", log)
@@ -323,10 +330,16 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
+        Self::in_environment(&super::notice_fixture_environment())
+    }
+
+    /// As [`Scene::new`], with the profile of the existing device made in
+    /// `environment`: a test of its key store passes the real one.
+    fn in_environment(environment: &ProfileEnvironment) -> Self {
         test_start();
         let account = {
             let _slot = memory_slot();
-            account_with_one_device()
+            account_with_one_device_in(environment)
         };
         let new_profile = account.directory.path().join("new.db");
         Self {

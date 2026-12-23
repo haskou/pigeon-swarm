@@ -922,7 +922,7 @@ rotation) only over-counts, never under-counts. Below the cap nothing is probed 
 reads the list once; the write reads the list once more (its compare-and-swap) and probes
 nothing.
 
-**Owner states.** Accepting a request (`correspondents::add`, `add_in`, `add_carried_in`)
+**Owner states.** Accepting a request (`correspondents::add_in`, `add_carried_in`)
 removes its head and keeps the list byte for byte. The delete of a contact removes the list
 without reading it (a malformed list never blocks the delete) and keeps the rows: at most 254
 orphan rows per user delete until the wipe, grown only by the user's own deletes. The eviction of a

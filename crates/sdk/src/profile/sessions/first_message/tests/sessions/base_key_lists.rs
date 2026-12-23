@@ -41,7 +41,7 @@ fn fresh(bob: &Receiver, from: &Sender, text: &[u8]) -> Vec<u8> {
 }
 
 fn accept(profile: &Profile, account: &AccountId) {
-    correspondents::add(&profile.database, account).unwrap();
+    correspondents::add_for_a_test(&profile.database, account).unwrap();
 }
 
 /// How many entries the list of `account` in `profile` holds, `None` when it has none.
@@ -236,7 +236,8 @@ fn two_devices(word: &str) -> (Sender, Sender) {
             two.key.public_key().unwrap(),
         )
         .unwrap();
-    let list = crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+    let list =
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     two.device.doc_bytes = one.device.doc_bytes.clone();
     for device in [&mut one.device, &mut two.device] {
         let account = device.account.account_id().unwrap();

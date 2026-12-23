@@ -94,6 +94,12 @@ pub enum ProfileError {
     /// and open again. The error carries no path.
     #[error("the profile is already open in another handle or process")]
     AlreadyOpen,
+    /// An earlier change of the password panicked while it held the lock of the profile, so
+    /// nothing is written or removed under that lock any more. Close the profile and open it
+    /// again. That change may have written the new key file: try the new password first, then the
+    /// old one.
+    #[error("an earlier change of the password did not end; close the profile and open it again")]
+    LockPoisoned,
     /// This build runs on a native target the platform does not admit
     /// (`pigeon_platform::target_gate`): no key file, lock or database was
     /// created or read. Prints the one line of [`TargetRefused`], no path.

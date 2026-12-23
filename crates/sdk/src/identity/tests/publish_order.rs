@@ -22,7 +22,7 @@ use crate::{
     error::{SdkError, StoreCause, TransportError},
     node_address::ConnectFailure,
     scripted::{Dial, ProvingDirectory, ScriptedDirectories, ScriptedNode},
-    test_seed::publish_request,
+    test_support::seed::publish_request,
 };
 
 fn request_at(index: u8, one_time_prekeys: usize) -> crate::PublishRequest {

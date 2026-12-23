@@ -13,7 +13,7 @@ use pigeon_crypto::{
 
 use super::*;
 use crate::linking::test_support::{Existing, ManualMonotonic, NewDevice, manual_clock, seal_only};
-use crate::test_signing::listing_grant;
+use crate::test_support::signing::listing_grant;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [6; LINKING_NONCE_BYTES];
 

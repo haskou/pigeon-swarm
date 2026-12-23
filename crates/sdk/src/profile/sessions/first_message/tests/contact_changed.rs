@@ -26,7 +26,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
     devices.add(alice.device.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
     let revoking_list =
-        crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
+        crate::test_support::signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     let other = bob.restarted();
     let (alice_id, doc) = (alice.account_id(), alice.device.doc_bytes.clone());
     let mut fired = false;

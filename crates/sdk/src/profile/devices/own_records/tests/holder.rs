@@ -49,7 +49,7 @@ fn list_with_sibling(
     if standing == SiblingStanding::Revoked {
         devices.revoke(sibling).unwrap();
     }
-    crate::test_signing::device_list(
+    crate::test_support::signing::device_list(
         &RecordSigner::new(
             &person.account.identity().unwrap(),
             &person.account.identity_pq().unwrap(),

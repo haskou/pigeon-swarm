@@ -9,7 +9,7 @@ use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAut
 
 use super::{HeldData, RemovalPreview};
 use crate::profile::Profile;
-use crate::test_seed::hex;
+use crate::test_support::seed::hex;
 
 const PASSWORD: &[u8] = b"removal preview test password";
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();

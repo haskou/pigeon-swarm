@@ -62,7 +62,7 @@ fn a_key_drop_removes_the_copies_under_both_device_ids_and_leaves_every_neighbou
     assert_eq!(removed, 2);
     for (device, message) in [(&one, id(1, 0)), (&two, id(2, 0))] {
         assert!(
-            head_of_line(&profile.database, device)
+            head_of_line(&profile.database, device, |_| false)
                 .unwrap()
                 .copy
                 .is_none()

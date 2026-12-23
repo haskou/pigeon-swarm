@@ -3,7 +3,7 @@
 //! device 1, the new device 2 with a real profile, the lists that list or
 //! revoke it, and a contact that writes to it.
 
-use crate::test_seed::device_id as id;
+use crate::test_support::seed::device_id as id;
 use std::sync::Arc;
 
 use pigeon_core::{
@@ -83,7 +83,7 @@ impl Scene {
     /// A node that serves the `IdentityDoc` and no `DeviceList`.
     pub(super) async fn unlisted() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let seed = crate::test_seed::from_provisioning(SEED_TEXT).unwrap();
+        let seed = crate::test_support::seed::from_provisioning(SEED_TEXT).unwrap();
         let profile = {
             Profile::create_with_seed_as_device(
                 &directory.path().join("profile.db"),
@@ -98,7 +98,7 @@ impl Scene {
         let existing_account =
             Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let existing_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let records = crate::test_signing::first_records(
+        let records = crate::test_support::signing::first_records(
             &existing_account,
             &existing_key,
             network_ids(&[b"public".to_vec()]).unwrap(),
@@ -143,7 +143,7 @@ impl Scene {
     }
 
     fn sign(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        crate::test_signing::device_list(
+        crate::test_support::signing::device_list(
             &RecordSigner::new(
                 &account.identity().unwrap(),
                 &account.identity_pq().unwrap(),
@@ -286,7 +286,7 @@ impl Scene {
     /// The account of the seed as the new device.
     pub(super) fn new_device_account(&self) -> Account {
         Account::for_device(
-            crate::test_seed::from_provisioning(SEED_TEXT).unwrap(),
+            crate::test_support::seed::from_provisioning(SEED_TEXT).unwrap(),
             id(NEW_DEVICE),
             self.profile.signer().registration_id(),
         )
@@ -345,7 +345,7 @@ pub(super) fn contact() -> Contact {
     )
     .unwrap();
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let records = crate::test_signing::first_records(
+    let records = crate::test_support::signing::first_records(
         &account,
         &key,
         network_ids(&[b"public".to_vec()]).unwrap(),

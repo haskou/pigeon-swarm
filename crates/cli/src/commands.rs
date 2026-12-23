@@ -1066,6 +1066,78 @@ mod tests {
         assert!(!notes.contains(TRUST_UNREADABLE_WARNING));
     }
 
+    /// `viewer`'s profile with `contact` as an account it only looked up, never accepted.
+    fn having_looked_up(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> Profile {
+        let (profile, contact_id) = (open(viewer), account_id_of(contact));
+        let records = open(contact)
+            .published_records(&contact_id)
+            .unwrap()
+            .unwrap();
+        let (doc, list) = records.records_to_hand_out().unwrap();
+        profile.accept_contact(&contact_id, doc, list).unwrap();
+        assert!(!profile.is_correspondent(&contact_id).unwrap());
+        profile
+    }
+
+    /// The refusal of an account that was marked changed before the user accepted it: one line,
+    /// which `main` prints before it exits with code 1, and which names the way out.
+    fn assert_names_the_way_out(refused: &Result<(), CommandError>) {
+        let Err(error) = refused else {
+            panic!("the account is marked changed")
+        };
+        assert!(
+            matches!(
+                error,
+                CommandError::Sdk(pigeon_sdk::error::SdkError::ChangedIdentityNotAccepted)
+            ),
+            "{error}"
+        );
+        let lines = crate::failure::lines(error);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("compare its safety number") && lines[0].contains("reconfirm it"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn send_and_add_contact_of_an_account_changed_before_it_was_accepted_go_on_after_reconfirm() {
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let (card, recipient_id) = (card_of(&recipient), account_id_of(&recipient));
+        let profile = having_looked_up(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+
+        let (send_refused, notes) = sent(&sender, profile, &card);
+        let (add_refused, output) = add(&sender, &card);
+
+        assert_names_the_way_out(&send_refused);
+        assert_eq!(notes, "", "no warning after the refusal");
+        assert_names_the_way_out(&add_refused);
+        assert_eq!(output, "", "no number of an account that was not added");
+        let profile = open(&sender);
+        assert!(!profile.is_correspondent(&recipient_id).unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&sender, card_file(&directory, &card));
+        let number = number_between(&sender, &recipient);
+
+        reconfirm(&args, &profile, number.digits().as_bytes(), &mut Vec::new()).unwrap();
+        let (went, notes) = sent(&sender, profile, &card);
+        let (added, output) = add(&sender, &card);
+
+        assert!(went.is_ok(), "{went:?}");
+        assert_eq!(notes, "");
+        added.unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: verified\nsafety number: {number}\n")
+        );
+        assert!(open(&sender).is_correspondent(&recipient_id).unwrap());
+    }
+
     #[test]
     fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
         let sender = crate::notice_support::account_with_one_device();

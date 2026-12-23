@@ -12,6 +12,8 @@ use crate::port::chat::{ChatEvent, ContactsPort, ListFault, MessageText, Session
 use crate::port::doubles::block_on;
 use crate::test_probes::implements;
 
+mod removal_while_open;
+
 /// The values of a profile with no settings file.
 fn library() -> LibrarySettings {
     LibrarySettings::defaults().expect("the defaults are taken")

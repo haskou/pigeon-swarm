@@ -149,12 +149,18 @@ struct Device {
     seed_text: String,
 }
 
+/// The environment of the profiles this test makes in process: the one of the
+/// default entries, at the product cost, without a key store.
+fn product_cost_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().without_key_store()
+}
+
 impl Device {
     /// Opens the profile at `path` the way every start after the first does:
     /// the password alone.
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile =
-            Profile::open_existing_in(path, password.as_bytes(), &ProfileEnvironment::for_open())
+            Profile::open_existing_in(path, password.as_bytes(), &product_cost_environment())
                 .expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
         let account_id = handle.account_id().unwrap();
@@ -173,7 +179,9 @@ impl Device {
 async fn first_device(path: &Path, password: &str, node_address: &str) -> Device {
     let (confirmed, seed_text) = confirm_new_identity();
     let seed_text = seed_text.canonical;
-    let mut identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
+    let mut identity = confirmed
+        .open_profile_in(path, password.as_bytes(), &product_cost_environment())
+        .unwrap();
     identity
         .publish(
             &crate::support::connector(),
@@ -806,7 +814,11 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     let flow = Flow::start().await;
     let (mut linking, code_text) = flow.invite().await;
     let existing_mailbox = flow.scan_and_provision(&mut linking, &code_text).await;
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(
+        NEW_DEVICE_PASSWORD,
+        ProfileEnvironment::system().without_key_store(),
+    )
+    .unwrap();
     flow.reply(&mut linking, &drafter).await;
     flow.existing_lists_the_new_device(&existing_mailbox).await;
     let new_device_path = flow.activate_and_publish(&mut linking, &drafter).await;

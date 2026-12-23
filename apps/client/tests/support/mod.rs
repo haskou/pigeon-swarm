@@ -21,6 +21,7 @@ use pigeon_client::port::first_run::{
     ProfileStart, ProtectRefusal, UsernameText,
 };
 use pigeon_client::secret::SecretText;
+use pigeon_test_support::login_keychain;
 
 /// The password of the profiles these tests make.
 pub const PASSWORD: &str = "four random words typed here";
@@ -148,6 +149,10 @@ pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
 /// As [`create`], and gives the seed too, for a test that restores the
 /// account. It is never printed.
 fn create_with_seed(first_run: &SdkFirstRunBackend, node: &str) -> (NodeAddress, SecretText) {
+    assert!(
+        !login_keychain::is_the_key_store_of(std::env::consts::OS),
+        "this test would make an item in the login keychain: run flow F34, which runs in a container"
+    );
     assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
     let node = use_node(first_run, node);
     let password = || SecretText::from_field(PASSWORD.to_owned());

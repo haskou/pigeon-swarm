@@ -10,7 +10,7 @@
 //! the tests that need a second round use [`MULTI_ROUND`].
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
-use crate::test_signing::listing_grant;
+use crate::test_support::signing::listing_grant;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};

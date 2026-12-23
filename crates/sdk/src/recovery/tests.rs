@@ -40,8 +40,9 @@ use crate::{
     scripted::OneNode,
 };
 
-const SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_a());
-const OTHER_SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_b());
+const SEED: &str = crate::test_support::seed::mother_text(pigeon_crypto::mothers::provisioning_a());
+const OTHER_SEED: &str =
+    crate::test_support::seed::mother_text(pigeon_crypto::mothers::provisioning_b());
 /// The suffix of the key file beside the database (ADR 0008 section 2.10).
 const KEY_FILE: &str = ".rootkey";
 
@@ -65,7 +66,7 @@ fn id(value: u8) -> DeviceId {
 /// lists one device under each of `ids`.
 fn records(seed: &str, version: u64, ids: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let account = account_of(seed);
-    let first = crate::test_signing::first_records(
+    let first = crate::test_support::signing::first_records(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -87,7 +88,7 @@ fn list_of(account: &Account, version: u64, ids: &[u8]) -> Vec<u8> {
     }
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
-    crate::test_signing::device_list(
+    crate::test_support::signing::device_list(
         &RecordSigner::new(&identity, &identity_pq).unwrap(),
         version,
         &devices,
@@ -174,7 +175,7 @@ async fn the_identity_of_another_account_is_not_taken_for_the_one_asked() {
 #[tokio::test]
 async fn a_document_signed_with_a_post_quantum_key_other_than_the_seeds_is_refused() {
     let account = account_of(SEED);
-    let foreign = crate::test_seed::from_provisioning(OTHER_SEED.as_bytes()).unwrap();
+    let foreign = crate::test_support::seed::from_provisioning(OTHER_SEED.as_bytes()).unwrap();
     let identity = account.identity().unwrap();
     let foreign_pq = foreign.identity_pq().unwrap();
     let doc = RecordSigner::conflicting_identity_doc_for_tests(

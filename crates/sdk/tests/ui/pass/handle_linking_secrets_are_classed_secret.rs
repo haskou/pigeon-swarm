@@ -16,6 +16,7 @@ mod handle {
 
 handle::wire::wire_secret!(pigeon_sdk::GatePassword);
 handle::wire::wire_secret!(pigeon_sdk::LinkingCodeText);
+handle::wire::wire_secret!(pigeon_sdk::NewPassword);
 
 fn field(
     _password: handle::wire::Slot<pigeon_sdk::GatePassword>,

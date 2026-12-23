@@ -27,7 +27,7 @@ use crate::{
 
 /// The account of a seed other than the one the tests link.
 fn account_of(seed_text: &[u8; 64]) -> AccountId {
-    let seed = crate::test_seed::from_provisioning(seed_text).expect("a canonical seed");
+    let seed = crate::test_support::seed::from_provisioning(seed_text).expect("a canonical seed");
     activation_account_of(&seed)
 }
 

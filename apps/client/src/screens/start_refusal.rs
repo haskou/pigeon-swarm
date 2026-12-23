@@ -25,6 +25,8 @@ fn sentence(words: &Texts, notice: RefusalNotice) -> Vec<Part> {
         RefusalNotice::InUse(path) => (key::IN_USE, path),
         RefusalNotice::LockBroken(path) => (key::LOCK_BROKEN, path),
         RefusalNotice::NotPrivate(path) => (key::NOT_PRIVATE, path),
+        RefusalNotice::SecondName(path) => (key::SECOND_NAME, path),
+        RefusalNotice::Leftover(path) => (key::LEFTOVER, path),
         RefusalNotice::LinkOrFile(path) => (key::LINK_OR_FILE, path),
         RefusalNotice::NoAccess(path) => (key::NO_ACCESS, path),
         RefusalNotice::NoBase => return vec![Part::Words(words.plain(key::NO_BASE))],

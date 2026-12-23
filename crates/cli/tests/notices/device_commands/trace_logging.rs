@@ -19,6 +19,7 @@ use std::{
 };
 
 use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_test_support::login_keychain;
 
 use crate::{
     kdf_slots::exclusive_memory_lock,
@@ -97,6 +98,10 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<i32> {
 /// user types it (the password, then the group the command asks for), with
 /// `RUST_LOG=log`.
 fn create_identity(profile: &Path, address: &str, log: &str) -> CreatedRun {
+    assert!(
+        !login_keychain::is_the_key_store_of(std::env::consts::OS),
+        "this program would make an item in the login keychain: end the test before"
+    );
     let _slot = exclusive_memory_lock();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
         .env_remove("SSLKEYLOGFILE")
@@ -154,6 +159,10 @@ fn create_identity(profile: &Path, address: &str, log: &str) -> CreatedRun {
 /// check would read a log that proves nothing), a password or seed in the log.
 #[test]
 fn create_identity_with_every_target_at_trace_ends_and_prints_no_password_or_seed() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
     let (node, address) = identity_node_with(&[]);
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");

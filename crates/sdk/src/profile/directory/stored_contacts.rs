@@ -9,7 +9,6 @@ use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
-    correspondents,
     database::Transaction,
     error::{ContactError, StoreError},
     kept_nodes as stored_kept_nodes,
@@ -26,6 +25,7 @@ use crate::{
     error::{SdkError, StoreCause},
 };
 
+pub(in crate::profile) mod accept;
 mod kept_nodes;
 
 /// The writes of a caller that go in the transaction of the contact they belong to, given that
@@ -33,7 +33,7 @@ mod kept_nodes;
 type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>, &StoredContact) -> Result<(), StoreError>;
 
 /// A contact as the store holds it and as the SDK reads it back.
-pub(in crate::profile) struct ReadContact {
+pub(crate) struct ReadContact {
     /// The record exactly as stored (the `expected` of the next compare-and-swap).
     record: ContactRecord,
     /// The contact, both records verified again.
@@ -44,6 +44,16 @@ impl ReadContact {
     /// The record exactly as stored.
     pub(in crate::profile) const fn record(&self) -> &ContactRecord {
         &self.record
+    }
+
+    /// The contact, both records verified again.
+    pub(crate) const fn contact(&self) -> &StoredContact {
+        &self.contact
+    }
+
+    /// The contact alone, for a caller that commits nothing on it.
+    pub(crate) fn into_contact(self) -> StoredContact {
+        self.contact
     }
 }
 
@@ -276,24 +286,18 @@ impl Profile {
             .map(|stored| stored.contact)
     }
 
-    /// As [`Profile::accept_contact_answers`] for records of `source`, returning
-    /// the contact with the record it was stored as (or read as, when the answers
-    /// taught nothing and nothing was written): the basis of the compare-and-swap
-    /// of a send that decides on the contact it just settled.
-    pub(in crate::profile) fn accept_answers_into_basis(
-        &self,
-        source: Source,
-        account_id: &AccountId,
-        answers: &[(&[u8], &[u8])],
-    ) -> Result<ReadContact, SdkError> {
-        self.settle_answers(source, account_id, answers, None, None)
-    }
-
     /// Adds the contact the answers of a card's nodes prove: as
-    /// [`Profile::accept_contact_answers`], and `account_id` joins the accepted
-    /// correspondents (ADR 0021 section 2.5) in the **same** transaction, only
-    /// when the fold reports no refusal (point 6.1). Inside this crate only.
-    /// Errors: as there; `CorrespondentMalformed` writes nothing.
+    /// [`Profile::accept_contact_answers`], and then `account_id` joins the
+    /// accepted correspondents (ADR 0021 section 2.5) in a transaction of its
+    /// own ([`Profile::accept_on`]), only when the fold reports no refusal
+    /// (point 6.1) and the account is not marked changed. What the answers
+    /// taught, a mark included, stays stored when the account is not accepted.
+    /// Inside this crate only.
+    ///
+    /// # Errors
+    /// As there, and those of [`Profile::accept_on`];
+    /// `ChangedIdentityNotAccepted` also when the answers were refused and
+    /// brought the mark.
     pub(crate) fn add_contact_from_answers(
         &self,
         account_id: &AccountId,
@@ -304,9 +308,9 @@ impl Profile {
 
     /// As [`Profile::add_contact_from_answers`] for the account of an entry a username lookup
     /// found: the contact is also labelled with `username`, the name of that entry, in the same
-    /// write (a held contact is written again only when its label differs). A refused add stores
-    /// no label. The label is not an identity: the account is the one the answers prove. An entry
-    /// names no node, so the nodes kept with the contact are deleted with that write.
+    /// write that makes it a correspondent. A refused add stores no label. The label is not an
+    /// identity: the account is the one the answers prove. An entry names no node, so the nodes
+    /// kept with the contact are deleted with that write.
     pub(crate) fn add_contact_from_entry_answers(
         &self,
         account_id: &AccountId,
@@ -318,8 +322,8 @@ impl Profile {
         })
     }
 
-    /// The body of every add: the contact, its correspondent record and the writes of `also` in
-    /// one transaction.
+    /// The body of every add: the contact with what the answers taught of it, then its
+    /// correspondent record, its label and the writes of `also` in one transaction.
     fn add_contact_answered(
         &self,
         account_id: &AccountId,
@@ -327,18 +331,10 @@ impl Profile {
         username: Option<&HandleName>,
         also: TransactionWrites<'_>,
     ) -> Result<StoredContact, SdkError> {
-        let add_correspondent = |writes: &Transaction<'_>, contact: &StoredContact| {
-            correspondents::add_in(writes, account_id)?;
-            also(writes, contact)
-        };
-        self.settle_answers(
-            Source::Served,
-            account_id,
-            answers,
-            Some(&add_correspondent),
-            username,
-        )
-        .map(|stored| stored.contact)
+        let basis = self
+            .accept_answers_into_basis(Source::Served, account_id, answers)
+            .map_err(|refused| self.refusal_of_records(account_id, refused))?;
+        self.accept_on(basis, username, also)
     }
 
     /// The username of the contact `account_id`, read from the contact record with no signature
@@ -355,18 +351,19 @@ impl Profile {
             .and_then(|record| record.username().cloned()))
     }
 
-    /// The decision and the store behind both: folds `answers`, stores what
-    /// they taught in one compare-and-swap and, when `when_accepted` is given
-    /// and none was refused, makes its writes in that transaction; a lost swap
+    /// The decision and the store behind every acceptance of records, as
+    /// [`Profile::accept_contact_answers`] for records of `source`: folds
+    /// `answers` and stores what they taught in one compare-and-swap; a lost swap
     /// decides again (`SWAP_ROUNDS`). A proved identity change
-    /// (`contacts::conflict`) is marked on every exit.
-    fn settle_answers(
+    /// (`contacts::conflict`) is marked on every exit. Returns the contact with
+    /// the record it was stored as (or read as, when the answers taught nothing
+    /// and nothing was written): the basis of the compare-and-swap of a send or an
+    /// add that decides on the contact it just settled.
+    pub(in crate::profile) fn accept_answers_into_basis(
         &self,
         source: Source,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
-        when_accepted: Option<TransactionWrites<'_>>,
-        username: Option<&HandleName>,
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
@@ -386,36 +383,20 @@ impl Profile {
                     Err(other) => return Err(other.into()),
                 },
             };
-            // A held contact that the answers leave as it is, added again by another username, is
-            // written with the new label.
-            let folded = match (folded, held.and_then(|held| held.relabelled_by(username))) {
-                (Folded::Unchanged, Some(contact)) => Folded::Changed {
-                    contact: Box::new(contact),
-                    refusal: None,
-                },
-                (folded, _) => folded,
-            };
             let (contact, refusal) = match folded {
                 Folded::Changed { contact, refusal } => {
                     let contact = match &deleted {
                         Some(deleted) => contact.with_deleted_revocations(deleted)?,
                         None => *contact,
                     };
-                    // A refused add keeps no label: only what the answers taught is stored.
-                    let label = username.filter(|_| refusal.is_none());
-                    (Box::new(contact.labelled(label)), refusal)
+                    (Box::new(contact), refusal)
                 }
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
-                    if when_accepted.is_none() && change.is_none() {
+                    if change.is_none() {
                         return Ok(basis);
                     }
-                    let writes = |transaction: &Transaction<'_>| {
-                        when_accepted
-                            .map_or(Ok(()), |writes| writes(transaction, &basis.contact))?;
-                        mark(transaction)
-                    };
-                    match self.commit_on_unchanged_contact(&basis, writes) {
+                    match self.commit_on_unchanged_contact(&basis, mark) {
                         Ok(()) => return Ok(basis),
                         Err(SdkError::Store(StoreCause(StoreError::Contact(
                             ContactError::ContactChanged | ContactError::TrustChanged,
@@ -428,13 +409,8 @@ impl Profile {
             };
             before_fold_store();
             // What the answers taught is stored first, then the refusal is
-            // reported (ADR 0011 section 2.6, merge list, point 6.1); a refusal
-            // also keeps the writes of `when_accepted` out of the transaction.
-            let writes = when_accepted.filter(|_| refusal.is_none());
-            let stored = self.store_contact_with(account_id, read.as_ref(), &contact, |tx| {
-                writes.map_or(Ok(()), |writes| writes(tx, &contact))?;
-                mark(tx)
-            });
+            // reported (ADR 0011 section 2.6, merge list, point 6.1).
+            let stored = self.store_contact_with(account_id, read.as_ref(), &contact, mark);
             return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
                 Err(SdkError::Store(StoreCause(StoreError::Contact(
@@ -462,4 +438,4 @@ fn before_fold_store() {
 const fn before_fold_store() {}
 
 #[cfg(test)]
-mod tests;
+pub(in crate::profile) mod tests;

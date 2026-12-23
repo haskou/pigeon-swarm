@@ -12,6 +12,7 @@ use pigeon_core::outbox::state::Trigger;
 use pigeon_store::history;
 
 use super::{
+    outbox_paths::PostMode,
     outbox_resend::refusal,
     pending_scene::{Kept, parties, start},
     *,
@@ -270,6 +271,33 @@ async fn an_awaiting_copy_past_the_age_limit_of_its_text_holds_no_row_and_a_cloc
         Some(DeliveryState::Sent),
         "the prune ends no copy"
     );
+}
+
+#[tokio::test]
+async fn a_new_open_deletes_the_old_rows_although_its_node_refuses_every_read_of_the_mailbox() {
+    let clock = start();
+    let (mut alice, bob, node) = parties(&clock).await;
+    let parts = (node.mesh.clone(), std::sync::Arc::clone(&node.directory));
+    {
+        let _run = Kept::stored(&alice, &bob, node, clock.clone()).await;
+        alice
+            .profile
+            .set_history_retention(Some(setting(100)))
+            .unwrap();
+        fill(&alice, &bob, 150);
+    }
+    alice.restart();
+    let node = super::history::OneNode {
+        mesh: parts.0,
+        directory: parts.1,
+    };
+    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    run.post.set_mode(PostMode::Refuses);
+
+    assert!(run.inbox.poll().await.unwrap().is_none());
+
+    assert!(run.inbox.last_mailbox_error().is_some());
+    assert_eq!(rows(&alice, &bob), 100);
 }
 
 #[tokio::test]

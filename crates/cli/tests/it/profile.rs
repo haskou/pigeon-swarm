@@ -48,8 +48,13 @@ const MISSING_CARD: &str = "/nonexistent/missing-profile-case.card";
 /// `create-identity` and `recover` leave it (the seed kept sealed in it), and
 /// closes it.
 fn made_profile(profile: &Path) {
-    let opened =
-        pigeon_sdk::Profile::open_or_create(profile, PASSWORD.as_bytes(), SEED.as_bytes()).unwrap();
+    let opened = pigeon_sdk::Profile::open_or_create_in(
+        profile,
+        PASSWORD.as_bytes(),
+        SEED.as_bytes(),
+        &pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store(),
+    )
+    .unwrap();
     drop(opened);
 }
 
@@ -332,7 +337,7 @@ fn create_identity_refuses_an_existing_profile_before_it_shows_a_seed() {
 const KDF_HEADER_OFFSET: usize = 1 + 4;
 
 /// The mode byte of a password-only wrap, at offset 2 of the key file: the
-/// test machine has no session bus, so the profiles here are on tier T2.
+/// profiles here are made without a key store, so they are on tier T2.
 const MODE_PASSWORD_ONLY: u8 = 0x03;
 
 /// `alg`, `version`, `m` in KiB, `t` and `p` of the stored KDF header of the
@@ -361,10 +366,11 @@ fn a_profile_made_by_the_binary_carries_the_production_floor_header() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile.db");
     drop(
-        pigeon_sdk::Profile::open_or_create(
+        pigeon_sdk::Profile::open_or_create_in(
             &profile,
             PASSWORD.as_bytes(),
             pigeon_crypto::mothers::provisioning_a(),
+            &pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store(),
         )
         .unwrap(),
     );

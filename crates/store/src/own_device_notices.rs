@@ -31,7 +31,7 @@ use crate::error::{OwnDeviceError, StoreError};
 mod codec;
 mod stored;
 
-use self::codec::{MAX_NOTICES, Notices};
+use self::codec::{MAX_NOTICES, Notices, RawNotice, RawNotices};
 pub use self::stored::{ChangeId, NoticeId, StoredNotice};
 
 /// The name of the observed set record.
@@ -98,26 +98,44 @@ pub fn load_own_anchor_in(
     Ok(observation_on(transaction, account_id)?.1)
 }
 
-/// Every notice, answered ones included, in ascending notice id order.
+/// Every notice, answered ones included, in ascending notice id order. Every
+/// key is checked for canonical form, each distinct key once.
 ///
 /// # Errors
 ///
-/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::BackendFault`].
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`] for a record whose layout or
+/// whose key is not canonical, [`StoreError::BackendFault`].
 pub fn notices(database: &Database) -> Result<Vec<StoredNotice>, StoreError> {
     Ok(notices_on(database)?.stored)
 }
 
 /// The notices still pending, in ascending notice id order: what the SDK
-/// reports at every unlock, before any network request (ADR 0027 section 2.4).
+/// reports when its stream is taken and lists on request (ADR 0027 section
+/// 2.4). The layout of the whole record is checked, and the key of a pending
+/// notice only, each distinct key once: a read that returns no key checks none.
 ///
 /// # Errors
 ///
 /// As [`notices`].
 pub fn pending_notices(database: &Database) -> Result<Vec<StoredNotice>, StoreError> {
-    Ok(notices(database)?
-        .into_iter()
-        .filter(|stored| stored.answer == NoticeAnswerState::Pending)
-        .collect())
+    let record = database.get(NOTICES_RECORD)?;
+    let Some(record) = record else {
+        return Ok(Vec::new());
+    };
+    Ok(RawNotices::parse(&record)?
+        .checked(RawNotice::is_pending)?
+        .stored)
+}
+
+/// Refuses a notices record whose layout is not canonical, and checks no key:
+/// what the open of a profile reads of the notices (ADR 0028 section 2.10).
+/// Nothing stored is a record that is fine.
+///
+/// # Errors
+///
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::BackendFault`].
+pub fn check_notices_layout(database: &Database) -> Result<(), StoreError> {
+    full_version_on(database).map(drop)
 }
 
 /// Commits one observation step inside `transaction`: if the stored observed
@@ -462,6 +480,16 @@ fn write(
     if written { Ok(()) } else { Err(lost) }
 }
 
+/// The version the `ObservationFull` record stores, from the layout of the
+/// record alone: no key is checked.
+fn full_version_on(reader: &impl RawRecords) -> Result<Option<u64>, StoreError> {
+    reader
+        .get(NOTICES_RECORD)?
+        .map(|record| RawNotices::parse(&record).map(|raw| raw.observation_full_version()))
+        .transpose()
+        .map(Option::flatten)
+}
+
 fn notices_on(reader: &impl RawRecords) -> Result<Notices, StoreError> {
     reader
         .get(NOTICES_RECORD)?
@@ -476,7 +504,7 @@ fn observation_on(
     reader: &impl RawRecords,
     account_id: &AccountId,
 ) -> Result<(ObservedSet, Option<OwnDeviceAnchor>), StoreError> {
-    let full_version = notices_on(reader)?.observation_full_version();
+    let full_version = full_version_on(reader)?;
     let observed = match reader.get(OBSERVED_SET_RECORD)? {
         Some(record) => ObservedSet::from_bytes(&record, account_id, full_version)
             .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?,

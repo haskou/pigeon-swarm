@@ -2,13 +2,11 @@
 //! The controls of the shell and what each one does.
 //!
 //! A control without a field is the submit button of a form with no field,
-//! so a press carries nothing and the handler reads no form data. The eight
-//! forms with a field (the search, the pasted card, the typed number, the
-//! alias of a contact, the composer, the retention, the typed node and the
-//! box of the new node) are read once, by name,
-//! through `values()`. A control of a part that is not built yet does nothing:
-//! its marker says that it is not built. The contact a row stands for is held
-//! here, in the control, never in the page.
+//! so a press carries nothing and the handler reads no form data. The forms
+//! with a field ([`FieldForm`]) are read once, by name, through `values()`. A
+//! control of a part that is not built yet does nothing: its marker says that
+//! it is not built. The contact a row stands for is held here, in the control,
+//! never in the page.
 
 use dioxus::prelude::FormData;
 
@@ -16,15 +14,18 @@ use super::forms;
 use super::profile::BIO;
 use crate::components::checkbox::TICKED;
 use crate::model::shell::{
-    Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
+    Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
-    AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, SearchText, TypedNumber,
+    AccountKey, Findable, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey,
+    SearchText, TypedNumber,
 };
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
 use crate::port::profile::{BioText, ProfileEntry};
-use crate::screens::first_run::forms::DISPLAY_NAME;
+use crate::port::username::TypedName;
+pub use crate::screens::first_run::forms::FINDABLE;
+use crate::screens::first_run::forms::{DISPLAY_NAME, USERNAME};
 use crate::text::Language;
 
 /// A control of the shell.
@@ -40,7 +41,7 @@ pub enum ShellControl {
     NewMessage,
     /// "Share my invite" on the home.
     ShareInvite,
-    /// "Publish my username" on the home.
+    /// "Publish my username" on the home and on the Account page.
     PublishUsername,
     /// "User settings" in the user menu.
     UserSettings,
@@ -96,8 +97,8 @@ pub enum ShellControl {
     Older,
     /// "Show more contacts" under the rows of the side column.
     MoreContacts,
-    /// "Try again" under the own message at a place of the history.
-    Retry(HistoryPosition),
+    /// "Try again" under a stored own message.
+    Retry(RowKey),
     /// "Try again" under the own message of a send that was not sent.
     RetryPending(SendTicket),
     /// "Delete chat history" in the details, and "Delete the history of this
@@ -161,8 +162,26 @@ pub enum ShellControl {
     ChangePicture,
     /// "Remove picture" on the form that edits the profile.
     RemovePicture,
-    /// "Change username" on the form that edits the profile.
+    /// "Change username" on the Account page and on the form that edits the
+    /// profile.
     ChangeUsername,
+    /// "Cancel" on the page of the own username.
+    UsernameCancel,
+    /// "Try again" after the own username could not be read.
+    UsernameRetry,
+    /// The safe answer of a dialog of the own username: its cross, its backdrop
+    /// and "Cancel", "Keep it published", "Close" or "Done".
+    UsernameDismiss,
+    /// "Stop publishing" or "Change username" in the question.
+    UsernameConfirm,
+    /// "Try again" after the node did not take a change of the username.
+    UsernameAgain,
+    /// "Only with my full username", when the node has no room for the name.
+    UsernameFullOnly,
+    /// "Choose another name".
+    UsernameOther,
+    /// "Take … back": the old username is published again.
+    UsernameTakeBack,
     /// The card of English on the language page.
     ChooseEnglish,
     /// The card of Spanish on the language page.
@@ -171,7 +190,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 61] = [
+    pub const FIXED: [Self; 69] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -231,6 +250,14 @@ impl ShellControl {
         Self::ChangePicture,
         Self::RemovePicture,
         Self::ChangeUsername,
+        Self::UsernameCancel,
+        Self::UsernameRetry,
+        Self::UsernameDismiss,
+        Self::UsernameConfirm,
+        Self::UsernameAgain,
+        Self::UsernameFullOnly,
+        Self::UsernameOther,
+        Self::UsernameTakeBack,
         Self::ChooseEnglish,
         Self::ChooseSpanish,
     ];
@@ -299,6 +326,14 @@ impl ShellControl {
             Self::ChangePicture => Some("shell-profile-picture"),
             Self::RemovePicture => Some("shell-profile-picture-remove"),
             Self::ChangeUsername => Some("shell-profile-username"),
+            Self::UsernameCancel => Some("shell-username-cancel"),
+            Self::UsernameRetry => Some("shell-username-retry"),
+            Self::UsernameDismiss => Some("shell-username-dismiss"),
+            Self::UsernameConfirm => Some("shell-username-confirm"),
+            Self::UsernameAgain => Some("shell-username-again"),
+            Self::UsernameFullOnly => Some("shell-username-full-only"),
+            Self::UsernameOther => Some("shell-username-other"),
+            Self::UsernameTakeBack => Some("shell-username-take-back"),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
@@ -335,6 +370,30 @@ pub enum FieldForm {
     UseNew,
     /// The form that edits the own profile: the display name and the bio.
     Profile,
+    /// The own username: the name and who can find the person by it.
+    Username,
+}
+
+/// The value a submit of the username form carries for the choice `findable`.
+#[must_use]
+pub const fn findable_value(findable: Findable) -> &'static str {
+    match findable {
+        Findable::NotPublished => "not-published",
+        Findable::FullUsernameOnly => "full-username",
+        Findable::ByName => "by-name",
+    }
+}
+
+/// The choice that a submit of the username form carried, or `None` when it
+/// carried none: no choice is ever made for the person.
+fn findable_of(sent: &str) -> Option<Findable> {
+    [
+        Findable::NotPublished,
+        Findable::FullUsernameOnly,
+        Findable::ByName,
+    ]
+    .into_iter()
+    .find(|findable| findable_value(*findable) == sent)
 }
 
 /// The name of the radio group of the retention form.
@@ -360,6 +419,7 @@ impl FieldForm {
             Self::Node => "shell-node",
             Self::UseNew => "shell-node-confirm",
             Self::Profile => "shell-profile",
+            Self::Username => "shell-username",
         }
     }
 
@@ -376,6 +436,7 @@ impl FieldForm {
             Self::Node => "node",
             Self::UseNew => "ticked",
             Self::Profile => DISPLAY_NAME,
+            Self::Username => USERNAME,
         }
     }
 }
@@ -437,7 +498,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
-        ShellControl::Retry(at) => UserEvent::RetryPressed(at),
+        ShellControl::Retry(row) => UserEvent::RetryPressed(row),
         ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
         ShellControl::EraseThis => UserEvent::EraseThisPressed,
         ShellControl::ErasePick => UserEvent::ErasePickPressed,
@@ -472,12 +533,19 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::ProfileEdit => UserEvent::ProfileEditPressed,
         ShellControl::ProfileCancel => UserEvent::ProfileCancelled,
         ShellControl::ProfileRetry => UserEvent::ProfileRetryPressed,
+        ShellControl::PublishUsername | ShellControl::ChangeUsername => UserEvent::UsernamePressed,
+        ShellControl::UsernameCancel => UserEvent::UsernameLeft,
+        ShellControl::UsernameRetry => UserEvent::UsernameRetryPressed,
+        ShellControl::UsernameDismiss => UserEvent::UsernameDismissed,
+        ShellControl::UsernameConfirm => UserEvent::UsernameConfirmed,
+        ShellControl::UsernameAgain => UserEvent::UsernameWayPressed(WayOn::Again),
+        ShellControl::UsernameFullOnly => UserEvent::UsernameWayPressed(WayOn::FullOnly),
+        ShellControl::UsernameOther => UserEvent::UsernameWayPressed(WayOn::OtherName),
+        ShellControl::UsernameTakeBack => UserEvent::UsernameWayPressed(WayOn::TakeBack),
         // A choice of language goes through the place that keeps it first:
         // `choose_language` takes it.
         ShellControl::ChooseEnglish
         | ShellControl::ChooseSpanish
-        // Not built yet: publish the username.
-        | ShellControl::PublishUsername
         // Not built yet: scan a code.
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
@@ -490,8 +558,6 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::ChangeBanner
         | ShellControl::ChangePicture
         | ShellControl::RemovePicture
-        // Not built yet: change the username.
-        | ShellControl::ChangeUsername
         // Not built yet: link a device, and remove one.
         | ShellControl::LinkDevice
         | ShellControl::RemoveDevice => return None,
@@ -559,6 +625,10 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
             name: DisplayName::typed(text),
             bio: BioText::typed(forms::take(data, BIO)),
         }),
+        FieldForm::Username => UserEvent::UsernameSubmitted {
+            typed: TypedName::new(text),
+            findable: findable_of(&forms::take(data, FINDABLE)),
+        },
     };
     apply(shell, event)
 }

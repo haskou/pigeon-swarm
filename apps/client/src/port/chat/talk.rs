@@ -2,12 +2,12 @@
 //! The calls of a conversation.
 
 use super::{
-    AccountKey, Delivery, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture,
-    SendFault, SendOutcome, SendRef,
+    AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
+    SendFault, SendOutcome, Told,
 };
 
-/// What the shell asks of a conversation: its messages, a send, and where a
-/// send is.
+/// What the shell asks of a conversation: its messages, a send, and where
+/// an own message is.
 pub trait TalkPort {
     /// One page of the conversation with the contact `account`: the newest
     /// when `older` is `None`, else the messages before `older`.
@@ -24,8 +24,8 @@ pub trait TalkPort {
         text: MessageText,
     ) -> PortFuture<Result<SendOutcome, SendFault>>;
 
-    /// The delivery state of the send `send` of this run as the runtime
-    /// holds it now, or `None` when the runtime does not follow it. It asks
-    /// the account library for nothing.
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>>;
+    /// Where the own messages `rows` to the contact `account` are now: what
+    /// the runtime holds of each it follows, and a new read of the profile for
+    /// any other. No node is asked. A closed account answers for none.
+    fn delivery(&self, account: AccountKey, rows: Vec<RowKey>) -> PortFuture<Vec<(RowKey, Told)>>;
 }

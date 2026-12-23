@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The screens of a removed device over a scripted chat backend: what they
+//! draw, what each control calls, and what they never offer.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+
+use super::{RemovedControl, RemovedScreen};
+use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::model::first_run::LockNote;
+use crate::port::chat::{
+    ChatBackend, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery, Direction,
+    HistoryFault, HistorySlice, ListFault, NotDeliveredWhy, Rest, StoredRequests, Trust,
+};
+use crate::port::doubles::chat::{
+    ChatCall, ChatDouble, ChatScript, contact, key, line, me, own_line, slice, told,
+};
+use crate::port::first_run::Tier;
+use crate::screens::shell::handlers::row_form;
+use crate::screens::shell::{ChatHandle, OffsetHandle};
+use crate::test_probes::{
+    Page, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
+    assert_takes_nothing_from_outside, catalogue, classes_of, english, escaped, has_rule_for,
+    without_comments,
+};
+use crate::text::common::words as common;
+use crate::text::notices::{seed, this_device};
+use crate::text::removed::reading as text;
+use crate::text::shell::{chat as chat_text, notice, side};
+use crate::text::{Key, Language, NoArgs};
+
+/// The screens of a removed device over a double.
+struct Run {
+    page: Page,
+    chat: Rc<ChatDouble>,
+    locked: Rc<RefCell<Vec<LockNote>>>,
+}
+
+impl Run {
+    /// The first screen, over a double that answers from `script`.
+    fn on_the_notice(script: ChatScript, language: Language) -> Self {
+        let chat = Rc::new(ChatDouble::new(script));
+        let locked = Rc::new(RefCell::new(Vec::new()));
+        let mut page = Page::open_in(catalogue().0, language, {
+            let (chat, locked) = (Rc::clone(&chat), Rc::clone(&locked));
+            move || {
+                let port: Rc<dyn ChatBackend> = chat.clone();
+                use_context_provider(|| ChatHandle(port));
+                use_context_provider(OffsetHandle::utc);
+                let locked = Rc::clone(&locked);
+                let on_locked = Callback::new(move |note| locked.borrow_mut().push(note));
+                rsx! {
+                    RemovedScreen { tier: Some(Tier::PasswordOnly), on_locked }
+                }
+            }
+        });
+        page.redraw();
+        Self { page, chat, locked }
+    }
+
+    /// The stored chats, after "Read the messages on this device".
+    fn reading(script: ChatScript) -> Self {
+        let mut run = Self::on_the_notice(script, Language::DEFAULT);
+        run.press(RemovedControl::Read);
+        run
+    }
+
+    /// The chat of the row at `place`, open.
+    fn in_chat(script: ChatScript, place: usize) -> Self {
+        Self::in_chat_in(script, place, Language::DEFAULT)
+    }
+
+    /// As [`Run::in_chat`], in `language`.
+    fn in_chat_in(script: ChatScript, place: usize, language: Language) -> Self {
+        let mut run = Self::on_the_notice(script, language);
+        run.press(RemovedControl::Read);
+        run.submit(&row_form(place));
+        run
+    }
+
+    /// Presses `control`.
+    fn press(&mut self, control: RemovedControl) {
+        self.submit(control.form().expect("a control with a form of its own"));
+    }
+
+    /// Submits the form `form`, whose submit must stop before the page
+    /// navigates, and draws what follows.
+    fn submit(&mut self, form: &str) {
+        assert!(self.page.submit(form, &[]), "{form} left the page");
+        self.page.redraw();
+    }
+
+    fn html(&self) -> String {
+        self.page.html()
+    }
+}
+
+/// The English of a message.
+fn say(key: Key<NoArgs>) -> String {
+    escaped(&english().plain(key).to_string())
+}
+
+/// A profile that stores the contacts `rows` and the history `page`.
+fn stored(rows: Vec<ContactLine>, page: HistorySlice) -> ChatScript {
+    let mut script = ChatScript::opened();
+    script.contacts = Ok(ContactPage {
+        rows,
+        unreadable: 0,
+        more: None,
+    });
+    script.page = Ok(page);
+    script
+}
+
+/// A profile with a chat with Alice, verified, and one with Bruno.
+fn with_chats() -> ChatScript {
+    let alice = ContactLine {
+        trust: Trust::Verified,
+        ..contact(1, "Alice Martin")
+    };
+    stored(
+        vec![alice, contact(2, "Bruno")],
+        slice(vec![
+            line(3, Direction::Received, "Are we still on for six?", 1_000),
+            line(4, Direction::Sent, "Yes, six is good", 2_000),
+        ]),
+    )
+}
+
+/// A profile with a chat with Alice whose one own message is in `state`. The
+/// runtime says that the app sends it again, which this app never does.
+fn with_own_message(state: Delivery) -> ChatScript {
+    stored(
+        vec![contact(1, "Alice Martin")],
+        slice(vec![own_line(0, "I can bring the dessert", told(1, state))]),
+    )
+}
+
+/// Every delivery state, and its line in English and Spanish as the page has it.
+/// A message that waits says that it is not delivered: this device never sends it.
+const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
+    (
+        Delivery::Waiting,
+        "Not delivered. <bdi>Alice Martin</bdi> may not have it.",
+        "No entregado. Puede que <bdi>Alice Martin</bdi> no lo tenga.",
+    ),
+    (
+        Delivery::Partly(Rest::Waiting),
+        "It may not have arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
+        "Puede que no haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+    ),
+    (Delivery::Sent, "Sent", "Enviado"),
+    (
+        Delivery::Partly(Rest::NoAnswer),
+        "No confirmation so far that it arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
+        "Por ahora no hay confirmación de que haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+    ),
+    (
+        Delivery::Partly(Rest::Lost),
+        "It may not have arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
+        "Puede que no haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+    ),
+    (
+        Delivery::NoAnswer,
+        "No confirmation so far. <bdi>Alice Martin</bdi> may have it.",
+        "Sin confirmación por ahora. Puede que <bdi>Alice Martin</bdi> lo tenga.",
+    ),
+    (
+        Delivery::NotKnown,
+        "It is not known whether it arrived.",
+        "No se sabe si llegó.",
+    ),
+    (
+        Delivery::NotDelivered(None),
+        "Not delivered. <bdi>Alice Martin</bdi> may not have it.",
+        "No entregado. Puede que <bdi>Alice Martin</bdi> no lo tenga.",
+    ),
+];
+
+/// Every state of the screens, by name.
+fn every_state() -> Vec<(&'static str, Run)> {
+    let requests = ChatScript {
+        requests: StoredRequests::Perhaps,
+        ..with_chats()
+    };
+    let more = ChatScript {
+        contacts: Ok(ContactPage {
+            rows: vec![contact(1, "Ada")],
+            unreadable: 2,
+            more: Some(ContactsCursor::new(1)),
+        }),
+        ..ChatScript::opened()
+    };
+    let unlisted = ChatScript {
+        contacts: Err(ListFault::Store),
+        person: None,
+        ..ChatScript::opened()
+    };
+    let unreadable = ChatScript {
+        page: Err(HistoryFault::Damaged),
+        ..with_chats()
+    };
+    vec![
+        (
+            "the notice",
+            Run::on_the_notice(with_chats(), Language::DEFAULT),
+        ),
+        ("no chat open", Run::reading(with_chats())),
+        ("requests", Run::reading(requests)),
+        ("no chats", Run::reading(ChatScript::opened())),
+        ("more contacts", Run::reading(more)),
+        ("contacts not read", Run::reading(unlisted)),
+        ("a chat", Run::in_chat(with_chats(), 0)),
+        (
+            "an empty chat",
+            Run::in_chat(stored(vec![contact(1, "Ada")], slice(Vec::new())), 0),
+        ),
+        ("a chat not read", Run::in_chat(unreadable, 0)),
+        (
+            "a message that waits",
+            Run::in_chat(with_own_message(Delivery::Waiting), 0),
+        ),
+        (
+            "a message not delivered",
+            Run::in_chat(with_own_message(Delivery::NotDelivered(None)), 0),
+        ),
+    ]
+}
+
+#[test]
+fn the_removed_screen_says_so_and_reads_nothing_before_it_is_asked() {
+    let run = Run::on_the_notice(with_chats(), Language::DEFAULT);
+    let html = run.html();
+    for key in [
+        notice::OPEN_DEVICE_REMOVED_TITLE,
+        this_device::REMOVED_TEXT,
+        this_device::READ,
+        seed::LINE,
+        side::USER_MENU_LOCK,
+    ] {
+        assert!(html.contains(&say(key)), "{html}");
+    }
+    // The heading has the focus, so a key pressed too early does nothing.
+    assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    let heading = &html[html.find("<h1").expect("a heading")..];
+    let heading = &heading[..heading.find('>').expect("its end")];
+    assert!(
+        heading.contains("tabindex=\"-1\"") && heading.contains("autofocus"),
+        "{heading}"
+    );
+    assert_eq!(run.chat.calls(), []);
+}
+
+#[test]
+fn the_button_of_the_removed_screen_opens_the_stored_chats_and_back_returns() {
+    let mut run = Run::on_the_notice(with_chats(), Language::DEFAULT);
+    run.press(RemovedControl::Read);
+    let html = run.html();
+    assert!(html.contains(&say(text::BAR)), "{html}");
+    assert!(html.contains(&say(seed::LINE)), "{html}");
+    assert!(html.contains(&say(text::PICK)), "{html}");
+    assert!(html.contains("<bdi>Alice Martin</bdi>"), "{html}");
+    assert!(html.contains("<bdi>Bruno</bdi>"), "{html}");
+    assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
+    assert!(html.contains(&say(text::STATUS)), "{html}");
+    run.press(RemovedControl::Back);
+    let html = run.html();
+    assert!(html.contains(&say(this_device::REMOVED_TEXT)), "{html}");
+    assert!(!html.contains(&say(text::BAR)), "{html}");
+}
+
+#[test]
+fn a_stored_chat_shows_its_messages_and_a_line_in_the_place_of_the_composer() {
+    let html = Run::in_chat(with_chats(), 0).html();
+    for words in ["Are we still on for six?", "Yes, six is good"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(html.contains("Verified"), "{html}");
+    assert!(
+        html.contains(&say(chat_text::SEND_DEVICE_REMOVED_TITLE)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&say(chat_text::SEND_DEVICE_REMOVED_TEXT)),
+        "{html}"
+    );
+}
+
+#[test]
+fn an_own_message_shows_where_it_is_and_promises_no_sending() {
+    let words = |html: &str, own: &str| {
+        let line = html
+            .split("<p class=\"delivery-line\">")
+            .nth(1)
+            .and_then(|rest| rest.split("</p>").next());
+        assert_eq!(line, Some(own), "{html}");
+    };
+    for (state, line_en, line_es) in DELIVERY_LINES {
+        for (language, line) in [(Language::ENGLISH, line_en), (Language::SPANISH, line_es)] {
+            let run = Run::in_chat_in(with_own_message(state), 0, language);
+            let html = run.html();
+            words(&html, line);
+            let words_of = english().in_language(language);
+            let retry = escaped(&words_of.plain(common::TRY_AGAIN).to_string());
+            assert!(!html.contains(&retry), "{state:?}: {html}");
+            for promise in ["keeps trying", "sigue intentándolo", "Waiting", "Esperando"] {
+                assert!(!html.contains(promise), "{state:?}: {html}");
+            }
+            // Nor does it name a second send.
+            for more in [
+                "delivery-why",
+                "If you send it again",
+                "Si lo envías otra vez",
+            ] {
+                assert!(!html.contains(more), "{state:?}: {html}");
+            }
+            // The page brought the state: nothing else was asked for it.
+            assert_eq!(
+                run.chat.calls().last(),
+                Some(&ChatCall::Page(key(1), None)),
+                "{state:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_message_not_delivered_says_why_when_the_profile_knows_it() {
+    let state = Delivery::NotDelivered(Some(NotDeliveredWhy::Expired));
+    let html = Run::in_chat(with_own_message(state), 0).html();
+    assert!(html.contains(&say(chat_text::WHY_EXPIRED)), "{html}");
+    assert!(html.contains("class=\"delivery failed\""), "{html}");
+}
+
+#[test]
+fn older_messages_are_read_from_the_oldest_one_shown() {
+    let mut run = Run::in_chat(with_chats(), 0);
+    run.press(RemovedControl::Older);
+    assert_eq!(
+        run.chat.calls().last(),
+        Some(&ChatCall::Page(
+            key(1),
+            Some(crate::port::doubles::chat::at(3))
+        ))
+    );
+}
+
+#[test]
+fn no_state_offers_an_action_or_a_field() {
+    // Every form of every state is a control that reads, goes back or locks: no composer,
+    // request, contact, username or linking action, and no "Try again" under a message.
+    let allowed: Vec<String> = RemovedControl::FIXED
+        .iter()
+        .filter_map(|control| control.form())
+        .map(str::to_owned)
+        .chain((0..4).map(row_form))
+        .collect();
+    for (name, run) in every_state() {
+        let html = run.html();
+        for field in ["<input", "<textarea", "contenteditable", "<select"] {
+            assert!(!html.contains(field), "{name}: {field} in {html}");
+        }
+        for form in html
+            .split("<form id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+        {
+            assert!(allowed.iter().any(|id| id == form), "{name}: {form}");
+        }
+        assert_eq!(
+            run.page.listener_kinds().into_iter().collect::<Vec<_>>(),
+            ["submit"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn no_control_calls_anything_but_a_read_of_the_profile_and_the_lock() {
+    for (name, mut run) in every_state() {
+        let forms: Vec<String> = run
+            .html()
+            .split("<form id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .map(str::to_owned)
+            .collect();
+        for form in forms {
+            if run.page.shows_id(&form) {
+                run.submit(&form);
+            }
+        }
+        for call in run.chat.calls() {
+            assert!(
+                matches!(
+                    call,
+                    ChatCall::OwnPerson
+                        | ChatCall::StoredRequests
+                        | ChatCall::Contacts(..)
+                        | ChatCall::Page(..)
+                        | ChatCall::Lock
+                ),
+                "{name}: {call:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stored_requests_are_named_only_when_there_may_be_some() {
+    for (requests, named) in [
+        (StoredRequests::None, false),
+        (StoredRequests::Perhaps, true),
+    ] {
+        let html = Run::reading(ChatScript {
+            requests,
+            ..with_chats()
+        })
+        .html();
+        assert_eq!(html.contains(&say(text::REQUESTS)), named, "{html}");
+    }
+}
+
+#[test]
+fn a_device_without_chats_says_so_and_one_whose_list_failed_does_not() {
+    let none = Run::reading(ChatScript::opened()).html();
+    assert!(none.contains(&say(text::NONE_TITLE)), "{none}");
+    assert!(none.contains(&say(text::NONE_TEXT)), "{none}");
+    let mut script = ChatScript::opened();
+    script.contacts = Err(ListFault::Store);
+    let failed = Run::reading(script).html();
+    assert!(!failed.contains(&say(text::NONE_TITLE)), "{failed}");
+    assert!(failed.contains(&say(side::CONTACTS_FAULT)), "{failed}");
+}
+
+#[test]
+fn lock_closes_the_account_and_goes_back_to_the_unlock_from_both_pages() {
+    for reading in [false, true] {
+        let mut run = Run::on_the_notice(with_chats(), Language::DEFAULT);
+        if reading {
+            run.press(RemovedControl::Read);
+        }
+        run.press(RemovedControl::Lock);
+        assert_eq!(run.chat.calls().last(), Some(&ChatCall::Lock));
+        assert_eq!(
+            *run.locked.borrow(),
+            [LockNote {
+                draft_dropped: false
+            }]
+        );
+    }
+}
+
+#[test]
+fn the_screens_speak_the_language_of_the_page() {
+    let html = Run::on_the_notice(with_chats(), Language::SPANISH).html();
+    let words = english().in_language(Language::SPANISH);
+    for key in [this_device::REMOVED_TEXT, this_device::READ, seed::LINE] {
+        assert!(
+            html.contains(&escaped(&words.plain(key).to_string())),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn a_name_and_a_message_show_a_payload_as_text() {
+    let named = |text: &str| ContactLine {
+        name: ContactName::chosen(text.to_owned()),
+        ..contact(1, "x")
+    };
+    assert_name_shows_text(|text| {
+        Run::reading(stored(vec![named(text)], HistorySlice::default())).html()
+    });
+    assert_name_shows_text(|text| {
+        Run::reading(ChatScript {
+            person: Some(me(text, "sam")),
+            ..ChatScript::opened()
+        })
+        .html()
+    });
+    assert_slot_shows_text(|text| {
+        let page = slice(vec![line(0, Direction::Received, text, 0)]);
+        Run::in_chat(stored(vec![contact(1, "x")], page), 0).html()
+    });
+}
+
+#[test]
+fn every_class_has_a_rule_and_no_state_takes_anything_from_outside() {
+    let sheet = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+        .expect("the sheet is an asset");
+    let sheet = without_comments(sheet);
+    for (name, run) in every_state() {
+        let html = run.html();
+        for class in classes_of(&html) {
+            assert!(has_rule_for(&sheet, &class), "{name}: no rule for .{class}");
+        }
+        assert_takes_nothing_from_outside(&html);
+        assert_only_user_colours(&html);
+        // The notices of every window stay.
+        assert!(html.contains("Development build"), "{name}");
+        assert!(html.contains("No hardware or system key store"), "{name}");
+    }
+}
+
+#[test]
+fn the_way_back_keeps_its_word() {
+    let html = Run::reading(with_chats()).html();
+    assert!(
+        html.contains(&format!("</svg>{}</button>", say(common::BACK))),
+        "{html}"
+    );
+}

@@ -6,6 +6,11 @@
 //! the library types it. The rules of the file are those of
 //! [`crate::model::settings`].
 //!
+//! The node list of the file is a start value for an account that keeps no
+//! node, and a list of known nodes. It is not the home of the node of the
+//! account: that is a record of the encrypted profile
+//! (`super::sdk_first_run::node`).
+//!
 //! The file is read and rewritten only through the two functions of
 //! `pigeon-platform` ([`load`], [`save_language`], [`save_node_addresses`]);
 //! the client names no file call itself.
@@ -89,8 +94,8 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
     .map_err(save_error)
 }
 
-/// Saves `node` as the entry node in the settings file of the profile folder:
-/// first in the list of node addresses. An address already listed for the same
+/// Puts `node` first in the list of node addresses of the settings file of the
+/// profile folder. An address already listed for the same
 /// name and port, whatever its node id, is replaced by it, so a name never has
 /// two ids; every other address and every other value is kept.
 ///

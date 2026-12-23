@@ -210,7 +210,7 @@ The state of each source of the client is in the table; the rows are the whole b
   on that connection: it polls until the connection is made again. An older node thus costs one failed negotiation per
   connection.
 - **A refused or denied subscribe** leaves the poll running, which still reports an unknown mailbox the way it does today
-  (the republish of the desktop client).
+  (the desktop client pauses and reads again, as after any other failed read).
 - **Fallback interval.** It is today's interval, unchanged, so that nothing gets slower than it is now when the push is not
   there: a client of this ADR is never slower than a client of the poll. It is not lowered either: the floor protects the
   node.

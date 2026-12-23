@@ -32,7 +32,7 @@ fn another() -> HandleError {
 fn rig_on_stored(double: Recording) -> Rig {
     let rig = Rig::new(double);
     if let Some(session) = rig.shared.borrow_mut().session.as_mut() {
-        session.node = stored();
+        session.node = Some(stored());
     }
     rig
 }
@@ -102,20 +102,6 @@ fn an_empty_window_of_the_own_node_ends_it_too() {
         assert!(rig.spawn(NO_TICK));
         until("the third read", || rig.count(&read()) == 3).await;
         assert_eq!(rig.answers(), [NodeAnswer::Another, NodeAnswer::Itself]);
-    });
-}
-
-#[test]
-fn a_new_inbox_that_another_node_answered_is_told() {
-    run(async {
-        let mut rig = rig_on_stored(Recording::answering(vec![Err(
-            HandleError::UnknownReceiver,
-        )]));
-        rig.double.fail_next_publish(another());
-        assert!(rig.spawn(NO_TICK));
-        until("the new inbox", || rig.count(&Call::PublishInbox) == 1).await;
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        assert_eq!(rig.answers(), [NodeAnswer::Another]);
     });
 }
 

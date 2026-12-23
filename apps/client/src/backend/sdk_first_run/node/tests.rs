@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pigeon_platform::data_dir::private_tempdir;
 use pigeon_platform::key_files::{read_settings_file, update_settings_file};
+use pigeon_sdk::HandleError;
 use pigeon_sdk::error::TransportError;
 use pigeon_sdk::node_address::{KnownNode, NodeEndpoint};
 use pigeon_sdk::port::{NodeProbe, ProbedNode};
 
-use super::{reach, save, saved};
+use super::{of_account, reach, save, saved_of};
 use crate::backend::settings;
 use crate::port::doubles::block_on;
-use crate::port::first_run::{IdOrigin, NodeEntry, NodeRefusal, ReachedNode};
+use crate::port::first_run::{
+    AccountNode, IdOrigin, NodeEntry, NodeRefusal, ReachedNode, SavedNode,
+};
 
 const ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 const OTHER_ID: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
@@ -102,15 +105,31 @@ fn listed(profile: &Profile) -> Vec<String> {
         .to_vec()
 }
 
-/// Reaches `typed` on `probe`.
+/// The node at the long address `text`, as the account keeps it.
+fn kept_at(text: &str) -> SavedNode {
+    saved_of(&KnownNode::parse(text).expect("a stored address"))
+}
+
+/// Reaches `typed` on `probe`, for an account that keeps no node.
 fn reached<P: NodeProbe>(
     probe: &P,
     profile: &Profile,
     typed: &str,
 ) -> Result<ReachedNode, NodeRefusal> {
+    reached_with(probe, profile, None, typed)
+}
+
+/// Reaches `typed` on `probe`, for an account that keeps `kept`.
+fn reached_with<P: NodeProbe>(
+    probe: &P,
+    profile: &Profile,
+    kept: Option<&SavedNode>,
+    typed: &str,
+) -> Result<ReachedNode, NodeRefusal> {
     block_on(reach(
         probe,
         &profile.dir,
+        kept,
         &NodeEntry::typed(typed.to_owned()),
     ))
 }
@@ -193,13 +212,52 @@ fn a_node_that_proves_another_id_than_the_typed_one_is_refused_with_both() {
 
 #[test]
 fn the_saved_node_at_the_same_name_and_port_must_prove_its_saved_id() {
-    let profile = profile_with(&[long(BY_NAME, ID)]);
+    let profile = profile();
+    let kept = kept_at(&long(BY_NAME, ID));
+    let reached = |id| reached_with(&answering(id), &profile, Some(&kept), NAME_AND_PORT);
 
-    let same = reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
-    let other = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect_err("refused");
+    let same = reached(ID).expect("reached");
+    let other = reached(OTHER_ID).expect_err("refused");
 
     assert_eq!(same.origin(), IdOrigin::Saved);
     assert_eq!(ids_of(&other), (ID.to_owned(), OTHER_ID.to_owned()));
+}
+
+#[test]
+fn an_id_the_file_lists_can_refuse_a_node_and_never_makes_it_the_saved_one() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    let same = reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
+    let typed = reached(&answering(ID), &profile, &long(BY_NAME, ID)).expect("reached");
+    let other = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect_err("refused");
+
+    // The person compares the whole id, or typed it.
+    assert_eq!(same.origin(), IdOrigin::Learned);
+    assert_eq!(typed.origin(), IdOrigin::Typed);
+    assert_eq!(ids_of(&other), (ID.to_owned(), OTHER_ID.to_owned()));
+}
+
+#[test]
+fn a_file_with_another_id_at_the_name_of_the_saved_node_changes_nothing() {
+    // The account keeps one id at the name; the file lists another one there.
+    let profile = profile_with(&[long(BY_NAME, OTHER_ID)]);
+    let kept = kept_at(&long(BY_NAME, ID));
+    let reached = |id| reached_with(&answering(id), &profile, Some(&kept), NAME_AND_PORT);
+
+    let own = reached(ID).expect("the saved node is taken");
+    let planted = reached(OTHER_ID).expect_err("the id of the file is refused");
+
+    assert_eq!(own.origin(), IdOrigin::Saved);
+    assert_eq!(ids_of(&planted), (ID.to_owned(), OTHER_ID.to_owned()));
+}
+
+#[test]
+fn the_saved_node_says_nothing_of_a_node_at_another_name() {
+    let kept = kept_at(&long(BY_NUMBER, OTHER_ID));
+
+    let node = reached_with(&answering(ID), &profile(), Some(&kept), NAME_AND_PORT);
+
+    assert_eq!(node.expect("reached").origin(), IdOrigin::Learned);
 }
 
 #[test]
@@ -316,11 +374,23 @@ fn the_node_that_answered_with_another_id_is_the_one_to_save_and_names_that_id()
     assert_eq!(listed(&profile)[0], long(BY_NAME, OTHER_ID));
 }
 
+/// A profile whose settings file holds `text` as it is.
+fn profile_holding(text: &'static str) -> Profile {
+    let profile = profile();
+    update_settings_file(&profile.dir, |_current| {
+        Ok::<_, ()>(text.as_bytes().to_vec())
+    })
+    .expect("planted");
+    profile
+}
+
 #[test]
-fn the_saved_node_is_the_first_of_the_file_with_its_name_port_and_whole_id() {
+fn an_account_with_no_node_gets_the_first_node_of_the_file_as_a_start_value() {
     let profile = profile_with(&[long(BY_NAME, ID), long(BY_NUMBER, OTHER_ID)]);
 
-    let node = saved(&profile.dir).expect("read").expect("a node");
+    let AccountNode::None { listed: Some(node) } = of_account(Ok(None), &profile.dir) else {
+        panic!("no start value")
+    };
 
     assert_eq!(node.address().text(), long(BY_NAME, ID));
     assert_eq!(node.name_and_port(), NAME_AND_PORT);
@@ -328,17 +398,23 @@ fn the_saved_node_is_the_first_of_the_file_with_its_name_port_and_whole_id() {
 }
 
 #[test]
-fn a_file_with_no_node_has_no_saved_node() {
-    assert_eq!(saved(&profile().dir), Ok(None));
+fn an_account_with_no_node_starts_from_nothing_when_the_file_gives_none() {
+    let damaged = profile_holding("history_page_size = 0\n");
+    let no_node = profile_holding("node_addresses = [\"not a node\"]\n");
+    for profile in [profile(), damaged, no_node] {
+        assert_eq!(
+            of_account(Ok(None), &profile.dir),
+            AccountNode::None { listed: None }
+        );
+    }
 }
 
 #[test]
-fn a_node_in_the_file_that_is_not_in_the_stored_form_is_refused() {
-    let profile = profile();
-    update_settings_file(&profile.dir, |_current| {
-        Ok::<_, ()>(b"node_addresses = [\"not a node\"]\n".to_vec())
-    })
-    .expect("planted");
+fn a_node_of_the_account_that_was_not_read_is_never_the_one_of_the_file() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
 
-    assert_eq!(saved(&profile.dir), Err(NodeRefusal::Malformed));
+    let node = of_account(Err(HandleError::Closed), &profile.dir);
+
+    assert_eq!(node, AccountNode::Unreadable);
+    assert_eq!(listed(&profile), [long(BY_NAME, ID)]);
 }

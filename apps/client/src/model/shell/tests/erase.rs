@@ -259,7 +259,7 @@ fn a_deletion_from_the_details_stays_on_the_details() {
     let effect = moved(&mut shell, user(UserEvent::EraseConfirmed));
     let op = op_of(&effect);
     let effect = moved(&mut shell, deleted(op, 2, Ok(())));
-    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
     assert!(matches!(shell.main, Main::Contact(_)));
     assert_eq!(shell.erase, None);
 }
@@ -298,20 +298,21 @@ fn a_deletion_that_worked_makes_room_so_every_notice_of_a_full_history_goes() {
 }
 
 #[test]
-fn a_deletion_forgets_the_sends_and_the_lines_of_that_chat_and_keeps_what_was_typed() {
+fn a_deletion_forgets_the_marks_and_the_lines_of_that_chat_and_keeps_what_was_typed() {
     let (shell, op) = deleting();
     let mut shell = holding(holding(shell, 1), 2);
     let before = shell.clone();
     moved(&mut shell, deleted(op, 1, Ok(())));
-    assert!(!shell.sends.contains_key(&key(1)));
-    assert!(!shell.unplaced.contains_key(&key(1)));
+    assert!(!shell.sent_again.contains_key(&key(1)));
     assert!(!shell.local.contains_key(&key(1)));
     // The text in the box and the text of the failed row are not history.
     assert_eq!(shell.composers, before.composers);
     assert_eq!(shell.pending, before.pending);
     // Nothing of the chat with Bruno goes.
-    assert_eq!(shell.sends.get(&key(2)), before.sends.get(&key(2)));
-    assert_eq!(shell.unplaced.get(&key(2)), before.unplaced.get(&key(2)));
+    assert_eq!(
+        shell.sent_again.get(&key(2)),
+        before.sent_again.get(&key(2))
+    );
     assert_eq!(shell.local.get(&key(2)), before.local.get(&key(2)));
 }
 

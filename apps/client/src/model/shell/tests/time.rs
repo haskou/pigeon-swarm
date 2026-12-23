@@ -4,9 +4,11 @@
 
 use pigeon_platform::utc_offset::UtcOffset;
 
-use crate::model::shell::time::{clock, day_line, day_number};
+use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
 use crate::test_probes::english;
+use crate::text::arguments::Date;
 use crate::text::shell::time as keys;
+use crate::text::{Language, Texts};
 
 /// The clock as the English message says it.
 fn said_clock(time_ms: u64, offset: UtcOffset) -> String {
@@ -36,6 +38,130 @@ const UTC: UtcOffset = UtcOffset::UTC;
 /// The zone `minutes` east of UTC (west when negative).
 fn zone(minutes: i32) -> UtcOffset {
     UtcOffset::from_seconds(minutes * 60).expect("a zone within 18 hours")
+}
+
+/// One day.
+const DAY: u64 = 24 * 60 * MINUTE;
+
+/// What a row says of the day of `time_ms` in the words of `texts`, when it is
+/// `now_ms`; `None` for today, which the clock says.
+fn said_row(texts: &Texts, time_ms: u64, now_ms: u64) -> Option<String> {
+    let said = match row_day(time_ms, UTC, Some(day_number(now_ms, UTC))) {
+        RowDay::Today => return None,
+        RowDay::Yesterday => texts.plain(keys::YESTERDAY),
+        RowDay::Weekday(day) => texts.words(keys::WEEKDAY_SHORT, &day),
+        RowDay::Date(day) => texts.words(keys::DATE_SHORT, &day),
+        RowDay::DateWithYear(day) => texts.words(keys::DATE_YEAR_SHORT, &day),
+    };
+    Some(said.to_string())
+}
+
+#[test]
+fn a_row_says_the_day_by_how_many_days_of_the_calendar_ago_it_was() {
+    let spanish = english().in_language(Language::SPANISH);
+    // Thursday, 12 November 2026, 12:00.
+    let noon = NOV_12_2026 + DAY / 2;
+    for (time, now, en, es) in [
+        (noon, noon, None, None),
+        (noon - DAY, noon, Some("Yesterday"), Some("Ayer")),
+        (noon - 2 * DAY, noon, Some("Tue"), Some("mar")),
+        (noon - 6 * DAY, noon, Some("Fri"), Some("vie")),
+        (noon - 7 * DAY, noon, Some("5 Nov"), Some("5 nov")),
+        // A day after today, by a clock that was wrong.
+        (noon + DAY, noon, Some("13 Nov"), Some("13 nov")),
+        (
+            noon + 60 * DAY,
+            noon,
+            Some("11 Jan 2027"),
+            Some("11 ene 2027"),
+        ),
+        // Two minutes over midnight are a day of the calendar.
+        (
+            NOV_12_2026 - MINUTE,
+            NOV_12_2026 + MINUTE,
+            Some("Yesterday"),
+            Some("Ayer"),
+        ),
+        // 30 and 20 December seen on 2 January.
+        (
+            DEC_31_2026 - DAY,
+            DEC_31_2026 + 2 * DAY,
+            Some("Wed"),
+            Some("mié"),
+        ),
+        (
+            DEC_31_2026 - 11 * DAY,
+            DEC_31_2026 + 2 * DAY,
+            Some("20 Dec 2026"),
+            Some("20 dic 2026"),
+        ),
+    ] {
+        let said = said_row(&english(), time, now);
+        assert_eq!(said.as_deref(), en, "{time} at {now}");
+        assert_eq!(
+            said_row(&spanish, time, now).as_deref(),
+            es,
+            "{time} at {now}"
+        );
+    }
+}
+
+#[test]
+fn every_short_weekday_and_month_has_the_name_of_its_place() {
+    let spanish = english().in_language(Language::SPANISH);
+    let joined = |parts: Vec<String>| parts.join(" ");
+    // Monday, 2 to Sunday, 8 November 2026, each seen three days later.
+    let monday = NOV_12_2026 - 10 * DAY;
+    let week = |texts: &Texts| {
+        joined(
+            (0..7)
+                .filter_map(|n| said_row(texts, monday + n * DAY, monday + (n + 3) * DAY))
+                .collect(),
+        )
+    };
+    assert_eq!(week(&english()), "Mon Tue Wed Thu Fri Sat Sun");
+    assert_eq!(week(&spanish), "lun mar mié jue vie sáb dom");
+    // The first day of each month of 2026, seen on 31 December, without and
+    // with its year.
+    let starts = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+        .map(|n| DEC_31_2026 - 364 * DAY + n * DAY);
+    let year = |texts: &Texts| {
+        joined(
+            starts
+                .iter()
+                .filter_map(|start| said_row(texts, *start, DEC_31_2026))
+                .collect(),
+        )
+    };
+    assert_eq!(
+        year(&english()),
+        "1 Jan 1 Feb 1 Mar 1 Apr 1 May 1 Jun 1 Jul 1 Aug 1 Sep 1 Oct 1 Nov 1 Dec"
+    );
+    assert_eq!(
+        year(&spanish),
+        "1 ene 1 feb 1 mar 1 abr 1 may 1 jun 1 jul 1 ago 1 sept 1 oct 1 nov 1 dic"
+    );
+    let next = |texts: &Texts| {
+        joined(
+            starts
+                .iter()
+                .filter_map(|start| said_row(texts, *start, DEC_31_2026 + 30 * DAY))
+                .collect(),
+        )
+    };
+    let with_year = |said: String| said.split(" 1 ").collect::<Vec<_>>().join(" 2026 1 ") + " 2026";
+    assert_eq!(next(&english()), with_year(year(&english())));
+    assert_eq!(next(&spanish), with_year(year(&spanish)));
+}
+
+#[test]
+fn a_day_beside_a_today_that_is_not_known_is_a_date_with_its_year() {
+    let date = Date {
+        day: 12,
+        month: 11,
+        year: 2026,
+    };
+    assert_eq!(row_day(NOV_12_2026, UTC, None), RowDay::DateWithYear(date));
 }
 
 #[test]

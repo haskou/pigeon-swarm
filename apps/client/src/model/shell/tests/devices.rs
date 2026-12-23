@@ -345,7 +345,7 @@ fn a_conversation_that_opens_reads_the_devices_once_after_its_first_page() {
             answer: Ok(one_line()),
         }),
     );
-    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
 }
 
 #[test]

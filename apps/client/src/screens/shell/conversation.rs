@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One conversation in the main pane ("Chat / conversation, text only",
 //! "Chat / keys changed"): the head, the messages oldest first with a line
-//! over the first message of each day, the delivery line of the own messages
-//! of this run, and the composer.
+//! over the first message of each day, the line under the own messages, and the
+//! composer.
 //!
 //! - A message is text the client did not write: drawn by
 //!   [`MessageBody`], one isolated paragraph per line, and a link in it is
@@ -27,7 +27,8 @@ use std::time::{Duration, SystemTime};
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
-use super::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
+use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
+use super::handlers::{FieldForm, ShellControl};
 use super::history::FullNotice;
 use super::parts::{LineView, PersonNote, TrustChip};
 use super::{Desk, Fixed};
@@ -38,19 +39,16 @@ use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::Line;
-use crate::model::shell::strings::chat::{
-    DELIVERED, HELD_NOTE, history_fault, not_delivered_why, send_fault,
-};
+use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, send_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
-    Composer, ComposerPhase, Conversation, Gate, LocalLine, Pending, SendTicket,
+    Composer, ComposerPhase, Conversation, Drawn, Gate, LocalLine, Mark, Pending, SendTicket,
 };
 use crate::port::chat::{
-    AccountKey, ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
+    AccountKey, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault, Trust,
 };
-use crate::screens::first_run::{NoticeBox, Unbuilt};
-use crate::text::common::words as common;
+use crate::screens::first_run::NoticeBox;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::time as time_keys;
@@ -59,9 +57,9 @@ use crate::text::{Named, UserText};
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    /// Its place in the history; `None` for a message this device could not
-    /// store.
-    pub at: Option<HistoryPosition>,
+    /// Its place in the history and its key; `None` for a message that is not
+    /// stored.
+    pub stored: Option<(HistoryPosition, RowKey)>,
     /// Who wrote it.
     pub direction: Direction,
     /// When it was stored; `None` for a message this device could not store.
@@ -73,14 +71,12 @@ pub struct Shown {
     pub first_of_day: bool,
     /// The text. `Debug` prints its length only.
     pub text: MessageText,
-    /// The delivery line under it, for an own message of this run: under
-    /// the newest own message only when it is "Sent".
-    pub delivery: Option<Delivery>,
+    /// What is said of it, for an own message.
+    pub mark: Option<Mark>,
     /// For an own message sent from this window and not stored yet: where
     /// its send is.
     pub pending: Option<PendingMark>,
-    /// A retry of this message is pending or was refused: it offers no
-    /// "Try again" of its own.
+    /// It was sent again: it offers no "Try again" of its own.
     pub retrying: bool,
 }
 
@@ -97,7 +93,8 @@ pub enum PendingMark {
 /// `own` the own colour, once the own account is known; `shown` are its
 /// messages, oldest first, each with its delivery line; `composer` is the
 /// composer the shell keeps for the contact; `awaiting` says that the contact
-/// is held by username and has not written yet; `emptied` says that the
+/// is held by username and has not written yet; `app_retries` says that the app
+/// sends the messages that wait again by itself; `emptied` says that the
 /// history of the chat was just deleted from this device; `several_devices`
 /// says that the account has two or more active devices: the messages of the
 /// others are not shown here.
@@ -111,6 +108,7 @@ pub fn ConversationView(
     composer: Composer,
     #[props(default)] emptied: bool,
     awaiting: bool,
+    app_retries: bool,
     #[props(default)] several_devices: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
@@ -119,23 +117,11 @@ pub fn ConversationView(
     let gate = chat.gate(&row);
     let retry = gate == Gate::Open;
     let held = row.is_held();
-    let chip = held
-        || matches!(
-            row.trust,
-            Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
-        );
     let empty = shown.is_empty() && !chat.loading_newest && chat.fault.is_none();
     let older = chat.older();
     rsx! {
         section { class: "conversation",
-            header { class: "chat-head",
-                Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
-                h2 { class: "chat-name",
-                    Untrusted { text: name.clone() }
-                }
-                if chip {
-                    TrustChip { trust: row.trust }
-                }
+            ChatHead { row: row.clone(),
                 button {
                     r#type: "submit",
                     class: "icon-button",
@@ -167,25 +153,74 @@ pub fn ConversationView(
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
                 }
-                for (place, one) in shown.into_iter().enumerate() {
-                    Message {
-                        key: "{place}",
-                        day: one
-                            .time_ms
-                            .filter(|_| one.first_of_day)
-                            .map(|time_ms| words.words(time_keys::DAY, &day_line(time_ms, one.offset))),
-                        writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
-                        colour: if one.direction == Direction::Sent { own } else { Some(colour) },
-                        name: name.clone(),
-                        one,
-                        retry,
-                    }
-                }
+                Messages { shown, me, own, name: name.clone(), colour, retry, app_retries }
             }
             if several_devices {
                 p { class: "chat-empty", role: "note", "{words.plain(text::OTHER_DEVICES)}" }
             }
             ComposerArea { chat, composer, row, gate, name, awaiting, emptied: emptied && empty }
+        }
+    }
+}
+
+/// The head of a conversation: the contact of `row`, the mark of its trust when
+/// it says something, and `children`, the controls of the screen.
+#[component]
+pub fn ChatHead(row: ContactLine, children: Element) -> Element {
+    let name = UserText::new(row.name.text().to_owned());
+    let colour = UserColour::of(row.account.bytes());
+    let chip = row.is_held()
+        || matches!(
+            row.trust,
+            Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
+        );
+    rsx! {
+        header { class: "chat-head",
+            Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
+            h2 { class: "chat-name",
+                Untrusted { text: name }
+            }
+            if chip {
+                TrustChip { trust: row.trust }
+            }
+            {children}
+        }
+    }
+}
+
+/// The messages `shown`, oldest first, between the person `me` of the colour
+/// `own` and the contact `name` of the colour `colour`. `retry` says whether an
+/// own message that failed may offer "Try again", `app_retries` whether the app
+/// sends the ones that wait again by itself, and `sends` whether this device
+/// can ever send one again.
+#[component]
+pub fn Messages(
+    shown: Vec<Shown>,
+    me: UserText,
+    #[props(default)] own: Option<UserColour>,
+    name: UserText,
+    colour: UserColour,
+    retry: bool,
+    app_retries: bool,
+    #[props(default = true)] sends: bool,
+) -> Element {
+    let words = texts();
+    rsx! {
+        for (place, one) in shown.into_iter().enumerate() {
+            Message {
+                key: "{place}",
+                day: one
+                    .time_ms
+                    .filter(|_| one.first_of_day)
+                    .map(|time_ms| words.words(time_keys::DAY, &day_line(time_ms, one.offset))),
+                writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
+                colour: if one.direction == Direction::Sent { own } else { Some(colour) },
+                name: name.clone(),
+                one,
+                retry,
+                app_retries,
+                sends,
+            }
         }
     }
 }
@@ -228,88 +263,71 @@ fn IntroCard(name: UserText, colour: UserColour, held: bool, awaiting: bool) -> 
     }
 }
 
-/// The messages of `chat` as the view draws them: the history oldest first,
-/// then `local`, the messages of the contact this session could not store,
-/// then `pending`, the own messages sent from this window and not stored
-/// yet, in the order they were sent. `delivery` is the delivery line of the
-/// own message at a place, and `retrying` says whether a retry of it is
-/// pending or was refused. The clock and the day of each stored message are
-/// in the local time that `offsets` gives for its instant.
+/// The messages of a chat as the view draws them: `stored`, the messages of
+/// the history, oldest first, then `local`, the messages of the contact this
+/// session could not store, then `pending`, the own messages sent from this
+/// window and not answered yet, in the order they were sent. The clock and the
+/// day of each stored message are in the local time that `offsets` gives for
+/// its instant.
 pub fn shown_of(
-    chat: &Conversation,
+    stored: &[Drawn<'_>],
     offsets: &dyn LocalOffset,
     local: &[LocalLine],
-    pending: &[&Pending],
-    delivery: impl Fn(HistoryPosition) -> Option<Delivery>,
-    retrying: impl Fn(HistoryPosition) -> bool,
+    pending: &[Pending],
 ) -> Vec<Shown> {
     let mut previous_day = None;
-    let mut shown: Vec<Shown> = chat
-        .lines
-        .values()
-        .map(|line| {
+    let mut shown: Vec<Shown> = stored
+        .iter()
+        .map(|drawn| {
+            let line = drawn.line;
             let offset = offset_at(offsets, line.time_ms);
             let day = day_number(line.time_ms, offset);
             let first_of_day = previous_day != Some(day);
             previous_day = Some(day);
             Shown {
-                at: Some(line.at),
+                stored: Some((line.at, line.row)),
                 direction: line.direction,
                 time_ms: Some(line.time_ms),
                 offset,
                 first_of_day,
                 text: line.text.clone(),
-                delivery: match line.direction {
-                    Direction::Sent => delivery(line.at),
-                    Direction::Received => None,
-                },
+                mark: drawn.mark,
                 pending: None,
-                retrying: line.direction == Direction::Sent && retrying(line.at),
+                retrying: drawn.retrying,
             }
         })
         .collect();
     shown.extend(local.iter().map(|local| Shown {
-        at: None,
-        direction: local.direction,
+        stored: None,
+        direction: Direction::Received,
         time_ms: None,
         offset: UtcOffset::UTC,
         first_of_day: false,
         text: local.text.clone(),
-        delivery: local.delivery.map(|(_, state)| state),
+        mark: None,
         pending: None,
         retrying: false,
     }));
     shown.extend(pending.iter().map(|row| Shown {
-        at: None,
+        stored: None,
         direction: Direction::Sent,
         time_ms: None,
         offset: UtcOffset::UTC,
         first_of_day: false,
         text: row.text.clone(),
-        delivery: None,
+        mark: None,
         pending: Some(match row.failed {
             Some(fault) => PendingMark::Failed(fault, row.ticket),
             None => PendingMark::Sending,
         }),
         retrying: false,
     }));
-    // "Sent" stays under the newest own message only, as for the stored ones.
-    // A pending row, refused or running, never takes it from a message that
-    // went out.
-    let newest_own = shown
-        .iter()
-        .rposition(|one| one.direction == Direction::Sent && one.pending.is_none());
-    for (place, one) in shown.iter_mut().enumerate() {
-        if one.delivery == Some(Delivery::Sent) && Some(place) != newest_own {
-            one.delivery = None;
-        }
-    }
     shown
 }
 
 /// The local UTC offset of `offsets` at the instant `time_ms` milliseconds
 /// after 1 January 1970 UTC.
-fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
+pub(super) fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
     offset_after(offsets, SystemTime::UNIX_EPOCH, time_ms)
 }
 
@@ -335,10 +353,12 @@ fn Message(
     colour: Option<UserColour>,
     name: UserText,
     retry: bool,
+    app_retries: bool,
+    sends: bool,
 ) -> Element {
     let own = one.direction == Direction::Sent;
     let class = if own { "message own" } else { "message" };
-    let retry_at = one.at.filter(|_| retry && !one.retrying);
+    let again = one.stored.filter(|_| retry && !one.retrying);
     rsx! {
         if let Some(day) = day {
             div { class: "chat-day",
@@ -355,16 +375,19 @@ fn Message(
                     }
                 }
                 MessageBody { text: UserText::new(one.text.as_text().to_owned()) }
-                if one.at.is_none() && one.pending.is_none() {
+                if one.stored.is_none() && one.pending.is_none() {
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
-                if let Some(delivery) = one.delivery {
-                    DeliveryLine { delivery, name: name.clone(), retry: retry_at }
+                if let Some(Mark::Under(state)) = one.mark {
+                    DeliveryLine { state, app_retries, name, retry: again, sends }
                 }
                 if let Some(mark) = one.pending {
-                    PendingLine { mark, name, retry }
+                    PendingLine { mark, retry }
                 }
             }
+        }
+        if one.mark == Some(Mark::NotKnownAbove) {
+            NotKnownAbove {}
         }
     }
 }
@@ -382,96 +405,6 @@ fn WriterName(writer: UserText, colour: Option<UserColour>) -> Element {
         None => rsx! {
             span { class: "message-name",
                 Untrusted { text: writer }
-            }
-        },
-    }
-}
-
-/// The delivery line under an own message. `retry` is the place of the
-/// message when "Try again" may send it again.
-#[component]
-fn DeliveryLine(delivery: Delivery, name: UserText, retry: Option<HistoryPosition>) -> Element {
-    let words = texts();
-    match delivery {
-        Delivery::Waiting => rsx! {
-            p { class: "delivery",
-                Icon { name: IconName::Clock, size: IconSize::Px13 }
-                "{words.plain(text::WAITING)}"
-            }
-        },
-        Delivery::Sent => rsx! {
-            p { class: "delivery",
-                Icon { name: IconName::Check, size: IconSize::Px13 }
-                "{words.plain(text::SENT)}"
-                // Not built yet: "Delivered", a receipt from the contact.
-                Unbuilt { part: DELIVERED }
-            }
-        },
-        Delivery::NotDelivered(why) => rsx! {
-            div { class: "delivery failed",
-                Icon { name: IconName::Alert, size: IconSize::Px14 }
-                div { class: "delivery-words",
-                    p { class: "delivery-line",
-                        LineView { line: Line::Named(text::NOT_DELIVERED), name: name.clone() }
-                    }
-                    if let Some(line) = not_delivered_why(why) {
-                        p { class: "delivery-why",
-                            LineView { line, name }
-                        }
-                    }
-                }
-                if let Some(at) = retry {
-                    RetryForm { id: retry_form(at), control: ShellControl::Retry(at) }
-                }
-            }
-        },
-    }
-}
-
-/// The "Try again" form of a refused own message: its button presses
-/// `control` and the page itself goes nowhere. `id` is the form id the
-/// tests and the page script address it by.
-#[component]
-fn RetryForm(id: String, control: ShellControl) -> Element {
-    let desk = use_context::<Desk>();
-    rsx! {
-        form {
-            id,
-            class: "action-form",
-            onsubmit: move |event: FormEvent| {
-                event.prevent_default();
-                desk.press(control);
-            },
-            Button {
-                kind: ButtonKind::Neutral,
-                label: texts().plain(common::TRY_AGAIN),
-                small: true,
-                icon: IconName::Retry,
-            }
-        }
-    }
-}
-
-/// The line under an own message not stored yet: "Sending…" while its send
-/// runs; why it was refused, and "Try again" when `retry`, once it failed.
-#[component]
-fn PendingLine(mark: PendingMark, name: UserText, retry: bool) -> Element {
-    match mark {
-        PendingMark::Sending => rsx! {
-            p { class: "delivery",
-                Icon { name: IconName::Clock, size: IconSize::Px13 }
-                "{texts().plain(text::SENDING)}"
-            }
-        },
-        PendingMark::Failed(fault, ticket) => rsx! {
-            div { class: "delivery failed",
-                NoticeBox { notice: send_fault(fault) }
-                if retry && fault.retryable() {
-                    RetryForm {
-                        id: retry_pending_form(ticket),
-                        control: ShellControl::RetryPending(ticket),
-                    }
-                }
             }
         },
     }

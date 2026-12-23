@@ -33,7 +33,7 @@ fn port(answer: PortAnswer) -> ShellEvent {
     ShellEvent::Port(answer)
 }
 
-/// The entry node the settings file names.
+/// The entry node the account keeps.
 pub(super) fn saved() -> SavedNode {
     SavedNode::new(
         node_address(STORED),
@@ -55,7 +55,7 @@ fn op_of(effect: &ShellEffect) -> Op {
     *op
 }
 
-/// The settings, opened on the Nodes page: the file is read, and the answer
+/// The settings, opened on the Nodes page: the node of the account is read, and the answer
 /// names `saved`. Gives the shell and the effect that asks the node.
 fn nodes_page(saved: Option<SavedNode>) -> (Shell, ShellEffect) {
     nodes_page_over(listed(), saved)
@@ -148,12 +148,12 @@ pub(super) fn use_typed(shell: &mut Shell, typed: &str) {
 #[test]
 fn the_page_reads_the_entry_node_and_asks_it_once_with_the_id_it_was_saved_with() {
     let (shell, ask) = nodes_page(Some(saved()));
-    let ShellEffect::ProbeNode { entry, .. } = &ask else {
+    let ShellEffect::ProbeNode { node, .. } = &ask else {
         panic!("{ask:?}");
     };
-    // The saved node is asked as the long address that names its id, so the
-    // answer of another node is told apart from no answer.
-    assert_eq!(entry.text(), STORED);
+    // The saved node is asked with its id, so the answer of another node is
+    // told apart from no answer.
+    assert_eq!(node, &saved());
     assert!(matches!(
         check_of(&shell),
         NodeCheck::Checking(op) if op == op_of(&ask)
@@ -161,14 +161,14 @@ fn the_page_reads_the_entry_node_and_asks_it_once_with_the_id_it_was_saved_with(
 }
 
 #[test]
-fn a_settings_file_with_no_node_asks_nothing() {
+fn an_account_that_keeps_no_node_asks_nothing() {
     let (shell, effect) = nodes_page(None);
     assert_eq!(effect, ShellEffect::None);
     assert_eq!(shell.nodes.entry, NodeEntryState::NoNode);
 }
 
 #[test]
-fn a_settings_file_that_cannot_be_read_says_so_and_asks_nothing() {
+fn a_kept_node_that_cannot_be_read_is_said_and_asks_nothing() {
     let mut shell = listed();
     moved(&mut shell, user(UserEvent::SettingsPressed));
     let read = moved(
@@ -305,10 +305,11 @@ fn a_typed_node_is_reached_shown_and_saved_only_when_the_person_uses_it() {
     let (mut shell, _) = nodes_page(Some(saved()));
     open_form(&mut shell);
     let reach = submit(&mut shell, "other.example.org:2049");
-    let ShellEffect::ReachNode { op, entry } = &reach else {
+    let ShellEffect::ReachNode { op, entry, kept } = &reach else {
         panic!("{reach:?}");
     };
     assert_eq!(entry.text(), "other.example.org:2049");
+    assert_eq!(kept, &Some(saved()));
     assert!(matches!(
         shell.nodes.change.as_ref().map(|form| &form.phase),
         Some(NodePhase::Checking)

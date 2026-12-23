@@ -37,6 +37,7 @@ pub mod side {
         USER_MENU_LABEL = "shell-user-menu-label";
         USER_MENU_LOCK = "shell-user-menu-lock";
         NO_OWN_NAME = "shell-side-no-own-name";
+        CHATS_FAULT = "shell-side-chats-fault";
         CONTACTS_FAULT = "shell-side-contacts-fault";
         SHOW_MORE_CONTACTS = "shell-side-show-more-contacts";
         LOADING_MORE_CONTACTS = "shell-side-loading-more-contacts";
@@ -87,7 +88,6 @@ pub mod not_built {
     use crate::text::key::group;
 
     group! {
-        PUBLISH_FLOW = "shell-not-built-publish-flow";
         SETTINGS_PAGES = "shell-not-built-settings-pages";
         PREVIEWS = "shell-not-built-previews";
         UNREADABLE_RESET = "shell-not-built-unreadable-reset";
@@ -183,12 +183,24 @@ pub mod chat {
         NOT_SAVED = "shell-chat-not-saved";
         OTHER_DEVICES = "shell-chat-other-devices";
         WAITING = "shell-chat-waiting";
+        WAITING_SHORT = "shell-chats-waiting";
+        PARTLY_WAITING_SHORT = "shell-chats-partly-waiting";
+        PARTLY_NO_ANSWER_SHORT = "shell-chats-partly-no-answer";
+        PARTLY_LOST_SHORT = "shell-chats-partly-lost";
+        NO_ANSWER_SHORT = "shell-chats-no-answer";
+        NOT_KNOWN_SHORT = "shell-chats-not-known";
+        NOT_DELIVERED_SHORT = "shell-chats-not-delivered";
+        PARTLY_WAITING(Named) = "shell-chat-partly-waiting";
+        PARTLY_NO_ANSWER(Named) = "shell-chat-partly-no-answer";
+        PARTLY_LOST(Named) = "shell-chat-partly-lost";
+        PARTLY_LOST_MORE(Named) = "shell-chat-partly-lost-more";
+        NO_ANSWER(Named) = "shell-chat-no-answer";
+        NOT_KNOWN = "shell-chat-not-known";
+        NOT_KNOWN_ABOVE = "shell-chat-not-known-above";
         SENT = "shell-chat-sent";
         SENDING = "shell-chat-sending";
         NOT_DELIVERED(Named) = "shell-chat-not-delivered";
         WHY_EXPIRED = "shell-chat-why-expired";
-        WHY_REVOKED(Named) = "shell-chat-why-revoked";
-        WHY_DEVICE_NOT_ACTIVE = "shell-chat-why-device-not-active";
         WHY_CONTACT_GONE(Named) = "shell-chat-why-contact-gone";
         WHY_ACCOUNT_SEALED(Named) = "shell-chat-why-account-sealed";
         WHY_UNACKNOWLEDGED(Named) = "shell-chat-why-unacknowledged";
@@ -209,6 +221,7 @@ pub mod chat {
         SEND_REFUSED_TEXT = "shell-chat-send-refused-text";
         SEND_OUTBOX_FULL_TITLE = "shell-chat-send-outbox-full-title";
         SEND_OUTBOX_FULL_TEXT = "shell-chat-send-outbox-full-text";
+        SEND_UNCONFIRMED_TITLE = "shell-chat-send-unconfirmed-title";
         SEND_RECORDS_TITLE = "shell-chat-send-records-title";
         NOTHING_WAS_SENT = "shell-chat-nothing-was-sent";
         SEND_OWN_TITLE = "shell-chat-send-own-title";
@@ -222,6 +235,8 @@ pub mod chat {
         SEND_EMPTY_TEXT = "shell-chat-send-empty-text";
         SEND_BUSY_TITLE = "shell-chat-send-busy-title";
         SEND_BUSY_TEXT = "shell-chat-send-busy-text";
+        SEND_NOT_KNOWN_TITLE = "shell-chat-send-not-known-title";
+        SEND_NOT_KNOWN_TEXT = "shell-chat-send-not-known-text";
     }
 }
 
@@ -326,6 +341,10 @@ pub mod time {
     group! {
         CLOCK(Clock) = "shell-time-clock";
         DAY(Day) = "shell-time-day";
+        YESTERDAY = "shell-time-yesterday";
+        WEEKDAY_SHORT(Weekday) = "shell-time-weekday-short";
+        DATE_SHORT(MonthDay) = "shell-time-date-short";
+        DATE_YEAR_SHORT(Date) = "shell-time-date-year-short";
     }
 }
 

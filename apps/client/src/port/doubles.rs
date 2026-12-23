@@ -11,11 +11,12 @@ use std::cell::RefCell;
 use std::num::NonZeroUsize;
 
 use crate::port::first_run::{
-    AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, Findability,
-    FirstRunBackend, GroupAsked, GroupCheck, IdOrigin, LowerTierChoice, NamesFault, NodeAddress,
-    NodeBackend, NodeEntry, NodeId, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet, SendAgainFault,
-    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName,
+    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, LowerTierChoice,
+    NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal, OpenAppFault, PortFuture,
+    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet,
+    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
+    UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -29,6 +30,24 @@ pub(crate) fn group(number: u8) -> GroupAsked {
 /// The account number `text`, as a backend would give it.
 pub(crate) fn account_number(text: &str) -> AccountNumber {
     AccountNumber::new(text.to_owned())
+}
+
+/// The account an unlock of a test opens: it keeps no node, and the settings
+/// file lists none.
+pub(crate) fn unlocked() -> Unlocked {
+    Unlocked {
+        account_number: account_number("0000 0000 0000 0000"),
+        tier: Tier::PasswordOnly,
+        node: AccountNode::None { listed: None },
+    }
+}
+
+/// The account an unlock of a test holds and does not open as a normal one.
+pub(crate) fn held() -> HeldAccount {
+    HeldAccount {
+        account_number: account_number("0000 0000 0000 0000"),
+        tier: Tier::PasswordOnly,
+    }
 }
 
 /// The accepted node address `text`.
@@ -74,6 +93,16 @@ pub(crate) fn reached_node(text: &str) -> ReachedNode {
     )
 }
 
+/// The node of [`reached_node`] as an account or a settings file holds it.
+pub(crate) fn saved_node(text: &str) -> SavedNode {
+    let node = reached_node(text);
+    SavedNode::new(
+        node.address().clone(),
+        node.name_and_port().to_owned(),
+        node.id().clone(),
+    )
+}
+
 /// A text with the form of a seed display, made for tests and derived from no
 /// key: group `n` is the `n`-th letter of the alphabet four times, then its
 /// check letter, the `n`-th of [`PLANTED_CHECK_LETTERS`].
@@ -104,8 +133,6 @@ pub(crate) const CHARACTER_SEVEN: CharacterPlace =
 pub(crate) struct Script {
     /// The answer of `profile_start`.
     pub(crate) start: ProfileStart,
-    /// The answer of `saved_node`: the entry node the settings file names.
-    pub(crate) saved_node: Result<Option<SavedNode>, NodeRefusal>,
     /// The refusal of `reach_node`, or `None` to reach the node typed.
     pub(crate) node: Option<NodeRefusal>,
     /// The refusal of `save_node`, or `None` to save the node.
@@ -136,6 +163,10 @@ pub(crate) struct Script {
     pub(crate) open_app: Result<(), OpenAppFault>,
     /// The answer of an unlock.
     pub(crate) unlock: Result<UnlockAnswer, UnlockFault>,
+    /// The answer of the second read of the state of this device.
+    pub(crate) state_again: Result<UnlockAnswer, UnlockFault>,
+    /// The answer of the hand-over of a removed device.
+    pub(crate) open_to_read: Result<(), OpenAppFault>,
     /// The answer of the hand-over after an unlock.
     pub(crate) open_unlocked: Result<(), OpenAppFault>,
     /// The unlock begins to improve the protection before it answers.
@@ -147,7 +178,6 @@ impl Script {
     pub(crate) fn all_good() -> Self {
         Self {
             start: ProfileStart::Fresh,
-            saved_node: Ok(None),
             node: None,
             node_save: None,
             offer: Ok(Tier::PasswordOnly),
@@ -162,10 +192,9 @@ impl Script {
             display_name: Ok(()),
             username: Ok(()),
             open_app: Ok(()),
-            unlock: Ok(UnlockAnswer::Opened(Unlocked {
-                account_number: account_number("0000 0000 0000 0000"),
-                tier: Tier::PasswordOnly,
-            })),
+            unlock: Ok(UnlockAnswer::Opened(unlocked())),
+            state_again: Ok(UnlockAnswer::Opened(unlocked())),
+            open_to_read: Ok(()),
             open_unlocked: Ok(()),
             raises: false,
         }
@@ -178,10 +207,11 @@ impl Script {
 pub(crate) enum Call {
     /// `profile_start`.
     ProfileStart,
-    /// `saved_node`.
-    SavedNode,
-    /// `reach_node` with the typed text.
+    /// `reach_node` with the typed text, for an account with no node.
     ReachNode(String),
+    /// `reach_node` with the typed text and the address of the node of the
+    /// account.
+    ReachNodeKeeping(String, String),
     /// `save_node` with the stored address of the node.
     SaveNode(String),
     /// `protection_offer`.
@@ -216,6 +246,10 @@ pub(crate) enum Call {
     Unlock(String, UnlockPolicy),
     /// `open_unlocked` with the node address.
     OpenUnlocked(String),
+    /// `read_state_again`.
+    ReadStateAgain,
+    /// `open_to_read`.
+    OpenToRead,
     /// `close_unlocked`.
     CloseUnlocked,
 }
@@ -276,13 +310,16 @@ impl ScriptedBackend {
 }
 
 impl NodeBackend for ScriptedBackend {
-    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
-        self.record(Call::SavedNode);
-        self.answer(|script| script.saved_node.clone())
-    }
-
-    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
-        self.record(Call::ReachNode(typed.text().to_owned()));
+    fn reach_node(
+        &self,
+        typed: &NodeEntry,
+        kept: Option<&SavedNode>,
+    ) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+        let text = typed.text().to_owned();
+        self.record(match kept {
+            None => Call::ReachNode(text),
+            Some(kept) => Call::ReachNodeKeeping(text, kept.address().text().to_owned()),
+        });
         let typed = typed.text().to_owned();
         self.answer(move |script| match &script.node {
             Some(refusal) => Err(refusal.clone()),
@@ -418,6 +455,16 @@ impl FirstRunBackend for ScriptedBackend {
     fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>> {
         self.record(Call::OpenUnlocked(node.text().to_owned()));
         self.answer(|script| script.open_unlocked)
+    }
+
+    fn read_state_again(&self) -> PortFuture<Result<UnlockAnswer, UnlockFault>> {
+        self.record(Call::ReadStateAgain);
+        self.answer(|script| script.state_again.clone())
+    }
+
+    fn open_to_read(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        self.record(Call::OpenToRead);
+        self.answer(|script| script.open_to_read)
     }
 
     fn close_unlocked(&self) -> PortFuture<()> {

@@ -28,8 +28,8 @@ pub mod node;
 pub mod seed;
 
 pub use node::{
-    CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend, NodeEntry,
-    NodeId, NodeRefusal, ReachedNode, SavedNode,
+    AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend,
+    NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
 pub use seed::{SeedGroup, SeedSheet, spell_group, spell_seed_group};
 
@@ -473,13 +473,33 @@ pub struct Unlocked {
     pub account_number: AccountNumber,
     /// The protection its key file has.
     pub tier: Tier,
+    /// Its node, read once from the opened account.
+    pub node: AccountNode,
+}
+
+/// The account in the folder, opened by its password on a device that is not
+/// known to belong to it. It carries no node, so none can lead anywhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAccount {
+    /// Its account number, as the account library writes it.
+    pub account_number: AccountNumber,
+    /// The protection its key file has.
+    pub tier: Tier,
 }
 
 /// What the right password found in the folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnlockAnswer {
-    /// An account that its node confirmed: it is open.
+    /// An account that its node confirmed, on a device that belongs to it: it
+    /// is open.
     Opened(Unlocked),
+    /// This device was removed from the account. The account is open on this
+    /// device and nothing of it runs: it can only be read
+    /// ([`FirstRunBackend::open_to_read`]).
+    Removed(HeldAccount),
+    /// Whether this device belongs to the account cannot be read. The account
+    /// is held and not opened ([`FirstRunBackend::read_state_again`]).
+    StateNotRead(HeldAccount),
     /// An account that is not finished: nothing of it runs.
     Unfinished {
         /// What is not finished about it.
@@ -636,11 +656,22 @@ pub trait FirstRunBackend: NodeBackend {
     /// show nothing of the password or the key.
     fn raise_started(&self) -> PortFuture<()>;
 
-    /// Hands the account that [`FirstRunBackend::unlock`] opened to the app,
-    /// with the node `node` the person named after the unlock. The library
-    /// keeps no node. On `Err` the backend still holds the account, and the
-    /// end of the backend or [`FirstRunBackend::close_unlocked`] closes it.
+    /// Hands the account that [`FirstRunBackend::unlock`] opened to the app, on
+    /// `node`: the one it keeps, or the one the person saved after the unlock.
+    /// Only an account that is [`UnlockAnswer::Opened`] goes; any other is
+    /// [`OpenAppFault::NotOpen`]. On `Err` the backend still holds the account,
+    /// until it ends or [`FirstRunBackend::close_unlocked`] closes it.
     fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>>;
+
+    /// Reads again whether this device belongs to the account that
+    /// [`FirstRunBackend::unlock`] left as [`UnlockAnswer::StateNotRead`]. It
+    /// reads the profile and asks no node.
+    fn read_state_again(&self) -> PortFuture<Result<UnlockAnswer, UnlockFault>>;
+
+    /// Hands the account of a device that is [`UnlockAnswer::Removed`] to the
+    /// app, for reading only: it goes over with no node, so nothing of the app
+    /// can reach one with it. Any other account is [`OpenAppFault::NotOpen`].
+    fn open_to_read(&self) -> PortFuture<Result<(), OpenAppFault>>;
 
     /// Closes the account that [`FirstRunBackend::unlock`] opened, and frees
     /// the lock of the profile. A backend that holds none does nothing.

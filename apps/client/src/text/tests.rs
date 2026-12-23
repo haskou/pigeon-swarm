@@ -5,6 +5,7 @@
 mod catalogue;
 mod checks;
 mod claims;
+mod delivery;
 mod fallback;
 mod forms;
 mod names;

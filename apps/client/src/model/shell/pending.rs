@@ -2,8 +2,8 @@
 //! The composer, and the own message until the answer of its send.
 //!
 //! - The own message shows at once on Enter, as a [`Pending`] row, in the order
-//!   of the sends. The answer of its send drops it for the stored row; a newest
-//!   page that shows the stored row before that answer hides it, so it never
+//!   of the sends. The answer of its send drops it for the stored message, and
+//!   until then the stored message is not drawn ([`Shell::drawn`]), so it never
 //!   shows twice. A refused send turns it into a failed row that keeps its text
 //!   and says why; nothing is dropped silently.
 //! - The composer form is rebuilt only after a submit the model took: a message
@@ -18,7 +18,7 @@ use super::conversation::{Conversation, Gate};
 use super::full::Full;
 use super::{Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
-    AccountKey, Direction, HistoryPosition, MAX_MESSAGE_BYTES, MessageText, SendFault,
+    AccountKey, HistoryPosition, MAX_MESSAGE_BYTES, MessageText, RowKey, SendFault,
 };
 
 /// The composer of the conversation with one contact. It holds no text but
@@ -40,8 +40,7 @@ pub struct Composer {
 }
 
 /// An own message sent from this window: shown at once, until the answer of
-/// its send or a newest page shows its stored row; or refused, and then kept
-/// with its text and why.
+/// its send; or refused, and then kept with its text and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     /// The ticket of its send.
@@ -50,16 +49,15 @@ pub struct Pending {
     pub origin: Origin,
     /// The text.
     pub text: MessageText,
-    /// The newest place of the conversation when it was sent: its stored row
-    /// comes after it.
+    /// The newest place of the conversation when it was sent, or the place of
+    /// the message stored last since: its stored message comes after it.
     pub after: Option<HistoryPosition>,
-    /// The conversation had read its newest page when it was sent, so
-    /// `after` says where it ended. Else no row of a page is taken for its
-    /// stored row: the answer of its send replaces it.
+    /// Whether `after` is known: the conversation had read its newest page
+    /// when it was sent. Else its stored message, when a page brings it, may
+    /// show beside it until the answer of its send.
     pub known: bool,
-    /// For a retry under a message that was not delivered: the place of that
-    /// message.
-    pub source: Option<HistoryPosition>,
+    /// For a retry under a message that was not delivered: that message.
+    pub source: Option<RowKey>,
     /// Why it was not sent; `None` while it runs.
     pub failed: Option<SendFault>,
 }
@@ -137,56 +135,21 @@ impl Shell {
         ticket
     }
 
-    /// The pending rows of `with` that show, oldest first: every failed row,
-    /// and every row that runs unless the open conversation of `with` shows
-    /// its stored row already. That row is an own row after the place the
-    /// conversation ended at when it was sent, with its text, that no send of
-    /// this run and no older pending row holds. A row sent before the first
-    /// page of its conversation was read has no such place: only the answer
-    /// of its send replaces it.
+    /// The pending rows of `with`, in the order they are drawn: every one that
+    /// runs or was refused.
     #[must_use]
-    pub fn pending_shown(&self, with: AccountKey) -> Vec<&Pending> {
-        let Some(pending) = self.pending.get(&with) else {
-            return Vec::new();
-        };
-        let chat = self.chat().filter(|chat| chat.with == with);
-        let held = self.sends.get(&with);
-        let mut taken: Vec<HistoryPosition> = Vec::new();
-        pending
-            .iter()
-            .filter(|row| {
-                if row.failed.is_some() || !row.known {
-                    return true;
-                }
-                let Some(chat) = chat else {
-                    return true;
-                };
-                let stored = chat.lines.values().find(|line| {
-                    line.direction == Direction::Sent
-                        && row.after.is_none_or(|after| line.at > after)
-                        && line.text == row.text
-                        && !held.is_some_and(|sends| sends.contains_key(&line.at))
-                        && !taken.contains(&line.at)
-                });
-                match stored {
-                    Some(line) => {
-                        taken.push(line.at);
-                        false
-                    }
-                    None => true,
-                }
-            })
-            .collect()
+    pub fn pending_of(&self, with: AccountKey) -> &[Pending] {
+        self.pending.get(&with).map_or(&[], Vec::as_slice)
     }
 
     /// This shell with a pending row of `text` to `to` kept last, sent again
-    /// from the message at `source` if any; gives the ticket of its send.
+    /// from the message `source` if any; gives the ticket of its send.
     pub(super) fn with_pending(
         &mut self,
         to: AccountKey,
         text: &MessageText,
         origin: Origin,
-        source: Option<HistoryPosition>,
+        source: Option<RowKey>,
     ) -> SendTicket {
         let ticket = self.take_ticket();
         let chat = self.chat().filter(|chat| chat.with == to);
@@ -204,24 +167,27 @@ impl Shell {
         ticket
     }
 
-    /// Whether a retry of the own message at `at` of `with` is pending, or
-    /// was refused and offers its own "Try again": the message itself then
-    /// offers none.
-    #[must_use]
-    pub fn retrying(&self, with: AccountKey, at: HistoryPosition) -> bool {
-        self.pending
-            .get(&with)
-            .is_some_and(|rows| rows.iter().any(|row| row.source == Some(at)))
-    }
-
-    /// Lets go of the pending row of `ticket` to `to`.
-    pub(super) fn drop_pending(&mut self, to: AccountKey, ticket: SendTicket) {
-        if let Some(rows) = self.pending.get_mut(&to) {
-            rows.retain(|row| row.ticket != ticket);
-            if rows.is_empty() {
-                self.pending.remove(&to);
-            }
+    /// Lets go of the pending row of `ticket` to `to`, whose message is stored
+    /// at `place`, or at a place no page could say; gives the message it was
+    /// sent again from. Sends are stored one after the other, so the stored
+    /// message of every row left comes after `place`.
+    pub(super) fn settle_pending(
+        &mut self,
+        to: AccountKey,
+        ticket: SendTicket,
+        place: Option<HistoryPosition>,
+    ) -> Option<RowKey> {
+        let rows = self.pending.get_mut(&to)?;
+        let rank = rows.iter().position(|row| row.ticket == ticket)?;
+        let source = rows.remove(rank).source;
+        for row in rows.iter_mut() {
+            row.after = row.after.max(place);
+            row.known = place.is_some();
         }
+        if rows.is_empty() {
+            self.pending.remove(&to);
+        }
+        source
     }
 }
 

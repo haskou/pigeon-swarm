@@ -343,14 +343,15 @@ impl SdkFirstRunBackend {
 }
 
 impl NodeBackend for SdkFirstRunBackend {
-    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
-        self.ask(Command::SavedNode, Err(NodeRefusal::Unreachable))
-    }
-
-    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+    fn reach_node(
+        &self,
+        typed: &NodeEntry,
+        kept: Option<&SavedNode>,
+    ) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
         let entry = typed.clone();
+        let kept = kept.cloned();
         self.ask(
-            |reply| Command::ReachNode { entry, reply },
+            |reply| Command::ReachNode { entry, kept, reply },
             Err(NodeRefusal::Unreachable),
         )
     }
@@ -514,6 +515,14 @@ impl FirstRunBackend for SdkFirstRunBackend {
             |reply| Command::OpenUnlocked { node, reply },
             Err(OpenAppFault::Unclassified),
         )
+    }
+
+    fn read_state_again(&self) -> PortFuture<Result<UnlockAnswer, UnlockFault>> {
+        self.ask(Command::ReadStateAgain, Err(UnlockFault::Unclassified))
+    }
+
+    fn open_to_read(&self) -> PortFuture<Result<(), OpenAppFault>> {
+        self.ask(Command::OpenToRead, Err(OpenAppFault::Unclassified))
     }
 
     fn close_unlocked(&self) -> PortFuture<()> {

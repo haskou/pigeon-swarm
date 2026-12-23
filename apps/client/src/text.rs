@@ -30,14 +30,17 @@ mod language;
 #[cfg(test)]
 pub(crate) mod leftovers;
 pub mod names;
+pub mod notices;
 pub mod pieces;
 #[cfg(test)]
 pub(crate) mod probe;
 pub mod profile;
+pub mod removed;
 pub mod shell;
 pub mod shown;
 pub mod spoken;
 pub mod start;
+pub mod username;
 
 #[cfg(test)]
 mod check;
@@ -60,6 +63,9 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .chain(history::GROUPS)
         .chain(profile::GROUPS)
         .chain(start::GROUPS)
+        .chain(username::GROUPS)
+        .chain(notices::GROUPS)
+        .chain(removed::GROUPS)
         .flat_map(|group| group.iter())
 }
 

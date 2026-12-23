@@ -3,8 +3,8 @@
 
 use super::{ChatCall, ChatDouble};
 use crate::port::chat::{
-    AccountKey, Delivery, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture,
-    SendFault, SendOutcome, SendRef, TalkPort,
+    AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
+    SendFault, SendOutcome, TalkPort, Told,
 };
 
 impl TalkPort for ChatDouble {
@@ -34,9 +34,9 @@ impl TalkPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
-        self.record(ChatCall::Delivery(send));
-        let answer = self.script.borrow().delivery;
+    fn delivery(&self, account: AccountKey, rows: Vec<RowKey>) -> PortFuture<Vec<(RowKey, Told)>> {
+        self.record(ChatCall::Delivery(account, rows));
+        let answer = self.script.borrow().delivery.clone();
         Box::pin(std::future::ready(answer))
     }
 }

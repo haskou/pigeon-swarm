@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings pages: the privacy page with its message history card, the
-//! language page, the Nodes page (`nodes`), the Account page (`account`) and
-//! the Devices page (`devices`).
+//! language page, the Nodes page (`nodes`), the Account page (`account`) with
+//! the page of the own username over it (`username`), and the Devices page
+//! (`devices`).
 //!
 //! Five pages exist; the other pages of the menu are one not-built marker. The
 //! privacy card shows how full the history is, and one form with the choice
@@ -20,6 +21,7 @@ use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
 use super::nodes::{NodesView, UseNewDialog, form_open};
 use super::profile::form_open as profile_form_open;
+use super::username::{UsernameDialog, UsernameView};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -34,6 +36,7 @@ use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
     Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, ProfilePage, Read, Save,
+    UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
@@ -45,6 +48,7 @@ use crate::text::history::{erase, keep, settings as page};
 use crate::text::profile::page as profile_key;
 use crate::text::shell::language as choice;
 use crate::text::shell::nodes as node_key;
+use crate::text::username::page as username_key;
 
 /// The space used from which the meter turns orange: the person is told in
 /// colour and in words that the history is nearly full.
@@ -73,6 +77,8 @@ pub struct Pages {
     pub username: OwnUsername,
     /// The own profile, for the Account page.
     pub profile: ProfilePage,
+    /// The page of the own username, over the Account page.
+    pub username_page: UsernamePage,
     /// The protection of this device, for the Devices page.
     pub tier: Option<Tier>,
 }
@@ -87,6 +93,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         number,
         username,
         profile,
+        username_page,
         tier,
     } = pages;
     let words = texts();
@@ -94,10 +101,11 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         Save::Confirming(keep) => Some(keep.rows()),
         Save::Idle | Save::Saving { .. } | Save::Saved(_) | Save::Failed(_) => None,
     };
-    let behind_dialog = settings.dialog_open(&nodes);
+    let behind_dialog = settings.dialog_open(&nodes, &username_page);
     let page = settings.page;
     let question = nodes.dialog.clone();
     let title = match settings.page {
+        Page::Account if username_page.open => words.plain(username_key::TITLE),
         Page::Account if profile_form_open(&profile) => words.plain(profile_key::EDIT_TITLE),
         Page::Account => words.plain(page::MENU_ACCOUNT),
         Page::Devices => words.plain(page::MENU_DEVICES),
@@ -120,6 +128,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             main { class: "settings-main", "inert": inert(behind_dialog),
                 h1 { class: "settings-title", "{title}" }
                 match settings.page {
+                    Page::Account if username_page.open => rsx! {
+                        UsernameView { page: username_page.clone() }
+                    },
                     Page::Account => rsx! {
                         AccountView { number, username, profile }
                     },
@@ -142,6 +153,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             }
             // Beside the page it covers, never inside it: what is inert takes
             // no press, no focus and no key.
+            if page == Page::Account {
+                UsernameDialog { page: username_page }
+            }
             if page == Page::Nodes {
                 if let Some(question) = question {
                     UseNewDialog { question }

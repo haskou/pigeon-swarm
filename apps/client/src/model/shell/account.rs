@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Account page of the settings: the account number and the own username
-//! with its state of publication.
+//! What the Account page of the settings shows of the account number and of the
+//! own username.
 //!
-//! The page is read-only and asks the port for nothing. The number is the one
-//! the first run gave the shell when the account opened, and the username is
-//! the one the account library reported for the person ([`Me`]). A username is
-//! text that a person chose, and the screen draws it as a text node only.
+//! Neither is read from the port here: the number is the one the first run gave
+//! the shell when the account opened, and the username is the one the account
+//! library holds for the person ([`Me`]). The page also reads and changes the
+//! own profile (`profile`), and it leads to the page that changes the username
+//! (`username`). A username is text that a person chose, and the screen draws
+//! it as a text node only.
 
 use crate::port::chat::{Findable, Me};
+use crate::port::username::{OwnName, Standing};
 
 /// The own username and who can find the person by it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,12 +20,7 @@ pub enum OwnUsername {
     /// The library knows no username of the account.
     NotPublished,
     /// The library knows a username, and says who can find the person by it.
-    Named {
-        /// The username, without the end that makes it unique.
-        name: String,
-        /// Who can find the person by it.
-        findable: Findable,
-    },
+    Named(OwnName),
 }
 
 /// The own username of `me`, or what is known of it while `me` is not read.
@@ -30,14 +28,18 @@ pub enum OwnUsername {
 pub fn own_username(me: Option<&Me>) -> OwnUsername {
     match me {
         None => OwnUsername::Unknown,
-        Some(Me { username: None, .. }) => OwnUsername::NotPublished,
-        Some(Me {
-            username: Some(name),
-            findable,
-            ..
-        }) => OwnUsername::Named {
-            name: name.clone(),
-            findable: *findable,
-        },
+        Some(me) => me
+            .username
+            .clone()
+            .map_or(OwnUsername::NotPublished, OwnUsername::Named),
     }
+}
+
+/// Whether the home can say that no username is published. A withdrawal the
+/// node has not confirmed is not one yet: the node can still have the name.
+#[must_use]
+pub fn none_published(me: &Me) -> bool {
+    me.username.as_ref().is_none_or(|held| {
+        held.findable == Findable::NotPublished && held.standing != Standing::Waiting
+    })
 }

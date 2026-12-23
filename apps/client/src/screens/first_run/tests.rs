@@ -30,6 +30,7 @@ use crate::port::first_run::{
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
 
+mod device_state;
 mod dialogs;
 mod language;
 mod listeners;

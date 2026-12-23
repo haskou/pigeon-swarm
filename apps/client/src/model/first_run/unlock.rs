@@ -29,18 +29,27 @@
 //! - While the library raises the cost of the key, the screen says so
 //!   ([`UnlockState::Improving`]) and nothing else changes: the answer that
 //!   follows is handled as if the notice had not come.
-//! - An opened account goes to the node step: the library keeps no node, so
-//!   the person names it before the app takes the account. After a lock the
-//!   window still holds its node, and the account goes straight to the app.
-//!   The hand-over waits on the gate in [`UnlockState::Opening`].
+//! - An opened account goes straight to the app on the node its encrypted
+//!   profile keeps, after a start and after a lock alike. Only an account that
+//!   keeps no node, or one that cannot be read, goes to the node step: the first
+//!   node the settings file lists is then in the field, and is used only after
+//!   the person checked it and chose it. The hand-over waits on the gate in
+//!   [`UnlockState::Opening`].
 //! - An account that is not finished is no fault and is not opened: it leads to
 //!   the screens of the finishing stage (`finishing::unfinished`).
+//! - The account of a device that was removed asks for no node: it goes to the
+//!   app for reading only ([`UnlockState::OpenedToRead`]). An account whose
+//!   device state cannot be read stays closed on this gate: the state is read
+//!   again, or the account is locked.
 //! - The gate that follows a lock says so ([`super::LockNote`]); the note
 //!   stays until an unlock opens the account.
 
+mod device_state;
+
 use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, strings, welcome};
 use crate::port::first_run::{
-    MemorySize, OpenAppFault, Tier, Unfinished, UnlockFault, UnlockPolicy, Unlocked,
+    AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, Tier, Unfinished,
+    UnlockFault, UnlockPolicy, Unlocked,
 };
 
 /// The unlock gate.
@@ -122,6 +131,16 @@ pub enum UnlockState {
     HandOverFailed,
     /// The app holds the open account.
     Opened,
+    /// The account opened, and whether this device belongs to it cannot be
+    /// read. The backend holds the account, and nothing of it runs.
+    StateNotRead,
+    /// The state of this device is read again.
+    ReadingState,
+    /// This device was removed from the account: the backend hands the account
+    /// to the app for reading only.
+    OpeningToRead,
+    /// The app holds the account of a removed device, for reading only.
+    OpenedToRead,
 }
 
 /// Why the last attempt of the form did not open the account.
@@ -162,6 +181,13 @@ pub enum UnlockEvent {
     /// The password is right, and the account in the folder is not finished.
     /// The protection is the one the opened account names.
     FoundUnfinished(Unfinished, Tier),
+    /// The password is right, and this device was removed from the account.
+    FoundRemoved(HeldAccount),
+    /// The password is right, and whether this device belongs to the account
+    /// cannot be read.
+    StateNotRead(HeldAccount),
+    /// "Lock Pigeon Swarm" while the state of this device cannot be read.
+    LockPressed,
     /// The backend handed the open account to the app, or could not.
     AppOpened(Result<(), OpenAppFault>),
 }
@@ -181,6 +207,9 @@ impl UnlockEvent {
             | Self::BackPressed
             | Self::Answered(_)
             | Self::FoundUnfinished(..)
+            | Self::FoundRemoved(_)
+            | Self::StateNotRead(_)
+            | Self::LockPressed
             | Self::AppOpened(_) => false,
         }
     }
@@ -231,8 +260,8 @@ impl Unlock {
         )
     }
 
-    /// `true` while the backend opens the account: the answer is what the
-    /// state waits for.
+    /// `true` while the backend opens the account or reads the state of this
+    /// device: the answer is what the state waits for.
     #[must_use]
     pub const fn awaits_an_answer(self) -> bool {
         matches!(
@@ -241,6 +270,7 @@ impl Unlock {
                 | UnlockState::UnlockingAnyway
                 | UnlockState::Improving
                 | UnlockState::ImprovingAnyway
+                | UnlockState::ReadingState
         )
     }
 
@@ -278,6 +308,13 @@ impl Unlock {
     #[must_use]
     pub const fn is_opened(self) -> bool {
         matches!(self.state, UnlockState::Opened)
+    }
+
+    /// `true` once the app holds the account of a removed device, for reading
+    /// only.
+    #[must_use]
+    pub const fn is_opened_to_read(self) -> bool {
+        matches!(self.state, UnlockState::OpenedToRead)
     }
 }
 
@@ -324,6 +361,23 @@ pub(super) fn route(stage: &Stage, session: &Session, event: UnlockEvent) -> Ste
     }
 }
 
+/// The account is open: it goes to the app on the node it keeps, or the node
+/// step asks for one.
+fn opened(unlock: Unlock, session: &Session, answer: Unlocked) -> Next {
+    let mut opened = opened_session(session, answer.account_number, answer.tier);
+    let step = match answer.node {
+        AccountNode::Kept(kept) => {
+            let address = kept.address().clone();
+            opened.node = Some(address.clone());
+            return Next::to(Stage::Unlock(unlock.at(UnlockState::Opening)), &opened)
+                .then(Effect::OpenUnlocked(address));
+        }
+        AccountNode::None { listed } => NodeStep::for_account_with_no_node(listed.as_ref()),
+        AccountNode::Unreadable => NodeStep::for_account_with_unread_node(),
+    };
+    Next::to(Stage::Node(step), &opened)
+}
+
 fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
     let to = |state| Next::to(Stage::Unlock(unlock.at(state)), session);
     match event {
@@ -344,6 +398,14 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::RetryPressed if unlock.offers_retry() => {
             Ok(to(UnlockState::Form { problem: None }))
         }
+        UnlockEvent::FoundRemoved(_) | UnlockEvent::StateNotRead(_) | UnlockEvent::LockPressed => {
+            device_state::on(unlock, session, event)
+        }
+        UnlockEvent::RetryPressed | UnlockEvent::Answered(Err(_)) | UnlockEvent::AppOpened(_)
+            if device_state::holds(unlock.state) =>
+        {
+            device_state::on(unlock, session, event)
+        }
         UnlockEvent::RaiseStarted if unlock.state == UnlockState::Unlocking => {
             Ok(to(UnlockState::Improving))
         }
@@ -353,27 +415,7 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::Answered(answer) if unlock.awaits_an_answer() => {
             let after_one_attempt = unlock.is_the_attempt_after_try_anyway();
             Ok(match answer {
-                Ok(Unlocked {
-                    account_number,
-                    tier,
-                }) => {
-                    // From here the flow shows the level the opened account
-                    // names, not the one read before the password.
-                    let mut opened = session.unlocked();
-                    opened.tier = Some(tier);
-                    opened.account_number = Some(account_number);
-                    opened.node = None;
-                    // After a lock the node of the locked window is kept, so
-                    // the account goes straight back to the app.
-                    match session.locked_node() {
-                        Some(address) => {
-                            opened.node = Some(address.clone());
-                            Next::to(Stage::Unlock(unlock.at(UnlockState::Opening)), &opened)
-                                .then(Effect::OpenUnlocked(address.clone()))
-                        }
-                        None => Next::to(Stage::Node(NodeStep::for_opened_account()), &opened),
-                    }
-                }
+                Ok(answer) => opened(unlock, session, answer),
                 // The folder holds no account: the person starts again from the welcome.
                 Err(UnlockFault::IncompleteCreation) => return Ok(welcome::interrupted(session)),
                 // Only the words change: the next submit is a checked one.
@@ -438,6 +480,17 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
     }
 }
 
+/// The session once an unlock opened the account `number`, with no node yet.
+/// From here the flow shows `tier`, the level the opened account names, and not
+/// the one read before the password.
+fn opened_session(session: &Session, number: AccountNumber, tier: Tier) -> Session {
+    let mut opened = session.unlocked();
+    opened.tier = Some(tier);
+    opened.account_number = Some(number);
+    opened.node = None;
+    opened
+}
+
 /// `true` when the state offers "Restore from seed": every state but the
 /// two that wait for the backend and the ones after the account opened.
 #[must_use]
@@ -462,6 +515,10 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::ImprovingAnyway
         | UnlockState::Opening
         | UnlockState::HandOverFailed
-        | UnlockState::Opened => false,
+        | UnlockState::Opened
+        | UnlockState::StateNotRead
+        | UnlockState::ReadingState
+        | UnlockState::OpeningToRead
+        | UnlockState::OpenedToRead => false,
     }
 }

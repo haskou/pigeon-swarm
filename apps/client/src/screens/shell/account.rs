@@ -1,28 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Account page of the settings: the own username with the state of its
-//! publication, and the account number.
+//! The Account page of the settings: the own profile, the own username with the
+//! state of its publication, and the account number.
 //!
-//! The page is read-only. The username is text a person chose and is drawn as
-//! a text node in its own isolate. The account number is read for a screen
-//! reader character by character, only when the box has the focus, with the
-//! one spelling function of the client; it is no live region.
+//! The profile is changed in the form of this page (`profile`), and the
+//! username on a page of its own (`username`); the account number never
+//! changes. The username is text a person chose and is drawn as a text node in
+//! its own isolate. The account number is read for a screen reader character by
+//! character, only when the box has the focus, with the one spelling function
+//! of the client; it is no live region.
 
 use dioxus::prelude::*;
 
-use super::nodes::chip_kind;
+use super::Fixed;
+use super::handlers::ShellControl;
 use super::profile::{EditView, ProfileHeader, form_open};
-use crate::components::chip::Chip;
+use super::username::{HeldName, UsernameChip};
+use crate::components::action::ActionButton;
+use crate::components::button::ButtonKind;
 use crate::components::code_box::CodeBox;
 use crate::components::texts::texts;
-use crate::components::untrusted::Untrusted;
 use crate::model::shell::ProfilePage;
 use crate::model::shell::account::OwnUsername;
-use crate::model::shell::strings::account::username_chip;
+use crate::model::shell::strings::profile::not_confirmed;
+use crate::model::shell::strings::username::username_chip;
 use crate::port::first_run::AccountNumber;
+use crate::screens::first_run::NoticeBox;
 use crate::screens::first_run::ready::spoken;
 use crate::text::UserText;
 use crate::text::first_run::ready as number_key;
-use crate::text::shell::account as key;
+use crate::text::profile::page as profile_key;
+use crate::text::shell::{account as key, home};
 use crate::text::spoken::SpokenWords;
 
 /// The page: the own profile, the own username, then the account number; or
@@ -38,34 +45,51 @@ pub fn AccountView(
             EditView { profile, username }
         };
     }
+    let news = not_confirmed(&profile.read);
     rsx! {
         ProfileHeader { read: profile.read }
+        if let Some(notice) = news {
+            NoticeBox { notice }
+        }
         UsernameCard { username }
         NumberCard { number }
     }
 }
 
-/// The own username and who can find the person by it. Nothing is drawn while
-/// the account is not open: nothing is known of a username then.
+/// The own username, who can find the person by it, and the way to change it.
+/// Nothing is drawn while the account is not open: nothing is known of a
+/// username then.
 #[component]
 fn UsernameCard(username: OwnUsername) -> Element {
     let words = texts();
-    let Some((tone, label)) = username_chip(&username) else {
+    let Some(chip) = username_chip(&username) else {
         return rsx! {};
     };
-    let name = match username {
-        OwnUsername::Named { name, .. } => Some(name),
+    let held = match username {
+        OwnUsername::Named(held) => Some(held),
         OwnUsername::Unknown | OwnUsername::NotPublished => None,
+    };
+    let (control, label) = if held.is_some() {
+        (ShellControl::ChangeUsername, profile_key::USERNAME_CHANGE)
+    } else {
+        (ShellControl::PublishUsername, home::PUBLISH_USERNAME)
     };
     rsx! {
         section { class: "settings-card",
             h2 { class: "settings-card-title", "{words.plain(key::HANDLE_LABEL)}" }
-            div { class: "account-handle",
-                if let Some(name) = name {
-                    span { class: "account-name", Untrusted { text: UserText::new(name) } }
-                }
-                Chip { kind: chip_kind(tone), label: words.plain(label) }
+            if let Some(held) = held {
+                HeldName { held }
             }
+            div { class: "account-handle", UsernameChip { chip } }
+            div { class: "actions",
+                ActionButton {
+                    form: control.form().unwrap_or_default(),
+                    kind: ButtonKind::Neutral,
+                    label: words.plain(label),
+                    small: true,
+                }
+            }
+            Fixed { control }
         }
     }
 }

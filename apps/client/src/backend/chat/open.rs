@@ -5,8 +5,10 @@
 //! 2. the rotation rounds that are due run to their end, before the inbox:
 //!    a round makes the new write key of the mailbox first (rule 35);
 //! 3. the inbox opens, once; a retried open keeps the inbox it has;
-//! 4. the person and the first page of the contact list are read;
-//! 5. the inbox loop and the two ticks start, once.
+//! 4. the person and the first pages of the contact list and of the chats are
+//!    read;
+//! 5. the inbox loop, the two ticks and the daily renewal of the own username
+//!    start, once.
 //!
 //! Steps 1 and 2 can be run again: a start that failed at step 3 is tried
 //! again from the top by the UI.
@@ -18,10 +20,13 @@ use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles};
 use super::super::connector;
 use super::account::Account;
 use super::calls::{base, roles_of};
+use super::chats::read_chats;
 use super::list::read_contacts;
-use super::mapping::{findable, start_fault};
-use super::session::SharedState;
-use super::{inbox, own_node, tick};
+use super::mapping::start_fault;
+use super::retry::Outbox;
+use super::session::{LastRenewal, SharedState};
+use super::timing::RENEWAL_CHECK;
+use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
     AccountKey, ContactName, ListFault, Me, NodeAnswer, StartFault, StartReport,
 };
@@ -42,11 +47,17 @@ pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFaul
     let contacts = read_contacts(shared, &handle, None, 0)
         .await
         .map_err(start_fault_of_list)?;
+    let chats = read_chats(shared, &handle, None, 0).await;
     if spawn_once(shared, &handle, &network, &roles, rid, tick::PERIOD) {
         spawn_retries(shared, &handle);
+        spawn_renewals(shared, &handle, &network, &roles, RENEWAL_CHECK);
     }
     // The answer itself says the link is up; the loop reports each change.
-    Ok(StartReport { me, contacts })
+    Ok(StartReport {
+        me,
+        contacts,
+        chats,
+    })
 }
 
 /// Steps 1 to 3: the re-check, the due rotation rounds and the inbox. Gives
@@ -124,27 +135,26 @@ async fn open_inbox<A: Account>(
 }
 
 /// The person who uses this device, whose account is `own`, from the store.
-async fn me(handle: &Handle, network: &NetworkId, own: AccountKey) -> Result<Me, StartFault> {
+pub(super) async fn me(
+    handle: &Handle,
+    network: &NetworkId,
+    own: AccountKey,
+) -> Result<Me, StartFault> {
     let profile = handle
         .own_profile()
         .await
         .map_err(|error| start_fault(&error))?;
-    let status = handle
-        .username_status(network)
+    let username = username::read(handle, network, LastRenewal::KeysKept)
         .await
         .map_err(|error| start_fault(&error))?;
     let name = profile
         .map(|own| own.profile().display_name().to_owned())
         .filter(|name| !name.is_empty())
         .map(ContactName::chosen);
-    let (username, state) = status.map_or((None, None), |status| {
-        (Some(status.name.as_str().to_owned()), Some(status.state))
-    });
     Ok(Me {
         account: own,
         name,
         username,
-        findable: findable(state),
     })
 }
 
@@ -158,7 +168,7 @@ const fn start_fault_of_list(fault: ListFault) -> StartFault {
 
 /// Starts the inbox loop and the rotation tick of `period`, unless they run
 /// already. `false` when they did.
-pub(super) fn spawn_once<A: Account>(
+pub(super) fn spawn_once<A: Outbox>(
     shared: &SharedState<A>,
     account: &A,
     network: &NetworkId,
@@ -180,8 +190,6 @@ pub(super) fn spawn_once<A: Account>(
     let reading = inbox::Reading {
         shared: std::rc::Rc::clone(shared),
         account: account.clone(),
-        network: network.clone(),
-        roles: roles.clone(),
         rid,
         gate,
     };
@@ -197,6 +205,24 @@ pub(super) fn spawn_once<A: Account>(
     state.track(loop_task);
     state.track(rotation_task);
     true
+}
+
+/// Starts the renewal of the own username, at once and then every `period`.
+pub(super) fn spawn_renewals<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
+    network: &NetworkId,
+    roles: &NodeRoles,
+    period: Duration,
+) {
+    let task = tokio::task::spawn_local(tick::renewals(
+        std::rc::Rc::clone(shared),
+        account.clone(),
+        network.clone(),
+        roles.clone(),
+        period,
+    ));
+    shared.borrow_mut().track(task);
 }
 
 /// Starts the tick of the retries.

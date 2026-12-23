@@ -2,22 +2,29 @@
 //! Reaching the node the person typed and saving the one a handshake proved,
 //! with the node address types of the account library.
 //!
+//! The node of the account has one home: its record in the encrypted profile
+//! ([`kept`], [`keep`]). The node list of the settings file is a start value
+//! for an account with no record ([`of_account`]) and a list of known nodes:
+//! it is not authenticated, so it chooses no node by itself.
+//!
 //! The id of a node comes only from the authenticated handshake of the
-//! connection. A node the settings file already pins at the same name and port
-//! must prove that id, and a typed long address names the id it must prove; a
-//! different one is refused, never stored. The only call that writes a node is
-//! [`save`], and it is given a [`ReachedNode`].
+//! connection. The node of the account must prove the id of its record, a node
+//! the settings file lists at the same name and port must prove the listed id,
+//! and a typed long address names the id it must prove; a different one is
+//! refused, never stored. The calls that write a node are [`save`] and
+//! [`keep`], and both are given a [`ReachedNode`].
 
 use std::path::Path;
 
 use pigeon_sdk::node_address::{KnownNode, NodeEndpoint, SHORT_ID_CHARACTERS, reach_node};
 use pigeon_sdk::port::NodeProbe;
+use pigeon_sdk::{Handle, HandleError, StoredNode};
 
 use crate::backend::mapping;
 use crate::backend::settings;
 use crate::port::first_run::{
-    CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal,
-    ReachedNode, SavedNode,
+    AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId,
+    NodeRefusal, ReachedNode, SavedNode,
 };
 
 /// What the person typed, once its form was checked.
@@ -57,7 +64,7 @@ fn typed_form(entry: &NodeEntry) -> Result<Typed, NodeRefusal> {
 /// of the app refuses such a file before any screen, so this only happens when
 /// the file changed since. Reaching a node then takes the id from the handshake
 /// again, and saving it is refused by the same rule ([`save`]).
-fn saved_nodes(profile_dir: &Path) -> Vec<KnownNode> {
+fn listed_nodes(profile_dir: &Path) -> Vec<KnownNode> {
     settings::load(profile_dir).map_or_else(
         |_refused| Vec::new(),
         |loaded| {
@@ -70,36 +77,56 @@ fn saved_nodes(profile_dir: &Path) -> Vec<KnownNode> {
     )
 }
 
+/// The first node the settings file of `profile_dir` lists. `None` when it
+/// lists none, cannot be used, or lists first a text that is not in the stored
+/// form: no later node of the list takes its place.
+fn first_listed(profile_dir: &Path) -> Option<SavedNode> {
+    let loaded = settings::load(profile_dir).ok()?;
+    let first = loaded.node_addresses().first()?;
+    KnownNode::parse(first).ok().map(|known| saved_of(&known))
+}
+
 /// Reaches the node `entry` names and learns the id its handshake proves.
+///
+/// `kept` is the node of the account. At its name and port only its id is
+/// taken, and only its id is [`IdOrigin::Saved`]. An id the settings file lists
+/// there can refuse the node that answers and says nothing for it: that node
+/// is shown with its whole id, as one that nothing named, unless the person
+/// typed that id in a long address.
 ///
 /// # Errors
 /// [`NodeRefusal`]: the form is no node, nothing answered, or the node proved
-/// another id than the one the settings file pins at its name and port, or the
-/// one the typed long address names.
+/// another id than the one of `kept` or of the settings file at its name and
+/// port, or the one the typed long address names.
 pub(in crate::backend) async fn reach<P: NodeProbe>(
     probe: &P,
     profile_dir: &Path,
+    kept: Option<&SavedNode>,
     entry: &NodeEntry,
 ) -> Result<ReachedNode, NodeRefusal> {
     let (endpoint, typed_id) = match typed_form(entry)? {
         Typed::Endpoint(endpoint) => (endpoint, None),
         Typed::Known(known) => (known.endpoint().clone(), Some(known)),
     };
-    let saved = saved_nodes(profile_dir)
+    let kept = kept
+        .and_then(|node| KnownNode::parse(node.address().text()).ok())
+        .filter(|node| *node.endpoint() == endpoint);
+    let listed = listed_nodes(profile_dir)
         .into_iter()
         .find(|node| *node.endpoint() == endpoint);
-    let (named, origin) = match (&saved, &typed_id) {
-        (Some(saved), _) => (Some(saved), IdOrigin::Saved),
-        (None, Some(typed)) => (Some(typed), IdOrigin::Typed),
-        (None, None) => (None, IdOrigin::Learned),
+    let origin = match (&kept, &typed_id) {
+        (Some(_), _) => IdOrigin::Saved,
+        (None, Some(_)) => IdOrigin::Typed,
+        (None, None) => IdOrigin::Learned,
     };
+    let named = kept.as_ref().or(listed.as_ref()).or(typed_id.as_ref());
     let named_text = named.map(|node| node.peer_id().to_string());
     let reached = reach_node(probe, &endpoint, named.map(|node| *node.peer_id()))
         .await
         .map_err(|error| mapping::reach_refusal(error, named_text.as_deref()))?;
     let known = reached.known();
     // A long address names an id of its own: the node that answered must be
-    // that one, also when the settings file pins another id at the same name.
+    // that one, also when another id is pinned at the same name.
     if let Some(typed) = &typed_id
         && typed.peer_id() != known.peer_id()
     {
@@ -123,27 +150,48 @@ pub(in crate::backend) fn reached_of(known: &KnownNode, origin: IdOrigin) -> Rea
     )
 }
 
-/// The node the settings file of `profile_dir` names first: the entry node,
-/// with the id it was saved with. `None` when the file names none. No node is
-/// asked.
+/// The node `known` as the port shows one that was saved: the stored address,
+/// the name and port and the id. Nothing is asked or stored.
+pub(in crate::backend) fn saved_of(known: &KnownNode) -> SavedNode {
+    SavedNode::new(
+        NodeAddress::checked(known.address()),
+        known.endpoint().to_string(),
+        NodeId::new(known.peer_id().to_string()),
+    )
+}
+
+/// The node of the account, from `read`, the answer of the account library for
+/// its record in the encrypted profile. `None` when there is no record.
 ///
 /// # Errors
-/// [`NodeRefusal::Malformed`] when the settings file cannot be used or names a
-/// node that is not in the stored form.
-pub(in crate::backend) fn saved(profile_dir: &Path) -> Result<Option<SavedNode>, NodeRefusal> {
-    let loaded = settings::load(profile_dir).map_err(|_| NodeRefusal::Malformed)?;
-    loaded
-        .node_addresses()
-        .first()
-        .map(|text| {
-            let known = long_address(text)?;
-            Ok(SavedNode::new(
-                NodeAddress::checked(known.address()),
-                known.endpoint().to_string(),
-                NodeId::new(known.peer_id().to_string()),
-            ))
+/// [`NodeRefusal::Malformed`] when the record was not read, or names a node in
+/// a form this client cannot show. That is never the same as no record.
+pub(in crate::backend) fn kept(
+    read: Result<Option<StoredNode>, HandleError>,
+) -> Result<Option<SavedNode>, NodeRefusal> {
+    read.map_err(|_| NodeRefusal::Malformed)?
+        .map(|stored| {
+            KnownNode::parse(&stored.address().to_string())
+                .map(|known| saved_of(&known))
+                .map_err(|_| NodeRefusal::Malformed)
         })
         .transpose()
+}
+
+/// The node an account that was just opened is used with, from `read` as in
+/// [`kept`]. The settings file of `profile_dir` is read only for an account
+/// that has no record: its first node is the start value of the node step.
+pub(in crate::backend) fn of_account(
+    read: Result<Option<StoredNode>, HandleError>,
+    profile_dir: &Path,
+) -> AccountNode {
+    match kept(read) {
+        Ok(Some(node)) => AccountNode::Kept(node),
+        Ok(None) => AccountNode::None {
+            listed: first_listed(profile_dir),
+        },
+        Err(_) => AccountNode::Unreadable,
+    }
 }
 
 /// The node of an address that is already in the stored form, as the settings
@@ -157,7 +205,24 @@ pub fn stored_node(stored: &str) -> Result<NodeAddress, NodeRefusal> {
     long_address(stored.trim()).map(|known| NodeAddress::checked(known.address()))
 }
 
-/// Saves `node` as the entry node of the profile in `profile_dir`.
+/// Makes `node` the node of the open account `handle`, in its record in the
+/// encrypted profile. No node is asked.
+///
+/// # Errors
+/// [`NodeRefusal::NotSaved`] when the record was not written. It is unchanged
+/// then.
+pub(in crate::backend) async fn keep(
+    handle: &Handle,
+    node: &ReachedNode,
+) -> Result<(), NodeRefusal> {
+    let known = KnownNode::parse(node.address().text()).map_err(|_| NodeRefusal::NotSaved)?;
+    handle
+        .keep_node(known)
+        .await
+        .map_err(|_| NodeRefusal::NotSaved)
+}
+
+/// Saves `node` as the first node of the settings file of `profile_dir`.
 ///
 /// # Errors
 /// [`NodeRefusal::NotSaved`] when the settings file or its folder was refused,

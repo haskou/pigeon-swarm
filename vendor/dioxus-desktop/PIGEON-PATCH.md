@@ -52,6 +52,9 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   file reads dropped files with `std::fs`); the import is removed with them. `deny.toml` bans the
   `fs` feature of `tokio` for every crate of the lock (no `tokio::fs` mutator outside the key-file
   store, ADR 0004 section 8).
+- `muda`: `default-features = false` and the feature `gtk` alone, so its feature `libxdo` is off.
+  With it the program needed `libxdo.so.3` and did not start on Arch or CachyOS, whose package
+  has another version of that library. The crates `libxdo` and `libxdo-sys` leave the lock.
 - Removed the build script: the line `build = "build.rs"` and the build dependency
   `lazy-js-bundle`. See "Build script".
 
@@ -121,7 +124,7 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 - Removed the debug-only menu item "Toggle Developer Tools" (its handler is gone).
 - Removed the type alias `DioxusMenuIcon` (`muda::Icon`); only `default_icon.rs` used it.
 - Removed the debug-only Help menu with "Float on Top". The default menu bar is Window and Edit
-  in every profile.
+  in every profile; Linux has none (see "`src/config.rs`").
 
 ### `src/desktop_context.rs`
 
@@ -142,6 +145,10 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   `DIOXUS_APP_TITLE` or `DIOXUS_ALWAYS_ON_TOP` (`dioxus_cli_config`), no always-on-top in debug.
 - Added `Config::window_attributes` (read-only view of the window the configuration opens), for
   the client's wiring test.
+- A window on Linux has no default menu bar. There `muda` shows only Cut, Copy, Paste and Select
+  All of the default items, and those four worked only through `libxdo` (see "`Cargo.toml`"); what
+  is left is two menus with nothing but lines. The page itself handles Ctrl+C, Ctrl+X, Ctrl+V and
+  Ctrl+A. The menu bar of macOS is unchanged.
 
 ### `src/file_upload.rs`
 

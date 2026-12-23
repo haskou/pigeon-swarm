@@ -10,16 +10,21 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use pigeon_sdk::handle::ConversationListCursor;
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageId};
+use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle};
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::calls::Confirm;
-use crate::port::chat::{AccountKey, ChatEvent, ContactsCursor, Delivery, Route, SendRef};
+use super::commands::Commands;
+use super::delivery::Follow;
+use super::retry::Due;
+use crate::port::chat::{AccountKey, ChatEvent, ContactName, ContactsCursor, Route};
 
 /// The state of the runtime, shared by its tasks on its one thread.
 ///
@@ -40,6 +45,15 @@ pub(super) struct Shared<H: Account = Handle> {
     /// inbox loop and the tick. The quit stops them all before the account is
     /// closed.
     pub(super) tasks: Vec<JoinHandle<()>>,
+    /// The commands of the person that run now.
+    pub(super) commands: Commands,
+    /// When the inbox is read next, after a command ended a read of it: no read
+    /// that the runtime makes by itself starts before.
+    pub(super) next_read: Option<Instant>,
+    /// The number of the delivery state given out last. It counts for the
+    /// whole run, over every account that is opened, so a later state always
+    /// has a higher number.
+    pub(super) told_count: u64,
 }
 
 impl<H: Account> Shared<H> {
@@ -53,6 +67,9 @@ impl<H: Account> Shared<H> {
             events,
             library,
             tasks: Vec::new(),
+            commands: Commands::default(),
+            next_read: None,
+            told_count: 0,
         }))
     }
 
@@ -80,8 +97,10 @@ impl<H: Account> Shared<H> {
 pub(super) struct ChatSession<H: Account = Handle> {
     /// The open account.
     pub(super) handle: H,
-    /// The node the account was published on.
-    pub(super) node: String,
+    /// The node the account was published on; `None` for the account of a
+    /// removed device, which is read only. Every call that asks a node takes
+    /// the node from here, so without one none of them runs.
+    pub(super) node: Option<String>,
     /// The key of the own account.
     pub(super) own: AccountKey,
     /// The inbox, once it is open.
@@ -98,6 +117,12 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) accounts: Held<AccountId>,
     /// The start of the next page of the contact list.
     pub(super) list_cursors: ListCursors<ContactListCursor>,
+    /// The start of the next page of the chats.
+    pub(super) chat_cursors: ListCursors<ConversationListCursor>,
+    /// The username each contact was added by, as the contact list gave it
+    /// (`None` for a contact with none): only that list has it, and one read
+    /// of it checks the signatures of every contact. In memory only.
+    pub(super) usernames: HashMap<AccountKey, Option<ContactName>>,
     /// Held by each read of the inbox. A step that must not be overtaken by a
     /// read (an add and the confirm that follows it, a send and the page read
     /// after it) holds it too.
@@ -110,42 +135,56 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// a pasted card in this session. In memory only: never stored, never
     /// shown. A contact added by username has none.
     pub(super) cards: HashMap<AccountKey, ContactCard>,
-    /// Held by each send: one send at a time, so the row a send stored is
-    /// the one after the newest row read before it.
+    /// Held by each send: one send at a time, so the messages are stored in
+    /// the order they were sent.
     pub(super) send_lock: Rc<Mutex<()>>,
-    /// The place after the newest row of the newest page read of each
-    /// contact: where the row of the next send to it starts. A page read
-    /// meanwhile may set it lower, never past a row it did not read; a read
-    /// after a send that failed removes it.
-    pub(super) ends: HashMap<AccountKey, u64>,
-    /// The contacts a send was tried to in this run since the last tick:
-    /// copies an earlier run queued for them go out again on the next tick.
-    pub(super) resend_due: HashSet<AccountKey>,
-    /// The number of the next send.
-    pub(super) next_send: u64,
-    /// The sends of this run whose copies the tick follows.
-    pub(super) sends: HashMap<SendRef, SendTrack>,
+    /// The contacts with something to send: the tick tries them again.
+    pub(super) due: Due,
+    /// The own messages whose delivery state can still change: the tick reads
+    /// them.
+    pub(super) follow: Follow,
+    /// Held by each change and each renewal of the own username: one at a
+    /// time.
+    pub(super) username_turns: Rc<Mutex<()>>,
+    /// What the renewals of the own username in this run left to remember.
+    pub(super) renewals: RenewalMemory,
 }
 
-/// A send of this run, followed until every copy of it is final.
-pub(super) struct SendTrack {
-    /// The contact.
-    pub(super) account: AccountKey,
-    /// The copies no node took at once.
-    pub(super) copies: Vec<MessageId>,
-    /// The state the UI was told last.
-    pub(super) folded: Delivery,
-    /// `true` once no copy can change any more: the send is no longer read.
-    pub(super) settled: bool,
+/// What the renewals of the own username in this run left to remember.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RenewalMemory {
+    /// What the last one came to.
+    pub(super) last: LastRenewal,
+    /// The step the library keeps is a renewal of this run that no node
+    /// answered.
+    pub(super) kept: bool,
+}
+
+impl RenewalMemory {
+    /// Before the first renewal.
+    pub(super) const NONE: Self = Self {
+        last: LastRenewal::KeysKept,
+        kept: false,
+    };
+}
+
+/// What the last renewal of the own username came to, as far as the page of the
+/// username shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LastRenewal {
+    /// No renewal of this run lost a key, or a later one was taken.
+    KeysKept,
+    /// The node does not keep the username under a key any more.
+    KeyLost,
 }
 
 impl<H: Account> ChatSession<H> {
     /// The session of the account `handle`, whose key is `own`, published on
-    /// `node`.
-    pub(super) fn new(handle: H, node: String, own: AccountKey) -> Self {
+    /// `node`; without a node it is read only.
+    pub(super) fn new(handle: H, node: impl Into<Option<String>>, own: AccountKey) -> Self {
         Self {
             handle,
-            node,
+            node: node.into(),
             own,
             rid: None,
             recheck_started: false,
@@ -153,20 +192,22 @@ impl<H: Account> ChatSession<H> {
             loop_ended: false,
             accounts: Held::default(),
             list_cursors: ListCursors::default(),
+            chat_cursors: ListCursors::default(),
+            usernames: HashMap::new(),
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
             cards: HashMap::new(),
             send_lock: Rc::new(Mutex::new(())),
-            ends: HashMap::new(),
-            resend_due: HashSet::new(),
-            next_send: 0,
-            sends: HashMap::new(),
+            due: Due::default(),
+            follow: Follow::default(),
+            username_turns: Rc::new(Mutex::new(())),
+            renewals: RenewalMemory::NONE,
         }
     }
 }
 
-/// The start of the next page of the contact list as the library gave it, with
+/// The start of the next page of a list as the library gave it, with
 /// the cursor the UI was given for it. Only the page read last has one: a read
 /// after it makes the cursor of the read before it stale.
 pub(super) struct ListCursors<C> {

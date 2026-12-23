@@ -500,8 +500,11 @@ caller (`apps/client/src/backend/settings.rs`). The file is read once at start (
 account worker builds, the re-check minutes into the re-check of the own device list, the history page size into
 every page read and send, and the language into the start of the window. A refused folder, file or value stops the
 start with the error text of rule 20. The language page writes the language through
-`SettingsLanguage` (`apps/client/src/backend/language.rs`). The first run and the Nodes page of the settings read and
-write `node_addresses` through `apps/client/src/backend/settings.rs` and `apps/client/src/backend/sdk_first_run/node.rs`. The reader and the writer answer `Unsupported` before any
+`SettingsLanguage` (`apps/client/src/backend/language.rs`). The first run, the node step after an unlock and the
+Nodes page of the settings write `node_addresses` through `apps/client/src/backend/settings.rs` and
+`apps/client/src/backend/sdk_first_run/node.rs`. The node list is read again, under the same judgement, at each check of
+a node (its ids can refuse) and at an unlock of an account with no stored node (its first node is the start value); a
+file that is refused then gives no node. The reader and the writer answer `Unsupported` before any
 file call off unix; on Linux and macOS they judge the folder and the file by the mode bits, and on macOS also refuse
 an extended ACL allow entry on the folder, its ancestors, its entries or the file, and write a new file only in a
 folder without one.
@@ -530,29 +533,44 @@ folder without one.
 
     `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so the write goes
     through `pigeon-platform`, and the client writes only two keys: `language` (the language page) and
-    `node_addresses` (the first run and the Nodes page). The Nodes page reads the entry node the same way, through
-    `read_settings_file`, and never opens the file itself. A write reads the current file under the same judgement and
-    refuses it whole when it breaks a rule of rule 20 (no repair), sets only its key, renders the table again, checks
-    that the result reads back as the same values with the new value, and refuses more than 16 KiB before any
-    temporary is created. A new node goes first in `node_addresses`, replaces any address of the same name and port,
-    and is refused (the file stays as it is) when the list would hold more than four; no address is dropped to make
-    room. A rewrite keeps every value and drops the comments. The bytes go to an
-    exclusive owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the
-    folder is synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write:
-    the file holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second
-    instance cannot reach the settings (the client lock stops it at the start, rule 23).
+    `node_addresses` (the first run, the node step after an unlock and the Nodes page). A write reads the current file
+    under the same judgement and refuses it whole when it breaks a rule of rule 20 (no repair), sets only its key,
+    renders the table again, checks that the result reads back as the same values with the new value, and refuses more
+    than 16 KiB before any temporary is created. A new node goes first in `node_addresses`, replaces any address of
+    the same name and port, and is refused (the file stays as it is) when the list would hold more than four; no
+    address is dropped to make room. A rewrite keeps every value and drops the comments. The bytes go to an exclusive
+    owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the folder is
+    synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write: the file
+    holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second instance
+    cannot reach the settings (the client lock stops it at the start, rule 23).
 
-    **The node page and the pin (rules R1 to R4).** The first node of `node_addresses` is the entry node, and its
+    **The node of the account lives in the encrypted profile.** An unlock reads it there and nowhere else. The node
+    list of this file is a start value for an account with no stored node, and a list of known nodes: it chooses no
+    node by itself, and its ids can only refuse. **Why:** the file is not authenticated, so whoever can write it
+    without the password would choose the node.
+
+    The unlock reads the record once (`Handle::stored_node`), before the account goes over to the app, and only when
+    this device belongs to the account (rule 23b). The app opens on that node with its id, after a start and after a
+    lock alike. A node that does not answer, or that proves another id, is not replaced by any other: nothing is
+    dialled in its place and nothing is written. With no record the node step opens with the name and port of the
+    first node of the file in its field, and that node is used only after the check and the press of "Use this node".
+    A record that cannot be read is said so and is not rewritten before the person saves a node. A save writes the
+    file and then the record (`Handle::keep_node`), and is a save only when both are done. In the first run there is
+    no account yet: the save writes the file, and the publication writes the record.
+
+    **The node page and the pin (rules R1 to R4).** The stored node is the entry node, and its
     `/p2p/<peer id>` is the pin: a node that answers at the saved name and port must prove that id.
     R1: the only way to replace a pin is the question "Use the new node?" of the Nodes page; it pins exactly the id
     that was shown in the question (the node that answered, kept in the state of the page, never a second answer),
     its Keep button holds the focus when it opens, Escape and closing mean "Keep the saved ID", and the Use button
-    is refused, by the form and again by the model, unless the box naming the end of the new id is ticked. R2: the write goes through `pigeon-platform` as
-    above. R3: no other path moves a pin: a node typed at the saved name and port is asked with the saved id and a
+    is refused, by the form and again by the model, unless the box naming the end of the new id is ticked. R2: the
+    write of the file goes through `pigeon-platform` as above, and the write of the record through the account
+    library. R3: no other path moves a pin: a node typed at the saved name and port is asked with the saved id and a
     different answer is shown and never stored; a first-run or typed long address names the id the node must prove;
-    only a name and port the file does not know learn their id from the node. R4: ids are compared as peer id values,
-    never as the short text a person reads. The page draws the whole id (groups of four, monospace) wherever two ids
-    are compared and the last five characters in the list.
+    only a name and port that neither the account nor the file knows learn their id from the node. An id of the file
+    refuses a node that proves another one, and a node that proves it is shown with its whole id, unless the person
+    typed that id in a long address, never as the saved one. R4: ids are compared as peer id values, never as the short text a person reads. The page draws the whole id
+    (groups of four, monospace) wherever two ids are compared and the last five characters in the list.
 
     **The banner (built).** While another node answers at the address of the node the runtime reads its inbox on,
     every screen of the shell shows a notice with the saved name and port and a button to the Nodes page, which that
@@ -562,12 +580,11 @@ folder without one.
     button. It goes when the saved node answers again (the opening of the inbox, a read of it, or the check of the
     Nodes page) and when the person saves another node; a report of a node that is not the one saved last is refused.
     A save whose page was left before its answer is learned when the Nodes page opens again. The runtime stays on its
-    first node until the next start of the app, so a node saved meanwhile is watched from then on. A lock and an
-    unlock before that start put the runtime on the first node again in a new window state: until the Nodes page is
-    opened and reads the settings file, the banner can still name that earlier node.
+    first node until the next unlock, so a node saved meanwhile is watched from then on.
 
-    **Why:** another local user who can edit the file could point the client at a node of their own or change the
-    unlock budget; and a pin that any path could replace would make the id a node proves worth nothing.
+    **Why:** whoever can edit the file could change the unlock budget, put a node of their own in the field of an
+    account with no stored node, or make the client refuse a good node; and a pin that any path could replace would
+    make the id a node proves worth nothing.
 
     **Held by:** the tests of `crates/platform/src/key_files/settings_file/tests.rs` (wrong mode, wrong owner, a
     symlink valid or dangling, a hard link, a pipe, a folder open to others, the size limit at and beyond its edge, a
@@ -588,11 +605,22 @@ folder without one.
     `saving_another_node_ends_the_banner_and_a_late_report_of_the_earlier_one_changes_nothing` and
     `another_node_shows_the_banner_and_changes_nothing_else` (`apps/client/src/model/shell/tests/own_node.rs`) and
     `every_screen_shows_the_banner_while_another_node_answers_and_none_does_before`
-    (`apps/client/src/screens/shell/tests/own_node.rs`); and `the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named`
-    (`apps/client/tests/sdk_backend.rs`).
+    (`apps/client/src/screens/shell/tests/own_node.rs`); and
+    `the_unlocked_account_goes_to_the_chat_runtime_with_its_node` (`apps/client/tests/sdk_backend.rs`); for the node
+    of the account,
+    `after_a_start_and_after_a_lock_the_app_dials_the_node_of_the_account_and_never_the_one_of_the_file`
+    (`apps/client/tests/sdk_backend.rs`),
+    `a_node_that_proves_another_id_is_not_used_and_changes_nothing_after_a_start_or_a_lock` and
+    `a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with_a_whole_save`
+    (`apps/client/tests/chat_backend.rs`, with a real node),
+    `an_id_the_file_lists_can_refuse_a_node_and_never_makes_it_the_saved_one` and
+    `a_file_with_another_id_at_the_name_of_the_saved_node_changes_nothing`
+    (`apps/client/src/backend/sdk_first_run/node/tests.rs`), and
+    `with_no_node_kept_the_first_listed_one_is_in_the_field_and_is_used_only_after_two_presses`
+    (`apps/client/src/model/first_run/tests/unlock.rs`).
 
 20. **Every key is validated into a type before use, and nothing is clamped.** The file is read once at start,
-    before any value is used. An unknown key, a repeated key, a value of the wrong kind and a value outside its
+    before any value is used; only the node list is read again later (section 2.4). An unknown key, a repeated key, a value of the wrong kind and a value outside its
     range are each a typed error that names the key and both ends of the range, as the node does for its flags
     (`crates/node/src/flag_range.rs`). No value is clamped and no default replaces a bad value. A missing key takes
     its documented default; a missing file (`ENOENT` only) takes every default. A refusal of the folder, of the file
@@ -744,6 +772,35 @@ can reach.
 `a_never_signed_account_starts_no_session_after_a_restart` and
 `an_account_no_node_confirmed_starts_no_session_after_a_restart_and_names_its_node`.
 
+23b. **A device that was removed from its account opens for reading only, and one whose state cannot be read does not
+open.** Right after a session starts, `backend/standing.rs` reads the state of this device from the own device list in
+the profile (`Handle::own_devices`); no node is asked. The list decides and not the pending notices, because a removal
+can leave no notice. The saved node (rule 19) is read only when the list says that this device belongs to the account.
+
+- **Removed:** the account goes to the chat runtime with no node, also when the profile keeps one. Every call that
+  asks a node takes it from there, so none runs: no node step, inbox, re-check of the own list (rule 34), rotation
+  (rule 35), renewal, retry or linking. The screens hold the runtime as `StoredChats`, which can read the profile and
+  lock it and has no other call. They show the stored contacts and messages, and no composer, request, contact,
+  username or linking action.
+- **Not read:** the list gives an error, or does not name this device. The account goes nowhere. The screen offers to
+  read the state again or to lock.
+
+No text says who removed the device, whether messages were read, or that the account was deleted: the device does not
+know. When message requests are stored, or cannot be counted, a line says that they may be on this device and are not
+shown. An own message shows where it is, as the profile has it. One that still waits shows as not delivered, because
+this device never sends it; one that still waits for some places only shows that it may not have arrived in every
+place, with no word about sending it again. No message offers a second send. An app that is open when the removal
+arrives keeps its window until the next unlock.
+
+**Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot
+be read hides a removal.
+
+**Held by:** `an_unlock_of_a_removed_device_calls_no_start` of `apps/client/tests/sdk_backend.rs`, which watches the
+socket of the node of the account, and `only_a_removed_device_opens_for_reading` beside it; the model test
+`a_state_that_cannot_be_read_never_opens_as_normal`; the screen tests of `apps/client/src/screens/removed/tests.rs`
+(`no_control_calls_anything_but_a_read_of_the_profile_and_the_lock`); and, for the texts in both languages,
+`no_text_of_a_removed_device_says_who_removed_it_or_what_was_read`.
+
 24. **Two profiles share the key store of the operating system and never touch each other's items.** At tier T1
     both profiles use the same store, and each item name carries one of its store marks
     ([ADR 0008 section 2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port), "Prepare and the store
@@ -853,7 +910,8 @@ can reach.
     recovery seed and the contact card
     ([ADR 0004 section 7](../adr/0004-crate-graph.md#7-the-image-codec-crate-pigeon-image)). The client keeps the
     default menu bar of the runtime (Window and Edit; `default_menu_bar` in `src/menubar.rs` of the copy) or builds
-    one with the same Edit items. Cut and Copy exist for ordinary text; on a secret field and on the seed view they
+    one with the same Edit items. On Linux the window has no menu bar: the webview handles the shortcuts itself, and
+    rule 28 covers them. Cut and Copy exist for ordinary text; on a secret field and on the seed view they
     copy nothing (rule 28), and Undo restores no cleared secret (rule 15). The menu has no icon and no item that
     opens an inspector, another window or a file. The menu at run time holds the reviewed items and no other.
     Measured: AppKit added AutoFill, Start Dictation and Emoji & Symbols to the Edit menu; the copy pins the user
@@ -957,7 +1015,8 @@ can reach.
     at lock and at quit. The first check of each network runs at that start, and a message, an acceptance or a resend
     waits for it, 10 seconds at most from its start. After it the default interval is uniform between 15 and 45
     minutes for each network, and the floor is 5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
-    `crates/sdk/src/own_recheck.rs`). Nothing runs while the profile is locked.
+    `crates/sdk/src/own_recheck.rs`). Nothing runs while the profile is locked, nor on a
+    removed device (rule 23b).
 
     **Why:** without it a device that was removed, or an account that gained a key the user did not add, is noticed
     only at the next unlock
@@ -979,6 +1038,54 @@ can reach.
 
     **Held by:** a wiring test with a test clock (one call at the open, one for each tick, none after lock).
 
+35a. **What waits for a contact goes out again by itself, slowly, and never before the inbox was read.** At the
+    open and then every 10 seconds the client may send again what waits for one contact, whoever wrote it and in
+    whichever run (`apps/client/src/backend/chat/retry.rs`):
+
+    - The contacts come from `Handle::contacts_to_send`, read at the open and after each message that was read. A
+      send marks its own contact.
+    - Before each try the client reads the inbox until it is empty and the read of the mailbox did not fail, and
+      reads nothing else until the try is over. With a mailbox that cannot be read there is no try. An inbox that
+      still gives messages after 10 seconds is left for the next tick. When the SDK leaves copies alone because
+      something new came into the mailbox meanwhile, the client reads the inbox to empty and tries once more, and
+      only once: after that the contact waits as below.
+    - One tick tries one contact, in the order of the account bytes, never by name or by last message.
+    - A contact stays due until the SDK says that nothing is left for it, or until it is deleted. An error never
+      takes it out. The next try follows the time in the report of the SDK, and comes after 16 minutes at the
+      latest, also when the report names no time to come. A new send, a message of the contact, a verification or a
+      new confirmation of its key ends that wait.
+    - A device that was removed from its account tries nothing any more. The retries start with the inbox, and an
+      account that is open for reading only (rule 23b) has neither an inbox nor a node: it reads no list of what waits.
+
+    **Why:** a copy can end by its age alone. A client that tried first and read later would tell the user that a
+    message was lost while the confirmation of it lay in the mailbox. The order and the pace keep a try from
+    telling the node who matters most to the user; what the node still learns is in
+    [threat model section 2.1](threat-model.md#21-network-and-node-attackers).
+
+    **Held by:** the tests of `retry.rs` on a double of the account (among them
+    `no_resend_runs_before_the_inbox_was_read_to_empty`, `no_resend_runs_while_the_mailbox_cannot_be_read`,
+    `an_account_with_no_node_lists_reads_and_sends_nothing`,
+    `a_tick_tries_no_more_contacts_than_the_limit_in_account_order` and
+    `a_contact_whose_sending_is_paused_is_not_looked_up_on_every_tick`), and on a real node
+    `a_message_queued_offline_goes_out_after_a_reopen_with_no_new_message` and
+    `an_acknowledgement_waiting_in_the_mailbox_wins_over_the_retry_after_a_long_close`
+    (`apps/client/tests/chat_backend.rs`).
+
+35b. **A step of the person does not move the reads of the inbox.** A step ends the wait for a new message, so it is
+    answered at once (`apps/client/src/backend/chat/inbox.rs`). The next read still starts when the wait would have
+    ended, two seconds after the last read began, and so does the one after it. No step ends the read that follows
+    one, so the inbox is read however fast the steps come. The read before a retry (rule 35a) keeps the same times.
+    Key rotations, the renewal of the username and a new try to confirm a contact do not wait for them.
+
+    **Why:** the own node sees the time of every read. A read that followed each step would tell it when the person
+    is at the device, also for a step that asks no node, such as opening a chat. The price is that a message that
+    lands shortly after a step waits up to two seconds. What the node can still see is in
+    [threat model section 2.1](threat-model.md#21-network-and-node-attackers).
+
+    **Held by:** tests on a paused clock that compare the times of all reads with and without steps
+    (`no_command_moves_a_read_of_the_inbox` and `no_command_moves_the_read_before_a_retry`,
+    `apps/client/src/backend/chat/account/tests/person.rs`).
+
 ### 2.12 No switch weakens protection
 
 36. **Nothing outside the code changes the tier, the capture protection or the seed display.** No start
@@ -995,8 +1102,12 @@ can reach.
       window is built with `with_content_protection(true)` (`window()` in `apps/client/src/app.rs`, held by
       `the_window_is_kept_out_of_screen_captures_and_has_the_title_of_the_app` and
       `the_launch_configuration_opens_that_window`), and the client bans `Window::set_content_protection`. On macOS
-      this is window sharing type "none"; on Linux `tao` does nothing (no API keeps a window out of a capture). Not
-      measured: a capture of the window (the capture tool needs a Screen Recording grant by the user);
+      this is window sharing type "none"; on Linux `tao` does nothing (no API keeps a window out of a capture).
+      Measured on macOS 27.3 (2026-12-22, an app bundle with an ad-hoc signature): with the seed shown, and with a
+      password field revealed, `screencapture` of the window gives no picture, and a picture of the whole screen holds
+      nothing of the window; the same commands on a window of another program give its picture. Screen
+      sharing, screen recording and other capture programs were not tried. It covers pictures only, not what the
+      system hands to assistive programs (section 5.1);
     - changes how the seed is shown: once, with no copy, export or second display
       ([ADR 0001 section 2.5](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes)).
 
@@ -1118,11 +1229,20 @@ What these rules do not protect against:
   covers the typed password text only. The shown seed is the honest limit of
   [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed);
   message text is in neither. The wider residue is not accepted in an ADR yet (open decision 18).
-- **Screenshots where capture protection is not available.** Built on macOS (rule 36); a capture of the window was
-  not measured (needs a Screen Recording grant by the user). On Linux no mechanism exists
-  (SEC-35). On macOS the protection must be verified in the packaged app
+- **Screenshots where capture protection is not available.** Built and measured on macOS (rule 36). On Linux no
+  mechanism exists (SEC-35). On macOS the protection must be verified again in the release package
   ([ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos), proposed). A camera pointed at the screen is never
   stopped.
+- **Programs that read the screen for assistive technology.** A screen reader has to say the seed, so the 16 groups
+  and their check letters are in the accessibility labels while the seed is shown (rule 17), and text on screen is
+  readable the same way. Capture protection does not cover that. On macOS a program needs the Accessibility
+  permission, which the user gives it. On Linux no permission exists: any program that reaches the session bus of the
+  user can turn the accessibility service on and read the page, without a question to the user. Seen with WebKitGTK
+  2.54.4: a test program read the 16 groups that way. Without the labels the groups would still be readable as text of
+  the page, so the labels stay. Such a program runs as the user ([threat model section
+  2.3](threat-model.md#23-malware-running-as-the-same-user)), and no rule of this page stops it. The labels go with
+  the seed: they were gone from the accessibility tree while the question about stopping the set-up stood in its place
+  (macOS 27.3).
 - **Window restoration data and app-switcher snapshots on macOS.** Window not restorable and AppKit persistent
   state ignored, built and measured (rule 26). App-switcher snapshots: not measured.
 - **The pasteboard.** A pasted seed stays where the user copied it from (open decision 11). A pasteboard history
@@ -1180,11 +1300,11 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    the history page size and the re-check bounds reach the library calls, and the language the file names is the
    language the window opens in (with no key: the language of the system when it is Spanish or English, else
    English). The language page writes the key before the window changes language, and a failed write keeps the
-   language in use (`apps/client/src/backend/language.rs`). The first run and the Nodes page of the settings read and write `node_addresses`
-   (rule 19); the chat runtime still opens with the node the window held when it started.
-   The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
-   `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
-   `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
+   language in use (`apps/client/src/backend/language.rs`). The first run, the node step after an unlock and the Nodes
+   page of the settings write `node_addresses`; the node of the account is in the encrypted profile (rule 19), and the
+   chat runtime opens on it. The client keeps its bans of every read and write of a file (`std::fs::read`,
+   `read_to_string`, `read_dir`, `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form
+   and read bans of `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
 9. **The profile directory.** Decided and built: the default folder of the user for a start with no argument, the
    argument `--profile-dir <path>` for another one, and no other start argument (rule 22; tests in
    `apps/client/src/args/tests.rs` and `apps/client/src/start_folder/tests.rs`).

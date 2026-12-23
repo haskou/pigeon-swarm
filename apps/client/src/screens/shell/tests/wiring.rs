@@ -95,9 +95,14 @@ fn try_again_that_fails_again_keeps_the_new_fault() {
 }
 
 #[test]
-fn the_controls_of_parts_not_built_do_nothing() {
+fn publish_my_username_opens_the_page_of_the_username_and_reads_it() {
     let mut run = Run::at(open_with(unpublished(), vec![contact(1, "Ada")], 0));
-    assert_does_nothing(&mut run, ShellControl::PublishUsername);
+    assert!(run.press(ShellControl::PublishUsername));
+    assert!(run.model().username.open);
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::OwnUsername]
+    );
 }
 
 #[test]
@@ -221,6 +226,7 @@ fn a_message_from_a_sender_the_list_does_not_hold_reads_the_list() {
             [
                 ChatCall::NextEvent,
                 ChatCall::Contacts(None, _),
+                ChatCall::Chats(None, _),
                 ChatCall::NextEvent
             ]
         ),

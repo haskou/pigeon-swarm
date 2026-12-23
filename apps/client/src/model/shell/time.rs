@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The time of a message, from the milliseconds the account library stored
 //! with it: the clock in the head of a message and the day line over the
-//! first message of a day, as the values of a message ([`Clock`], [`Day`]).
+//! first message of a day, as the values of a message ([`Clock`], [`Day`]),
+//! and how a row of the list of chats says the day ([`RowDay`]).
 //! Both in the local time of the device: the caller passes the UTC offset of
 //! the message instant (read through the platform port, daylight saving
 //! included), and the model reads no clock and no time zone. The names of the
@@ -9,7 +10,7 @@
 
 use pigeon_platform::utc_offset::UtcOffset;
 
-use crate::text::arguments::{Clock, Day};
+use crate::text::arguments::{Clock, Date, Day, MonthDay, Weekday};
 
 /// The milliseconds of one day.
 const DAY_MS: u64 = 86_400_000;
@@ -59,6 +60,45 @@ pub fn day_line(time_ms: u64, offset: UtcOffset) -> Day {
         day,
         month,
         year,
+    }
+}
+
+/// How a row of the list of chats says when its newest message came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowDay {
+    /// Today: the clock says it.
+    Today,
+    /// The day before today.
+    Yesterday,
+    /// Two to six days before today.
+    Weekday(Weekday),
+    /// Another day of the year of today.
+    Date(MonthDay),
+    /// A day of another year, or a day beside a today that is not known.
+    DateWithYear(Date),
+}
+
+/// How a row says the day of `time_ms` in the zone `offset`, when `today` is
+/// the local day of now ([`day_number`]). It counts days of the calendar, not
+/// hours. Seven days ago is a date, since its weekday is the one of today, and
+/// so is a day after today.
+#[must_use]
+pub fn row_day(time_ms: u64, offset: UtcOffset, today: Option<u64>) -> RowDay {
+    let Day {
+        weekday,
+        day,
+        month,
+        year,
+    } = day_line(time_ms, offset);
+    let ago = today.and_then(|today| today.checked_sub(day_number(time_ms, offset)));
+    match ago {
+        Some(0) => RowDay::Today,
+        Some(1) => RowDay::Yesterday,
+        Some(2..=6) => RowDay::Weekday(Weekday { weekday }),
+        Some(_) | None if today.is_some_and(|today| civil(today).0 == year) => {
+            RowDay::Date(MonthDay { day, month })
+        }
+        Some(_) | None => RowDay::DateWithYear(Date { day, month, year }),
     }
 }
 

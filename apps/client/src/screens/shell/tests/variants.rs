@@ -6,12 +6,13 @@
 
 use crate::model::shell::Full;
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
-    NumberFault, PasteFault, SendFault, StartFault, Trust,
+    AddFault, CardFault, Delivery, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
+    NumberFault, PasteFault, Rest, SendFault, StartFault, Trust,
 };
 use crate::port::devices::DevicesFault;
 use crate::port::profile::ProfileFault;
 use crate::port::space::{ClearFault, KeepFault};
+use crate::port::username::{NodeFault, Standing};
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
 /// names only those variants, so the list cannot fall behind the enum.
@@ -59,6 +60,7 @@ every_variant!(SEND_FAULTS: SendFault = [
     SendFault::RecordsDidNotCheck,
     SendFault::OwnAccount,
     SendFault::OutboxFull,
+    SendFault::TooManyUnconfirmed,
     SendFault::Unreachable,
     SendFault::Refused,
     SendFault::DeviceRemoved,
@@ -74,15 +76,27 @@ every_variant!(SEND_FAULTS: SendFault = [
 ]);
 
 every_variant!(NOT_DELIVERED_REASONS: NotDeliveredWhy = [
-    NotDeliveredWhy::Unreachable,
     NotDeliveredWhy::Expired,
-    NotDeliveredWhy::Revoked,
     NotDeliveredWhy::AccountSealed,
-    NotDeliveredWhy::DeviceNotActive,
     NotDeliveredWhy::ContactGone,
     NotDeliveredWhy::Unacknowledged,
     NotDeliveredWhy::HistoryGone,
 ]);
+
+every_variant!(RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost]);
+
+/// Every state of an own message; the reasons of a message not delivered are
+/// in [`NOT_DELIVERED_REASONS`], and what is behind in [`RESTS`].
+pub(super) const DELIVERY_STATES: &[Delivery] = &[
+    Delivery::Waiting,
+    Delivery::Sent,
+    Delivery::Partly(RESTS[0]),
+    Delivery::Partly(RESTS[1]),
+    Delivery::Partly(RESTS[2]),
+    Delivery::NoAnswer,
+    Delivery::NotDelivered(None),
+    Delivery::NotKnown,
+];
 
 every_variant!(FIND_FAULTS: FindFault = [
     FindFault::Format,
@@ -166,6 +180,22 @@ every_variant!(PROFILE_FAULTS: ProfileFault = [
     ProfileFault::Unclassified,
 ]);
 
+every_variant!(NODE_FAULTS: NodeFault = [
+    NodeFault::NewerHeld,
+    NodeFault::NotAccepted,
+    NodeFault::AccountCap,
+    NodeFault::NodeLimit,
+    NodeFault::NetworkFull,
+    NodeFault::KeyFull,
+]);
+
+every_variant!(STANDINGS: Standing = [
+    Standing::Confirmed,
+    Standing::Waiting,
+    Standing::Renewing,
+    Standing::RenewalRefused,
+]);
+
 every_variant!(FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
 
 every_variant!(TRUSTS: Trust = [
@@ -193,6 +223,8 @@ fn every_list_has_each_variant_once() {
     distinct(HISTORY_FAULTS);
     distinct(SEND_FAULTS);
     distinct(NOT_DELIVERED_REASONS);
+    distinct(RESTS);
+    distinct(DELIVERY_STATES);
     distinct(FIND_FAULTS);
     distinct(PASTE_FAULTS);
     distinct(ADD_FAULTS);
@@ -200,5 +232,7 @@ fn every_list_has_each_variant_once() {
     distinct(CARD_FAULTS);
     distinct(DEVICES_FAULTS);
     distinct(PROFILE_FAULTS);
+    distinct(NODE_FAULTS);
+    distinct(STANDINGS);
     distinct(TRUSTS);
 }

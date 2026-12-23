@@ -8,9 +8,8 @@
 //! page: when the window closes, the page drops, and with it the chat
 //! backend, whose drop stops the runtime and closes the account.
 //!
-//! Every control is the submit button of a form; six forms carry fields (the
-//! search, the pasted card, the typed number, the alias of a contact, the
-//! composer, the number of messages to keep). The page listens for `submit`,
+//! Every control is the submit button of a form; the forms of
+//! `handlers::FieldForm` carry fields. The page listens for `submit`,
 //! for `copy` on the own card, which carries no data, and for `keydown` in an
 //! open dialog, where the page script lets only the Escape key through. A view
 //! draws the state it is handed and says which control was pressed or which
@@ -18,6 +17,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::LocalOffset;
@@ -50,6 +50,7 @@ pub mod card_column;
 pub mod compare;
 pub mod conversation;
 pub mod delete_modal;
+pub mod delivery;
 pub mod details;
 pub mod devices;
 pub mod forms;
@@ -62,6 +63,7 @@ pub mod parts;
 pub mod profile;
 pub mod settings;
 pub mod side;
+pub mod username;
 pub mod who_is_this;
 
 #[cfg(test)]
@@ -85,6 +87,11 @@ pub struct LanguageHandle(pub Rc<dyn LanguageStore>);
 #[derive(Clone)]
 pub struct OffsetHandle(pub Arc<dyn LocalOffset>);
 
+/// The clock that says which messages are of today, as a value of the root
+/// context. Without one the clock of the device says it.
+#[derive(Clone, Copy)]
+pub struct NowHandle(pub fn() -> SystemTime);
+
 /// A source that answers the same offset for every instant: the test double.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy)]
@@ -92,7 +99,7 @@ pub(crate) struct FixedOffset(pub(crate) UtcOffset);
 
 #[cfg(test)]
 impl LocalOffset for FixedOffset {
-    fn offset_at(&self, _instant: std::time::SystemTime) -> UtcOffset {
+    fn offset_at(&self, _instant: SystemTime) -> UtcOffset {
         self.0
     }
 }
@@ -273,8 +280,11 @@ pub fn ShellView(
     use_context_provider(|| Desk { press, submit });
 
     let state = shell.read().clone();
+    let now = try_use_context::<NowHandle>().map_or_else(SystemTime::now, |clock| (clock.0)());
+    let today = side::day_of(&*offsets, now);
     let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
-    let empty = state.contacts.rows.is_empty();
+    let held = state.held();
+    let empty = held.is_empty();
     let open_row = match &state.main {
         Main::Contact(details) => Some(details.account),
         Main::Conversation(chat) => Some(chat.with),
@@ -315,6 +325,7 @@ pub fn ShellView(
                         number: state.account_number.clone(),
                         username: own_username(state.me.as_ref()),
                         profile: state.profile.clone(),
+                        username_page: state.username.clone(),
                         tier,
                     } }
                 } else {
@@ -327,10 +338,11 @@ pub fn ShellView(
                 }
                 Fixed { control: ShellControl::Home }
                 side::Side {
-                    contacts: state.contacts.clone(),
+                    column: state.column(),
                     me: state.me.clone(),
                     link: state.link,
                     open: open_row,
+                    today,
                 }
                 // A conversation runs from edge to edge of the main pane.
                 main { class: if chatting { "shell-main flush" } else { "shell-main" },
@@ -343,18 +355,17 @@ pub fn ShellView(
                         (Main::Conversation(chat), Some(row)) => rsx! {
                             conversation::ConversationView {
                                 shown: conversation::shown_of(
-                                    &chat,
+                                    &state.drawn(&chat),
                                     offsets.as_ref(),
                                     state.local_of(chat.with),
-                                    &state.pending_shown(chat.with),
-                                    |at| state.delivery_at(chat.with, at),
-                                    |at| state.retrying(chat.with, at),
+                                    state.pending_of(chat.with),
                                 ),
                                 me: side::own_name(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
                                 emptied: state.deleted == Some(chat.with),
                                 awaiting: state.awaits_answer(),
+                                app_retries: state.app_retries(&row),
                                 several_devices: state.active_devices.several(),
                                 chat,
                                 row,
@@ -371,13 +382,13 @@ pub fn ShellView(
                 }
                 }
                 if let Some(erase) = state.erase.clone() {
-                    history::EraseModal { erase, rows: state.contacts.rows.clone() }
+                    history::EraseModal { erase, rows: held.clone() }
                 }
                 if let Some(alias) = state.alias.clone() {
-                    alias_modal::AliasModal { alias, rows: state.contacts.rows.clone() }
+                    alias_modal::AliasModal { alias, rows: held.clone() }
                 }
                 if let Some(removal) = state.removal.clone() {
-                    delete_modal::DeleteModal { removal, rows: state.contacts.rows.clone() }
+                    delete_modal::DeleteModal { removal, rows: held.clone() }
                 }
             }
         }

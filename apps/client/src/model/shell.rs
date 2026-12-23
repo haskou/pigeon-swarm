@@ -2,14 +2,14 @@
 //! The app after the first run: the shell around every chat screen.
 //!
 //! [`Shell`] holds what the shell shows: the link to the node, the person who
-//! uses this device, the contacts of the side column, the main pane, the add
-//! flow over it, the own contact card, the messages from senders this device
-//! cannot name yet, the two ways to free space when the history is full:
-//! deleting the history of a chat, and the settings page that says how many
-//! messages each chat keeps, and the deletion of a contact. [`Shell::apply`]
-//! is the one way it changes. An event is a press of the person, an answer of
-//! the chat port, or an event of the chat runtime; what it asks the driver to
-//! do next is a [`ShellEffect`].
+//! uses this device, the contacts and the chats of the side column, the main
+//! pane, the add flow over it, the own contact card, the messages from senders
+//! this device cannot name yet, the two ways to free space when the history is
+//! full: deleting the history of a chat, and the settings page that says how
+//! many messages each chat keeps, and the deletion of a contact.
+//! [`Shell::apply`] is the one way it changes. An event is a press of the
+//! person, an answer of the chat port, or an event of the chat runtime; what it
+//! asks the driver to do next is a [`ShellEffect`].
 //!
 //! A refused event changes nothing. A control the client does not build yet
 //! never reaches the model: the screen draws its marker and the control does
@@ -17,26 +17,32 @@
 //!
 //! Trust is never decided here: a contact is shown as verified only when an
 //! answer of the port says so.
+//!
+//! The shell is the app of a device that belongs to its account. A device that
+//! was removed never gets here: it has a model of its own
+//! ([`removed`](super::removed)).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
-    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault,
-    PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
-    StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
+    ContactLine, ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found,
+    HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
+    NumberFault, PasteFault, PastedCard, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
+    StartFault, StartReport, Told, Trust, TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{AccountNumber, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
+use crate::port::username::{OwnName, TypedName, UsernameFault, UsernameWrite, Written};
 use crate::text::Language;
 
 pub mod account;
 pub mod add;
 pub mod alias;
 pub mod card;
+pub mod chats;
 pub mod contacts;
 pub mod conversation;
 pub mod delivery;
@@ -57,6 +63,7 @@ pub mod qr;
 pub mod removal;
 pub mod strings;
 pub mod time;
+pub mod username;
 pub mod verify;
 
 #[cfg(test)]
@@ -65,9 +72,10 @@ mod tests;
 pub use add::{AddFlow, AddPhase, AddStep, Way};
 pub use alias::{Alias, Unalias};
 pub use card::OwnCard;
+pub use chats::{Chats, Column, ColumnRow};
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{Conversation, Gate, LocalLine};
-pub use delivery::{RunSend, Sends};
+pub use conversation::{Conversation, Gate, LocalLine, Owed};
+pub use delivery::{Drawn, Mark};
 pub use details::{ContactProfile, Details, Number};
 pub use devices::{ActiveDevices, DevicesPage};
 pub use erase::Erase;
@@ -82,6 +90,7 @@ pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
+pub use username::{NameEdit, NameRead, UsernamePage, WayOn};
 pub use verify::Check;
 
 /// The number of messages from unnamed senders the shell keeps: the newest.
@@ -100,6 +109,8 @@ pub struct Shell {
     pub me: Option<Me>,
     /// The contacts of the side column.
     pub contacts: Contacts,
+    /// The chats of the side column.
+    pub chats: Chats,
     /// What the main pane shows.
     pub main: Main,
     /// The add flow, when it is open over the main pane.
@@ -109,9 +120,9 @@ pub struct Shell {
     /// Messages from senders this device cannot name yet, oldest first. They
     /// are kept for this session only, at most [`UNNAMED_KEPT`].
     pub unnamed: Vec<MessageText>,
-    /// The sends of this run, by contact and place, kept across a switch of
-    /// the conversation.
-    pub sends: Sends,
+    /// The own messages "Try again" stored a new message for in this run, by
+    /// contact: they offer it no more.
+    pub sent_again: BTreeMap<AccountKey, BTreeSet<RowKey>>,
     /// The composer of each contact, kept across a switch of the
     /// conversation, with why the last text was refused before it was sent.
     pub composers: BTreeMap<AccountKey, Composer>,
@@ -119,14 +130,10 @@ pub struct Shell {
     /// that were refused, by contact, in the order of the sends; kept across
     /// a switch of the conversation.
     pub pending: BTreeMap<AccountKey, Vec<Pending>>,
-    /// Messages sent or received in this session that this device could not
-    /// store, by contact, oldest first, at most [`LOCAL_KEPT`] each. They are
+    /// Messages received in this session that this device could not store, by
+    /// contact, oldest first, at most [`LOCAL_KEPT`] each. They are
     /// kept whatever conversation is open.
     pub local: BTreeMap<AccountKey, Vec<LocalLine>>,
-    /// Sends of this run that were stored at a place the answer could not
-    /// say, by contact, oldest first: the next newest page read of that
-    /// contact gives each the newest own row no send of this run holds.
-    pub unplaced: BTreeMap<AccountKey, Vec<RunSend>>,
     /// The ticket the next send takes.
     pub next_ticket: u64,
     /// The number the next operation takes: a search, a card read, an add, a
@@ -158,6 +165,8 @@ pub struct Shell {
     pub active_devices: ActiveDevices,
     /// The own profile of the Account page: what it shows while it is open.
     pub profile: ProfilePage,
+    /// The page of the own username, and what it knows of the username.
+    pub username: UsernamePage,
     /// The account number the first run gave this shell, for the Account page:
     /// `None` when the first run kept none.
     pub account_number: Option<AccountNumber>,
@@ -215,8 +224,8 @@ pub enum UserEvent {
         /// The text as typed.
         text: MessageText,
     },
-    /// "Try again" under the own message at this place.
-    RetryPressed(HistoryPosition),
+    /// "Try again" under this own message.
+    RetryPressed(RowKey),
     /// "Try again" under the own message of this send that was not sent.
     RetryPendingPressed(SendTicket),
     /// "Add a contact" or "New message": the add flow opens.
@@ -323,6 +332,27 @@ pub enum UserEvent {
     ProfileSubmitted(ProfileEntry),
     /// "Try again" on the Account page, after the profile could not be read.
     ProfileRetryPressed,
+    /// "Change username" or "Publish my username": the page of the own
+    /// username opens.
+    UsernamePressed,
+    /// "Cancel" on the page of the username.
+    UsernameLeft,
+    /// "Try again" after the username could not be read.
+    UsernameRetryPressed,
+    /// The form of the username: the name as typed, and who can find the
+    /// person by it, when a choice was made.
+    UsernameSubmitted {
+        /// The name as typed.
+        typed: TypedName,
+        /// The choice, or none.
+        findable: Option<Findable>,
+    },
+    /// "Stop publishing" or "Change username" in the question.
+    UsernameConfirmed,
+    /// The safe answer of a dialog of the username page.
+    UsernameDismissed,
+    /// A way on from a change that the node refused.
+    UsernameWayPressed(WayOn),
     /// A language was chosen on the language page, and the place that keeps
     /// the choice answered: `kept` is whether the write worked.
     LanguageKept {
@@ -343,6 +373,11 @@ pub enum PortAnswer {
     /// The answer of `contacts` after a cursor: the rows come after the rows
     /// shown.
     MoreContactsLoaded(Result<ContactPage, ListFault>),
+    /// The answer of `chats` from the first page: the rows are replaced.
+    ChatsLoaded(Result<ChatPage, ListFault>),
+    /// The answer of `chats` after a cursor: the rows come after the rows
+    /// shown.
+    MoreChatsLoaded(Result<ChatPage, ListFault>),
     /// The answer of `own_card`.
     CardLoaded(Result<CardText, CardFault>),
     /// The answer of `search` of the operation `op`.
@@ -408,13 +443,12 @@ pub enum PortAnswer {
         /// What the send came to, or why not.
         answer: Result<SendOutcome, SendFault>,
     },
-    /// The answer of `delivery` for the send `send`: its state now, or
-    /// `None` when the runtime does not follow it.
+    /// The answer of `delivery` for own messages to the contact `with`.
     DeliveryRead {
-        /// The send.
-        send: SendRef,
-        /// Its state now.
-        state: Option<Delivery>,
+        /// The contact.
+        with: AccountKey,
+        /// Where each message is now.
+        rows: Vec<(RowKey, Told)>,
     },
     /// The answer of `delete_history` of the operation `op` for the chat with
     /// `with`.
@@ -463,7 +497,7 @@ pub enum PortAnswer {
         /// The space and the retention, or why not.
         answer: Result<Space, SpaceFault>,
     },
-    /// The answer of `saved_node` of the operation `op`.
+    /// The answer of `kept_node` of the operation `op`.
     NodeRead {
         /// The operation that asked.
         op: Op,
@@ -506,6 +540,20 @@ pub enum PortAnswer {
         op: Op,
         /// The profile as the library keeps it now, or why not.
         answer: Result<ProfileView, ProfileFault>,
+    },
+    /// The answer of `own_username` of the operation `op`.
+    UsernameLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The username the account library holds, or why not.
+        answer: Result<Option<OwnName>, UsernameFault>,
+    },
+    /// The answer of `write_username` of the operation `op`.
+    UsernameWritten {
+        /// The operation that asked.
+        op: Op,
+        /// What came of the change, and what is held after it.
+        answer: Written,
     },
     /// The answer of `contact_profile` or `refresh_contact_profile` of the
     /// operation `op` for the contact `account`.
@@ -552,6 +600,14 @@ pub enum ShellEffect {
     },
     /// Read the page of contacts after the cursor: the port call `contacts`.
     LoadMoreContacts(ContactsCursor),
+    /// Read the chats again from the first page, as many rows as `keep` when
+    /// the list has so many: the port call `chats`.
+    LoadChats {
+        /// The rows to read.
+        keep: usize,
+    },
+    /// Read the page of chats after the cursor: the port call `chats`.
+    LoadMoreChats(ContactsCursor),
     /// Make the own contact card: the port call `own_card`.
     LoadCard,
     /// Search the name: the port call `search`. The answer comes back with
@@ -622,10 +678,15 @@ pub enum ShellEffect {
         /// The ticket of the send, handed back with its answer.
         ticket: SendTicket,
     },
-    /// Read the delivery state of a send that is not final yet: the port
-    /// call `delivery`. A delivery event of the runtime may come before the
-    /// answer of its send; this read catches what it said.
-    ReadDelivery(SendRef),
+    /// Read where own messages that just came into view are: the port call
+    /// `delivery`. A delivery event of the runtime may come before the line
+    /// of its message; this read catches what it said.
+    ReadDelivery {
+        /// The contact.
+        with: AccountKey,
+        /// The messages whose state can still change.
+        rows: Vec<RowKey>,
+    },
     /// Delete the history of a chat: the port call `delete_history`. The
     /// answer comes back with `op`.
     DeleteHistory {
@@ -674,7 +735,7 @@ pub enum ShellEffect {
         /// The setting: `None` keeps every message.
         keep: Option<KeepNewest>,
     },
-    /// Read the entry node of the settings file: the port call `saved_node`.
+    /// Read the node of the account, the entry node: the port call `kept_node`.
     ReadNode {
         /// The operation.
         op: Op,
@@ -684,8 +745,8 @@ pub enum ShellEffect {
     ProbeNode {
         /// The operation.
         op: Op,
-        /// The saved node, in the stored form that names its id.
-        entry: NodeEntry,
+        /// The saved node, whose id the answer must prove.
+        node: SavedNode,
     },
     /// Reach the node typed in the form: the port call `reach_node`. The
     /// answer comes back with `op`.
@@ -694,9 +755,12 @@ pub enum ShellEffect {
         op: Op,
         /// What the person typed.
         entry: NodeEntry,
+        /// The saved entry node, when the page knows it: a node at its name
+        /// and port must prove its id.
+        kept: Option<SavedNode>,
     },
-    /// Save the node that was reached: the port call `save_node`. The answer
-    /// comes back with `op`.
+    /// Save the node that was reached: the port calls `save_node` and
+    /// `keep_node`. The answer comes back with `op`.
     SaveNode {
         /// The operation.
         op: Op,
@@ -722,6 +786,20 @@ pub enum ShellEffect {
         op: Op,
         /// What the person typed.
         entry: ProfileEntry,
+    },
+    /// Read the own username: the port call `own_username`. The answer comes
+    /// back with `op`.
+    LoadUsername {
+        /// The operation.
+        op: Op,
+    },
+    /// Change the own username: the port call `write_username`. The answer
+    /// comes back with `op`.
+    WriteUsername {
+        /// The operation.
+        op: Op,
+        /// The change.
+        write: UsernameWrite,
     },
     /// Read the profile of a contact: the port call `contact_profile`, or
     /// `refresh_contact_profile` when `fetch` is set. The answer comes back
@@ -782,15 +860,15 @@ impl Shell {
             link: Link::Opening,
             me: None,
             contacts: Contacts::empty(),
+            chats: Chats::empty(),
             main: Main::Home,
             add: None,
             card: OwnCard::Idle,
             unnamed: Vec::new(),
-            sends: Sends::new(),
+            sent_again: BTreeMap::new(),
             composers: BTreeMap::new(),
             pending: BTreeMap::new(),
             local: BTreeMap::new(),
-            unplaced: BTreeMap::new(),
             next_ticket: 0,
             next_op: 0,
             erase: None,
@@ -804,6 +882,7 @@ impl Shell {
             own_node: OwnNode::new(),
             active_devices: ActiveDevices::new(),
             profile: ProfilePage::closed(),
+            username: UsernamePage::closed(),
             account_number: None,
             locking: false,
         }
@@ -818,6 +897,13 @@ impl Shell {
         }
     }
 
+    /// Whether the app sends a message that waits for the contact of `row` again
+    /// by itself: its retries run, and sending to the contact is not paused.
+    #[must_use]
+    pub fn app_retries(&self, row: &ContactLine) -> bool {
+        self.link.sends_again() && row.trust != Trust::KeysChangedVerified
+    }
+
     /// What the driver performs when the shell is first drawn.
     #[must_use]
     pub const fn first_effect() -> ShellEffect {
@@ -829,6 +915,7 @@ impl Shell {
     pub fn apply(&mut self, event: ShellEvent) -> Outcome {
         match self.step(event) {
             Ok((next, effect)) => {
+                let (next, effect) = next.with_due_read(effect);
                 *self = next;
                 Outcome::Moved(effect)
             }
@@ -866,7 +953,7 @@ impl Shell {
             UserEvent::SendMessagePressed => conversation::send_message(self),
             UserEvent::OlderPressed => conversation::older(self),
             UserEvent::SendSubmitted { to, text } => pending::submit(self, to, &text),
-            UserEvent::RetryPressed(at) => delivery::retry(self, at),
+            UserEvent::RetryPressed(row) => delivery::retry(self, row),
             UserEvent::RetryPendingPressed(ticket) => pending::retry_pending(self, ticket),
             UserEvent::AddPressed => add::open(self),
             UserEvent::WayPressed(way) => add::way(self, way),
@@ -913,6 +1000,15 @@ impl Shell {
             UserEvent::ProfileCancelled => profile::cancel(self),
             UserEvent::ProfileSubmitted(entry) => profile::submit(self, &entry),
             UserEvent::ProfileRetryPressed => profile::retry(self),
+            UserEvent::UsernamePressed => username::open(self),
+            UserEvent::UsernameLeft => username::leave(self),
+            UserEvent::UsernameRetryPressed => username::retry(self),
+            UserEvent::UsernameSubmitted { typed, findable } => {
+                username::submit(self, typed, findable)
+            }
+            UserEvent::UsernameConfirmed => username::confirm(self),
+            UserEvent::UsernameDismissed => username::dismiss(self),
+            UserEvent::UsernameWayPressed(way) => username::way_on(self, way),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
         }
     }
@@ -923,6 +1019,10 @@ impl Shell {
             PortAnswer::Started(answer) => link::started(self, answer),
             PortAnswer::ContactsLoaded(answer) => Ok(contacts::loaded(self, answer)),
             PortAnswer::MoreContactsLoaded(answer) => Ok(contacts::more_loaded(self, answer)),
+            PortAnswer::ChatsLoaded(answer) => Ok((chats::loaded(self, answer), ShellEffect::None)),
+            PortAnswer::MoreChatsLoaded(answer) => {
+                Ok((chats::more_loaded(self, answer), ShellEffect::None))
+            }
             PortAnswer::CardLoaded(answer) => card::loaded(self, answer),
             PortAnswer::Searched { op, answer } => add::searched(self, op, answer),
             PortAnswer::CardRead { op, answer } => add::card_read(self, op, answer),
@@ -943,15 +1043,9 @@ impl Shell {
                 answer,
             } => conversation::page_loaded(self, with, older, answer),
             PortAnswer::Sent {
-                to,
-                text,
-                ticket,
-                answer,
-                ..
-            } => delivery::sent(self, to, text, ticket, answer),
-            PortAnswer::DeliveryRead { send, state } => {
-                Ok(delivery::delivery_read(self, send, state))
-            }
+                to, ticket, answer, ..
+            } => delivery::sent(self, to, ticket, answer),
+            PortAnswer::DeliveryRead { with, rows } => Ok(delivery::read(self, with, &rows)),
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
             }
@@ -968,6 +1062,8 @@ impl Shell {
             PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
             PortAnswer::ProfileLoaded { op, answer } => profile::loaded(self, op, answer),
             PortAnswer::ProfilePublished { op, answer } => profile::published(self, op, answer),
+            PortAnswer::UsernameLoaded { op, answer } => username::loaded(self, op, answer),
+            PortAnswer::UsernameWritten { op, answer } => username::written(self, op, answer),
             PortAnswer::ContactProfileLoaded {
                 op,
                 account,
@@ -986,12 +1082,13 @@ impl Shell {
             ChatEvent::ReceivedNotSaved { from, text } => {
                 Ok(conversation::received_not_saved(self, from, text))
             }
-            ChatEvent::Delivery { send, state } => Ok(delivery::delivery(self, send, state)),
+            ChatEvent::Delivery { with, row, told } => Ok(delivery::changed(self, with, row, told)),
             ChatEvent::OwnNode {
                 node,
                 name_and_port,
                 answer,
             } => own_node::reported(self, node, name_and_port, answer),
+            ChatEvent::UsernameChanged => Ok(username::changed(self)),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }
     }
@@ -1005,21 +1102,10 @@ impl Shell {
         next
     }
 
-    /// Whether `account` is a row of the side column.
-    #[must_use]
-    pub fn holds(&self, account: AccountKey) -> bool {
-        self.contacts.rows.iter().any(|row| row.account == account)
-    }
-
-    /// The row of the side column of `account`.
-    #[must_use]
-    pub fn row(&self, account: AccountKey) -> Option<&crate::port::chat::ContactLine> {
-        self.contacts.rows.iter().find(|row| row.account == account)
-    }
-
-    /// This state with the list read again. One read runs at a time: while
-    /// one runs, the next is queued, and the answer of the one that runs is
-    /// dropped, since it may have started before what changed the list.
+    /// This state with the contacts read again, and the chats after them. One
+    /// read of the contacts runs at a time: while one runs, the next is queued,
+    /// and the answer of the one that runs is dropped, since it may have
+    /// started before what changed the list.
     fn reloading(mut self) -> (Self, ShellEffect) {
         if self.contacts.loading {
             self.contacts.again = true;

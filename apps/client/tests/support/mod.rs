@@ -5,6 +5,7 @@
 
 pub mod log;
 pub mod relay;
+pub mod switch;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -115,7 +116,7 @@ pub fn fresh_username() -> String {
 /// Reaches the node at `typed` and saves it as the person does, and gives its
 /// address.
 pub fn use_node(first_run: &dyn FirstRunBackend, typed: &str) -> NodeAddress {
-    let reached = match block_on(first_run.reach_node(&NodeEntry::typed(typed.to_owned()))) {
+    let reached = match block_on(first_run.reach_node(&NodeEntry::typed(typed.to_owned()), None)) {
         Ok(reached) => reached,
         Err(refusal) => panic!("the node was not reached: {refusal:?}"),
     };
@@ -124,21 +125,29 @@ pub fn use_node(first_run: &dyn FirstRunBackend, typed: &str) -> NodeAddress {
 }
 
 /// Makes and publishes an account with `first_run` on `node`, with the
-/// display name `display` and the username `username`, findable by name.
-pub fn create_and_publish(
+/// display name `display` and the username `username`, findable by name, and
+/// gives its seed.
+fn create_and_publish_with_seed(
     first_run: &SdkFirstRunBackend,
     node: &str,
     display: &str,
     username: &str,
-) {
-    let node = create(first_run, node);
+) -> SecretText {
+    let (node, seed) = create_with_seed(first_run, node);
     assert_eq!(block_on(first_run.publish(&node)), Ok(()));
     open_and_name(first_run, display, username);
+    seed
 }
 
 /// Makes an account with `first_run` up to its publication on `node`, and
 /// gives the address of the node.
 pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
+    create_with_seed(first_run, node).0
+}
+
+/// As [`create`], and gives the seed too, for a test that restores the
+/// account. It is never printed.
+fn create_with_seed(first_run: &SdkFirstRunBackend, node: &str) -> (NodeAddress, SecretText) {
     assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
     let node = use_node(first_run, node);
     let password = || SecretText::from_field(PASSWORD.to_owned());
@@ -152,8 +161,13 @@ pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
         Err(refusal) => panic!("the password step answered {refusal:?}"),
     }
     let mut groups = Vec::new();
+    let mut seed = String::new();
     let asked = match first_run.reveal_seed(&mut |sheet| {
         groups = sheet.groups().map(|group| group.data.to_owned()).collect();
+        seed = sheet
+            .groups()
+            .flat_map(|group| [group.data, group.check])
+            .collect();
     }) {
         Ok(asked) => asked,
         Err(fault) => panic!("no seed was shown: {fault:?}"),
@@ -162,7 +176,7 @@ pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
     assert_eq!(first_run.confirm_group(answer), Ok(GroupCheck::Matched));
     let created = block_on(first_run.create_profile(choice));
     assert!(created.is_ok(), "{created:?}");
-    node
+    (node, SecretText::from_field(seed))
 }
 
 /// Opens the account that the node of `first_run` confirmed, and publishes
@@ -182,14 +196,23 @@ pub fn open_and_name(first_run: &SdkFirstRunBackend, display: &str, username: &s
 /// An account of `display` made, published and opened by the chat runtime
 /// on `node`: its folder, its backends and its username.
 pub fn opened(node: &str, display: &str) -> (tempfile::TempDir, Backends, String) {
+    let (dir, backends, username, _) = opened_with_seed(node, display);
+    (dir, backends, username)
+}
+
+/// As [`opened`], and the seed of the account.
+pub fn opened_with_seed(
+    node: &str,
+    display: &str,
+) -> (tempfile::TempDir, Backends, String, SecretText) {
     let dir = folder();
     let backends = start(dir.path());
     let username = fresh_username();
-    create_and_publish(&backends.first_run, node, display, &username);
+    let seed = create_and_publish_with_seed(&backends.first_run, node, display, &username);
     assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
     let started = block_on(backends.chat.start());
     assert!(started.is_ok(), "{started:?}");
-    (dir, backends, username)
+    (dir, backends, username, seed)
 }
 
 /// The text of the own card of `backends`, as the person copies it.
@@ -232,6 +255,7 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
             Some(Some(
                 ChatEvent::Link(_)
                 | ChatEvent::OwnNode { .. }
+                | ChatEvent::UsernameChanged
                 | ChatEvent::Delivery { .. }
                 | ChatEvent::Received { .. },
             )) => {}

@@ -10,8 +10,8 @@
 //! say that the owner told them the id changed; the question starts on "Keep
 //! the saved ID".
 //!
-//! Every name, port, id and address on the page comes from the settings file or
-//! from a node, and is drawn as a text node only.
+//! Every name, port, id and address on the page comes from the account or from a
+//! node, and is drawn as a text node only.
 
 use dioxus::prelude::*;
 

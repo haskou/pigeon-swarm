@@ -156,7 +156,7 @@ first-run-node-error-connection-title = Nada acepta la conexión
 first-run-node-error-connection-text = Se encontró el nombre, pero nada en ese puerto acepta la conexión. Revisa el puerto, o pregunta al propietario si el nodo está en marcha.
 first-run-node-choose-another = Elegir otro nodo
 first-run-node-error-not-saved-title = No se pudo guardar el nodo
-first-run-node-error-not-saved-text = Pigeon Swarm no pudo escribir el archivo de ajustes de este perfil. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y vuelve a intentarlo.
+first-run-node-error-not-saved-text = Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y que su archivo de ajustes tiene menos de cuatro nodos, y vuelve a intentarlo.
 
 ## Protección
 
@@ -301,7 +301,7 @@ first-run-not-finished-folder-text = Para crear una cuenta ahora, cierra Pigeon 
 ## Nombres
 
 first-run-names-title = Cómo te ve la gente
-first-run-names-body = Cambiarlos después de la configuración aún no está hecho.
+first-run-names-body = Puedes cambiar los dos nombres más adelante en los ajustes, en Mi cuenta.
 first-run-names-display-name-label = Nombre visible
 first-run-names-display-name-help = Lo que quieras. No tiene que ser único.
 first-run-names-username-label = Nombre de usuario

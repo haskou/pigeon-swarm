@@ -19,8 +19,15 @@ use super::super::mapping::{Reach, reach};
 use super::session::SharedState;
 use crate::port::chat::AccountKey;
 use crate::port::profile::{
-    PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
+    MAX_BIO_CHARS, MAX_NAME_BYTES, PictureState, ProfileBio, ProfileEntry, ProfileFault,
+    ProfileName, ProfileView,
 };
+
+// The limits that the page names are the ones of the account library.
+const _: () = assert!(
+    MAX_NAME_BYTES == pigeon_sdk::MAX_DISPLAY_NAME_BYTES
+        && MAX_BIO_CHARS == pigeon_sdk::MAX_BIO_CHARS
+);
 
 /// Why a profile was not read or published.
 pub(super) const fn profile_fault(error: &HandleError) -> ProfileFault {
@@ -103,7 +110,7 @@ fn contact(shared: &SharedState, key: AccountKey) -> Result<(Handle, AccountId),
 
 /// The port call `own_profile`.
 pub(super) async fn own_profile(shared: &SharedState) -> Result<Option<ProfileView>, ProfileFault> {
-    let (handle, _) = super::calls::base(shared).ok_or(ProfileFault::Closed)?;
+    let handle = super::calls::stored(shared).ok_or(ProfileFault::Closed)?;
     let own = handle
         .own_profile()
         .await
@@ -154,8 +161,10 @@ pub(super) async fn refresh_contact_profile(
         .session
         .as_ref()
         .and_then(|session| session.cards.get(&key).cloned());
-    // A node that cannot be asked leaves the profile that is held.
-    super::calls::fetch_name(&handle, card.as_ref()).await;
+    // A node that cannot be asked, and an account with none, leave the profile that is held.
+    if super::calls::base(shared).is_some() {
+        super::calls::fetch_name(&handle, card.as_ref()).await;
+    }
     held_profile(&handle, &account).await
 }
 

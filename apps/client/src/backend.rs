@@ -36,6 +36,7 @@ mod mapping;
 mod opening;
 pub mod sdk_first_run;
 pub mod settings;
+mod standing;
 mod worker;
 
 use std::path::PathBuf;

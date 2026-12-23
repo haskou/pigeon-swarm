@@ -254,8 +254,8 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
         .find_map(|call| match call {
             Call::CreateProfile(choice) => Some(choice),
             Call::ProfileStart
-            | Call::SavedNode
             | Call::ReachNode(_)
+            | Call::ReachNodeKeeping(..)
             | Call::SaveNode(_)
             | Call::ProtectionOffer
             | Call::SetPassword(..)
@@ -272,6 +272,8 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::Cancel
             | Call::Unlock(..)
             | Call::OpenUnlocked(_)
+            | Call::ReadStateAgain
+            | Call::OpenToRead
             | Call::CloseUnlocked => None,
         });
     assert_eq!(

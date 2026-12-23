@@ -25,12 +25,13 @@ fn every_icon_has_path_data_of_its_own() {
         assert!(seen.insert(path), "{name:?} repeats a path");
     }
     assert_eq!(seen.len(), IconName::ALL.len());
-    assert_eq!(seen.len(), 20);
+    assert_eq!(seen.len(), 21);
 }
 
 #[test]
 fn the_icons_of_the_shell_are_the_paths_of_the_design() {
     // `design/client/_nest/icons.py`, word for word.
+    assert_eq!(IconName::Back.path(), "M19 12H5M12 19l-7-7 7-7");
     assert_eq!(IconName::Plus.path(), "M5 12h14M12 5v14");
     assert_eq!(IconName::More.path(), "M5 12h.01M12 12h.01M19 12h.01");
     assert_eq!(

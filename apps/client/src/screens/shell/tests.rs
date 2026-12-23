@@ -6,6 +6,7 @@
 mod account;
 mod add;
 mod alias;
+mod chats;
 mod conversation;
 mod delete;
 mod details;
@@ -25,28 +26,43 @@ mod payloads;
 mod profile;
 mod quit;
 mod render;
+mod username;
 mod variants;
 mod wiring;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::handlers::ShellControl;
-use super::{ChatHandle, OffsetHandle, ShellView};
+use super::{ChatHandle, NowHandle, OffsetHandle, ShellView};
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::Line;
 use crate::model::shell::{Link, Shell};
 use crate::port::chat::{
-    ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
+    ChatBackend, ChatPage, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
 };
-use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me};
+use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, own_name};
 use crate::port::first_run::Tier;
 use crate::test_probes::{Page, english, user};
 use crate::text::{Catalogue, Key, Language, NoArgs, Part};
+
+/// The time of the tests: 12 November 2026, 18:30 UTC.
+const NOW_MS: u64 = 1_794_508_200_000;
+
+thread_local! {
+    /// What the clock of the tests says. It stands at [`NOW_MS`] until a test
+    /// moves it.
+    static CLOCK_MS: Cell<u64> = const { Cell::new(NOW_MS) };
+}
+
+/// The clock of the tests.
+fn now() -> std::time::SystemTime {
+    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(CLOCK_MS.get())
+}
 
 /// The English clock of `time_ms` in the zone `offset`.
 fn said_clock(time_ms: u64, offset: UtcOffset) -> String {
@@ -136,6 +152,7 @@ impl Run {
                 let port: Rc<dyn ChatBackend> = chat.clone();
                 use_context_provider(|| ChatHandle(port));
                 use_context_provider(|| OffsetHandle::fixed(offset));
+                use_context_provider(|| NowHandle(now));
                 let shell = use_signal(|| start.clone());
                 seen.replace(shell.read().clone());
                 let on_locked = {
@@ -232,7 +249,7 @@ fn with_more() -> Shell {
 /// The own person, with the username not published.
 fn unpublished() -> Me {
     Me {
-        findable: Findable::NotPublished,
+        username: Some(own_name("sam", Findable::NotPublished)),
         ..me("Sam Rivera", "sam")
     }
 }
@@ -246,5 +263,6 @@ fn report(me: Me, rows: Vec<crate::port::chat::ContactLine>) -> StartReport {
             unreadable: 0,
             more: None,
         },
+        chats: Ok(ChatPage::default()),
     }
 }

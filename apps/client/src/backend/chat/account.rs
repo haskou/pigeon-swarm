@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat runtime's life on the open account: the re-check of
-//! the own device list, the rotation rounds, the inbox, the receive loop and
-//! the close.
+//! the own device list, the rotation rounds, the renewal of the username, the
+//! inbox, the receive loop and the close.
 //!
 //! [`Account`] is the one door of these calls. The library handle serves it in
 //! the app; a recording double serves it in the tests of the open, the loop, the
@@ -14,6 +14,10 @@ use pigeon_sdk::{
     Handle, HandleError, InboxOutcome, NetworkId, NetworkNodes, NodeRoles, ReceiverId,
     RecheckSettings,
 };
+
+use super::session::LastRenewal;
+use super::username::{self, Renewal, renew_if_due};
+use crate::port::username::{OwnName, UsernameWrite};
 
 /// The calls the runtime makes on its account from the open to the quit.
 pub(super) trait Account: Clone + 'static {
@@ -36,6 +40,28 @@ pub(super) trait Account: Clone + 'static {
         network: &NetworkId,
         roles: &NodeRoles,
     ) -> impl Future<Output = Result<(), HandleError>>;
+
+    /// Renews the own username in `network` when that is due.
+    fn renew_username(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Renewal>;
+
+    /// Asks for `write` in the place of a renewal: what the person chose, after
+    /// the step that carried it expired.
+    fn ask_again(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+        write: &UsernameWrite,
+    ) -> impl Future<Output = Renewal>;
+
+    /// The own username in `network` that this device holds.
+    fn own_username(
+        &self,
+        network: &NetworkId,
+    ) -> impl Future<Output = Result<Option<OwnName>, HandleError>>;
 
     /// Opens the inbox of `network`.
     fn publish_inbox(
@@ -88,6 +114,30 @@ impl Account for Handle {
             .map(|_report| ())
     }
 
+    fn renew_username(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Renewal> {
+        renew_if_due(self, network, roles)
+    }
+
+    fn ask_again(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+        write: &UsernameWrite,
+    ) -> impl Future<Output = Renewal> {
+        username::ask_again(self, network, roles, write)
+    }
+
+    fn own_username(
+        &self,
+        network: &NetworkId,
+    ) -> impl Future<Output = Result<Option<OwnName>, HandleError>> {
+        username::read(self, network, LastRenewal::KeysKept)
+    }
+
     fn publish_inbox(
         &self,
         network: &NetworkId,
@@ -118,6 +168,6 @@ impl Account for Handle {
 }
 
 #[cfg(test)]
-mod recording;
+pub(super) mod recording;
 #[cfg(test)]
 mod tests;

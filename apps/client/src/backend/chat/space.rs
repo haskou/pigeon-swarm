@@ -6,8 +6,8 @@
 //! Each call is one call of the account library; the client keeps no copy of
 //! the retention and no count of messages (the library gives bytes only). A
 //! deletion takes the send lock and the gate of the inbox loop, as a send
-//! does, so no send of that chat is placed against a history that is going
-//! away, and it forgets the end kept for the next send to that chat.
+//! does, so no send of that chat runs against a history that is going away, and
+//! it lets go of the messages of that chat that were followed.
 
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{
@@ -15,7 +15,7 @@ use pigeon_sdk::{
 };
 
 use super::session::SharedState;
-use super::talk::{keep_or_forget_end, one_send};
+use super::talk::one_send;
 use crate::port::chat::AccountKey;
 use crate::port::space::{
     ClearFault, Fullness, KEEP_MAX, KEEP_MIN, KeepFault, KeepNewest, Space, SpaceFault,
@@ -78,7 +78,7 @@ pub(super) async fn delete_history(
         .await
         .map_err(|error| clear_fault(&error))?;
     if let Some(session) = shared.borrow_mut().session.as_mut() {
-        keep_or_forget_end(&mut session.ends, key, None);
+        session.follow.forget(key);
     }
     Ok(())
 }

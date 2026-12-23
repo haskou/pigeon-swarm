@@ -5,6 +5,7 @@
 use dioxus::prelude::*;
 
 use super::dialog::inert as inert_attribute;
+use super::icon::{Icon, IconName, IconSize};
 use crate::text::Message;
 
 /// The drawn width of a gate card.
@@ -16,6 +17,8 @@ pub enum GateWidth {
     Regular,
     /// 600 px: the screens that show the seed.
     Wide,
+    /// 640 px: the screens about the devices of the account.
+    Broad,
 }
 
 impl GateWidth {
@@ -26,6 +29,7 @@ impl GateWidth {
             Self::Narrow => "gate gate-460",
             Self::Regular => "gate",
             Self::Wide => "gate gate-600",
+            Self::Broad => "gate gate-640",
         }
     }
 }
@@ -64,6 +68,22 @@ pub fn GateCard(width: GateWidth, #[props(default)] inert: bool, children: Eleme
 pub fn GateTitle(text: Message, #[props(default)] align: Align) -> Element {
     rsx! {
         h1 { class: "gate-title{align.class()}", "{text}" }
+    }
+}
+
+/// The title of a card that says something went wrong, with the danger icon.
+/// `focus` gives it the focus when the card appears: it is read first, and the
+/// keys Enter and Space do nothing there.
+#[component]
+pub fn GateAlert(text: Message, #[props(default)] focus: bool) -> Element {
+    rsx! {
+        h1 {
+            class: "gate-title gate-alert",
+            tabindex: focus.then_some("-1"),
+            autofocus: focus,
+            Icon { name: IconName::Alert, size: IconSize::Px24 }
+            span { "{text}" }
+        }
     }
 }
 

@@ -1,21 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which node answers at the address of the own node, for the UI.
+//! The own node: the two port calls on the node the account keeps, and which
+//! node answers at the address of the one it is open on.
+//!
+//! The node the account keeps is its record in the encrypted profile. Keeping
+//! another one changes the next unlock and not the open session.
 //!
 //! The runtime reads its inbox on one node, the one of the session, and names
 //! that node in each report. Only two calls are asked about it: the opening of
 //! the inbox and the read of the inbox. Both dial the own node alone. A send
 //! may dial the node of a contact, so its error is never looked at here.
 
-use pigeon_sdk::HandleError;
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::node_address::{ConnectFailure, KnownNode, ReachError};
+use pigeon_sdk::{Handle, HandleError};
 
 use super::super::mapping::reach_refusal;
-use super::super::sdk_first_run::node::reached_of;
+use super::super::sdk_first_run::node::{keep, kept, saved_of};
 use super::account::Account;
 use super::session::SharedState;
 use crate::port::chat::{ChatEvent, NodeAnswer};
-use crate::port::first_run::{IdOrigin, NodeRefusal};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+
+/// The port call `kept_node`.
+pub(super) async fn kept_node(shared: &SharedState) -> Result<Option<SavedNode>, NodeRefusal> {
+    let handle = open_handle(shared).ok_or(NodeRefusal::Malformed)?;
+    kept(handle.stored_node().await)
+}
+
+/// The port call `keep_node`.
+pub(super) async fn keep_node(shared: &SharedState, node: &ReachedNode) -> Result<(), NodeRefusal> {
+    let handle = open_handle(shared).ok_or(NodeRefusal::NotSaved)?;
+    keep(&handle, node).await
+}
+
+/// The open account, while the runtime holds one.
+fn open_handle(shared: &SharedState) -> Option<Handle> {
+    let state = shared.borrow();
+    state.session.as_ref().map(|session| session.handle.clone())
+}
 
 /// Whether `error`, of a call that dials the own node alone, says that another
 /// node answered there: one that proved another id than the saved one.
@@ -36,11 +58,11 @@ pub(super) fn tell<A: Account>(shared: &SharedState<A>, answer: NodeAnswer) {
     let Some(known) = state
         .session
         .as_ref()
-        .and_then(|session| KnownNode::parse(&session.node).ok())
+        .and_then(|session| KnownNode::parse(session.node.as_deref()?).ok())
     else {
         return;
     };
-    let node = reached_of(&known, IdOrigin::Saved);
+    let node = saved_of(&known);
     state.emit(ChatEvent::OwnNode {
         node: node.address().clone(),
         name_and_port: node.name_and_port().to_owned(),

@@ -7,15 +7,14 @@ use super::conversation::listed;
 use super::{moved, user};
 use crate::model::first_run::strings::Tone;
 use crate::model::shell::account::{OwnUsername, own_username};
-use crate::model::shell::strings::account::{
-    devices_fault, protection_chip, state_chip, username_chip,
-};
+use crate::model::shell::strings::account::{devices_fault, protection_chip, state_chip};
+use crate::model::shell::strings::username::{held_chip, username_chip};
 use crate::model::shell::strings::{CLOSED, nodes::Chip};
 use crate::model::shell::{Page, Shell, ShellEffect, UserEvent};
 use crate::port::chat::{Findable, Me};
 use crate::port::devices::{DeviceState, DevicesFault};
 use crate::port::doubles::account_number;
-use crate::port::doubles::chat::me;
+use crate::port::doubles::chat::{me, own_name};
 use crate::port::first_run::Tier;
 use crate::test_probes::english;
 use crate::text::{Key, NoArgs};
@@ -23,14 +22,6 @@ use crate::text::{Key, NoArgs};
 /// The English of a message with no name.
 fn say(key: Key<NoArgs>) -> String {
     english().plain(key).to_string()
-}
-
-/// The person of the tests, whose username is published as `findable` says.
-fn me_found(findable: Findable) -> Me {
-    Me {
-        findable,
-        ..me("Sam Rivera", "sam")
-    }
 }
 
 #[test]
@@ -67,57 +58,38 @@ fn no_person_read_yet_is_an_unknown_username() {
 fn a_person_with_no_username_has_none_published() {
     let person = Me {
         username: None,
-        findable: Findable::NotPublished,
         ..me("Sam Rivera", "sam")
     };
     assert_eq!(own_username(Some(&person)), OwnUsername::NotPublished);
 }
 
 #[test]
-fn a_username_comes_with_who_can_find_the_person_by_it() {
+fn a_username_comes_as_the_library_holds_it() {
     for findable in [
         Findable::NotPublished,
         Findable::FullUsernameOnly,
         Findable::ByName,
     ] {
-        assert_eq!(
-            own_username(Some(&me_found(findable))),
-            OwnUsername::Named {
-                name: "sam".to_owned(),
-                findable,
-            }
-        );
+        let held = own_name("sam", findable);
+        let person = Me {
+            username: Some(held.clone()),
+            ..me("Sam Rivera", "sam")
+        };
+        assert_eq!(own_username(Some(&person)), OwnUsername::Named(held));
     }
 }
 
 #[test]
-fn each_state_of_the_username_has_its_own_chip_words() {
-    let named = |findable| OwnUsername::Named {
-        name: "sam".to_owned(),
-        findable,
-    };
-    let said: Vec<Option<(Chip, String)>> = [
-        OwnUsername::Unknown,
-        OwnUsername::NotPublished,
-        named(Findable::NotPublished),
-        named(Findable::FullUsernameOnly),
-        named(Findable::ByName),
-    ]
-    .iter()
-    .map(|username| username_chip(username).map(|(tone, key)| (tone, say(key))))
-    .collect();
+fn a_username_that_is_not_known_has_no_chip() {
+    assert_eq!(username_chip(&OwnUsername::Unknown), None);
     assert_eq!(
-        said,
-        [
-            None,
-            Some((Chip::Bad, "No username published".to_owned())),
-            Some((Chip::Bad, "Not published".to_owned())),
-            Some((
-                Chip::Quiet,
-                "Only people with your full username can find you".to_owned()
-            )),
-            Some((Chip::Good, "Anyone can find you by this name".to_owned())),
-        ]
+        username_chip(&OwnUsername::NotPublished),
+        Some(held_chip(None))
+    );
+    let held = own_name("sam", Findable::ByName);
+    assert_eq!(
+        username_chip(&OwnUsername::Named(held.clone())),
+        Some(held_chip(Some(&held)))
     );
 }
 

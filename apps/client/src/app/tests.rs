@@ -17,8 +17,12 @@ use crate::components::texts::StartLanguage;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
-use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_address};
-use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
+use crate::port::doubles::{
+    Call, Script, ScriptedBackend, account_number, held, node_address, saved_node,
+};
+use crate::port::first_run::{
+    AccountNode, FirstRunBackend, ProfileStart, Tier, UnlockAnswer, Unlocked,
+};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::start_refusal::RefusalNotice;
@@ -632,7 +636,14 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
     );
     assert!(!html.contains("was not kept"), "{html}");
 
-    // The window keeps its node: the unlock goes straight back to the shell.
+    // The account keeps its node now: the unlock goes straight to the shell.
+    backend.rewrite(|script| {
+        script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
+            account_number: account_number("0000 0000 0000 0000"),
+            tier: Tier::PasswordOnly,
+            node: AccountNode::Kept(saved_node(UNLOCK_NODE)),
+        }));
+    });
     assert!(page.submit("unlock-submit", &[("password", "planted-second-password")]));
     page.redraw();
     let html = page.html();
@@ -672,4 +683,57 @@ fn the_page_of_a_refused_start_draws_over_no_backend_in_the_language_of_the_star
         "{html}"
     );
     assert!(!html.contains("id=\"first-run\""), "{html}");
+}
+
+#[test]
+fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(UnlockAnswer::Removed(held())));
+    page.redraw();
+    let unlock = &[("password", "planted-launch-password")];
+    assert!(page.submit("unlock-submit", unlock));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"removed\""), "{html}");
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("id=\"first-run\""), "{html}");
+    // No node was asked for, and no runtime was started.
+    let calls = backend.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls.last(), Some(&Call::OpenToRead));
+    assert_eq!(chat.calls(), []);
+
+    assert!(page.submit("removed-read", &[]));
+    page.redraw();
+    assert_eq!(
+        chat.calls(),
+        [
+            ChatCall::OwnPerson,
+            ChatCall::StoredRequests,
+            ChatCall::Contacts(None, 0),
+        ]
+    );
+    assert!(page.submit("removed-lock", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(html.contains("You locked Pigeon Swarm"), "{html}");
+    assert_eq!(chat.calls().last(), Some(&ChatCall::Lock));
+}
+
+#[test]
+fn a_device_whose_state_cannot_be_read_gets_neither_app() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(UnlockAnswer::StateNotRead(held())));
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    let html = page.html();
+    assert!(
+        html.contains("The state of this device cannot be read"),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert!(!html.contains("id=\"removed\""), "{html}");
+    assert_eq!(chat.calls(), []);
 }

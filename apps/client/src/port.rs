@@ -13,6 +13,7 @@ pub mod first_run;
 pub mod language;
 pub mod profile;
 pub mod space;
+pub mod username;
 
 #[cfg(test)]
 pub(crate) mod doubles;

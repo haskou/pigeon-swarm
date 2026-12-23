@@ -156,7 +156,7 @@ first-run-node-error-connection-title = Nothing accepts the connection
 first-run-node-error-connection-text = The name was found, but nothing at that port accepts the connection. Check the port, or ask the owner whether the node is running.
 first-run-node-choose-another = Choose another node
 first-run-node-error-not-saved-title = The node could not be saved
-first-run-node-error-not-saved-text = Pigeon Swarm could not write the settings file of this profile. Check that the profile folder is yours and closed to other users, then try again.
+first-run-node-error-not-saved-text = Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, and that its settings file lists fewer than four nodes, then try again.
 
 ## Protect
 
@@ -304,7 +304,7 @@ first-run-not-finished-folder-text = To make an account now, close Pigeon Swarm 
 ## Names
 
 first-run-names-title = How people see you
-first-run-names-body = Changing these after setup is not built yet.
+first-run-names-body = You can change both names later in the settings, in My account.
 first-run-names-display-name-label = Display name
 first-run-names-display-name-help = Anything you like. It does not have to be unique.
 first-run-names-username-label = Username

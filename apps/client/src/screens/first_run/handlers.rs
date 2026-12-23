@@ -136,6 +136,8 @@ pub enum Control {
     UnlockSubmit,
     /// Unlock: "Retry" or "Try again".
     UnlockRetry,
+    /// Unlock, the state of this device cannot be read: "Lock Pigeon Swarm".
+    UnlockLock,
     /// Unlock, short memory: "Try anyway".
     UnlockTryAnyway,
     /// Unlock, after "Try anyway": "Back".
@@ -150,7 +152,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -197,6 +199,7 @@ impl Control {
         Self::ReadyOpen,
         Self::UnlockSubmit,
         Self::UnlockRetry,
+        Self::UnlockLock,
         Self::UnlockTryAnyway,
         Self::UnlockBack,
         Self::UnlockRestore,
@@ -254,6 +257,7 @@ impl Control {
             Self::ReadyOpen => "ready-open",
             Self::UnlockSubmit => "unlock-submit",
             Self::UnlockRetry => "unlock-retry",
+            Self::UnlockLock => "unlock-lock",
             Self::UnlockTryAnyway => "unlock-try-anyway",
             Self::UnlockBack => "unlock-back",
             Self::UnlockRestore => "unlock-restore",
@@ -398,6 +402,7 @@ fn dispatch(
         | Control::FinishingAddressBack
         | Control::ReadyOpen
         | Control::UnlockRetry
+        | Control::UnlockLock
         | Control::UnlockTryAnyway
         | Control::UnlockBack
         | Control::UnlockRestore
@@ -464,6 +469,7 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingAddressBack => Event::Finishing(FinishingEvent::AddressBackPressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
+        Control::UnlockLock => Event::Unlock(UnlockEvent::LockPressed),
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
         Control::UnlockBack => Event::Unlock(UnlockEvent::BackPressed),
         // Not built yet: restore the account from its recovery seed.

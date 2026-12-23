@@ -43,6 +43,7 @@ impl Full {
             | SendFault::RecordsDidNotCheck
             | SendFault::OwnAccount
             | SendFault::OutboxFull
+            | SendFault::TooManyUnconfirmed
             | SendFault::Unreachable
             | SendFault::Refused
             | SendFault::DeviceRemoved

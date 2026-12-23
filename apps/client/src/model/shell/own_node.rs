@@ -4,8 +4,8 @@
 //! Nodes page.
 //!
 //! The chat runtime reports it, and each report names the node it is about.
-//! The runtime stays on the node it started with until the next start, also
-//! over a lock, so once the shell knows that another node is the saved one, a
+//! The runtime stays on the node it opened with until the next unlock, so once
+//! the shell knows that another node is the saved one, a
 //! report about the earlier one is refused.
 //! Nothing here changes the saved node: only the Nodes page does.
 
@@ -16,9 +16,9 @@ use crate::port::first_run::NodeAddress;
 /// What the shell knows of the node that answers for the own node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnNode {
-    /// The saved node, once this shell knows it: the settings file named it
-    /// on the Nodes page, or the person saved it there. Until then it is the
-    /// node the runtime reports.
+    /// The saved node, once this shell knows it: the account named it on the
+    /// Nodes page, or the person saved it there. Until then it is the node the
+    /// runtime reports.
     saved: Option<NodeAddress>,
     /// The saved node another node answers for.
     replaced: Option<Replaced>,
@@ -62,8 +62,8 @@ impl OwnNode {
         }
     }
 
-    /// The settings file names `node` as the saved one: a banner about another
-    /// node goes.
+    /// The account names `node` as the saved one: a banner about another node
+    /// goes.
     pub(super) fn named(&mut self, node: &NodeAddress) {
         self.saved = Some(node.clone());
         if self

@@ -60,6 +60,9 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("retention", confirming()),
         ("use the new node", super::nodes::at_question()),
     ]
+    .into_iter()
+    .chain(super::username::dialogs())
+    .collect()
 }
 
 #[test]

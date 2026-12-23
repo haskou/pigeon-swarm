@@ -23,17 +23,22 @@ use std::future::Future;
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, devices, list, naming, open, profile, removal, space, talk, trust};
+use super::{
+    adding, chats, delivery, devices, list, naming, open, own_node, profile, removal, space,
+    stored, talk, trust, username,
+};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
-    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
-    PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
-    Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
+    ContactPage, ContactsCursor, DeleteFault, FindFault, Found, HistoryFault, HistoryPosition,
+    HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard,
+    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, StartFault, StartReport,
+    StoredRequests, Told, Trust, TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
+use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 
 /// Where the answer of a call goes.
 type Reply<T> = oneshot::Sender<T>;
@@ -46,8 +51,9 @@ pub(super) enum ChatCommand {
     Adopt {
         /// The open account.
         handle: Handle,
-        /// The node the account was published on.
-        node: String,
+        /// The node the account was published on; `None` for an account that is
+        /// read only.
+        node: Option<String>,
         /// The key of the own account.
         own: AccountKey,
         /// Where the answer goes.
@@ -60,6 +66,12 @@ pub(super) enum ChatCommand {
         Option<ContactsCursor>,
         usize,
         oneshot::Sender<Result<ContactPage, ListFault>>,
+    ),
+    /// The port call `chats`.
+    Chats(
+        Option<ContactsCursor>,
+        usize,
+        oneshot::Sender<Result<ChatPage, ListFault>>,
     ),
     /// The port call `own_card`.
     OwnCard(Reply<Result<CardText, CardFault>>),
@@ -88,7 +100,7 @@ pub(super) enum ChatCommand {
         Reply<Result<SendOutcome, SendFault>>,
     ),
     /// The port call `delivery`.
-    Delivery(SendRef, Reply<Option<Delivery>>),
+    Delivery(AccountKey, Vec<RowKey>, Reply<Vec<(RowKey, Told)>>),
     /// The port call `delete_history`.
     DeleteHistory(AccountKey, Reply<Result<(), ClearFault>>),
     /// The port call `delete_contact`.
@@ -103,19 +115,38 @@ pub(super) enum ChatCommand {
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
     /// The port call `own_devices`.
     OwnDevices(Reply<Result<Vec<DeviceRow>, DevicesFault>>),
-    /// The port call `own_profile`.
-    OwnProfile(Reply<Result<Option<ProfileView>, ProfileFault>>),
-    /// The port call `publish_profile`.
-    PublishProfile(ProfileEntry, Reply<Result<ProfileView, ProfileFault>>),
+    /// A port call about the own account.
+    Own(OwnCommand),
     /// The port call `contact_profile`.
     ContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
     /// The port call `refresh_contact_profile`.
     RefreshContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
+    /// The port call `own_person`.
+    OwnPerson(Reply<Option<Me>>),
+    /// The port call `stored_requests`.
+    StoredRequests(Reply<StoredRequests>),
     /// The port call `lock`: stop everything and close the account, and keep
     /// the runtime for the next account.
     Lock(Reply<()>),
     /// The window closes: stop everything and close the account.
     Quit,
+}
+
+/// One port call about the own account: the node it keeps, its profile and its
+/// username.
+pub(super) enum OwnCommand {
+    /// The port call `kept_node`.
+    KeptNode(Reply<Result<Option<SavedNode>, NodeRefusal>>),
+    /// The port call `keep_node`.
+    KeepNode(ReachedNode, Reply<Result<(), NodeRefusal>>),
+    /// The port call `own_profile`.
+    OwnProfile(Reply<Result<Option<ProfileView>, ProfileFault>>),
+    /// The port call `publish_profile`.
+    PublishProfile(ProfileEntry, Reply<Result<ProfileView, ProfileFault>>),
+    /// The port call `own_username`.
+    OwnUsername(Reply<Result<Option<OwnName>, UsernameFault>>),
+    /// The port call `write_username`.
+    WriteUsername(UsernameWrite, Reply<Written>),
 }
 
 impl ChatCommand {
@@ -125,6 +156,7 @@ impl ChatCommand {
             Self::Adopt { handle, .. } => Some(handle),
             Self::Start(_)
             | Self::Contacts(..)
+            | Self::Chats(..)
             | Self::OwnCard(_)
             | Self::Search(..)
             | Self::AddFound(..)
@@ -142,10 +174,11 @@ impl ChatCommand {
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
             | Self::OwnDevices(_)
-            | Self::OwnProfile(_)
-            | Self::PublishProfile(..)
+            | Self::Own(_)
             | Self::ContactProfile(..)
             | Self::RefreshContactProfile(..)
+            | Self::OwnPerson(_)
+            | Self::StoredRequests(_)
             | Self::Lock(_)
             | Self::Quit => None,
         }
@@ -206,11 +239,7 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
             done,
         } => adopt(shared, handle, node, own, done).await,
         ChatCommand::Quit => return Served::Quit,
-        ChatCommand::Lock(reply) => {
-            shut_down(shared).await;
-            // An answer nobody waits for needs no more: the account is closed.
-            let _ = reply.send(());
-        }
+        ChatCommand::Lock(reply) => lock(shared, reply).await,
         ChatCommand::Start(reply) => {
             spawn(
                 shared,
@@ -220,6 +249,9 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         }
         ChatCommand::Contacts(after, at_least, reply) => spawn(shared, reply, |state| async move {
             list::contacts(&state, after, at_least).await
+        }),
+        ChatCommand::Chats(after, at_least, reply) => spawn(shared, reply, |state| async move {
+            chats::chats(&state, after, at_least).await
         }),
         ChatCommand::OwnCard(reply) => spawn(shared, reply, |state| async move {
             adding::own_card(&state).await
@@ -248,9 +280,9 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::Send(key, text, reply) => spawn(shared, reply, |state| async move {
             talk::send(&state, key, text).await
         }),
-        ChatCommand::Delivery(send, reply) => {
-            let _ = reply.send(talk::delivery(shared, send));
-        }
+        ChatCommand::Delivery(key, rows, reply) => spawn(shared, reply, |state| async move {
+            delivery::delivery(&state, key, rows).await
+        }),
         ChatCommand::DeleteHistory(key, reply) => spawn(shared, reply, |state| async move {
             space::delete_history(&state, key).await
         }),
@@ -272,12 +304,7 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::OwnDevices(reply) => spawn(shared, reply, |state| async move {
             devices::own_devices(&state).await
         }),
-        ChatCommand::OwnProfile(reply) => spawn(shared, reply, |state| async move {
-            profile::own_profile(&state).await
-        }),
-        ChatCommand::PublishProfile(entry, reply) => spawn(shared, reply, |state| async move {
-            profile::publish_profile(&state, &entry).await
-        }),
+        ChatCommand::Own(command) => serve_own(shared, command),
         ChatCommand::ContactProfile(key, reply) => spawn(shared, reply, |state| async move {
             profile::contact_profile(&state, key).await
         }),
@@ -286,19 +313,57 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
                 profile::refresh_contact_profile(&state, key).await
             });
         }
+        ChatCommand::OwnPerson(reply) => spawn(shared, reply, |state| async move {
+            stored::own_person(&state).await
+        }),
+        ChatCommand::StoredRequests(reply) => spawn(shared, reply, |state| async move {
+            stored::requests(&state).await
+        }),
     }
     Served::Next
 }
 
-/// Runs `work` in a task of its own, tracked for the quit, and sends its
-/// answer to `reply`. An answer nobody waits for is dropped.
-fn spawn<T, F>(shared: &SharedState, reply: Reply<T>, work: impl FnOnce(SharedState) -> F)
-where
+/// Serves `command`, a port call about the own account, in a task of its own.
+fn serve_own(shared: &SharedState, command: OwnCommand) {
+    match command {
+        OwnCommand::KeptNode(reply) => spawn(shared, reply, |state| async move {
+            own_node::kept_node(&state).await
+        }),
+        OwnCommand::KeepNode(node, reply) => spawn(shared, reply, |state| async move {
+            own_node::keep_node(&state, &node).await
+        }),
+        OwnCommand::OwnProfile(reply) => spawn(shared, reply, |state| async move {
+            profile::own_profile(&state).await
+        }),
+        OwnCommand::PublishProfile(entry, reply) => spawn(shared, reply, |state| async move {
+            profile::publish_profile(&state, &entry).await
+        }),
+        OwnCommand::OwnUsername(reply) => spawn(shared, reply, |state| async move {
+            username::own_username(&state).await
+        }),
+        OwnCommand::WriteUsername(write, reply) => spawn(shared, reply, |state| async move {
+            username::write_username(&state, &write).await
+        }),
+    }
+}
+
+/// Runs `work`, a command of the person, in a task of its own, tracked for the
+/// quit, and sends its answer to `reply`. An answer nobody waits for is dropped.
+/// The command is counted from now to its end, so no quiet read of the inbox
+/// holds it up.
+pub(super) fn spawn<A, T, F>(
+    shared: &SharedState<A>,
+    reply: Reply<T>,
+    work: impl FnOnce(SharedState<A>) -> F,
+) where
+    A: Account,
     T: 'static,
     F: Future<Output = T> + 'static,
 {
+    let running = shared.borrow().commands.begin();
     let work = work(std::rc::Rc::clone(shared));
     let task = spawn_local(async move {
+        let _running = running;
         let _ = reply.send(work.await);
     });
     shared.borrow_mut().track(task);
@@ -310,7 +375,7 @@ where
 async fn adopt(
     shared: &SharedState,
     handle: Handle,
-    node: String,
+    node: Option<String>,
     own: AccountKey,
     done: oneshot::Sender<Result<(), Handle>>,
 ) {
@@ -326,6 +391,13 @@ async fn adopt(
     if let Err(Err(handle)) = done.send(answer) {
         let _ = handle.close().await;
     }
+}
+
+/// Closes the account and answers `reply`. An answer nobody waits for needs no
+/// more: the account is closed.
+async fn lock(shared: &SharedState, reply: Reply<()>) {
+    shut_down(shared).await;
+    let _ = reply.send(());
 }
 
 /// Stops every task, then the re-check, then closes the account.

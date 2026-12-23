@@ -12,20 +12,19 @@ use crate::components::dialog::Opener;
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
 use crate::components::texts::texts;
-use crate::model::shell::strings::{NOT_PUBLISHED, PUBLISH_FLOW};
-use crate::port::chat::{Findable, Me};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::model::shell::account::none_published;
+use crate::model::shell::strings::NOT_PUBLISHED;
+use crate::port::chat::Me;
+use crate::screens::first_run::NoticeBox;
 use crate::text::shell::home as key;
 
-/// The id of the marker of "Publish my username".
-const PUBLISH_MARKER: &str = "shell-publish-username-marker";
-
 /// The home. `empty` when the side column has no chat; the note of the
-/// username shows only when it is not published.
+/// username shows only when none is published, and not while a withdrawal waits
+/// for the node.
 #[component]
 pub fn Home(me: Option<Me>, empty: bool) -> Element {
     let words = texts();
-    let not_published = me.is_some_and(|me| me.findable == Findable::NotPublished);
+    let not_published = me.as_ref().is_some_and(none_published);
     rsx! {
         section { class: "home",
             div { class: "home-box",
@@ -52,13 +51,11 @@ pub fn Home(me: Option<Me>, empty: bool) -> Element {
                 if not_published {
                     div { class: "home-publish",
                         NoticeBox { notice: NOT_PUBLISHED }
-                        // Not built yet: publish the username.
-                        Unbuilt { part: PUBLISH_FLOW, anchor: PUBLISH_MARKER }
+                        // Opens the page of the username in the settings.
                         ActionButton {
                             form: ShellControl::PublishUsername.form().unwrap_or_default(),
                             kind: ButtonKind::Neutral,
                             label: words.plain(key::PUBLISH_USERNAME),
-                            marker: PUBLISH_MARKER,
                             icon: IconName::Globe,
                             small: true,
                         }

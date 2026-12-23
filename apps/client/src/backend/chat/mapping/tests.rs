@@ -106,20 +106,22 @@ fn an_empty_window_is_idle_and_a_silent_node_is_unreachable() {
 }
 
 #[test]
-fn a_full_queue_and_an_unknown_receiver_have_their_own_step() {
+fn a_full_queue_has_its_own_step_and_an_unknown_receiver_none() {
     assert_eq!(inbox_error(&HandleError::Busy), InboxError::Busy);
     assert_eq!(
         inbox_error(&HandleError::UnknownReceiver),
-        InboxError::UnknownReceiver
+        InboxError::Other
     );
 }
 
 #[test]
 fn a_list_that_changed_under_a_read_has_its_own_fault() {
-    assert_eq!(
-        list_fault(&HandleError::ContactListChanged),
-        ListFault::Changed
-    );
+    for error in [
+        HandleError::ContactListChanged,
+        HandleError::ConversationListChanged,
+    ] {
+        assert_eq!(list_fault(&error), ListFault::Changed);
+    }
 }
 
 #[test]
@@ -304,19 +306,16 @@ fn a_trust_with_no_record_reads_as_not_verified() {
 }
 
 mod talk {
-    //! The rows of the send, the page of the history, and the delivery fold.
+    //! The rows of the send and of the page of the history.
 
     use pigeon_sdk::error::{SdkError, TransportError};
     use pigeon_sdk::handle::OutgoingTextError;
-    use pigeon_sdk::messenger::Delivery as Took;
     use pigeon_sdk::profile::HistoryWriteError;
-    use pigeon_sdk::{DeliveryState, DroppedReason, FailedReason, HandleError, OutboxCap};
+    use pigeon_sdk::{HandleError, OutboxCap};
 
-    use super::super::{
-        Copy, copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault, settled,
-    };
+    use super::super::{history_fault, outgoing_fault, send_fault};
     use super::{cause, transport};
-    use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, SendFault};
+    use crate::port::chat::{HistoryFault, SendFault};
 
     #[test]
     fn every_refusal_of_a_send_has_its_fault() {
@@ -383,6 +382,22 @@ mod talk {
     }
 
     #[test]
+    fn every_cap_of_the_outbox_says_what_fills_it() {
+        for (cap, fault) in [
+            (OutboxCap::Device, SendFault::OutboxFull),
+            (OutboxCap::Account, SendFault::OutboxFull),
+            (OutboxCap::Total, SendFault::OutboxFull),
+            (OutboxCap::Bytes, SendFault::OutboxFull),
+            (OutboxCap::AcknowledgementShare, SendFault::OutboxFull),
+            (OutboxCap::AwaitingAccount, SendFault::TooManyUnconfirmed),
+            (OutboxCap::AwaitingTotal, SendFault::TooManyUnconfirmed),
+        ] {
+            let error = HandleError::Sdk(SdkError::OutboxFull(cap));
+            assert_eq!(send_fault(&error), fault, "{cap:?}");
+        }
+    }
+
+    #[test]
     fn a_text_the_library_refuses_is_too_long_or_empty() {
         assert_eq!(
             outgoing_fault(OutgoingTextError::TooLong),
@@ -413,117 +428,6 @@ mod talk {
             history_fault(&HandleError::Sdk(SdkError::NothingReceived)),
             HistoryFault::Unclassified
         );
-    }
-
-    #[test]
-    fn a_send_is_sent_when_any_device_took_it() {
-        let failed = || Took::Failed(SdkError::NothingReceived);
-        assert_eq!(fold_report(&[failed(), Took::Put]), Delivery::Sent);
-        assert_eq!(fold_report(&[Took::Queued, Took::Intro]), Delivery::Sent);
-        assert_eq!(fold_report(&[failed(), Took::Queued]), Delivery::Waiting);
-        assert_eq!(
-            fold_report(&[failed()]),
-            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
-        );
-        assert_eq!(
-            fold_report(&[]),
-            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
-        );
-    }
-
-    #[test]
-    fn a_copy_whose_contact_has_not_answered_the_request_is_not_shown_as_lost() {
-        assert_eq!(
-            copy_of(Some(DeliveryState::Failed(FailedReason::Unanswered))),
-            Copy::Final(Delivery::Sent)
-        );
-    }
-
-    #[test]
-    fn every_state_of_a_copy_has_its_delivery() {
-        assert_eq!(
-            copy_of(Some(DeliveryState::Sent)),
-            Copy::Open(Delivery::Sent)
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Queued)),
-            Copy::Open(Delivery::Waiting)
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Failed(FailedReason::Expired))),
-            Copy::Final(Delivery::NotDelivered(NotDeliveredWhy::Expired))
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Failed(FailedReason::Unreachable))),
-            Copy::Final(Delivery::NotDelivered(NotDeliveredWhy::Unreachable))
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Pending)),
-            Copy::Open(Delivery::Waiting)
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Acknowledged)),
-            Copy::Final(Delivery::Sent)
-        );
-        assert_eq!(
-            copy_of(Some(DeliveryState::Failed(FailedReason::Unacknowledged))),
-            Copy::Final(Delivery::NotDelivered(NotDeliveredWhy::Unacknowledged))
-        );
-        for (reason, why) in [
-            (DroppedReason::Revoked, NotDeliveredWhy::Revoked),
-            (DroppedReason::AccountSealed, NotDeliveredWhy::AccountSealed),
-            (
-                DroppedReason::DeviceNotActive,
-                NotDeliveredWhy::DeviceNotActive,
-            ),
-            (DroppedReason::ContactGone, NotDeliveredWhy::ContactGone),
-            (DroppedReason::HistoryGone, NotDeliveredWhy::HistoryGone),
-        ] {
-            assert_eq!(
-                copy_of(Some(DeliveryState::Dropped(reason))),
-                Copy::Final(Delivery::NotDelivered(why))
-            );
-        }
-        assert_eq!(copy_of(None), Copy::Unknown);
-    }
-
-    #[test]
-    fn a_send_is_settled_when_no_copy_can_change() {
-        let sent = Copy::Final(Delivery::Sent);
-        let failed = Copy::Final(Delivery::NotDelivered(NotDeliveredWhy::Expired));
-        assert!(settled(&[]));
-        assert!(settled(&[sent, failed, Copy::Unknown]));
-        // A node took it and nobody confirmed it: it is still followed, so a
-        // copy that is never confirmed can end as not delivered.
-        assert!(!settled(&[sent, Copy::Open(Delivery::Sent)]));
-        assert!(!settled(&[Copy::Open(Delivery::Waiting)]));
-        // A record that could not be read now is read again.
-        assert!(!settled(&[sent, Copy::Unread]));
-    }
-
-    #[test]
-    fn the_copies_of_a_send_fold_to_one_state() {
-        let failed = Copy::Final(Delivery::NotDelivered(NotDeliveredWhy::Expired));
-        let last = Delivery::Waiting;
-        assert_eq!(
-            fold_copies(&[failed, Copy::Open(Delivery::Sent)], last),
-            Delivery::Sent
-        );
-        assert_eq!(
-            fold_copies(&[failed, Copy::Open(Delivery::Waiting)], last),
-            Delivery::Waiting
-        );
-        assert_eq!(
-            fold_copies(&[failed], last),
-            Delivery::NotDelivered(NotDeliveredWhy::Expired)
-        );
-        // A copy whose record was pruned keeps the state shown last.
-        assert_eq!(
-            fold_copies(&[Copy::Unknown], Delivery::Sent),
-            Delivery::Sent
-        );
-        assert_eq!(fold_copies(&[Copy::Unread], Delivery::Sent), Delivery::Sent);
-        assert_eq!(fold_copies(&[], last), last);
     }
 }
 

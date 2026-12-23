@@ -13,15 +13,18 @@
 //! target the platform gate does not admit.
 
 use pigeon_client::port::first_run::NodeBackend as _;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
-use std::thread::Thread;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, SystemTime};
 
 use pigeon_crypto::mothers::doubles::FixedMemory;
 use pigeon_platform::{
     clock::{Clock, SystemClock},
+    key_files::{read_settings_file, update_settings_file},
     memory::MemInfo,
     monotonic::ManualMonotonicClock,
 };
@@ -32,15 +35,19 @@ use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{
     PROFILE_DATABASE_FILE, SdkFirstRunBackend, stored_node,
 };
-use pigeon_client::port::chat::HistoryPort;
+use pigeon_client::port::chat::{
+    ContactPage, ContactsPort, HistoryPort, ListFault, SessionPort, StartFault, StoredPort,
+    StoredRequests,
+};
 use pigeon_client::port::first_run::{
-    AfterPublish, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
-    GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry,
-    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault,
-    SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault,
-    UnlockPolicy, Unlocked, UsernameText,
+    AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, Findability,
+    FirstRunBackend, GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress,
+    NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
+    PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
+    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
+use pigeon_client::port::username::UsernameFault;
 use pigeon_client::secret::{AnswerShape, SecretText, answer_shape};
 use pigeon_sdk::{OpenedAccount, UnfinishedState};
 use pigeon_test_support::child_test::run_child_test;
@@ -292,7 +299,7 @@ fn a_typed_text_that_is_no_node_is_refused_by_its_rule_before_any_node_is_asked(
     ];
     for (typed, expected) in cases {
         assert_eq!(
-            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()))),
+            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()), None)),
             Err(expected),
             "{typed:?}"
         );
@@ -307,7 +314,7 @@ fn a_port_nothing_listens_on_is_a_refused_connection_and_nothing_is_saved() {
     let backend = start(dir.path());
     for typed in [NODE, "127.0.0.1:1"] {
         assert_eq!(
-            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()))),
+            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()), None)),
             Err(NodeRefusal::ConnectionRefused),
             "{typed:?}"
         );
@@ -1072,6 +1079,9 @@ fn unlock_with(
         Ok(UnlockAnswer::Unfinished { found, .. }) => {
             panic!("the account is not finished: {found:?}")
         }
+        Ok(other @ (UnlockAnswer::Removed(_) | UnlockAnswer::StateNotRead(_))) => {
+            panic!("the device does not belong to the account: {other:?}")
+        }
         Err(fault) => Err(fault),
     }
 }
@@ -1506,7 +1516,7 @@ fn closing_the_unlocked_account_frees_it_for_the_next_unlock() {
 }
 
 #[test]
-fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named() {
+fn the_unlocked_account_goes_to_the_chat_runtime_with_its_node() {
     let dir = folder();
     make_confirmed_account(dir.path());
     let backends = match backend::start(dir.path().to_path_buf()) {
@@ -1542,6 +1552,249 @@ fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named(
     later.shut_down();
 }
 
+/// The id in the address of a node of these tests.
+const NODE_ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// The id in the address of a node that is not the one of the account.
+const OTHER_NODE_ID: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+
+/// A place of this computer that takes every connection, counts it and closes
+/// it at once: whoever dials a node there is seen and gets no answer.
+struct Dialled {
+    place: SocketAddr,
+    count: Arc<AtomicUsize>,
+    stopping: Arc<AtomicBool>,
+    accepting: Option<JoinHandle<()>>,
+}
+
+impl Dialled {
+    fn new() -> Self {
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
+            panic!("no free port")
+        };
+        let Ok(place) = listener.local_addr() else {
+            panic!("no address of the port")
+        };
+        let (count, stopping) = (Arc::<AtomicUsize>::default(), Arc::<AtomicBool>::default());
+        let accepting = std::thread::spawn({
+            let (count, stopping) = (Arc::clone(&count), Arc::clone(&stopping));
+            move || {
+                for _closed in listener.incoming() {
+                    if stopping.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        Self {
+            place,
+            count,
+            stopping,
+            accepting: Some(accepting),
+        }
+    }
+
+    /// The address of a node with the id `id` at this place.
+    fn node(&self, id: &str) -> String {
+        format!("/ip4/127.0.0.1/tcp/{}/p2p/{id}", self.place.port())
+    }
+
+    /// How many connections came so far.
+    fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Dialled {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        // A connection of its own wakes the thread, which then ends.
+        let _ = TcpStream::connect(self.place);
+        if let Some(accepting) = self.accepting.take() {
+            let _ = accepting.join();
+        }
+    }
+}
+
+/// Makes the settings file of `dir` list `nodes`, and no other setting.
+fn list_nodes(dir: &Path, nodes: &[&str]) {
+    let text = format!("node_addresses = {nodes:?}\n");
+    let written = update_settings_file(dir, |_current| Ok::<_, ()>(text.clone().into_bytes()));
+    assert!(written.is_ok(), "the settings file was not written");
+}
+
+/// The bytes of the settings file of `dir`.
+fn settings_bytes(dir: &Path) -> Option<Vec<u8>> {
+    match read_settings_file(dir) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("the settings file was not read: {error}"),
+    }
+}
+
+/// The address the unlock of `backend` says the account keeps.
+fn node_kept(backend: &SdkFirstRunBackend) -> String {
+    match unlock_with(backend, PASSWORD, UnlockPolicy::Checked) {
+        Ok(Unlocked {
+            node: AccountNode::Kept(node),
+            ..
+        }) => node.address().text().to_owned(),
+        other => panic!("not an open account with a node: {other:?}"),
+    }
+}
+
+#[test]
+fn after_a_start_and_after_a_lock_the_app_dials_the_node_of_the_account_and_never_the_one_of_the_file()
+ {
+    let (own, listed) = (Dialled::new(), Dialled::new());
+    let (own_node, listed_node) = (own.node(NODE_ID), listed.node(OTHER_NODE_ID));
+    let dir = folder();
+    let probe = start(dir.path());
+    let choice = protect(&probe);
+    probe.shut_down();
+    let made = accounts::make(dir.path(), PASSWORD, choice, &own_node, Reached::Confirmed);
+    block_on(made);
+    // Whoever can write the file without the password lists a node first.
+    list_nodes(dir.path(), &[&listed_node]);
+    let file = settings_bytes(dir.path());
+
+    let backends = match backend::start(dir.path().to_path_buf()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    for opened_after in ["a start", "a lock"] {
+        let before = own.count();
+        let node = node_kept(&backends.first_run);
+        assert_eq!(node, own_node, "{opened_after}");
+        let handed_over = block_on(backends.first_run.open_unlocked(&stored(&node)));
+        assert_eq!(handed_over, Ok(()), "{opened_after}");
+        // Nothing answers at either place: the app does not open, and it does
+        // not try the listed node in place of its own.
+        assert!(block_on(backends.chat.start()).is_err(), "{opened_after}");
+        assert!(
+            own.count() > before,
+            "{opened_after}: the own node was not dialled"
+        );
+        assert_eq!(listed.count(), 0, "{opened_after}");
+        // The account keeps its node and the file is as it was.
+        let kept = block_on(backends.chat.kept_node());
+        let kept = kept.map(|node| node.map(|node| node.address().text().to_owned()));
+        assert_eq!(kept, Ok(Some(own_node.clone())), "{opened_after}");
+        assert_eq!(settings_bytes(dir.path()), file, "{opened_after}");
+        block_on(backends.chat.lock());
+    }
+}
+
+/// Makes an account in `dir` whose only device was removed from it, published
+/// on `node`.
+fn make_removed_account(dir: &Path, node: &str) {
+    let backend = start(dir);
+    let choice = protect(&backend);
+    backend.shut_down();
+    block_on(accounts::make_removed(dir, PASSWORD, choice, node));
+}
+
+/// Unlocks the removed device of `backend`.
+#[track_caller]
+fn unlock_removed(backend: &SdkFirstRunBackend) {
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let answer = block_on(backend.unlock(password, UnlockPolicy::Checked));
+    assert!(matches!(answer, Ok(UnlockAnswer::Removed(_))), "{answer:?}");
+}
+
+#[test]
+fn an_unlock_of_a_removed_device_calls_no_start() {
+    let dir = folder();
+    // The node the account keeps is a socket of this test, so a connection to it is seen.
+    let node = match TcpListener::bind("127.0.0.1:0") {
+        Ok(node) => node,
+        Err(error) => panic!("no socket: {error}"),
+    };
+    let port = match (node.local_addr(), node.set_nonblocking(true)) {
+        (Ok(address), Ok(())) => address.port(),
+        other => panic!("no socket to watch: {other:?}"),
+    };
+    let address = NODE.replace("/tcp/1/", &format!("/tcp/{port}/"));
+    make_removed_account(dir.path(), &address);
+    let backends = match backend::start(dir.path().to_path_buf()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    let first_run = &backends.first_run;
+    unlock_removed(first_run);
+    // The account does not go to the app with a node, so its runtime has none to start with.
+    assert_eq!(
+        block_on(first_run.open_unlocked(&stored(&address))),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert_eq!(block_on(first_run.open_to_read()), Ok(()));
+    assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
+
+    // What the profile stores is read all the same.
+    assert!(block_on(backends.chat.own_person()).is_some());
+    assert_eq!(
+        block_on(backends.chat.contacts(None, 0)),
+        Ok(ContactPage::default())
+    );
+    assert_eq!(
+        block_on(backends.chat.stored_requests()),
+        StoredRequests::None
+    );
+    // The page of the username and the list of chats are for a device of the account.
+    assert_eq!(
+        block_on(backends.chat.own_username()),
+        Err(UsernameFault::Closed)
+    );
+    assert_eq!(
+        block_on(backends.chat.chats(None, 0)),
+        Err(ListFault::Unclassified)
+    );
+    // The profile keeps the node, so there is one the unlock could have led to.
+    let kept = block_on(backends.chat.kept_node());
+    let kept = kept.map(|node| node.map(|node| node.address().text().to_owned()));
+    assert_eq!(kept, Ok(Some(address)));
+
+    // The lock closes it, and the next unlock finds it removed again.
+    block_on(backends.chat.lock());
+    unlock_removed(first_run);
+    assert_eq!(block_on(first_run.open_to_read()), Ok(()));
+    assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
+    match node.accept() {
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
+        Ok(_) => panic!("a removed device connected to its node"),
+    }
+    drop(backends);
+}
+
+#[test]
+fn only_a_removed_device_opens_for_reading() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let backends = match backend::start(dir.path().to_path_buf()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    let first_run = &backends.first_run;
+    assert_eq!(
+        block_on(first_run.open_to_read()),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert_eq!(
+        block_on(first_run.read_state_again()),
+        Err(UnlockFault::Unclassified)
+    );
+    assert!(unlock_with(first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert_eq!(
+        block_on(first_run.open_to_read()),
+        Err(OpenAppFault::NotOpen)
+    );
+    let again = block_on(first_run.read_state_again());
+    assert!(matches!(again, Ok(UnlockAnswer::Opened(_))), "{again:?}");
+    // The refusal kept the account: it still opens with its node.
+    assert_eq!(block_on(first_run.open_unlocked(&node_of())), Ok(()));
+    drop(backends);
+}
+
 /// The profile folder the quit child opens. Set for the child only: without it
 /// [`quit_child`] returns at once.
 const QUIT_DIR_VARIABLE: &str = "PIGEON_CLIENT_QUIT_CHILD_DIR";
@@ -1566,8 +1819,11 @@ const QUIT_REPORT: &str = "quit-child: writes cut by the quit:";
 /// opens the account, hands it to the chat runtime, writes the retention
 /// setting to the database and quits the backends as the window does when it
 /// closes, while more writes are queued. After the quit it counts the writes
-/// that it cut, checks that the lock of the profile is free, and that a new
-/// start reads a retention that one of the writes set (the store is sound).
+/// that it cut and reports the number: the writes can all end before this
+/// thread comes to the quit, so one child alone proves no cut and the parent
+/// judges the numbers of all of them. It checks that the lock of the profile is
+/// free, and that a new start reads a retention that one of the writes set (the
+/// store is sound).
 /// The process then ends by returning from the test harness, which runs the
 /// exit cleanup of the libraries.
 #[test]
@@ -1597,10 +1853,6 @@ fn quit_child() {
             Err(fault) => panic!("a write failed for another reason than the quit: {fault:?}"),
         }
     }
-    assert!(
-        cut >= 1,
-        "the quit cut no write: it did not come during one"
-    );
     // The quit returned only after the owner thread of the account ended: the lock of
     // the profile is free in this process, with no thread of the store left to run
     // under the exit cleanup of the libraries, and the database opens and reads.
@@ -1626,16 +1878,27 @@ fn quit_child() {
 fn quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time() {
     let dir = folder();
     make_confirmed_account(dir.path());
+    let mut cuts = Vec::new();
     for run in 0..QUIT_RUNS {
         // `run_child_test` fails the run on any status but 0 and on a child that
         // ran no test.
         let output = run_child_test(QUIT_CHILD, &[(QUIT_DIR_VARIABLE, dir.path())], &[]);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            stdout.contains(QUIT_REPORT),
-            "run {run} did not reach the end of the quit child: {stdout}"
-        );
+        let cut = stdout
+            .split_once(QUIT_REPORT)
+            .and_then(|(_, rest)| rest.lines().next())
+            .and_then(|number| number.trim().parse::<u32>().ok());
+        let Some(cut) = cut else {
+            panic!("run {run} did not reach the end of the quit child: {stdout}");
+        };
+        cuts.push(cut);
     }
+    // A quit that came after every write proves nothing about one that comes
+    // during a write.
+    assert!(
+        cuts.iter().any(|cut| *cut > 0),
+        "no quit came during a write: writes cut by each run: {cuts:?}"
+    );
     // The last quit closed the account: the next unlock finds the lock free.
     let later = start(dir.path());
     assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());

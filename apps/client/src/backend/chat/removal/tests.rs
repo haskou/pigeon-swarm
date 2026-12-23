@@ -3,6 +3,8 @@
 //! runtime lets go of. A store failure cannot be built outside the library, so
 //! its row is proven by the arm that names it and the generic row beside it.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use pigeon_sdk::error::SdkError;
@@ -12,10 +14,17 @@ use pigeon_sdk::{
 
 use super::{delete_fault, forget};
 use crate::backend::chat::account::Account;
+use crate::backend::chat::account::recording::account;
 use crate::backend::chat::adding::card_of_text;
 use crate::backend::chat::adding::tests::CARD_TEXT;
-use crate::backend::chat::session::{ChatSession, SendTrack};
-use crate::port::chat::{AccountKey, DeleteFault, Delivery, SendRef};
+use crate::backend::chat::calls::{Confirm, confirm_in_turn};
+use crate::backend::chat::delivery::Seen;
+use crate::backend::chat::session::{ChatSession, Shared, key_of};
+use crate::backend::chat::username::Renewal;
+use crate::backend::settings::LibrarySettings;
+use crate::port::chat::{AccountKey, DeleteFault, Delivery};
+use crate::port::doubles::chat::row;
+use crate::port::username::{OwnName, UsernameWrite};
 
 #[test]
 fn a_closed_account_is_closed() {
@@ -46,7 +55,7 @@ fn any_other_error_is_unclassified() {
 
 /// An account that answers every call with nothing: `forget` makes none.
 #[derive(Clone)]
-struct Idle;
+pub(in crate::backend::chat) struct Idle;
 
 #[expect(
     clippy::unused_async_trait_impl,
@@ -73,6 +82,23 @@ impl Account for Idle {
         _roles: &NodeRoles,
     ) -> Result<(), HandleError> {
         Ok(())
+    }
+
+    async fn renew_username(&self, _network: &NetworkId, _roles: &NodeRoles) -> Renewal {
+        Renewal::NotDue
+    }
+
+    async fn ask_again(
+        &self,
+        _network: &NetworkId,
+        _roles: &NodeRoles,
+        _write: &UsernameWrite,
+    ) -> Renewal {
+        Renewal::NotDue
+    }
+
+    async fn own_username(&self, _network: &NetworkId) -> Result<Option<OwnName>, HandleError> {
+        Ok(None)
     }
 
     async fn publish_inbox(
@@ -123,17 +149,13 @@ fn card_of(byte: u8) -> ContactCard {
 fn hold(session: &mut ChatSession<Idle>, contact: u8) {
     let key = key(contact);
     session.cards.insert(key, card_of(contact));
-    session.ends.insert(key, 5);
-    session.resend_due.insert(key);
-    session.sends.insert(
-        SendRef::new(u64::from(contact)),
-        SendTrack {
-            account: key,
-            copies: Vec::new(),
-            folded: Delivery::Waiting,
-            settled: false,
-        },
-    );
+    session.due.mark(account(contact));
+    let waits = Seen::State {
+        state: Delivery::Waiting,
+        open: true,
+    };
+    let row = row(u64::from(contact));
+    session.follow.take(&mut 0, key, row, waits);
 }
 
 #[test]
@@ -144,17 +166,54 @@ fn a_deleted_contact_leaves_no_trace_in_memory_and_the_others_stay() {
     session.last_card = Some(card_of(1));
     forget(&mut session, key(1));
     assert_eq!(session.cards.keys().collect::<Vec<_>>(), [&key(2)]);
-    assert_eq!(session.ends.keys().collect::<Vec<_>>(), [&key(2)]);
-    assert_eq!(session.resend_due.iter().collect::<Vec<_>>(), [&key(2)]);
-    assert_eq!(
-        session
-            .sends
-            .values()
-            .map(|track| track.account)
-            .collect::<Vec<_>>(),
-        [key(2)]
-    );
+    assert_eq!(session.follow.all(), [(key(2), row(2))]);
     assert!(session.last_card.is_none());
+    // The library makes its account ids, so these are other keys.
+    let [first, second] = [1, 2].map(|contact| key_of(&account(contact)));
+    forget(&mut session, first);
+    assert_eq!(session.due.keys(), [second]);
+}
+
+#[test]
+fn a_confirm_that_waited_behind_a_deletion_asks_nothing() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime for the test");
+    for (deleted, came_to) in [
+        (key(1), Confirm::NoTarget),
+        // The control: the deletion of another contact stops nothing.
+        (key(2), Confirm::Done),
+    ] {
+        let library = LibrarySettings::defaults().expect("the defaults are taken");
+        let (events, _read) = tokio::sync::mpsc::unbounded_channel();
+        let shared = Shared::<Idle>::new(events, library);
+        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+        hold(&mut session, 1);
+        hold(&mut session, 2);
+        let gate = Rc::clone(&session.loop_gate);
+        shared.borrow_mut().session = Some(session);
+        let asked = Cell::new(false);
+        let outcome = runtime.block_on(async {
+            // The deletion has its turn, and the confirm waits behind it.
+            let held = gate.lock().await;
+            let confirm = confirm_in_turn(&shared, key(1), async |card| {
+                assert_eq!(card.account_bytes(), &[1; 32]);
+                asked.set(true);
+                Confirm::Done
+            });
+            let deletion = async {
+                tokio::task::yield_now().await;
+                if let Some(session) = shared.borrow_mut().session.as_mut() {
+                    forget(session, deleted);
+                }
+                drop(held);
+            };
+            let (outcome, ()) = tokio::join!(confirm, deletion);
+            outcome
+        });
+        assert_eq!(outcome, came_to);
+        assert_eq!(asked.get(), came_to == Confirm::Done);
+    }
 }
 
 #[test]

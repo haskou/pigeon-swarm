@@ -31,6 +31,10 @@ pub mod page {
         PICTURE_REMOVE = "profile-picture-remove";
         BANNER_CHANGE = "profile-banner-change";
         USERNAME_CHANGE = "profile-username-change";
+        DISPLAY_NAME_LIMIT(Figured) = "profile-display-name-limit-help";
+        BIO_LIMIT(Figured) = "profile-bio-limit-help";
+        NOT_CONFIRMED_TITLE = "profile-not-confirmed-title";
+        NOT_CONFIRMED_TEXT = "profile-not-confirmed-text";
     }
 }
 
@@ -41,7 +45,6 @@ pub mod not_built {
     group! {
         CHOOSE_PICTURE = "profile-not-built-choose-picture";
         RECEIVED_PICTURE = "profile-not-built-received-picture";
-        CHANGE_USERNAME = "profile-not-built-change-username";
     }
 }
 

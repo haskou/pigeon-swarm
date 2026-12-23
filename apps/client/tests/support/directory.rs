@@ -45,13 +45,18 @@ pub enum Answers {
     OtherRecords,
 }
 
-/// Opens connections to directories in memory. Each connection is an empty
-/// directory of its own that proves the peer id its address names. Clones
-/// share what the directories answer, so a test changes it between two sends.
+/// The records a directory took, oldest first.
+type Records = Arc<Mutex<Vec<(RecordKind, Vec<u8>)>>>;
+
+/// Opens connections to one directory in memory, which starts empty and holds
+/// what every connection published. Each connection proves the peer id its
+/// address names. Clones share what the directory holds and answers, so a test
+/// changes the answers between two sends.
 #[derive(Clone)]
 pub struct MemoryDirectories {
     answers: Arc<Mutex<Answers>>,
     dials: Arc<AtomicUsize>,
+    records: Records,
 }
 
 impl MemoryDirectories {
@@ -60,6 +65,7 @@ impl MemoryDirectories {
         Self {
             answers: Arc::new(Mutex::new(answers)),
             dials: Arc::default(),
+            records: Arc::default(),
         }
     }
 
@@ -86,13 +92,19 @@ impl DirectoryConnector for MemoryDirectories {
         let Ok((_, peer_id)) = check_node_address(address) else {
             return ready(Err(TransportError::InvalidAddress));
         };
+        let connection = |peer_id| MemoryDirectory {
+            peer_id,
+            answers,
+            taken: 0,
+            records: Arc::clone(&self.records),
+        };
         ready(match answers {
             Answers::NoConnection => Err(TransportError::TimedOut),
-            Answers::AnotherNode => Ok(MemoryDirectory::new(ANOTHER_PEER_ID.to_vec(), answers)),
+            Answers::AnotherNode => Ok(connection(ANOTHER_PEER_ID.to_vec())),
             Answers::All
             | Answers::SilentAfter(_)
             | Answers::Refuses(_)
-            | Answers::OtherRecords => Ok(MemoryDirectory::new(peer_id.to_bytes(), answers)),
+            | Answers::OtherRecords => Ok(connection(peer_id.to_bytes())),
         })
     }
 }
@@ -102,7 +114,7 @@ pub struct MemoryDirectory {
     peer_id: Vec<u8>,
     answers: Answers,
     taken: usize,
-    records: Vec<(RecordKind, Vec<u8>)>,
+    records: Records,
 }
 
 impl DirectoryNode for MemoryDirectory {
@@ -130,26 +142,19 @@ impl DirectoryNode for MemoryDirectory {
 }
 
 impl MemoryDirectory {
-    const fn new(peer_id: Vec<u8>, answers: Answers) -> Self {
-        Self {
-            peer_id,
-            answers,
-            taken: 0,
-            records: Vec::new(),
-        }
-    }
-
     /// What the directory answers to `request`. A first publication sends the
-    /// four requests that are served; every other one is refused.
-    fn answer(&mut self, request: DirectoryRequest) -> DirectoryResponse {
+    /// four requests that are served; every other one is refused. A record it
+    /// serves is the last one it took of its kind.
+    fn answer(&self, request: DirectoryRequest) -> DirectoryResponse {
+        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
         match request {
             DirectoryRequest::PublishRecord { kind, record } => {
-                self.records.push((kind, record));
+                records.push((kind, record));
                 DirectoryResponse::PublishRecord { version: 1 }
             }
-            DirectoryRequest::FetchRecord { kind, .. } => self
-                .records
+            DirectoryRequest::FetchRecord { kind, .. } => records
                 .iter()
+                .rev()
                 .find(|(stored, _)| *stored == kind)
                 .map_or_else(
                     || DirectoryResponse::error(ErrorCode::NotFound),

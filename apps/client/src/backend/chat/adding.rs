@@ -24,6 +24,7 @@ use super::super::connector;
 use super::calls::{
     Confirm, base, confirm_held, fetch_name, name_of, names_of, record_confirm, roles_of,
 };
+use super::list::stored_username;
 use super::mapping::{add_fault, card_fault, find_fault, paste_fault, trust_read};
 use super::session::{SharedState, key_of, route_of};
 use crate::port::chat::{
@@ -148,7 +149,11 @@ fn base_with<T>(
 ) -> Result<(Base, T), AddFault> {
     let state = shared.borrow();
     let session = state.session.as_ref().ok_or(AddFault::Closed)?;
-    let roles = roles_of(&session.node).ok_or(AddFault::Unclassified)?;
+    let roles = session
+        .node
+        .as_deref()
+        .and_then(roles_of)
+        .ok_or(AddFault::Unclassified)?;
     let picked = pick(session).ok_or(AddFault::Gone)?;
     let base = Base {
         handle: session.handle.clone(),
@@ -222,6 +227,8 @@ async fn hold(
     }
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.accounts.hold(key, account);
+        // An add can store another username: the list is asked for it again.
+        session.usernames.remove(&key);
         if let Some(card) = card {
             session.cards.insert(key, card.clone());
         }
@@ -252,7 +259,13 @@ async fn finish(
         .await
         .map_or_else(|_| trust_read(added.trust()), trust_read);
     let hex = lowercase_hex(account.as_bytes());
-    let known = name_of(handle, &account, username.as_ref(), &hex).await;
+    // The library stores the username of an add by username; after any other
+    // add the stored one is read.
+    let added_by = async || match &username {
+        Some(username) => Some(username.clone()),
+        None => stored_username(handle, &account).await.ok().flatten(),
+    };
+    let known = name_of(handle, &account, added_by, &hex).await;
     // A contact held already may carry a name of the user's own: the card
     // shows the name the list shows.
     let local = handle.contact_local_name(&account).await.ok().flatten();

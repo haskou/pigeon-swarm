@@ -7,9 +7,12 @@ use super::conversation::{chatting, listed};
 use super::keep::{page, save};
 use super::nodes::{another_node, question_over};
 use super::{moved, refused};
-use crate::model::shell::{Choice, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent};
-use crate::port::chat::{Direction, MessageText};
-use crate::port::doubles::chat::{at, key, line, slice};
+use crate::model::shell::{
+    Choice, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
+};
+use crate::port::chat::{Direction, Findable, MessageText};
+use crate::port::doubles::chat::{key, line, own_name, row, slice};
+use crate::port::username::TypedName;
 
 /// The press of `event`.
 fn user(event: UserEvent) -> ShellEvent {
@@ -48,6 +51,26 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
     moved(&mut keep, save(Choice::Newest, "1,000"));
     // Settings over the chat with Ada, so a send behind the question is refused.
     let node = question_over(with_ada(), &another_node());
+    let mut username = with_ada();
+    let effect = moved(&mut username, user(UserEvent::UsernamePressed));
+    let ShellEffect::LoadUsername { op } = effect else {
+        panic!("no read of the username in {effect:?}");
+    };
+    let held = own_name("sam", Findable::ByName);
+    moved(
+        &mut username,
+        ShellEvent::Port(PortAnswer::UsernameLoaded {
+            op,
+            answer: Ok(Some(held)),
+        }),
+    );
+    moved(
+        &mut username,
+        user(UserEvent::UsernameSubmitted {
+            typed: TypedName::new("sam".to_owned()),
+            findable: Some(Findable::NotPublished),
+        }),
+    );
     vec![
         ("add", add),
         ("erase this chat", erase),
@@ -56,6 +79,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("alias", alias),
         ("retention", keep),
         ("use the new node", node),
+        ("stop publishing the username", username),
     ]
 }
 
@@ -77,7 +101,7 @@ fn nothing_is_sent_retried_or_opened_behind_an_open_dialog() {
                 to: key(1),
                 text: MessageText::new("hello".to_owned()),
             },
-            UserEvent::RetryPressed(at(0)),
+            UserEvent::RetryPressed(row(0)),
             UserEvent::RetryPendingPressed(SendTicket::new(0)),
             UserEvent::ChatPressed(key(2)),
             UserEvent::SendMessagePressed,

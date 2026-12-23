@@ -2,7 +2,7 @@
 //! The link to the node: the open of the account, a retry after it failed,
 //! and the changes the inbox loop reports.
 
-use super::{Contacts, Refusal, Shell, ShellEffect, Step};
+use super::{Chats, Contacts, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{LinkState, StartFault, StartReport};
 
 /// The link to the node, as the shell shows it.
@@ -14,6 +14,19 @@ pub enum Link {
     Open(LinkState),
     /// The account did not open.
     OpenFailed(StartFault),
+}
+
+impl Link {
+    /// Whether the runtime sends waiting messages again by itself: the account
+    /// is open with its inbox, and this device still belongs to it.
+    pub(super) const fn sends_again(self) -> bool {
+        match self {
+            Self::Open(LinkState::Connected | LinkState::Unreachable) => true,
+            Self::Open(LinkState::DeviceRemoved | LinkState::Closed)
+            | Self::Opening
+            | Self::OpenFailed(_) => false,
+        }
+    }
 }
 
 /// Whether a new open can mend `fault`. An account that is not open, a device
@@ -52,6 +65,7 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
             link: Link::Open(LinkState::Connected),
             me: Some(report.me),
             contacts: Contacts::replaced(report.contacts, &[]),
+            chats: Chats::opened(report.chats),
             ..shell.clone()
         },
         Err(fault) => Shell {

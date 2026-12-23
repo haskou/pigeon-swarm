@@ -28,9 +28,12 @@ profile-picture-change = Change picture
 profile-picture-remove = Remove picture
 profile-banner-change = Change banner
 profile-username-change = Change username
+profile-display-name-limit-help = Room for { $count } plain letters or digits. Accented letters, other alphabets and emoji take more room, so fewer fit.
+profile-bio-limit-help = Up to { $count } characters. A line break counts as one, and some emoji count as several.
+profile-not-confirmed-title = Your last change may not be published
+profile-not-confirmed-text = What you see here is saved on this device, but your node has not confirmed it. Other people may still see your earlier profile, or none. To send it again, choose Edit profile and then Save. You do not have to change anything.
 
 ## What each marker of the profile says is not built yet
 
 profile-not-built-choose-picture = Choosing, changing and removing a picture
 profile-not-built-received-picture = Showing the picture of a profile
-profile-not-built-change-username = Changing your username

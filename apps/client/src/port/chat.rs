@@ -2,7 +2,7 @@
 //! What the app shell needs from the chat runtime of the account backend.
 //!
 //! [`ChatBackend`] is the port: the sum of [`SessionPort`], [`ContactsPort`],
-//! [`TalkPort`] and [`HistoryPort`]. Its value types and its typed outcomes are
+//! [`TalkPort`], [`HistoryPort`] and [`StoredPort`]. Its value types and its typed outcomes are
 //! plain Rust of the client: no type of the account library, of the transport,
 //! of the async runtime or of the UI runtime is named here.
 //!
@@ -18,17 +18,22 @@
 //! The real backend never has a placeholder path.
 
 mod contacts;
+mod delivery;
 mod history;
 mod session;
+mod stored;
 mod talk;
 
 use std::fmt;
 
 use crate::port::first_run::NodeAddress;
+use crate::port::username::OwnName;
 
 pub use contacts::ContactsPort;
+pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
 pub use session::SessionPort;
+pub use stored::{StoredChats, StoredPort, StoredRequests};
 pub use talk::TalkPort;
 
 pub use crate::port::first_run::PortFuture;
@@ -225,9 +230,7 @@ pub struct Me {
     /// The display name this device signed last, if any.
     pub name: Option<ContactName>,
     /// The username this device published last in the public network, if any.
-    pub username: Option<String>,
-    /// Who can find the person by that username.
-    pub findable: Findable,
+    pub username: Option<OwnName>,
 }
 
 impl fmt::Debug for Me {
@@ -236,8 +239,7 @@ impl fmt::Debug for Me {
             .debug_struct("Me")
             .field("account", &self.account)
             .field("name", &self.name)
-            .field("username", &self.username.as_ref().map(String::len))
-            .field("findable", &self.findable)
+            .field("username", &self.username)
             .finish()
     }
 }
@@ -286,8 +288,9 @@ impl ContactLine {
     }
 }
 
-/// Where the next page of the contact list starts. A read gives it and the
-/// next read hands it back; only the newest one holds. It names no contact.
+/// Where the next page of a list starts: of the contacts or of the chats. A
+/// read gives it and the next read of the same list hands it back; only the
+/// newest one of each list holds. It names no contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactsCursor(u64);
 
@@ -317,6 +320,39 @@ pub struct ContactPage {
     pub more: Option<ContactsCursor>,
 }
 
+/// The newest message of a chat, as its row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastMessage {
+    /// When this device stored it, in milliseconds since 1970, UTC.
+    pub time_ms: u64,
+    /// Who wrote it.
+    pub direction: Direction,
+    /// The start of its text.
+    pub preview: MessageText,
+    /// The text is longer than `preview`.
+    pub cut: bool,
+    /// Where it is, for an own message; `None` for a message of the contact.
+    pub delivery: Option<Delivery>,
+}
+
+/// One chat as a row of the side column: a contact with a history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRowLine {
+    /// The contact.
+    pub contact: ContactLine,
+    /// Its newest message.
+    pub last: LastMessage,
+}
+
+/// A page of the chats, the one with the newest message first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatPage {
+    /// The rows of the page.
+    pub rows: Vec<ChatRowLine>,
+    /// Where the next page starts; `None` when the list ends with this page.
+    pub more: Option<ContactsCursor>,
+}
+
 /// What the runtime answers once the inbox is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartReport {
@@ -324,6 +360,9 @@ pub struct StartReport {
     pub me: Me,
     /// The contacts.
     pub contacts: ContactPage,
+    /// The first page of the chats, or why it was not read: a history that
+    /// cannot be read does not keep the account from opening.
+    pub chats: Result<ChatPage, ListFault>,
 }
 
 /// The state of the link to the node.
@@ -368,12 +407,14 @@ pub enum ChatEvent {
         /// The text, for this session only.
         text: MessageText,
     },
-    /// A message sent in this run changed its delivery state.
+    /// The own message `row` to the contact `with` changed its delivery state.
     Delivery {
-        /// The send.
-        send: SendRef,
+        /// The contact.
+        with: AccountKey,
+        /// The message.
+        row: RowKey,
         /// Its state now.
-        state: Delivery,
+        told: Told,
     },
     /// The link to the node changed.
     Link(LinkState),
@@ -387,6 +428,9 @@ pub enum ChatEvent {
         /// Which node answered.
         answer: NodeAnswer,
     },
+    /// The daily renewal of the own username had something to send: what this
+    /// device holds of the username may have changed.
+    UsernameChanged,
 }
 
 /// The largest message the account library sends, in UTF-8 bytes. A backend
@@ -418,25 +462,6 @@ impl fmt::Debug for HistoryPosition {
     }
 }
 
-/// One send of this run, as the runtime counts them. Only a backend (and a
-/// test double) makes one.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SendRef(u64);
-
-impl SendRef {
-    /// The send numbered `number`.
-    #[must_use]
-    pub(crate) const fn new(number: u64) -> Self {
-        Self(number)
-    }
-}
-
-impl fmt::Debug for SendRef {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "SendRef({})", self.0)
-    }
-}
-
 /// Who wrote a message of the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -449,14 +474,18 @@ pub enum Direction {
 /// One message of the history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
-    /// Its place.
+    /// Its place: the order of the messages, and where an older page ends.
     pub at: HistoryPosition,
+    /// Its lasting key.
+    pub row: RowKey,
     /// Who wrote it.
     pub direction: Direction,
     /// When this device stored it, in milliseconds since 1970, UTC.
     pub time_ms: u64,
     /// The text.
     pub text: MessageText,
+    /// Where it is, for an own message; `None` for a message of the contact.
+    pub delivery: Option<Told>,
 }
 
 /// One page of the history of a conversation.
@@ -470,55 +499,16 @@ pub struct HistorySlice {
     pub reset: bool,
 }
 
-/// Why no node took a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotDeliveredWhy {
-    /// No node could be reached.
-    Unreachable,
-    /// It waited too long.
-    Expired,
-    /// The contact removed that device.
-    Revoked,
-    /// The account of the contact is closed.
-    AccountSealed,
-    /// That device is no longer active.
-    DeviceNotActive,
-    /// The contact is no longer a contact.
-    ContactGone,
-    /// A node took it, and the contact's device never confirmed that it
-    /// arrived: it may be lost.
-    Unacknowledged,
-    /// The message is gone from the history of this device.
-    HistoryGone,
-}
-
-/// Where a message sent in this run is. "Sent" means a node took it, not
-/// that the contact read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Delivery {
-    /// No node took it yet; the runtime sends it again.
-    Waiting,
-    /// A node took it.
-    Sent,
-    /// It will not go out.
-    NotDelivered(NotDeliveredWhy),
-}
-
-/// What a send came to.
+/// What a send came to: the message is in the history of this device, and
+/// the line of `slice` with the key `row` says where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendOutcome {
-    /// The send, for its later delivery events.
-    pub send: SendRef,
-    /// Its place in the history, when it was stored.
-    pub row: Option<HistoryPosition>,
-    /// Where it is.
-    pub delivery: Delivery,
+    /// The key of the stored message.
+    pub row: RowKey,
     /// `true` when the keys of the contact changed and the send went ahead.
     pub warned: bool,
-    /// `false` when this device could not store it: it was sent, and is
-    /// shown for this session only.
-    pub saved: bool,
-    /// The newest page of the history after the send.
+    /// The newest page of the history after the send; empty when it could not
+    /// be read.
     pub slice: HistorySlice,
 }
 
@@ -535,8 +525,8 @@ pub enum HistoryFault {
     Unclassified,
 }
 
-/// Why a message was not sent. Nothing went out, except for
-/// [`SendFault::NotSaved`], which says nothing about it.
+/// Why a send did not come to a [`SendOutcome`]. Nothing went out, except for
+/// [`SendFault::NotSaved`] and [`SendFault::Closed`], which do not say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendFault {
     /// A verified contact whose keys changed: sending is paused.
@@ -547,6 +537,8 @@ pub enum SendFault {
     OwnAccount,
     /// Too many messages wait to go out.
     OutboxFull,
+    /// Too many messages that went out have no confirmation yet.
+    TooManyUnconfirmed,
     /// The node did not answer.
     Unreachable,
     /// The node answered and refused.
@@ -572,7 +564,9 @@ pub enum SendFault {
     Empty,
     /// The account library was busy.
     Busy,
-    /// The account is closed, or the runtime ended.
+    /// The account closed, or the runtime ended, before the send answered: it
+    /// is not known whether the message went out, so the text is not offered
+    /// again.
     Closed,
     /// Anything else.
     Unclassified,
@@ -582,7 +576,7 @@ impl SendFault {
     /// `true` when the same text may be sent again at once: nothing went out.
     #[must_use]
     pub const fn retryable(self) -> bool {
-        !matches!(self, Self::NotSaved)
+        !matches!(self, Self::NotSaved | Self::Closed)
     }
 }
 
@@ -603,7 +597,7 @@ pub enum StartFault {
     Unclassified,
 }
 
-/// Why the contacts were not read.
+/// Why the contacts or the chats were not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListFault {
     /// The list changed since the page before it: it is read again from its
@@ -874,13 +868,13 @@ pub enum AliasFault {
     Unclassified,
 }
 
-/// What the app shell asks of the chat runtime: the four ports in one.
+/// What the app shell asks of the chat runtime: the five ports in one.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
 /// a [`PortFuture`] has started its work when it returns.
-pub trait ChatBackend: SessionPort + ContactsPort + TalkPort + HistoryPort {}
+pub trait ChatBackend: SessionPort + ContactsPort + TalkPort + HistoryPort + StoredPort {}
 
-impl<T: SessionPort + ContactsPort + TalkPort + HistoryPort> ChatBackend for T {}
+impl<T: SessionPort + ContactsPort + TalkPort + HistoryPort + StoredPort> ChatBackend for T {}
 
 #[cfg(test)]
 mod tests;

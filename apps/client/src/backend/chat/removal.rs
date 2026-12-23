@@ -40,23 +40,29 @@ pub(super) async fn delete_contact(
             std::rc::Rc::clone(&session.loop_gate),
         )
     };
-    one_send(&lock, &gate, handle.delete_contact(&account))
-        .await
-        .map_err(|error| delete_fault(&error))?;
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        forget(session, key);
-    }
-    Ok(())
+    one_send(&lock, &gate, async {
+        handle
+            .delete_contact(&account)
+            .await
+            .map_err(|error| delete_fault(&error))?;
+        // In the same turn: what waits behind it finds no contact.
+        if let Some(session) = shared.borrow_mut().session.as_mut() {
+            forget(session, key);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Lets go of everything the runtime kept in memory for `key`: the account
-/// held for the UI, its card (issued, and the one read last), the end of its
-/// chat, its due resends and the sends of this run that were followed. The
+/// held for the UI, its username, its card (issued, and the one read last),
+/// what waits for it and the own messages to it that were followed. The
 /// accounts of the last search are no contact state: they stay, so the person
 /// can add the contact again from them.
-fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) {
+pub(super) fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) {
     session.accounts.remove(&key);
     session.cards.remove(&key);
+    session.usernames.remove(&key);
     if session
         .last_card
         .as_ref()
@@ -64,10 +70,9 @@ fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) {
     {
         session.last_card = None;
     }
-    session.ends.remove(&key);
-    session.resend_due.remove(&key);
-    session.sends.retain(|_, track| track.account != key);
+    session.due.forget(key);
+    session.follow.forget(key);
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

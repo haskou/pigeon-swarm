@@ -194459,8 +194459,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Waiting to send. It goes out",
-"text": "Waiting to send. It goes out as soon as a node is reachable.",
+"name": "Waiting to send. Pigeon Swar",
+"text": "Waiting to send. Pigeon Swarm keeps trying while it is open.",
 "props": {
 "fill": {
 "$var": "text/3"
@@ -210556,8 +210556,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Waiting to send. It goes out",
-"text": "Waiting to send. It goes out as soon as a node is reachable.",
+"name": "Waiting to send. Pigeon Swar",
+"text": "Waiting to send. Pigeon Swarm keeps trying while it is open.",
 "props": {
 "fill": {
 "$var": "text/3"

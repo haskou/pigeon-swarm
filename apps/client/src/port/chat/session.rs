@@ -3,15 +3,18 @@
 
 use super::{CardFault, CardText, ChatEvent, PortFuture, StartFault, StartReport};
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
+use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 
 /// What the shell asks of the open account itself: its opening, its events and
-/// its lock, and the card, the devices and the profile of its own person.
+/// its lock, and the card, the devices, the profile and the username of its own
+/// person.
 pub trait SessionPort {
     /// Opens the inbox of the account the first run handed over, reads the
-    /// person and the contacts, and starts the loop that reads the inbox. A
-    /// second call after a fault tries again; one after success starts nothing
-    /// twice and answers from fresh reads.
+    /// person, the contacts and the chats, and starts the loop that reads the
+    /// inbox. A second call after a fault tries again; one after success starts
+    /// nothing twice and answers from fresh reads.
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>>;
 
     /// The next event of the runtime, or `None` once the runtime ended. One
@@ -25,6 +28,22 @@ pub trait SessionPort {
     /// library lists, with the state of each. Nothing is asked of the network.
     fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>>;
 
+    /// The node of the own account, as its encrypted profile holds it: the one
+    /// the next unlock opens on. `None` when it holds none. No node is asked.
+    ///
+    /// # Errors
+    /// [`NodeRefusal::Malformed`] when it could not be read, and when no
+    /// account is open.
+    fn kept_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>>;
+
+    /// Makes `node`, which a handshake proved, the node of the own account from
+    /// the next unlock on. The open account stays on the node it opened with.
+    ///
+    /// # Errors
+    /// [`NodeRefusal::NotSaved`] when it was not written, and when no account
+    /// is open. The node of the account is unchanged then.
+    fn keep_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
+
     /// The own profile this device signed last, or `None` before the first
     /// one. Reads the store only: no node is asked.
     fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>>;
@@ -36,6 +55,15 @@ pub trait SessionPort {
         &self,
         entry: &ProfileEntry,
     ) -> PortFuture<Result<ProfileView, ProfileFault>>;
+
+    /// The username this device holds for the public network, or `None` before
+    /// the first one. Reads the store only: no node is asked.
+    fn own_username(&self) -> PortFuture<Result<Option<OwnName>, UsernameFault>>;
+
+    /// Asks the node for the change `write` of the own username. A typed name
+    /// goes to the account library as it was typed. The answer says what came
+    /// of the change and what is held after it.
+    fn write_username(&self, write: &UsernameWrite) -> PortFuture<Written>;
 
     /// Locks the app: every call in flight is stopped, the loop that reads
     /// the inbox and the re-check of the own device list stop, and the account

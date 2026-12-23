@@ -32,7 +32,7 @@ fn a_read_list_replaces_the_rows_and_its_count_of_unreadable_contacts() {
     };
     assert_eq!(
         moved(&mut shell, loaded(Ok(page.clone()))),
-        ShellEffect::None
+        ShellEffect::LoadChats { keep: 0 }
     );
     assert_eq!(
         shell.contacts,
@@ -60,12 +60,13 @@ fn a_list_that_could_not_be_read_keeps_the_rows_and_says_why() {
 }
 
 #[test]
-fn a_message_from_a_contact_of_the_list_asks_for_nothing() {
+fn a_message_from_a_contact_of_the_list_reads_the_chats_and_not_the_contacts() {
     let mut shell = open();
-    let before = shell.clone();
+    let mut expected = shell.clone();
+    expected.chats.loading = true;
     let event = ShellEvent::Runtime(ChatEvent::Received { from: key(1) });
-    assert_eq!(moved(&mut shell, event), ShellEffect::None);
-    assert_eq!(shell, before);
+    assert_eq!(moved(&mut shell, event), ShellEffect::LoadChats { keep: 0 });
+    assert_eq!(shell, expected);
 }
 
 #[test]
@@ -113,8 +114,12 @@ fn a_change_while_a_read_runs_drops_that_answer_and_reads_the_list_again() {
     let effect = moved(&mut shell, unknown(8));
     assert_eq!(effect, reload(&shell));
     // A second sender the list does not hold, while that read runs: the read
-    // may have started before it was added, so one more read is queued.
-    assert_eq!(moved(&mut shell, unknown(9)), ShellEffect::None);
+    // may have started before it was added, so one more read is queued. The
+    // chats do not wait for it.
+    assert_eq!(
+        moved(&mut shell, unknown(9)),
+        ShellEffect::LoadChats { keep: 0 }
+    );
     assert!(shell.contacts.again);
     let stale = ContactPage {
         rows: vec![contact(1, "Ada"), contact(8, "Hugo")],

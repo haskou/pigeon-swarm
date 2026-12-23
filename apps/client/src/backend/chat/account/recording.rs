@@ -1,30 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A double of the open account: it records every call of the lifecycle in
-//! order, with the time it began, and answers the reads from a script.
+//! A double of the open account: it records every call of the lifecycle and of
+//! the retries in order, with the time it began, and answers from a script.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{HandleError, InboxOutcome, NetworkId, NetworkNodes, NodeRoles, RecheckSettings};
+use pigeon_sdk::error::SdkError;
+use pigeon_sdk::{
+    AccountId, HandleError, IdentityPqPublicKey, IdentityPublicKey, InboxOutcome, NetworkId,
+    NetworkNodes, NodeRoles, RecheckSettings,
+};
+use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::Account;
+use crate::backend::chat::retry::{Contact, Outbox, Page, Resent};
+use crate::backend::chat::session::key_of;
+use crate::backend::chat::username::Renewal;
+use crate::port::chat::AccountKey;
+use crate::port::username::{OwnName, UsernameWrite};
 
 /// The inbox the double opens.
-pub(super) const INBOX: u8 = 7;
+pub(in crate::backend::chat) const INBOX: u8 = 7;
 
 /// One call of the lifecycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Call {
+pub(in crate::backend::chat) enum Call {
     /// The re-check started, with these settings.
     StartRecheck(RecheckSettings),
     /// The re-check stopped.
     StopRecheck,
     /// A rotation round began.
     Rotations,
+    /// The renewal of the username was asked for.
+    RenewUsername,
+    /// This change of the username was asked for in the place of a renewal.
+    AskAgain(UsernameWrite),
     /// An inbox opened.
     PublishInbox,
     /// A read of `inbox` began.
@@ -38,10 +52,27 @@ pub(super) enum Call {
     },
     /// The delivery of `inbox` was confirmed.
     ConfirmDelivered(u8),
+    /// A page of the contacts with something to send was read.
+    ToSend,
+    /// The inbox was read once.
+    Poll,
+    /// What waits for this contact was sent again.
+    Resend(AccountKey),
     /// The close began.
     Close,
     /// The close is done: its future was awaited to the end.
     Closed,
+}
+
+/// What a call for the username leaves behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Leaves {
+    /// What was held.
+    Same,
+    /// This username.
+    Holds(OwnName),
+    /// A store that cannot be read.
+    Unreadable,
 }
 
 /// What the double was told to do, and what it saw.
@@ -53,41 +84,158 @@ struct State {
     reads: RefCell<VecDeque<Result<InboxOutcome, HandleError>>>,
     /// How long a rotation round takes.
     rotation_work: Cell<Duration>,
-    /// Opening an inbox fails.
-    publish_refused: Cell<bool>,
+    /// The answers of the next calls for the username, and what each leaves; a
+    /// call after the last one has nothing to send.
+    renewals: RefCell<VecDeque<(Renewal, Leaves)>>,
+    /// The username that is held, or none.
+    held: RefCell<Option<OwnName>>,
+    /// The username cannot be read.
+    unreadable: Cell<bool>,
     /// The error of the next opening of an inbox, once.
     next_publish: RefCell<Option<HandleError>>,
+    /// The contacts with something to send, one on each page.
+    to_send: RefCell<Vec<AccountId>>,
+    /// How many reads of a later page find that the list changed.
+    list_changes: Cell<usize>,
+    /// The answers of the next polls; a poll after the last one finds nothing.
+    polls: RefCell<VecDeque<Result<Option<InboxOutcome>, HandleError>>>,
+    /// The mailbox cannot be read.
+    mailbox_silent: Cell<bool>,
+    /// The time a poll takes when there is always another message; none when
+    /// the polls follow their script.
+    flooded: Cell<Option<Duration>>,
+    /// What the next resends to a contact come to; the ones after the last
+    /// leave nothing.
+    resends: RefCell<BTreeMap<AccountKey, VecDeque<Resent>>>,
+    /// The thread of the library, which runs one call at a time: held by each
+    /// read of the inbox and each call of a command.
+    owner: Mutex<()>,
+    /// A read after the last scripted one ends with nothing after its window.
+    quiet: Cell<bool>,
+    /// Runs in the middle of the next resend.
+    during_resend: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 /// The recording double. Clones share what it saw.
 #[derive(Clone, Default)]
-pub(super) struct Recording(Rc<State>);
+pub(in crate::backend::chat) struct Recording(Rc<State>);
 
 impl Recording {
     /// A double whose reads end with `reads`, one answer each, in order.
-    pub(super) fn answering(reads: Vec<Result<InboxOutcome, HandleError>>) -> Self {
+    pub(in crate::backend::chat) fn answering(
+        reads: Vec<Result<InboxOutcome, HandleError>>,
+    ) -> Self {
         let double = Self::default();
         *double.0.reads.borrow_mut() = reads.into();
         double
     }
 
+    /// From now on a read with no scripted answer finds nothing: it ends when
+    /// its window does.
+    pub(in crate::backend::chat) fn stay_quiet(&self) {
+        self.0.quiet.set(true);
+    }
+
+    /// One call of the library that answers at once when its turn comes: it
+    /// waits for the call that runs.
+    pub(in crate::backend::chat) async fn ask(&self) {
+        let _turn = self.0.owner.lock().await;
+    }
+
     /// Every rotation round takes `work` from now on.
-    pub(super) fn rotations_take(&self, work: Duration) {
+    pub(in crate::backend::chat) fn rotations_take(&self, work: Duration) {
         self.0.rotation_work.set(work);
     }
 
-    /// Every opening of an inbox fails from now on.
-    pub(super) fn refuse_publish(&self) {
-        self.0.publish_refused.set(true);
+    /// The next renewals of the username end with `renewals`, in order.
+    pub(super) fn renewals_end(&self, renewals: Vec<Renewal>) {
+        *self.0.renewals.borrow_mut() = renewals
+            .into_iter()
+            .map(|answer| (answer, Leaves::Same))
+            .collect();
+    }
+
+    /// The username `held` is held, and the next calls for it end with
+    /// `renewals`, in order.
+    pub(super) fn username_goes(&self, held: OwnName, renewals: Vec<(Renewal, Leaves)>) {
+        *self.0.held.borrow_mut() = Some(held);
+        *self.0.renewals.borrow_mut() = renewals.into();
+    }
+
+    /// The answer of the next call for the username, after what it leaves.
+    fn next_renewal(&self) -> Renewal {
+        let next = self.0.renewals.borrow_mut().pop_front();
+        let Some((answer, leaves)) = next else {
+            return Renewal::NotDue;
+        };
+        match leaves {
+            Leaves::Same => {}
+            Leaves::Holds(held) => *self.0.held.borrow_mut() = Some(held),
+            Leaves::Unreadable => self.0.unreadable.set(true),
+        }
+        answer
     }
 
     /// The next opening of an inbox fails with `error`, and only that one.
-    pub(super) fn fail_next_publish(&self, error: HandleError) {
+    pub(in crate::backend::chat) fn fail_next_publish(&self, error: HandleError) {
         *self.0.next_publish.borrow_mut() = Some(error);
     }
 
+    /// The library lists `accounts` as the contacts with something to send.
+    pub(in crate::backend::chat) fn has_to_send(&self, accounts: &[AccountId]) {
+        *self.0.to_send.borrow_mut() = accounts.to_vec();
+    }
+
+    /// The next `times` reads of a later page find that the list changed.
+    pub(in crate::backend::chat) fn change_the_list(&self, times: usize) {
+        self.0.list_changes.set(times);
+    }
+
+    /// The next polls of the inbox end with `polls`.
+    pub(in crate::backend::chat) fn poll_gives(
+        &self,
+        polls: Vec<Result<Option<InboxOutcome>, HandleError>>,
+    ) {
+        *self.0.polls.borrow_mut() = polls.into();
+    }
+
+    /// The mailbox cannot be read from now on when `silent`.
+    pub(in crate::backend::chat) fn silence_the_mailbox(&self, silent: bool) {
+        self.0.mailbox_silent.set(silent);
+    }
+
+    /// From now on every poll finds a new message, after `each`.
+    pub(in crate::backend::chat) fn flood(&self, each: Duration) {
+        self.0.flooded.set(Some(each));
+    }
+
+    /// The next resends to `account` come to `resents`.
+    pub(in crate::backend::chat) fn resend_gives(&self, account: AccountId, resents: &[Resent]) {
+        let resents = resents.iter().copied().collect();
+        self.0
+            .resends
+            .borrow_mut()
+            .insert(key_of(&account), resents);
+    }
+
+    /// `step` runs in the middle of the next resend.
+    pub(in crate::backend::chat) fn during_the_next_resend(&self, step: impl FnOnce() + 'static) {
+        *self.0.during_resend.borrow_mut() = Some(Box::new(step));
+    }
+
+    /// Whom the resends so far went to, in order.
+    pub(in crate::backend::chat) fn resent(&self) -> Vec<AccountKey> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::Resend(key) => Some(key),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Every call so far, in order.
-    pub(super) fn calls(&self) -> Vec<Call> {
+    pub(in crate::backend::chat) fn calls(&self) -> Vec<Call> {
         self.0
             .calls
             .borrow()
@@ -97,7 +245,7 @@ impl Recording {
     }
 
     /// The time each call of the kind `kind` began, in order.
-    pub(super) fn times_of(&self, kind: &Call) -> Vec<Instant> {
+    pub(in crate::backend::chat) fn times_of(&self, kind: &Call) -> Vec<Instant> {
         self.0
             .calls
             .borrow()
@@ -108,7 +256,7 @@ impl Recording {
     }
 
     /// How many calls of the kind `kind` were made.
-    pub(super) fn count(&self, kind: &Call) -> usize {
+    pub(in crate::backend::chat) fn count(&self, kind: &Call) -> usize {
         self.times_of(kind).len()
     }
 
@@ -144,21 +292,54 @@ impl Account for Recording {
         Ok(())
     }
 
+    fn renew_username(
+        &self,
+        _network: &NetworkId,
+        _roles: &NodeRoles,
+    ) -> impl Future<Output = Renewal> {
+        self.record(Call::RenewUsername);
+        let answer = self.next_renewal();
+        async move {
+            // Other work runs first, as during a call to the thread of the library.
+            tokio::task::yield_now().await;
+            answer
+        }
+    }
+
+    fn ask_again(
+        &self,
+        _network: &NetworkId,
+        _roles: &NodeRoles,
+        write: &UsernameWrite,
+    ) -> impl Future<Output = Renewal> {
+        self.record(Call::AskAgain(write.clone()));
+        let answer = self.next_renewal();
+        async move { answer }
+    }
+
+    fn own_username(
+        &self,
+        _network: &NetworkId,
+    ) -> impl Future<Output = Result<Option<OwnName>, HandleError>> {
+        let held = if self.0.unreadable.get() {
+            Err(HandleError::Busy)
+        } else {
+            Ok(self.0.held.borrow().clone())
+        };
+        async move { held }
+    }
+
     fn publish_inbox(
         &self,
         _network: &NetworkId,
         _roles: &NodeRoles,
     ) -> impl Future<Output = Result<u8, HandleError>> {
         self.record(Call::PublishInbox);
-        let refused = self.0.publish_refused.get();
         let failure = self.0.next_publish.borrow_mut().take();
         async move {
-            if let Some(error) = failure {
-                Err(error)
-            } else if refused {
-                Err(HandleError::Busy)
-            } else {
-                Ok(INBOX)
+            match failure {
+                Some(error) => Err(error),
+                None => Ok(INBOX),
             }
         }
     }
@@ -174,9 +355,14 @@ impl Account for Recording {
             window,
             interval,
         });
+        let _turn = self.0.owner.lock().await;
         let next = self.0.reads.borrow_mut().pop_front();
         match next {
             Some(answer) => answer,
+            None if self.0.quiet.get() => {
+                tokio::time::sleep(window).await;
+                Err(HandleError::Sdk(SdkError::NothingReceived))
+            }
             None => std::future::pending().await,
         }
     }
@@ -194,4 +380,68 @@ impl Account for Recording {
         self.record(Call::Closed);
         Ok(())
     }
+}
+
+/// Each call lets other work run first, as one to the thread of the library does.
+impl Outbox for Recording {
+    type Cursor = usize;
+
+    async fn to_send(&self, cursor: Option<usize>) -> Result<Page<usize>, HandleError> {
+        tokio::task::yield_now().await;
+        self.record(Call::ToSend);
+        let place = cursor.unwrap_or(0);
+        let changes = self.0.list_changes.get();
+        if place > 0 && changes > 0 {
+            self.0.list_changes.set(changes - 1);
+            return Err(HandleError::ToSendChanged);
+        }
+        let all = self.0.to_send.borrow();
+        let page = all.iter().skip(place).take(1).copied().collect();
+        Ok((page, Some(place + 1).filter(|next| *next < all.len())))
+    }
+
+    async fn poll(&self, _inbox: u8) -> Result<Option<InboxOutcome>, HandleError> {
+        tokio::task::yield_now().await;
+        self.record(Call::Poll);
+        let _turn = self.0.owner.lock().await;
+        if let Some(each) = self.0.flooded.get() {
+            tokio::time::sleep(each).await;
+            return Ok(Some(InboxOutcome::Control));
+        }
+        self.0.polls.borrow_mut().pop_front().unwrap_or(Ok(None))
+    }
+
+    async fn mailbox_failed(&self, _inbox: u8) -> Result<bool, HandleError> {
+        tokio::task::yield_now().await;
+        Ok(self.0.mailbox_silent.get())
+    }
+
+    async fn resend(&self, _inbox: u8, contact: Contact) -> Resent {
+        tokio::task::yield_now().await;
+        let key = key_of(&contact.account);
+        self.record(Call::Resend(key));
+        let step = self.0.during_resend.borrow_mut().take();
+        if let Some(step) = step {
+            step();
+        }
+        self.0
+            .resends
+            .borrow_mut()
+            .get_mut(&key)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or(Resent::Nothing)
+    }
+}
+
+/// An account id of the library, another one for each `byte`: no key of a
+/// person, only bytes of the right form.
+pub(in crate::backend::chat) fn account(byte: u8) -> AccountId {
+    // The base point of the curve.
+    let mut classical = [0; 33];
+    classical[0] = 5;
+    classical[1] = 9;
+    AccountId::of(
+        &IdentityPublicKey::from_serialized(&classical).expect("a canonical key"),
+        &IdentityPqPublicKey::from_bytes(&[byte; 2592]).expect("the right length"),
+    )
 }

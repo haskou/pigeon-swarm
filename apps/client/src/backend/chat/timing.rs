@@ -9,9 +9,15 @@ use std::time::Duration;
 
 /// The longest wait of one read of the inbox. A read returns at once on a
 /// notice of a new message while the notify stream of the node is up, so this
-/// is the longest a quiet read holds the loop gate: the owner thread of the
-/// library runs one command at a time, so a command of the UI waits at most
-/// this long behind a read.
+/// is the longest a quiet read holds the loop gate and the owner thread of the
+/// library, which runs one call at a time. The ticks wait for it. A command of
+/// the person does not: it ends the quiet read at once. The next read starts
+/// when the window would have ended, so the node does not see the command in
+/// the times of the reads. That read waits for no message and no command ends
+/// it, so a command waits for the answer of the node there, and at most this
+/// long when the node is silent. While commands run with no gap, the inbox is
+/// left unread for this long at most, apart from a command that itself takes
+/// longer.
 pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How often one read asks the node again inside its window, only while the
@@ -27,6 +33,14 @@ pub(super) const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// The pause after the queue of the owner thread was full.
 pub(super) const BUSY_PAUSE: Duration = Duration::from_millis(200);
+
+/// How often the runtime asks the account library whether the own username is to
+/// be renewed. The library decides when it is due.
+pub(super) const RENEWAL_CHECK: Duration = Duration::from_hours(24);
+
+/// The longest a contact with something left to send waits for its next try:
+/// the longest delay of the outbox of the library (ADR 0021 section 2.6.2).
+pub(super) const LONGEST_WAIT: Duration = Duration::from_mins(16);
 
 /// The pause after `pause`: twice as long, at most [`BACKOFF_MAX`].
 pub(super) fn next_backoff(pause: Duration) -> Duration {

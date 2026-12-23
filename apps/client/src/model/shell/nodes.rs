@@ -11,8 +11,10 @@
 //! changed. The node that is then saved is the one that was shown, never
 //! whatever answers next.
 //!
-//! The settings file is read by the backend, and the entry node is the first
-//! node it names. Nothing here stores an id: a saved node is the one a
+//! The entry node is the one the encrypted profile of the account keeps: the
+//! chat runtime reads it. A save writes the settings file and then the account,
+//! and the open session stays on its node until the next unlock. Nothing here
+//! stores an id: a saved node is the one a
 //! [`ReachedNode`] of the backend names. What the page learns of the saved node
 //! also goes to the banner that says another node answered ([`super::OwnNode`]).
 
@@ -40,14 +42,13 @@ pub struct NodesPage {
 /// The entry node of the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
-    /// The settings file is read, for the operation `op`.
+    /// The node of the account is read, for the operation `op`.
     Reading(Op),
-    /// The settings file names no node.
+    /// The account keeps no node.
     NoNode,
-    /// The settings file could not be read, or names a node that is not in the
-    /// stored form.
+    /// The node of the account could not be read.
     Unreadable(NodeRefusal),
-    /// The node the settings file names, and what asking it found.
+    /// The node the account keeps, and what asking it found.
     Saved {
         /// The node, with the id it was saved with.
         node: SavedNode,
@@ -95,7 +96,7 @@ impl NodesPage {
         }
     }
 
-    /// The page as it opens: the settings file is read for `op`.
+    /// The page as it opens: the node of the account is read for `op`.
     const fn opening(op: Op) -> Self {
         Self {
             entry: Entry::Reading(op),
@@ -107,7 +108,7 @@ impl NodesPage {
     }
 }
 
-/// The page of nodes opens, from the menu: the settings file is read.
+/// The page of nodes opens, from the menu: the node of the account is read.
 pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
     let mut next = shell.clone();
     let op = next.take_op();
@@ -115,7 +116,7 @@ pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
     (next, ShellEffect::ReadNode { op })
 }
 
-/// The answer of `saved_node` of the operation `op`: the entry node, and the
+/// The answer of `kept_node` of the operation `op`: the entry node, and the
 /// first ask of it.
 pub(super) fn read(shell: &Shell, op: Op, answer: Result<Option<SavedNode>, NodeRefusal>) -> Step {
     require_page(shell)?;
@@ -128,7 +129,7 @@ pub(super) fn read(shell: &Shell, op: Op, answer: Result<Option<SavedNode>, Node
             let probe = next.take_op();
             let ask = ShellEffect::ProbeNode {
                 op: probe,
-                entry: NodeEntry::from(node.address()),
+                node: node.clone(),
             };
             next.own_node.named(node.address());
             next.nodes.entry = Entry::Saved {
@@ -250,7 +251,11 @@ fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
             let op = next.take_op();
             next.nodes.change = Some(form);
             next.nodes.form_op = Some(op);
-            ShellEffect::ReachNode { op, entry }
+            let kept = match &next.nodes.entry {
+                Entry::Saved { node, .. } => Some(node.clone()),
+                Entry::Reading(_) | Entry::NoNode | Entry::Unreadable(_) => None,
+            };
+            ShellEffect::ReachNode { op, entry, kept }
         }
         FormWork::Save(node) => {
             let op = next.take_op();
@@ -360,7 +365,7 @@ impl Shell {
     }
 }
 
-/// The node as the settings file names it after `node` was saved.
+/// The node as the account keeps it after `node` was saved.
 fn saved_of(node: &ReachedNode) -> SavedNode {
     SavedNode::new(
         node.address().clone(),

@@ -45,7 +45,8 @@ pub(crate) enum MenuBuilderState {
 impl From<MenuBuilderState> for Option<DioxusMenu> {
     fn from(val: MenuBuilderState) -> Self {
         match val {
-            MenuBuilderState::Unset => Some(default_menu_bar()),
+            // Pigeon Swarm patch: no item of the default menu bar does anything on Linux.
+            MenuBuilderState::Unset => (!cfg!(target_os = "linux")).then(default_menu_bar),
             MenuBuilderState::Set(menu) => menu,
         }
     }

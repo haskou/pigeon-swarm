@@ -13,8 +13,9 @@
 //!   argument, variable or setting switches that off.
 //! - Everything else is the default of the runtime copy in
 //!   `vendor/dioxus-desktop`: its content security policy, its menu bar with
-//!   the Edit menu (paste needs it on macOS), no navigation handler, no custom
-//!   head, index, protocol or event handler, no data directory.
+//!   the Edit menu (paste needs it on macOS; Linux has no menu bar), no
+//!   navigation handler, no custom head, index, protocol or event handler, no
+//!   data directory.
 
 use dioxus::prelude::*;
 use dioxus_desktop::{Config, EmbeddedAsset, LogicalSize, WindowBuilder};
@@ -28,6 +29,7 @@ use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{FirstRun, LockNote};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
+use crate::screens::removed::RemovedScreen;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
@@ -234,28 +236,31 @@ pub fn Root() -> Element {
 
 /// The first-run flow over `model` until the open account went over to the
 /// app; then the shell, which keeps the banner of the protection of this
-/// device.
+/// device. The account of a device that was removed gets the screens that only
+/// read, never the shell.
 #[component]
 pub fn AppBody(model: Signal<FirstRun>) -> Element {
-    let (finished, tier, number) = {
+    let (finished, only_read, tier, number) = {
         let state = model.read();
         (
             state.is_finished(),
+            state.is_opened_to_read(),
             state.session().tier(),
             state.session().account_number().cloned(),
         )
     };
     let backend = use_context::<BackendHandle>().0;
-    // The account is locked: the flow starts again with the node of the locked
-    // window, and looks at the profile folder as at the launch, so it opens
-    // on the unlock gate.
+    // The account is locked: the flow starts again and looks at the profile
+    // folder as at the launch, so it opens on the unlock gate. The unlock reads
+    // the node of the account, so nothing of the locked window goes over.
     let on_locked = use_callback(move |note: LockNote| {
-        let node = model.peek().session().node().cloned();
-        model.set(FirstRun::after_lock(node, note));
+        model.set(FirstRun::after_lock(note));
         first_run::launch(model, Rc::clone(&backend));
     });
     if finished {
         rsx! { ShellScreen { tier, number, on_locked } }
+    } else if only_read {
+        rsx! { RemovedScreen { tier, on_locked } }
     } else {
         rsx! { FirstRunFlow { model } }
     }

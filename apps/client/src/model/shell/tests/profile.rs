@@ -5,6 +5,7 @@
 
 use super::conversation::listed;
 use super::{moved, refused};
+use crate::model::shell::strings::profile::not_confirmed;
 use crate::model::shell::{
     ContactProfile, EditState, Main, Op, Page, PortAnswer, ProfileRead, Refusal, Shell,
     ShellEffect, ShellEvent, UserEvent,
@@ -108,6 +109,38 @@ fn the_profile_the_library_gave_is_shown_as_held() {
     let held = profile("Sam Rivera", "Coffee");
     let shell = read_as(Some(held.clone()));
     assert_eq!(shell.profile.read, ProfileRead::Loaded(Some(held)));
+}
+
+#[test]
+fn a_profile_the_node_has_not_confirmed_says_so_also_when_the_page_opens_again() {
+    let held = |published| ProfileView {
+        published,
+        ..profile("Sam Rivera", "Coffee")
+    };
+    let mut shell = read_as(Some(held(false)));
+    assert!(not_confirmed(&shell.profile.read).is_some());
+    moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Devices)),
+    );
+    let effect = moved(
+        &mut shell,
+        user(UserEvent::SettingsPagePressed(Page::Account)),
+    );
+    let read = |published| {
+        port(PortAnswer::ProfileLoaded {
+            op: read_op(&effect),
+            answer: Ok(Some(held(published))),
+        })
+    };
+    let mut confirmed = shell.clone();
+    moved(&mut shell, read(false));
+    assert!(not_confirmed(&shell.profile.read).is_some());
+    moved(&mut confirmed, read(true));
+    assert_eq!(not_confirmed(&confirmed.profile.read), None);
+    // Nothing is said of a profile that is not read, or that does not exist.
+    assert_eq!(not_confirmed(&ProfileRead::Idle), None);
+    assert_eq!(not_confirmed(&ProfileRead::Loaded(None)), None);
 }
 
 #[test]

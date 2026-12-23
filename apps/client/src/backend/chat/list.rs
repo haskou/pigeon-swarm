@@ -25,7 +25,7 @@ use pigeon_sdk::{
     AccountId, ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex,
 };
 
-use super::calls::{base, names_of, shown_name};
+use super::calls::{names_of, shown_name, stored};
 use super::mapping::{list_fault, listed_trust, trust};
 use super::session::{SharedState, key_of, route_of};
 use crate::port::chat::{
@@ -34,15 +34,16 @@ use crate::port::chat::{
 
 /// The most times a read starts again from the first page when the list changes
 /// under it. After that a first read of the rows reports the list as
-/// unreadable, and a read of one username gives none.
-const RESTARTS: usize = 3;
+/// unreadable, a read of one username says that it changed, and the retries
+/// read their list at the next tick.
+pub(super) const RESTARTS: usize = 3;
 
 /// Rows read, the count of unreadable contacts of the list, and where the next
 /// page starts, as the cursor `C` of the page source says.
-struct Pages<C> {
-    rows: Vec<ContactLine>,
-    unreadable: usize,
-    next: Option<C>,
+pub(super) struct Pages<C, R = ContactLine> {
+    pub(super) rows: Vec<R>,
+    pub(super) unreadable: usize,
+    pub(super) next: Option<C>,
 }
 
 /// The port call `contacts`.
@@ -51,7 +52,7 @@ pub(super) async fn contacts(
     after: Option<ContactsCursor>,
     at_least: usize,
 ) -> Result<ContactPage, ListFault> {
-    let (handle, _) = base(shared).ok_or(ListFault::Unclassified)?;
+    let handle = stored(shared).ok_or(ListFault::Unclassified)?;
     read_contacts(shared, &handle, after, at_least).await
 }
 
@@ -81,11 +82,11 @@ pub(super) async fn read_contacts(
 
 /// The pages from `cursor` on, until `at_least` rows are read or the list
 /// ends; always one page at least.
-async fn walk<C: Copy>(
+pub(super) async fn walk<C: Copy, R>(
     mut cursor: Option<C>,
     at_least: usize,
-    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C>, ListFault>,
-) -> Result<Pages<C>, ListFault> {
+    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C, R>, ListFault>,
+) -> Result<Pages<C, R>, ListFault> {
     let mut rows = Vec::new();
     loop {
         let page = fetch(cursor).await?;
@@ -104,10 +105,10 @@ async fn walk<C: Copy>(
 }
 
 /// [`walk`] from the first page, started again when the list changes under it.
-async fn walk_from_start<C: Copy>(
+pub(super) async fn walk_from_start<C: Copy, R>(
     at_least: usize,
-    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C>, ListFault>,
-) -> Result<Pages<C>, ListFault> {
+    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C, R>, ListFault>,
+) -> Result<Pages<C, R>, ListFault> {
     for _ in 0..RESTARTS {
         match walk(None, at_least, &mut fetch).await {
             Err(ListFault::Changed) => {}
@@ -153,8 +154,11 @@ enum Place<C> {
 
 /// The username the contact `account` was added by, as the library stores it.
 /// The library gives it in the list alone, so this reads pages until the one
-/// that holds the contact. A list that cannot be read gives none.
-pub(super) async fn stored_username(handle: &Handle, account: &AccountId) -> Option<ContactName> {
+/// that holds the contact.
+pub(super) async fn stored_username(
+    handle: &Handle,
+    account: &AccountId,
+) -> Result<Option<ContactName>, ListFault> {
     let size = page_size(MAX_CONTACT_LIST_PAGE_SIZE);
     username_in(async |cursor| {
         let page = handle
@@ -171,22 +175,48 @@ pub(super) async fn stored_username(handle: &Handle, account: &AccountId) -> Opt
     .await
 }
 
+/// The username the contact `account` was added by: the one the session keeps
+/// from an earlier read of the list, else the stored one, which it keeps then.
+/// A list that cannot be read gives none and keeps nothing, so the next row of
+/// the contact asks again.
+pub(super) async fn known_username(
+    shared: &SharedState,
+    handle: &Handle,
+    account: &AccountId,
+) -> Option<ContactName> {
+    let key = key_of(account);
+    let known = shared
+        .borrow()
+        .session
+        .as_ref()
+        .and_then(|session| session.usernames.get(&key).cloned());
+    if let Some(known) = known {
+        return known;
+    }
+    let read = stored_username(handle, account).await.ok()?;
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.usernames.insert(key, read.clone());
+    }
+    read
+}
+
 /// The username on the page that holds the contact, started again from the
 /// first page when the list changes under the read.
 async fn username_in<C>(
     mut fetch: impl AsyncFnMut(Option<C>) -> Result<Place<C>, ListFault>,
-) -> Option<ContactName> {
+) -> Result<Option<ContactName>, ListFault> {
     let mut cursor = None;
     let mut restarts = 0;
     loop {
         match fetch(cursor).await {
-            Ok(Place::Here(username)) => return username,
+            Ok(Place::Here(username)) => return Ok(username),
             Ok(Place::Later(next)) => cursor = Some(next),
             Err(ListFault::Changed) if restarts < RESTARTS => {
                 restarts += 1;
                 cursor = None;
             }
-            Ok(Place::Nowhere) | Err(_) => return None,
+            Ok(Place::Nowhere) => return Ok(None),
+            Err(fault) => return Err(fault),
         }
     }
 }
@@ -218,17 +248,16 @@ async fn line_of(
     let hex = lowercase_hex(account.as_bytes());
     let shown = match listed_trust(row.trust()) {
         Some(trust) => trust,
-        None => changed_trust(handle, &account).await?,
+        None => read_trust(handle, &account).await?,
     };
     let signed = row.has_display_name().then(|| row.name());
     let username = username_of(row);
-    shared
-        .borrow_mut()
-        .session
-        .as_mut()
-        .ok_or(ListFault::Unclassified)?
-        .accounts
-        .hold(key, account);
+    {
+        let mut state = shared.borrow_mut();
+        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
+        session.accounts.hold(key, account);
+        session.usernames.insert(key, username.clone());
+    }
     let (name, chosen) = names_of(
         row.local_name(),
         shown_name(signed, username.as_ref(), &hex),
@@ -243,9 +272,10 @@ async fn line_of(
     })
 }
 
-/// The trust of a contact whose keys changed, read for the contact. A trust
-/// that cannot be read pauses sending: the safe side.
-async fn changed_trust(handle: &Handle, account: &AccountId) -> Result<Trust, ListFault> {
+/// The trust of one contact, read for it: for one whose keys changed, and for
+/// the contact of a chat. A trust that cannot be read pauses sending: the safe
+/// side.
+pub(super) async fn read_trust(handle: &Handle, account: &AccountId) -> Result<Trust, ListFault> {
     match handle.contact_trust(account).await {
         Ok(read) => Ok(trust(Some(read))),
         Err(error) => match list_fault(&error) {

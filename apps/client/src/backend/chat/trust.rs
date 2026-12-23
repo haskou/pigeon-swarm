@@ -60,6 +60,10 @@ pub(super) async fn verify(
             .map_err(|error| number_fault(&error))?,
         Err(error) => return Err(number_fault(&error)),
     }
+    // Sending may have been paused for the changed keys: it goes on now.
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.due.lift(key);
+    }
     let read = handle
         .contact_trust(&account)
         .await

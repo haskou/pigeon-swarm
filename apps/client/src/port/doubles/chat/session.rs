@@ -6,7 +6,9 @@ use crate::port::chat::{
     CardFault, CardText, ChatEvent, PortFuture, SessionPort, StartFault, StartReport,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
+use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 
 impl SessionPort for ChatDouble {
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
@@ -40,6 +42,18 @@ impl SessionPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
+    fn kept_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
+        self.record(ChatCall::KeptNode);
+        let answer = self.script.borrow().kept_node.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn keep_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
+        self.record(ChatCall::KeepNode(node.clone()));
+        let answer = self.script.borrow().keep_node.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
     fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
         self.record(ChatCall::OwnProfile);
         let answer = self.script.borrow().own_profile.clone();
@@ -52,6 +66,18 @@ impl SessionPort for ChatDouble {
     ) -> PortFuture<Result<ProfileView, ProfileFault>> {
         self.record(ChatCall::PublishProfile(entry.clone()));
         let answer = self.script.borrow().published.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn own_username(&self) -> PortFuture<Result<Option<OwnName>, UsernameFault>> {
+        self.record(ChatCall::OwnUsername);
+        let answer = self.script.borrow().username.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn write_username(&self, write: &UsernameWrite) -> PortFuture<Written> {
+        self.record(ChatCall::WriteUsername(write.clone()));
+        let answer = self.script.borrow().written.clone();
         Box::pin(std::future::ready(answer))
     }
 

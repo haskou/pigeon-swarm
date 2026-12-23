@@ -79,7 +79,7 @@ pub(super) fn ask_open(shell: &Shell) -> Step {
 /// "Delete the history of a chat" on the notice of a full history: the list
 /// of chats. A shell with no chat has nothing to delete.
 pub(super) fn choose(shell: &Shell) -> Step {
-    if !shell.uncovered() || shell.contacts.rows.is_empty() {
+    if !shell.uncovered() || (shell.contacts.rows.is_empty() && shell.chats.rows.is_empty()) {
         return Err(Refusal::Unexpected);
     }
     Ok((
@@ -169,11 +169,21 @@ pub(super) fn deleted(
 
 /// This shell after the history of `with` is gone: what it kept of that chat
 /// is dropped, the notices of a full history are lifted, and the chat shows,
-/// read again, unless its details are open.
+/// read again, unless its details are open. The contact stays: it keeps a row
+/// when its chat leaves the list.
 fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone().with_room_made(None);
     next.erase = None;
     next.forget_chat(with, Forget::History);
+    if let Some(row) = next.row(with).cloned()
+        && !next.contacts.rows.iter().any(|row| row.account == with)
+    {
+        next.contacts.rows.push(row);
+    }
+    // The start of the deleted message goes now, not with the next read, which
+    // can fail and keeps the rows then.
+    next.chats.rows.retain(|row| row.contact.account != with);
+    let next = next.chats_due();
     if matches!(&next.main, Main::Contact(details) if details.account == with) {
         return (next, ShellEffect::None);
     }

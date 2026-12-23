@@ -269,7 +269,7 @@ answer.
 | State | Line under the message | String |
 | --- | --- | --- |
 | The send runs | Sending… | `SENDING` |
-| No node took it yet | Waiting to send. It goes out as soon as a node is reachable. | `WAITING` |
+| No node took it yet | Waiting to send. Pigeon Swarm keeps trying while it is open. | `WAITING` |
 | A node took it | Sent | `SENT` (never Delivered, read or accepted) |
 | An unanswered request | Sent, with the standing note above the composer | `SENT`, `HELD_NOTE` |
 | It will not go out | Not delivered. Alice may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |

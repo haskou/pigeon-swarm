@@ -3,9 +3,9 @@
 
 use super::{ChatCall, ChatDouble};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFound, ContactPage, ContactsCursor, ContactsPort,
-    DeleteFault, FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault, PastedCard,
-    PortFuture, SafetyNumber, SearchText, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
+    ContactsPort, DeleteFault, FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault,
+    PastedCard, PortFuture, SafetyNumber, SearchText, Trust, TypedNumber,
 };
 use crate::port::profile::{ProfileFault, ProfileView};
 
@@ -17,6 +17,16 @@ impl ContactsPort for ChatDouble {
     ) -> PortFuture<Result<ContactPage, ListFault>> {
         self.record(ChatCall::Contacts(after, at_least));
         let answer = self.script.borrow().contacts.clone();
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn chats(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ChatPage, ListFault>> {
+        self.record(ChatCall::Chats(after, at_least));
+        let answer = self.script.borrow().chats.clone();
         Box::pin(std::future::ready(answer))
     }
 

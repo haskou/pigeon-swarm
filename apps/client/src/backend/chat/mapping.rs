@@ -10,18 +10,16 @@
 use pigeon_sdk::handle::{
     FullHandleError, OutgoingTextError, PublicationState, TypedSafetyNumberError,
 };
-use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
-    ContactCardError, ContactTrust, ContactTrustState, DeliveryState, DroppedReason, FailedReason,
-    HandleError,
+    ContactCardError, ContactTrust, ContactTrustState, HandleError, OutboxCap,
     error::{SdkError, TransportError, TrustError},
 };
 
 use super::super::mapping::{Reach, reach};
 use crate::port::chat::{
-    AddFault, CardFault, Delivery, FindFault, Findable, HistoryFault, ListFault, NotDeliveredWhy,
-    NumberFault, PasteFault, SendFault, StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NumberFault, PasteFault,
+    SendFault, StartFault, Trust,
 };
 
 /// Why the inbox did not open.
@@ -39,11 +37,13 @@ pub(super) const fn start_fault(error: &HandleError) -> StartFault {
     }
 }
 
-/// Why the contacts were not read.
+/// Why the contacts or the chats were not read.
 pub(super) const fn list_fault(error: &HandleError) -> ListFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => ListFault::Closed,
-        HandleError::ContactListChanged => ListFault::Changed,
+        HandleError::ContactListChanged | HandleError::ConversationListChanged => {
+            ListFault::Changed
+        }
         HandleError::Sdk(SdkError::Store(_)) => ListFault::Store,
         _ => ListFault::Unclassified,
     }
@@ -211,8 +211,6 @@ pub(super) enum InboxError {
     DeviceRemoved,
     /// The queue of the owner thread is full: a short pause.
     Busy,
-    /// The library does not know the receiver: open the inbox once more.
-    UnknownReceiver,
     /// The account is closed: stop.
     Closed,
     /// Anything else: pause, then read again.
@@ -226,13 +224,14 @@ pub(super) const fn inbox_error(error: &HandleError) -> InboxError {
         HandleError::Sdk(SdkError::Transport(_)) => InboxError::Unreachable,
         HandleError::Sdk(SdkError::OwnDeviceRemoved) => InboxError::DeviceRemoved,
         HandleError::Busy => InboxError::Busy,
-        HandleError::UnknownReceiver => InboxError::UnknownReceiver,
         HandleError::Closed | HandleError::ActorPanicked => InboxError::Closed,
         _ => InboxError::Other,
     }
 }
 
-/// The fault of a send that the library refused. Nothing went out.
+/// The fault of a send the library gave no report for. Nothing went out, but
+/// for an account that closed meanwhile, whose answer was never given, and for
+/// a text that could not be written.
 pub(super) const fn send_fault(error: &HandleError) -> SendFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => SendFault::Closed,
@@ -252,7 +251,7 @@ pub(super) const fn send_fault(error: &HandleError) -> SendFault {
             | SdkError::IntroNodeLacksKeys,
         ) => SendFault::RecordsDidNotCheck,
         HandleError::Sdk(SdkError::OwnListAsContactList) => SendFault::OwnAccount,
-        HandleError::Sdk(SdkError::OutboxFull(_)) => SendFault::OutboxFull,
+        HandleError::Sdk(SdkError::OutboxFull(cap)) => outbox_fault(*cap),
         // A text over a bound of the history is refused before any node is
         // asked: nothing was sealed or sent.
         HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)) => {
@@ -265,6 +264,19 @@ pub(super) const fn send_fault(error: &HandleError) -> SendFault {
         // same send was committed.
         HandleError::Sdk(SdkError::HistoryWrite(_)) => SendFault::NotSaved,
         _ => SendFault::Unclassified,
+    }
+}
+
+/// Which messages fill the outbox: the ones that wait to go out, or the ones
+/// that went out and have no confirmation yet.
+const fn outbox_fault(cap: OutboxCap) -> SendFault {
+    match cap {
+        OutboxCap::AwaitingAccount | OutboxCap::AwaitingTotal => SendFault::TooManyUnconfirmed,
+        OutboxCap::Device
+        | OutboxCap::Account
+        | OutboxCap::Total
+        | OutboxCap::Bytes
+        | OutboxCap::AcknowledgementShare => SendFault::OutboxFull,
     }
 }
 
@@ -287,100 +299,6 @@ pub(super) const fn history_fault(error: &HandleError) -> HistoryFault {
         HandleError::Sdk(SdkError::Store(_)) => HistoryFault::Store,
         _ => HistoryFault::Unclassified,
     }
-}
-
-/// The state of a send from what each device of the contact got: sent when
-/// a node took a copy for any device, waiting when a copy is queued, else
-/// not delivered.
-pub(super) fn fold_report(devices: &[Took]) -> Delivery {
-    if devices
-        .iter()
-        .any(|took| matches!(took, Took::Put | Took::Intro))
-    {
-        Delivery::Sent
-    } else if devices.iter().any(|took| matches!(took, Took::Queued)) {
-        Delivery::Waiting
-    } else {
-        Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
-    }
-}
-
-/// What one queued copy says about its send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Copy {
-    /// The copy is in this state and may still change: it waits for a node,
-    /// or a node took it and the contact has not confirmed it.
-    Open(Delivery),
-    /// The copy ended in this state and never changes again.
-    Final(Delivery),
-    /// No record of it: it was pruned.
-    Unknown,
-    /// Its record could not be read now.
-    Unread,
-}
-
-/// What the state of one copy says. A copy that waits for its keys is queued
-/// for the person. A copy that the contact opened, or that a node took and a
-/// contact who has not answered the request has not opened, is sent: neither
-/// is lost. A copy a node took stays open until the contact confirms it or the
-/// library ends it.
-pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
-    let why = match state {
-        None => return Copy::Unknown,
-        Some(DeliveryState::Pending | DeliveryState::Queued) => {
-            return Copy::Open(Delivery::Waiting);
-        }
-        Some(DeliveryState::Sent) => return Copy::Open(Delivery::Sent),
-        Some(DeliveryState::Acknowledged | DeliveryState::Failed(FailedReason::Unanswered)) => {
-            return Copy::Final(Delivery::Sent);
-        }
-        Some(DeliveryState::Failed(FailedReason::Expired)) => NotDeliveredWhy::Expired,
-        Some(DeliveryState::Failed(FailedReason::Unreachable)) => NotDeliveredWhy::Unreachable,
-        Some(DeliveryState::Failed(FailedReason::Unacknowledged)) => {
-            NotDeliveredWhy::Unacknowledged
-        }
-        Some(DeliveryState::Dropped(DroppedReason::Revoked)) => NotDeliveredWhy::Revoked,
-        Some(DeliveryState::Dropped(DroppedReason::AccountSealed)) => {
-            NotDeliveredWhy::AccountSealed
-        }
-        Some(DeliveryState::Dropped(DroppedReason::DeviceNotActive)) => {
-            NotDeliveredWhy::DeviceNotActive
-        }
-        Some(DeliveryState::Dropped(DroppedReason::ContactGone)) => NotDeliveredWhy::ContactGone,
-        Some(DeliveryState::Dropped(DroppedReason::HistoryGone)) => NotDeliveredWhy::HistoryGone,
-    };
-    Copy::Final(Delivery::NotDelivered(why))
-}
-
-/// `true` when no copy of a send can change any more: each is final or has no
-/// record. A copy that could not be read keeps the send followed.
-pub(super) fn settled(copies: &[Copy]) -> bool {
-    copies
-        .iter()
-        .all(|copy| matches!(copy, Copy::Final(_) | Copy::Unknown))
-}
-
-/// The state of a send from its copies: sent when any copy went out,
-/// waiting when any is queued, else the first reason it will not go out;
-/// copies with no record keep `last`, the state shown last.
-pub(super) fn fold_copies(copies: &[Copy], last: Delivery) -> Delivery {
-    let known: Vec<Delivery> = copies
-        .iter()
-        .filter_map(|copy| match copy {
-            Copy::Open(state) | Copy::Final(state) => Some(*state),
-            Copy::Unknown | Copy::Unread => None,
-        })
-        .collect();
-    if known.contains(&Delivery::Sent) {
-        return Delivery::Sent;
-    }
-    if known.contains(&Delivery::Waiting) {
-        return Delivery::Waiting;
-    }
-    if let Some(first) = known.first() {
-        return *first;
-    }
-    last
 }
 
 #[cfg(test)]

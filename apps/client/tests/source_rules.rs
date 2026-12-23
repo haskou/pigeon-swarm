@@ -507,7 +507,7 @@ fn an_account_key_is_made_only_by_the_backend_the_test_double_and_its_own_tests(
         "AccountKey::new(",
         "AccountHex::new(",
         "HistoryPosition::new(",
-        "SendRef::new(",
+        "RowKey::new(",
     ] {
         let found = offenders(&sources, |source| {
             source.code.contains(call)

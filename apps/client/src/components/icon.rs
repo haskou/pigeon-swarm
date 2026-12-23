@@ -14,6 +14,8 @@ use dioxus::prelude::*;
 pub enum IconName {
     /// A circle with an exclamation mark: a warning or an error.
     Alert,
+    /// An arrow that points left: back.
+    Back,
     /// A tool: a part that is not built yet.
     Build,
     /// A tick.
@@ -56,8 +58,9 @@ pub enum IconName {
 
 impl IconName {
     /// Every icon, for a test that walks them.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Alert,
+        Self::Back,
         Self::Build,
         Self::Check,
         Self::Chevron,
@@ -84,6 +87,7 @@ impl IconName {
     pub const fn path(self) -> &'static str {
         match self {
             Self::Alert => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z M12 8v4M12 16h.01",
+            Self::Back => "M19 12H5M12 19l-7-7 7-7",
             Self::Build => "M10.5 7.5 L14 4 L20 10 L16.5 13.5 Z M13.5 10.5 L5 19",
             Self::Check => "M5 12.5 l4.5 4.5 9.5-9.5",
             Self::Chevron => "M9 6 l6 6-6 6",

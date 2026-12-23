@@ -15,6 +15,7 @@ mod contacts;
 mod history;
 mod kept;
 mod session;
+mod stored;
 mod talk;
 
 use std::cell::{Cell, RefCell};
@@ -23,19 +24,24 @@ use std::rc::Rc;
 
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
-    ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found,
-    ListFault, LocalNameText, Me, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
-    StartFault, StartReport, Trust, TypedNumber,
+    ChatPage, ChatRowLine, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault,
+    FindFault, Findable, Found, LastMessage, ListFault, LocalNameText, Me, NumberFault, PasteFault,
+    PastedCard, SafetyNumber, SearchText, StartFault, StartReport, StoredRequests, Trust,
+    TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
-    SendFault, SendOutcome, SendRef,
+    RowKey, SendFault, SendOutcome, Told,
 };
 use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{
     PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
 };
 use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
+use crate::port::username::{
+    FullNameText, HeldNow, OwnName, Standing, UsernameFault, UsernameWrite, Written,
+};
 use kept::KeptChats;
 
 /// The account key with every byte `byte`.
@@ -68,24 +74,73 @@ pub(crate) fn held_only(byte: u8, name: &str) -> ContactLine {
     }
 }
 
+/// The chat with `contact` whose newest message is `text`, written by
+/// `direction` and stored at `time_ms`; an own one was sent and confirmed.
+pub(crate) fn chat_row(
+    contact: ContactLine,
+    direction: Direction,
+    text: &str,
+    time_ms: u64,
+) -> ChatRowLine {
+    ChatRowLine {
+        contact,
+        last: LastMessage {
+            time_ms,
+            direction,
+            preview: MessageText::new(text.to_owned()),
+            cut: false,
+            delivery: match direction {
+                Direction::Sent => Some(Delivery::Sent),
+                Direction::Received => None,
+            },
+        },
+    }
+}
+
 /// The position `place` of a history.
 pub(crate) const fn at(place: u64) -> HistoryPosition {
     HistoryPosition::new(place)
 }
 
-/// The send numbered `number`.
-pub(crate) const fn send_ref(number: u64) -> SendRef {
-    SendRef::new(number)
+/// The key of the message the tests store at `place`.
+pub(crate) fn row(place: u64) -> RowKey {
+    let mut bytes = [0; 16];
+    bytes[0] = 0xA5;
+    bytes[8..].copy_from_slice(&place.to_be_bytes());
+    RowKey::new(bytes)
+}
+
+/// `state` as the runtime gives it out with `number`: one that can still
+/// change by itself when a copy waits for a node.
+pub(crate) const fn told(number: u64, state: Delivery) -> Told {
+    Told {
+        state,
+        number,
+        open: state.waits(),
+    }
+}
+
+/// The own message at `place` with `text`, now `told`.
+pub(crate) fn own_line(place: u64, text: &str, told: Told) -> Line {
+    Line {
+        delivery: Some(told),
+        ..line(place, Direction::Sent, text, 0)
+    }
 }
 
 /// The message at `place`, written by `direction`, with `text`, stored at
-/// `time_ms`.
+/// `time_ms`; an own one was sent and confirmed.
 pub(crate) fn line(place: u64, direction: Direction, text: &str, time_ms: u64) -> Line {
     Line {
         at: at(place),
+        row: row(place),
         direction,
         time_ms,
         text: MessageText::new(text.to_owned()),
+        delivery: match direction {
+            Direction::Sent => Some(told(0, Delivery::Sent)),
+            Direction::Received => None,
+        },
     }
 }
 
@@ -97,14 +152,11 @@ pub(crate) fn slice(lines: Vec<Line>) -> HistorySlice {
     }
 }
 
-/// A send numbered `number` stored at `place`, taken by a node.
-pub(crate) fn sent_at(number: u64, place: u64, text: &str) -> SendOutcome {
+/// A send stored at `place`, taken by a node.
+pub(crate) fn sent_at(place: u64, text: &str) -> SendOutcome {
     SendOutcome {
-        send: send_ref(number),
-        row: Some(at(place)),
-        delivery: Delivery::Sent,
+        row: row(place),
         warned: false,
-        saved: true,
         slice: slice(vec![line(place, Direction::Sent, text, 0)]),
     }
 }
@@ -118,8 +170,22 @@ pub(crate) fn me(name: &str, username: &str) -> Me {
     Me {
         account: OWN,
         name: Some(ContactName::chosen(name.to_owned())),
-        username: Some(username.to_owned()),
-        findable: Findable::ByName,
+        username: Some(own_name(username, Findable::ByName)),
+    }
+}
+
+/// The own username `name` that the node confirmed, found as `findable` says.
+/// It has a second part only while it is published, and another name can be
+/// published.
+pub(crate) fn own_name(name: &str, findable: Findable) -> OwnName {
+    OwnName {
+        name: name.to_owned(),
+        full: (findable != Findable::NotPublished)
+            .then(|| FullNameText::new(format!("{name}#7K2M-91QF-H3TD-X8RB"))),
+        findable,
+        standing: Standing::Confirmed,
+        rename_allowed: true,
+        kept: false,
     }
 }
 
@@ -192,6 +258,8 @@ pub(crate) struct ChatScript {
     pub(crate) start: Result<StartReport, StartFault>,
     /// The answer of `contacts`.
     pub(crate) contacts: Result<ContactPage, ListFault>,
+    /// The answer of `chats`.
+    pub(crate) chats: Result<ChatPage, ListFault>,
     /// The events `next_event` hands out, in order. When it is empty,
     /// `next_event` answers `None` (the runtime ended), or never answers when
     /// `hold` is set (a runtime that is still running).
@@ -217,7 +285,7 @@ pub(crate) struct ChatScript {
     /// The answer of `send`.
     pub(crate) send: Result<SendOutcome, SendFault>,
     /// The answer of `delivery`.
-    pub(crate) delivery: Option<Delivery>,
+    pub(crate) delivery: Vec<(RowKey, Told)>,
     /// The answer of `delete_history`.
     pub(crate) delete: Result<(), ClearFault>,
     /// The answer of `delete_contact`.
@@ -232,12 +300,24 @@ pub(crate) struct ChatScript {
     pub(crate) keep: Result<(), KeepFault>,
     /// The answer of `own_devices`.
     pub(crate) devices: Result<Vec<DeviceRow>, DevicesFault>,
+    /// The answer of `kept_node`.
+    pub(crate) kept_node: Result<Option<SavedNode>, NodeRefusal>,
+    /// The answer of `keep_node`.
+    pub(crate) keep_node: Result<(), NodeRefusal>,
     /// The answer of `own_profile`.
     pub(crate) own_profile: Result<Option<ProfileView>, ProfileFault>,
     /// The answer of `publish_profile`.
     pub(crate) published: Result<ProfileView, ProfileFault>,
+    /// The answer of `own_username`.
+    pub(crate) username: Result<Option<OwnName>, UsernameFault>,
+    /// The answer of `write_username`.
+    pub(crate) written: Written,
     /// The answer of `contact_profile` and `refresh_contact_profile`.
     pub(crate) contact_profile: Result<Option<ProfileView>, ProfileFault>,
+    /// The answer of `own_person`.
+    pub(crate) person: Option<Me>,
+    /// The answer of `stored_requests`.
+    pub(crate) requests: StoredRequests,
 }
 
 impl ChatScript {
@@ -247,8 +327,10 @@ impl ChatScript {
             start: Ok(StartReport {
                 me: me("Sam Rivera", "sam"),
                 contacts: ContactPage::default(),
+                chats: Ok(ChatPage::default()),
             }),
             contacts: Ok(ContactPage::default()),
+            chats: Ok(ChatPage::default()),
             events: VecDeque::new(),
             hold: false,
             hold_start: false,
@@ -259,8 +341,8 @@ impl ChatScript {
             number: Ok(number()),
             verify: Ok(Trust::Verified),
             page: Ok(HistorySlice::default()),
-            send: Ok(sent_at(1, 0, "hola")),
-            delivery: None,
+            send: Ok(sent_at(0, "hola")),
+            delivery: Vec::new(),
             delete: Ok(()),
             delete_contact: Ok(()),
             alias: Ok(()),
@@ -271,9 +353,18 @@ impl ChatScript {
             }),
             keep: Ok(()),
             devices: Ok(vec![device(1, DeviceState::Active, true)]),
+            kept_node: Ok(None),
+            keep_node: Ok(()),
             own_profile: Ok(Some(profile("Sam Rivera", "Coffee, long walks."))),
             published: Ok(profile("Sam Rivera", "Coffee, long walks.")),
+            username: Ok(Some(own_name("sam", Findable::ByName))),
+            written: Written {
+                outcome: Ok(()),
+                held: HeldNow::Read(Some(own_name("sam", Findable::ByName))),
+            },
             contact_profile: Ok(None),
+            person: Some(me("Sam Rivera", "sam")),
+            requests: StoredRequests::None,
         }
     }
 }
@@ -287,6 +378,8 @@ pub(crate) enum ChatCall {
     NextEvent,
     /// `contacts`, with the cursor and the rows asked for.
     Contacts(Option<ContactsCursor>, usize),
+    /// `chats`, with the cursor and the rows asked for.
+    Chats(Option<ContactsCursor>, usize),
     /// `own_card`.
     OwnCard,
     /// `search`, with the name.
@@ -305,8 +398,8 @@ pub(crate) enum ChatCall {
     Page(AccountKey, Option<HistoryPosition>),
     /// `send`.
     Send(AccountKey, MessageText),
-    /// `delivery`.
-    Delivery(SendRef),
+    /// `delivery`, with the account and the messages.
+    Delivery(AccountKey, Vec<RowKey>),
     /// `delete_history`, with the account.
     DeleteHistory(AccountKey),
     /// `delete_contact`, with the account.
@@ -321,14 +414,26 @@ pub(crate) enum ChatCall {
     SetKeep(Option<KeepNewest>),
     /// `own_devices`.
     OwnDevices,
+    /// `kept_node`.
+    KeptNode,
+    /// `keep_node`, with the node.
+    KeepNode(ReachedNode),
     /// `own_profile`.
     OwnProfile,
     /// `publish_profile`, with what was typed.
     PublishProfile(ProfileEntry),
+    /// `own_username`.
+    OwnUsername,
+    /// `write_username`, with the change.
+    WriteUsername(UsernameWrite),
     /// `contact_profile`, with the account.
     ContactProfile(AccountKey),
     /// `refresh_contact_profile`, with the account.
     RefreshContactProfile(AccountKey),
+    /// `own_person`.
+    OwnPerson,
+    /// `stored_requests`.
+    StoredRequests,
     /// `lock`.
     Lock,
 }

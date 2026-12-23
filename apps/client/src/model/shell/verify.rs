@@ -210,10 +210,8 @@ pub(super) fn cancel(shell: &Shell) -> Step {
 /// This shell with `trust` for the contact `account`: in the rows, and on the
 /// card of the added contact.
 fn with_trust(mut shell: Shell, account: AccountKey, trust: Trust) -> Shell {
-    for row in &mut shell.contacts.rows {
-        if row.account == account {
-            row.trust = trust;
-        }
+    for row in shell.rows_of(account) {
+        row.trust = trust;
     }
     if let Some(AddFlow {
         phase: AddPhase::Added { added, .. },

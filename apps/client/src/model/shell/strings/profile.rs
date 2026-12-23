@@ -7,6 +7,7 @@
 
 use super::{CLOSED, TRANSPORT};
 use crate::model::first_run::strings::Notice;
+use crate::model::shell::ProfileRead;
 use crate::port::profile::ProfileFault;
 use crate::text::profile::page;
 use crate::text::shell::notice;
@@ -46,6 +47,23 @@ pub const fn read_fault(fault: ProfileFault) -> Notice {
         | ProfileFault::Unclassified => {
             Notice::danger(page::NOT_READ_TITLE, notice::TRY_AGAIN_TEXT)
         }
+    }
+}
+
+/// What the Account page says while the node has not confirmed the profile that
+/// this device signed last. Only the answer of the node may be lost, so it
+/// never says that nothing was published.
+#[must_use]
+pub const fn not_confirmed(read: &ProfileRead) -> Option<Notice> {
+    match read {
+        ProfileRead::Loaded(Some(held)) if !held.published => Some(Notice::warn(
+            page::NOT_CONFIRMED_TITLE,
+            page::NOT_CONFIRMED_TEXT,
+        )),
+        ProfileRead::Loaded(_)
+        | ProfileRead::Idle
+        | ProfileRead::Loading(_)
+        | ProfileRead::Failed(_) => None,
     }
 }
 

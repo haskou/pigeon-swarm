@@ -12,10 +12,11 @@ use crate::model::first_run::{
     Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, Problem, Session, Stage, Unlock,
     UnlockState,
 };
-use crate::port::doubles::{Call, Script, account_number};
+use crate::model::shell::strings::nodes::UNREADABLE;
+use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
-    MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished, UnlockAnswer, UnlockFault,
-    UnlockPolicy, Unlocked,
+    AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished,
+    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
 };
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
@@ -42,7 +43,15 @@ fn opened_node_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
             entry: NodeEntry::typed(text.to_owned()),
             phase: NodePhase::Typing { problem },
         },
-        purpose: NodeFor::OpenedAccount,
+        purpose: NodeFor::OpenedAccount { unreadable: false },
+    })
+}
+
+/// The node step of an opened account whose node could not be read.
+fn unread_node_step() -> Stage {
+    Stage::Node(NodeStep {
+        form: NodeForm::empty(),
+        purpose: NodeFor::OpenedAccount { unreadable: true },
     })
 }
 
@@ -73,6 +82,7 @@ fn states() -> Vec<UnlockState> {
         UnlockState::Improving,
         UnlockState::ImprovingAnyway,
         UnlockState::Opening,
+        UnlockState::OpeningToRead,
         UnlockState::MemoryShort {
             needed: NEEDED,
             available: AVAILABLE,
@@ -102,8 +112,11 @@ fn gate(tier: Option<Tier>, state: UnlockState) -> Stage {
 /// Every state of the gate the render tests of the flow walk: each state for
 /// a key file that names no level, and the form for each level.
 pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
+    // The state of this device has a card of its own, with no status region.
+    let card = [UnlockState::StateNotRead, UnlockState::ReadingState];
     let mut all: Vec<(String, Stage, Session)> = states()
         .into_iter()
+        .chain(card)
         .map(|state| {
             (
                 format!("unlock {state:?}"),
@@ -126,6 +139,11 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
         all.push((
             format!("node of the opened account refused at {tier:?}"),
             opened_node_step("not an address", Some(NodeRefusal::Malformed)),
+            opened_session(tier),
+        ));
+        all.push((
+            format!("node of the opened account not read at {tier:?}"),
+            unread_node_step(),
             opened_session(tier),
         ));
     }
@@ -156,7 +174,11 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::KeyStoreTemporary
         | UnlockState::KeyOfAnotherBuild
         | UnlockState::OpenElsewhere
-        | UnlockState::Opened => BTreeSet::new(),
+        | UnlockState::Opened
+        | UnlockState::StateNotRead
+        | UnlockState::ReadingState
+        | UnlockState::OpeningToRead
+        | UnlockState::OpenedToRead => BTreeSet::new(),
     };
     if offers_restore(state) {
         parts.insert(say(strings::RESTORE_FROM_SEED.what));
@@ -1056,6 +1078,69 @@ fn the_node_of_the_opened_account_hands_it_to_the_app() {
     assert!(!run.html().contains(PLANTED));
 }
 
+/// The page after a good unlock of an account with the node `node`.
+fn after_an_unlock_with(node: AccountNode) -> Run {
+    let mut script = Script::all_good();
+    script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
+        account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
+        tier: Tier::SystemLogin,
+        node,
+    }));
+    let mut run = on_the_form(script);
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    run
+}
+
+#[test]
+fn an_account_that_keeps_its_node_opens_with_no_question_about_a_node() {
+    let run = after_an_unlock_with(AccountNode::Kept(saved_node(NODE)));
+    assert_eq!(
+        run.backend.calls()[1..],
+        [Call::OpenUnlocked(NODE.to_owned())]
+    );
+    assert!(run.model().is_finished());
+}
+
+#[test]
+fn a_node_only_the_settings_file_lists_is_typed_in_the_field_and_shows_its_whole_id() {
+    let listed = saved_node(NODE);
+    let name = listed.name_and_port().to_owned();
+    let mut run = after_an_unlock_with(AccountNode::None {
+        listed: Some(listed.clone()),
+    });
+    // The node is in the field, and nothing asked it.
+    assert_eq!(run.stage(), opened_node_step(&name, None));
+    assert!(run.html().contains(&format!("value=\"{name}\"")));
+    assert_eq!(run.backend.calls().len(), 1);
+    // Once it answered, its id is there whole, to be compared.
+    assert!(run.submit(Control::NodeConnect, &[(forms::NODE_ADDRESS, &name)]));
+    let html = run.html();
+    assert!(html.contains(&listed.id().grouped()), "{html}");
+    assert!(
+        html.contains(&say(node::reached_text(IdOrigin::Learned))),
+        "{html}"
+    );
+    assert!(
+        !html.contains(&say(node::reached_text(IdOrigin::Saved))),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_node_of_the_account_that_could_not_be_read_is_said_over_an_empty_field() {
+    let run = after_an_unlock_with(AccountNode::Unreadable);
+    assert_eq!(run.stage(), unread_node_step());
+    let html = run.html();
+    let said = [UNREADABLE.title, UNREADABLE.text].map(say);
+    assert!(said.iter().all(|text| html.contains(text)), "{html}");
+    let other = Run::at(
+        opened_node_step("", None),
+        opened_session(Tier::SystemLogin),
+    )
+    .html();
+    assert!(said.iter().all(|text| !other.contains(text)), "{other}");
+}
+
 #[test]
 fn a_bad_address_after_an_unlock_is_refused_with_the_words_of_the_first_run() {
     let mut script = Script::all_good();
@@ -1302,6 +1387,7 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
             let mut script = answering(Ok(Unlocked {
                 account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
                 tier,
+                node: AccountNode::None { listed: None },
             }));
             script.open_unlocked = Err(fault);
             let mut run = on_the_form(script);
@@ -1339,6 +1425,7 @@ fn a_good_unlock_keeps_the_account_number_the_backend_read() {
     script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
         tier: Tier::SystemLogin,
+        node: AccountNode::None { listed: None },
     }));
     let mut run = on_the_form(script);
     assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));

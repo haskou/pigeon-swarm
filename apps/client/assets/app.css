@@ -212,8 +212,55 @@ input {
   width: 600px;
 }
 
+.gate-640 {
+  width: 640px;
+}
+
 .gate-title {
   font: var(--type-title);
+  color: var(--text-1);
+}
+
+/* The title of a card that says something went wrong: it can take the focus,
+   so a key pressed too early does nothing. */
+.gate-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.gate-alert > .icon {
+  color: var(--danger);
+}
+
+.gate-alert:focus-visible,
+.read-title:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 0;
+}
+
+/* What a change of the devices says about the recovery seed. */
+.seed-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--orange-bg);
+}
+
+.seed-line > .icon {
+  color: var(--orange);
+}
+
+.seed-line-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: var(--type-support-strong);
   color: var(--text-1);
 }
 
@@ -580,6 +627,11 @@ input {
 
 .radio-card:has(.radio-input:focus-visible) {
   outline: var(--focus-ring);
+}
+
+.radio-card:has(.radio-input:disabled) {
+  opacity: 0.7;
+  cursor: default;
 }
 
 .radio-dot {
@@ -1258,6 +1310,63 @@ input {
   overflow: hidden;
   font: var(--type-body-strong);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-row-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-row-words .chat-row-name {
+  flex: none;
+}
+
+/* The words of the state are never cut: the start of the message is. */
+.chat-row-last {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.chat-row-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--text-3);
+}
+
+.chat-row-state.warn {
+  color: var(--orange);
+}
+
+.chat-row-state.failed {
+  color: var(--danger);
+}
+
+.chat-row-state-words {
+  overflow-wrap: anywhere;
+}
+
+.chat-row-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-row-time {
+  flex: none;
+  font: var(--type-support);
+  color: var(--text-3);
   white-space: nowrap;
 }
 
@@ -1993,7 +2102,7 @@ input {
   color: var(--text-3);
 }
 
-/* The delivery line under an own message of this run. */
+/* The delivery line under an own message. */
 .delivery {
   display: flex;
   flex-wrap: wrap;
@@ -2008,6 +2117,12 @@ input {
 .delivery.failed {
   gap: 8px;
   color: var(--danger);
+}
+
+/* It may not have arrived everywhere: a warning, with no button. */
+.delivery.warn {
+  gap: 8px;
+  color: var(--orange);
 }
 
 .delivery-words {
@@ -2512,6 +2627,24 @@ input {
   gap: 8px 12px;
 }
 
+/* The full username: a click selects the whole of it, as on the contact card. */
+.code-value.whole {
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: text;
+}
+
+.code-value.whole:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.code-value.whole > span {
+  min-width: 0;
+}
+
 .profile-username-words {
   display: flex;
   flex-wrap: wrap;
@@ -2536,4 +2669,132 @@ input {
 /* The text of a person in a field: long words wrap. */
 .field-text {
   overflow-wrap: anywhere;
+}
+
+/* ---- the stored chats of a removed device -------------------------------- */
+
+/* The line about the removal is over every page, and cannot be closed. */
+.removed-bar-area {
+  flex: none;
+  padding: 10px 12px;
+}
+
+.removed-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--text-1);
+}
+
+.removed-bar-words,
+.read-end-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.read-end-words {
+  gap: 0;
+}
+
+.removed-bar-title,
+.removed-bar-text,
+.read-end-title,
+.read-end-text,
+.read-requests,
+.read-text {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.removed-bar-title {
+  font: var(--type-body-strong);
+  color: var(--text-1);
+}
+
+.removed-bar-text {
+  color: var(--text-1);
+}
+
+.read-end-title {
+  font: var(--type-support-strong);
+  color: var(--text-1);
+}
+
+/* The mark of the app: it is no button here. */
+.rail-home.rail-mark {
+  cursor: default;
+}
+
+.side-head.read-head {
+  padding: 18px 18px 8px;
+}
+
+.side-me.read-foot {
+  gap: 12px;
+}
+
+.read-requests {
+  padding: 0 10px;
+}
+
+/* The person, and the lock under the name: there is no menu. */
+.read-me {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+}
+
+.read-me-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.user-bar-status.reading {
+  color: var(--text-2);
+}
+
+/* The pane with no open chat. */
+.read-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+}
+
+.read-title {
+  margin: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font: var(--type-heading);
+  color: var(--text-1);
+}
+
+.read-title.read-pick {
+  color: var(--text-2);
+}
+
+/* In the place of the composer: text, not a field that is off. */
+.read-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  color: var(--text-2);
 }

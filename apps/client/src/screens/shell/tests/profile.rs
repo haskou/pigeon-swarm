@@ -7,7 +7,7 @@ use super::details::details;
 use super::history::{loaded, settings_page, space};
 use super::variants::PROFILE_FAULTS;
 use super::wiring::assert_does_nothing;
-use super::{Run, held, open_with, say, unpublished};
+use super::{Run, held, open_with, say};
 use crate::model::shell::{
     Check, ContactProfile, Details, EditState, KeepPage, Main, Number, Op, Page, ProfilePage,
     ProfileRead, Shell,
@@ -15,7 +15,9 @@ use crate::model::shell::{
 use crate::port::chat::Trust;
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key, me, profile};
 use crate::port::first_run::DisplayName;
-use crate::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault, ProfileView};
+use crate::port::profile::{
+    BioText, MAX_BIO_CHARS, MAX_NAME_BYTES, PictureState, ProfileEntry, ProfileFault, ProfileView,
+};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, row_form};
 use crate::screens::shell::profile::BIO;
 use crate::test_probes::{assert_name_shows_text, assert_slot_shows_text};
@@ -247,6 +249,33 @@ fn the_form_opens_on_the_held_profile_with_both_fields_and_both_buttons() {
 }
 
 #[test]
+fn both_fields_say_their_limit_with_the_number_of_the_library() {
+    let html = Run::at(editing(Some(profile("Sam Rivera", "Coffee")), None, None)).html();
+    for help in [
+        format!("Room for {MAX_NAME_BYTES} plain letters or digits."),
+        format!("Up to {MAX_BIO_CHARS} characters."),
+    ] {
+        assert!(html.contains(&help), "{help}: {html}");
+    }
+}
+
+#[test]
+fn a_profile_the_node_has_not_confirmed_says_so_and_names_the_way_to_send_it_again() {
+    let held = |published| {
+        html_of(Some(ProfileView {
+            published,
+            ..profile("Sam Rivera", "Coffee")
+        }))
+    };
+    let title = "Your last change may not be published";
+    let html = held(false);
+    assert!(html.contains(title), "{html}");
+    assert!(html.contains("choose Edit profile and then Save"), "{html}");
+    assert!(html.contains(">Edit profile<"), "{html}");
+    assert!(!held(true).contains(title));
+}
+
+#[test]
 fn a_form_that_saves_cannot_be_sent_twice() {
     let html = Run::at(at(ProfilePage {
         read: ProfileRead::Loaded(Some(profile("Sam Rivera", "Coffee"))),
@@ -261,20 +290,15 @@ fn a_form_that_saves_cannot_be_sent_twice() {
 }
 
 #[test]
-fn the_pictures_and_the_username_change_are_markers_and_do_nothing() {
+fn the_changes_of_the_pictures_are_markers_and_do_nothing() {
     let mut run = Run::at(editing(Some(profile("Sam Rivera", "Coffee")), None, None));
     let html = run.html();
-    for marker in [
-        "Not built yet: Choosing, changing and removing a picture",
-        "Not built yet: Changing your username",
-    ] {
-        assert!(html.contains(marker), "{marker}: {html}");
-    }
+    let marker = "Not built yet: Choosing, changing and removing a picture";
+    assert!(html.contains(marker), "{html}");
     for control in [
         ShellControl::ChangeBanner,
         ShellControl::ChangePicture,
         ShellControl::RemovePicture,
-        ShellControl::ChangeUsername,
     ] {
         assert_does_nothing(&mut run, control);
     }
@@ -559,23 +583,6 @@ fn opening_a_contact_reads_its_profile_and_draws_the_bio() {
             .contains(&ChatCall::RefreshContactProfile(key(1)))
     );
     assert!(run.html().contains("Climbing"), "{}", run.html());
-}
-
-#[test]
-fn every_place_that_opens_the_username_part_is_a_marker_that_does_nothing() {
-    // The form of the profile: "Change username" and its marker.
-    let mut form = Run::at(editing(Some(profile("Sam Rivera", "Coffee")), None, None));
-    assert!(
-        form.html()
-            .contains("Not built yet: Changing your username")
-    );
-    assert_does_nothing(&mut form, ShellControl::ChangeUsername);
-    // The home page: "Publish my username".
-    let mut home = Run::at(open_with(unpublished(), Vec::new(), 0));
-    assert_does_nothing(&mut home, ShellControl::PublishUsername);
-    // Neither asks the port for anything.
-    assert_eq!(form.chat.calls(), [ChatCall::NextEvent]);
-    assert_eq!(home.chat.calls(), [ChatCall::NextEvent]);
 }
 
 #[test]

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The calls of the chat port that serve an account with no node: the person
+//! and whether message requests are stored. They read the profile only.
+
+use pigeon_sdk::MessageRequestPageSize;
+
+use super::super::connector;
+use super::calls::stored;
+use super::open::me;
+use super::session::SharedState;
+use crate::port::chat::{Me, StoredRequests};
+
+/// The port call `own_person`.
+pub(super) async fn own_person(shared: &SharedState) -> Option<Me> {
+    let handle = stored(shared)?;
+    let own = shared.borrow().session.as_ref()?.own;
+    let network = connector::public_network()?;
+    me(&handle, &network, own).await.ok()
+}
+
+/// The port call `stored_requests`. A list that cannot be read, or that leaves
+/// a request out, may hold one.
+pub(super) async fn requests(shared: &SharedState) -> StoredRequests {
+    let (Some(handle), Ok(one)) = (stored(shared), MessageRequestPageSize::new(1)) else {
+        return StoredRequests::Perhaps;
+    };
+    match handle.message_requests(None, one).await {
+        Ok(page) => said_of(page.total(), page.unreadable()),
+        Err(_) => StoredRequests::Perhaps,
+    }
+}
+
+/// What a list of `total` requests that left `unreadable` out says.
+const fn said_of(total: usize, unreadable: usize) -> StoredRequests {
+    if total == 0 && unreadable == 0 {
+        StoredRequests::None
+    } else {
+        StoredRequests::Perhaps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_empty_list_that_left_nothing_out_says_that_there_is_no_request() {
+        assert_eq!(said_of(0, 0), StoredRequests::None);
+        for (total, unreadable) in [(1, 0), (0, 1), (3, 2)] {
+            assert_eq!(said_of(total, unreadable), StoredRequests::Perhaps);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Alias, Main, Refusal, Removal, Shell, ShellEffect, Step};
+use super::{Refusal, Shell, ShellEffect, Step, chats};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// How many senders the shell remembers having asked the list about: the
@@ -49,7 +49,7 @@ impl Contacts {
 
     /// The list the first page `page` holds. A sender that a row shows now is
     /// no longer remembered as asked.
-    pub(super) fn replaced(page: ContactPage, asked: &[AccountKey]) -> Self {
+    pub(in crate::model) fn replaced(page: ContactPage, asked: &[AccountKey]) -> Self {
         let asked = asked
             .iter()
             .copied()
@@ -65,68 +65,83 @@ impl Contacts {
             asked,
         }
     }
+
+    /// These contacts while a read of the list runs.
+    pub(in crate::model) fn reading(&self) -> Self {
+        Self {
+            loading: true,
+            again: false,
+            ..self.clone()
+        }
+    }
+
+    /// These contacts after a read that failed: the rows stay.
+    pub(in crate::model) fn failed(&self, fault: ListFault) -> Self {
+        Self {
+            loading: false,
+            again: false,
+            fault: Some(fault),
+            ..self.clone()
+        }
+    }
+
+    /// These contacts with the rows of `page` after them. A row that is shown
+    /// already keeps its place.
+    pub(in crate::model) fn followed_by(&self, page: ContactPage) -> Self {
+        let held = |line: &ContactLine| self.rows.iter().any(|row| row.account == line.account);
+        let mut rows = self.rows.clone();
+        rows.extend(page.rows.into_iter().filter(|line| !held(line)));
+        Self {
+            rows,
+            unreadable: page.unreadable,
+            more: page.more,
+            loading: false,
+            again: false,
+            fault: None,
+            asked: self.asked.clone(),
+        }
+    }
 }
 
-/// The answer of `contacts` from the first page: the rows are replaced, or the fault is kept and
-/// the rows stay. The answer of a read that something overtook is dropped,
-/// and the list is read again.
+/// The answer of `contacts` from the first page: the rows are replaced, or the
+/// fault is kept and the rows stay. What changed the contacts changed the names
+/// or the trust of the chats too, so they are read next. The answer of a read
+/// that something overtook is dropped, and the list is read again.
 pub(super) fn loaded(
     shell: &Shell,
     answer: Result<ContactPage, ListFault>,
 ) -> (Shell, ShellEffect) {
     if shell.contacts.again {
         let next = Shell {
-            contacts: Contacts {
-                loading: true,
-                again: false,
-                ..shell.contacts.clone()
-            },
+            contacts: shell.contacts.reading(),
             ..shell.clone()
         };
         let keep = shell.contacts.rows.len();
         return (next, ShellEffect::LoadContacts { keep });
     }
-    let contacts = match answer {
-        Ok(page) => Contacts::replaced(page, &shell.contacts.asked),
-        Err(fault) => Contacts {
-            loading: false,
-            again: false,
-            fault: Some(fault),
-            ..shell.contacts.clone()
-        },
-    };
-    // The details or the conversation of a contact the list no longer holds
-    // show the home.
-    let gone = |account| !contacts.rows.iter().any(|row| row.account == account);
-    let main = match &shell.main {
-        Main::Contact(details) if gone(details.account) => Main::Home,
-        Main::Conversation(chat) if gone(chat.with) => Main::Home,
-        Main::Contact(_) | Main::Conversation(_) | Main::Home => shell.main.clone(),
-    };
-    // The question about a contact the list no longer holds has nobody to name.
-    let removal = match &shell.removal {
-        Some(Removal::Asking { with, .. }) if gone(*with) => None,
-        other => other.clone(),
-    };
-    let alias = match &shell.alias {
-        Some(Alias::Asking { with, .. }) if gone(*with) => None,
-        other => other.clone(),
-    };
-    (
-        Shell {
-            contacts,
-            main,
-            removal,
-            alias,
+    let next = match answer {
+        Ok(page) => {
+            let read = shell.clone().with_lines(&page.rows);
+            Shell {
+                contacts: Contacts::replaced(page, &shell.contacts.asked),
+                ..read
+            }
+        }
+        Err(fault) => Shell {
+            contacts: shell.contacts.failed(fault),
             ..shell.clone()
         },
-        ShellEffect::None,
-    )
+    };
+    (next.after_a_read(shell).chats_due(), ShellEffect::None)
 }
 
-/// "Show more contacts": the page after the rows is read. Nothing is read
-/// while a read runs, or when the rows are the whole list.
+/// "Show more contacts": the page after the rows is read, first of the chats
+/// and, once they are read to their end, of the contacts. Nothing is read while
+/// a read runs, or when the rows are the whole list.
 pub(super) fn more(shell: &Shell) -> Step {
+    if let Some(cursor) = shell.chats.more {
+        return chats::more(shell, cursor);
+    }
     let Some(cursor) = shell.contacts.more else {
         return Err(Refusal::Unexpected);
     };
@@ -134,10 +149,7 @@ pub(super) fn more(shell: &Shell) -> Step {
         return Err(Refusal::Busy);
     }
     let next = Shell {
-        contacts: Contacts {
-            loading: true,
-            ..shell.contacts.clone()
-        },
+        contacts: shell.contacts.reading(),
         ..shell.clone()
     };
     Ok((next, ShellEffect::LoadMoreContacts(cursor)))
@@ -158,34 +170,16 @@ pub(super) fn more_loaded(
     };
     match answer {
         Ok(page) => {
-            let mut rows = shell.contacts.rows.clone();
-            // A row the shell shows already keeps its place.
-            rows.extend(
-                page.rows
-                    .into_iter()
-                    .filter(|line| !shell.holds(line.account)),
-            );
+            let read = shell.clone().with_lines(&page.rows);
             let next = Shell {
-                contacts: Contacts {
-                    rows,
-                    unreadable: page.unreadable,
-                    more: page.more,
-                    loading: false,
-                    again: false,
-                    fault: None,
-                    asked: shell.contacts.asked.clone(),
-                },
-                ..shell.clone()
+                contacts: shell.contacts.followed_by(page),
+                ..read
             };
             (next, ShellEffect::None)
         }
         Err(ListFault::Changed) => {
             let next = Shell {
-                contacts: Contacts {
-                    loading: true,
-                    again: false,
-                    ..shell.contacts.clone()
-                },
+                contacts: shell.contacts.reading(),
                 ..shell.clone()
             };
             let keep = shell.contacts.rows.len();
@@ -193,12 +187,7 @@ pub(super) fn more_loaded(
         }
         Err(fault) => {
             let next = Shell {
-                contacts: Contacts {
-                    loading: false,
-                    again: false,
-                    fault: Some(fault),
-                    ..shell.contacts.clone()
-                },
+                contacts: shell.contacts.failed(fault),
                 ..shell.clone()
             };
             (next, ShellEffect::None)

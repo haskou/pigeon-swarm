@@ -129,7 +129,8 @@ impl Limits {
 /// A key of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    /// `node_addresses`: the nodes the account was published on.
+    /// `node_addresses`: known nodes. A start value for an account that keeps no
+    /// node, and not the node of the account, which its encrypted profile holds.
     NodeAddresses,
     /// `history_page_size`: the rows of one page of history.
     HistoryPageSize,
@@ -292,7 +293,8 @@ impl Settings {
         }
     }
 
-    /// The node addresses, as the file has them; empty when it names none.
+    /// The node addresses, as the file has them; empty when it names none. None
+    /// of them is the node of the account by itself ([`Key::NodeAddresses`]).
     #[must_use]
     pub fn node_addresses(&self) -> &[String] {
         &self.node_addresses

@@ -8,23 +8,26 @@ use std::time::{Duration, SystemTime};
 
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
-use super::variants::{HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS};
+use super::variants::{
+    DELIVERY_STATES, HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS,
+};
 use super::{Run, drawn, open_with, said_clock, said_day, say};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
-    Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, Outcome,
-    Pending, PortAnswer, RunSend, SendTicket, Shell, ShellEffect, ShellEvent,
+    Check, Composer, ComposerPhase, Conversation, Link, LocalLine, Main, Mark, Number, Origin,
+    Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
 };
 use crate::port::chat::{
-    ContactLine, ContactName, Delivery, Direction, HistoryFault, MAX_MESSAGE_BYTES, MessageText,
-    NotDeliveredWhy, SendFault, Trust,
+    ContactLine, ContactName, Delivery, Direction, HistoryFault, Line, LinkState,
+    MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault, Trust,
 };
 use crate::port::devices::DeviceState;
 use crate::port::doubles::chat::{
-    ChatCall, at, contact, device, held_only, key, line, me, number, send_ref, sent_at, slice,
+    ChatCall, at, contact, device, held_only, key, line, me, number, own_line, row, sent_at, slice,
+    told,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::FixedOffset;
@@ -76,7 +79,7 @@ pub(super) fn ada(trust: Trust) -> ContactLine {
 }
 
 /// The conversation with key 1, its newest page read, holding `lines`.
-pub(super) fn read(lines: Vec<crate::port::chat::Line>) -> Conversation {
+pub(super) fn read(lines: Vec<Line>) -> Conversation {
     let mut chat = Conversation::new(key(1));
     chat.loading_newest = false;
     for one in lines {
@@ -104,44 +107,30 @@ pub(super) fn talking() -> Shell {
     )
 }
 
-/// `shell` with the send `number` of this run at `place`, now `delivery`.
-pub(super) fn with_send(
-    mut shell: Shell,
-    number: u64,
-    place: u64,
-    delivery: Delivery,
-    text: &str,
-) -> Shell {
-    shell.sends.entry(key(1)).or_default().insert(
-        at(place),
-        RunSend {
-            send: send_ref(number),
-            delivery,
-            text: MessageText::new(text.to_owned()),
-        },
-    );
-    shell
+/// The conversation with "Ada", who is `row`, with one own message for each of
+/// `states`, oldest first: "first", "second" and so on.
+pub(super) fn own_messages(row: ContactLine, states: &[Delivery]) -> Shell {
+    let lines =
+        (0..)
+            .zip(["first", "second", "third"])
+            .zip(states)
+            .map(|((place, text), state)| Line {
+                time_ms: NOV_12_0905,
+                ..own_line(place, text, told(1, *state))
+            });
+    chatting(row, read(lines.collect()))
 }
 
 /// Three own messages: one waits, one was not delivered, one was sent.
 pub(super) fn three_sends() -> Shell {
-    let shell = chatting(
+    own_messages(
         ada(Trust::NotVerified),
-        read(vec![
-            line(0, Direction::Sent, "first", NOV_12_0905),
-            line(1, Direction::Sent, "second", NOV_12_0905),
-            line(2, Direction::Sent, "third", NOV_12_0905),
-        ]),
-    );
-    let shell = with_send(shell, 1, 0, Delivery::Waiting, "first");
-    let shell = with_send(
-        shell,
-        2,
-        1,
-        Delivery::NotDelivered(NotDeliveredWhy::Revoked),
-        "second",
-    );
-    with_send(shell, 3, 2, Delivery::Sent, "third")
+        &[
+            Delivery::Waiting,
+            Delivery::NotDelivered(Some(NotDeliveredWhy::Unacknowledged)),
+            Delivery::Sent,
+        ],
+    )
 }
 
 /// `shell` with the composer of Ada at `phase`.
@@ -178,11 +167,15 @@ pub(super) fn pending(
     text: &str,
     failed: Option<SendFault>,
 ) -> Shell {
-    shell
-        .pending
-        .entry(key(1))
-        .or_default()
-        .push(pending_row(number, text, failed));
+    // Sent after every message the open chat shows.
+    let after = match &shell.main {
+        Main::Conversation(chat) => chat.lines.keys().next_back().copied(),
+        Main::Home | Main::Contact(_) => None,
+    };
+    shell.pending.entry(key(1)).or_default().push(Pending {
+        after,
+        ..pending_row(number, text, failed)
+    });
     shell
 }
 
@@ -221,13 +214,23 @@ fn states_of_every_variant() -> Vec<(String, Shell)> {
         ));
     }
     for &why in NOT_DELIVERED_REASONS {
-        let shell = chatting(
-            ada(Trust::NotVerified),
-            read(vec![line(0, Direction::Sent, "first", NOV_12_0905)]),
-        );
         states.push((
             format!("not delivered {why:?}"),
-            with_send(shell, 1, 0, Delivery::NotDelivered(why), "first"),
+            own_messages(
+                ada(Trust::NotVerified),
+                &[Delivery::NotDelivered(Some(why))],
+            ),
+        ));
+    }
+    for &state in DELIVERY_STATES {
+        // Alone, and as an old message over a sent one.
+        states.push((
+            format!("{state:?}"),
+            own_messages(ada(Trust::NotVerified), &[state, Delivery::Sent]),
+        ));
+        states.push((
+            format!("newest {state:?}"),
+            own_messages(ada(Trust::NotVerified), &[state]),
         ));
     }
     for &trust in TRUSTS {
@@ -329,14 +332,10 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
     ));
     let local = vec![
         LocalLine {
-            direction: Direction::Received,
             text: MessageText::new("kept here".to_owned()),
-            delivery: None,
         },
         LocalLine {
-            direction: Direction::Sent,
-            text: MessageText::new("mine".to_owned()),
-            delivery: Some((send_ref(9), Delivery::Waiting)),
+            text: MessageText::new("and here".to_owned()),
         },
     ];
     states.push((
@@ -539,10 +538,6 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
         html.contains("Not delivered. <bdi>Ada</bdi> may not have it."),
         "{html}"
     );
-    assert!(
-        html.contains("<bdi>Ada</bdi> removed that device."),
-        "{html}"
-    );
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     assert!(html.contains(">Sent<"), "{html}");
@@ -565,11 +560,79 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{html}");
 }
 
+/// What a message that waits says, and one that waits for some devices: while
+/// the app sends it again by itself, and while it does not.
+const WAITING: [(Language, [&str; 2], [&str; 2]); 2] = [
+    (
+        Language::ENGLISH,
+        [
+            "Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked.",
+            "The app keeps trying while it is open and unlocked.",
+        ],
+        [">Waiting to send<", ">Not sent everywhere<"],
+    ),
+    (
+        Language::SPANISH,
+        [
+            "Esperando para enviar. Pigeon Swarm sigue intentándolo mientras está abierto y desbloqueado.",
+            "La aplicación sigue intentándolo mientras está abierta y desbloqueada.",
+        ],
+        [">Esperando para enviar<", ">No enviado a todos los sitios<"],
+    ),
+];
+
 #[test]
-fn a_message_of_an_earlier_run_shows_no_delivery_line_and_no_marker() {
-    let html = Run::at(talking()).html();
+fn a_waiting_message_says_that_the_app_keeps_trying_only_while_it_does() {
+    let states = [Delivery::Waiting, Delivery::Partly(Rest::Waiting)];
+    let with = |trust, link| Shell {
+        link,
+        ..own_messages(ada(trust), &states)
+    };
+    let open = Link::Open(LinkState::Connected);
+    let tried = [
+        with(Trust::NotVerified, open),
+        with(Trust::Verified, open),
+        with(Trust::KeysChangedNotVerified, open),
+        with(Trust::NotVerified, Link::Open(LinkState::Unreachable)),
+    ];
+    let not_tried = [
+        // Sending to the contact is paused.
+        with(Trust::KeysChangedVerified, open),
+        // The session has no open inbox.
+        with(
+            Trust::NotVerified,
+            Link::OpenFailed(StartFault::Unreachable),
+        ),
+        // The ticks are over.
+        with(Trust::NotVerified, Link::Open(LinkState::DeviceRemoved)),
+        with(Trust::NotVerified, Link::Open(LinkState::Closed)),
+    ];
+    for (language, long, short) in WAITING {
+        for (shells, said, never) in [
+            (tried.as_slice(), long, short),
+            (not_tried.as_slice(), short, long),
+        ] {
+            for shell in shells {
+                let html = drawn_in(shell.clone(), language);
+                for words in said {
+                    assert!(html.contains(words), "{words}: {html}");
+                }
+                for words in never {
+                    assert!(!html.contains(words), "{words}: {html}");
+                }
+                // It waits: there is nothing to press.
+                assert!(!html.contains(&retry_form(at(0))), "{html}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_message_nothing_is_known_of_says_so_and_is_not_marked_as_sent() {
+    let unknown = own_messages(ada(Trust::NotVerified), &[Delivery::NotKnown]);
+    let html = Run::at(unknown).html();
+    assert!(html.contains(&say(chat::NOT_KNOWN)), "{html}");
     assert!(!html.contains(">Sent<"), "{html}");
-    assert!(!html.contains(&say(chat::WAITING)), "{html}");
     assert!(
         !marked_parts(&html).contains(&say(chat_strings::DELIVERED.what)),
         "{html}"
@@ -577,29 +640,67 @@ fn a_message_of_an_earlier_run_shows_no_delivery_line_and_no_marker() {
 }
 
 #[test]
+fn the_old_messages_nothing_is_known_of_have_one_line_after_the_last() {
+    let old = [Delivery::NotKnown, Delivery::NotKnown, Delivery::Sent];
+    let html = Run::at(own_messages(ada(Trust::NotVerified), &old)).html();
+    let above = say(chat::NOT_KNOWN_ABOVE);
+    assert_eq!(html.matches(&above).count(), 1, "{html}");
+    assert!(!html.contains(&say(chat::NOT_KNOWN)), "{html}");
+    let places: Vec<usize> = ["first", "second", &above, "third"]
+        .iter()
+        .map(|part| html.find(part).expect(part))
+        .collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{html}");
+}
+
+#[test]
+fn a_message_partly_lost_warns_and_offers_no_button() {
+    let lost = Delivery::Partly(Rest::Lost);
+    let run = Run::at(own_messages(ada(Trust::NotVerified), &[lost]));
+    let html = run.html();
+    let more = chat_strings::delivery_words(lost, true)
+        .more
+        .expect("a warning");
+    assert!(html.contains(&drawn(more, "Ada")), "{html}");
+    assert!(html.contains("class=\"delivery warn\""), "{html}");
+    assert!(rule(".delivery.warn").contains("var(--orange)"));
+    assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
+    // The warning stays while sending is paused: this device may send later.
+    let paused = Run::at(own_messages(ada(Trust::KeysChangedVerified), &[lost])).html();
+    assert!(paused.contains(&drawn(more, "Ada")), "{paused}");
+    // The control: a message no device is known to have offers it.
+    let none = Delivery::NotDelivered(None);
+    let run = Run::at(own_messages(ada(Trust::NotVerified), &[none]));
+    assert!(run.page.shows_id(&retry_form(at(0))), "{}", run.html());
+}
+
+#[test]
 fn try_again_sends_the_text_of_that_message_again() {
     let mut run = Run::at(three_sends());
     run.chat
-        .rewrite(|script| script.send = Ok(sent_at(4, 3, "second")));
+        .rewrite(|script| script.send = Ok(sent_at(3, "second")));
     assert!(run.page.submit(&retry_form(at(1)), &[]));
     assert_eq!(
         run.chat.calls(),
         [
             ChatCall::NextEvent,
-            ChatCall::Send(key(1), MessageText::new("second".to_owned()))
+            ChatCall::Send(key(1), MessageText::new("second".to_owned())),
+            ChatCall::Chats(None, 0)
         ]
     );
 }
 
 #[test]
 fn try_again_is_not_offered_under_a_message_whose_retry_is_pending() {
-    let mut shell = three_sends();
-    shell.pending.entry(key(1)).or_default().push(Pending {
-        source: Some(at(1)),
-        ..pending_row(0, "second", None)
-    });
+    let mut shell = pending(three_sends(), 0, "second", None);
+    for sent_again in shell.pending.values_mut().flatten() {
+        sent_again.source = Some(row(1));
+    }
     let run = Run::at(shell);
-    assert!(!run.page.shows_id(&retry_form(at(1))), "{}", run.html());
+    let html = run.html();
+    // The message stays, with its state, over its pending copy.
+    assert_eq!(html.matches("second").count(), 2, "{html}");
+    assert!(!run.page.shows_id(&retry_form(at(1))), "{html}");
 }
 
 #[test]
@@ -631,7 +732,8 @@ fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
         run.chat.calls(),
         [
             ChatCall::NextEvent,
-            ChatCall::Send(key(1), MessageText::new("hola".to_owned()))
+            ChatCall::Send(key(1), MessageText::new("hola".to_owned())),
+            ChatCall::Chats(None, 0)
         ]
     );
     let composer = run.model().composer(key(1));
@@ -679,11 +781,15 @@ fn a_refused_send_says_why_on_its_row_keeps_its_text_and_offers_try_again() {
     let retry = retry_pending_form(SendTicket::new(0));
     assert!(run.page.shows_id(&retry), "{html}");
     run.chat
-        .rewrite(|script| script.send = Ok(sent_at(1, 2, "hola")));
+        .rewrite(|script| script.send = Ok(sent_at(2, "hola")));
     assert!(run.page.submit(&retry, &[]));
-    assert_eq!(
-        run.chat.calls().last(),
-        Some(&ChatCall::Send(key(1), MessageText::new("hola".to_owned())))
+    assert!(
+        run.chat.calls().ends_with(&[
+            ChatCall::Send(key(1), MessageText::new("hola".to_owned())),
+            ChatCall::Chats(None, 0)
+        ]),
+        "{:?}",
+        run.chat.calls()
     );
 }
 
@@ -801,12 +907,8 @@ fn the_head_of_a_contact_held_by_username_says_not_verified() {
 
 #[test]
 fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_message() {
-    let sent = chatting(
-        held_only(1, "Ada"),
-        read(vec![line(0, Direction::Sent, "Hi Ada", NOV_12_0905)]),
-    );
-    let html = Run::at(with_send(sent, 1, 0, Delivery::Sent, "Hi Ada")).html();
-    assert!(html.contains("Sent"), "{html}");
+    let html = Run::at(own_messages(held_only(1, "Ada"), &[Delivery::Sent])).html();
+    assert!(html.contains(">Sent<"), "{html}");
     assert!(html.contains("has not written back yet"), "{html}");
     assert!(!html.contains("accepted"), "{html}");
     // A message from the contact, in the history or not stored, removes it,
@@ -824,9 +926,7 @@ fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_m
     let unsaved = with_local(
         chatting(held_only(1, "Ada"), read(Vec::new())),
         vec![LocalLine {
-            direction: Direction::Received,
             text: MessageText::new("Hi Sam".to_owned()),
-            delivery: None,
         }],
     );
     let html = Run::at(unsaved).html();
@@ -836,6 +936,15 @@ fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_m
         html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
         "{html}"
     );
+}
+
+#[test]
+fn a_request_nobody_answered_says_so_and_never_that_it_was_sent() {
+    let html = Run::at(own_messages(held_only(1, "Ada"), &[Delivery::NoAnswer])).html();
+    let words = chat_strings::delivery_words(Delivery::NoAnswer, true).line;
+    assert!(html.contains(&drawn(words, "Ada")), "{html}");
+    assert!(!html.contains(">Sent<"), "{html}");
+    assert!(html.contains("has not written back yet"), "{html}");
 }
 
 #[test]
@@ -905,9 +1014,7 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
 #[test]
 fn a_message_this_device_could_not_store_says_so() {
     let local = vec![LocalLine {
-        direction: Direction::Received,
         text: MessageText::new("kept here".to_owned()),
-        delivery: None,
     }];
     let html = Run::at(with_local(
         chatting(ada(Trust::NotVerified), read(Vec::new())),
@@ -1049,9 +1156,7 @@ fn an_own_message_shows_a_payload_as_text() {
 fn a_message_not_saved_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
         let local = vec![LocalLine {
-            direction: Direction::Received,
             text: MessageText::new(text.to_owned()),
-            delivery: None,
         }];
         Run::at(with_local(
             chatting(ada(Trust::NotVerified), read(Vec::new())),
@@ -1169,43 +1274,13 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
         NOV_12_0905,
     )]);
     let local = [LocalLine {
-        direction: Direction::Sent,
         text: MessageText::new("local secret".to_owned()),
-        delivery: None,
     }];
     let planted = pending_row(0, "pending secret", None);
-    let printed = format!(
-        "{:?}",
-        shown_of(&chat, &utc(), &local, &[&planted], |_| None, |_| false)
-    );
+    let shell = Shell::new();
+    let stored = shell.drawn(&chat);
+    let printed = format!("{:?}", shown_of(&stored, &utc(), &local, &[planted]));
     assert!(!printed.contains("secret"), "{printed}");
-}
-
-#[test]
-fn sent_shows_under_the_newest_own_message_only_also_when_it_was_not_stored() {
-    let chat = read(vec![line(0, Direction::Sent, "stored", NOV_12_0905)]);
-    let local = [
-        LocalLine {
-            direction: Direction::Sent,
-            text: MessageText::new("older".to_owned()),
-            delivery: Some((send_ref(2), Delivery::Sent)),
-        },
-        LocalLine {
-            direction: Direction::Sent,
-            text: MessageText::new("newer".to_owned()),
-            delivery: Some((send_ref(3), Delivery::Sent)),
-        },
-    ];
-    let shown = shown_of(
-        &chat,
-        &utc(),
-        &local,
-        &[],
-        |_| Some(Delivery::Sent),
-        |_| false,
-    );
-    let lines: Vec<Option<Delivery>> = shown.iter().map(|one| one.delivery).collect();
-    assert_eq!(lines, [None, None, Some(Delivery::Sent)]);
 }
 
 #[test]
@@ -1213,19 +1288,14 @@ fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
     // 'a' was refused and stays shown; 'b' went out after it.
     let chat = read(vec![line(1, Direction::Sent, "b", NOV_12_0905)]);
     let refused = pending_row(0, "a", Some(SendFault::Unreachable));
-    let shown = shown_of(
-        &chat,
-        &utc(),
-        &[],
-        &[&refused],
-        |_| Some(Delivery::Sent),
-        |_| false,
-    );
-    let lines: Vec<(Option<Delivery>, bool)> = shown
+    let shell = Shell::new();
+    let shown = shown_of(&shell.drawn(&chat), &utc(), &[], &[refused]);
+    let lines: Vec<(Option<Mark>, bool)> = shown
         .iter()
-        .map(|one| (one.delivery, one.pending.is_some()))
+        .map(|one| (one.mark, one.pending.is_some()))
         .collect();
-    assert_eq!(lines, [(Some(Delivery::Sent), false), (None, true)]);
+    let sent = Some(Mark::Under(Delivery::Sent));
+    assert_eq!(lines, [(sent, false), (None, true)]);
 }
 
 // ---- the layout of the design ------------------------------------------------
@@ -1423,7 +1493,8 @@ fn each_message_takes_the_offset_of_its_own_instant() {
     let source = SpringForward {
         change_ms: NOV_12_0905 + 3_600_000,
     };
-    let shown = shown_of(&chat, &source, &[], &[], |_| None, |_| false);
+    let shell = Shell::new();
+    let shown = shown_of(&shell.drawn(&chat), &source, &[], &[]);
     let seen: Vec<(String, UtcOffset)> = shown
         .iter()
         .map(|one| {

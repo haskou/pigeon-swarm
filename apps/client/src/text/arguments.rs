@@ -500,3 +500,71 @@ impl Arguments for Day {
 }
 
 impl Plain for Day {}
+
+/// A day named by its weekday alone: `$weekday`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Weekday {
+    /// From 1 (Monday) to 7 (Sunday).
+    pub weekday: u64,
+}
+
+impl Arguments for Weekday {
+    const DECLARED: &'static [Declared] = &[Declared::new("weekday", Kind::Count)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.weekday)]
+    }
+}
+
+impl Plain for Weekday {}
+
+/// A day of a year that needs no name: `$day` and `$month`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonthDay {
+    /// The day of the month, from 1.
+    pub day: u64,
+    /// From 1 (January) to 12 (December).
+    pub month: u64,
+}
+
+impl Arguments for MonthDay {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("day", Kind::Count),
+        Declared::new("month", Kind::Count),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.day), Value::Count(self.month)]
+    }
+}
+
+impl Plain for MonthDay {}
+
+/// A day with its year and no weekday: `$day`, `$month` and `$year`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Date {
+    /// The day of the month, from 1.
+    pub day: u64,
+    /// From 1 (January) to 12 (December).
+    pub month: u64,
+    /// The year.
+    pub year: u64,
+}
+
+impl Arguments for Date {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("day", Kind::Count),
+        Declared::new("month", Kind::Count),
+        Declared::new("year", Kind::Count),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![
+            Value::Count(self.day),
+            Value::Count(self.month),
+            Value::Count(self.year),
+        ]
+    }
+}
+
+impl Plain for Date {}

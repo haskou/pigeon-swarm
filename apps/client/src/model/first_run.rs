@@ -201,9 +201,13 @@ pub enum Effect {
     /// Hand the typed password to the backend to open the account that is
     /// already in the folder.
     Unlock(UnlockPolicy),
-    /// Hand the account the unlock opened to the app, with the node the
-    /// person named.
+    /// Hand the account the unlock opened to the app, open on this node.
     OpenUnlocked(NodeAddress),
+    /// Read again whether this device belongs to the account the unlock
+    /// opened.
+    ReadStateAgain,
+    /// Hand the account of a removed device to the app, for reading only.
+    OpenToRead,
     /// Close the account the unlock opened.
     CloseUnlocked,
 }
@@ -282,13 +286,13 @@ impl FirstRun {
     }
 
     /// The flow after the app was locked: the welcome, from which the launch
-    /// check leads to the unlock gate, with the node address of the locked
-    /// window and the note the gate shows.
+    /// check leads to the unlock gate, with the note the gate shows. No node
+    /// goes over: the unlock reads the one of the account.
     #[must_use]
-    pub fn after_lock(address: Option<NodeAddress>, note: LockNote) -> Self {
+    pub fn after_lock(note: LockNote) -> Self {
         Self {
             stage: Stage::Welcome(Welcome::Idle),
-            session: Session::after_lock(address, note),
+            session: Session::after_lock(note),
             forms: FormGeneration::first(),
         }
     }
@@ -320,6 +324,26 @@ impl FirstRun {
                 ..
             }) => true,
             Stage::Unlock(unlock) => unlock.is_opened(),
+            Stage::Welcome(_)
+            | Stage::ExistingAccount
+            | Stage::Node(_)
+            | Stage::Protect(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_)
+            | Stage::Ready(_) => false,
+        }
+    }
+
+    /// Whether the app holds the account of a device that was removed: it is
+    /// open for reading only, and never as [`FirstRun::is_finished`].
+    #[must_use]
+    pub const fn is_opened_to_read(&self) -> bool {
+        match &self.stage {
+            Stage::Unlock(unlock) => unlock.is_opened_to_read(),
             Stage::Welcome(_)
             | Stage::ExistingAccount
             | Stage::Node(_)

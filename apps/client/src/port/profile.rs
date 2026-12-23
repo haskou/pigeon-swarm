@@ -12,6 +12,14 @@ use std::fmt;
 use crate::port::chat::ContactName;
 use crate::port::first_run::DisplayName;
 
+/// The most a display name can hold, in UTF-8 bytes: one for each plain letter
+/// or digit. The backend compares it with the account library when it compiles.
+pub const MAX_NAME_BYTES: usize = 128;
+
+/// The most characters a bio can hold. The backend compares it with the
+/// account library when it compiles.
+pub const MAX_BIO_CHARS: usize = 190;
+
 /// What a profile holds of one picture. Never the picture itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PictureState {

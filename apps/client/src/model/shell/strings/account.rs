@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words of the Account and Devices pages that depend on a state of the
-//! model: the chip of the own username, the chip of a device that is not
-//! active, the protection of this device, and the notice of a read that
-//! failed.
+//! model: the chip of a device that is not active, the protection of this
+//! device, and the notice of a read that failed.
 //!
 //! The labels of the protection of this device are the ones the first run
 //! shows ([`crate::model::first_run::strings::ready::tier`]); no second
@@ -10,28 +9,11 @@
 
 use super::nodes::Chip as Tone;
 use crate::model::first_run::strings::{Notice, ready};
-use crate::model::shell::account::OwnUsername;
 use crate::model::shell::strings::CLOSED;
-use crate::port::chat::Findable;
 use crate::port::devices::{DeviceState, DevicesFault};
 use crate::port::first_run::Tier;
-use crate::text::shell::{account as account_key, devices as key, notice};
+use crate::text::shell::{devices as key, notice};
 use crate::text::{Key, NoArgs};
-
-/// The chip of the own username: how loud it is and its words. A username
-/// that is not known yet has none.
-#[must_use]
-pub const fn username_chip(username: &OwnUsername) -> Option<(Tone, Key<NoArgs>)> {
-    match username {
-        OwnUsername::Unknown => None,
-        OwnUsername::NotPublished => Some((Tone::Bad, account_key::HANDLE_NONE)),
-        OwnUsername::Named { findable, .. } => Some(match findable {
-            Findable::ByName => (Tone::Good, account_key::HANDLE_BY_NAME),
-            Findable::FullUsernameOnly => (Tone::Quiet, account_key::HANDLE_FULL_ONLY),
-            Findable::NotPublished => (Tone::Bad, account_key::HANDLE_WITHDRAWN),
-        }),
-    }
-}
 
 /// The chip of a device that is not active. An active device says nothing
 /// beyond its row.

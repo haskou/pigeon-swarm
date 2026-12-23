@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use crate::test_probes::english;
 use crate::text::arguments::{Clock, Counted, Day};
 use crate::text::check::{Problem, check};
-use crate::text::shell::{side, time};
+use crate::text::shell::{nodes, side, time};
 use crate::text::spoken::{GROUPS, SpokenWords};
-use crate::text::{Language, Texts, all_keys};
+use crate::text::{Language, Texts, all_keys, first_run};
 
 /// The words of the client in Spanish.
 fn spanish() -> Texts {
@@ -247,6 +247,38 @@ fn the_spanish_spoken_words_are_all_spanish_complete_and_all_different() {
     assert_eq!(labels[0], "Grupo 1");
     assert_eq!(labels[15], "Grupo 16");
     assert_eq!(labels.iter().collect::<BTreeSet<_>>().len(), 16);
+}
+
+#[test]
+fn the_texts_of_the_saved_node_name_the_next_unlock_and_the_account_in_both_languages() {
+    let rows = [
+        (
+            nodes::SAVED_TEXT,
+            "Pigeon Swarm connects through this node the next time you unlock it. ",
+            "Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. ",
+        ),
+        (
+            nodes::STAYING_TEXT,
+            "Pigeon Swarm keeps using your current entry node until you save the new one and unlock again. ",
+            "Pigeon Swarm sigue usando tu nodo de entrada actual hasta que guardes el nuevo y vuelvas a desbloquear. ",
+        ),
+        (
+            nodes::UNREADABLE_TEXT,
+            "Pigeon Swarm could not read the saved node of this account. Choose a node below and it will be saved in its place.",
+            "Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige un nodo más abajo y se guardará en su lugar.",
+        ),
+        (
+            first_run::node::ERROR_NOT_SAVED_TEXT,
+            "Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, and that its settings file lists fewer than four nodes, then try again.",
+            "Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y que su archivo de ajustes tiene menos de cuatro nodos, y vuelve a intentarlo.",
+        ),
+    ];
+    for (key, in_english, in_spanish) in rows {
+        let said = english().plain(key).to_string();
+        assert!(said.starts_with(in_english), "{said}");
+        let said = spanish().plain(key).to_string();
+        assert!(said.starts_with(in_spanish), "{said}");
+    }
 }
 
 /// The letters of the seed alphabet whose Spanish name a voice does not say

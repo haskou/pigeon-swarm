@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The life of the chat runtime on a recording double of the account: the
-//! open, the receive loop, the rotation tick and the quit, each as the calls
+//! open, the receive loop and what a command of the person does to it
+//! (`person`), the rotation tick, the daily renewal of the own
+//! username (`renewal`) and the quit, each as the calls
 //! the account sees. The library cannot run these without a node; the same
 //! run on a real node is in `tests/chat_backend.rs`.
 //!
@@ -8,6 +10,8 @@
 //! each instant is exact and no load of the host changes a result.
 
 mod own_node;
+mod person;
+mod renewal;
 
 use std::future::Future;
 use std::time::Duration;
@@ -296,16 +300,23 @@ fn the_rotations_stop_when_the_loop_ended_because_the_account_cannot_be_read() {
 }
 
 #[test]
-fn a_failed_new_inbox_ends_the_reads_and_leaves_the_rotations_running() {
+fn a_read_of_an_inbox_the_library_does_not_know_is_tried_again_and_closes_nothing() {
     run(async {
-        let double = Recording::answering(vec![Err(HandleError::UnknownReceiver)]);
-        double.refuse_publish();
-        let rig = Rig::new(double);
+        let unknown = || Err(HandleError::UnknownReceiver);
+        let double = Recording::answering(vec![unknown(), unknown()]);
+        let mut rig = Rig::new(double);
         assert!(rig.spawn(PERIOD));
-        tokio::time::sleep(PERIOD * 5 + PERIOD / 2).await;
-        assert_eq!(rig.count(&read()), 1);
-        assert_eq!(rig.count(&Call::PublishInbox), 1);
-        assert_eq!(rig.count(&rotation()), 5);
+        until("the third read", || rig.count(&read()) == 3).await;
+        // It pauses as after any other error, and opens no other inbox.
+        let reads = rig.double.times_of(&read());
+        assert_eq!(reads[1] - reads[0], BACKOFF_START);
+        assert_eq!(reads[2] - reads[1], BACKOFF_START * 2);
+        assert_eq!(rig.count(&Call::PublishInbox), 0);
+        // The account is not shown as closed, and its ticks run on.
+        assert_eq!(rig.events.try_recv().ok(), None);
+        let rounds = rig.count(&rotation());
+        tokio::time::sleep(PERIOD * 2).await;
+        assert!(rig.count(&rotation()) > rounds);
     });
 }
 

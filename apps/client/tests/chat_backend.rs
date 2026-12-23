@@ -11,7 +11,11 @@
 //! Two and three accounts add each other by card, by name and by full username,
 //! and compare their safety numbers through the account library. An account that
 //! wrote a message is closed, opened again by its password, given its node after
-//! the unlock, and reads the message back.
+//! the unlock, and reads the message back. Then a second device of that account,
+//! restored from its seed, removes it: the next unlock opens it for reading
+//! only, with no node, and it still reads the message. A message written with
+//! no node goes out after the next start, and one that arrived long ago is not
+//! told as lost.
 //! The address of the node comes from the file named by
 //! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
 //!
@@ -29,36 +33,59 @@
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
 
+use std::error::Error;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use pigeon_client::backend::Backends;
-use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
+use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, stored_node};
 use pigeon_client::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, ChatEvent, ContactsPort, DeleteFault, Delivery,
-    Direction, FindFault, Findable, Found, LinkState, ListFault, LocalNameText, MessageText,
-    NodeAnswer, NumberFault, PasteFault, PastedCard, Route, SearchText, SessionPort, StartFault,
-    StartReport, TalkPort, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, ChatEvent, ChatPage, ContactsPort, DeleteFault,
+    Delivery, Direction, FindFault, Findable, Found, HistoryPort, LinkState, ListFault,
+    LocalNameText, MessageText, NodeAnswer, NumberFault, PasteFault, PastedCard, Route, RowKey,
+    SearchText, SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests,
+    TalkPort, Told, Trust, TypedNumber,
 };
 use pigeon_client::port::devices::DeviceState;
 use pigeon_client::port::first_run::{
-    AfterPublish, DisplayName, FirstRunBackend, OpenAppFault, ProfileStart, PublishFailure,
-    PublishFault, SendAgainFault, Unfinished, UnlockAnswer, UnlockPolicy,
+    AccountNode, AfterPublish, DisplayName, FirstRunBackend, IdOrigin, LowerTierChoice,
+    NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, PublishFailure,
+    PublishFault, ReachedNode, SendAgainFault, Unfinished, UnlockAnswer, UnlockPolicy, Unlocked,
 };
 use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
+use pigeon_client::port::username::{FullNameText, OwnName, Standing};
 use pigeon_client::secret::SecretText;
+use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_platform::key_files::{read_settings_file, update_settings_file};
+use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::handle::{FullHandle, HandleSuffix};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
-use pigeon_sdk::{OpenedAccount, ProfileError};
+use pigeon_sdk::node_address::{ThirdPartyAddresses, TypedNodes};
+use pigeon_sdk::port::DirectoryConnector as _;
+use pigeon_sdk::recovery::begin_recovery;
+use pigeon_sdk::{
+    ContactListPageSize, Handle, HandleLimits, InboxOutcome, NetworkId, NodeRoles, OpenedAccount,
+    OutgoingText, ProfileError, ReceiverId,
+};
 use pigeon_test_support::files;
 
+#[path = "support/accounts.rs"]
+#[expect(dead_code, reason = "this program uses a part of the shared helpers")]
+mod accounts;
+#[path = "support/directory.rs"]
+#[expect(dead_code, reason = "this program uses a part of the shared helpers")]
+mod directory;
 mod support;
 
+use accounts::Reached;
 use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::relay::Relay;
+use support::switch::Switch;
 use support::{
     PASSWORD, add_by_card, block_on, block_on_for, card_of, create, folder, fresh_username,
-    node_address, open_and_name, opened, start, use_node, wait_for_message,
+    node_address, open_and_name, opened, opened_with_seed, start, use_node, wait_for_message,
 };
 
 /// Drops `backends` and gives how long the drop took.
@@ -102,6 +129,26 @@ fn starting_and_dropping_the_backends_touches_no_file() {
     let dir = folder();
     drop(start(dir.path()));
     assert_eq!(entry_count(dir.path()), 0);
+}
+
+/// Checks that the runtime opened the account with the username `own`: `name`,
+/// found by name and confirmed by the node, as its page reads it too.
+fn assert_username_confirmed(backends: &Backends, own: Option<&OwnName>, name: &str) {
+    let read = block_on(backends.chat.own_username());
+    assert_eq!(read.as_ref().map(Option::as_ref), Ok(own));
+    let Some(own) = own else {
+        panic!("no published username");
+    };
+    assert_eq!(own.name, name);
+    assert_eq!(own.findable, Findable::ByName);
+    assert_eq!(own.standing, Standing::Confirmed);
+    // The full username is the text of the library: the name, `#`, and the
+    // second part.
+    let full = own.full.as_ref().map(FullNameText::text);
+    assert!(
+        full.is_some_and(|full| full.starts_with(&format!("{name}#"))),
+        "{full:?}"
+    );
 }
 
 #[test]
@@ -166,8 +213,7 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     };
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Sam Rivera"));
-    assert_eq!(report.me.username.as_deref(), Some(username.as_str()));
-    assert_eq!(report.me.findable, Findable::ByName);
+    assert_username_confirmed(&backends, report.me.username.as_ref(), &username);
     assert_eq!(report.contacts.rows.len(), 0);
     assert_eq!(report.contacts.unreadable, 0);
     // The devices of a new account: this device is the one active key, and its
@@ -307,20 +353,48 @@ fn add_by_full_username(
     block_on(backends.chat.add_found(account))
 }
 
-/// Locks the account of `backends` and opens it again on `node`, so nothing
-/// of its first session is left: what the shell shows then.
-fn locked_and_opened_again(backends: &Backends, node: &str) -> StartReport {
-    block_on(backends.chat.lock());
-    let _ = block_on(backends.first_run.profile_start());
-    let node = use_node(&backends.first_run, node);
+/// Unlocks the account in the folder of `backends` with its password, and hands
+/// it to the app on the node it keeps, which must be `node`.
+fn unlocked_on(backends: &Backends, node: &str) {
     let password = SecretText::from_field(PASSWORD.to_owned());
-    let unlocked = block_on(backends.first_run.unlock(password, UnlockPolicy::Checked));
-    assert!(unlocked.is_ok(), "{unlocked:?}");
-    assert_eq!(block_on(backends.first_run.open_unlocked(&node)), Ok(()));
+    let kept = match block_on(backends.first_run.unlock(password, UnlockPolicy::Checked)) {
+        Ok(UnlockAnswer::Opened(Unlocked {
+            node: AccountNode::Kept(kept),
+            ..
+        })) => kept,
+        other => panic!("not an open account with a node: {other:?}"),
+    };
+    assert_eq!(kept.address().text(), node);
+    assert_eq!(
+        block_on(backends.first_run.open_unlocked(kept.address())),
+        Ok(())
+    );
+}
+
+/// The address of the node the open account of `backends` keeps.
+fn node_kept(backends: &Backends) -> Option<String> {
+    match block_on(backends.chat.kept_node()) {
+        Ok(node) => node.map(|node| node.address().text().to_owned()),
+        Err(refusal) => panic!("the node of the account was not read: {refusal:?}"),
+    }
+}
+
+/// Unlocks the account of `backends` as [`unlocked_on`], and opens the chats:
+/// what the shell shows then.
+fn opened_on(backends: &Backends, node: &str) -> StartReport {
+    unlocked_on(backends, node);
     match block_on(backends.chat.start()) {
         Ok(report) => report,
         Err(fault) => panic!("the account did not open again: {fault:?}"),
     }
+}
+
+/// Locks the account of `backends` and opens it again on `node`, the one it
+/// keeps, so nothing of its first session is left: what the shell shows then.
+fn locked_and_opened_again(backends: &Backends, node: &str) -> StartReport {
+    block_on(backends.chat.lock());
+    let _ = block_on(backends.first_run.profile_start());
+    opened_on(backends, node)
 }
 
 /// Checks what `ada`, whose full username is `ada_full`, sees when she adds
@@ -637,6 +711,19 @@ fn a_deleted_contact_is_gone_from_the_list_and_its_name_goes_with_it() {
     let name = LocalNameText::new("Mum".to_owned());
     assert_eq!(block_on(ada.chat.set_alias(cy_key, &name)), Ok(()));
 
+    // Written to one after the other: the newest chat is on top, under the
+    // name the user gave.
+    assert_eq!(chats(&ada), []);
+    write(&ada, bruno_key, "to Bruno");
+    write(&ada, cy_key, "to Cy");
+    assert_eq!(
+        chats(&ada),
+        [
+            own_chat(cy_key, "Mum", "to Cy"),
+            own_chat(bruno_key, "Bruno Diaz", "to Bruno"),
+        ]
+    );
+
     assert_eq!(block_on(ada.chat.delete_contact(cy_key)), Ok(()));
     assert_eq!(listed_names(&ada, cy_key), None);
     assert_eq!(
@@ -656,12 +743,61 @@ fn a_deleted_contact_is_gone_from_the_list_and_its_name_goes_with_it() {
         block_on(ada.chat.clear_alias(cy_key)),
         Err(AliasFault::NotAContact)
     );
+    // The chat went with the contact, and the other one stays.
+    assert_eq!(chats(&ada), [own_chat(bruno_key, "Bruno Diaz", "to Bruno")]);
     // Added again, the contact has no name of the user's own.
     let again = add_by_card(&ada, &card_of(&cy)).contact.account;
     assert_eq!(
         listed_names(&ada, again),
         Some(("Cy Young".to_owned(), None))
     );
+}
+
+/// One chat of a list: the contact, the name shown, who wrote the newest
+/// message, its text, and where it is.
+type Chat = (AccountKey, String, Direction, String, Option<Delivery>);
+
+/// The chats of `page`, top first.
+fn chats_in(page: &ChatPage) -> Vec<Chat> {
+    page.rows
+        .iter()
+        .map(|row| {
+            (
+                row.contact.account,
+                row.contact.name.text().to_owned(),
+                row.last.direction,
+                row.last.preview.as_text().to_owned(),
+                row.last.delivery,
+            )
+        })
+        .collect()
+}
+
+/// The chats `backends` lists, top first.
+fn chats(backends: &Backends) -> Vec<Chat> {
+    match block_on(backends.chat.chats(None, 0)) {
+        Ok(page) => chats_in(&page),
+        Err(fault) => panic!("the chats were not read: {fault:?}"),
+    }
+}
+
+/// The chat with `account`, shown as `name`, whose newest message is the own
+/// `text`, taken by the node.
+fn own_chat(account: AccountKey, name: &str, text: &str) -> Chat {
+    (
+        account,
+        name.to_owned(),
+        Direction::Sent,
+        text.to_owned(),
+        Some(Delivery::Sent),
+    )
+}
+
+/// `backends` sends `text` to `with`.
+fn write(backends: &Backends, with: AccountKey, text: &str) {
+    if let Err(fault) = block_on(backends.chat.send(with, MessageText::new(text.to_owned()))) {
+        panic!("the message was not sent: {fault:?}");
+    }
 }
 
 /// The texts of the newest page of the conversation of `backends` with
@@ -674,6 +810,48 @@ fn history(backends: &Backends, with: AccountKey) -> Vec<(Direction, String)> {
             .map(|line| (line.direction, line.text.as_text().to_owned()))
             .collect(),
         Err(fault) => panic!("the history was not read: {fault:?}"),
+    }
+}
+
+/// The state of the message `sent` stored, from the page of its answer.
+fn state_of(sent: &SendOutcome) -> Option<Delivery> {
+    let line = sent.slice.lines.iter().find(|line| line.row == sent.row)?;
+    line.delivery.map(|told| told.state)
+}
+
+/// The key and the state of each own message on the newest page of the
+/// conversation of `backends` with `with`, oldest first.
+fn own_states(backends: &Backends, with: AccountKey) -> Vec<(RowKey, Option<Delivery>)> {
+    match block_on(backends.chat.page(with, None)) {
+        Ok(slice) => slice
+            .lines
+            .iter()
+            .filter(|line| line.direction == Direction::Sent)
+            .map(|line| (line.row, line.delivery.map(|told| told.state)))
+            .collect(),
+        Err(fault) => panic!("the history was not read: {fault:?}"),
+    }
+}
+
+/// Where the message `row` to `with` is now.
+fn told_of(backends: &Backends, with: AccountKey, row: RowKey) -> Told {
+    match block_on(backends.chat.delivery(with, vec![row]))[..] {
+        [(answered, told)] if answered == row => told,
+        ref other => panic!("not one answer for one message: {other:?}"),
+    }
+}
+
+/// Waits until no copy of the message `row` to `with` can change any more:
+/// the tick read it again after the contact confirmed it.
+fn settled(backends: &Backends, with: AccountKey, row: RowKey) -> Told {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let told = told_of(backends, with, row);
+        if !told.open {
+            return told;
+        }
+        assert!(Instant::now() < deadline, "still open: {told:?}");
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -698,13 +876,29 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
         Err(fault) => panic!("the message to a contact held by name was not sent: {fault:?}"),
     };
     assert!(
-        matches!(sent.delivery, Delivery::Sent | Delivery::Waiting),
+        matches!(state_of(&sent), Some(Delivery::Sent | Delivery::Waiting)),
         "{sent:?}"
     );
     assert_eq!(
         history(&bruno, ada_key),
         [(Direction::Sent, "before the card".to_owned())]
     );
+    // The page read again and the call for one message name the same message.
+    let states = own_states(&bruno, ada_key);
+    assert!(
+        matches!(states[..], [(row, Some(Delivery::Sent | Delivery::Waiting))] if row == sent.row),
+        "{states:?}"
+    );
+    // A request that nobody answered yet can still change.
+    assert!(told_of(&bruno, ada_key, sent.row).open);
+    // Its chat has the username Ada was found by, the one name Bruno knows.
+    let state = state_of(&sent);
+    let (_, _, direction, text, _) = own_chat(ada_key, &ada_name, "before the card");
+    assert_eq!(chats(&bruno), [(ada_key, ada_name, direction, text, state)]);
+    // With its history deleted the contact has no chat and stays a contact.
+    assert_eq!(block_on(bruno.chat.delete_history(ada_key)), Ok(()));
+    assert_eq!(chats(&bruno), []);
+    assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
     drop(ada);
 }
 
@@ -713,6 +907,11 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
 /// public). A message that reaches an inbox sooner than this was not found by
 /// a poll.
 const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The longest the inbox loop takes to listen for a notice again after a command
+/// or a message: the rest of the window of one read (`RECEIVE_WINDOW` of the chat
+/// runtime, 2 s), the window of the read after it, and a second to spare.
+const LISTENS_AGAIN: Duration = Duration::from_secs(5);
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
@@ -731,6 +930,7 @@ fn a_message_reaches_the_inbox_on_the_notice_sooner_than_the_fallback_poll_would
     );
     assert!(first.is_ok(), "{first:?}");
     wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    std::thread::sleep(LISTENS_AGAIN);
 
     let second = block_on(
         ada.chat
@@ -784,8 +984,7 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
         Ok(sent) => sent,
         Err(fault) => panic!("Ada's message was not sent: {fault:?}"),
     };
-    assert_eq!(sent.delivery, Delivery::Sent);
-    assert!(sent.row.is_some(), "the send has no row: {sent:?}");
+    assert_eq!(state_of(&sent), Some(Delivery::Sent), "{sent:?}");
     assert_eq!(
         history(&ada, bruno_key),
         [(Direction::Sent, planted.to_owned())]
@@ -808,6 +1007,27 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
             (Direction::Received, reply.to_owned()),
         ]
     );
+    let bruno_diaz = "Bruno Diaz".to_owned();
+    assert_eq!(
+        chats(&ada),
+        [(
+            bruno_key,
+            bruno_diaz,
+            Direction::Received,
+            reply.to_owned(),
+            None
+        )]
+    );
+
+    // Bruno's device confirmed the message: its state is final, and stays.
+    assert_eq!(settled(&ada, bruno_key, sent.row).state, Delivery::Sent);
+    assert_eq!(
+        own_states(&ada, bruno_key),
+        [(sent.row, Some(Delivery::Sent))]
+    );
+    // A message this profile does not hold is known to nobody here.
+    let foreign = told_of(&bruno, ada_key, sent.row);
+    assert_eq!((foreign.state, foreign.open), (Delivery::NotKnown, false));
 }
 
 /// The lock of the profile in `dir` is free: the library opens it, and the
@@ -827,21 +1047,47 @@ fn assert_lock_free(dir: &Path) {
     }
 }
 
+/// Reads what the app of a removed device shows of Ada, by the calls it has and
+/// with no session with the node: her name, the one contact `with`, the
+/// message `planted` she wrote to it, and that no request is stored.
+fn reads_with_no_session(backends: &Backends, with: AccountKey, planted: &str) {
+    let me = block_on(backends.chat.own_person());
+    let name = me.and_then(|me| me.name.map(|name| name.text().to_owned()));
+    assert_eq!(name.as_deref(), Some("Ada Lovelace"));
+    assert_eq!(
+        block_on(backends.chat.stored_requests()),
+        StoredRequests::None
+    );
+    let rows = match block_on(backends.chat.contacts(None, 0)) {
+        Ok(page) => page.rows,
+        Err(fault) => panic!("the stored contacts were not read: {fault:?}"),
+    };
+    let listed: Vec<_> = rows.iter().map(|row| row.account).collect();
+    assert_eq!(listed, [with]);
+    assert_eq!(
+        history(backends, with),
+        [(Direction::Sent, planted.to_owned())]
+    );
+}
+
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history() {
+fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_its_history() {
     let node = node_address();
-    let (dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (dir_a, ada, _, seed) = opened_with_seed(&node, "Ada Lovelace");
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
     let bruno_card = card_of(&bruno);
     let _ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
     let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
     let planted = "written before the quit";
-    let sent = block_on(
+    let sent = match block_on(
         ada.chat
             .send(bruno_key, MessageText::new(planted.to_owned())),
-    );
-    assert!(sent.is_ok(), "{sent:?}");
+    ) {
+        Ok(sent) => sent,
+        Err(fault) => panic!("the message was not sent: {fault:?}"),
+    };
+    assert_eq!(state_of(&sent), Some(Delivery::Sent), "{sent:?}");
     assert_eq!(
         history(&ada, bruno_key),
         [(Direction::Sent, planted.to_owned())]
@@ -866,25 +1112,16 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
             .unlock(SecretText::from_field(wrong), UnlockPolicy::Checked),
     );
     assert!(refused.is_err(), "a wrong password opened the account");
-    let checked = use_node(&again.first_run, &node);
+    let own_node = stored_node(&node).expect("the address of a node");
     assert_eq!(
-        block_on(again.first_run.open_unlocked(&checked)),
+        block_on(again.first_run.open_unlocked(&own_node)),
         Err(OpenAppFault::NotOpen)
     );
     assert_eq!(block_on(again.chat.start()), Err(StartFault::NotOpen));
 
-    // The right password opens it; the node step names the node; the app
-    // takes the account and opens it on that node.
-    let unlocked = block_on(again.first_run.unlock(
-        SecretText::from_field(PASSWORD.to_owned()),
-        UnlockPolicy::Checked,
-    ));
-    assert!(unlocked.is_ok(), "{unlocked:?}");
-    assert_eq!(block_on(again.first_run.open_unlocked(&checked)), Ok(()));
-    let report = match block_on(again.chat.start()) {
-        Ok(report) => report,
-        Err(fault) => panic!("the chat runtime did not open the account: {fault:?}"),
-    };
+    // The right password opens it, and the app takes the account and opens it
+    // on the node it was published on, which nobody names again.
+    let report = opened_on(&again, &node);
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Ada Lovelace"));
     // The list the profile kept shows the contact with the name it signed. It holds no card
@@ -902,16 +1139,424 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
         [(bruno_key, "Bruno Diaz".to_owned(), Route::HeldOnly)]
     );
     assert_eq!(
+        report.chats.as_ref().map(chats_in),
+        Ok(vec![own_chat(bruno_key, "Bruno Diaz", planted)])
+    );
+    assert_eq!(
         history(&again, bruno_key),
         [(Direction::Sent, planted.to_owned())]
     );
+    // The message of the earlier run is the same one, with its state.
+    assert_eq!(
+        own_states(&again, bruno_key),
+        [(sent.row, Some(Delivery::Sent))]
+    );
     drop(again);
     assert_lock_free(dir_a.path());
+
+    // Another device of the account removes this one while it is closed.
+    let other_device = folder();
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => panic!("no runtime for the other device: {error}"),
+    };
+    runtime.block_on(removed_by_a_restored_device(
+        &node,
+        &seed,
+        &other_device.path().join(PROFILE_DATABASE_FILE),
+    ));
+    drop(runtime);
+    learns_of_the_removal(dir_a.path(), &node);
+    a_removed_device_still_reads(dir_a.path(), &own_node, bruno_key, planted, sent.row);
+}
+
+/// Restores the account of `seed` as a second device, in the profile
+/// `database`, and removes the first device with it.
+async fn removed_by_a_restored_device(node: &str, seed: &SecretText, database: &Path) {
+    let connector =
+        Libp2pConnector::new(TypedNodes::new(Some(node)), ThirdPartyAddresses::PublicOnly);
+    let candidate = match begin_recovery(&connector, node, seed.as_str()).await {
+        Ok(candidate) => candidate,
+        Err(error) => panic!("the account was not found: {error}"),
+    };
+    let restored = candidate
+        .activate(&connector, database, PASSWORD.as_bytes(), 1, &SystemClock)
+        .await;
+    let identity = match restored {
+        Ok(recovered) => recovered.identity,
+        Err(error) => panic!("the account was not restored: {error}"),
+    };
+    let Ok(Some(records)) = identity.published_records() else {
+        panic!("the restored device kept no records");
+    };
+    // The device ids ascend, and the first device took the lowest.
+    let active = records.device_list().devices().active();
+    let [(_, first), _] = active.as_slice() else {
+        panic!("the account has {} devices", active.len());
+    };
+    let Ok(authorization) = identity.authorize(PASSWORD.as_bytes()) else {
+        panic!("the password does not authorize the removal");
+    };
+    let Ok(connection) = connector.connect_directory(node).await else {
+        panic!("the node was not reached");
+    };
+    let removed = identity
+        .publish_device_revocation(authorization, &mut DirectoryClient::new(connection), first)
+        .await;
+    assert!(removed.is_ok(), "{:?}", removed.err());
+}
+
+/// Opens the account in `dir` on `node`, as a device that does not know yet
+/// that it was removed, until its own device list says so.
+fn learns_of_the_removal(dir: &Path, node: &str) {
+    let device = start(dir);
+    unlocked_on(&device, node);
+    let started = block_on(device.chat.start());
+    assert!(
+        matches!(started, Ok(_) | Err(StartFault::DeviceRemoved)),
+        "{started:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let rows = match block_on(device.chat.own_devices()) {
+            Ok(rows) => rows,
+            Err(fault) => panic!("the own devices were not read: {fault:?}"),
+        };
+        if rows
+            .iter()
+            .any(|row| row.this_device && row.state == DeviceState::Removed)
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the removal was not learned");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The unlock of the removed device in `dir` opens it for reading only: with no
+/// node it still shows who the person is, the contact `with` and the message
+/// `planted` of the key `row`, with a state that promises no sending.
+fn a_removed_device_still_reads(
+    dir: &Path,
+    node: &NodeAddress,
+    with: AccountKey,
+    planted: &str,
+    row: RowKey,
+) {
+    let device = start(dir);
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let unlocked = block_on(device.first_run.unlock(password, UnlockPolicy::Checked));
+    assert!(
+        matches!(unlocked, Ok(UnlockAnswer::Removed(_))),
+        "{unlocked:?}"
+    );
+    assert_eq!(
+        block_on(device.first_run.open_unlocked(node)),
+        Err(OpenAppFault::NotOpen)
+    );
+    assert_eq!(block_on(device.first_run.open_to_read()), Ok(()));
+    assert_eq!(block_on(device.chat.start()), Err(StartFault::NotOpen));
+    reads_with_no_session(&device, with, planted);
+    let states = own_states(&device, with);
+    assert!(
+        matches!(states.as_slice(), [(kept, Some(_))] if *kept == row),
+        "{states:?}"
+    );
+    let told = told_of(&device, with, row);
+    assert!(!told.state.waits(), "{told:?}");
+    // It writes to nobody.
+    let text = MessageText::new("after the removal".to_owned());
+    let refused = block_on(device.chat.send(with, text));
+    assert!(refused.is_err(), "{refused:?}");
+    drop(device);
+    assert_lock_free(dir);
+}
+
+/// The backends on the account of the folder `dir`, opened again by its
+/// password on `node` after a quit.
+fn opened_again(dir: &Path, node: &str) -> Backends {
+    let again = start(dir);
+    let _ = block_on(again.first_run.profile_start());
+    let checked = use_node(&again.first_run, node);
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let unlocked = block_on(again.first_run.unlock(password, UnlockPolicy::Checked));
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    assert_eq!(block_on(again.first_run.open_unlocked(&checked)), Ok(()));
+    let started = block_on(again.chat.start());
+    assert!(started.is_ok(), "{started:?}");
+    again
+}
+
+/// `from` sends `text` to `to`; the message and its first state.
+fn sends(from: &Backends, to: AccountKey, text: &str) -> (RowKey, Option<Delivery>) {
+    match block_on(from.chat.send(to, MessageText::new(text.to_owned()))) {
+        Ok(sent) => (sent.row, state_of(&sent)),
+        Err(fault) => panic!("{text:?} was not sent: {fault:?}"),
+    }
+}
+
+/// `ada` and `bruno` hold each other's card and wrote to each other once, so
+/// each may write to the mailbox of the other. The key of Ada and of Bruno.
+fn acquainted(ada: &Backends, bruno: &Backends) -> (AccountKey, AccountKey) {
+    let ada_key = add_by_card(bruno, &card_of(ada)).contact.account;
+    let bruno_key = add_by_card(ada, &card_of(bruno)).contact.account;
+    sends(ada, bruno_key, "hello");
+    wait_for_message(bruno, ada_key, Duration::from_secs(90));
+    sends(bruno, ada_key, "hello, Ada");
+    wait_for_message(ada, bruno_key, Duration::from_secs(90));
+    (ada_key, bruno_key)
 }
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives() {
+fn a_message_queued_offline_goes_out_after_a_reopen_with_no_new_message() {
+    let switch = Switch::to(&node_address());
+    let (dir_a, ada, _) = opened(switch.address(), "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(switch.address(), "Bruno Diaz");
+    let (ada_key, bruno_key) = acquainted(&ada, &bruno);
+
+    // No node answers: the message waits, and the app is closed.
+    switch.cut();
+    let (row, state) = sends(&ada, bruno_key, "written offline");
+    assert_eq!(state, Some(Delivery::Waiting));
+    drop(ada);
+
+    // The next start finds the node. Nobody writes anything.
+    switch.restore();
+    let again = opened_again(dir_a.path(), switch.address());
+    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    let received = (Direction::Received, "written offline".to_owned());
+    assert_eq!(history(&bruno, ada_key).last(), Some(&received));
+
+    // No page of the chat was read since the start, only the list of chats: the
+    // runtime tells the new state by itself, and the list is read again on it.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let told = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match block_on_for(again.chat.next_event(), left) {
+            Some(Some(ChatEvent::Delivery {
+                with,
+                row: told_row,
+                told,
+            })) if (with, told_row) == (bruno_key, row) => break told,
+            Some(Some(_)) => {}
+            Some(None) | None => panic!("no new state of the message was told"),
+        }
+    };
+    assert_eq!(told.state, Delivery::Sent);
+
+    // Bruno does not answer either: his app confirms the message by itself.
+    assert_eq!(settled(&again, bruno_key, row).state, Delivery::Sent);
+    assert_eq!(
+        history(&bruno, ada_key)
+            .iter()
+            .filter(|line| **line == received)
+            .count(),
+        1
+    );
+}
+
+/// Opens the account of the folder `dir`, closed until now, with the library
+/// alone, runs `work` on it and its inbox on `node`, and closes it again.
+fn on_the_library<T>(
+    dir: &Path,
+    node: &str,
+    environment: &ProfileEnvironment,
+    work: impl AsyncFnOnce(&Handle, ReceiverId) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let database = dir.join(PROFILE_DATABASE_FILE);
+    let opened = OpenedAccount::open_in(&database, PASSWORD.as_bytes(), environment, None)?;
+    let OpenedAccount::Confirmed(profile) = opened else {
+        return Err("the account is not finished".into());
+    };
+    let connector =
+        Libp2pConnector::new(TypedNodes::new(Some(node)), ThirdPartyAddresses::PublicOnly);
+    let network = NetworkId::new(b"public".to_vec())?;
+    let roles = NodeRoles::choose(&[node.to_owned()])?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let limits = HandleLimits::default();
+        let handle =
+            Handle::spawn_confirmed(limits, Arc::new(SystemClock), connector, profile).await?;
+        let inbox = handle.publish_inbox(&network, &roles).await?;
+        let done = work(&handle, inbox).await?;
+        handle.close().await?;
+        Ok(done)
+    })
+}
+
+/// Reads what waits in the inbox of the account of the folder `dir`, closed
+/// until now: a quiet read that has opened a message is dropped before its
+/// answer is read, as a command of the person drops it in the inbox loop. What
+/// the reads after it give, in order; `None` for one with no text.
+fn read_after_a_cut(dir: &Path, node: &str) -> Result<Vec<Option<String>>, Box<dyn Error>> {
+    let environment = ProfileEnvironment::for_open();
+    on_the_library(dir, node, &environment, async |handle, inbox| {
+        // The library runs one call at a time: the answer of the second call
+        // says that the read ended, so its message is open and nobody has it.
+        let read = handle.receive(inbox, Duration::from_secs(20), FALLBACK_POLL_INTERVAL);
+        let asked = Instant::now();
+        let mailbox_error = handle.last_mailbox_error(inbox).await?;
+        if mailbox_error.is_some() || asked.elapsed() > Duration::from_secs(10) {
+            return Err("the read opened nothing".into());
+        }
+        drop(read);
+        let mut given = Vec::new();
+        while let Some(outcome) = handle.poll(inbox).await? {
+            given.push(match outcome {
+                InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
+                    Some(String::from_utf8(text.to_vec())?)
+                }
+                InboxOutcome::Control | InboxOutcome::Linking(_) => None,
+            });
+        }
+        Ok(given)
+    })
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn messages_that_come_while_commands_end_the_reads_are_each_stored_once_and_in_order() {
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    let (dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+
+    // A command does not wait for the quiet read of the inbox to end.
+    let found = search(&bruno, &ada_name);
+    let one = found
+        .iter()
+        .find(|entry| entry.username.text() == ada_name)
+        .unwrap_or_else(|| panic!("the search did not find the name: {found:?}"));
+    let given = Instant::now();
+    assert!(block_on(bruno.chat.add_found(one.account)).is_ok());
+    let taken = given.elapsed();
+    assert!(taken < Duration::from_secs(2), "the add took {taken:?}");
+
+    let (ada_key, bruno_key) = acquainted(&ada, &bruno);
+    while let Some(Some(_)) = block_on_for(bruno.chat.next_event(), Duration::ZERO) {}
+    let mut expected = history(&bruno, ada_key);
+
+    // Ada writes ten messages, and Bruno gives one command after the other
+    // until the last one is stored.
+    let texts: Vec<String> = (0..10).map(|number| format!("message {number}")).collect();
+    let writes = async {
+        for text in &texts {
+            let sent = ada
+                .chat
+                .send(bruno_key, MessageText::new(text.clone()))
+                .await;
+            assert!(sent.is_ok(), "{text:?}: {sent:?}");
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let commands = async {
+        let mut given = 0_usize;
+        loop {
+            let page = bruno.chat.page(ada_key, None).await.expect("a page");
+            given += 1;
+            let last = page.lines.last().map(|line| line.text.as_text().to_owned());
+            if last.as_ref() == texts.last() {
+                return given;
+            }
+            assert!(Instant::now() < deadline, "the last message did not come");
+        }
+    };
+    let ((), given) = block_on(async { tokio::join!(writes, commands) });
+    assert!(given >= 10, "{given} commands are too few to end the reads");
+    expected.extend(texts.iter().map(|text| (Direction::Received, text.clone())));
+    assert_eq!(history(&bruno, ada_key), expected);
+    // Each was announced once.
+    let mut told = 0;
+    while let Some(Some(event)) = block_on_for(bruno.chat.next_event(), Duration::from_secs(3)) {
+        if matches!(event, ChatEvent::Received { from } if from == ada_key) {
+            told += 1;
+        }
+    }
+    assert_eq!(told, texts.len());
+
+    // The cut that falls after a message was opened and before its answer was
+    // read: the next read gives the same message, first and once.
+    drop(bruno);
+    for text in ["first", "second"] {
+        sends(&ada, bruno_key, text);
+    }
+    match read_after_a_cut(dir_b.path(), &node) {
+        Ok(given) => assert_eq!(given, ["first", "second"].map(|text| Some(text.to_owned()))),
+        Err(error) => panic!("the inbox was not read: {error}"),
+    }
+}
+
+/// Opens the account of the folder `dir`, closed until now, as its user did
+/// `ago` before now, and sends `text` to its one contact through `node`. Only
+/// the time the message is dated with is moved: the node refuses a request
+/// that is not of now.
+fn sent_long_ago(dir: &Path, node: &str, ago: Duration, text: &str) -> Result<(), Box<dyn Error>> {
+    let then = SystemTime::now() - ago;
+    let environment =
+        ProfileEnvironment::for_open().with_wall_clock(ManualClock::at(then).wall_clock());
+    on_the_library(dir, node, &environment, async |handle, inbox| {
+        let page = handle
+            .contact_list(None, ContactListPageSize::default())
+            .await?;
+        let contact = page.rows().first().ok_or("no contact")?.account_id();
+        let roles = NodeRoles::choose(&[node.to_owned()])?;
+        let target = handle.target_of_contact(&contact, &roles).await?;
+        let network = NetworkId::new(b"public".to_vec())?;
+        let text = OutgoingText::new(text.as_bytes().to_vec())?;
+        let report = handle.send(inbox, &target, &network, text).await?;
+        if !report.taken_for_every_device() {
+            return Err("no node took the message".into());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn an_acknowledgement_waiting_in_the_mailbox_wins_over_the_retry_after_a_long_close() {
+    let node = node_address();
+    let (dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let (ada_key, bruno_key) = acquainted(&ada, &bruno);
+    drop(ada);
+
+    // Bruno writes while the app of Ada is closed: these messages lie in her
+    // mailbox before anything he sends later, so one read does not reach it.
+    for text in ["are you there?", "call me"] {
+        assert_eq!(sends(&bruno, ada_key, text).1, Some(Delivery::Sent));
+    }
+
+    // Ada wrote nine days ago and closed the app: longer than a message is
+    // kept trying. Bruno read it, and his answer took the confirmation along.
+    let days = Duration::from_hours(9 * 24);
+    let sent = sent_long_ago(dir_a.path(), &node, days, "nine days ago");
+    assert!(sent.is_ok(), "{sent:?}");
+    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    assert_eq!(
+        sends(&bruno, ada_key, "got it").1,
+        Some(Delivery::Sent),
+        "the node holds the confirmation and the answer"
+    );
+
+    // The first retry runs right after the open, and reads the whole inbox
+    // before it. The message arrived, so it is never told as lost, and Bruno
+    // does not get it twice.
+    let again = opened_again(dir_a.path(), &node);
+    let (row, _) = own_states(&again, bruno_key)
+        .last()
+        .copied()
+        .expect("the message is in the history");
+    assert_eq!(settled(&again, bruno_key, row).state, Delivery::Sent);
+    let texts = history(&bruno, ada_key);
+    let received = (Direction::Received, "nine days ago".to_owned());
+    assert_eq!(texts.iter().filter(|line| **line == received).count(), 1);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with_a_whole_save() {
     let node = node_address();
     let (dir_a, ada, _) = opened(&node, "Ada Lovelace");
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
@@ -938,17 +1583,7 @@ fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives()
         matches!(started, ProfileStart::ProfileExists { tier: Some(_) }),
         "{started:?}"
     );
-    let checked = use_node(&ada.first_run, &node);
-    let unlocked = block_on(ada.first_run.unlock(
-        SecretText::from_field(PASSWORD.to_owned()),
-        UnlockPolicy::Checked,
-    ));
-    assert!(unlocked.is_ok(), "{unlocked:?}");
-    assert_eq!(block_on(ada.first_run.open_unlocked(&checked)), Ok(()));
-    let report = match block_on(ada.chat.start()) {
-        Ok(report) => report,
-        Err(fault) => panic!("the chat runtime did not open the account again: {fault:?}"),
-    };
+    let report = opened_on(&ada, &node);
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Ada Lovelace"));
     let after = block_on(
@@ -960,8 +1595,134 @@ fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives()
     // The new session confirms its held contacts, so the message comes named:
     // the inbox loop of the new session read it from the node and knows Bruno.
     wait_for_message(&ada, bruno_key, Duration::from_secs(90));
+
+    // The Nodes page: the person types another address of the node. A save that
+    // reaches the settings file and not the account is no save, and the next
+    // unlock is where it was.
+    let new = Relay::to(&node, RELAYED);
+    let reached = reached_beside_the_kept(&ada, new.address());
+    assert_eq!(reached.origin(), IdOrigin::Typed);
+    block_on(ada.chat.lock());
+    assert_eq!(block_on(ada.first_run.save_node(&reached)), Ok(()));
+    assert_eq!(
+        block_on(ada.chat.keep_node(&reached)),
+        Err(NodeRefusal::NotSaved)
+    );
+    let before_a_save = new.carried();
+    opened_on(&ada, &node);
+    assert_eq!(new.carried(), before_a_save, "a node not saved was dialled");
+
+    // A save of both holds for the next unlock, after a lock and after a start,
+    // and that unlock reaches the saved node.
+    assert_eq!(block_on(ada.first_run.save_node(&reached)), Ok(()));
+    assert_eq!(block_on(ada.chat.keep_node(&reached)), Ok(()));
+    assert_eq!(node_kept(&ada).as_deref(), Some(new.address()));
+    block_on(ada.chat.lock());
+    opened_on(&ada, new.address());
+    let after_a_lock = new.carried();
+    assert!(
+        after_a_lock > before_a_save,
+        "the saved node was not dialled"
+    );
     drop(ada);
     assert_lock_free(dir_a.path());
+    opened_on(&start(dir_a.path()), new.address());
+    assert!(
+        new.carried() > after_a_lock,
+        "the saved node was not dialled"
+    );
+}
+
+/// How many connections the relay of a saved node carries: more than a session
+/// opens.
+const RELAYED: usize = 256;
+
+/// Reaches the node at `typed` as the Nodes page does, beside the one the open
+/// account of `backends` keeps.
+fn reached_beside_the_kept(backends: &Backends, typed: &str) -> ReachedNode {
+    let kept = match block_on(backends.chat.kept_node()) {
+        Ok(kept) => kept,
+        Err(refusal) => panic!("the node of the account was not read: {refusal:?}"),
+    };
+    let typed = NodeEntry::typed(typed.to_owned());
+    match block_on(backends.first_run.reach_node(&typed, kept.as_ref())) {
+        Ok(reached) => reached,
+        Err(refusal) => panic!("the node was not reached: {refusal:?}"),
+    }
+}
+
+/// An id that no node of these tests has.
+const ANOTHER_ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// The profile folder of an account that keeps the node at `kept`. It was
+/// published to a directory in memory, so the node of the run holds nothing of
+/// it.
+fn made_on(kept: &str) -> tempfile::TempDir {
+    let dir = folder();
+    let probe = start(dir.path());
+    block_on(probe.first_run.profile_start());
+    drop(probe);
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    block_on(accounts::make(
+        dir.path(),
+        PASSWORD,
+        choice,
+        kept,
+        Reached::Confirmed,
+    ));
+    dir
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_node_that_proves_another_id_is_not_used_and_changes_nothing_after_a_start_or_a_lock() {
+    let node = node_address();
+    let Some((place, _)) = node.rsplit_once("/p2p/") else {
+        panic!("not the address of a node: {node}");
+    };
+    // The account keeps a node with an id of its own at the place where the node
+    // of this run answers.
+    let kept = format!("{place}/p2p/{ANOTHER_ID}");
+    let dir = made_on(&kept);
+    // The settings file lists the true id of that place, through a relay that
+    // sees every connection to it.
+    let listed = Relay::to(&node, RELAYED);
+    let text = format!("node_addresses = [{:?}]\n", listed.address());
+    let written = update_settings_file(dir.path(), |_current| {
+        Ok::<_, ()>(text.clone().into_bytes())
+    });
+    assert!(written.is_ok(), "the settings file was not written");
+
+    let backends = start(dir.path());
+    for opened_after in ["a start", "a lock"] {
+        unlocked_on(&backends, &kept);
+        assert!(block_on(backends.chat.start()).is_err(), "{opened_after}");
+        let told = block_on_for(backends.chat.next_event(), Duration::from_secs(10));
+        assert!(
+            matches!(
+                &told,
+                Some(Some(ChatEvent::OwnNode { node, answer: NodeAnswer::Another, .. }))
+                    if node.text() == kept
+            ),
+            "{opened_after}: {told:?}"
+        );
+        // The Nodes page asks the same node and is told of both ids.
+        let account_node = block_on(backends.chat.kept_node()).expect("read");
+        let asked = block_on(
+            backends
+                .first_run
+                .reach_node(&NodeEntry::typed(kept.clone()), account_node.as_ref()),
+        );
+        assert!(
+            matches!(&asked, Err(NodeRefusal::DifferentNode(_))),
+            "{opened_after}: {asked:?}"
+        );
+        assert_eq!(node_kept(&backends), Some(kept.clone()), "{opened_after}");
+        assert_eq!(listed.carried(), 0, "{opened_after}");
+        let file = read_settings_file(dir.path()).expect("the settings file is read");
+        assert_eq!(file, Some(text.clone().into_bytes()), "{opened_after}");
+        block_on(backends.chat.lock());
+    }
 }
 
 #[test]

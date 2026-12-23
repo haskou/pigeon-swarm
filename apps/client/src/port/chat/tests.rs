@@ -4,8 +4,9 @@
 
 use super::{
     AccountHex, AccountKey, CardText, ContactName, Findable, GROUP_DIGITS, Me, MessageText,
-    NUMBER_GROUPS, PastedCard, SafetyNumber, SearchText, TypedNumber,
+    NUMBER_GROUPS, PastedCard, RowKey, SafetyNumber, SearchText, TypedNumber,
 };
+use crate::port::doubles::chat::own_name;
 
 /// A text that must never come out of a `Debug`.
 const PLANTED: &str = "planted-secret-words";
@@ -34,8 +35,7 @@ fn the_debug_of_the_own_person_prints_no_name_and_no_username() {
     let me = Me {
         account: AccountKey::new([0xAB; 32]),
         name: Some(ContactName::chosen(PLANTED.to_owned())),
-        username: Some(format!("{PLANTED}-user")),
-        findable: Findable::ByName,
+        username: Some(own_name(&format!("{PLANTED}-user"), Findable::ByName)),
     };
     let shown = format!("{me:?}");
     assert!(!shown.contains(PLANTED), "{shown}");
@@ -50,6 +50,13 @@ fn the_debug_of_an_account_prints_no_byte_and_no_digit() {
     let hex = AccountHex::new("ab".repeat(32));
     let shown = format!("{hex:?}");
     assert!(!shown.contains("abab"), "{shown}");
+}
+
+#[test]
+fn the_debug_of_a_message_key_prints_no_byte() {
+    let shown = format!("{:?}", RowKey::new([0xAB; 16]));
+    assert!(!shown.contains("171"), "{shown}");
+    assert!(!shown.to_lowercase().contains("ab"), "{shown}");
 }
 
 #[test]

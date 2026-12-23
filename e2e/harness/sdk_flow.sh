@@ -43,10 +43,12 @@ if [ -n "$client" ]; then package=pigeon-client; filter="binary($1)"
 elif [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
 # The body of `sh -c` in the container: $1 package, $2 filter, $3 `1` (--client) or empty.
 # The node takes the flags of `NodeProcess::busy_identities_and_mailboxes` (crates/libp2p-client/tests/support/node_process.rs)
-# with 32 identities and room for 32 mailboxes: the ten tests make 21 accounts, which the 10 and 16 of
+# with 64 identities and room for 64 mailboxes: the tests make more than 32 accounts, which the 10 and 16 of
 # the test helper would refuse. Every test connects from the one loopback prefix, and an `open` node
 # gives one source prefix the share min(max, max(8, max / divisor)) (ADR 0021 section 2.3.1), so the
-# node takes 64 mailboxes with divisor 2: a share of 32. `public` is 7075626c6963 in hexadecimal. Its operator key file is made by
+# node takes 128 mailboxes with divisor 2: a share of 64. The first message to a person takes an
+# introduction ticket, of which a node gives one source prefix 20 at once and 100 an hour by default, fewer
+# than the tests take in their two minutes, so the node gives 100 at once and 1000 an hour. `public` is 7075626c6963 in hexadecimal. Its operator key file is made by
 # `pigeon-node operator-key create` in a private directory outside the data directory, and on its
 # first start the node grinds the proof of work of its key (ADR 0034 section 2.4) before it listens,
 # so the wait for its address is 180 s, as in e2e/flows/_m2_common/topology.sh.
@@ -67,7 +69,8 @@ if [ -n "$3" ]; then
         || { echo "sdk_flow.sh: operator-key create failed:" >&2; cat "$log" >&2; exit 1; }
     NO_COLOR=1 RUST_LOG=warn "$PIGEON_NODE_BIN" --listen /ip4/127.0.0.1/tcp/0 --data-dir "$data" \
         --operator-key-file "$keys/operator-key" \
-        --mailbox-admission open --max-mailboxes 64 --mailbox-prefix-divisor 2 --allow-new-identities --max-identities 32 --served-network 7075626c6963 \
+        --mailbox-admission open --max-mailboxes 128 --mailbox-prefix-divisor 2 --allow-new-identities --max-identities 64 --served-network 7075626c6963 \
+        --intro-prefix-burst 100 --intro-prefix-per-hour 1000 \
         --requests-per-second 200 --request-burst 200 --max-incoming-per-prefix 32 --max-incoming-per-ipv6-48 32 \
         >"$log" 2>&1 &
     node=$!

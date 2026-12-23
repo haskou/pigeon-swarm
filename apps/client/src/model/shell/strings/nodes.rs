@@ -59,7 +59,8 @@ pub const BANNER: PersonNotice = PersonNotice::new(
     Line::Plain(key::BANNER_TEXT),
 );
 
-/// The entry node is not shown: the settings file could not be read.
+/// The entry node is not shown: the account keeps one that could not be read.
+/// The node step after an unlock says the same.
 pub const UNREADABLE: Notice = Notice::danger(key::UNREADABLE_TITLE, key::UNREADABLE_TEXT);
 
 /// The node was saved.

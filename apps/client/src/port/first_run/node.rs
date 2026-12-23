@@ -130,7 +130,7 @@ pub enum IdOrigin {
     Learned,
     /// In the long address the person typed.
     Typed,
-    /// In the settings file of the profile.
+    /// In the encrypted profile: it is the node of the account.
     Saved,
 }
 
@@ -235,9 +235,8 @@ impl DifferentNode {
     }
 }
 
-/// The node of the profile as its settings file names it: where it is and the
-/// id it was pinned with. Nothing asked the node; the id is the one that was
-/// saved. Public data.
+/// A node that was saved: where it is and the id it was pinned with. Nothing
+/// asked the node; the id is the one that was saved. Public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedNode {
     address: NodeAddress,
@@ -275,36 +274,50 @@ impl SavedNode {
     }
 }
 
+/// The node an account that the unlock opened is used with, as the encrypted
+/// profile answered. The settings file names a node only where the profile
+/// names none, and that one is a start value for the person to check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountNode {
+    /// The profile holds the node of the account.
+    Kept(SavedNode),
+    /// The profile holds no node. `listed` is the first node of the settings
+    /// file, when it names one.
+    None {
+        /// The start value for the node step.
+        listed: Option<SavedNode>,
+    },
+    /// The profile holds a node that cannot be read. Nothing was changed.
+    Unreadable,
+}
+
 /// What the node of the account asks of the backend, for the node step of the
 /// first run and for the node page of the settings: one set of calls and one
 /// model, so a node is reached and saved the same way from both.
 pub trait NodeBackend {
-    /// The node the settings file of the profile names first: the entry node.
-    /// `None` when the file names none. The node is not asked; the id is the
-    /// one that was saved.
-    ///
-    /// # Errors
-    /// [`NodeRefusal::Malformed`] when the file names a node that is not in the
-    /// stored form.
-    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>>;
-
     /// Reaches the node the person typed. The typed form is checked first and
     /// a refused form contacts nothing; then the node is asked for its id,
-    /// which its handshake proves. A node the settings file already pins at the
-    /// same name and port must prove that id, and any other is refused. The
-    /// settings file is not changed.
+    /// which its handshake proves. `kept` is the node of the account, when it
+    /// has one: a node at the same name and port must prove the id of that
+    /// one, and only then is the answer [`IdOrigin::Saved`]. A node the
+    /// settings file lists at the same name and port must prove the listed id,
+    /// which can refuse a node and never vouches for one. Nothing is written.
     ///
     /// # Errors
     /// [`NodeRefusal`]: the form is not a node, the node was not reached, or
     /// it proved another id than the one named.
-    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>>;
+    fn reach_node(
+        &self,
+        typed: &NodeEntry,
+        kept: Option<&SavedNode>,
+    ) -> PortFuture<Result<ReachedNode, NodeRefusal>>;
 
-    /// Saves the node a handshake proved as the entry node of the profile, in
-    /// the settings file. The one call that changes a saved node.
+    /// Saves the node a handshake proved as the first node of the settings
+    /// file, and, while this backend holds an account the unlock opened, as the
+    /// node of that account.
     ///
     /// # Errors
-    /// [`NodeRefusal::NotSaved`] when the file or its folder was refused or
-    /// could not be written. The file is unchanged then.
+    /// [`NodeRefusal::NotSaved`] when one of the two could not be written.
     fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
 }
 
@@ -314,11 +327,11 @@ pub trait NodeBackend {
 pub struct NoNodes;
 
 impl NodeBackend for NoNodes {
-    fn saved_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
-        Box::pin(std::future::ready(Err(NodeRefusal::Unreachable)))
-    }
-
-    fn reach_node(&self, _typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+    fn reach_node(
+        &self,
+        _typed: &NodeEntry,
+        _kept: Option<&SavedNode>,
+    ) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
         Box::pin(std::future::ready(Err(NodeRefusal::Unreachable)))
     }
 
@@ -363,7 +376,7 @@ pub enum NodeRefusal {
     Unreachable,
     /// A node answered with another id than the one that was named.
     DifferentNode(DifferentNode),
-    /// The node was reached and could not be saved in the settings file of the
-    /// profile.
+    /// The node was reached and could not be saved, in the settings file or in
+    /// the profile.
     NotSaved,
 }

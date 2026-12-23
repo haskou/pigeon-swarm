@@ -15,8 +15,8 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{
     ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number,
 };
-use crate::port::doubles::{ScriptedBackend, block_on};
-use crate::port::first_run::NodeBackend;
+use crate::port::doubles::{Call, ScriptedBackend, block_on, reached_node, saved_node};
+use crate::port::first_run::{NodeBackend, NodeEntry, NodeRefusal};
 
 /// An `apply` that answers each event with the next outcome of `answers`
 /// (nothing to do once they are used up) and keeps what it saw.
@@ -408,7 +408,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
             text: text.clone(),
             origin: Origin::Retry,
             ticket: SendTicket::new(4),
-            answer: Ok(sent_at(1, 0, "hola")),
+            answer: Ok(sent_at(0, "hola")),
         })]
     );
     double.rewrite(|script| script.send = Err(SendFault::Refused));
@@ -437,24 +437,31 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
 }
 
 #[test]
-fn a_delivery_read_asks_the_port_once_and_hands_back_its_state() {
+fn a_delivery_read_asks_the_port_once_and_hands_back_the_states() {
     use crate::port::chat::Delivery;
-    use crate::port::doubles::chat::send_ref;
+    use crate::port::doubles::chat::{row, told};
     let double = Rc::new(ChatDouble::opened());
-    double.rewrite(|script| script.delivery = Some(Delivery::Sent));
+    let states = vec![(row(3), told(1, Delivery::Sent))];
+    double.rewrite(|script| script.delivery.clone_from(&states));
     let seen = RefCell::new(Vec::new());
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
         nodes(),
-        ShellEffect::ReadDelivery(send_ref(3)),
+        ShellEffect::ReadDelivery {
+            with: key(2),
+            rows: vec![row(3), row(4)],
+        },
     ));
-    assert_eq!(double.calls(), [ChatCall::Delivery(send_ref(3))]);
+    assert_eq!(
+        double.calls(),
+        [ChatCall::Delivery(key(2), vec![row(3), row(4)])]
+    );
     assert_eq!(
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::DeliveryRead {
-            send: send_ref(3),
-            state: Some(Delivery::Sent),
+            with: key(2),
+            rows: states,
         })]
     );
 }
@@ -462,11 +469,12 @@ fn a_delivery_read_asks_the_port_once_and_hands_back_its_state() {
 #[test]
 fn a_delivery_event_reaches_the_model_through_the_pump() {
     use crate::port::chat::Delivery;
-    use crate::port::doubles::chat::send_ref;
+    use crate::port::doubles::chat::{row, told};
     let double = Rc::new(ChatDouble::opened());
     let event = ChatEvent::Delivery {
-        send: send_ref(3),
-        state: Delivery::Sent,
+        with: key(2),
+        row: row(3),
+        told: told(1, Delivery::Sent),
     };
     double.rewrite(|script| script.events.push_back(event.clone()));
     let seen = RefCell::new(Vec::new());
@@ -491,4 +499,106 @@ fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_re
     ));
     assert_eq!(double.calls(), [ChatCall::Lock]);
     assert_eq!(seen.into_inner(), [ShellEvent::Port(PortAnswer::Locked)]);
+}
+
+/// A node of the tests, as the account keeps it.
+const KEPT: &str = "/ip4/127.0.0.1/tcp/1/p2p/kept-node-of-a-test";
+
+/// The one answer the model saw after `effect` ran on `chat` and `backend`.
+fn answer_of(
+    chat: &Rc<ChatDouble>,
+    backend: &Rc<ScriptedBackend>,
+    effect: ShellEffect,
+) -> PortAnswer {
+    let seen = RefCell::new(Vec::new());
+    let nodes = Rc::clone(backend) as Rc<dyn NodeBackend>;
+    block_on(run(scripted(&seen, vec![]), port(chat), nodes, effect));
+    let mut seen = seen.into_inner();
+    let Some(ShellEvent::Port(answer)) = seen.pop() else {
+        panic!("no answer of the port")
+    };
+    assert_eq!(seen, []);
+    answer
+}
+
+#[test]
+fn a_node_is_saved_in_the_settings_file_first_and_then_in_the_account() {
+    let node = reached_node("other.example.org:2049");
+    let op = Op::new(4);
+    // The refusal of each of the two writes, and whether the account is asked.
+    let rows = [
+        (None, Ok(()), Ok(()), 1),
+        (
+            None,
+            Err(NodeRefusal::NotSaved),
+            Err(NodeRefusal::NotSaved),
+            1,
+        ),
+        (
+            Some(NodeRefusal::NotSaved),
+            Ok(()),
+            Err(NodeRefusal::NotSaved),
+            0,
+        ),
+    ];
+    for (file, account, said, asked) in rows {
+        let chat = Rc::new(ChatDouble::opened());
+        chat.rewrite(|script| script.keep_node = account);
+        let backend = Rc::new(ScriptedBackend::all_good());
+        backend.rewrite(|script| script.node_save = file);
+        let answer = answer_of(
+            &chat,
+            &backend,
+            ShellEffect::SaveNode {
+                op,
+                node: node.clone(),
+            },
+        );
+        assert_eq!(answer, PortAnswer::NodeSaved { op, answer: said });
+        assert_eq!(
+            backend.calls(),
+            [Call::SaveNode("other.example.org:2049".to_owned())]
+        );
+        assert_eq!(
+            chat.calls(),
+            vec![ChatCall::KeepNode(node.clone()); asked],
+            "the account is written only after the file"
+        );
+    }
+}
+
+#[test]
+fn a_node_is_reached_with_the_one_the_account_keeps_beside_it() {
+    let chat = Rc::new(ChatDouble::opened());
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let op = Op::new(5);
+    let typed = || NodeEntry::typed("other.example.org:2049".to_owned());
+    answer_of(
+        &chat,
+        &backend,
+        ShellEffect::ProbeNode {
+            op,
+            node: saved_node(KEPT),
+        },
+    );
+    for kept in [Some(saved_node(KEPT)), None] {
+        answer_of(
+            &chat,
+            &backend,
+            ShellEffect::ReachNode {
+                op,
+                entry: typed(),
+                kept,
+            },
+        );
+    }
+    assert_eq!(
+        backend.calls(),
+        [
+            Call::ReachNodeKeeping(KEPT.to_owned(), KEPT.to_owned()),
+            Call::ReachNodeKeeping(typed().text().to_owned(), KEPT.to_owned()),
+            Call::ReachNode(typed().text().to_owned()),
+        ]
+    );
+    assert_eq!(chat.calls(), []);
 }

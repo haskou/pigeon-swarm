@@ -2,7 +2,7 @@
 //! Deleting a contact: the confirmation, the call, and what shows after it.
 //! Nothing is deleted before the confirmation.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::conversation::{chatting, listed};
 use super::{moved, op, refused, reload};
@@ -229,23 +229,20 @@ fn a_deletion_drops_everything_the_shell_kept_of_that_contact_and_nothing_of_the
         );
         shell.pending.insert(key(byte), Vec::new());
         shell.local.insert(key(byte), Vec::new());
-        shell.unplaced.insert(key(byte), Vec::new());
-        shell.sends.insert(key(byte), BTreeMap::new());
+        shell.sent_again.insert(key(byte), BTreeSet::new());
     }
     shell.deleted = Some(key(1));
     moved(&mut shell, deleted(op, 1, Ok(())));
     assert!(!shell.composers.contains_key(&key(1)));
     assert!(!shell.pending.contains_key(&key(1)));
     assert!(!shell.local.contains_key(&key(1)));
-    assert!(!shell.unplaced.contains_key(&key(1)));
-    assert!(!shell.sends.contains_key(&key(1)));
+    assert!(!shell.sent_again.contains_key(&key(1)));
     assert_eq!(shell.deleted, None);
     for kept in [
         shell.composers.contains_key(&key(2)),
         shell.pending.contains_key(&key(2)),
         shell.local.contains_key(&key(2)),
-        shell.unplaced.contains_key(&key(2)),
-        shell.sends.contains_key(&key(2)),
+        shell.sent_again.contains_key(&key(2)),
     ] {
         assert!(kept);
     }
@@ -273,7 +270,8 @@ fn a_deletion_while_the_list_is_read_queues_one_more_read() {
     let (mut shell, op) = deleting();
     shell.contacts.loading = true;
     let effect = moved(&mut shell, deleted(op, 1, Ok(())));
-    assert_eq!(effect, ShellEffect::None);
+    // The contacts wait for the read that runs; the chats do not.
+    assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
     assert!(shell.contacts.again);
 }
 

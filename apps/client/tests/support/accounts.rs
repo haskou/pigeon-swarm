@@ -4,7 +4,8 @@
 //!
 //! No state is written by hand: the account that a node confirmed was
 //! published and read back, and the one that no node confirmed lost its node
-//! in the middle of a publication ([`MemoryDirectories`]).
+//! in the middle of a publication ([`MemoryDirectories`]). The device that was
+//! removed signed its own removal, as the account library makes it.
 
 use std::path::Path;
 
@@ -13,7 +14,9 @@ use pigeon_client::port::first_run::{LowerTierChoice, Tier};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceIdentity, PublishRequest, begin_identity,
+    directory::DirectoryClient,
     new_device_draft::ProfileEnvironment,
+    port::DirectoryConnector as _,
     profile::{FirstRunChoice, ProtectionLevel},
 };
 
@@ -72,6 +75,39 @@ pub async fn make(
         ProtectionLevel::SystemLogin => Tier::SystemLogin,
         ProtectionLevel::PasswordOnly => Tier::PasswordOnly,
         _ => Tier::Unrecognised,
+    }
+}
+
+/// Makes an account in `dir` under `password` that a node confirmed, removes
+/// its only device from it, and closes it. The device removed itself, so its
+/// profile holds no pending notice about the removal.
+pub async fn make_removed(dir: &Path, password: &str, choice: LowerTierChoice, node: &str) {
+    let mut identity = create(dir, password, choice);
+    let directories = MemoryDirectories::new(Answers::All);
+    assert!(
+        publish(&mut identity, &directories, node).await,
+        "the account was not published"
+    );
+    let Ok(Some(records)) = identity.published_records() else {
+        panic!("the records of the account are not kept");
+    };
+    let active = records.device_list().devices().active();
+    let [(_, own)] = active.as_slice() else {
+        panic!("the account has {} devices", active.len());
+    };
+    let Ok(authorization) = identity.authorize(password.as_bytes()) else {
+        panic!("the password does not authorize the removal");
+    };
+    let Ok(connection) = directories.connect_directory(node).await else {
+        panic!("no connection to the directory");
+    };
+    let mut directory = DirectoryClient::new(connection);
+    // The removal is kept before it leaves, so it holds here whatever the directory answers.
+    let removed = identity
+        .publish_device_revocation(authorization, &mut directory, own)
+        .await;
+    if let Err(error) = removed {
+        assert!(error.kept(), "the removal was not kept: {error}");
     }
 }
 

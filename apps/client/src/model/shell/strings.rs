@@ -26,6 +26,7 @@ pub mod language;
 pub mod nodes;
 pub mod profile;
 pub mod trust;
+pub mod username;
 
 /// One line of a notice or a row: a message with no name, or one with the
 /// place of a name. The screen puts the name at that place.
@@ -141,18 +142,13 @@ pub fn unreadable(count: usize) -> Counted {
     }
 }
 
-/// "Publish my username".
-pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
-    what: not_built::PUBLISH_FLOW,
-};
-
 /// The settings pages that are not built yet: security and recovery, and
 /// networks.
 pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
     what: not_built::SETTINGS_PAGES,
 };
 
-/// The last message and time of each chat row.
+/// The last message and time of each chat row of a removed device.
 pub const PREVIEWS: NotBuilt = NotBuilt {
     what: not_built::PREVIEWS,
 };
@@ -226,20 +222,14 @@ pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
     what: profile_not_built::RECEIVED_PICTURE,
 };
 
-/// "Change username" on the form that edits the profile.
-pub const CHANGE_USERNAME: NotBuilt = NotBuilt {
-    what: profile_not_built::CHANGE_USERNAME,
-};
-
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 20] = [
+pub const NOT_BUILT: [NotBuilt; 18] = [
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
     chat::DELIVERED,
     SCAN,
     KEYS_DEVICES,
     BLOCK,
-    PUBLISH_FLOW,
     SETTINGS_PAGES,
     PREVIEWS,
     UNREADABLE_RESET,
@@ -252,5 +242,4 @@ pub const NOT_BUILT: [NotBuilt; 20] = [
     DEVICE_LINKED_NOTICE,
     UPLOAD_PICTURE,
     RECEIVED_PICTURE,
-    CHANGE_USERNAME,
 ];

@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The unlock of a device that was removed, and of one whose state cannot be
+//! read: neither opens as normal.
+
+use super::routing::{unlock_events, unlock_states};
+use super::unlock::{after_a_start_and_after_a_lock, gate, state_of, unlocked_with};
+use super::{NODE, NUMBER, flow, moved, refused};
+use crate::model::first_run::{
+    Effect, Event, FirstRun, LockNote, Outcome, Refusal, UnlockEvent, UnlockState,
+};
+use crate::port::doubles::{account_number, node_address, saved_node};
+use crate::port::first_run::{AccountNode, HeldAccount, OpenAppFault, Tier, UnlockFault};
+
+/// The account of a device that is not known to belong to it.
+fn held(tier: Tier) -> HeldAccount {
+    HeldAccount {
+        account_number: account_number(NUMBER),
+        tier,
+    }
+}
+
+/// The gate once the unlock could not read the state of this device.
+fn state_not_read() -> FirstRun {
+    let mut flow = flow(gate(UnlockState::Unlocking));
+    let answer = UnlockEvent::StateNotRead(held(Tier::SystemLogin));
+    assert_eq!(moved(&mut flow, Event::Unlock(answer)), Effect::None);
+    flow
+}
+
+#[test]
+fn a_removed_device_goes_to_the_app_for_reading_only_and_asks_for_no_node() {
+    let mut flow = flow(gate(UnlockState::Unlocking));
+    let found = UnlockEvent::FoundRemoved(held(Tier::SystemLogin));
+    assert_eq!(moved(&mut flow, Event::Unlock(found)), Effect::OpenToRead);
+    assert_eq!(state_of(&flow), UnlockState::OpeningToRead);
+    assert!(!flow.is_opened_to_read());
+    let opened = Event::Unlock(UnlockEvent::AppOpened(Ok(())));
+    assert_eq!(moved(&mut flow, opened), Effect::None);
+    assert!(flow.is_opened_to_read());
+    assert!(
+        !flow.is_finished(),
+        "a removed device opened as a normal one"
+    );
+    assert_eq!(flow.session().tier(), Some(Tier::SystemLogin));
+    assert_eq!(
+        flow.session().account_number(),
+        Some(&account_number(NUMBER))
+    );
+}
+
+#[test]
+fn after_a_start_and_after_a_lock_a_removed_device_has_no_node() {
+    for (way, mut flow) in after_a_start_and_after_a_lock() {
+        let found = Event::Unlock(UnlockEvent::FoundRemoved(held(Tier::PasswordOnly)));
+        assert_eq!(moved(&mut flow, found), Effect::OpenToRead, "{way}");
+        assert_eq!(flow.session().node(), None, "{way}");
+        assert_eq!(flow.session().lock_note(), None, "{way}");
+    }
+}
+
+#[test]
+fn a_removed_device_the_app_cannot_take_is_a_dead_end_that_says_so() {
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+        let mut flow = flow(gate(UnlockState::OpeningToRead));
+        moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Err(fault))));
+        assert_eq!(state_of(&flow), UnlockState::HandOverFailed, "{fault:?}");
+    }
+}
+
+#[test]
+fn a_state_that_cannot_be_read_never_opens_as_normal() {
+    let mut flow = state_not_read();
+    assert_eq!(state_of(&flow), UnlockState::StateNotRead);
+    // No event but the two answers it offers leaves the state.
+    for event in unlock_events() {
+        let mut tried = flow.clone();
+        let outcome = tried.apply(event.clone());
+        let offered = matches!(
+            event,
+            Event::Unlock(UnlockEvent::RetryPressed | UnlockEvent::LockPressed)
+        );
+        assert_eq!(matches!(outcome, Outcome::Moved(_)), offered, "{event:?}");
+        assert!(
+            !tried.is_finished() && !tried.is_opened_to_read(),
+            "{event:?}"
+        );
+    }
+    // However often the read fails, it stays closed.
+    for _ in 0..3 {
+        let again = Event::Unlock(UnlockEvent::RetryPressed);
+        assert_eq!(moved(&mut flow, again), Effect::ReadStateAgain);
+        assert_eq!(state_of(&flow), UnlockState::ReadingState);
+        let answer = UnlockEvent::StateNotRead(held(Tier::SystemLogin));
+        assert_eq!(moved(&mut flow, Event::Unlock(answer)), Effect::None);
+        assert_eq!(state_of(&flow), UnlockState::StateNotRead);
+    }
+    let fault = UnlockEvent::Answered(Err(UnlockFault::Unclassified));
+    moved(&mut flow, Event::Unlock(UnlockEvent::RetryPressed));
+    assert_eq!(moved(&mut flow, Event::Unlock(fault)), Effect::None);
+    assert_eq!(state_of(&flow), UnlockState::StateNotRead);
+}
+
+#[test]
+fn a_state_that_is_read_at_last_opens_as_what_it_is() {
+    let again = Event::Unlock(UnlockEvent::RetryPressed);
+    let mut member = state_not_read();
+    moved(&mut member, again.clone());
+    let no_node = unlocked_with(Tier::SystemLogin, AccountNode::None { listed: None });
+    let answer = UnlockEvent::Answered(Ok(no_node));
+    // It keeps no node and asks for one, as after any unlock.
+    assert_eq!(moved(&mut member, Event::Unlock(answer)), Effect::None);
+    assert_ne!(
+        member.stage(),
+        &gate(UnlockState::ReadingState),
+        "the account did not open"
+    );
+    let mut removed = state_not_read();
+    moved(&mut removed, again);
+    let answer = UnlockEvent::FoundRemoved(held(Tier::SystemLogin));
+    assert_eq!(
+        moved(&mut removed, Event::Unlock(answer)),
+        Effect::OpenToRead
+    );
+}
+
+#[test]
+fn after_a_start_and_after_a_lock_a_state_read_at_last_opens_on_the_kept_node_and_not_before() {
+    for (way, mut flow) in after_a_start_and_after_a_lock() {
+        let unknown = Event::Unlock(UnlockEvent::StateNotRead(held(Tier::SystemLogin)));
+        assert_eq!(moved(&mut flow, unknown), Effect::None, "{way}");
+        assert_eq!(flow.session().node(), None, "{way}");
+        let again = Event::Unlock(UnlockEvent::RetryPressed);
+        assert_eq!(moved(&mut flow, again), Effect::ReadStateAgain, "{way}");
+        assert_eq!(flow.session().node(), None, "{way}");
+        let kept = unlocked_with(Tier::SystemLogin, AccountNode::Kept(saved_node(NODE)));
+        let answer = Event::Unlock(UnlockEvent::Answered(Ok(kept)));
+        let opening = Effect::OpenUnlocked(node_address(NODE));
+        assert_eq!(moved(&mut flow, answer), opening, "{way}");
+    }
+}
+
+#[test]
+fn lock_closes_the_account_whose_state_cannot_be_read_and_asks_for_the_password() {
+    let mut flow = state_not_read();
+    let lock = Event::Unlock(UnlockEvent::LockPressed);
+    assert_eq!(moved(&mut flow, lock), Effect::CloseUnlocked);
+    assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
+    let note = LockNote {
+        draft_dropped: false,
+    };
+    assert_eq!(flow.session().lock_note(), Some(note));
+}
+
+#[test]
+fn lock_waits_for_the_read_that_runs_so_no_late_answer_meets_a_later_unlock() {
+    let mut flow = state_not_read();
+    moved(&mut flow, Event::Unlock(UnlockEvent::RetryPressed));
+    for event in [UnlockEvent::LockPressed, UnlockEvent::RetryPressed] {
+        let refusal = refused(&mut flow, Event::Unlock(event));
+        assert!(
+            matches!(refusal, Refusal::Busy | Refusal::Unexpected),
+            "{refusal:?}"
+        );
+        assert_eq!(state_of(&flow), UnlockState::ReadingState);
+    }
+}
+
+#[test]
+fn no_state_but_the_hand_over_of_a_removed_device_is_open_for_reading() {
+    for state in unlock_states() {
+        assert_eq!(
+            flow(gate(state)).is_opened_to_read(),
+            state == UnlockState::OpenedToRead,
+            "{state:?}"
+        );
+        assert_eq!(
+            flow(gate(state)).is_finished(),
+            state == UnlockState::Opened,
+            "{state:?}"
+        );
+    }
+}

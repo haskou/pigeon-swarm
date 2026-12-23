@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The side column: the direct messages, one row per contact, and the user bar.
+//! The side column: the direct messages, one row per chat and then one per
+//! contact with no message, and the user bar.
+
+use std::time::SystemTime;
 
 use dioxus::prelude::*;
 
+use pigeon_platform::utc_offset::LocalOffset;
+
+use super::conversation::offset_at;
+use super::delivery::icon_of;
 use super::handlers::{ShellControl, row_form};
-use super::{Desk, Fixed};
+use super::{Desk, Fixed, OffsetHandle};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::chat_row::ChatRow;
+use crate::components::chat_row::{ChatRow, RowLast, RowState, RowTime, RowTone};
 use crate::components::dialog::use_return;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::{PREVIEWS, UNREADABLE_RESET, status, unreadable};
-use crate::model::shell::{Contacts, Link};
-use crate::port::chat::{AccountKey, LinkState, Me};
+use crate::model::shell::strings::chat::{Loudness, short_words};
+use crate::model::shell::strings::{UNREADABLE_RESET, status, unreadable};
+use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
+use crate::model::shell::{Column, Link};
+use crate::port::chat::{AccountKey, Delivery, LastMessage, LinkState, Me};
 use crate::screens::first_run::Unbuilt;
-use crate::text::UserText;
-use crate::text::shell::side as key;
+use crate::text::shell::{side as key, time as time_keys};
+use crate::text::{Texts, UserText};
 
 /// The tone of the status dot for `link`.
 const fn tone(link: Link) -> LinkTone {
@@ -31,12 +40,12 @@ const fn tone(link: Link) -> LinkTone {
 
 /// The own name the user bar shows: the display name, else the username,
 /// else the word "You" of the language.
-pub(super) fn own_name(me: Option<&Me>) -> UserText {
+pub(crate) fn own_name(me: Option<&Me>) -> UserText {
     me.and_then(|me| {
         me.name
             .as_ref()
             .map(|name| name.text().to_owned())
-            .or_else(|| me.username.clone())
+            .or_else(|| me.username.as_ref().map(|held| held.name.clone()))
     })
     .map_or_else(
         || UserText::from(texts().plain(key::NO_OWN_NAME)),
@@ -44,13 +53,89 @@ pub(super) fn own_name(me: Option<&Me>) -> UserText {
     )
 }
 
-/// The side column. `open` is the contact the main pane shows.
+/// When the message of `time_ms` came, as a row draws it on the local day
+/// `today`.
+fn time_of(time_ms: u64, words: &Texts, offsets: &dyn LocalOffset, today: Option<u64>) -> RowTime {
+    let offset = offset_at(offsets, time_ms);
+    let (shown, short) = match row_day(time_ms, offset, today) {
+        RowDay::Today => (
+            words.words(time_keys::CLOCK, &clock(time_ms, offset)),
+            false,
+        ),
+        RowDay::Yesterday => (words.plain(time_keys::YESTERDAY), false),
+        RowDay::Weekday(day) => (words.words(time_keys::WEEKDAY_SHORT, &day), true),
+        RowDay::Date(day) => (words.words(time_keys::DATE_SHORT, &day), true),
+        RowDay::DateWithYear(day) => (words.words(time_keys::DATE_YEAR_SHORT, &day), true),
+    };
+    RowTime {
+        shown,
+        spoken: short.then(|| words.words(time_keys::DAY, &day_line(time_ms, offset))),
+    }
+}
+
+/// The newest message `last` of a chat as its row draws it on the local day
+/// `today`. A line break in the text is a space: the row has one line for it.
+fn last_of(
+    last: &LastMessage,
+    words: &Texts,
+    offsets: &dyn LocalOffset,
+    today: Option<u64>,
+) -> RowLast {
+    let state = last.delivery.map(|state| {
+        let (key, loudness) = short_words(state);
+        RowState {
+            icon: icon_of(state, loudness),
+            words: words.plain(key),
+            tone: match loudness {
+                Loudness::Quiet if state == Delivery::Sent => RowTone::IconOnly,
+                Loudness::Quiet => RowTone::Quiet,
+                Loudness::Warn => RowTone::Warn,
+                Loudness::Danger => RowTone::Danger,
+            },
+        }
+    });
+    RowLast {
+        state,
+        preview: UserText::new(last.preview.as_text().replace(['\r', '\n'], " ")),
+        cut: last.cut,
+        time: time_of(last.time_ms, words, offsets, today),
+    }
+}
+
+/// The local day of `now`, counted as [`day_number`] counts; `None` for a
+/// clock set before 1970.
+pub(super) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
+    let since = now.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    let now_ms = u64::try_from(since.as_millis()).ok()?;
+    Some(day_number(now_ms, offset_at(offsets, now_ms)))
+}
+
+/// The side column. `open` is the contact the main pane shows. `today` is the
+/// local day of now ([`day_of`]), which the caller reads at each redraw: this
+/// component is drawn again only when what it is given changes.
 #[component]
-pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<AccountKey>) -> Element {
+pub fn Side(
+    column: Column,
+    me: Option<Me>,
+    link: Link,
+    open: Option<AccountKey>,
+    today: Option<u64>,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let new_message = use_return(ShellControl::NewMessage.form());
-    let rows = contacts.rows.clone();
+    let offsets = use_context::<OffsetHandle>().0;
+    let rows: Vec<_> = column
+        .rows
+        .into_iter()
+        .map(|row| {
+            let last = row
+                .last
+                .as_ref()
+                .map(|last| last_of(last, &words, &*offsets, today));
+            (row.contact, last)
+        })
+        .collect();
     rsx! {
         aside { class: "side",
             div { class: "side-head",
@@ -71,25 +156,27 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
             }
             div { class: "side-list",
                 if rows.is_empty() {
-                    p { class: "side-empty", "{words.plain(key::NO_CHATS)}" }
+                    // Chats that could not be read are not known to be none.
+                    if column.chats_fault.is_none() {
+                        p { class: "side-empty", "{words.plain(key::NO_CHATS)}" }
+                    }
                 } else {
-                    // Not built yet: the last message and time of each row.
-                    Unbuilt { part: PREVIEWS }
                     // A row opens the conversation with its contact.
-                    for (place, row) in rows.into_iter().enumerate() {
+                    for (place, (row, last)) in rows.into_iter().enumerate() {
                         ChatRow {
                             key: "{place}",
                             form: row_form(place),
                             name: UserText::new(row.name.text().to_owned()),
                             open: open == Some(row.account),
                             colour: UserColour::of(row.account.bytes()),
+                            last,
                             onsubmit: move |()| desk.press(ShellControl::OpenChat(row.account)),
                         }
                     }
                 }
-                if contacts.loading && contacts.more.is_some() {
+                if column.loading {
                     p { class: "side-more", "{words.plain(key::LOADING_MORE_CONTACTS)}" }
-                } else if contacts.more.is_some() {
+                } else if column.more {
                     div { class: "side-more",
                         Button {
                             kind: ButtonKind::Link,
@@ -99,12 +186,15 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                         Fixed { control: ShellControl::MoreContacts }
                     }
                 }
-                if contacts.unreadable > 0 {
-                    p { class: "side-unreadable", "{words.words(key::UNREADABLE, &unreadable(contacts.unreadable))}" }
+                if column.unreadable > 0 {
+                    p { class: "side-unreadable", "{words.words(key::UNREADABLE, &unreadable(column.unreadable))}" }
                     // Not built yet: reset an unreadable contact.
                     Unbuilt { part: UNREADABLE_RESET }
                 }
-                if contacts.fault.is_some() {
+                if column.chats_fault.is_some() {
+                    p { class: "side-fault", role: "note", "{words.plain(key::CHATS_FAULT)}" }
+                }
+                if column.contacts_fault.is_some() {
                     p { class: "side-fault", role: "note", "{words.plain(key::CONTACTS_FAULT)}" }
                 }
             }

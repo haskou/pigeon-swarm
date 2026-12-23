@@ -15,7 +15,8 @@ use crate::text::Language;
 /// The page of the settings that is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// The account page: the account number and the own username.
+    /// The account page: the own profile and the own username, which can be
+    /// changed from it, and the account number.
     Account,
     /// The devices of the account.
     Devices,
@@ -42,6 +43,8 @@ pub enum Note {
 pub(super) fn show(shell: &Shell, page: Page) -> Step {
     let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
     let mut next = shell.clone();
+    let username_open = shell.username.open;
+    next.username.leave();
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
         if page == Page::Language && settings.page != Page::Language {
@@ -50,14 +53,15 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     }
     // The devices, the nodes and the profile are read each time their page
     // is opened from another page, and a press on the page that is open
-    // changes nothing.
+    // changes nothing. The page of the own username lies over the Account
+    // page, so "My account" leads back from it.
     if page == Page::Devices && settings.page != Page::Devices {
         return Ok(devices::open(&next));
     }
     if page == Page::Nodes && settings.page != Page::Nodes {
         return Ok(nodes::open(&next));
     }
-    if page == Page::Account && settings.page != Page::Account {
+    if page == Page::Account && (settings.page != Page::Account || username_open) {
         return Ok(profile::open(&next));
     }
     // The settings may have opened at another page: the space is read when the

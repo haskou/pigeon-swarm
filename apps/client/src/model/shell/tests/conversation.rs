@@ -2,19 +2,19 @@
 //! The conversation: how it opens, how its pages fill it, what the runtime
 //! changes in it, and how it closes.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::{moved, refused, reload};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactProfile, Conversation, Details,
-    LocalLine, Main, Origin, Pending, PortAnswer, Refusal, RunSend, SendTicket, Shell, ShellEffect,
+    LocalLine, Main, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    ChatEvent, ContactPage, Delivery, Direction, HistoryFault, HistorySlice, LinkState,
-    MessageText, SendFault,
+    ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
+    SendFault,
 };
-use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, send_ref, slice};
+use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, row, slice};
 
 /// An open shell whose side column holds Ada (1) and Bruno (2).
 pub(super) fn listed() -> Shell {
@@ -52,26 +52,16 @@ pub(super) fn conversation(shell: &Shell) -> &Conversation {
     }
 }
 
-/// `shell` with one of everything it can keep for the chat with `byte`: a
-/// send at its place, one whose place is not known, a line of this session,
-/// a failed row, and a composer with a text in its box.
+/// `shell` with one of everything it can keep for the chat with `byte`: the
+/// mark of a message sent again, a line of this session, a failed row, and a
+/// composer with a text in its box.
 pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
     let text = |text: &str| MessageText::new(text.to_owned());
-    let run = |number: u64, typed: &str| RunSend {
-        send: send_ref(number),
-        delivery: Delivery::Waiting,
-        text: text(typed),
-    };
-    shell
-        .sends
-        .insert(key(byte), BTreeMap::from([(at(0), run(1, "placed"))]));
-    shell.unplaced.insert(key(byte), vec![run(2, "not placed")]);
+    shell.sent_again.insert(key(byte), BTreeSet::from([row(0)]));
     shell.local.insert(
         key(byte),
         vec![LocalLine {
-            direction: Direction::Received,
             text: text("not stored"),
-            delivery: None,
         }],
     );
     shell.pending.insert(
@@ -257,7 +247,7 @@ fn a_re_read_page_shows_each_position_once() {
 }
 
 #[test]
-fn a_reset_slice_replaces_the_lines_and_forgets_the_sends_of_the_chat() {
+fn a_reset_slice_replaces_the_lines() {
     let mut shell = chatting(
         listed(),
         1,
@@ -266,24 +256,6 @@ fn a_reset_slice_replaces_the_lines_and_forgets_the_sends_of_the_chat() {
             line(8, Direction::Sent, "dos", 11),
         ]),
     );
-    moved(
-        &mut shell,
-        ShellEvent::User(UserEvent::SendSubmitted {
-            to: key(1),
-            text: MessageText::new("tres".to_owned()),
-        }),
-    );
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::Sent {
-            to: key(1),
-            text: MessageText::new("tres".to_owned()),
-            origin: crate::model::shell::Origin::Typed,
-            ticket: crate::model::shell::SendTicket::new(0),
-            answer: Ok(crate::port::doubles::chat::sent_at(1, 9, "tres")),
-        }),
-    );
-    assert!(shell.sends.contains_key(&key(1)));
     let reset = HistorySlice {
         lines: vec![line(0, Direction::Received, "nuevo", 30)],
         reset: true,
@@ -295,7 +267,6 @@ fn a_reset_slice_replaces_the_lines_and_forgets_the_sends_of_the_chat() {
         .map(|place| place.value())
         .collect();
     assert_eq!(places, [0]);
-    assert!(!shell.sends.contains_key(&key(1)));
 }
 
 #[test]
@@ -419,15 +390,17 @@ fn a_message_of_the_open_chat_reads_the_newest_page() {
 }
 
 #[test]
-fn a_message_of_another_contact_reads_nothing() {
+fn a_message_of_another_contact_reads_no_page_of_the_open_chat() {
     let mut shell = chatting(listed(), 1, slice(vec![]));
-    let before = shell.clone();
+    let mut expected = shell.clone();
+    expected.chats.loading = true;
     let effect = moved(
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(2) }),
     );
-    assert_eq!(effect, ShellEffect::None);
-    assert_eq!(shell, before);
+    // Only the chats of the column are read.
+    assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
+    assert_eq!(shell, expected);
 }
 
 #[test]
@@ -475,9 +448,7 @@ fn a_message_this_device_could_not_store_shows_for_this_session() {
     assert_eq!(effect, ShellEffect::None);
     let local = shell.local_of(key(1));
     assert_eq!(local.len(), 1);
-    assert_eq!(local[0].direction, Direction::Received);
     assert_eq!(local[0].text.as_text(), "sin guardar");
-    assert_eq!(local[0].delivery, None);
     // One of another contact is not shown here: the open conversation and
     // its lines stay as they were.
     let before = shell.clone();

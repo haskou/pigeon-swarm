@@ -433,8 +433,6 @@ allow = [
     { name = "libsignal-debug", version = "=0.105.4", reason = "listed-only: exports macro_rules trace_block" },
     { name = "libsignal-protocol", version = "=0.1.0" },
     { name = "libsqlite3-sys", version = "=0.40.0" },
-    { name = "libxdo", version = "=0.6.0" },
-    { name = "libxdo-sys", version = "=0.11.0" },
     { name = "linux-raw-sys", version = "=0.12.1" },
     { name = "linux-raw-sys", version = "=0.4.15" },
     { name = "litemap", version = "=0.8.3" },

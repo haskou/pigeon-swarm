@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::model::shell::{Outcome, PortAnswer, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
-use crate::port::first_run::NodeBackend;
+use crate::port::first_run::{NodeBackend, NodeEntry, NodeRefusal, ReachedNode};
 
 /// Performs `first` and every effect that follows it, until the model has
 /// nothing more to do or refuses an answer.
@@ -27,19 +27,21 @@ pub async fn run(
             ShellEffect::None | ShellEffect::ReturnToUnlock { .. } => return,
             ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
                 op,
-                answer: nodes.saved_node().await,
+                answer: backend.kept_node().await,
             },
-            ShellEffect::ProbeNode { op, entry } => PortAnswer::NodeProbed {
+            ShellEffect::ProbeNode { op, node } => PortAnswer::NodeProbed {
                 op,
-                answer: nodes.reach_node(&entry).await,
+                answer: nodes
+                    .reach_node(&NodeEntry::from(node.address()), Some(&node))
+                    .await,
             },
-            ShellEffect::ReachNode { op, entry } => PortAnswer::NodeReached {
+            ShellEffect::ReachNode { op, entry, kept } => PortAnswer::NodeReached {
                 op,
-                answer: nodes.reach_node(&entry).await,
+                answer: nodes.reach_node(&entry, kept.as_ref()).await,
             },
             ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
                 op,
-                answer: nodes.save_node(&node).await,
+                answer: save_node(&*backend, &*nodes, &node).await,
             },
             other => {
                 let Some(answer) = chat_answer(&*backend, other).await else {
@@ -53,6 +55,17 @@ pub async fn run(
             Outcome::Refused(_) => return,
         }
     }
+}
+
+/// Saves `node` in the settings file, then as the node of the open account. It
+/// is saved only when both are done.
+async fn save_node(
+    backend: &dyn ChatBackend,
+    nodes: &dyn NodeBackend,
+    node: &ReachedNode,
+) -> Result<(), NodeRefusal> {
+    nodes.save_node(node).await?;
+    backend.keep_node(node).await
 }
 
 /// The answer of the calls of the settings pages that the chat port serves, or
@@ -83,6 +96,14 @@ async fn settings_answer(
             op,
             answer: backend.publish_profile(&entry).await,
         }),
+        ShellEffect::LoadUsername { op } => Ok(PortAnswer::UsernameLoaded {
+            op,
+            answer: backend.own_username().await,
+        }),
+        ShellEffect::WriteUsername { op, write } => Ok(PortAnswer::UsernameWritten {
+            op,
+            answer: backend.write_username(&write).await,
+        }),
         ShellEffect::LoadContactProfile { op, account, fetch } => {
             let answer = if fetch {
                 backend.refresh_contact_profile(account).await
@@ -99,21 +120,80 @@ async fn settings_answer(
     }
 }
 
+/// The answer of the calls that name or delete one contact, or the effect itself
+/// when it is none of them.
+async fn contact_answer(
+    backend: &dyn ChatBackend,
+    effect: ShellEffect,
+) -> Result<PortAnswer, ShellEffect> {
+    match effect {
+        ShellEffect::DeleteContact { op, with } => Ok(PortAnswer::ContactDeleted {
+            op,
+            with,
+            answer: backend.delete_contact(with).await,
+        }),
+        ShellEffect::SetAlias { op, with, name } => Ok(PortAnswer::AliasSet {
+            op,
+            with,
+            answer: backend.set_alias(with, &name).await,
+        }),
+        ShellEffect::ClearAlias { op, with } => Ok(PortAnswer::AliasCleared {
+            op,
+            with,
+            answer: backend.clear_alias(with).await,
+        }),
+        other => Err(other),
+    }
+}
+
+/// The answer of a read of the contacts or of the chats, or the effect itself
+/// when it is none of them.
+async fn list_answer(
+    backend: &dyn ChatBackend,
+    effect: ShellEffect,
+) -> Result<PortAnswer, ShellEffect> {
+    match effect {
+        ShellEffect::LoadContacts { keep } => Ok(PortAnswer::ContactsLoaded(
+            backend.contacts(None, keep).await,
+        )),
+        ShellEffect::LoadMoreContacts(cursor) => Ok(PortAnswer::MoreContactsLoaded(
+            backend.contacts(Some(cursor), 0).await,
+        )),
+        ShellEffect::LoadChats { keep } => {
+            Ok(PortAnswer::ChatsLoaded(backend.chats(None, keep).await))
+        }
+        ShellEffect::LoadMoreChats(cursor) => Ok(PortAnswer::MoreChatsLoaded(
+            backend.chats(Some(cursor), 0).await,
+        )),
+        other => Err(other),
+    }
+}
+
+/// The answer of [`list_answer`] or of [`settings_answer`], or the effect
+/// itself when neither has one.
+async fn list_or_settings_answer(
+    backend: &dyn ChatBackend,
+    effect: ShellEffect,
+) -> Result<PortAnswer, ShellEffect> {
+    match list_answer(backend, effect).await {
+        Ok(answer) => Ok(answer),
+        Err(effect) => settings_answer(backend, effect).await,
+    }
+}
+
 /// The answer of the chat port to `effect`, or `None` for an effect that the
 /// chat port does not perform.
 async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<PortAnswer> {
-    let effect = match settings_answer(backend, effect).await {
+    let effect = match list_or_settings_answer(backend, effect).await {
+        Ok(answer) => return Some(answer),
+        Err(effect) => effect,
+    };
+    let effect = match contact_answer(backend, effect).await {
         Ok(answer) => return Some(answer),
         Err(effect) => effect,
     };
     let answer = match effect {
         ShellEffect::Start => PortAnswer::Started(backend.start().await),
-        ShellEffect::LoadContacts { keep } => {
-            PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)
-        }
-        ShellEffect::LoadMoreContacts(cursor) => {
-            PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
-        }
         ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
         ShellEffect::Search { op, typed } => PortAnswer::Searched {
             op,
@@ -158,40 +238,34 @@ async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             origin,
             ticket,
         },
-        ShellEffect::ReadDelivery(send) => PortAnswer::DeliveryRead {
-            send,
-            state: backend.delivery(send).await,
+        ShellEffect::ReadDelivery { with, rows } => PortAnswer::DeliveryRead {
+            with,
+            rows: backend.delivery(with, rows).await,
         },
         ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
             op,
             with,
             answer: backend.delete_history(with).await,
         },
-        ShellEffect::DeleteContact { op, with } => PortAnswer::ContactDeleted {
-            op,
-            with,
-            answer: backend.delete_contact(with).await,
-        },
-        ShellEffect::SetAlias { op, with, name } => PortAnswer::AliasSet {
-            op,
-            with,
-            answer: backend.set_alias(with, &name).await,
-        },
-        ShellEffect::ClearAlias { op, with } => PortAnswer::AliasCleared {
-            op,
-            with,
-            answer: backend.clear_alias(with).await,
-        },
         ShellEffect::Lock => {
             backend.lock().await;
             PortAnswer::Locked
         }
-        // Answered by `settings_answer` above.
-        ShellEffect::LoadSpace { .. }
+        // Answered by `list_answer`, `contact_answer` and `settings_answer` above.
+        ShellEffect::LoadContacts { .. }
+        | ShellEffect::LoadMoreContacts(_)
+        | ShellEffect::LoadChats { .. }
+        | ShellEffect::LoadMoreChats(_)
+        | ShellEffect::DeleteContact { .. }
+        | ShellEffect::SetAlias { .. }
+        | ShellEffect::ClearAlias { .. }
+        | ShellEffect::LoadSpace { .. }
         | ShellEffect::SetKeep { .. }
         | ShellEffect::LoadDevices { .. }
         | ShellEffect::LoadProfile { .. }
         | ShellEffect::PublishProfile { .. }
+        | ShellEffect::LoadUsername { .. }
+        | ShellEffect::WriteUsername { .. }
         | ShellEffect::LoadContactProfile { .. }
         | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }

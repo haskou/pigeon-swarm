@@ -1,111 +1,148 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sends of this run: the answer of each, and its delivery state.
+//! An own message after its send: the answer of the send, where the message is,
+//! what the view says of it, and "Try again".
 //!
-//! - The state of a send lives in [`Shell::sends`], by contact and place, so it
-//!   outlives a switch to another chat.
-//! - A send stored at a place its answer could not say waits in
-//!   [`Shell::unplaced`] until a page shows the row.
+//! - The state of a message lives on its line, by the lasting key of the
+//!   message, so a message of an earlier run has its state like any other. A
+//!   finished send leaves nothing else behind: no text and no second list.
+//! - A state that arrives late never replaces a newer one ([`Told::newest`]).
+//! - "Try again" is under a message that no device is known to have, and only
+//!   there. It goes once the new send is stored.
 
 use std::collections::BTreeMap;
 
-use super::conversation::{Conversation, LocalLine};
+use super::conversation::{Conversation, Owed};
 use super::pending::{Origin, SendTicket, writable};
-use super::{Main, Refusal, Shell, ShellEffect, Step};
+use super::{Refusal, Shell, ShellEffect, Step, devices};
 use crate::port::chat::{
-    AccountKey, Delivery, Direction, HistoryPosition, MessageText, SendFault, SendOutcome, SendRef,
+    AccountKey, Delivery, Direction, HistoryPosition, Line, RowKey, SendFault, SendOutcome, Told,
 };
 
-/// A send of this run, at its place in the history of its contact.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunSend {
-    /// The send, for its delivery events.
-    pub send: SendRef,
-    /// Where it is.
-    pub delivery: Delivery,
-    /// The text, for "Try again".
-    pub text: MessageText,
+/// What the view says of an own message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// This state, on a line under the message.
+    Under(Delivery),
+    /// One line across the chat after the message: nothing is known of it nor
+    /// of the own messages over it.
+    NotKnownAbove,
 }
 
-/// The sends of this run: by contact, then by place in its history.
-pub type Sends = BTreeMap<AccountKey, BTreeMap<HistoryPosition, RunSend>>;
+/// A stored message as the view draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawn<'a> {
+    /// The message.
+    pub line: &'a Line,
+    /// What the view says of it.
+    pub mark: Option<Mark>,
+    /// It was sent again: it offers no "Try again".
+    pub retrying: bool,
+}
+
+/// The state of an own message; one the runtime gave no state of is not known.
+fn state_of(line: &Line) -> Delivery {
+    line.delivery.map_or(Delivery::NotKnown, |told| told.state)
+}
+
+/// What the view says of each own message of `lines`, oldest first.
+///
+/// "Sent" shows under the newest one only. The messages nothing is known of
+/// before the first one with another state share one line after the last of
+/// them; the newest own message always has a line of its own.
+fn marks_of(lines: &[&Line]) -> BTreeMap<HistoryPosition, Mark> {
+    let own: Vec<(HistoryPosition, Delivery)> = lines
+        .iter()
+        .filter(|line| line.direction == Direction::Sent)
+        .map(|line| (line.at, state_of(line)))
+        .collect();
+    let Some((&(newest, state), older)) = own.split_last() else {
+        return BTreeMap::new();
+    };
+    let stretch = older
+        .iter()
+        .take_while(|(_, state)| *state == Delivery::NotKnown)
+        .count();
+    let mut marks: BTreeMap<HistoryPosition, Mark> = older
+        .iter()
+        .skip(stretch)
+        .filter(|(_, state)| *state != Delivery::Sent)
+        .map(|(at, state)| (*at, Mark::Under(*state)))
+        .collect();
+    if let Some((last, _)) = stretch.checked_sub(1).and_then(|rank| older.get(rank)) {
+        marks.insert(*last, Mark::NotKnownAbove);
+    }
+    marks.insert(newest, Mark::Under(state));
+    marks
+}
+
+/// The messages `lines`, oldest first, as the view draws them. `retrying` says
+/// whether an own message was sent again.
+pub(in crate::model) fn drawn_of(
+    lines: Vec<&Line>,
+    retrying: impl Fn(&Line) -> bool,
+) -> Vec<Drawn<'_>> {
+    let marks = marks_of(&lines);
+    lines
+        .into_iter()
+        .map(|line| Drawn {
+            line,
+            mark: marks.get(&line.at).copied(),
+            retrying: line.direction == Direction::Sent && retrying(line),
+        })
+        .collect()
+}
 
 impl Shell {
-    /// The delivery line under the own message at `at` of the conversation
-    /// with `with`: a message of this run that waits or was not delivered
-    /// shows its state; "Sent" shows under the newest own message only, when
-    /// it is a send of this run; a message of an earlier run shows none.
+    /// The stored messages of `chat` the view draws, oldest first. The own
+    /// message a running send has just stored is left out: its pending row
+    /// shows it until the send answers.
     #[must_use]
-    pub fn delivery_at(&self, with: AccountKey, at: HistoryPosition) -> Option<Delivery> {
-        let send = self.sends.get(&with)?.get(&at)?;
-        match send.delivery {
-            Delivery::Waiting | Delivery::NotDelivered(_) => Some(send.delivery),
-            Delivery::Sent => {
-                let Main::Conversation(chat) = &self.main else {
-                    return None;
-                };
-                (chat.with == with && chat.newest_own() == Some(at)).then_some(Delivery::Sent)
-            }
-        }
+    pub fn drawn<'a>(&self, chat: &'a Conversation) -> Vec<Drawn<'a>> {
+        let running = self
+            .pending_of(chat.with)
+            .iter()
+            .find(|row| row.failed.is_none())
+            .filter(|row| row.known);
+        let answers = |line: &Line| {
+            line.direction == Direction::Sent
+                && running.is_some_and(|row| row.after.is_none_or(|after| line.at > after))
+        };
+        let lines = chat.lines.values().filter(|line| !answers(line)).collect();
+        drawn_of(lines, |line| self.retrying(chat.with, line.row))
     }
 
-    /// Gives each send of the contact of `chat` stored at a place its answer
-    /// could not say the newest own row of `chat` that no send of this run
-    /// holds, newest send to newest row. One send runs at a time, so the
-    /// newest own rows are the rows those sends stored.
-    pub(super) fn place_unplaced(&mut self, chat: &Conversation) {
-        let Some(waiting) = self.unplaced.remove(&chat.with) else {
-            return;
-        };
-        let sends = self.sends.entry(chat.with).or_default();
-        let mut free = chat
-            .lines
-            .values()
-            .rev()
-            .filter(|line| line.direction == Direction::Sent && !sends.contains_key(&line.at))
-            .map(|line| line.at)
-            .collect::<Vec<_>>()
-            .into_iter();
-        let mut left = Vec::new();
-        for run in waiting.into_iter().rev() {
-            match free.next() {
-                Some(at) => {
-                    sends.insert(at, run);
-                }
-                None => left.push(run),
-            }
-        }
-        if sends.is_empty() {
-            self.sends.remove(&chat.with);
-        }
-        if !left.is_empty() {
-            left.reverse();
-            self.unplaced.insert(chat.with, left);
-        }
+    /// Whether the own message `row` to `with` was sent again in this run: a
+    /// new send of its text is pending, was refused and offers its own "Try
+    /// again", or is stored. The message itself then offers none.
+    #[must_use]
+    pub fn retrying(&self, with: AccountKey, row: RowKey) -> bool {
+        self.sent_again
+            .get(&with)
+            .is_some_and(|rows| rows.contains(&row))
+            || self
+                .pending_of(with)
+                .iter()
+                .any(|pending| pending.source == Some(row))
     }
 }
 
-/// "Try again" under the message at `at`: a new send of its text, pending
-/// last. The row that failed keeps its state; the composer is not touched.
-/// Refused while a retry of that message is pending or was refused.
-pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
+/// "Try again" under the message `row`: a new send of the text it is drawn
+/// with, pending last. The message keeps its state; the composer is not
+/// touched. Refused for a message that a device may have, and for one that was
+/// sent again already.
+pub(super) fn retry(shell: &Shell, row: RowKey) -> Step {
     let (chat, _) = writable(shell)?;
-    let send = shell
-        .sends
-        .get(&chat.with)
-        .and_then(|sends| sends.get(&at))
-        .ok_or(Refusal::Unexpected)?;
-    let Delivery::NotDelivered(_) = send.delivery else {
+    let to = chat.with;
+    let line = chat.line(row).ok_or(Refusal::Unexpected)?;
+    let Delivery::NotDelivered(_) = state_of(line) else {
         return Err(Refusal::Unexpected);
     };
-    let to = chat.with;
-    // One retry of a message at a time: a second press while it runs, or
-    // after it was refused (its own row offers the next try), sends nothing.
-    if shell.retrying(to, at) {
+    if shell.retrying(to, row) {
         return Err(Refusal::Busy);
     }
-    let text = send.text.clone();
+    let text = line.text.clone();
     let mut next = shell.clone();
-    let ticket = next.with_pending(to, &text, Origin::Retry, Some(at));
+    let ticket = next.with_pending(to, &text, Origin::Retry, Some(row));
     Ok((
         next,
         ShellEffect::Send {
@@ -117,169 +154,150 @@ pub(super) fn retry(shell: &Shell, at: HistoryPosition) -> Step {
     ))
 }
 
-/// The answer of `send` of `text` to `to`, started with its ticket. A send
-/// that went out is kept, whatever conversation is open now: at its place,
-/// or as a line of this session when this device could not store it, or
-/// until a page shows its row when the answer could not say where it was
-/// stored; its pending row gives way. A refusal turns the pending row of
-/// that ticket into a failed row; a refusal no pending row waits for is
-/// refused.
+/// The answer of the send of `ticket` to `to`. A send that was stored gives
+/// its pending row up for the line of the history, whatever conversation is
+/// open now; when the page that came with the answer does not hold that line,
+/// the newest page is read again. A refusal turns the pending row into a
+/// failed row; a refusal no pending row waits for is refused.
 pub(super) fn sent(
     shell: &Shell,
     to: AccountKey,
-    text: MessageText,
     ticket: SendTicket,
     answer: Result<SendOutcome, SendFault>,
 ) -> Step {
     match answer {
-        Ok(outcome) => {
-            let mut next = shell.clone().with_room_made(Some(to));
-            next.drop_pending(to, ticket);
-            if outcome.slice.reset {
-                next.sends.remove(&to);
-            }
-            let open = next.chat().filter(|chat| chat.with == to).cloned();
-            let run = RunSend {
-                send: outcome.send,
-                delivery: outcome.delivery,
-                text,
-            };
-            let mut unplaced = false;
-            match (outcome.row, outcome.saved) {
-                (Some(row), _) => {
-                    next.sends.entry(to).or_default().insert(row, run);
-                }
-                (None, false) => {
-                    next = next.with_local(
-                        to,
-                        LocalLine {
-                            direction: Direction::Sent,
-                            text: run.text,
-                            delivery: Some((run.send, run.delivery)),
-                        },
-                    );
-                }
-                (None, true) => {
-                    next.unplaced.entry(to).or_default().push(run);
-                    unplaced = true;
-                }
-            }
-            // A state that may still change is read once more: a delivery
-            // event may have come before this answer. The page a send that
-            // waits for its place asks for comes after that read.
-            let mut effect = if is_final(outcome.delivery) {
-                ShellEffect::None
-            } else {
-                ShellEffect::ReadDelivery(outcome.send)
-            };
-            if let Some(mut chat) = open {
-                chat = chat.with_slice(outcome.slice);
-                chat.warned |= outcome.warned;
-                next.place_unplaced(&chat);
-                if effect == ShellEffect::None
-                    && unplaced
-                    && next.unplaced.contains_key(&to)
-                    && !chat.loading_newest
-                {
-                    chat.loading_newest = true;
-                    effect = ShellEffect::LoadPage {
-                        with: to,
-                        older: None,
-                    };
-                }
-                next = next.with_chat(chat);
-            }
-            Ok((next, effect))
-        }
-        Err(fault) => {
-            let mut next = shell.clone();
-            let row = next
-                .pending
-                .get_mut(&to)
-                .and_then(|rows| {
-                    rows.iter_mut()
-                        .find(|row| row.ticket == ticket && row.failed.is_none())
-                })
-                .ok_or(Refusal::Unexpected)?;
-            row.failed = Some(fault);
-            match fault {
-                // The trust or the route of the contact changed: the list
-                // says how.
-                SendFault::Paused => Ok(next.reloading()),
-                // No room: the text goes back into the box, with the way out.
-                SendFault::ConversationFull | SendFault::HistoryFull => {
-                    Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
-                }
-                SendFault::RecordsDidNotCheck
-                | SendFault::OwnAccount
-                | SendFault::OutboxFull
-                | SendFault::Unreachable
-                | SendFault::Refused
-                | SendFault::DeviceRemoved
-                | SendFault::NotSent
-                | SendFault::NotSaved
-                | SendFault::TooLong
-                | SendFault::Empty
-                | SendFault::Busy
-                | SendFault::Closed
-                | SendFault::Unclassified => Ok((next, ShellEffect::None)),
-            }
-        }
+        Ok(outcome) => Ok(stored(shell, to, ticket, outcome)),
+        Err(fault) => refused(shell, to, ticket, fault),
     }
 }
 
-/// `true` for a delivery state that no longer changes.
-const fn is_final(state: Delivery) -> bool {
-    matches!(state, Delivery::Sent | Delivery::NotDelivered(_))
+/// The send of `ticket` to `to` came to `outcome`.
+fn stored(
+    shell: &Shell,
+    to: AccountKey,
+    ticket: SendTicket,
+    outcome: SendOutcome,
+) -> (Shell, ShellEffect) {
+    let mut next = shell.clone().with_room_made(Some(to)).chats_due();
+    let place = outcome
+        .slice
+        .lines
+        .iter()
+        .find(|line| line.row == outcome.row)
+        .map(|line| line.at);
+    if let Some(source) = next.settle_pending(to, ticket, place) {
+        next.sent_again.entry(to).or_default().insert(source);
+    }
+    let Some(mut chat) = next.chat().filter(|chat| chat.with == to).cloned() else {
+        return (next, ShellEffect::None);
+    };
+    let open = chat.take_slice(outcome.slice);
+    chat.warned |= outcome.warned;
+    let effect = if chat.line(outcome.row).is_none() && !chat.loading_newest {
+        chat.loading_newest = true;
+        ShellEffect::LoadPage {
+            with: to,
+            older: None,
+        }
+    } else {
+        read_of(to, open)
+    };
+    (next.with_chat(chat), effect)
 }
 
-/// The send `send` is now `state`, in whatever conversation it was.
-pub(super) fn delivery(shell: &Shell, send: SendRef, state: Delivery) -> (Shell, ShellEffect) {
+/// The send of `ticket` to `to` was refused with `fault`.
+fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) -> Step {
     let mut next = shell.clone();
-    let runs = next
-        .sends
-        .values_mut()
-        .flat_map(BTreeMap::values_mut)
-        .chain(next.unplaced.values_mut().flatten());
-    for run in runs {
-        if run.send == send {
-            run.delivery = state;
+    let row = next
+        .pending
+        .get_mut(&to)
+        .and_then(|rows| {
+            rows.iter_mut()
+                .find(|row| row.ticket == ticket && row.failed.is_none())
+        })
+        .ok_or(Refusal::Unexpected)?;
+    row.failed = Some(fault);
+    match fault {
+        // The trust or the route of the contact changed: the list says how.
+        SendFault::Paused => Ok(next.reloading()),
+        // No room: the text goes back into the box, with the way out.
+        SendFault::ConversationFull | SendFault::HistoryFull => {
+            Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
+        }
+        SendFault::RecordsDidNotCheck
+        | SendFault::OwnAccount
+        | SendFault::OutboxFull
+        | SendFault::TooManyUnconfirmed
+        | SendFault::Unreachable
+        | SendFault::Refused
+        | SendFault::DeviceRemoved
+        | SendFault::NotSent
+        | SendFault::NotSaved
+        | SendFault::TooLong
+        | SendFault::Empty
+        | SendFault::Busy
+        | SendFault::Closed
+        | SendFault::Unclassified => Ok((next, ShellEffect::None)),
+    }
+}
+
+/// The read of the messages `rows` to `with`, which came into view while
+/// their state can still change: an event about one of them may have come
+/// before its line. No row, no read.
+pub(super) fn read_of(with: AccountKey, rows: Vec<RowKey>) -> ShellEffect {
+    if rows.is_empty() {
+        ShellEffect::None
+    } else {
+        ShellEffect::ReadDelivery { with, rows }
+    }
+}
+
+/// The own messages `rows` to `with` are now as told. A message that is not
+/// in view needs nothing: its page brings its state.
+fn told(shell: &Shell, with: AccountKey, rows: &[(RowKey, Told)]) -> Shell {
+    let Some(mut chat) = shell.chat().filter(|chat| chat.with == with).cloned() else {
+        return shell.clone();
+    };
+    for line in chat.lines.values_mut() {
+        if let Some((_, now)) = rows.iter().find(|(row, _)| *row == line.row) {
+            line.delivery = Some(line.delivery.map_or(*now, |last| last.newest(*now)));
         }
     }
-    for local in next.local.values_mut().flatten() {
-        if let Some((sent, delivery)) = local.delivery.as_mut()
-            && *sent == send
-        {
-            *delivery = state;
-        }
-    }
+    shell.with_chat(chat)
+}
+
+/// The own message `row` to `with` changed its state. It can be the newest one
+/// of its chat, whose row shows that state: the chats are read again.
+pub(super) fn changed(
+    shell: &Shell,
+    with: AccountKey,
+    row: RowKey,
+    now: Told,
+) -> (Shell, ShellEffect) {
+    let next = told(shell, with, &[(row, now)]);
+    let shown = next
+        .chats
+        .last(with)
+        .is_some_and(|last| last.direction == Direction::Sent);
+    let next = if shown { next.chats_due() } else { next };
     (next, ShellEffect::None)
 }
 
-/// The answer of `delivery` for `send`, read after the answer of the send: it
-/// catches a delivery event that came before that answer. A send that waits
-/// for a page to show its row asks for that page next.
-pub(super) fn delivery_read(
+/// The answer of `delivery` for messages to `with`. The own devices are read
+/// after it when it was asked by the page that opened the conversation.
+pub(super) fn read(
     shell: &Shell,
-    send: SendRef,
-    state: Option<Delivery>,
+    with: AccountKey,
+    rows: &[(RowKey, Told)],
 ) -> (Shell, ShellEffect) {
-    let (mut next, _) = match state {
-        Some(state) => delivery(shell, send, state),
-        None => (shell.clone(), ShellEffect::None),
-    };
-    let Some(mut chat) = next.chat().cloned() else {
+    let next = told(shell, with, rows);
+    let Some(mut chat) = next
+        .chat()
+        .filter(|chat| chat.with == with && chat.owed == Owed::Devices)
+        .cloned()
+    else {
         return (next, ShellEffect::None);
     };
-    let waits = next
-        .unplaced
-        .get(&chat.with)
-        .is_some_and(|runs| runs.iter().any(|run| run.send == send));
-    if !waits || chat.loading_newest {
-        return (next, ShellEffect::None);
-    }
-    chat.loading_newest = true;
-    let with = chat.with;
-    next = next.with_chat(chat);
-    (next, ShellEffect::LoadPage { with, older: None })
+    chat.owed = Owed::Nothing;
+    devices::ask(next.with_chat(chat))
 }

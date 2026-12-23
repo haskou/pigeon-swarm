@@ -5,11 +5,12 @@
 //! A name goes into a sentence only at the place of a [`Line::Named`]
 //! message, never by formatting a string.
 
-use super::{CLOSED, Line, PersonNotice};
+use super::{Line, PersonNotice};
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
-use crate::port::chat::{HistoryFault, NotDeliveredWhy, SendFault};
+use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault};
 use crate::text::history::full;
 use crate::text::shell::{chat, not_built, notice};
+use crate::text::{Key, NoArgs};
 
 /// Confirming a contact held by username.
 pub const HELD_CONFIRM: NotBuilt = NotBuilt {
@@ -20,24 +21,105 @@ pub const HELD_PROFILE: NotBuilt = NotBuilt {
     what: not_built::HELD_PROFILE,
 };
 
-/// "Delivered": a receipt from the contact, which nothing sends yet.
+/// "Delivered": the device of the contact confirmed the message, which the app
+/// does not show yet.
 pub const DELIVERED: NotBuilt = NotBuilt {
     what: not_built::DELIVERED,
 };
 
-/// The second line of a message that will not go out: why, where the
-/// reason says more than the first line. Not in the design.
+/// How loud the line under an own message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loudness {
+    /// Nothing to do.
+    Quiet,
+    /// The message may be missing somewhere.
+    Warn,
+    /// The message did not go.
+    Danger,
+}
+
+/// The words under an own message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeliveryWords {
+    /// The state.
+    pub line: Line,
+    /// What more there is to say, on a second line.
+    pub more: Option<Line>,
+    /// How loud both are.
+    pub loudness: Loudness,
+}
+
+impl DeliveryWords {
+    /// `line` alone, quiet.
+    const fn quiet(line: Line) -> Self {
+        Self {
+            line,
+            more: None,
+            loudness: Loudness::Quiet,
+        }
+    }
+}
+
+/// The words of each delivery state. None names a number of devices, a device
+/// or what the contact did. A copy that waits says that the app keeps trying
+/// only when it does (`app_retries`, see `Shell::app_retries`).
 #[must_use]
-pub const fn not_delivered_why(why: NotDeliveredWhy) -> Option<Line> {
+pub const fn delivery_words(state: Delivery, app_retries: bool) -> DeliveryWords {
+    match state {
+        Delivery::Waiting if app_retries => DeliveryWords::quiet(Line::Plain(chat::WAITING)),
+        Delivery::Waiting => DeliveryWords::quiet(Line::Plain(chat::WAITING_SHORT)),
+        Delivery::Sent => DeliveryWords::quiet(Line::Plain(chat::SENT)),
+        Delivery::Partly(Rest::Waiting) if app_retries => {
+            DeliveryWords::quiet(Line::Named(chat::PARTLY_WAITING))
+        }
+        Delivery::Partly(Rest::Waiting) => {
+            DeliveryWords::quiet(Line::Plain(chat::PARTLY_WAITING_SHORT))
+        }
+        Delivery::Partly(Rest::NoAnswer) => {
+            DeliveryWords::quiet(Line::Named(chat::PARTLY_NO_ANSWER))
+        }
+        Delivery::Partly(Rest::Lost) => DeliveryWords {
+            line: Line::Named(chat::PARTLY_LOST),
+            more: Some(Line::Named(chat::PARTLY_LOST_MORE)),
+            loudness: Loudness::Warn,
+        },
+        Delivery::NoAnswer => DeliveryWords::quiet(Line::Named(chat::NO_ANSWER)),
+        Delivery::NotKnown => DeliveryWords::quiet(Line::Plain(chat::NOT_KNOWN)),
+        Delivery::NotDelivered(why) => DeliveryWords {
+            line: Line::Named(chat::NOT_DELIVERED),
+            more: match why {
+                Some(why) => Some(not_delivered_why(why)),
+                None => None,
+            },
+            loudness: Loudness::Danger,
+        },
+    }
+}
+
+/// The short form of a delivery state, for the row of a chat: the same state,
+/// the same loudness, with no name and no promise that the app keeps trying.
+#[must_use]
+pub const fn short_words(state: Delivery) -> (Key<NoArgs>, Loudness) {
+    match state {
+        Delivery::Waiting => (chat::WAITING_SHORT, Loudness::Quiet),
+        Delivery::Sent => (chat::SENT, Loudness::Quiet),
+        Delivery::Partly(Rest::Waiting) => (chat::PARTLY_WAITING_SHORT, Loudness::Quiet),
+        Delivery::Partly(Rest::NoAnswer) => (chat::PARTLY_NO_ANSWER_SHORT, Loudness::Quiet),
+        Delivery::Partly(Rest::Lost) => (chat::PARTLY_LOST_SHORT, Loudness::Warn),
+        Delivery::NoAnswer => (chat::NO_ANSWER_SHORT, Loudness::Quiet),
+        Delivery::NotKnown => (chat::NOT_KNOWN_SHORT, Loudness::Quiet),
+        Delivery::NotDelivered(_) => (chat::NOT_DELIVERED_SHORT, Loudness::Danger),
+    }
+}
+
+/// Why a message will not go out.
+const fn not_delivered_why(why: NotDeliveredWhy) -> Line {
     match why {
-        NotDeliveredWhy::Unreachable => None,
-        NotDeliveredWhy::Expired => Some(Line::Plain(chat::WHY_EXPIRED)),
-        NotDeliveredWhy::Revoked => Some(Line::Named(chat::WHY_REVOKED)),
-        NotDeliveredWhy::DeviceNotActive => Some(Line::Plain(chat::WHY_DEVICE_NOT_ACTIVE)),
-        NotDeliveredWhy::ContactGone => Some(Line::Named(chat::WHY_CONTACT_GONE)),
-        NotDeliveredWhy::AccountSealed => Some(Line::Named(chat::WHY_ACCOUNT_SEALED)),
-        NotDeliveredWhy::Unacknowledged => Some(Line::Named(chat::WHY_UNACKNOWLEDGED)),
-        NotDeliveredWhy::HistoryGone => Some(Line::Plain(chat::WHY_HISTORY_GONE)),
+        NotDeliveredWhy::Expired => Line::Plain(chat::WHY_EXPIRED),
+        NotDeliveredWhy::ContactGone => Line::Named(chat::WHY_CONTACT_GONE),
+        NotDeliveredWhy::AccountSealed => Line::Named(chat::WHY_ACCOUNT_SEALED),
+        NotDeliveredWhy::Unacknowledged => Line::Named(chat::WHY_UNACKNOWLEDGED),
+        NotDeliveredWhy::HistoryGone => Line::Plain(chat::WHY_HISTORY_GONE),
     }
 }
 
@@ -66,8 +148,8 @@ pub const HELD_NOTE: PersonNotice = PersonNotice::new(
     Line::Named(chat::HELD_NOTE_TEXT),
 );
 
-/// Why a send was refused: each refusal with its own words. Not in the
-/// design, which draws no send refusal.
+/// Why a send did not go: each refusal with its own words, and the send whose
+/// answer never came. Not in the design, which draws no send refusal.
 #[must_use]
 pub const fn send_fault(fault: SendFault) -> Notice {
     match fault {
@@ -86,6 +168,9 @@ pub const fn send_fault(fault: SendFault) -> Notice {
         SendFault::OutboxFull => {
             Notice::warn(chat::SEND_OUTBOX_FULL_TITLE, chat::SEND_OUTBOX_FULL_TEXT)
         }
+        SendFault::TooManyUnconfirmed => {
+            Notice::warn(chat::SEND_UNCONFIRMED_TITLE, chat::NOTHING_WAS_SENT)
+        }
         SendFault::RecordsDidNotCheck => {
             Notice::danger(chat::SEND_RECORDS_TITLE, chat::NOTHING_WAS_SENT)
         }
@@ -98,7 +183,7 @@ pub const fn send_fault(fault: SendFault) -> Notice {
         SendFault::TooLong => Notice::warn(chat::SEND_TOO_LONG_TITLE, chat::SEND_TOO_LONG_TEXT),
         SendFault::Empty => Notice::warn(chat::SEND_EMPTY_TITLE, chat::SEND_EMPTY_TEXT),
         SendFault::Busy => Notice::warn(chat::SEND_BUSY_TITLE, chat::SEND_BUSY_TEXT),
-        SendFault::Closed => CLOSED,
+        SendFault::Closed => Notice::warn(chat::SEND_NOT_KNOWN_TITLE, chat::SEND_NOT_KNOWN_TEXT),
         SendFault::Unclassified => Notice::warn(chat::SEND_NOT_SENT_TITLE, notice::TRY_AGAIN_TEXT),
     }
 }

@@ -11,6 +11,15 @@
 //! - A read holds the gate of the loop, so a step that must not be overtaken
 //!   by a read (an add and its confirm, a send and its page read) can hold
 //!   it too.
+//! - A command of the person ends a quiet read at once (`commands`). The loop
+//!   then reads the inbox to empty with reads that wait for nothing and that no
+//!   command ends. So the inbox is read between any two quiet reads that were
+//!   ended, however fast the commands come. The ticks end no read.
+//! - The own node sees the time of every read, so a command moves none: the
+//!   read after one that a command ended starts when that one would have ended,
+//!   one window after it began, and so does the read after an empty inbox.
+//!   Commands run in the pauses. The retries keep to the same clock
+//!   (`Shared::next_read`).
 //! - A stored message is announced by its sender only: the history is the one
 //!   place a screen reads stored text from, so each row shows once and in
 //!   order. A message that could not be stored, and one from a sender this
@@ -18,9 +27,10 @@
 //! - The text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once.
 //! - When the account is gone (device removed, closed) the loop ends and tells
-//!   the ticks to stop; a new inbox that cannot open ends the loop only.
-//! - The quit stops the loop by aborting its task. A read that is cut parks its
-//!   message in the library; nothing is lost.
+//!   the ticks to stop. Any other error ends nothing: the loop reads again.
+//! - The quit stops the loop by aborting its task. A read that is cut, by the
+//!   quit or by a command, parks its message in the library, and the next read
+//!   gives it first; nothing is lost.
 //! - A message of the own account, named for a linked device, gives no event:
 //!   it is no contact.
 //! - No line is logged, and no text of an error is read.
@@ -28,12 +38,15 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{HandleError, InboxOutcome, NetworkId, NodeRoles};
+use pigeon_sdk::{AccountId, HandleError, InboxOutcome};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use super::account::Account;
+use super::commands::Commands;
 use super::mapping::{InboxError, inbox_error};
 use super::own_node;
+use super::retry::Outbox;
 use super::session::{SharedState, key_of};
 use super::timing::{
     BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW, next_backoff,
@@ -46,10 +59,6 @@ pub(super) struct Reading<A: Account> {
     pub(super) shared: SharedState<A>,
     /// The open account.
     pub(super) account: A,
-    /// The network of the inbox.
-    pub(super) network: NetworkId,
-    /// The node roles of the inbox.
-    pub(super) roles: NodeRoles,
     /// The inbox.
     pub(super) rid: A::Inbox,
     /// The gate each read holds.
@@ -101,68 +110,157 @@ enum After {
     Again,
     /// Pause this long, then read again.
     Pause(Duration),
-    /// Stop reading: this inbox cannot be read any more, the account is still
-    /// open.
-    Stop,
     /// Stop: the account is gone (device removed, account closed), so nothing
     /// else of the runtime has work left either.
     Gone,
 }
 
+/// What one read came to.
+enum Read {
+    /// The library gave a message or an error; the end of a quiet window is one.
+    Ended(Result<InboxOutcome, HandleError>),
+    /// A command of the person ended the quiet read, or runs already.
+    Cut,
+    /// A read that waits for nothing found the inbox empty.
+    Empty,
+    /// A read that waits for nothing could not read the mailbox.
+    MailboxFailed,
+    /// A read that waits for nothing had no answer for a whole window. That says
+    /// nothing about the node: a command that takes long goes before the read.
+    /// The quiet read that comes next tells whether the node answers.
+    Late,
+}
+
+impl<A: Outbox> Reading<A> {
+    /// Waits for a message for one window, or until a command of the person
+    /// runs. `asked` is set when the node is asked.
+    async fn quiet(&self, commands: &Commands, asked: &mut Instant) -> Read {
+        let _held = self.gate.lock().await;
+        if commands.any_runs() {
+            return Read::Cut;
+        }
+        *asked = Instant::now();
+        let read = self
+            .account
+            .receive(self.rid, RECEIVE_WINDOW, FALLBACK_POLL_INTERVAL);
+        tokio::select! {
+            biased;
+            read = read => Read::Ended(read),
+            () = commands.one_runs() => Read::Cut,
+        }
+    }
+
+    /// Reads the inbox once and waits for no message. No command ends this
+    /// read, so its time has an end of its own. `asked` is set as in
+    /// [`Self::quiet`].
+    async fn catch_up(&self, asked: &mut Instant) -> Read {
+        let _held = self.gate.lock().await;
+        *asked = Instant::now();
+        let read = async {
+            match self.account.poll(self.rid).await {
+                Ok(Some(outcome)) => Read::Ended(Ok(outcome)),
+                // A mailbox that could not be read gives no message either.
+                Ok(None) => match self.account.mailbox_failed(self.rid).await {
+                    Ok(false) => Read::Empty,
+                    Ok(true) => Read::MailboxFailed,
+                    Err(error) => Read::Ended(Err(error)),
+                },
+                Err(error) => Read::Ended(Err(error)),
+            }
+        };
+        tokio::time::timeout(RECEIVE_WINDOW, read)
+            .await
+            .unwrap_or(Read::Late)
+    }
+
+    /// Waits until the window of the read that began at `asked` is over, as
+    /// that read would have with no command. A retry that waits for the same
+    /// instant takes the gate first, as the one that waited behind that read
+    /// would have.
+    async fn rest_of_the_window(&self, asked: Instant) {
+        let next = asked + RECEIVE_WINDOW;
+        self.shared.borrow_mut().next_read = Some(next);
+        tokio::time::sleep_until(next).await;
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Reads the inbox until the account cannot be read any more, or until the
 /// quit aborts the task.
-pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
+pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
+    let commands = reading.shared.borrow().commands.clone();
     // The answer of the open told the UI that the link is up.
     let mut link = Link {
         told: LinkState::Connected,
         another: false,
     };
     let mut backoff = BACKOFF_START;
-    // A new inbox is opened once between two reads that worked: a node that
-    // forgets each new one is waited for, not asked again at once.
-    let mut republished = false;
-    // The library waits inside the read: on the notice while the stream is up,
-    // at the fallback interval while it is down.
+    // A quiet read was cut, and the inbox was not read to empty since.
+    let mut behind = false;
+    // When the last read asked the node.
+    let mut asked = Instant::now();
+    // The library waits inside a quiet read: on the notice while the stream is
+    // up, at the fallback interval while it is down.
     loop {
-        let read = {
-            let _held = reading.gate.lock().await;
-            reading
-                .account
-                .receive(reading.rid, RECEIVE_WINDOW, FALLBACK_POLL_INTERVAL)
-                .await
+        let catching_up = behind;
+        let read = if catching_up {
+            reading.catch_up(&mut asked).await
+        } else {
+            reading.quiet(&commands, &mut asked).await
         };
         let after = match read {
-            Ok(outcome) => {
-                backoff = BACKOFF_START;
-                republished = false;
-                link.answered(&reading.shared);
-                deliver(&reading, outcome).await;
+            Read::Cut => {
+                behind = true;
+                reading.rest_of_the_window(asked).await;
                 After::Again
             }
-            Err(error) => {
+            Read::Empty => {
+                behind = false;
+                backoff = BACKOFF_START;
+                link.answered(&reading.shared);
+                reading.rest_of_the_window(asked).await;
+                After::Again
+            }
+            Read::Late => {
+                behind = false;
+                reading.rest_of_the_window(asked).await;
+                After::Again
+            }
+            Read::MailboxFailed => {
+                behind = false;
+                on_error(
+                    &reading.shared,
+                    &mut link,
+                    &mut backoff,
+                    InboxError::Unreachable,
+                )
+            }
+            Read::Ended(Ok(outcome)) => {
+                backoff = BACKOFF_START;
+                link.answered(&reading.shared);
+                deliver(&reading.shared, &reading.account, reading.rid, outcome).await;
+                After::Again
+            }
+            Read::Ended(Err(error)) => {
+                behind = false;
                 link.failed(&reading.shared, &error);
-                match inbox_error(&error) {
-                    InboxError::UnknownReceiver if republished => {
-                        on_error(&mut reading, &mut link, &mut backoff, InboxError::Other).await
-                    }
-                    InboxError::UnknownReceiver => {
-                        republished = true;
-                        republish(&mut reading, &mut link).await
-                    }
-                    kind => {
-                        // A read that found the inbox empty found it known.
-                        if kind == InboxError::Idle {
-                            republished = false;
-                        }
-                        on_error(&mut reading, &mut link, &mut backoff, kind).await
-                    }
-                }
+                on_error(
+                    &reading.shared,
+                    &mut link,
+                    &mut backoff,
+                    inbox_error(&error),
+                )
             }
         };
         match after {
             After::Again => {}
-            After::Pause(pause) => tokio::time::sleep(pause).await,
-            After::Stop => return,
+            After::Pause(pause) => {
+                // A quiet read would have told the error at its end.
+                if catching_up {
+                    reading.rest_of_the_window(asked).await;
+                }
+                tokio::time::sleep(pause).await;
+            }
             After::Gone => {
                 if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
                     session.loop_ended = true;
@@ -174,8 +272,8 @@ pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
 }
 
 /// The step after a read that gave no message.
-async fn on_error<A: Account>(
-    reading: &mut Reading<A>,
+fn on_error<A: Account>(
+    shared: &SharedState<A>,
     link: &mut Link,
     backoff: &mut Duration,
     error: InboxError,
@@ -183,11 +281,11 @@ async fn on_error<A: Account>(
     match error {
         InboxError::Idle => {
             *backoff = BACKOFF_START;
-            link.answered(&reading.shared);
+            link.answered(shared);
             After::Again
         }
         InboxError::Unreachable => {
-            link.set(&reading.shared, LinkState::Unreachable);
+            link.set(shared, LinkState::Unreachable);
             let pause = *backoff;
             *backoff = next_backoff(pause);
             After::Pause(pause)
@@ -199,37 +297,14 @@ async fn on_error<A: Account>(
         }
         InboxError::Busy => After::Pause(BUSY_PAUSE),
         InboxError::DeviceRemoved => {
-            link.set(&reading.shared, LinkState::DeviceRemoved);
+            link.set(shared, LinkState::DeviceRemoved);
             After::Gone
         }
         InboxError::Closed => {
-            link.set(&reading.shared, LinkState::Closed);
+            link.set(shared, LinkState::Closed);
             After::Gone
         }
-        InboxError::UnknownReceiver => republish(reading, link).await,
     }
-}
-
-/// Opens a new inbox when the node no longer knows this one. An inbox that
-/// cannot open any more ends the loop: the account cannot be read.
-async fn republish<A: Account>(reading: &mut Reading<A>, link: &mut Link) -> After {
-    let opened = reading
-        .account
-        .publish_inbox(&reading.network, &reading.roles)
-        .await;
-    let rid = match opened {
-        Ok(rid) => rid,
-        Err(error) => {
-            link.failed(&reading.shared, &error);
-            link.set(&reading.shared, LinkState::Closed);
-            return After::Stop;
-        }
-    };
-    reading.rid = rid;
-    if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
-        session.rid = Some(rid);
-    }
-    After::Again
 }
 
 /// The text of a message as UTF-8, or `None` for bytes that are not (the
@@ -261,31 +336,47 @@ fn message_event(
     }
 }
 
-/// Turns one read into an event and tells the node it can let go of it.
-async fn deliver<A: Account>(reading: &Reading<A>, outcome: InboxOutcome) {
-    let event = match outcome {
+/// Has what a message queued, a confirmation for one, sent by the retries. Its
+/// sender is `from`, when it is a contact the library named.
+fn heard<A: Account>(shared: &SharedState<A>, from: Option<AccountId>) {
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.due.heard(from);
+    }
+}
+
+/// Turns one read into an event, has what it queued sent at the next tick, and
+/// tells the node it can let go of it.
+pub(super) async fn deliver<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
+    inbox: A::Inbox,
+    outcome: InboxOutcome,
+) {
+    let own = shared.borrow().session.as_ref().map(|session| session.own);
+    let (from, event) = match outcome {
         InboxOutcome::Message(text, sender) => {
-            let from = key_of(&sender.account_id());
-            let own = reading
-                .shared
-                .borrow()
-                .session
-                .as_ref()
-                .map(|session| session.own);
-            message_event(own, from, sender.history_error().is_none(), &text)
+            let from = sender.account_id();
+            let saved = sender.history_error().is_none();
+            let event = message_event(own, key_of(&from), saved, &text);
+            // The own account is no contact: nothing waits for it.
+            ((Some(key_of(&from)) != own).then_some(from), event)
         }
         InboxOutcome::UnconfirmedMessage(text) => {
-            text_of(&text).map(|text| ChatEvent::Unnamed { text })
+            (None, text_of(&text).map(|text| ChatEvent::Unnamed { text }))
         }
         // A grant-only message, or a blob of a linking: nothing to show.
-        InboxOutcome::Control | InboxOutcome::Linking(_) => return,
+        InboxOutcome::Control | InboxOutcome::Linking(_) => {
+            heard(shared, None);
+            return;
+        }
     };
+    heard(shared, from);
     if let Some(event) = event {
-        reading.shared.borrow().emit(event);
+        shared.borrow().emit(event);
     }
     // The node deletes the blob now instead of at the next read. A failure
     // changes nothing: the next read confirms it.
-    let _ = reading.account.confirm_delivered(reading.rid).await;
+    let _ = account.confirm_delivered(inbox).await;
 }
 
 #[cfg(test)]

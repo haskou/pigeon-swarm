@@ -8,12 +8,14 @@
 //! saved from a check that did not reach a node, and the only node that is
 //! saved is the one the person was shown.
 //!
-//! The same step serves an account the unlock opened: the library keeps no
-//! node, so an opened account asks for its node before the app takes it. Only
-//! what follows an accepted node and "Back" differ (see [`NodeFor`]).
+//! The same step serves an account the unlock opened that keeps no node, or
+//! whose node cannot be read: the person chooses one before the app takes the
+//! account, and saving it makes it the node of the account. A node the settings
+//! file lists is a start value of the field and no more. What follows an
+//! accepted node and "Back" differ (see [`NodeFor`]).
 
 use super::{Effect, Next, Protect, Refusal, Session, Stage, Step, Unlock, UnlockState, Welcome};
-use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode};
+use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode, SavedNode};
 
 /// Where a node form is, so an answer finds the screen that asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +193,11 @@ pub enum NodeFor {
     NewAccount,
     /// The account the unlock opened, which the backend holds open until the
     /// app takes it or the person goes back.
-    OpenedAccount,
+    OpenedAccount {
+        /// The account keeps a node that could not be read: the step says so.
+        /// Nothing is written before the person saves another one.
+        unreadable: bool,
+    },
 }
 
 impl NodeStep {
@@ -206,11 +212,23 @@ impl NodeStep {
         }
     }
 
-    /// The step for the account the unlock opened, with an empty field.
-    pub(super) const fn for_opened_account() -> Self {
+    /// The step for an account that keeps no node, with `listed`, the first
+    /// node of the settings file, in its field. The field gets the name and
+    /// port only: the file is no proof of an id, so the node that answers is
+    /// shown with its whole id.
+    pub(super) fn for_account_with_no_node(listed: Option<&SavedNode>) -> Self {
+        let entry = listed.map_or_else(String::new, |node| node.name_and_port().to_owned());
+        Self {
+            form: NodeForm::typing(NodeEntry::typed(entry)),
+            purpose: NodeFor::OpenedAccount { unreadable: false },
+        }
+    }
+
+    /// The step for an account whose node cannot be read, with an empty field.
+    pub(super) const fn for_account_with_unread_node() -> Self {
         Self {
             form: NodeForm::empty(),
-            purpose: NodeFor::OpenedAccount,
+            purpose: NodeFor::OpenedAccount { unreadable: true },
         }
     }
 }
@@ -267,7 +285,7 @@ fn back(state: &NodeStep, session: &Session) -> Next {
         NodeFor::NewAccount => Next::to(Stage::Welcome(Welcome::Idle), session),
         // The account is closed and the gate asks for the password again.
         // Nothing of the opened account is kept but the level it named.
-        NodeFor::OpenedAccount => {
+        NodeFor::OpenedAccount { .. } => {
             let gate = Unlock::fresh(session.tier());
             Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CloseUnlocked)
         }
@@ -283,7 +301,7 @@ fn accepted(purpose: NodeFor, session: &Session, node: &ReachedNode) -> Next {
     match purpose {
         NodeFor::NewAccount => Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
             .then(Effect::ReadOffer),
-        NodeFor::OpenedAccount => {
+        NodeFor::OpenedAccount { .. } => {
             let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
             Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))
         }

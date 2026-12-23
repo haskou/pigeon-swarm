@@ -75,7 +75,8 @@ impl KeptChats {
             .entry(account)
             .or_default()
             .push(text.as_text().to_owned());
-        let mut outcome = sent_at(1, u64::try_from(place).unwrap_or(0), text.as_text());
+        let place = u64::try_from(place).unwrap_or(0);
+        let mut outcome = sent_at(place, text.as_text());
         outcome.slice = self.page(account);
         Ok(outcome)
     }

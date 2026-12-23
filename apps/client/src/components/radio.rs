@@ -12,6 +12,8 @@ use crate::text::Message;
 
 /// One choice of the group `name`. `value` is what the submit carries for the
 /// group when this card is chosen; `chosen` marks the card that starts chosen.
+/// `required` makes the webview hold the submit back while no card of the group
+/// is chosen, and `disabled` takes the card out of the form while it is sent.
 #[component]
 pub fn RadioCard(
     name: &'static str,
@@ -19,6 +21,8 @@ pub fn RadioCard(
     title: Message,
     text: Message,
     #[props(default)] chosen: bool,
+    #[props(default)] required: bool,
+    #[props(default)] disabled: bool,
 ) -> Element {
     rsx! {
         label { class: "radio-card",
@@ -28,6 +32,8 @@ pub fn RadioCard(
                 name,
                 value,
                 initial_checked: chosen,
+                required,
+                disabled,
             }
             span { class: "radio-dot", "aria-hidden": "true" }
             span { class: "radio-words",

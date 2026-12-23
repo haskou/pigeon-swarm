@@ -135,7 +135,7 @@ fn a_text_that_cannot_go_back_stays_as_a_failed_row() {
     );
     assert_eq!(shell.composer(key(1)).phase, ComposerPhase::Ready);
     assert_eq!(shell.composer(key(1)).refill, None);
-    let rows = shell.pending_shown(key(1));
+    let rows = shell.pending_of(key(1));
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].failed, Some(SendFault::ConversationFull));
 }
@@ -170,7 +170,7 @@ fn a_refusal_does_not_overwrite_the_text_already_back_in_the_box() {
         ),
     );
     assert_eq!(shell.composer(key(1)).refill, Some(text("two")));
-    let rows = shell.pending_shown(key(1));
+    let rows = shell.pending_of(key(1));
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].text, text("one"));
     assert_eq!(rows[0].failed, Some(SendFault::ConversationFull));
@@ -185,7 +185,7 @@ fn a_refusal_that_is_not_about_room_keeps_its_failed_row() {
         answer("hola", Origin::Typed, ticket, Err(SendFault::NotSent)),
     );
     assert_eq!(shell.composer(key(1)).refill, None);
-    assert_eq!(shell.pending_shown(key(1)).len(), 1);
+    assert_eq!(shell.pending_of(key(1)).len(), 1);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn a_send_that_goes_through_takes_the_notice_away() {
     );
     moved(
         &mut shell,
-        answer("again", Origin::Typed, ticket, Ok(sent_at(1, 1, "again"))),
+        answer("again", Origin::Typed, ticket, Ok(sent_at(1, "again"))),
     );
     assert_eq!(shell.composer(key(1)).phase, ComposerPhase::Ready);
 }
@@ -233,6 +233,7 @@ fn only_a_refusal_for_room_is_a_full_history() {
     assert_eq!(Full::of(SendFault::HistoryFull), Some(Full::Device));
     assert_eq!(Full::of(SendFault::NotSaved), None);
     assert_eq!(Full::of(SendFault::OutboxFull), None);
+    assert_eq!(Full::of(SendFault::TooManyUnconfirmed), None);
 }
 
 #[test]

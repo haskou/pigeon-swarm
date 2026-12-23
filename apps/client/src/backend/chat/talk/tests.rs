@@ -1,28 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The parts of a send and of a page that need no account: where each row of
-//! a page sits, the one send at a time and the state kept between ticks.
-
-use std::collections::HashMap;
+//! a page sits, the one send at a time and what an error of a resend means.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use pigeon_sdk::HandleError;
+use pigeon_sdk::error::{SdkError, TransportError};
 use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
-use super::{
-    end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, page_size, places,
-    resend_done, resend_keys, row_of_send, stored_row, unsent,
-};
-use crate::backend::chat::session::{SendTrack, Shared, SharedState};
+use super::{not_resent, one_send, page_size, places, resent_of, send_in_turn, stored_as};
+use crate::backend::chat::account::Account;
+use crate::backend::chat::account::recording::account;
+use crate::backend::chat::removal::forget;
+use crate::backend::chat::removal::tests::Idle;
+use crate::backend::chat::retry::Resent;
+use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::settings::{LIMITS, LibrarySettings, parse};
 use crate::model::settings::Settings;
-use crate::port::chat::{
-    AccountKey, Delivery, Direction, HistoryPosition, HistorySlice, Line, MessageText,
-    NotDeliveredWhy, SendFault, SendRef,
-};
+use crate::port::chat::SendFault;
+use crate::port::doubles::chat::{key, row};
 
 #[test]
 fn the_rows_of_a_page_sit_from_the_place_the_page_returns() {
@@ -36,87 +35,12 @@ fn the_rows_of_a_page_sit_from_the_place_the_page_returns() {
 
 #[test]
 fn a_send_this_device_stored_is_never_answered_as_not_sent() {
-    // No device took a copy, but the history holds the message: it is a
-    // stored message that was not delivered, whatever a later read says.
-    assert_eq!(unsent(true), None);
+    // Whatever a later read says: the history holds the message.
+    assert_eq!(stored_as(Some(row(3)), true), Ok(row(3)));
     // Nothing was stored and no copy exists: nothing went out either.
-    assert_eq!(unsent(false), Some(SendFault::NotSent));
-}
-
-#[test]
-fn the_row_of_a_send_is_unknown_when_a_read_around_it_failed() {
-    let after = HistorySlice {
-        lines: vec![
-            line(2, Direction::Sent),
-            line(3, Direction::Received),
-            line(4, Direction::Sent),
-            line(5, Direction::Received),
-        ],
-        reset: false,
-    };
-    // Both reads answered: the newest own row from the old end on.
-    assert_eq!(
-        stored_row(Some(3), Some(&after)),
-        Some(HistoryPosition::new(4))
-    );
-    // The read before the send failed, or the one after it: no row is
-    // guessed, the shell finds it on its next page.
-    assert_eq!(stored_row(None, Some(&after)), None);
-    assert_eq!(stored_row(Some(3), None), None);
-    // No own row from the old end on.
-    assert_eq!(stored_row(Some(5), Some(&after)), None);
-}
-
-#[test]
-fn a_send_this_device_did_not_store_names_no_row_even_from_an_old_end() {
-    // The end kept for the contact is older than the row of the send before
-    // (its page read after the send failed): row 4 is the earlier send's.
-    let after = HistorySlice {
-        lines: vec![line(3, Direction::Received), line(4, Direction::Sent)],
-        reset: false,
-    };
-    // A copy went out but the history kept nothing: the row of the earlier
-    // send is never handed to this one.
-    assert_eq!(row_of_send(false, Some(3), Some(&after)), None);
-    // A send that stored its row: the newest own row from the end on.
-    assert_eq!(
-        row_of_send(true, Some(3), Some(&after)),
-        Some(HistoryPosition::new(4))
-    );
-}
-
-#[test]
-fn a_failed_read_after_a_send_forgets_the_end_kept_for_the_contact() {
-    let ada = AccountKey::new([1; 32]);
-    let bo = AccountKey::new([2; 32]);
-    let mut ends = HashMap::from([(ada, 3), (bo, 7)]);
-    let after = HistorySlice {
-        lines: vec![line(3, Direction::Received), line(4, Direction::Sent)],
-        reset: false,
-    };
-    // A read that answered keeps the end of its page.
-    keep_or_forget_end(&mut ends, ada, Some(&after));
-    assert_eq!(end_for_send(&ends, ada), Some(5));
-    // A read that failed: the end of the next send to the contact is read
-    // anew, never taken from before the send that just went.
-    keep_or_forget_end(&mut ends, ada, None);
-    assert_eq!(end_for_send(&ends, ada), None);
-    assert_eq!(end_for_send(&ends, bo), Some(7));
-}
-
-#[test]
-fn a_contact_is_due_for_a_resend_from_the_try_of_a_send_until_a_resend_went() {
-    let ada = AccountKey::new([1; 32]);
-    let mut due = HashSet::new();
-    // Marked before the send is tried: a send that fails still has the
-    // copies an earlier run queued sent again on the next tick.
-    mark_due(&mut due, ada);
-    assert_eq!(resend_keys(&std::collections::HashMap::new(), &due), [ada]);
-    // A resend that failed keeps it due; one that went clears it.
-    resend_done(&mut due, ada, false);
-    assert!(due.contains(&ada));
-    resend_done(&mut due, ada, true);
-    assert!(due.is_empty());
+    assert_eq!(stored_as(None, false), Err(SendFault::NotSent));
+    // Copies with no stored text: they may have gone out.
+    assert_eq!(stored_as(None, true), Err(SendFault::NotSaved));
 }
 
 /// What the double of the inbox loop and the send did, in order.
@@ -191,71 +115,103 @@ fn no_read_of_the_inbox_runs_between_a_send_and_the_page_reads_after_it() {
     }
 }
 
-/// A send of this run to `byte`, now `folded`.
-fn track(byte: u8, folded: Delivery) -> SendTrack {
-    SendTrack {
-        account: AccountKey::new([byte; 32]),
-        copies: Vec::new(),
-        folded,
-        settled: false,
+#[test]
+fn a_send_that_waited_behind_a_deletion_sends_nothing() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime for the test");
+    for (deleted, went) in [
+        (key(1), Err(SendFault::Unclassified)),
+        // The control: the deletion of another contact stops nothing.
+        (key(2), Ok(())),
+    ] {
+        let shared: SharedState<Idle> = shared_with("");
+        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+        session.rid = Some(0);
+        session.accounts.hold(key(1), account(1));
+        session.accounts.hold(key(2), account(2));
+        let (lock, gate) = (Rc::clone(&session.send_lock), Rc::clone(&session.loop_gate));
+        shared.borrow_mut().session = Some(session);
+        let sends = RefCell::new(0);
+        let answer = LocalSet::new().block_on(&runtime, async {
+            // A send that hangs on its node holds the turn.
+            let held = lock.lock().await;
+            // The person deletes a contact: the deletion waits.
+            let deletion = spawn_local({
+                let (shared, lock, gate) = (Rc::clone(&shared), Rc::clone(&lock), gate);
+                async move {
+                    one_send(&lock, &gate, async {
+                        if let Some(session) = shared.borrow_mut().session.as_mut() {
+                            forget(session, deleted);
+                        }
+                    })
+                    .await;
+                }
+            });
+            tokio::task::yield_now().await;
+            // The send to the contact, still held now, waits behind it.
+            let send = send_in_turn(&shared, key(1), async |_| {
+                *sends.borrow_mut() += 1;
+                Ok(())
+            });
+            let release = async {
+                tokio::task::yield_now().await;
+                drop(held);
+            };
+            let (answer, ()) = tokio::join!(send, release);
+            deletion.await.expect("the deletion ended");
+            answer
+        });
+        assert_eq!(answer, went);
+        assert_eq!(*sends.borrow(), i32::from(went.is_ok()));
     }
 }
 
 #[test]
-fn the_tick_resends_every_contact_with_a_copy_no_node_took() {
-    let ada = AccountKey::new([1; 32]);
-    let bo = AccountKey::new([2; 32]);
-    let cy = AccountKey::new([3; 32]);
-    let sends = std::collections::HashMap::from([
-        // A send of this run whose copy no node took yet: it goes again.
-        (SendRef::new(0), track(1, Delivery::Waiting)),
-        (SendRef::new(1), track(1, Delivery::Waiting)),
-        // Final sends need nothing.
-        (SendRef::new(2), track(2, Delivery::Sent)),
+fn a_report_keeps_the_contact_due_until_nothing_is_left_and_no_copy_waits_for_the_inbox() {
+    let later = Some(SystemTime::UNIX_EPOCH + Duration::from_mins(5));
+    for next in [None, later] {
+        // A copy that waits for the inbox counts before all the rest.
+        assert_eq!(resent_of(1, true, next), Resent::InboxFirst(next));
+        assert_eq!(resent_of(2, false, next), Resent::InboxFirst(next));
+        assert_eq!(resent_of(0, true, next), Resent::Nothing);
+        assert_eq!(resent_of(0, false, next), Resent::Left(next));
+    }
+}
+
+#[test]
+fn an_error_of_a_resend_says_whether_the_contact_is_tried_soon_later_or_not_again() {
+    for (error, resent) in [
         (
-            SendRef::new(3),
-            track(3, Delivery::NotDelivered(NotDeliveredWhy::Expired)),
+            HandleError::Sdk(SdkError::Transport(TransportError::TimedOut)),
+            Resent::Later,
         ),
-    ]);
-    assert_eq!(resend_keys(&sends, &HashSet::new()), [ada]);
-    // A contact written to in this run may hold copies an earlier run
-    // queued, which the outbox of the library keeps and no send of this run
-    // follows: the next tick sends them again, as the send did before.
-    let due = HashSet::from([cy, bo]);
-    assert_eq!(resend_keys(&sends, &due), [ada, bo, cy]);
-    assert_eq!(
-        resend_keys(&std::collections::HashMap::new(), &HashSet::new()),
-        []
-    );
-}
-
-#[test]
-fn the_end_of_a_newest_page_is_the_place_after_its_newest_row() {
-    let page = HistorySlice {
-        lines: vec![line(4, Direction::Received), line(5, Direction::Sent)],
-        reset: false,
-    };
-    assert_eq!(end_of_slice(&page), 6);
-    // An empty history ends at 0.
-    assert_eq!(end_of_slice(&HistorySlice::default()), 0);
-}
-
-/// A line at `place` written by `direction`.
-fn line(place: u64, direction: Direction) -> Line {
-    Line {
-        at: HistoryPosition::new(place),
-        direction,
-        time_ms: 0,
-        text: MessageText::new(String::new()),
+        (HandleError::Busy, Resent::Later),
+        (HandleError::Closed, Resent::Later),
+        (HandleError::ReceiverLimit, Resent::Refused),
+        (
+            HandleError::Sdk(SdkError::OwnDeviceRemoved),
+            Resent::DeviceRemoved,
+        ),
+        (HandleError::Sdk(SdkError::ProfileNotAContact), Resent::Gone),
+        (HandleError::Sdk(SdkError::UnknownContact), Resent::Gone),
+    ] {
+        assert_eq!(not_resent(&error), resent, "{error:?}");
     }
+}
+
+/// A runtime that holds no account, with the settings file `text`.
+fn shared_with<A: Account>(text: &str) -> SharedState<A> {
+    let settings = parse(text.as_bytes()).expect("the file is valid");
+    let library = LibrarySettings::of(&settings).expect("the library takes it");
+    let (events, _read) = tokio::sync::mpsc::unbounded_channel();
+    Shared::new(events, library)
 }
 
 /// The page size the runtime hands to the library when the file has `text`.
 fn page_rows_of(text: &str) -> usize {
-    let settings = parse(text.as_bytes()).expect("the file is valid");
-    let library = LibrarySettings::of(&settings).expect("the library takes it");
-    let (events, _read) = tokio::sync::mpsc::unbounded_channel();
-    let shared: SharedState = Shared::new(events, library);
+    let shared: SharedState = shared_with(text);
     page_size(&shared).rows()
 }
 

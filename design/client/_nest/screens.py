@@ -727,7 +727,7 @@ def delivery(kind, why=None):
         line = T("Not delivered. Alice may not have it.", "label", "danger")
         words = F("Words", line, T(why, "label", "text/3"), d="v", gap=2) if why else line
         return F("Delivery: not delivered", IC("alert", 14, "danger"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
-    words, glyph, color = {"queued": ("Waiting to send. It goes out as soon as a node is reachable.", "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
+    words, glyph, color = {"queued": ("Waiting to send. Pigeon Swarm keeps trying while it is open.", "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
                            "sent": ("Sent", "check", "text/3"), "delivered": ("Delivered", "check", "teal")}[kind]
     return F(f"Delivery: {kind}", IC(glyph, 13, color), T(words, "label", color), gap=6, cross="center")
 

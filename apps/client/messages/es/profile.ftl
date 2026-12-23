@@ -28,9 +28,12 @@ profile-picture-change = Cambiar imagen
 profile-picture-remove = Quitar imagen
 profile-banner-change = Cambiar banner
 profile-username-change = Cambiar nombre de usuario
+profile-display-name-limit-help = Caben { $count } letras sencillas o dígitos. Las letras con tilde, la ñ, otros alfabetos y los emoji ocupan más, así que caben menos.
+profile-bio-limit-help = Hasta { $count } caracteres. Un salto de línea cuenta como uno, y algunos emoji cuentan como varios.
+profile-not-confirmed-title = Puede que tu último cambio no esté publicado
+profile-not-confirmed-text = Lo que ves aquí está guardado en este dispositivo, pero tu nodo no lo ha confirmado. Puede que otras personas aún vean tu perfil anterior, o ninguno. Para enviarlo otra vez, elige Editar perfil y después Guardar. No hace falta que cambies nada.
 
 ## Lo que dice cada marcador del perfil que aún no está hecho
 
 profile-not-built-choose-picture = Elegir, cambiar y quitar una imagen
 profile-not-built-received-picture = Mostrar la imagen de un perfil
-profile-not-built-change-username = Cambiar tu nombre de usuario

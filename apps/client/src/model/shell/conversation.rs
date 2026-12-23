@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 
 use super::add::AddPhase;
 use super::contacts::heard_from;
+use super::delivery::read_of;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step, devices};
 use crate::port::chat::{
-    AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
-    Line, MessageText, SendRef, Trust,
+    AccountKey, ContactLine, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
+    MessageText, RowKey, Told, Trust,
 };
 
 /// One conversation.
@@ -34,17 +35,25 @@ pub struct Conversation {
     pub fault: Option<HistoryFault>,
     /// A send of this conversation went ahead to keys that changed.
     pub warned: bool,
+    /// What is read after the delivery states of its first page.
+    pub owed: Owed,
 }
 
-/// A message this device could not store: shown for this session only.
+/// A read that waits for the one in flight: one step asks the port once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owed {
+    /// None.
+    Nothing,
+    /// The devices of this account.
+    Devices,
+}
+
+/// A message of the contact this device could not store: shown for this
+/// session only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalLine {
-    /// Who wrote it.
-    pub direction: Direction,
     /// The text.
     pub text: MessageText,
-    /// For an own message: the send and where it is.
-    pub delivery: Option<(SendRef, Delivery)>,
 }
 
 /// What was deleted, and so what the shell forgets of its chat.
@@ -78,6 +87,7 @@ impl Conversation {
             loading_older: false,
             fault: None,
             warned: false,
+            owed: Owed::Nothing,
         }
     }
 
@@ -118,26 +128,78 @@ impl Conversation {
         !self.lines.is_empty() || (!self.loading_newest && self.fault.is_none())
     }
 
-    /// The newest own message read.
-    pub(super) fn newest_own(&self) -> Option<HistoryPosition> {
-        self.lines
-            .values()
-            .rev()
-            .find(|line| line.direction == Direction::Sent)
-            .map(|line| line.at)
+    /// The message with the key `row`, when it is read.
+    pub(super) fn line(&self, row: RowKey) -> Option<&Line> {
+        self.lines.values().find(|line| line.row == row)
     }
 
-    /// This conversation with the lines of `slice`. A reset slice replaces
-    /// the lines: the places read before no longer hold.
-    pub(super) fn with_slice(mut self, slice: HistorySlice) -> Self {
+    /// This conversation while the page before its oldest message is read, and
+    /// where that page ends. Refused while one is read, or without older
+    /// messages.
+    pub(in crate::model) fn asking_older(&self) -> Result<(Self, HistoryPosition), Refusal> {
+        if self.loading_older {
+            return Err(Refusal::Busy);
+        }
+        let older = self.older().ok_or(Refusal::Unexpected)?;
+        let next = Self {
+            loading_older: true,
+            ..self.clone()
+        };
+        Ok((next, older))
+    }
+
+    /// This conversation with the answer of the page asked with `older`, and
+    /// the own messages of [`Conversation::take_slice`].
+    pub(in crate::model) fn answered(
+        &self,
+        older: Option<HistoryPosition>,
+        answer: Result<HistorySlice, HistoryFault>,
+    ) -> (Self, Vec<RowKey>) {
+        let mut next = self.clone();
+        if older.is_some() {
+            next.loading_older = false;
+        } else {
+            next.loading_newest = false;
+        }
+        let open = match answer {
+            Ok(slice) => {
+                next.fault = None;
+                next.take_slice(slice)
+            }
+            Err(fault) => {
+                next.fault = Some(fault);
+                Vec::new()
+            }
+        };
+        (next, open)
+    }
+
+    /// Takes the lines of `slice`. A reset slice replaces the lines: the
+    /// places read before no longer hold. A message read before keeps its
+    /// newer delivery state. Gives the own messages that were not read before
+    /// and whose state can still change.
+    pub(super) fn take_slice(&mut self, slice: HistorySlice) -> Vec<RowKey> {
+        let last: BTreeMap<RowKey, Told> = self
+            .lines
+            .values()
+            .filter_map(|line| Some((line.row, line.delivery?)))
+            .collect();
         if slice.reset {
             self.lines.clear();
             self.loading_older = false;
         }
-        for line in slice.lines {
+        let mut open = Vec::new();
+        for mut line in slice.lines {
+            if let Some(now) = line.delivery {
+                if let Some(last) = last.get(&line.row) {
+                    line.delivery = Some(last.newest(now));
+                } else if now.open {
+                    open.push(line.row);
+                }
+            }
             self.lines.insert(line.at, line);
         }
-        self
+        open
     }
 }
 
@@ -158,10 +220,7 @@ impl Shell {
             .lines
             .values()
             .any(|line| line.direction == Direction::Received)
-            || self
-                .local_of(chat.with)
-                .iter()
-                .any(|line| line.direction == Direction::Received);
+            || !self.local_of(chat.with).is_empty();
         held && chat.read_newest() && chat.older().is_none() && !heard
     }
 
@@ -183,14 +242,13 @@ impl Shell {
     }
 
     /// Forgets what the shell kept of the chat with `with`: the one place that
-    /// says what goes with a deletion. The sends of this run and the lines of
-    /// this session go with either. The typed text, in the box or on a pending
-    /// row, goes with the contact only: it is not a part of the history. A
-    /// deleted history leaves this chat marked as the one just deleted; a
-    /// deleted contact clears that mark when it names this chat.
+    /// says what goes with a deletion. The marks of the messages sent again and
+    /// the lines of this session go with either. The typed text, in the box or
+    /// on a pending row, goes with the contact only: it is not a part of the
+    /// history. A deleted history leaves this chat marked as the one just
+    /// deleted; a deleted contact clears that mark when it names this chat.
     pub(super) fn forget_chat(&mut self, with: AccountKey, scope: Forget) {
-        self.sends.remove(&with);
-        self.unplaced.remove(&with);
+        self.sent_again.remove(&with);
         self.local.remove(&with);
         match scope {
             Forget::Contact => {
@@ -207,11 +265,12 @@ impl Shell {
     /// `true` while a dialog is open over the shell: the add flow, the
     /// deletion of a history or of a contact, the alias of a contact, or a
     /// dialog of the settings ([`super::KeepPage::dialog_open`]): the
-    /// confirmation of the retention or the question about a new node.
+    /// confirmation of the retention, the question about a new node or a dialog
+    /// of the own username.
     #[must_use]
     pub const fn dialog_open(&self) -> bool {
         let in_settings = match &self.settings {
-            Some(settings) => settings.dialog_open(&self.nodes),
+            Some(settings) => settings.dialog_open(&self.nodes, &self.username),
             None => false,
         };
         self.add.is_some()
@@ -303,15 +362,8 @@ pub(super) fn details(shell: &Shell) -> Step {
 /// "Show older messages".
 pub(super) fn older(shell: &Shell) -> Step {
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
-    if chat.loading_older {
-        return Err(Refusal::Busy);
-    }
-    let older = chat.older().ok_or(Refusal::Unexpected)?;
+    let (next, older) = chat.asking_older()?;
     let with = chat.with;
-    let next = Conversation {
-        loading_older: true,
-        ..chat.clone()
-    };
     Ok((
         shell.with_chat(next),
         ShellEffect::LoadPage {
@@ -322,9 +374,10 @@ pub(super) fn older(shell: &Shell) -> Step {
 }
 
 /// The answer of `page` for `with`, asked with `older`. Only the open
-/// conversation of `with` takes it. The own devices are read after the first
-/// page of a conversation that opened, and after each newest page that comes
-/// to one that shows no message yet.
+/// conversation of `with` takes it. The state of each own message it brings
+/// into view that can still change is read once more. The own devices are read
+/// after the first page of a conversation that opened, and after each newest
+/// page that comes to one that shows no message yet.
 pub(super) fn page_loaded(
     shell: &Shell,
     with: AccountKey,
@@ -336,36 +389,21 @@ pub(super) fn page_loaded(
         .filter(|chat| chat.with == with)
         .ok_or(Refusal::Unexpected)?;
     let first = older.is_none() && !chat.read_newest();
-    let mut next = chat.clone();
-    if older.is_some() {
-        next.loading_older = false;
-    } else {
-        next.loading_newest = false;
+    let (mut next, open) = chat.answered(older, answer);
+    if first && open.is_empty() {
+        return Ok(devices::ask(shell.with_chat(next)));
     }
-    let mut shell = shell.clone();
-    match answer {
-        Ok(slice) => {
-            if slice.reset {
-                shell.sends.remove(&with);
-            }
-            next.fault = None;
-            next = next.with_slice(slice);
-            if older.is_none() {
-                shell.place_unplaced(&next);
-            }
-        }
-        Err(fault) => next.fault = Some(fault),
-    }
-    let shell = shell.with_chat(next);
     if first {
-        return Ok(devices::ask(shell));
+        next.owed = Owed::Devices;
     }
-    Ok((shell, ShellEffect::None))
+    Ok((shell.with_chat(next), read_of(with, open)))
 }
 
 /// A message of `from` was stored: the open conversation of `from` reads
-/// its newest page again; a sender the list does not hold reads the list.
+/// its newest page again; a sender the list does not hold reads the contacts.
+/// The chats are read after either.
 pub(super) fn received(shell: &Shell, from: AccountKey) -> (Shell, ShellEffect) {
+    let shell = &shell.clone().chats_due();
     if let Some(chat) = shell.chat().filter(|chat| chat.with == from) {
         let next = Conversation {
             loading_newest: true,
@@ -391,13 +429,6 @@ pub(super) fn received_not_saved(
     from: AccountKey,
     text: MessageText,
 ) -> (Shell, ShellEffect) {
-    let next = shell.clone().with_local(
-        from,
-        LocalLine {
-            direction: Direction::Received,
-            text,
-            delivery: None,
-        },
-    );
+    let next = shell.clone().with_local(from, LocalLine { text });
     heard_from(&next, from)
 }

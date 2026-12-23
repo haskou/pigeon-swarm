@@ -7,13 +7,13 @@ use crate::model::first_run::{
     Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Problem, Refusal, Session, Stage, Unlock,
     UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
-use crate::port::doubles::{account_number, node_address};
+use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
-    MemorySize, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    AccountNode, MemorySize, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
 };
 
 /// The gate in `state`, for a key file that names no level.
-fn gate(state: UnlockState) -> Stage {
+pub(super) fn gate(state: UnlockState) -> Stage {
     Stage::Unlock(Unlock {
         tier: None,
         state,
@@ -22,7 +22,7 @@ fn gate(state: UnlockState) -> Stage {
 }
 
 /// The state of the gate of `flow`.
-fn state_of(flow: &FirstRun) -> UnlockState {
+pub(super) fn state_of(flow: &FirstRun) -> UnlockState {
     let Stage::Unlock(unlock) = flow.stage() else {
         panic!("not on the unlock gate: {:?}", flow.stage())
     };
@@ -33,11 +33,18 @@ fn state_of(flow: &FirstRun) -> UnlockState {
 const NEEDED: MemorySize = MemorySize::bytes(1_000_000_000);
 const AVAILABLE: MemorySize = MemorySize::bytes(300_000_000);
 
-/// The answer of a good unlock.
+/// The answer of a good unlock of an account that keeps no node, in a profile
+/// whose settings file lists none.
 fn unlocked(tier: Tier) -> Unlocked {
+    unlocked_with(tier, AccountNode::None { listed: None })
+}
+
+/// The answer of a good unlock of an account with the node `node`.
+pub(super) fn unlocked_with(tier: Tier, node: AccountNode) -> Unlocked {
     Unlocked {
         account_number: account_number(NUMBER),
         tier,
+        node,
     }
 }
 
@@ -115,23 +122,30 @@ fn a_submit_replaces_the_form_whatever_comes_of_it() {
     }
 }
 
-/// The node step for the account the unlock opened, as it first shows.
+/// The node step for the account the unlock opened, as it first shows with no
+/// node to start from.
 fn node_step_of_the_opened_account() -> Stage {
+    node_step("", false)
+}
+
+/// The node step for the account the unlock opened, with `text` in its field.
+/// `unreadable` says that the account keeps a node that was not read.
+fn node_step(text: &str, unreadable: bool) -> Stage {
     Stage::Node(NodeStep {
-        form: node_form("", None),
-        purpose: NodeFor::OpenedAccount,
+        form: node_form(text, None),
+        purpose: NodeFor::OpenedAccount { unreadable },
     })
 }
 
 #[test]
-fn a_good_password_opens_the_account_and_asks_for_its_node() {
+fn a_good_password_on_an_account_with_no_node_anywhere_asks_for_one_in_an_empty_field() {
     for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
         let mut flow = flow(gate(UnlockState::Unlocking));
         let effect = moved(
             &mut flow,
             Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
         );
-        // No hand-over yet: the library keeps no node.
+        // No hand-over yet: the account keeps no node.
         assert_eq!(effect, Effect::None);
         assert_eq!(flow.stage(), &node_step_of_the_opened_account());
         assert_eq!(flow.session().tier(), Some(tier));
@@ -145,8 +159,8 @@ fn a_good_password_opens_the_account_and_asks_for_its_node() {
 }
 
 /// The flow after a lock, at the unlock gate the launch check leads to.
-fn after_a_lock(draft_dropped: bool) -> FirstRun {
-    let mut flow = FirstRun::after_lock(Some(node_address(NODE)), LockNote { draft_dropped });
+pub(super) fn after_a_lock(draft_dropped: bool) -> FirstRun {
+    let mut flow = FirstRun::after_lock(LockNote { draft_dropped });
     assert_eq!(
         moved(&mut flow, Event::Welcome(WelcomeEvent::Launched)),
         Effect::CheckStart
@@ -190,44 +204,71 @@ fn a_gate_that_no_lock_led_to_has_no_note() {
     );
 }
 
-#[test]
-fn a_good_password_after_a_lock_goes_straight_to_the_app_on_the_node_of_the_locked_window() {
-    for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
-        let mut flow = after_a_lock(false);
+/// The flow after a start and the one after a lock, each while the password is
+/// checked: the two ways to an unlock, which must not differ.
+pub(super) fn after_a_start_and_after_a_lock() -> [(&'static str, FirstRun); 2] {
+    let start = flow(gate(UnlockState::Form { problem: None }));
+    [("a start", start), ("a lock", after_a_lock(false))].map(|(way, mut flow)| {
         moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
-        let effect = moved(
-            &mut flow,
-            Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
-        );
-        // No node step: the hand-over starts on the node the window had.
-        assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
-        assert_eq!(state_of(&flow), UnlockState::Opening);
-        assert_eq!(flow.session().node(), Some(&node_address(NODE)));
-        assert_eq!(flow.session().tier(), Some(tier));
-        let effect = moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Ok(()))));
-        assert_eq!(effect, Effect::None);
-        assert!(flow.is_finished());
+        (way, flow)
+    })
+}
+
+/// The effect of the good unlock of `flow` that answers with `node`.
+fn opened_with(flow: &mut FirstRun, tier: Tier, node: AccountNode) -> Effect {
+    moved(
+        flow,
+        Event::Unlock(UnlockEvent::Answered(Ok(unlocked_with(tier, node)))),
+    )
+}
+
+#[test]
+fn after_a_start_and_after_a_lock_the_account_opens_on_the_node_it_keeps_and_asks_nothing() {
+    for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
+        for (way, mut flow) in after_a_start_and_after_a_lock() {
+            let effect = opened_with(&mut flow, tier, AccountNode::Kept(saved_node(NODE)));
+            // No node step: the hand-over starts on the node of the account.
+            assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)), "{way}");
+            assert_eq!(state_of(&flow), UnlockState::Opening, "{way}");
+            assert_eq!(flow.session().node(), Some(&node_address(NODE)), "{way}");
+            assert_eq!(flow.session().tier(), Some(tier), "{way}");
+            let effect = moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Ok(()))));
+            assert_eq!(effect, Effect::None, "{way}");
+            assert!(flow.is_finished(), "{way}");
+        }
     }
 }
 
 #[test]
-fn a_lock_of_a_window_with_no_node_leaves_the_node_step_after_the_unlock() {
-    let mut flow = FirstRun::after_lock(
-        None,
-        LockNote {
-            draft_dropped: false,
-        },
-    );
-    moved(&mut flow, Event::Welcome(WelcomeEvent::Launched));
-    let start = ProfileStart::ProfileExists { tier: None };
-    moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
-    moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
-    let effect = moved(
-        &mut flow,
-        Event::Unlock(UnlockEvent::Answered(Ok(unlocked(Tier::SystemLogin)))),
-    );
-    assert_eq!(effect, Effect::None);
-    assert_eq!(flow.stage(), &node_step_of_the_opened_account());
+fn with_no_node_kept_the_first_listed_one_is_in_the_field_and_is_used_only_after_two_presses() {
+    let listed = AccountNode::None {
+        listed: Some(saved_node(NODE)),
+    };
+    for (way, mut flow) in after_a_start_and_after_a_lock() {
+        let effect = opened_with(&mut flow, Tier::SystemLogin, listed.clone());
+        // Nothing is asked or used by itself, and the name and port in the
+        // field name no id: the node that answers shows its whole id.
+        assert_eq!(effect, Effect::None, "{way}");
+        assert_eq!(
+            flow.stage(),
+            &node_step(saved_node(NODE).name_and_port(), false),
+            "{way}"
+        );
+        assert_eq!(flow.session().node(), None, "{way}");
+        // `take_node` sends the field, uses the node that answered and saves it.
+        let effect = take_node(&mut flow, NODE);
+        assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)), "{way}");
+    }
+}
+
+#[test]
+fn a_kept_node_that_cannot_be_read_is_said_and_no_listed_node_takes_its_place() {
+    for (way, mut flow) in after_a_start_and_after_a_lock() {
+        let effect = opened_with(&mut flow, Tier::SystemLogin, AccountNode::Unreadable);
+        assert_eq!(effect, Effect::None, "{way}");
+        assert_eq!(flow.stage(), &node_step("", true), "{way}");
+        assert_eq!(flow.session().node(), None, "{way}");
+    }
 }
 
 #[test]
@@ -377,7 +418,14 @@ fn each_fault_leads_to_its_own_state() {
 fn an_answer_nobody_waits_for_is_refused() {
     for state in unlock_states() {
         for event in unlock_events() {
-            let answer = matches!(event, Event::Unlock(UnlockEvent::Answered(_)));
+            let answer = matches!(
+                event,
+                Event::Unlock(
+                    UnlockEvent::Answered(_)
+                        | UnlockEvent::FoundRemoved(_)
+                        | UnlockEvent::StateNotRead(_)
+                )
+            );
             let opened = matches!(event, Event::Unlock(UnlockEvent::AppOpened(_)));
             if !(answer || opened) {
                 continue;
@@ -389,8 +437,9 @@ fn an_answer_nobody_waits_for_is_refused() {
                         | UnlockState::UnlockingAnyway
                         | UnlockState::Improving
                         | UnlockState::ImprovingAnyway
+                        | UnlockState::ReadingState
                 ))
-                || (opened && state == UnlockState::Opening);
+                || (opened && matches!(state, UnlockState::Opening | UnlockState::OpeningToRead));
             if !waits {
                 let mut flow = flow(gate(state));
                 assert_eq!(
@@ -425,7 +474,8 @@ fn retry_and_try_again_lead_back_to_an_empty_form_and_send_nothing() {
         assert_eq!(flow.forms(), before);
     }
     for state in unlock_states() {
-        if retrying.contains(&state) {
+        // The state of this device is read again, with no form.
+        if retrying.contains(&state) || state == UnlockState::StateNotRead {
             continue;
         }
         let mut flow = flow(gate(state));
@@ -708,6 +758,10 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
                 | UnlockState::Opening
                 | UnlockState::HandOverFailed
                 | UnlockState::Opened
+                | UnlockState::StateNotRead
+                | UnlockState::ReadingState
+                | UnlockState::OpeningToRead
+                | UnlockState::OpenedToRead
         );
         assert_eq!(offers_restore(state), expected, "{state:?}");
     }

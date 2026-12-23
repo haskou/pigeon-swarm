@@ -18,10 +18,10 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, Findability, GroupCheck, LowerTierChoice, MemorySize, NamesFault,
-    NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unlocked,
-    Unsendable,
+    AccountNode, AfterPublish, CreateFault, Findability, GroupCheck, HeldAccount, LowerTierChoice,
+    MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal,
+    PublishFailure, PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished,
+    UnlockFault, Unlocked, Unsendable,
 };
 use crate::secret::{AnswerShape, PasswordVerdict};
 
@@ -80,7 +80,7 @@ fn early_stages() -> Vec<Stage> {
         }),
         Stage::Node(NodeStep {
             form: node_form(NODE, Some(NodeRefusal::Malformed)),
-            purpose: NodeFor::OpenedAccount,
+            purpose: NodeFor::OpenedAccount { unreadable: false },
         }),
         Stage::Node(NodeStep {
             form: NodeForm {
@@ -101,7 +101,7 @@ fn early_stages() -> Vec<Stage> {
                 entry: NodeEntry::typed(NODE.to_owned()),
                 phase: NodePhase::Saving(reached_node(NODE)),
             },
-            purpose: NodeFor::OpenedAccount,
+            purpose: NodeFor::OpenedAccount { unreadable: false },
         }),
         Stage::Protect(Protect::Editing(form(None))),
         Stage::Protect(Protect::Editing(form(cannot_answer))),
@@ -253,6 +253,10 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::Unclassified,
         UnlockState::HandOverFailed,
         UnlockState::Opened,
+        UnlockState::StateNotRead,
+        UnlockState::ReadingState,
+        UnlockState::OpeningToRead,
+        UnlockState::OpenedToRead,
     ]
 }
 
@@ -279,6 +283,11 @@ fn unlock_stages() -> Vec<Stage> {
 /// Every event of the unlock gate.
 pub(super) fn unlock_events() -> Vec<Event> {
     let unlocked = Unlocked {
+        account_number: account_number(NUMBER),
+        tier: Tier::PasswordOnly,
+        node: AccountNode::None { listed: None },
+    };
+    let held = HeldAccount {
         account_number: account_number(NUMBER),
         tier: Tier::PasswordOnly,
     };
@@ -311,6 +320,9 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockEvent::LinkPressed,
         UnlockEvent::ClosePressed,
         UnlockEvent::Answered(Ok(unlocked)),
+        UnlockEvent::FoundRemoved(held.clone()),
+        UnlockEvent::StateNotRead(held),
+        UnlockEvent::LockPressed,
         UnlockEvent::FoundUnfinished(
             Unfinished::NotConfirmed {
                 node: node_address(NODE),

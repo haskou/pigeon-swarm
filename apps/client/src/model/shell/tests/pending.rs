@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own message on Enter: it shows at once as pending, the answer of its
-//! send turns it into its stored row with no copy left behind, a refusal
+//! send turns it into its stored message with no copy left behind, a refusal
 //! turns it into a failed row that keeps its text, and quick sends keep
 //! their order.
 
@@ -10,8 +10,8 @@ use crate::model::shell::{
     ComposerPhase, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
-use crate::port::chat::{Delivery, Direction, MessageText, SendFault, SendOutcome, Trust};
-use crate::port::doubles::chat::{at, key, line, send_ref, sent_at, slice};
+use crate::port::chat::{Delivery, Direction, Line, MessageText, SendFault, SendOutcome, Trust};
+use crate::port::doubles::chat::{at, key, line, own_line, sent_at, slice, told};
 
 /// `text` as a message.
 fn text(text: &str) -> MessageText {
@@ -55,14 +55,32 @@ fn with_ada() -> Shell {
     )
 }
 
-/// The texts of the pending rows of Ada that show, oldest first, each with
-/// why it failed.
+/// The texts of the pending rows of Ada, oldest first, each with why it
+/// failed.
 fn shown(shell: &Shell) -> Vec<(String, Option<SendFault>)> {
     shell
-        .pending_shown(key(1))
-        .into_iter()
+        .pending_of(key(1))
+        .iter()
         .map(|pending| (pending.text.as_text().to_owned(), pending.failed))
         .collect()
+}
+
+/// The texts of the stored messages of the chat that are drawn, oldest first.
+fn drawn(shell: &Shell) -> Vec<String> {
+    shell
+        .drawn(conversation(shell))
+        .iter()
+        .map(|drawn| drawn.line.text.as_text().to_owned())
+        .collect()
+}
+
+/// The answer of the newest page of Ada with `lines`.
+fn page(lines: Vec<Line>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::PageLoaded {
+        with: key(1),
+        older: None,
+        answer: Ok(slice(lines)),
+    })
 }
 
 #[test]
@@ -103,7 +121,7 @@ fn enter_shows_the_own_message_at_once_as_pending_and_frees_the_composer() {
 fn the_answer_turns_the_pending_row_into_its_stored_row_with_no_copy() {
     let mut shell = with_ada();
     let ticket = ticket_of(&moved(&mut shell, submit("hola")));
-    let mut outcome = sent_at(3, 1, "hola");
+    let mut outcome = sent_at(1, "hola");
     outcome.slice = slice(vec![
         line(0, Direction::Received, "hola Sam", 0),
         line(1, Direction::Sent, "hola", 0),
@@ -111,93 +129,81 @@ fn the_answer_turns_the_pending_row_into_its_stored_row_with_no_copy() {
     moved(&mut shell, answer("hola", ticket, Ok(outcome)));
     assert_eq!(shown(&shell), []);
     assert!(shell.pending.is_empty());
-    let chat = conversation(&shell);
-    assert_eq!(chat.lines.len(), 2);
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
+    assert_eq!(drawn(&shell), ["hola Sam", "hola"]);
 }
 
 #[test]
-fn a_page_that_shows_the_stored_row_before_the_answer_hides_the_pending_row() {
+fn a_stored_row_is_not_drawn_beside_its_running_send() {
     let mut shell = with_ada();
     let ticket = ticket_of(&moved(&mut shell, submit("hola")));
-    // A message of Ada came meanwhile: its page holds the stored own row,
-    // and the answer of the send has not come yet.
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![
-                line(0, Direction::Received, "hola Sam", 0),
-                line(1, Direction::Sent, "hola", 0),
-                line(2, Direction::Received, "¿qué tal?", 0),
-            ])),
-        }),
-    );
-    assert_eq!(shown(&shell), []);
-    // The answer keeps the send at its row, still once.
-    moved(
-        &mut shell,
-        answer("hola", ticket, Ok(sent_at(3, 1, "hola"))),
-    );
-    assert_eq!(shown(&shell), []);
-    assert_eq!(conversation(&shell).lines.len(), 3);
-    assert_eq!(shell.delivery_at(key(1), at(1)), Some(Delivery::Sent));
-}
-
-#[test]
-fn an_older_own_row_or_another_text_never_hides_a_pending_row() {
-    let mut shell = chatting(
-        listed(),
-        1,
-        slice(vec![line(0, Direction::Sent, "hola", 0)]),
-    );
-    moved(&mut shell, submit("hola"));
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![
-                line(0, Direction::Sent, "hola", 0),
-                line(1, Direction::Sent, "de otro dispositivo", 0),
-            ])),
-        }),
-    );
+    // A message of Ada came meanwhile: its page holds the stored message, and
+    // the answer of the send has not come yet.
+    let lines = vec![
+        line(0, Direction::Received, "hola Sam", 0),
+        own_line(1, "hola", told(1, Delivery::Sent)),
+        line(2, Direction::Received, "¿qué tal?", 0),
+    ];
+    moved(&mut shell, page(lines.clone()));
     assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["hola Sam", "¿qué tal?"]);
+    // The answer turns the row into the message, still once.
+    let mut outcome = sent_at(1, "hola");
+    outcome.slice = slice(lines);
+    moved(&mut shell, answer("hola", ticket, Ok(outcome)));
+    assert_eq!(shown(&shell), []);
+    assert_eq!(drawn(&shell), ["hola Sam", "hola", "¿qué tal?"]);
 }
 
 #[test]
-fn an_older_own_row_of_one_text_never_hides_a_message_sent_before_the_first_page() {
+fn an_older_own_message_of_the_same_text_stays_beside_a_running_send() {
+    let older = line(0, Direction::Sent, "hola", 0);
+    let mut shell = chatting(listed(), 1, slice(vec![older.clone()]));
+    moved(&mut shell, submit("hola"));
+    moved(&mut shell, page(vec![older]));
+    assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["hola"]);
+}
+
+#[test]
+fn a_message_sent_before_the_first_page_hides_no_message_of_that_page() {
     // The chat opens and the person sends before its first page came.
     let mut shell = listed();
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     moved(&mut shell, submit("ok"));
     // The page holds an "ok" of an earlier run: not the row of this send.
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![line(0, Direction::Sent, "ok", 0)])),
-        }),
-    );
+    moved(&mut shell, page(vec![line(0, Direction::Sent, "ok", 0)]));
     assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["ok"]);
 }
 
 #[test]
-fn the_first_message_of_an_empty_chat_gives_way_to_its_stored_row() {
+fn the_first_message_of_an_empty_chat_is_drawn_once() {
     let mut shell = chatting(listed(), 1, slice(Vec::new()));
     moved(&mut shell, submit("ok"));
+    moved(&mut shell, page(vec![line(0, Direction::Sent, "ok", 0)]));
+    assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
+    assert_eq!(drawn(&shell), Vec::<String>::new());
+}
+
+#[test]
+fn a_send_whose_page_was_not_read_hides_no_message_from_the_next_one() {
+    let mut shell = with_ada();
+    let first = ticket_of(&moved(&mut shell, submit("uno")));
+    moved(&mut shell, submit("dos"));
+    // "uno" is stored at a place the answer cannot say.
+    let mut outcome = sent_at(1, "uno");
+    outcome.slice = slice(Vec::new());
+    moved(&mut shell, answer("uno", first, Ok(outcome)));
+    // The page read again shows it, though "dos" was sent before that page.
     moved(
         &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![line(0, Direction::Sent, "ok", 0)])),
-        }),
+        page(vec![
+            line(0, Direction::Received, "hola Sam", 0),
+            line(1, Direction::Sent, "uno", 0),
+        ]),
     );
-    assert_eq!(shown(&shell), []);
+    assert_eq!(shown(&shell), [("dos".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["hola Sam", "uno"]);
 }
 
 #[test]
@@ -217,7 +223,6 @@ fn a_refused_send_turns_the_pending_row_into_a_failed_row_that_keeps_its_text() 
     );
     let composer = shell.composer(key(1));
     assert_eq!(composer.form, form);
-    assert!(shell.sends.is_empty());
     // It is not dropped by a page read again.
     moved(
         &mut shell,
@@ -350,14 +355,14 @@ fn two_quick_sends_keep_their_order_while_they_run_and_once_stored() {
     );
     // The first is stored: its row is drawn from the history, the second
     // still pending after it.
-    let mut one = sent_at(1, 1, "uno");
+    let mut one = sent_at(1, "uno");
     one.slice = slice(vec![
         line(0, Direction::Received, "hola Sam", 0),
         line(1, Direction::Sent, "uno", 0),
     ]);
     moved(&mut shell, answer("uno", first, Ok(one)));
     assert_eq!(shown(&shell), [("dos".to_owned(), None)]);
-    let mut two = sent_at(2, 2, "dos");
+    let mut two = sent_at(2, "dos");
     two.slice = slice(vec![
         line(0, Direction::Received, "hola Sam", 0),
         line(1, Direction::Sent, "uno", 0),
@@ -378,19 +383,20 @@ fn two_quick_sends_of_one_text_each_take_their_own_row() {
     let mut shell = with_ada();
     moved(&mut shell, submit("sí"));
     moved(&mut shell, submit("sí"));
-    // A page shows the first stored copy only: the second stays pending.
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![
-                line(0, Direction::Received, "hola Sam", 0),
-                line(1, Direction::Sent, "sí", 0),
-            ])),
-        }),
-    );
+    // The first is stored and answered; a page then brings the second, whose
+    // answer has not come: each text is drawn as often as it was typed.
+    let first = shell.pending_of(key(1))[0].ticket;
+    let lines = vec![
+        line(0, Direction::Received, "hola Sam", 0),
+        line(1, Direction::Sent, "sí", 0),
+        line(2, Direction::Sent, "sí", 0),
+    ];
+    let mut one = sent_at(1, "sí");
+    one.slice = slice(lines[..2].to_vec());
+    moved(&mut shell, answer("sí", first, Ok(one)));
+    moved(&mut shell, page(lines));
     assert_eq!(shown(&shell), [("sí".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["hola Sam", "sí"]);
 }
 
 #[test]
@@ -432,17 +438,6 @@ fn a_stored_answer_after_a_switch_of_chat_drops_its_pending_row() {
     let mut shell = with_ada();
     let ticket = ticket_of(&moved(&mut shell, submit("hola")));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
-    moved(
-        &mut shell,
-        answer("hola", ticket, Ok(sent_at(5, 1, "hola"))),
-    );
+    moved(&mut shell, answer("hola", ticket, Ok(sent_at(1, "hola"))));
     assert!(shell.pending.is_empty());
-    assert_eq!(
-        shell
-            .sends
-            .get(&key(1))
-            .and_then(|sends| sends.get(&at(1)))
-            .map(|run| run.send),
-        Some(send_ref(5))
-    );
 }

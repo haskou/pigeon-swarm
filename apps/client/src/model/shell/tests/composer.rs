@@ -36,11 +36,11 @@ pub(super) fn ticket(shell: &Shell, byte: u8) -> SendTicket {
         .map_or(SendTicket::new(u64::MAX), |row| row.ticket)
 }
 
-/// The pending rows of Ada that show: each text with why it failed.
+/// The pending rows of Ada: each text with why it failed.
 fn pending(shell: &Shell) -> Vec<(String, Option<SendFault>)> {
     shell
-        .pending_shown(key(1))
-        .into_iter()
+        .pending_of(key(1))
+        .iter()
         .map(|row| (row.text.as_text().to_owned(), row.failed))
         .collect()
 }
@@ -257,7 +257,7 @@ fn a_contact_held_without_its_card_takes_a_message_like_any_contact() {
         matches!(effect, ShellEffect::Send { to, .. } if to == key(1)),
         "{effect:?}"
     );
-    assert_eq!(shell.pending_shown(key(1)).len(), 1);
+    assert_eq!(shell.pending_of(key(1)).len(), 1);
 }
 
 #[test]
@@ -357,7 +357,6 @@ fn a_refused_send_keeps_the_typed_text() {
     let composer = &composer(&shell);
     assert_eq!(composer.phase, ComposerPhase::Ready);
     assert_eq!(composer.form, 1);
-    assert!(shell.sends.is_empty());
 }
 
 #[test]
@@ -456,7 +455,7 @@ fn a_send_refused_while_another_chat_is_open_waits_in_its_own_composer() {
     );
     // The chat of Bruno is untouched; Ada's row holds the text and why.
     assert_eq!(shell.composer(key(2)), Composer::new());
-    assert_eq!(shell.pending_shown(key(2)).len(), 0);
+    assert_eq!(shell.pending_of(key(2)).len(), 0);
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     assert_eq!(
         pending(&shell),
@@ -469,13 +468,7 @@ fn an_answer_with_another_ticket_never_touches_the_send_that_runs() {
     let mut shell = with_ada();
     moved(&mut shell, submit("uno"));
     let first = ticket(&shell, 1);
-    answered(
-        &mut shell,
-        1,
-        "uno",
-        Origin::Typed,
-        Ok(sent_at(1, 0, "uno")),
-    );
+    answered(&mut shell, 1, "uno", Origin::Typed, Ok(sent_at(0, "uno")));
     moved(&mut shell, submit("dos"));
     let second = ticket(&shell, 1);
     assert_ne!(first, second);
@@ -489,7 +482,7 @@ fn an_answer_with_another_ticket_never_touches_the_send_that_runs() {
     );
     // A late success with the first ticket keeps its row but leaves the
     // pending row of the second send as it is.
-    let mut late = sent_at(9, 5, "uno");
+    let mut late = sent_at(5, "uno");
     late.slice = slice(vec![]);
     moved(
         &mut shell,

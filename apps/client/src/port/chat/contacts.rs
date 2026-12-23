@@ -2,14 +2,14 @@
 //! The calls on the contacts.
 
 use super::{
-    AccountKey, AddFault, Added, AliasFault, CardFound, ContactPage, ContactsCursor, DeleteFault,
-    FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault, PastedCard, PortFuture,
-    SafetyNumber, SearchText, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
+    DeleteFault, FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault, PastedCard,
+    PortFuture, SafetyNumber, SearchText, Trust, TypedNumber,
 };
 use crate::port::profile::{ProfileFault, ProfileView};
 
-/// What the shell asks of the contacts: the list, the ways to add one, the
-/// trust in its keys, its local name, its profile and its deletion.
+/// What the shell asks of the contacts: the list, the chats, the ways to add
+/// one, the trust in its keys, its local name, its profile and its deletion.
 pub trait ContactsPort {
     /// A page of the contact list the store holds. With `after` set, the page
     /// that starts at that cursor; a cursor that is not the newest one gives
@@ -21,6 +21,16 @@ pub trait ContactsPort {
         after: Option<ContactsCursor>,
         at_least: usize,
     ) -> PortFuture<Result<ContactPage, ListFault>>;
+
+    /// A page of the chats: the contacts with a history, the one with the
+    /// newest message first, each with that message. `after` and `at_least`
+    /// are as in [`ContactsPort::contacts`]; the two lists have cursors of
+    /// their own. Reads the store only.
+    fn chats(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ChatPage, ListFault>>;
 
     /// The accounts that published the username `typed`, or the accounts that
     /// hold the full username `typed`, with the `#`, that the account library

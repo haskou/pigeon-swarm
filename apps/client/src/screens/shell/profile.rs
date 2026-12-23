@@ -6,29 +6,30 @@
 //! isolated text node and the bio as lines of text, never as markup. The
 //! avatar and the banner are the flat placeholder of the design: the client
 //! never decodes or draws a picture, so no `img` exists here, and the pictures
-//! that are chosen, changed or removed are markers.
+//! that are chosen, changed or removed are markers. The username has a page of
+//! its own (`username`).
 
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
+use super::username::UsernameChip;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::chip::Chip;
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::model::shell::account::OwnUsername;
-use crate::model::shell::strings::account::username_chip;
+use crate::model::shell::strings::UPLOAD_PICTURE;
 use crate::model::shell::strings::profile::read_fault;
-use crate::model::shell::strings::{CHANGE_USERNAME, UPLOAD_PICTURE};
+use crate::model::shell::strings::username::username_chip;
 use crate::model::shell::{EditState, ProfilePage, ProfileRead};
-use crate::port::profile::{PictureState, ProfileView};
+use crate::port::profile::{MAX_BIO_CHARS, MAX_NAME_BYTES, PictureState, ProfileView};
 use crate::screens::first_run::forms::DISPLAY_NAME;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
-use crate::screens::shell::nodes::chip_kind;
 use crate::text::UserText;
+use crate::text::arguments::Figured;
 use crate::text::first_run::names as name_key;
 use crate::text::profile::page as key;
 use crate::text::shell::account as account_key;
@@ -42,8 +43,15 @@ const BIO_LINES: Option<u8> = Some(3);
 
 /// The id of the marker of the picture controls.
 const PICTURE_MARKER: &str = "shell-profile-picture-marker";
-/// The id of the marker of "Change username".
-const USERNAME_MARKER: &str = "shell-profile-username-marker";
+
+/// The limit of the display name, as its help line takes it.
+const NAME_LIMIT: Figured = Figured {
+    count: MAX_NAME_BYTES as u64,
+};
+/// The limit of the bio, as its help line takes it.
+const BIO_LIMIT: Figured = Figured {
+    count: MAX_BIO_CHARS as u64,
+};
 
 /// Whether a picture is held that this client does not show.
 const fn holds_picture(picture: PictureState) -> bool {
@@ -142,7 +150,8 @@ pub const fn form_open(profile: &ProfilePage) -> bool {
 }
 
 /// The form that edits the profile: the display name and the bio, the pictures
-/// and the username with their markers, and Cancel and Save.
+/// with their markers, the way to the page of the username, and Cancel and
+/// Save.
 #[component]
 pub fn EditView(profile: ProfilePage, username: OwnUsername) -> Element {
     let desk = use_context::<Desk>();
@@ -172,7 +181,7 @@ pub fn EditView(profile: ProfilePage, username: OwnUsername) -> Element {
     };
     let chip = username_chip(&username);
     let handle = match username {
-        OwnUsername::Named { name, .. } => Some(name),
+        OwnUsername::Named(held) => Some(held.name),
         OwnUsername::Unknown | OwnUsername::NotPublished => None,
     };
     rsx! {
@@ -213,13 +222,14 @@ pub fn EditView(profile: ProfilePage, username: OwnUsername) -> Element {
             Field {
                 name: DISPLAY_NAME,
                 label: words.plain(name_key::DISPLAY_NAME_LABEL),
-                help: words.plain(name_key::DISPLAY_NAME_HELP),
+                help: words.words(key::DISPLAY_NAME_LIMIT, &NAME_LIMIT),
                 value: name.map(UserText::new),
                 state,
             }
             Field {
                 name: BIO,
                 label: words.plain(key::BIO_LABEL),
+                help: words.words(key::BIO_LIMIT, &BIO_LIMIT),
                 value: bio.map(UserText::new),
                 state,
                 lines: BIO_LINES,
@@ -231,17 +241,14 @@ pub fn EditView(profile: ProfilePage, username: OwnUsername) -> Element {
                 if let Some(handle) = handle {
                     p { class: "account-name", Untrusted { text: UserText::new(handle) } }
                 }
-                if let Some((tone, label)) = chip {
-                    Chip { kind: chip_kind(tone), label: words.plain(label) }
+                if let Some(chip) = chip {
+                    UsernameChip { chip }
                 }
             }
-            // Not built yet: change the username.
-            Unbuilt { part: CHANGE_USERNAME, anchor: USERNAME_MARKER }
             ActionButton {
                 form: ShellControl::ChangeUsername.form().unwrap_or_default(),
                 kind: ButtonKind::Neutral,
                 label: words.plain(key::USERNAME_CHANGE),
-                marker: USERNAME_MARKER,
                 small: true,
             }
         }

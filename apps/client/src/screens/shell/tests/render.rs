@@ -79,6 +79,7 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         shell.contacts.fault = Some(fault);
         states.push((format!("list {fault:?}"), shell));
     }
+    states.extend(super::chats::every_chat());
     let mut loading = with_more();
     loading.contacts.loading = true;
     states.push(("open, more contacts loading".to_owned(), loading));
@@ -304,10 +305,6 @@ fn a_username_that_is_not_published_has_its_note() {
     assert!(html.contains(&say(strings::NOT_PUBLISHED.title)), "{html}");
     assert!(html.contains(&say(strings::NOT_PUBLISHED.text)), "{html}");
     assert!(html.contains(">Publish my username</button>"), "{html}");
-    assert!(
-        marked_parts(&html).contains(&say(strings::PUBLISH_FLOW.what)),
-        "{html}"
-    );
 }
 
 #[test]
@@ -343,18 +340,8 @@ fn every_marker_of_a_state_names_its_part() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
         let mut expected = BTreeSet::new();
-        if !shell.contacts.rows.is_empty() {
-            expected.insert(say(strings::PREVIEWS.what));
-        }
         if shell.contacts.unreadable > 0 {
             expected.insert(say(strings::UNREADABLE_RESET.what));
-        }
-        if shell
-            .me
-            .as_ref()
-            .is_some_and(|me| me.findable == crate::port::chat::Findable::NotPublished)
-        {
-            expected.insert(say(strings::PUBLISH_FLOW.what));
         }
         if !shell.unnamed.is_empty() {
             expected.insert(say(strings::REQUESTS.what));

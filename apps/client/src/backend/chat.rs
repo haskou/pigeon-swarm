@@ -18,6 +18,9 @@
 mod account;
 mod adding;
 mod calls;
+mod chats;
+mod commands;
+mod delivery;
 mod devices;
 mod inbox;
 mod list;
@@ -27,13 +30,16 @@ mod open;
 mod own_node;
 mod profile;
 mod removal;
+mod retry;
 mod session;
 mod space;
+mod stored;
 mod talk;
 mod thread;
 mod tick;
 mod timing;
 mod trust;
+mod username;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,17 +51,19 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use super::settings::LibrarySettings;
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
-    ContactPage, ContactsCursor, ContactsPort, DeleteFault, Delivery, FindFault, Found,
-    HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText,
-    MessageText, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber, SearchText,
-    SendFault, SendOutcome, SendRef, SessionPort, StartFault, StartReport, TalkPort, Trust,
-    TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
+    ContactPage, ContactsCursor, ContactsPort, DeleteFault, FindFault, Found, HistoryFault,
+    HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
+    NumberFault, PasteFault, PastedCard, PortFuture, RowKey, SafetyNumber, SearchText, SendFault,
+    SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told,
+    Trust, TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
-use thread::ChatCommand;
+use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
+use thread::{ChatCommand, OwnCommand};
 
 /// The name of the chat runtime thread.
 const THREAD_NAME: &str = "pigeon-chat";
@@ -66,15 +74,15 @@ pub struct ChatInbox(UnboundedSender<ChatCommand>);
 
 impl ChatInbox {
     /// Hands `handle`, the account open on `node` whose key is `own`, to the
-    /// runtime. The answer arrives once the runtime holds it, or gives the
-    /// handle back.
+    /// runtime; without a node the account is read only. The answer arrives
+    /// once the runtime holds it, or gives the handle back.
     ///
     /// # Errors
     /// The handle, when the runtime is gone.
     pub(super) fn adopt(
         &self,
         handle: Handle,
-        node: String,
+        node: Option<String>,
         own: AccountKey,
     ) -> Result<oneshot::Receiver<Result<(), Handle>>, Option<Handle>> {
         let (done, answer) = oneshot::channel();
@@ -199,8 +207,26 @@ impl SessionPort for SdkChatBackend {
         self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
     }
 
+    fn kept_node(&self) -> PortFuture<Result<Option<SavedNode>, NodeRefusal>> {
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::KeptNode(reply)),
+            Err(NodeRefusal::Malformed),
+        )
+    }
+
+    fn keep_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
+        let node = node.clone();
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::KeepNode(node, reply)),
+            Err(NodeRefusal::NotSaved),
+        )
+    }
+
     fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
-        self.ask(ChatCommand::OwnProfile, Err(ProfileFault::Closed))
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::OwnProfile(reply)),
+            Err(ProfileFault::Closed),
+        )
     }
 
     fn publish_profile(
@@ -209,8 +235,23 @@ impl SessionPort for SdkChatBackend {
     ) -> PortFuture<Result<ProfileView, ProfileFault>> {
         let entry = entry.clone();
         self.ask(
-            |reply| ChatCommand::PublishProfile(entry, reply),
+            |reply| ChatCommand::Own(OwnCommand::PublishProfile(entry, reply)),
             Err(ProfileFault::Closed),
+        )
+    }
+
+    fn own_username(&self) -> PortFuture<Result<Option<OwnName>, UsernameFault>> {
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::OwnUsername(reply)),
+            Err(UsernameFault::Closed),
+        )
+    }
+
+    fn write_username(&self, write: &UsernameWrite) -> PortFuture<Written> {
+        let write = write.clone();
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::WriteUsername(write, reply)),
+            Written::CLOSED,
         )
     }
 
@@ -233,6 +274,17 @@ impl ContactsPort for SdkChatBackend {
     ) -> PortFuture<Result<ContactPage, ListFault>> {
         self.ask(
             |reply| ChatCommand::Contacts(after, at_least, reply),
+            Err(ListFault::Closed),
+        )
+    }
+
+    fn chats(
+        &self,
+        after: Option<ContactsCursor>,
+        at_least: usize,
+    ) -> PortFuture<Result<ChatPage, ListFault>> {
+        self.ask(
+            |reply| ChatCommand::Chats(after, at_least, reply),
             Err(ListFault::Closed),
         )
     }
@@ -356,8 +408,11 @@ impl TalkPort for SdkChatBackend {
         )
     }
 
-    fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
-        self.ask(|reply| ChatCommand::Delivery(send, reply), None)
+    fn delivery(&self, account: AccountKey, rows: Vec<RowKey>) -> PortFuture<Vec<(RowKey, Told)>> {
+        self.ask(
+            |reply| ChatCommand::Delivery(account, rows, reply),
+            Vec::new(),
+        )
     }
 }
 
@@ -378,6 +433,16 @@ impl HistoryPort for SdkChatBackend {
             |reply| ChatCommand::SetKeep(keep, reply),
             Err(KeepFault::Closed),
         )
+    }
+}
+
+impl StoredPort for SdkChatBackend {
+    fn own_person(&self) -> PortFuture<Option<Me>> {
+        self.ask(ChatCommand::OwnPerson, None)
+    }
+
+    fn stored_requests(&self) -> PortFuture<StoredRequests> {
+        self.ask(ChatCommand::StoredRequests, StoredRequests::Perhaps)
     }
 }
 

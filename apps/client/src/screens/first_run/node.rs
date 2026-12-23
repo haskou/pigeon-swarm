@@ -5,14 +5,15 @@
 //!
 //! `NodeFormBody` draws the form in each of its phases and serves the node
 //! step and the retry after a publication that failed. After an unlock the
-//! same screen asks for the node of the opened account: only the head differs,
-//! with no line of the setup steps and a sentence that says the account is
-//! open.
+//! same screen asks for the node of an opened account that keeps none: only the
+//! head differs, with no line of the setup steps, a sentence that says the
+//! account is open, and a notice when the node it keeps could not be read.
 //!
 //! The id of a node that nothing named before is drawn whole, in groups of
 //! four, to be compared with the one the owner gave. A node whose id was named
-//! by the typed address or by the settings file shows its end only, as the
-//! label of a node that was already compared.
+//! by the typed address or by the account shows its end only, as the label of a
+//! node that was already compared. An id the settings file lists is no such
+//! name: that node is drawn with its whole id.
 
 use dioxus::prelude::*;
 
@@ -33,6 +34,7 @@ use crate::components::texts::texts;
 use crate::model::first_run::strings::node::{self as notices, Feedback};
 use crate::model::first_run::strings::{self, SetupStep, finishing};
 use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
+use crate::model::shell::strings::nodes::UNREADABLE;
 use crate::port::first_run::{IdOrigin, NodeEntry, NodeId, NodeRefusal, ReachedNode};
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, not_publishable, steps};
@@ -334,7 +336,7 @@ pub fn NodeView(state: NodeStep) -> Element {
     let words = texts();
     let body = match state.purpose {
         NodeFor::NewAccount => key::BODY,
-        NodeFor::OpenedAccount => key::OPENED_BODY,
+        NodeFor::OpenedAccount { .. } => key::OPENED_BODY,
     };
     let reached = shows_a_node(&state.form);
     rsx! {
@@ -345,6 +347,9 @@ pub fn NodeView(state: NodeStep) -> Element {
             GateTitle { text: words.plain(key::TITLE) }
             if !reached {
                 GateText { text: words.plain(body) }
+                if state.purpose == (NodeFor::OpenedAccount { unreadable: true }) {
+                    NoticeBox { notice: UNREADABLE }
+                }
             }
             NodeFormBody {
                 form: state.form,

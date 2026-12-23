@@ -12,10 +12,8 @@ use super::{moved, port, refused, user};
 use crate::model::shell::{
     NodeEntryState, Page, PortAnswer, Read, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
-use crate::port::chat::{
-    ChatEvent, Delivery, MessageText, NodeAnswer, NotDeliveredWhy, SendFault, StartFault,
-};
-use crate::port::doubles::chat::{key, send_ref, slice};
+use crate::port::chat::{ChatEvent, Delivery, MessageText, NodeAnswer, SendFault, StartFault};
+use crate::port::doubles::chat::{key, row, slice, told};
 use crate::port::doubles::{node_address, reached_node};
 use crate::port::first_run::{NodeRefusal, SavedNode};
 
@@ -252,8 +250,9 @@ fn a_message_its_node_never_took_shows_no_banner() {
     moved(
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Delivery {
-            send: send_ref(1),
-            state: Delivery::NotDelivered(NotDeliveredWhy::Unreachable),
+            with: key(1),
+            row: row(0),
+            told: told(1, Delivery::NotDelivered(None)),
         }),
     );
     assert_eq!(shell.own_node.banner(), None);

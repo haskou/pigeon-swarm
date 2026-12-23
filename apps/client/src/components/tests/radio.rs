@@ -87,3 +87,25 @@ fn a_radio_card_listens_for_nothing() {
         page.listener_kinds()
     );
 }
+
+#[test]
+fn a_card_holds_its_form_back_only_when_a_choice_is_required() {
+    let html = |required| {
+        render(move || {
+            rsx! { RadioCard { name: "find-me", value: "by-name", title: msg("By name"), text: msg("Anyone."), required } }
+        })
+    };
+    assert!(html(true).contains("required=true"), "{}", html(true));
+    assert!(!html(false).contains("required=true"), "{}", html(false));
+}
+
+#[test]
+fn a_card_takes_no_choice_only_while_it_is_disabled() {
+    let html = |disabled| {
+        render(move || {
+            rsx! { RadioCard { name: "find-me", value: "by-name", title: msg("By name"), text: msg("Anyone."), disabled } }
+        })
+    };
+    assert!(html(true).contains("disabled=true"), "{}", html(true));
+    assert!(!html(false).contains("disabled=true"), "{}", html(false));
+}

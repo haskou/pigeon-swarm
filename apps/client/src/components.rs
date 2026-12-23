@@ -46,6 +46,7 @@ pub mod qr;
 pub mod radio;
 pub mod rail;
 pub mod secret_field;
+pub mod seed_line;
 pub mod texts;
 pub mod untrusted;
 pub mod user_bar;

@@ -8,11 +8,13 @@ use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::{self, Line, NOT_BUILT, PersonNotice};
 use crate::port::chat::{LinkState, StartFault};
 use crate::test_probes::{english, user};
+use crate::text::first_run::names;
+use crate::text::history::settings;
 use crate::text::shell::{
     add as add_keys, chat as chat_keys, home, not_built as not_built_keys, notice as notice_keys,
     side, trust as trust_keys,
 };
-use crate::text::{Key, KeyInfo, Named, NoArgs, Part};
+use crate::text::{Key, KeyInfo, Language, Named, NoArgs, Part};
 
 /// The sources of every word of the shell, the first run included.
 const ALL_SOURCES: [(&str, &str); 3] = [
@@ -160,7 +162,10 @@ fn the_texts_of_the_design_are_kept_word_for_word() {
         (home::ADD_CONTACT, "Add a contact"),
         (home::SHARE_INVITE, "Share my invite"),
         (home::PUBLISH_USERNAME, "Publish my username"),
-        (home::NOT_PUBLISHED_TITLE, "Your username is not published"),
+        (
+            home::NOT_PUBLISHED_TITLE,
+            "No username published from this device",
+        ),
     ] {
         assert_eq!(say(key), design);
     }
@@ -176,7 +181,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 20);
+    assert_eq!(named.len(), 18);
 }
 
 #[test]
@@ -477,6 +482,7 @@ fn every_refusal_of_a_send_has_its_own_words() {
         SendFault::RecordsDidNotCheck,
         SendFault::OwnAccount,
         SendFault::OutboxFull,
+        SendFault::TooManyUnconfirmed,
         SendFault::Unreachable,
         SendFault::Refused,
         SendFault::DeviceRemoved,
@@ -514,22 +520,47 @@ fn every_refusal_of_a_send_has_its_own_words() {
 
 #[test]
 fn every_reason_a_message_was_not_delivered_has_its_words() {
-    use crate::model::shell::strings::chat::not_delivered_why;
-    use crate::port::chat::NotDeliveredWhy;
-    assert_eq!(not_delivered_why(NotDeliveredWhy::Unreachable), None);
+    use crate::model::shell::strings::chat::delivery_words;
+    use crate::port::chat::{Delivery, NotDeliveredWhy};
+    let more = |why| delivery_words(Delivery::NotDelivered(why), true).more;
+    assert_eq!(more(None), None);
     let mut seen = std::collections::BTreeSet::new();
     for why in [
         NotDeliveredWhy::Expired,
-        NotDeliveredWhy::Revoked,
         NotDeliveredWhy::AccountSealed,
-        NotDeliveredWhy::DeviceNotActive,
         NotDeliveredWhy::ContactGone,
         NotDeliveredWhy::Unacknowledged,
         NotDeliveredWhy::HistoryGone,
     ] {
-        let line = not_delivered_why(why).unwrap_or_else(|| panic!("{why:?} has no words"));
+        let line = more(Some(why)).unwrap_or_else(|| panic!("{why:?} has no words"));
         assert!(seen.insert(said(line)), "{why:?} shares its words");
     }
+}
+
+#[test]
+fn a_full_outbox_says_which_messages_fill_it_and_the_buttons_stay_the_same() {
+    use crate::model::shell::strings::chat::send_fault;
+    use crate::port::chat::SendFault;
+    let waiting = notice_said(send_fault(SendFault::OutboxFull));
+    let unconfirmed = notice_said(send_fault(SendFault::TooManyUnconfirmed));
+    assert!(waiting.0.contains("waiting to send"), "{waiting:?}");
+    assert!(unconfirmed.0.contains("no confirmation"), "{unconfirmed:?}");
+    // It says that nothing went out, and "Try again" stays.
+    assert_eq!(unconfirmed.1, say(chat_keys::NOTHING_WAS_SENT));
+    assert_eq!(
+        SendFault::TooManyUnconfirmed.retryable(),
+        SendFault::OutboxFull.retryable()
+    );
+}
+
+#[test]
+fn a_send_whose_answer_never_came_never_says_that_nothing_was_sent() {
+    use crate::model::shell::strings::chat::send_fault;
+    use crate::port::chat::SendFault;
+    let (title, text) = notice_said(send_fault(SendFault::Closed));
+    assert_eq!(title, "It is not known whether this was sent.");
+    assert!(!text.contains(&say(chat_keys::NOTHING_WAS_SENT)), "{text}");
+    assert!(!SendFault::Closed.retryable());
 }
 
 #[test]
@@ -563,7 +594,7 @@ fn every_fault_of_a_page_has_its_notice() {
 fn the_texts_of_the_chat_design_are_kept_word_for_word() {
     assert_eq!(
         say(chat_keys::WAITING),
-        "Waiting to send. It goes out as soon as a node is reachable."
+        "Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked."
     );
     assert_eq!(say(chat_keys::SENT), "Sent");
     assert_eq!(
@@ -655,9 +686,16 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
         say(add::add_fault(AddFault::RecordsDidNotCheck).text),
         "Nobody was added. Ask for the person’s contact card instead."
     );
-    // The settings where the names change later are not built.
-    let body = say(keys::names::BODY);
-    assert!(!body.contains("My account"), "{body}");
+}
+
+#[test]
+fn the_first_run_names_the_page_where_the_names_change_as_the_menu_does() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let words = english().in_language(language);
+        let body = words.plain(names::BODY).to_string();
+        let menu = words.plain(settings::MENU_ACCOUNT).to_string();
+        assert!(body.contains(&menu), "{menu}: {body}");
+    }
 }
 
 #[test]

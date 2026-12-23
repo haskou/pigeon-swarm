@@ -11,8 +11,13 @@
 //! soon as the flow no longer needs it, on a cancel, and when the worker ends.
 //!
 //! An unlock has a path of its own: its password is gone when the open ends,
-//! and the account it opened waits in [`Unlocked`] until the app takes it with
-//! the node the person named, or until the person goes back and it is closed.
+//! and the account it opened waits in [`Unlocked`] until the app takes it, or
+//! until the person goes back and it is closed. The unlock first reads whether
+//! this device belongs to the account ([`standing`]). Only then it reads the node
+//! of the account, from its record in the encrypted profile, and the answer
+//! carries it. The settings file gives a start value for the node step only when
+//! there is no record. A device that was removed goes to the app with no node, for
+//! reading only, and one whose state cannot be read goes nowhere.
 //!
 //! An account that no node confirmed starts no session ([`opening`]). It waits
 //! in [`Custody`], open and with the lock of its folder, while its screen
@@ -21,7 +26,7 @@
 //! [`Custody`] until the next unlock takes it: that unlock spends it if the
 //! person asked for "Try anyway", and drops it otherwise.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -39,13 +44,15 @@ use super::chat::ChatInbox;
 use super::connector::Connector;
 use super::opening::{self, Found, NotStarted, Sent, Started};
 use super::sdk_first_run::node;
+use super::standing::{self, Standing};
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run;
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, Findability, LowerTierChoice, NamesFault, NodeEntry,
-    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode,
-    SavedNode, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
+    AccountNumber, AfterPublish, CreateFault, Findability, HeldAccount, LowerTierChoice,
+    NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
+    ReachedNode, SavedNode, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault,
+    UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -75,16 +82,17 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<Tier, CreateFault>>,
     },
-    /// Read the entry node the settings file names.
-    SavedNode(Sender<Result<Option<SavedNode>, NodeRefusal>>),
     /// Reach the node the person typed and learn its id.
     ReachNode {
         /// What the person typed.
         entry: NodeEntry,
+        /// The node of the account, when it has one.
+        kept: Option<SavedNode>,
         /// Where the answer goes.
         reply: Sender<Result<ReachedNode, NodeRefusal>>,
     },
-    /// Save a node a handshake proved as the entry node of the profile.
+    /// Save a node a handshake proved in the settings file, and in the account
+    /// the unlock opened.
     SaveNode {
         /// The node that was reached.
         node: ReachedNode,
@@ -145,11 +153,16 @@ pub(super) enum Command {
     },
     /// Hand the unlocked account and this node to the chat runtime.
     OpenUnlocked {
-        /// The address the person named after the unlock, checked.
+        /// The address of the node of the account, checked.
         node: String,
         /// Where the answer goes.
         reply: Sender<Result<(), OpenAppFault>>,
     },
+    /// Read again whether this device belongs to the unlocked account.
+    ReadStateAgain(Sender<Result<UnlockAnswer, UnlockFault>>),
+    /// Hand the unlocked account of a removed device to the chat runtime, for
+    /// reading only.
+    OpenToRead(Sender<Result<(), OpenAppFault>>),
     /// Close the unlocked account.
     CloseUnlocked(Sender<()>),
 }
@@ -189,6 +202,28 @@ struct Unlocked {
     handle: Handle,
     /// The key of the open account, which goes over with it.
     own: AccountKey,
+    /// What the screens show of it.
+    shown: HeldAccount,
+    /// What the own device list says about this device. Only
+    /// [`Standing::InAccount`] goes over with a node.
+    standing: Standing,
+}
+
+impl Unlocked {
+    /// What the unlock says about this account. Its node is read, from the
+    /// profile or `profile_dir`, only for a device that belongs to it.
+    fn answer(&self, runtime: &Runtime, profile_dir: &Path) -> UnlockAnswer {
+        let shown = self.shown.clone();
+        match self.standing {
+            Standing::InAccount => UnlockAnswer::Opened(first_run::Unlocked {
+                account_number: shown.account_number,
+                tier: shown.tier,
+                node: node::of_account(runtime.block_on(self.handle.stored_node()), profile_dir),
+            }),
+            Standing::Removed => UnlockAnswer::Removed(shown),
+            Standing::NotRead => UnlockAnswer::StateNotRead(shown),
+        }
+    }
 }
 
 /// How the worker reaches nodes.
@@ -308,11 +343,10 @@ impl<D: DirectoryConnector> Worker<D> {
             Command::CreateProfile { choice, reply } => {
                 answer(reply, self.create_profile(choice));
             }
-            Command::SavedNode(reply) => answer(reply, node::saved(&self.profile_dir)),
-            Command::ReachNode { entry, reply } => answer(reply, self.reach_node(&entry)),
-            Command::SaveNode { node, reply } => {
-                answer(reply, node::save(&self.profile_dir, &node));
+            Command::ReachNode { entry, kept, reply } => {
+                answer(reply, self.reach_node(&entry, kept.as_ref()));
             }
+            Command::SaveNode { node, reply } => answer(reply, self.save_node(&node)),
             Command::Publish { node, reply } => answer(reply, self.publish(node)),
             Command::SendAgain { node, reply } => answer(reply, self.send_again(node)),
             Command::OpenSession(reply) => answer(reply, self.open_session()),
@@ -339,7 +373,11 @@ impl<D: DirectoryConnector> Worker<D> {
                 raise,
                 reply,
             } => answer(reply, self.unlock(password, policy, raise)),
-            Command::OpenUnlocked { node, reply } => answer(reply, self.open_unlocked(node)),
+            Command::OpenUnlocked { node, reply } => {
+                answer(reply, self.hand_unlocked(Some(node)));
+            }
+            Command::ReadStateAgain(reply) => answer(reply, self.read_state_again()),
+            Command::OpenToRead(reply) => answer(reply, self.hand_unlocked(None)),
             Command::CloseUnlocked(reply) => {
                 self.close_unlocked();
                 answer(reply, ());
@@ -349,10 +387,24 @@ impl<D: DirectoryConnector> Worker<D> {
 
     /// Asks the node `entry` names for its id. Nothing is stored and no node
     /// is typed for later dials: that is the person's next step.
-    fn reach_node(&self, entry: &NodeEntry) -> Result<ReachedNode, NodeRefusal> {
+    fn reach_node(
+        &self,
+        entry: &NodeEntry,
+        kept: Option<&SavedNode>,
+    ) -> Result<ReachedNode, NodeRefusal> {
         let probe = connector::probe();
         self.runtime
-            .block_on(node::reach(&probe, &self.profile_dir, entry))
+            .block_on(node::reach(&probe, &self.profile_dir, kept, entry))
+    }
+
+    /// Saves `node` in the settings file, then in the account the unlock
+    /// opened, while it waits here. An account that is not published yet gets
+    /// its record from the publication.
+    fn save_node(&self, node: &ReachedNode) -> Result<(), NodeRefusal> {
+        node::save(&self.profile_dir, node)?;
+        self.unlocked.as_ref().map_or(Ok(()), |unlocked| {
+            self.runtime.block_on(node::keep(&unlocked.handle, node))
+        })
     }
 
     fn profile_start(&self) -> ProfileStart {
@@ -515,7 +567,9 @@ impl<D: DirectoryConnector> Worker<D> {
 
     /// Starts the session of the account that was published: the one a late
     /// confirmation left open, or the one in the folder, opened with the kept
-    /// password. The password is dropped once the session runs.
+    /// password. The password is dropped once the session runs. A device that
+    /// is not known to belong to the account is closed again: the next unlock
+    /// says what it is.
     fn open_session(&mut self) -> Result<AccountNumber, SessionFault> {
         self.custody.identity = None;
         self.close_session();
@@ -530,6 +584,15 @@ impl<D: DirectoryConnector> Worker<D> {
             own,
             ..
         } = started.map_err(|NotStarted| SessionFault::Unclassified)?;
+        match standing::of_this_device(&self.runtime, &handle) {
+            Standing::InAccount => {}
+            Standing::Removed | Standing::NotRead => {
+                self.custody.password = None;
+                // The account is closed whatever the close answers.
+                let _ = self.runtime.block_on(handle.close());
+                return Err(SessionFault::Unclassified);
+            }
+        }
         self.custody.session = Some(handle);
         self.custody.own = Some(own);
         self.custody.password = None;
@@ -601,7 +664,7 @@ impl<D: DirectoryConnector> Worker<D> {
         let Some(handle) = self.custody.session.take() else {
             return Err(OpenAppFault::NotOpen);
         };
-        let taken = match chat.adopt(handle, node, own) {
+        let taken = match chat.adopt(handle, Some(node), own) {
             Ok(answer) => self.runtime.block_on(answer),
             Err(given_back) => {
                 self.custody.session = given_back;
@@ -697,39 +760,71 @@ impl<D: DirectoryConnector> Worker<D> {
             tier,
         } = opening::start(&self.runtime, &self.reach.connector, profile)
             .map_err(|NotStarted| UnlockFault::Unclassified)?;
-        self.unlocked = Some(Unlocked { handle, own });
-        Ok(UnlockAnswer::Opened(first_run::Unlocked {
-            account_number: number,
-            tier,
-        }))
+        let held = self.unlocked.insert(Unlocked {
+            standing: standing::of_this_device(&self.runtime, &handle),
+            handle,
+            own,
+            shown: HeldAccount {
+                account_number: number,
+                tier,
+            },
+        });
+        Ok(held.answer(&self.runtime, &self.profile_dir))
+    }
+
+    /// Reads the own device list of the unlocked account again. Without an
+    /// unlocked account there is nothing to read.
+    fn read_state_again(&mut self) -> Result<UnlockAnswer, UnlockFault> {
+        let held = self.unlocked.as_mut().ok_or(UnlockFault::Unclassified)?;
+        held.standing = standing::of_this_device(&self.runtime, &held.handle);
+        Ok(held.answer(&self.runtime, &self.profile_dir))
     }
 
     /// Moves the unlocked account, its key and `node` to the chat runtime,
-    /// and answers once the runtime holds them. An account the runtime could
-    /// not take stays here, with its key, so a close or the end of the worker
-    /// closes it and frees the lock of the profile.
-    // Not built yet: save the node, so the next unlock does not ask for it.
-    fn open_unlocked(&mut self, node: String) -> Result<(), OpenAppFault> {
+    /// and answers once the runtime holds them. A device of the account goes
+    /// with a node, a removed one without, and no other goes. An account the
+    /// runtime could not take stays here, with its key, so a close or the end
+    /// of the worker closes it and frees the lock of the profile.
+    fn hand_unlocked(&mut self, node: Option<String>) -> Result<(), OpenAppFault> {
+        let wanted = if node.is_some() {
+            Standing::InAccount
+        } else {
+            Standing::Removed
+        };
         let Some(chat) = self.chat.as_ref() else {
             return Err(OpenAppFault::Unclassified);
         };
-        let Some(Unlocked { handle, own }) = self.unlocked.take() else {
+        let Some(Unlocked {
+            handle,
+            own,
+            shown,
+            standing,
+        }) = self.unlocked.take_if(|held| held.standing == wanted)
+        else {
             return Err(OpenAppFault::NotOpen);
         };
-        // The account was opened before the person named the node: the library holds a clone of
-        // this connector, and the node is typed in it from here on.
-        self.reach.connector.type_node(&node);
+        let kept = |handle| Unlocked {
+            handle,
+            own,
+            shown,
+            standing,
+        };
+        // The account was opened before its node was known: the library holds a clone of this
+        // connector, and the node counts as typed in it from here on.
+        if let Some(node) = &node {
+            self.reach.connector.type_node(node);
+        }
         let taken = match chat.adopt(handle, node, own) {
             Ok(answer) => self.runtime.block_on(answer),
             Err(given_back) => {
-                self.unlocked = given_back.map(|handle| Unlocked { handle, own });
+                self.unlocked = given_back.map(kept);
                 return Err(OpenAppFault::Unclassified);
             }
         };
         match taken {
             Ok(Ok(())) => Ok(()),
             Ok(Err(handle)) => {
-                self.unlocked = Some(Unlocked { handle, own });
+                self.unlocked = Some(kept(handle));
                 Err(OpenAppFault::Unclassified)
             }
             // The runtime ended before it answered; the account went with

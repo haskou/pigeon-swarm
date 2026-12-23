@@ -12,8 +12,8 @@ shell-home-quiet-body = Añade a alguien para empezar a hablar. Envíale tu invi
 shell-home-add-contact = Añadir un contacto
 shell-home-share-invite = Compartir mi invitación
 shell-home-publish-username = Publicar mi nombre de usuario
-shell-home-not-published-title = Tu nombre de usuario no está publicado
-shell-home-not-published-text = Nadie puede buscarte por nombre de usuario hasta que lo publiques. La gente aún puede añadirte con tu tarjeta de contacto.
+shell-home-not-published-title = Ningún nombre de usuario publicado desde este dispositivo
+shell-home-not-published-text = Este dispositivo no tiene ningún nombre de usuario publicado. La gente aún puede añadirte con tu tarjeta de contacto.
 
 ## La columna lateral y la barra de usuario
 
@@ -24,6 +24,7 @@ shell-side-user-settings = Ajustes de usuario
 shell-user-menu-label = Menú de usuario
 shell-user-menu-lock = Bloquear Pigeon Swarm
 shell-side-no-own-name = Tú
+shell-side-chats-fault = No se han podido leer tus chats, así que esta lista puede estar incompleta o sin actualizar.
 shell-side-contacts-fault = No se han podido leer tus contactos.
 shell-side-show-more-contacts = Mostrar más contactos
 shell-side-loading-more-contacts = Cargando más contactos…
@@ -63,7 +64,6 @@ shell-notice-unnamed-text = No se conserva cuando cierras la aplicación. Para h
 
 ## Lo que cada marca del shell dice que aún no está hecho
 
-shell-not-built-publish-flow = Publicar tu nombre de usuario
 shell-not-built-settings-pages = Seguridad y recuperación, y tus redes
 shell-not-built-previews = El último mensaje y la hora de cada chat
 shell-not-built-unreadable-reset = Restablecer un contacto que no se puede leer
@@ -146,13 +146,25 @@ shell-chat-composer-off = El envío está desactivado en este chat
 shell-chat-compare-number = Comparar número
 shell-chat-not-saved = No guardado en este dispositivo
 shell-chat-other-devices = Los mensajes que envías desde otro de tus dispositivos todavía no se muestran aquí. Tampoco los anteriores a que añadieras este dispositivo.
-shell-chat-waiting = Esperando para enviar. Sale en cuanto se pueda llegar a un nodo.
+shell-chat-waiting = Esperando para enviar. Pigeon Swarm sigue intentándolo mientras está abierto y desbloqueado.
+shell-chats-waiting = Esperando para enviar
+shell-chats-partly-waiting = No enviado a todos los sitios
+shell-chats-partly-no-answer = Sin confirmar en todos los sitios
+shell-chats-partly-lost = Puede que no llegara a todos los sitios
+shell-chats-no-answer = Sin confirmación por ahora
+shell-chats-not-known = No se sabe si llegó
+shell-chats-not-delivered = Puede que no llegara
+shell-chat-partly-waiting = No se ha enviado a todos los sitios donde { $name } usa Pigeon Swarm. La aplicación sigue intentándolo mientras está abierta y desbloqueada.
+shell-chat-partly-no-answer = Por ahora no hay confirmación de que haya llegado a todos los sitios donde { $name } usa Pigeon Swarm.
+shell-chat-partly-lost = Puede que no haya llegado a todos los sitios donde { $name } usa Pigeon Swarm.
+shell-chat-partly-lost-more = Si lo envías otra vez, puede que { $name } lo reciba dos veces.
+shell-chat-no-answer = Sin confirmación por ahora. Puede que { $name } lo tenga.
+shell-chat-not-known = No se sabe si llegó.
+shell-chat-not-known-above = No se sabe si llegaron tus mensajes que están por encima de esta línea.
 shell-chat-sent = Enviado
 shell-chat-sending = Enviando…
 shell-chat-not-delivered = No entregado. Puede que { $name } no lo tenga.
 shell-chat-why-expired = Esperó demasiado.
-shell-chat-why-revoked = { $name } quitó ese dispositivo.
-shell-chat-why-device-not-active = Ese dispositivo ya no está activo.
 shell-chat-why-contact-gone = { $name } ya no es tu contacto.
 shell-chat-why-account-sealed = La cuenta de { $name } está cerrada.
 shell-chat-why-unacknowledged = { $name } no confirmó que llegara.
@@ -173,6 +185,7 @@ shell-chat-send-unreachable-text = No se puede llegar a tu nodo. Inténtalo de n
 shell-chat-send-refused-text = Tu nodo rechazó el mensaje. Inténtalo de nuevo más tarde.
 shell-chat-send-outbox-full-title = Hay demasiados mensajes esperando para enviarse.
 shell-chat-send-outbox-full-text = Espera a que se envíen algunos y vuelve a intentarlo.
+shell-chat-send-unconfirmed-title = Hay demasiados mensajes anteriores sin confirmación.
 shell-chat-send-records-title = Los registros de este contacto no superaron la comprobación.
 shell-chat-nothing-was-sent = No se ha enviado nada.
 shell-chat-send-own-title = Esa es tu propia cuenta.
@@ -186,6 +199,8 @@ shell-chat-send-empty-title = No hay nada que enviar.
 shell-chat-send-empty-text = Escribe un mensaje y envíalo.
 shell-chat-send-busy-title = Aún no se ha enviado.
 shell-chat-send-busy-text = Pigeon Swarm estaba ocupado. Inténtalo de nuevo.
+shell-chat-send-not-known-title = No se sabe si esto se envió.
+shell-chat-send-not-known-text = Tu cuenta se cerró mientras se enviaba. Cierra Pigeon Swarm del todo, vuelve a abrirlo y mira en este chat antes de escribir el mensaje otra vez.
 
 ## La confianza en un contacto: la tarjeta de un contacto recién añadido, los detalles y la comparación del número
 
@@ -275,6 +290,47 @@ shell-time-clock =
         [9] 09
        *[other] { $hour }
     }:{ $minute }
+shell-time-yesterday = Ayer
+shell-time-weekday-short =
+    { $weekday ->
+        [1] lun
+        [2] mar
+        [3] mié
+        [4] jue
+        [5] vie
+        [6] sáb
+       *[7] dom
+    }
+shell-time-date-short =
+    { $day } { $month ->
+        [1] ene
+        [2] feb
+        [3] mar
+        [4] abr
+        [5] may
+        [6] jun
+        [7] jul
+        [8] ago
+        [9] sept
+        [10] oct
+        [11] nov
+       *[12] dic
+    }
+shell-time-date-year-short =
+    { $day } { $month ->
+        [1] ene
+        [2] feb
+        [3] mar
+        [4] abr
+        [5] may
+        [6] jun
+        [7] jul
+        [8] ago
+        [9] sept
+        [10] oct
+        [11] nov
+       *[12] dic
+    } { $year }
 shell-time-day =
     { $weekday ->
         [1] lunes
@@ -328,7 +384,7 @@ shell-nodes-chip-not-answering = No responde
 shell-nodes-chip-different = El ID no coincide
 shell-nodes-no-node = Este perfil no tiene un nodo de entrada guardado. Usa otro nodo como entrada para elegir uno.
 shell-nodes-unreadable-title = No se puede mostrar el nodo guardado
-shell-nodes-unreadable-text = Pigeon Swarm no pudo leer el nodo del archivo de ajustes de este perfil. Usa otro nodo como entrada para guardar uno nuevo.
+shell-nodes-unreadable-text = Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige un nodo más abajo y se guardará en su lugar.
 shell-nodes-saved-id = ID del nodo guardado
 shell-nodes-answered-id = ID del nodo que respondió
 shell-nodes-new-id = ID del nodo nuevo
@@ -339,7 +395,7 @@ shell-nodes-keep = Si este nodo se detiene, tu cuenta, tu semilla de recuperaci�
 shell-nodes-switching-title = Cambiar de nodo hoy
 shell-nodes-switching-text = Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto. Tu nodo anterior guarda los mensajes solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo; tu cuenta y tu semilla de recuperación no cambian.
 shell-nodes-saved-title = Guardado
-shell-nodes-saved-text = Pigeon Swarm se conectará por este nodo desde el próximo arranque. Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto, y este los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.
+shell-nodes-saved-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto, y este los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.
 shell-nodes-change-intro = Escribe el nombre y el puerto del nodo, por ejemplo minodo.example.org:2049. También puedes pegar la dirección larga que incluye el ID del nodo, o elegir el archivo de dirección que te dieron.
 shell-nodes-new-title = Nodo nuevo
 shell-nodes-box-help = Letras, dígitos, guiones y puntos, luego dos puntos y el puerto.
@@ -348,7 +404,7 @@ shell-nodes-box-help-full = Esta dirección incluye el ID del nodo, así que Pig
 shell-nodes-check = Comprobar el nodo
 shell-nodes-check-again = Comprobar de nuevo
 shell-nodes-staying-title = Por ahora conservas tu nodo actual
-shell-nodes-staying-text = Pigeon Swarm sigue usando tu nodo de entrada actual hasta que guardes el nuevo. Tu cuenta y tu semilla de recuperación no cambian.
+shell-nodes-staying-text = Pigeon Swarm sigue usando tu nodo de entrada actual hasta que guardes el nuevo y vuelvas a desbloquear. Tu cuenta y tu semilla de recuperación no cambian.
 shell-nodes-checking-title = Comprobando el nodo
 shell-nodes-checking-text = Pigeon Swarm se está conectando al nodo y le pide su ID. Puede tardar unos segundos.
 shell-nodes-save = Guardar y usar este nodo
@@ -370,7 +426,7 @@ shell-not-built-nodes-closed = Avisar de que un nodo no acepta cuentas nuevas, c
 
 # Las páginas de cuenta y dispositivos de los ajustes.
 shell-account-handle-label = Nombre de usuario
-shell-account-handle-none = Ningún nombre de usuario publicado
+shell-account-handle-none = Ningún nombre de usuario publicado desde este dispositivo
 shell-account-handle-by-name = Cualquiera puede encontrarte con este nombre
 shell-account-handle-full-only = Solo quien tenga tu nombre de usuario completo puede encontrarte
 shell-account-handle-withdrawn = No publicado

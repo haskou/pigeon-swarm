@@ -228,7 +228,7 @@ fn an_answer_nobody_waits_for_is_refused() {
 fn opened_step(text: &str, phase: NodePhase) -> Stage {
     Stage::Node(NodeStep {
         form: form_in(text, phase),
-        purpose: NodeFor::OpenedAccount,
+        purpose: NodeFor::OpenedAccount { unreadable: false },
     })
 }
 

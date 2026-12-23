@@ -45,6 +45,7 @@ use crate::port::first_run::{FirstRunBackend, Tier};
 
 pub mod cancel_dialog;
 pub mod check;
+pub mod device_state;
 pub mod existing;
 pub mod finishing;
 pub mod forms;
@@ -284,7 +285,7 @@ const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
     match stage {
         Stage::Unlock(unlock) => unlock_banner(unlock.tier),
         Stage::Node(NodeStep {
-            purpose: NodeFor::OpenedAccount,
+            purpose: NodeFor::OpenedAccount { .. },
             ..
         }) => unlock_banner(session.tier()),
         Stage::Welcome(_)

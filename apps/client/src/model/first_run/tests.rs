@@ -18,6 +18,7 @@ use crate::port::first_run::{
 };
 
 mod check;
+mod device_state;
 mod finishing;
 mod names;
 mod node;

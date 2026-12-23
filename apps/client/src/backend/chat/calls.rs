@@ -16,17 +16,25 @@
 
 use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
-use super::list::stored_username;
+use super::account::Account;
 use super::session::{SharedState, key_of};
 use crate::port::chat::{AccountKey, ContactName};
 use crate::text::names::first_visible;
 
-/// The handle and the node of the open account, or `None` before the first
-/// run handed it over.
+/// The handle of the open account, for a call that only reads the profile, or
+/// `None` before the first run handed it over.
+pub(super) fn stored(shared: &SharedState) -> Option<Handle> {
+    let state = shared.borrow();
+    Some(state.session.as_ref()?.handle.clone())
+}
+
+/// The handle and the node of the open account, for a call that asks a node,
+/// or `None` before the first run handed it over and for an account that is
+/// read only.
 pub(super) fn base(shared: &SharedState) -> Option<(Handle, String)> {
     let state = shared.borrow();
     let session = state.session.as_ref()?;
-    Some((session.handle.clone(), session.node.clone()))
+    Some((session.handle.clone(), session.node.clone()?))
 }
 
 /// The node roles of the one node of the account.
@@ -34,14 +42,13 @@ pub(super) fn roles_of(node: &str) -> Option<NodeRoles> {
     NodeRoles::choose(&[node.to_owned()]).ok()
 }
 
-/// The name the row of the contact `account` shows after its add: see
-/// [`shown_name`]. `added_by` is the username of an add by username, which the
-/// library stored with it; after any other add the stored one is read, and only
-/// when no signed name shows, since that reads the list.
+/// The name the row of the contact `account` shows: see [`shown_name`].
+/// `username` gives the username it was added by. It is asked only when no
+/// signed name shows, since it can read the whole contact list.
 pub(super) async fn name_of(
     handle: &Handle,
     account: &AccountId,
-    added_by: Option<&ContactName>,
+    username: impl AsyncFnOnce() -> Option<ContactName>,
     hex: &str,
 ) -> ContactName {
     let signed = match handle.contact_profile(account).await {
@@ -49,12 +56,8 @@ pub(super) async fn name_of(
         Ok(None) | Err(_) => None,
     };
     let signed_shows = signed.as_deref().and_then(first_visible).is_some();
-    let stored = if signed_shows || added_by.is_some() {
-        None
-    } else {
-        stored_username(handle, account).await
-    };
-    shown_name(signed.as_deref(), added_by.or(stored.as_ref()), hex)
+    let username = if signed_shows { None } else { username().await };
+    shown_name(signed.as_deref(), username.as_ref(), hex)
 }
 
 /// The name a row shows: the name the contact signed, else the username it
@@ -104,21 +107,38 @@ pub(super) enum Confirm {
     NoTarget,
 }
 
-/// Confirms the senders of the contact whose key is `key`, under the gate of
-/// the inbox loop: no read of the inbox comes between the question and the
-/// record.
+/// Confirms the senders of the contact whose key is `key`: see
+/// [`confirm_in_turn`].
 pub(super) async fn confirm(shared: &SharedState, handle: &Handle, key: AccountKey) -> Confirm {
-    let Some((gate, card)) = shared.borrow().session.as_ref().map(|session| {
-        (
-            std::rc::Rc::clone(&session.loop_gate),
-            session.cards.get(&key).cloned(),
-        )
-    }) else {
-        return Confirm::Failed;
+    confirm_in_turn(shared, key, async |card| {
+        confirm_held(handle, key, Some(&card)).await
+    })
+    .await
+}
+
+/// Runs `ask`, the confirm of the contact `key` with its card, under the gate
+/// of the inbox loop, and records what it came to: no read of the inbox comes
+/// between the question and the record. The card is taken only then: a confirm
+/// that waited behind the deletion of the contact finds none and asks nothing,
+/// for the library stores the contact it asks for.
+pub(super) async fn confirm_in_turn<A: Account>(
+    shared: &SharedState<A>,
+    key: AccountKey,
+    ask: impl AsyncFnOnce(ContactCard) -> Confirm,
+) -> Confirm {
+    let gate = match shared.borrow().session.as_ref() {
+        Some(session) => std::rc::Rc::clone(&session.loop_gate),
+        None => return Confirm::Failed,
     };
-    let outcome = {
-        let _held = gate.lock().await;
-        confirm_held(handle, key, card.as_ref()).await
+    let _held = gate.lock().await;
+    let card = shared
+        .borrow()
+        .session
+        .as_ref()
+        .and_then(|session| session.cards.get(&key).cloned());
+    let outcome = match card {
+        Some(card) => ask(card).await,
+        None => Confirm::NoTarget,
     };
     record_confirm(shared, key, outcome);
     outcome
@@ -155,7 +175,11 @@ pub(super) async fn fetch_name(handle: &Handle, card: Option<&ContactCard>) {
 }
 
 /// Records what the confirm of the contact `key` came to.
-pub(super) fn record_confirm(shared: &SharedState, key: AccountKey, outcome: Confirm) {
+pub(super) fn record_confirm<A: Account>(
+    shared: &SharedState<A>,
+    key: AccountKey,
+    outcome: Confirm,
+) {
     let mut state = shared.borrow_mut();
     if let Some(session) = state.session.as_mut() {
         session.accounts.record(key, outcome);

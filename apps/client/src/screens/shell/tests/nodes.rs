@@ -18,8 +18,10 @@ use crate::model::shell::{
     KeepPage, NodeCheck, NodeEntryState, NodesPage, Op, Page, Shell, UseNew,
 };
 use crate::port::chat::ChatBackend;
-use crate::port::doubles::chat::ChatDouble;
-use crate::port::doubles::{Call, PLANTED_NODE_ID, ScriptedBackend, different_node, node_address};
+use crate::port::doubles::chat::{ChatCall, ChatDouble};
+use crate::port::doubles::{
+    Call, PLANTED_NODE_ID, ScriptedBackend, different_node, node_address, reached_node,
+};
 use crate::port::first_run::{
     FirstRunBackend, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
     Tier,
@@ -54,7 +56,7 @@ const REFUSALS: [NodeRefusal; 11] = [
     NodeRefusal::Unreachable,
 ];
 
-/// The entry node the settings file names.
+/// An entry node the account keeps.
 fn saved_in(name: &str, address: NodeAddress) -> SavedNode {
     SavedNode::new(
         address,
@@ -207,12 +209,28 @@ pub(super) fn states() -> Vec<(String, Shell)> {
     states
 }
 
-/// The shell at `start`, with `nodes` as the node backend of the window.
-fn run_with(start: Shell, nodes: &Rc<ScriptedBackend>) -> (TestPage, Rc<RefCell<Shell>>) {
+/// An account that keeps the entry node of the tests.
+fn keeping() -> Rc<ChatDouble> {
     let chat = Rc::new(ChatDouble::new(held()));
+    chat.rewrite(|script| script.kept_node = Ok(Some(saved())));
+    chat
+}
+
+/// The shell at `start`, with `nodes` as the node backend of the window, over
+/// an account that keeps the entry node of the tests.
+fn run_with(start: Shell, nodes: &Rc<ScriptedBackend>) -> (TestPage, Rc<RefCell<Shell>>) {
+    run_over(start, nodes, &keeping())
+}
+
+/// As [`run_with`], over the account `chat`.
+fn run_over(
+    start: Shell,
+    nodes: &Rc<ScriptedBackend>,
+    chat: &Rc<ChatDouble>,
+) -> (TestPage, Rc<RefCell<Shell>>) {
     let seen = Rc::new(RefCell::new(start.clone()));
     let mut page = TestPage::open({
-        let (chat, seen, nodes) = (Rc::clone(&chat), Rc::clone(&seen), Rc::clone(nodes));
+        let (chat, seen, nodes) = (Rc::clone(chat), Rc::clone(&seen), Rc::clone(nodes));
         move || {
             let port: Rc<dyn ChatBackend> = chat.clone();
             use_context_provider(|| ChatHandle(port));
@@ -543,7 +561,7 @@ fn the_parts_that_are_not_built_are_marked() {
 }
 
 #[test]
-fn a_name_from_the_settings_file_or_from_a_node_is_shown_as_text() {
+fn a_name_from_the_account_or_from_a_node_is_shown_as_text() {
     assert_name_shows_text(|text| {
         let node = saved_in(text, node_address(STORED));
         html_of(NodesPage {
@@ -567,25 +585,36 @@ fn a_name_from_the_settings_file_or_from_a_node_is_shown_as_text() {
     assert_slot_shows_text(|text| html_of(form(text, NodePhase::Typing { problem: None })));
 }
 
-/// A scripted node backend that names `saved` as the entry node.
-fn scripted(saved: Option<SavedNode>) -> Rc<ScriptedBackend> {
-    let backend = Rc::new(ScriptedBackend::all_good());
-    backend.rewrite(|script| script.saved_node = Ok(saved));
-    backend
+/// A scripted node backend that reaches and saves every node.
+fn scripted() -> Rc<ScriptedBackend> {
+    Rc::new(ScriptedBackend::all_good())
+}
+
+/// The nodes `chat` was asked to keep, in order.
+fn kept_by(chat: &ChatDouble) -> Vec<ReachedNode> {
+    chat.calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            ChatCall::KeepNode(node) => Some(node),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
-fn opening_the_page_reads_the_settings_file_and_asks_the_saved_node_with_its_id() {
-    let nodes = scripted(Some(saved()));
-    let (mut page, seen) = run_with(
+fn opening_the_page_reads_the_node_the_account_keeps_and_asks_it_with_its_id() {
+    let (nodes, chat) = (scripted(), keeping());
+    let (mut page, seen) = run_over(
         settings_page(loaded(super::history::space(40, None))),
         &nodes,
+        &chat,
     );
     assert!(page.submit(ShellControl::PageNodes.form().expect("form"), &[]));
     page.redraw();
+    assert_eq!(chat.calls(), [ChatCall::NextEvent, ChatCall::KeptNode]);
     assert_eq!(
         nodes.calls(),
-        [Call::SavedNode, Call::ReachNode(STORED.to_owned())]
+        [Call::ReachNodeKeeping(STORED.to_owned(), STORED.to_owned())]
     );
     assert!(matches!(
         &seen.borrow().nodes.entry,
@@ -598,7 +627,7 @@ fn opening_the_page_reads_the_settings_file_and_asks_the_saved_node_with_its_id(
 
 #[test]
 fn a_node_that_answers_with_another_id_when_the_page_opens_is_shown_and_not_saved() {
-    let nodes = scripted(Some(saved()));
+    let nodes = scripted();
     nodes.rewrite(|script| {
         script.node = Some(NodeRefusal::DifferentNode(different_node(
             PLANTED_NODE_ID,
@@ -625,16 +654,20 @@ fn a_node_that_answers_with_another_id_when_the_page_opens_is_shown_and_not_save
 
 #[test]
 fn a_typed_node_is_checked_shown_and_saved_by_the_two_presses() {
-    let nodes = scripted(Some(saved()));
-    let (mut page, seen) = run_with(at(listed(NodeCheck::Answered)), &nodes);
+    let (nodes, chat) = (scripted(), keeping());
+    let (mut page, seen) = run_over(at(listed(NodeCheck::Answered)), &nodes, &chat);
     assert!(page.submit(ShellControl::NodeChange.form().expect("form"), &[]));
     page.redraw();
     send(&mut page, "other.example.org:2049");
     page.redraw();
     assert_eq!(
         nodes.calls(),
-        [Call::ReachNode("other.example.org:2049".to_owned())]
+        [Call::ReachNodeKeeping(
+            "other.example.org:2049".to_owned(),
+            STORED.to_owned()
+        )]
     );
+    assert_eq!(kept_by(&chat), []);
     assert!(matches!(
         seen.borrow().nodes.change.as_ref().map(|form| &form.phase),
         Some(NodePhase::Reached(_))
@@ -643,16 +676,40 @@ fn a_typed_node_is_checked_shown_and_saved_by_the_two_presses() {
     assert!(page.submit(ShellControl::NodeUse.form().expect("form"), &[]));
     page.redraw();
     assert_eq!(nodes.count(|call| matches!(call, Call::SaveNode(_))), 1);
+    assert_eq!(kept_by(&chat), [reached_node("other.example.org:2049")]);
     assert!(seen.borrow().nodes.saved);
     assert!(
         page.html()
-            .contains("Pigeon Swarm connects through this node from the next start.")
+            .contains("Pigeon Swarm connects through this node the next time you unlock it.")
+    );
+}
+
+#[test]
+fn a_node_the_account_does_not_keep_is_not_saved_and_the_page_shows_the_earlier_one() {
+    let (nodes, chat) = (scripted(), keeping());
+    chat.rewrite(|script| script.keep_node = Err(NodeRefusal::NotSaved));
+    let (mut page, seen) = run_over(at(listed(NodeCheck::Answered)), &nodes, &chat);
+    assert!(page.submit(ShellControl::NodeChange.form().expect("form"), &[]));
+    page.redraw();
+    send(&mut page, "other.example.org:2049");
+    page.redraw();
+    assert!(page.submit(ShellControl::NodeUse.form().expect("form"), &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("The node could not be saved"), "{html}");
+    assert!(!html.contains("the next time you unlock it"), "{html}");
+    let page = seen.borrow().nodes.clone();
+    assert!(!page.saved);
+    assert!(
+        matches!(&page.entry, NodeEntryState::Saved { node, .. } if *node == saved()),
+        "{:?}",
+        page.entry
     );
 }
 
 #[test]
 fn the_new_node_is_saved_only_with_the_tick_and_it_is_the_one_that_was_shown() {
-    let nodes = scripted(Some(saved()));
+    let nodes = scripted();
     let (mut page, seen) = run_with(at(question()), &nodes);
     // Without the tick the press carries nothing and saves nothing.
     page.submit(FieldForm::UseNew.form(), &[]);
@@ -679,7 +736,7 @@ fn the_new_node_is_saved_only_with_the_tick_and_it_is_the_one_that_was_shown() {
 
 #[test]
 fn keeping_the_saved_id_closes_the_question_and_saves_nothing() {
-    let nodes = scripted(Some(saved()));
+    let nodes = scripted();
     let (mut page, seen) = run_with(at(question()), &nodes);
     assert!(page.submit(ShellControl::NodeKeep.form().expect("form"), &[]));
     page.redraw();
@@ -692,7 +749,7 @@ fn a_refusal_of_the_backend_is_shown_on_the_form() {
     // One refusal proves the wiring; what each one does is the table of the
     // first-run form.
     let refusal = NodeRefusal::LookupFailed;
-    let nodes = scripted(Some(saved()));
+    let nodes = scripted();
     nodes.rewrite(|script| script.node = Some(refusal.clone()));
     let (mut page, seen) = run_with(at(listed(NodeCheck::Answered)), &nodes);
     page.submit(ShellControl::NodeChange.form().expect("form"), &[]);

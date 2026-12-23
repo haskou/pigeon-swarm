@@ -173,8 +173,8 @@ Rules:
   Xcode build; if the Apple linker is not deterministic enough, the spike (F1) records what differs and the claim
   is limited to the Rust object files (`cargo` output hash).
 - **Update.** No self-updater in v1 (D6). Homebrew cask is a user-run third-party channel and out of our hands.
-- **Screen capture** (not built yet): window sharing type none must be verified in the packaged app, not only in
-  `cargo run`.
+- **Screen capture** (built, [desktop client, rule 36](../security/desktop-client.md#212-no-switch-weakens-protection)):
+  window sharing type none must be verified in the release package, not only in `cargo run`.
 
 ### 4.2 Windows
 

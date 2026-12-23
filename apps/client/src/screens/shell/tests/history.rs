@@ -191,6 +191,7 @@ fn settings_states() -> Vec<(String, Shell)> {
     states.extend(super::account::states());
     states.extend(super::devices::states());
     states.extend(super::profile::states());
+    states.extend(super::username::states());
     for &fault in KEEP_FAULTS {
         states.push((
             format!("settings {fault:?}"),

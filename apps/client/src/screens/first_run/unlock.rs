@@ -24,7 +24,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
-use super::{Act, Flow, NoticeBox, Unbuilt, forms};
+use super::{Act, Flow, NoticeBox, Unbuilt, device_state, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
@@ -65,6 +65,14 @@ pub fn UnlockView(
     #[props(default)] locked: Option<LockNote>,
 ) -> Element {
     let state = unlock.state;
+    if matches!(state, UnlockState::StateNotRead | UnlockState::ReadingState) {
+        // Drawn anew when the read ends, so "Try again" takes the focus again.
+        return rsx! {
+            for reading in [state == UnlockState::ReadingState] {
+                device_state::StateNotRead { key: "{reading}", reading }
+            }
+        };
+    }
     let replaced = !unlock.takes_a_password()
         && !matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway);
     rsx! {
@@ -187,7 +195,7 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
             p { class: "gate-heading centered", "{words.plain(key::UNLOCKING)}" }
             p { class: "gate-text centered", id: UNLOCKING_BODY_ID, "{words.plain(key::UNLOCKING_BODY)}" }
         },
-        UnlockState::Opening => rsx! {
+        UnlockState::Opening | UnlockState::OpeningToRead => rsx! {
             GateText { text: words.plain(finishing_key::OPENING), align: Align::Centre }
         },
         UnlockState::MemoryShort { needed, available } => rsx! {
@@ -222,9 +230,13 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         UnlockState::Unclassified => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
         },
-        UnlockState::TargetRefused | UnlockState::HandOverFailed | UnlockState::Opened => {
-            rsx! {}
-        }
+        // The state of this device has a card of its own.
+        UnlockState::TargetRefused
+        | UnlockState::HandOverFailed
+        | UnlockState::Opened
+        | UnlockState::OpenedToRead
+        | UnlockState::StateNotRead
+        | UnlockState::ReadingState => rsx! {},
     }
 }
 
@@ -294,7 +306,13 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
             Unbuilt { part: notices::WHY_NOT_HANDED, kind: MarkerKind::Panel }
         },
         // No password reads a record that is damaged: there is no form.
-        UnlockState::Damaged | UnlockState::Opening | UnlockState::Opened => rsx! {},
+        UnlockState::Damaged
+        | UnlockState::Opening
+        | UnlockState::Opened
+        | UnlockState::OpeningToRead
+        | UnlockState::OpenedToRead
+        | UnlockState::StateNotRead
+        | UnlockState::ReadingState => rsx! {},
     };
     rsx! {
         {body}
@@ -414,7 +432,11 @@ fn fault_controls(state: UnlockState) -> Element {
         | UnlockState::TargetRefused
         | UnlockState::Unclassified
         | UnlockState::HandOverFailed
-        | UnlockState::Opened => rsx! {},
+        | UnlockState::Opened
+        | UnlockState::OpeningToRead
+        | UnlockState::OpenedToRead
+        | UnlockState::StateNotRead
+        | UnlockState::ReadingState => rsx! {},
     }
 }
 

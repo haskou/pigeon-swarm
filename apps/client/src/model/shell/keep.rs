@@ -15,7 +15,9 @@
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
 
-use super::{EditState, LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step};
+use super::{
+    EditState, LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step, UsernamePage,
+};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The number the field starts with when the retention is off.
@@ -104,12 +106,14 @@ impl KeepPage {
     }
 
     /// `true` while a dialog is open over the settings: the confirmation of a
-    /// retention, or the question about a new node on the Nodes page. The one
-    /// list of the dialogs of the settings, for the shell and for the page.
+    /// retention, the question about a new node on the Nodes page, or a dialog
+    /// of the page of the own username. The one list of the dialogs of the
+    /// settings, for the shell and for the page.
     #[must_use]
-    pub const fn dialog_open(&self, nodes: &NodesPage) -> bool {
+    pub const fn dialog_open(&self, nodes: &NodesPage, username: &UsernamePage) -> bool {
         matches!(self.save, Save::Confirming(_))
             || (matches!(self.page, Page::Nodes) && nodes.dialog.is_some())
+            || (matches!(self.page, Page::Account) && username.dialog_open())
     }
 
     /// What the form shows now: what Save sent last, else what the library
@@ -208,6 +212,7 @@ pub(super) fn close(shell: &Shell) -> Step {
     if !matches!(next.profile.edit, EditState::Publishing { .. }) {
         next.profile.edit = EditState::Closed;
     }
+    next.username.leave();
     Ok((next, ShellEffect::None))
 }
 

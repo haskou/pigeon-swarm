@@ -107,6 +107,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::OpenApp
         | Effect::Unlock(_)
         | Effect::OpenUnlocked(_)
+        | Effect::ReadStateAgain
+        | Effect::OpenToRead
         | Effect::CloseUnlocked => Rest::NotMine(effect, carried),
     }
 }
@@ -156,7 +158,7 @@ async fn perform(
         ))),
         Effect::CheckNode(site, entry) => Rest::Event(node_event(
             site,
-            NodeFormEvent::Reached(backend.reach_node(&entry).await),
+            NodeFormEvent::Reached(backend.reach_node(&entry, None).await),
         )),
         Effect::SaveNode(site, node) => Rest::Event(node_event(
             site,
@@ -206,6 +208,12 @@ async fn perform(
         Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
             backend.open_unlocked(&node).await,
         ))),
+        Effect::ReadStateAgain => Rest::Event(Event::Unlock(unlock_event(
+            backend.read_state_again().await,
+        ))),
+        Effect::OpenToRead => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
+            backend.open_to_read().await,
+        ))),
         Effect::CloseUnlocked => {
             backend.close_unlocked().await;
             Rest::Done
@@ -217,11 +225,14 @@ async fn perform(
     }
 }
 
-/// The event of the answer of an unlock: an account that is not finished has an
-/// event of its own, so nothing takes it for an open one.
+/// The event of the answer of an unlock: an account that is not finished, one
+/// whose device was removed and one whose device state cannot be read have
+/// events of their own, so nothing takes them for an open one.
 fn unlock_event(answer: Result<UnlockAnswer, UnlockFault>) -> UnlockEvent {
     match answer {
         Ok(UnlockAnswer::Opened(unlocked)) => UnlockEvent::Answered(Ok(unlocked)),
+        Ok(UnlockAnswer::Removed(found)) => UnlockEvent::FoundRemoved(found),
+        Ok(UnlockAnswer::StateNotRead(found)) => UnlockEvent::StateNotRead(found),
         Ok(UnlockAnswer::Unfinished { found, tier }) => UnlockEvent::FoundUnfinished(found, tier),
         Err(fault) => UnlockEvent::Answered(Err(fault)),
     }

@@ -183,9 +183,15 @@ decoder refuses any other shape.
   it has not read, and the user sees `NodeRefused` and publishes again by hand if wanted. A kept renewal counts from its
   own time before a node holds it; it is sent before anything else. A renewal leaves the time that introduced the name
   alone, so it does not restart the rename limit. The call signs nothing and dials no node when no step is kept and no
-  renewal is due, and `username_status` gives `renewal_due_at`. Nothing schedules `renew_username_if_due` yet: the front end that
-  runs it comes in milestone M2.10, and until then a name lapses 90 days after its last signed `published_at` (plus the
-  skew) unless a caller renews it. **Residual:** a device renews only the name its own record
+  renewal is due, and `username_status` gives `renewal_due_at`. The desktop client calls `renew_username_if_due`
+  when an account opens and every 24 hours while it stays open. When the node refuses the step because its time is over,
+  the client makes one more call at once, and no third one before the next check. That call asks for the renewal again,
+  unless the refused step was a withdrawal and the library put its keys back into the state: then it asks for that
+  withdrawal again, so this call does not renew a name that the person withdrew. When that is refused too, or the node
+  refused the withdrawal for another reason, the next daily check renews the name. Closed in milestone MMAC: the
+  account library keeps the withdrawal and never renews a withdrawn name. A name whose device does not open the client
+  lapses 90 days after its last signed `published_at` (plus the skew); the next open publishes it again.
+  **Residual:** a device renews only the name its own record
   holds, so the name of a device that stops renewing (lost, wiped, removed or unused) drops at the oldest held entry's
   `published_at` plus 90 days plus the skew, at most about 90 days after the last renewal a node held; other devices of
   the account show no username and renew nothing. The effect is availability only: no other account can sign under this
@@ -229,7 +235,7 @@ decoder refuses any other shape.
 - The seal check of step 8 (an account with a seal holds no handle entries) comes with the account seal.
 - Replication and bridges: a client is the only writer of a handle store.
 - Per-network quotas: until they exist, the share of a network is taken of `--max-total-bytes`.
-- The client screens, the display rules and a command of the command line: only the sdk calls exist.
+- The display rules for a name that several accounts share, and a command of the command line.
 
 ## Consequences
 
@@ -249,7 +255,7 @@ decoder refuses any other shape.
   impersonation row (slots, share, identity limit), "Forgery or withdrawal of handle entries" (the dual signature and the floor of
   `published_at`) and "Pre-dated replay of a handle entry". The last is an open residual of severity low: it needs a spoofed
   device clock and a node that keeps the record, and the threat model names the work that closes it. The display risk (a bare name shown when the real owner
-  did not publish) needs the client screens, which are not built.
+  did not publish) needs the display rules for a name that several accounts share, which are not built.
 - **Cost of the design.** Two signature checks per stored record; a name key that is cheap to fill, so a search is a convenience and
   a full-handle lookup, a link or a card is the reliable path; no list of all names, because the node answers only a lookup by
   full-handle key and a search by name key.

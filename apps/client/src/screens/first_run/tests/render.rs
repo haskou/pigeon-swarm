@@ -1991,7 +1991,7 @@ fn names_asks_how_people_see_the_person() {
         html.contains(&format!(
             "<div class=\"head\">{}{}</div>",
             title("How people see you"),
-            body("Changing these after setup is not built yet.")
+            body("You can change both names later in the settings, in My account.")
         )),
         "{html}"
     );
@@ -2328,7 +2328,7 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
         let expected = match &stage {
             Stage::Unlock(unlock) => unlock.tier != Some(Tier::SystemLogin),
             Stage::Node(NodeStep {
-                purpose: NodeFor::OpenedAccount,
+                purpose: NodeFor::OpenedAccount { .. },
                 ..
             }) => session.tier() != Some(Tier::SystemLogin),
             Stage::Welcome(_)

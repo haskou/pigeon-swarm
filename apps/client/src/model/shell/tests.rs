@@ -5,6 +5,7 @@ mod account;
 mod add;
 mod alias;
 mod card;
+mod chats;
 mod composer;
 mod contacts;
 mod conversation;
@@ -25,10 +26,11 @@ mod qr;
 mod removal;
 mod texts;
 mod time;
+mod username;
 mod verify;
 
 use super::{Op, Outcome, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent};
-use crate::port::chat::{ContactPage, StartReport};
+use crate::port::chat::{ChatPage, ContactPage, StartReport};
 use crate::port::doubles::chat::{contact, me};
 
 /// What the account opens with: the own person and one contact.
@@ -40,6 +42,7 @@ fn report() -> StartReport {
             unreadable: 0,
             more: None,
         },
+        chats: Ok(ChatPage::default()),
     }
 }
 

@@ -8,7 +8,7 @@ use super::{Run, open_with_two, say};
 use crate::model::shell::{KeepPage, Page, Shell};
 use crate::port::chat::{Findable, Me};
 use crate::port::doubles::account_number;
-use crate::port::doubles::chat::{ChatCall, me};
+use crate::port::doubles::chat::{ChatCall, me, own_name};
 use crate::screens::shell::handlers::ShellControl;
 use crate::test_probes::assert_name_shows_text;
 use crate::text::shell::account as key;
@@ -34,8 +34,7 @@ fn account_page(person: Option<Me>, number: Option<&str>) -> Shell {
 /// says.
 fn found_as(username: &str, findable: Findable) -> Me {
     Me {
-        username: Some(username.to_owned()),
-        findable,
+        username: Some(own_name(username, findable)),
         ..me("Sam Rivera", "sam")
     }
 }
@@ -69,7 +68,6 @@ pub(super) fn states() -> Vec<(String, Shell)> {
             account_page(
                 Some(Me {
                     username: None,
-                    findable: Findable::NotPublished,
                     ..by_name.clone()
                 }),
                 Some(NUMBER),
@@ -113,7 +111,9 @@ fn the_number_is_read_by_a_screen_reader_one_character_at_a_time_and_on_focus_on
 
 #[test]
 fn a_number_the_first_run_did_not_keep_is_said_and_never_left_blank() {
-    let html = Run::at(account_page(Some(found_as("sam", Findable::ByName)), None)).html();
+    // The username is withdrawn, so its own box is not on the page.
+    let person = found_as("sam", Findable::NotPublished);
+    let html = Run::at(account_page(Some(person), None)).html();
     assert!(
         html.contains("Your account number is not available right now."),
         "{html}"
@@ -124,7 +124,10 @@ fn a_number_the_first_run_did_not_keep_is_said_and_never_left_blank() {
 #[test]
 fn the_username_has_one_chip_for_each_way_it_can_be_found() {
     let by_name = html_of(found_as("sam", Findable::ByName));
-    assert!(by_name.contains("<bdi>sam</bdi>"), "{by_name}");
+    assert!(
+        by_name.contains("<bdi>sam#7K2M-91QF-H3TD-X8RB</bdi>"),
+        "{by_name}"
+    );
     assert!(
         by_name.contains("Anyone can find you by this name"),
         "{by_name}"
@@ -143,7 +146,6 @@ fn the_username_has_one_chip_for_each_way_it_can_be_found() {
 fn a_person_with_no_username_sees_that_none_is_published_and_no_name() {
     let person = Me {
         username: None,
-        findable: Findable::NotPublished,
         ..me("Sam Rivera", "sam")
     };
     let html = html_of(person);
@@ -161,6 +163,7 @@ fn nothing_is_said_of_a_username_while_the_account_is_not_open() {
 #[test]
 fn a_username_with_markup_is_shown_as_text_in_its_isolate() {
     assert_name_shows_text(|text| html_of(found_as(text, Findable::ByName)));
+    assert_name_shows_text(|text| html_of(found_as(text, Findable::NotPublished)));
 }
 
 #[test]

@@ -12,8 +12,8 @@ shell-home-quiet-body = Add someone to start talking. Send them your invite, or 
 shell-home-add-contact = Add a contact
 shell-home-share-invite = Share my invite
 shell-home-publish-username = Publish my username
-shell-home-not-published-title = Your username is not published
-shell-home-not-published-text = Nobody can look you up by username until you publish it. People can still add you with your contact card.
+shell-home-not-published-title = No username published from this device
+shell-home-not-published-text = This device has no published username. People can still add you with your contact card.
 
 ## The side column and the user bar
 
@@ -24,6 +24,7 @@ shell-side-user-settings = User settings
 shell-user-menu-label = User menu
 shell-user-menu-lock = Lock Pigeon Swarm
 shell-side-no-own-name = You
+shell-side-chats-fault = Your chats could not be read, so this list may be incomplete or out of date.
 shell-side-contacts-fault = Your contacts could not be read.
 shell-side-show-more-contacts = Show more contacts
 shell-side-loading-more-contacts = Loading more contacts…
@@ -63,7 +64,6 @@ shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask
 
 ## What each marker of the shell says is not built yet
 
-shell-not-built-publish-flow = Publishing your username
 shell-not-built-settings-pages = Security and recovery, and your networks
 shell-not-built-previews = The last message and time of each chat
 shell-not-built-unreadable-reset = Resetting an unreadable contact
@@ -146,13 +146,25 @@ shell-chat-composer-off = Sending is off for this chat
 shell-chat-compare-number = Compare number
 shell-chat-not-saved = Not saved on this device
 shell-chat-other-devices = Messages that you send from another of your devices are not shown here yet. Messages from before this device was added are not shown either.
-shell-chat-waiting = Waiting to send. It goes out as soon as a node is reachable.
+shell-chat-waiting = Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked.
+shell-chats-waiting = Waiting to send
+shell-chats-partly-waiting = Not sent everywhere
+shell-chats-partly-no-answer = Not confirmed everywhere
+shell-chats-partly-lost = May not have arrived everywhere
+shell-chats-no-answer = No confirmation so far
+shell-chats-not-known = Not known whether it arrived
+shell-chats-not-delivered = May not have arrived
+shell-chat-partly-waiting = Not sent to every place where { $name } uses Pigeon Swarm. The app keeps trying while it is open and unlocked.
+shell-chat-partly-no-answer = No confirmation so far that it arrived in every place where { $name } uses Pigeon Swarm.
+shell-chat-partly-lost = It may not have arrived in every place where { $name } uses Pigeon Swarm.
+shell-chat-partly-lost-more = If you send it again, { $name } may get it twice.
+shell-chat-no-answer = No confirmation so far. { $name } may have it.
+shell-chat-not-known = It is not known whether it arrived.
+shell-chat-not-known-above = It is not known whether your messages above this line arrived.
 shell-chat-sent = Sent
 shell-chat-sending = Sending…
 shell-chat-not-delivered = Not delivered. { $name } may not have it.
 shell-chat-why-expired = It waited too long.
-shell-chat-why-revoked = { $name } removed that device.
-shell-chat-why-device-not-active = That device is no longer active.
 shell-chat-why-contact-gone = { $name } is no longer your contact.
 shell-chat-why-account-sealed = { $name }’s account is closed.
 shell-chat-why-unacknowledged = { $name } did not confirm that it arrived.
@@ -173,6 +185,7 @@ shell-chat-send-unreachable-text = Your node cannot be reached. Try again.
 shell-chat-send-refused-text = Your node refused the message. Try again later.
 shell-chat-send-outbox-full-title = Too many messages are waiting to send.
 shell-chat-send-outbox-full-text = Wait until some are sent, then try again.
+shell-chat-send-unconfirmed-title = Too many earlier messages have no confirmation yet.
 shell-chat-send-records-title = This contact's records did not check out.
 shell-chat-nothing-was-sent = Nothing was sent.
 shell-chat-send-own-title = That is your own account.
@@ -186,6 +199,8 @@ shell-chat-send-empty-title = There is nothing to send.
 shell-chat-send-empty-text = Type a message, then send.
 shell-chat-send-busy-title = Not sent yet.
 shell-chat-send-busy-text = Pigeon Swarm was busy. Try again.
+shell-chat-send-not-known-title = It is not known whether this was sent.
+shell-chat-send-not-known-text = Your account closed while this was being sent. Quit Pigeon Swarm, open it again and look in this chat before you write the message again.
 
 ## The trust in a contact: the card of a contact just added, the details and the comparison of the number
 
@@ -278,6 +293,47 @@ shell-time-clock =
         [9] 09
        *[other] { $hour }
     }:{ $minute }
+shell-time-yesterday = Yesterday
+shell-time-weekday-short =
+    { $weekday ->
+        [1] Mon
+        [2] Tue
+        [3] Wed
+        [4] Thu
+        [5] Fri
+        [6] Sat
+       *[7] Sun
+    }
+shell-time-date-short =
+    { $day } { $month ->
+        [1] Jan
+        [2] Feb
+        [3] Mar
+        [4] Apr
+        [5] May
+        [6] Jun
+        [7] Jul
+        [8] Aug
+        [9] Sep
+        [10] Oct
+        [11] Nov
+       *[12] Dec
+    }
+shell-time-date-year-short =
+    { $day } { $month ->
+        [1] Jan
+        [2] Feb
+        [3] Mar
+        [4] Apr
+        [5] May
+        [6] Jun
+        [7] Jul
+        [8] Aug
+        [9] Sep
+        [10] Oct
+        [11] Nov
+       *[12] Dec
+    } { $year }
 shell-time-day =
     { $weekday ->
         [1] Monday
@@ -331,7 +387,7 @@ shell-nodes-chip-not-answering = Not answering
 shell-nodes-chip-different = ID did not match
 shell-nodes-no-node = This profile has no entry node saved. Use another node as entry to choose one.
 shell-nodes-unreadable-title = The saved node cannot be shown
-shell-nodes-unreadable-text = Pigeon Swarm could not read the node in the settings file of this profile. Use another node as entry to save a new one.
+shell-nodes-unreadable-text = Pigeon Swarm could not read the saved node of this account. Choose a node below and it will be saved in its place.
 shell-nodes-saved-id = Saved node ID
 shell-nodes-answered-id = Node ID that answered
 shell-nodes-new-id = New node ID
@@ -342,7 +398,7 @@ shell-nodes-keep = If this node stops, your account, your recovery seed and the 
 shell-nodes-switching-title = Switching nodes today
 shell-nodes-switching-text = Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change.
 shell-nodes-saved-title = Saved
-shell-nodes-saved-text = Pigeon Swarm connects through this node from the next start. Messages your contacts send keep going to your old node until they get your new contact card, and it keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.
+shell-nodes-saved-text = Pigeon Swarm connects through this node the next time you unlock it. Messages your contacts send keep going to your old node until they get your new contact card, and it keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.
 shell-nodes-change-intro = Type the name and port of the node, for example mynode.example.org:2049. You can also paste the long address that includes the node ID, or choose the address file you were given.
 shell-nodes-new-title = New node
 shell-nodes-box-help = Letters, digits, hyphens and dots, then a colon and the port.
@@ -351,7 +407,7 @@ shell-nodes-box-help-full = This address includes the node ID, so Pigeon Swarm c
 shell-nodes-check = Check the node
 shell-nodes-check-again = Check again
 shell-nodes-staying-title = You keep your current node for now
-shell-nodes-staying-text = Pigeon Swarm keeps using your current entry node until you save the new one. Your account and recovery seed do not change.
+shell-nodes-staying-text = Pigeon Swarm keeps using your current entry node until you save the new one and unlock again. Your account and recovery seed do not change.
 shell-nodes-checking-title = Checking the node
 shell-nodes-checking-text = Pigeon Swarm is connecting to the node and asking it for its ID. This can take a few seconds.
 shell-nodes-save = Save and use this node
@@ -373,7 +429,7 @@ shell-not-built-nodes-closed = Saying that a node takes no new accounts, when yo
 
 # The account and devices pages of the settings.
 shell-account-handle-label = Username
-shell-account-handle-none = No username published
+shell-account-handle-none = No username published from this device
 shell-account-handle-by-name = Anyone can find you by this name
 shell-account-handle-full-only = Only people with your full username can find you
 shell-account-handle-withdrawn = Not published

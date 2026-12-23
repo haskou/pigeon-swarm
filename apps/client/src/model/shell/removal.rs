@@ -121,6 +121,7 @@ fn gone(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone();
     next.removal = None;
     next.contacts.rows.retain(|row| row.account != with);
+    next.chats.rows.retain(|row| row.contact.account != with);
     let shows_it = match &next.main {
         Main::Contact(details) => details.account == with,
         Main::Conversation(chat) => chat.with == with,
@@ -130,5 +131,5 @@ fn gone(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
         next.main = Main::Home;
     }
     next.forget_chat(with, Forget::Contact);
-    next.reloading()
+    next.chats_due().reloading()
 }

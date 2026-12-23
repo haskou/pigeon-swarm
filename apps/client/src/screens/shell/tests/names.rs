@@ -6,7 +6,7 @@
 
 use super::add::{flow, typed};
 use super::conversation::{
-    ada, chatting, composing, pending, read, talking, three_sends, with_send,
+    ada, chatting, composing, own_messages, pending, read, talking, three_sends,
 };
 use super::{Run, open_with};
 use crate::model::shell::{
@@ -14,7 +14,7 @@ use crate::model::shell::{
     Shell, Way,
 };
 use crate::port::chat::{
-    ContactName, Delivery, Found, NotDeliveredWhy, NumberFault, SendFault, Trust,
+    ContactName, Delivery, Found, NotDeliveredWhy, NumberFault, Rest, SendFault, Trust,
 };
 use crate::port::doubles::chat::{added, contact, found, held_only, key, me, number};
 
@@ -123,22 +123,28 @@ fn the_name_in_the_line_of_a_message_not_delivered() {
 #[test]
 fn the_name_in_the_reason_a_message_was_not_delivered() {
     for why in [
-        NotDeliveredWhy::Revoked,
         NotDeliveredWhy::ContactGone,
         NotDeliveredWhy::AccountSealed,
         NotDeliveredWhy::Unacknowledged,
     ] {
+        let state = Delivery::NotDelivered(Some(why));
         assert_inert(&format!("{why:?}"), |name| {
-            let shell = chatting(
-                ada(Trust::NotVerified),
-                read(vec![crate::port::doubles::chat::line(
-                    0,
-                    crate::port::chat::Direction::Sent,
-                    "second",
-                    1_794_474_300_000,
-                )]),
-            );
-            let shell = with_send(shell, 1, 0, Delivery::NotDelivered(why), "second");
+            let shell = own_messages(ada(Trust::NotVerified), &[state]);
+            Run::at(renamed(shell, name)).html()
+        });
+    }
+}
+
+#[test]
+fn the_name_in_the_line_of_a_message_that_may_not_have_arrived() {
+    for state in [
+        Delivery::Partly(Rest::Waiting),
+        Delivery::Partly(Rest::NoAnswer),
+        Delivery::Partly(Rest::Lost),
+        Delivery::NoAnswer,
+    ] {
+        assert_inert(&format!("{state:?}"), |name| {
+            let shell = own_messages(ada(Trust::NotVerified), &[state]);
             Run::at(renamed(shell, name)).html()
         });
     }

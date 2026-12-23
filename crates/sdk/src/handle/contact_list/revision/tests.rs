@@ -22,7 +22,7 @@ fn accounts() -> [AccountId; 3] {
 
 #[test]
 fn a_list_with_no_contact_has_the_revision_of_a_thread_that_read_no_list() {
-    let mut revisions = Revisions::new(OWNER);
+    let mut revisions = Revisions::<AccountId>::new(OWNER);
     let before_any_read = revisions.current();
 
     assert_eq!(revisions.of(Vec::new()), before_any_read);

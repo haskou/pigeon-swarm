@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a send reports: the outcome for each device of the recipient.
+//! What a send reports: the outcome for each device of the recipient. What a resend reports: its
+//! counts, and what the outbox still holds for the account after it ran.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use pigeon_core::outbox::left::Left;
 use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
-use super::copies::QueuedCopyRef;
+#[cfg(doc)]
+use super::copies::MessageId;
+use super::copies::{HistoryRowId, QueuedCopyRef};
 use crate::{error::SdkError, identifiers::DeviceId};
 
 /// No card node of the card took the message for this device: its intro queue
@@ -43,8 +49,10 @@ pub enum Delivery {
     /// No card node took the intro blob, and at least one refused it.
     Unreachable(DeviceUnreachable),
     /// The message for this device could not be sealed or stored (a cap of the outbox is
-    /// reached, no grant or bundle can be used, the device is not an active holder). Nothing was
-    /// queued; a later send may try again.
+    /// reached, no grant or bundle can be used, the device is not an active holder), or the
+    /// history row of the send was replaced by a delete of the conversation after an earlier
+    /// copy committed it: this device and every one after it are marked so and none is routed.
+    /// Nothing was queued for it.
     Failed(SdkError),
 }
 
@@ -59,10 +67,17 @@ impl Delivery {
 
 /// What a send did, for each active device of the recipient, in device-id order, and
 /// whether it went to a contact whose identity is marked changed.
+///
+/// A send that returns a report committed at least one copy (ADR 0021 section 2.6.2, "What a
+/// send reports"): a send that committed nothing is an error, and a report is never empty. A
+/// device whose copy was not committed is [`Delivery::Failed`]; a device that is
+/// [`Delivery::Unreachable`] had its copy committed and the copy then ended without a node
+/// taking it. [`SendReport::copies`] names the copies that were committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendReport {
     devices: Vec<(DeviceId, Delivery)>,
     copies: Vec<QueuedCopyRef>,
+    row: Option<HistoryRowId>,
     identity_changed: bool,
 }
 
@@ -72,6 +87,7 @@ impl SendReport {
     pub(super) fn new(
         devices: Vec<(CryptoDeviceId, Delivery)>,
         copies: Vec<QueuedCopyRef>,
+        row: Option<HistoryRowId>,
         identity_changed: bool,
     ) -> Self {
         Self {
@@ -80,6 +96,7 @@ impl SendReport {
                 .map(|(device, delivery)| (DeviceId::from_crypto(device), delivery))
                 .collect(),
             copies,
+            row,
             identity_changed,
         }
     }
@@ -109,15 +126,36 @@ impl SendReport {
         &self.copies
     }
 
-    /// Whether every device got the message.
+    /// The id of the history row the send stored its text in: the same id the own row carries in
+    /// a history page, also after a reopen, and the one
+    /// [`Handle::delivery_of_rows`](crate::Handle::delivery_of_rows) reads the delivery of the
+    /// message by. `None` for a send that holds no text (a grant for the contact). It is local
+    /// data and equals no [`MessageId`] of [`SendReport::copies`].
     #[must_use]
-    pub fn delivered_to_all(&self) -> bool {
-        self.devices.iter().all(|(_, delivery)| delivery.took())
+    pub const fn history_row(&self) -> Option<HistoryRowId> {
+        self.row
+    }
+
+    /// Whether a node took the message for every device of the recipient: a `Put` or an intro
+    /// blob stored its copy at a node. It does not say that a device has the message: a copy a
+    /// node took awaits the acknowledgement of its device, and only
+    /// [`DeliveryState::Acknowledged`](crate::DeliveryState::Acknowledged) says the device
+    /// stored it. A report with no device is never true.
+    #[must_use]
+    pub fn taken_for_every_device(&self) -> bool {
+        !self.devices.is_empty() && self.devices.iter().all(|(_, delivery)| delivery.took())
     }
 }
 
 /// What one [`Messenger::resend_queued`] did, in counts only: it names no
 /// account, device, message or network.
+///
+/// The counts of the run (`sent`, `still_queued`, `failed`, `dropped`, `undecided`) say what
+/// this call did and are zero for an address that waits; `waiting_for_inbox` counts the copies it
+/// left alone until the inbox is read, under every address. What is left comes after them: the
+/// copies and kept texts still to send, the copies awaiting their acknowledgement and the time of
+/// the next attempt, read from the stored rows after the run ([`ResendReport::to_send`]). A
+/// caller that retries stops when [`ResendReport::nothing_left`], never on a count of the run.
 ///
 /// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -127,6 +165,8 @@ pub struct ResendReport {
     pub(super) failed: usize,
     pub(super) dropped: usize,
     pub(super) undecided: usize,
+    pub(super) waiting_for_inbox: usize,
+    pub(super) left: Left,
 }
 
 impl ResendReport {
@@ -175,10 +215,68 @@ impl ResendReport {
     pub const fn undecided(&self) -> usize {
         self.undecided
     }
+
+    /// The copies a node took whose wait is over and that this run neither ended nor sealed again,
+    /// because their acknowledgement may still wait in an own mailbox: it was not read to empty
+    /// (new blobs, a full answer, a node that did not answer, or another network whose mailbox was
+    /// not read lately). They stay sent. Above zero, read the inbox of every network of the
+    /// profile until it gives nothing, then resend again at once. If that resend still counts
+    /// copies, or the inbox cannot be read, wait as after a failed send before the next try:
+    /// [`ResendReport::next_attempt`] is not after now for such a copy, and a node can keep a
+    /// mailbox from ever running empty.
+    #[must_use]
+    pub const fn waiting_for_inbox(&self) -> usize {
+        self.waiting_for_inbox
+    }
+
+    /// The copies and kept texts of the account that no node took, counted from the stored rows
+    /// after the run: a copy that waits for its address, a text kept until its keys arrive, a
+    /// copy behind another of its device and a copy of a closed send gate are all counted. A
+    /// resend that returns with this above zero has more to do; it is zero only when nothing is
+    /// queued or kept.
+    #[must_use]
+    pub const fn to_send(&self) -> usize {
+        self.left.to_send()
+    }
+
+    /// The copies a node took that no acknowledgement answered yet, counted from the stored rows
+    /// after the run. They need no send, only an acknowledgement or, after the wait of ADR 0021
+    /// section 2.6.2, "Re-seal", a seal again.
+    #[must_use]
+    pub const fn awaiting_ack(&self) -> usize {
+        self.left.awaiting()
+    }
+
+    /// When a resend next has something to do, from the stored rows and the waits of this open of
+    /// the profile: the earliest of the end of the wait of an address that holds a copy to send
+    /// and the end of the wait before a copy awaiting its acknowledgement is sealed again. A time
+    /// that is not after now means the waits are over, not that a resend moves the copy: a kept
+    /// text or a copy held by a closed send gate, or bound to another network, is due at once and
+    /// stays left until the identity is reconfirmed or a resend runs on that network. `None` when
+    /// nothing is left.
+    ///
+    /// The waits of the addresses live in memory for one open of the profile: after a reopen
+    /// every address with a copy to send is due, and its time is the time of the report.
+    #[must_use]
+    pub fn next_attempt(&self) -> Option<SystemTime> {
+        let milliseconds = self.left.next_attempt_ms()?;
+        UNIX_EPOCH.checked_add(Duration::from_millis(milliseconds))
+    }
+
+    /// Whether the outbox holds nothing for the account: no copy or kept text to send and none
+    /// awaiting its acknowledgement. The only state in which a caller that retries may stop and
+    /// forget the account.
+    #[must_use]
+    pub const fn nothing_left(&self) -> bool {
+        self.left.is_empty()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use pigeon_core::outbox::left::{AddressToSend, AwaitingCopy, Left};
     use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
     use super::{Delivery, DeviceUnreachable, ResendReport, SendReport};
@@ -195,11 +293,11 @@ mod tests {
     }
 
     #[test]
-    fn a_send_is_delivered_to_all_only_when_every_device_took_it() {
+    fn a_node_took_the_message_for_every_device_only_when_every_device_has_a_taken_copy() {
         let device = |id| CryptoDeviceId::new(id).unwrap();
         let report = |deliveries: Vec<Delivery>| {
             let devices = (1..).map(device).zip(deliveries).collect();
-            SendReport::new(devices, Vec::new(), false).delivered_to_all()
+            SendReport::new(devices, Vec::new(), None, false).taken_for_every_device()
         };
         assert!(report(vec![Delivery::Put, Delivery::Intro]));
         assert!(!report(vec![
@@ -212,17 +310,18 @@ mod tests {
                 device: DeviceId::from_crypto(device(2)),
             })
         ]));
-        assert!(report(Vec::new()), "no device asked, none failed");
+        assert!(!report(Vec::new()), "no device, nothing taken");
+        assert!(report(vec![Delivery::Put]), "a single device that took it");
     }
 
     #[test]
     fn the_report_carries_the_warning_of_the_gate() {
-        assert!(SendReport::new(Vec::new(), Vec::new(), true).identity_changed());
-        assert!(!SendReport::new(Vec::new(), Vec::new(), false).identity_changed());
+        assert!(SendReport::new(Vec::new(), Vec::new(), None, true).identity_changed());
+        assert!(!SendReport::new(Vec::new(), Vec::new(), None, false).identity_changed());
     }
 
     #[test]
-    fn a_fresh_report_counts_nothing() {
+    fn a_fresh_report_counts_nothing_and_leaves_nothing() {
         let report = ResendReport::default();
 
         assert_eq!(
@@ -230,9 +329,40 @@ mod tests {
                 report.sent(),
                 report.still_queued(),
                 report.failed(),
-                report.dropped()
+                report.dropped(),
+                report.undecided()
             ),
-            (0, 0, 0, 0)
+            (0, 0, 0, 0, 0)
         );
+        assert_eq!((report.to_send(), report.awaiting_ack()), (0, 0));
+        assert_eq!(report.next_attempt(), None);
+        assert!(report.nothing_left());
+    }
+
+    /// The report forwards what the core rule gives, and turns its milliseconds into a time. The
+    /// rule itself (the earliest of the times, the sums) is tested in `pigeon_core::outbox::left`.
+    #[test]
+    fn the_report_forwards_the_counts_and_the_time_of_the_left_value() {
+        let left = Left::of(
+            &[AddressToSend {
+                copies: 2,
+                due_ms: 9_000,
+            }],
+            &[AwaitingCopy {
+                reseal_due_ms: 4_500,
+                address_due_ms: 0,
+            }],
+        );
+        let report = ResendReport {
+            left,
+            ..ResendReport::default()
+        };
+
+        assert_eq!((report.to_send(), report.awaiting_ack()), (2, 1));
+        assert_eq!(
+            report.next_attempt(),
+            Some(UNIX_EPOCH + Duration::from_millis(4_500))
+        );
+        assert!(!report.nothing_left());
     }
 }

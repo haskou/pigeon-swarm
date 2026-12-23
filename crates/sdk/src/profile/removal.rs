@@ -50,6 +50,7 @@ impl Profile {
             intro_answers: _,
             seen_sweep: _,
             reading_nodes: _,
+            empty_reads: _,
             history_retention_schedule: _,
             contact_events,
             vault,

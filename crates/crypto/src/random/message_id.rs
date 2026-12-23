@@ -3,9 +3,11 @@
 //! 0021 section 2.6.2).
 //!
 //! A queued copy is named by 16 random bytes, never derived from the content,
-//! so two equal messages to one device have two ids. The id is public local
-//! data: it names a row of the profile and shows in a delivery report, never in
-//! traffic, and it is no key. The draw is the operating system's generator
+//! so two equal messages to one device have two ids. The id is public data
+//! and no key: it names a row of the profile, shows in a delivery report and
+//! rides inside the session encryption as the message id entry of the payload,
+//! where the delivery acknowledgement names it back; no node and no observer of
+//! the wire sees it. The draw is the operating system's generator
 //! through the aborting path (ADR 0013 sections 3.6 and 3.8 rule 1), with no
 //! hedge: a repeated id is refused by the store (a put-if-absent over the
 //! names), which is a visible failure that loses nothing queued, and a hedge

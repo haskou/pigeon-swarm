@@ -206,6 +206,9 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         UnlockState::KeyStoreAdapterFault => rsx! {
             NoticeBox { notice: notices::ADAPTER_FAULT }
         },
+        UnlockState::KeyOfAnotherBuild => rsx! {
+            NoticeBox { notice: notices::ANOTHER_BUILD }
+        },
         UnlockState::KeyLost => rsx! {
             NoticeBox { notice: notices::LOST }
         },
@@ -280,6 +283,7 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
         | UnlockState::KeyStoreAdapterFault
+        | UnlockState::KeyOfAnotherBuild
         | UnlockState::KeyLost => fault_controls(state),
         // Not built yet: open an account on this operating system.
         UnlockState::TargetRefused => rsx! {
@@ -367,6 +371,18 @@ fn fault_controls(state: UnlockState) -> Element {
                     marker: Some(CLOSE_MARKER),
                 }
                 Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
+            }
+        },
+        // Another build has the key: a new try helps only when the store
+        // locked in the middle of the last one, so it is not the main action.
+        UnlockState::KeyOfAnotherBuild => rsx! {
+            div { class: "choices",
+                ActionButton {
+                    form: Control::UnlockRetry.form(),
+                    kind: ButtonKind::Neutral,
+                    label: words.plain(common::TRY_AGAIN),
+                    wide: true,
+                }
             }
         },
         // A lost device key: what was kept, and the ways back in. No password

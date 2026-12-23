@@ -40,6 +40,7 @@ fn sent(profile: &Profile, seed: &[u8], text: &[u8]) -> u64 {
                 &account(seed),
                 5,
                 text,
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
         .unwrap()

@@ -53,7 +53,13 @@ async fn resend_typing_every_started_node(
     args: &crate::args::ResendArgs,
     profile: &pigeon_sdk::Profile,
 ) -> Result<(), CommandError> {
-    super::messaging::resend_through(crate::notice_support::connector(), args, profile).await
+    super::messaging::resend_through(
+        crate::notice_support::connector(),
+        args,
+        profile,
+        &mut std::io::stderr(),
+    )
+    .await
 }
 
 /// The password of the profiles these tests make. Distinct from the fixture's
@@ -390,6 +396,7 @@ mod receive_recheck;
 mod resend_first_publication;
 mod resend_queued;
 mod seam;
+mod send_result;
 mod send_to_a_card;
 mod settle_exits;
 

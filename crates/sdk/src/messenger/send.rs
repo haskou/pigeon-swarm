@@ -12,12 +12,25 @@
 //!    queue; any other failure is a retryable [`Delivery::Failed`]), else an intro blob, node by
 //!    node in card order.
 //!
+//! A list with no active device is [`SdkError::NoActiveDevice`], decided after the list is stored
+//! and before anything else is written: no history row, copy or kept text, and no new
+//! correspondent. The report of a send is never empty, and a send in which every device failed
+//! before a copy was committed (a cap of the outbox, no grant or bundle usable, a transport failure
+//! with the send gate closed) is the error of its first failed device, in device-id order.
+//!
 //! The text is written once to the local chat history, in the transaction that stores the first
 //! copy of the send, whichever device it is for; every later copy carries the index of that row.
-//! A failed write of the first copy fails the whole send ([`SdkError::HistoryWrite`]) before any
-//! other device is routed: no copy exists, no ratchet moved, and the caller keeps the text. A later
-//! copy is refused the same way when a delete of the conversation replaced the row the send holds
-//! meanwhile: the copies of the devices routed before it may already be committed or taken.
+//! A failed write of the first copy is the error of the send ([`SdkError::HistoryWrite`]) before
+//! any other device is routed: no copy exists, no ratchet moved, and the caller keeps the text. A
+//! later copy is refused the same way when a delete of the conversation replaced the row the send
+//! holds meanwhile: the copies of the devices routed before it are committed, so the send is a
+//! report that names them ([`SendReport::copies`]) and marks that device and every one after it as
+//! [`Delivery::Failed`]; an error means that nothing of the send was committed and a report that
+//! at least one copy was (ADR 0021 section 2.6.2, "What a send reports"). The accepted
+//! correspondent record is written before the first seal, because the grant that goes with the
+//! copy is decided on it; it is the user's act of writing to the account, it is written once, and
+//! it stays on every error after it: the refusal of the first copy and the failure of every
+//! device.
 //!
 //! A text for a stored contact that cannot be sealed yet, because no node gave the list or the
 //! bundle or a session cannot be confirmed, is kept as one pending row per device and reported
@@ -32,11 +45,13 @@ mod answers;
 mod behind;
 mod copies;
 mod fanout;
+mod inbox_first;
 mod outbox;
 mod pending;
 mod report;
 mod reseal;
 mod routes;
+mod rows;
 mod withheld;
 
 use std::sync::Arc;
@@ -49,10 +64,11 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 
 pub use self::copies::{
-    DeliveryState, DroppedReason, FailedReason, MessageId, OutboxCap, QueuedCopyRef,
+    DeliveryState, DroppedReason, FailedReason, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef,
 };
 pub use self::fanout::FanoutReport;
 pub use self::report::{Delivery, DeviceUnreachable, ResendReport, SendReport};
+pub use self::rows::{CopyOfRow, DeviceDelivery, RowDelivery, ToSendKinds};
 use super::{Messenger, Receiver};
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
@@ -192,8 +208,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// identity is marked changed, also when the records a node served just
     /// showed the change (see the module documentation);
     /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
-    /// pass a bound of the local history (nothing is sent, sealed or deleted). A failure for one
-    /// device is in its [`Delivery`], not here.
+    /// pass a bound of the local history, and for the first copy when its row cannot be written
+    /// (nothing is sent, sealed or deleted);
+    /// [`SdkError::NoActiveDevice`] when the list just fetched has no active device. An error
+    /// means that no copy, kept text or history row of the send was committed; the accepted
+    /// correspondent record of the contact, written before the first seal, stays. When every
+    /// device failed before a copy was committed, the error is that of the first failed device
+    /// ([`SdkError::OutboxFull`], a transport failure with the send gate closed, and so on). A
+    /// failure for one device while another committed a copy is in its [`Delivery`], not here,
+    /// and so is the refusal of the row by a later copy.
     pub async fn send<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -314,6 +337,21 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
         };
         let gate = self.profile.send_gate(&peer)?;
+        let active: Vec<DeviceId> = contact
+            .device_list_crypto()
+            .devices()
+            .active()
+            .into_iter()
+            .map(|(device_id, _key)| device_id)
+            .collect();
+        // Decided before any row is written: a list with no active device has nothing to seal,
+        // and the list just stored is what taught it.
+        if active.is_empty() {
+            return Err(SdkError::NoActiveDevice);
+        }
+        if let Content::Text { row, .. } = &content {
+            row.reaches(active.len());
+        }
         self.profile.add_correspondent_crypto(&peer)?;
         // The acceptance is committed: what its sender owes this account may go now. No grant of
         // the sender's device is held yet when a request is answered, so this mostly finds the
@@ -321,7 +359,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         inbox.settle_owed_acks(Some(&peer)).await;
         let mut devices = Vec::new();
         let mut copies = Vec::new();
-        for (device_id, _key) in contact.device_list_crypto().devices().active() {
+        let mut refused = None;
+        for device_id in active {
+            if let Some(error) = refused {
+                devices.push((device_id, Delivery::Failed(SdkError::HistoryWrite(error))));
+                continue;
+            }
             let target = Target {
                 peer: &peer,
                 device_id,
@@ -331,11 +374,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             let routed = self
                 .route_in_order(inbox, &mut directory, &nodes, &target)
                 .await;
-            // The row is written with the first copy that commits: its failure leaves nothing of
-            // the send anywhere. A later copy refused for a replaced row leaves the copies of the
-            // devices routed before it. No other device is routed after either.
+            // The row is written with the first copy that commits, so a refusal of it leaves
+            // nothing of the send and is the error of the send. A later copy is refused when a
+            // delete of the conversation replaced the row the send holds: the copies already
+            // committed stay, the send is a report that names them, and no device after it is
+            // routed.
             if let Delivery::Failed(SdkError::HistoryWrite(error)) = &routed.delivery {
-                return Err(SdkError::HistoryWrite(*error));
+                // An earlier route of this device may have committed a copy before the refusal.
+                if copies.is_empty() && routed.copy.is_none() {
+                    return Err(SdkError::HistoryWrite(*error));
+                }
+                refused = Some(*error);
             }
             if let Some(id) = routed.copy {
                 copies.push(QueuedCopyRef {
@@ -345,7 +394,21 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
             devices.push((device_id, routed.delivery));
         }
-        Ok(SendReport::new(devices, copies, gate.warns()))
+        // No copy was committed: the send is the error of the first device that failed, in the
+        // order of the device ids, and nothing of it is left in the profile.
+        if copies.is_empty()
+            && let Some(at) = devices
+                .iter()
+                .position(|(_, delivery)| matches!(delivery, Delivery::Failed(_)))
+            && let (_, Delivery::Failed(error)) = devices.swap_remove(at)
+        {
+            return Err(error);
+        }
+        let row = match &content {
+            Content::Text { row, .. } => Some(HistoryRowId::from_core(*row.id())),
+            Content::GrantOnly | Content::Reseal { .. } | Content::Kept { .. } => None,
+        };
+        Ok(SendReport::new(devices, copies, row, gate.warns()))
     }
 
     /// The error of a send whose records `peer`'s node served were refused: the

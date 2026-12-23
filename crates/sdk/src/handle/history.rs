@@ -21,6 +21,7 @@ use super::{Handle, HandleError, HistoryPageSize, command::Command, wire::Slot};
 use crate::{
     error::SdkError,
     identifiers::AccountId,
+    messenger::HistoryRowId,
     profile::{HistoryUsage, HistoryWriteError},
 };
 
@@ -60,16 +61,37 @@ pub enum HistoryDirection {
     Received,
 }
 
+impl HistoryDirection {
+    /// The direction of a stored message.
+    pub(super) const fn of(direction: Direction) -> Self {
+        match direction {
+            Direction::Sent => Self::Sent,
+            Direction::Received => Self::Received,
+        }
+    }
+}
+
 /// One message of a conversation: its direction, the local time it was written at in milliseconds
 /// since 1970 (display only; the sender time the wire carries is neither stored nor shown) and its
 /// text. No `Debug`, `Display`, `Clone` or `Serialize`: it holds message content.
 pub struct HistoryMessage {
+    id: HistoryRowId,
     direction: HistoryDirection,
     time_ms: u64,
     text: Zeroizing<Vec<u8>>,
 }
 
 impl HistoryMessage {
+    /// The lasting id of the row: the same after a reopen, different for two equal texts, and
+    /// not the position of the row, which a deleted conversation hands out again. For a message
+    /// the user sent it is the id [`SendReport::history_row`](crate::messenger::SendReport::history_row)
+    /// gave and the one [`Handle::delivery_of_rows`] reads the delivery by. Local data: it is
+    /// never sent.
+    #[must_use]
+    pub const fn id(&self) -> HistoryRowId {
+        self.id
+    }
+
     /// Which way the message went.
     #[must_use]
     pub const fn direction(&self) -> HistoryDirection {
@@ -96,12 +118,10 @@ impl HistoryMessage {
 
     /// The message of a stored one.
     fn of(stored: StoredMessage) -> Self {
-        let direction = match stored.direction() {
-            Direction::Sent => HistoryDirection::Sent,
-            Direction::Received => HistoryDirection::Received,
-        };
+        let direction = HistoryDirection::of(stored.direction());
         let time_ms = stored.time_ms();
         Self {
+            id: HistoryRowId::from_core(stored.id()),
             direction,
             time_ms,
             text: stored.into_text(),

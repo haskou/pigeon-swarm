@@ -7,9 +7,12 @@
 //! account. Per node the two keys of the `IdentityDoc` must name that account
 //! (`resolve_claimed_account`, before any signature, spec section 3.13.7); a wrong document or
 //! silence is one refused answer. All answers go to the contact rules together
-//! (`Profile::add_contact_from_answers`, ADR 0011 section 2.6, point 6.1); the contact and its
+//! (`Profile::add_contact_from_card_answers`, ADR 0011 section 2.6, point 6.1); the contact and its
 //! correspondent record are stored in one transaction, only when the fold reports no refusal. The
-//! safety number comes from the verified keys, never from the card.
+//! safety number comes from the verified keys, never from the card. The same transaction keeps the
+//! addresses of the nodes that served the records that the contact holds after the add (ADR 0021
+//! section 2.16.1, item 4), so the contact is still reached after a restart; an add from an entry
+//! removes them.
 //!
 //! A contact is also added from an entry a username lookup found ([`Messenger::add_contact_from_entry`]): the
 //! entry names an account and no node, so the one node of the directory role of the caller is
@@ -31,6 +34,7 @@ use crate::{
     error::SdkError,
     identifiers::SafetyNumber,
     mailbox_vault::MailboxVault as _,
+    messaging_target::KeptNodesChange,
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
     profile::{ContactTrust, username::AccountHandle},
@@ -48,6 +52,7 @@ pub struct AddedContact {
     account_id: AccountId,
     safety_number: SafetyNumber,
     trust: ContactTrust,
+    kept_nodes: KeptNodesChange,
 }
 
 impl AddedContact {
@@ -71,10 +76,19 @@ impl AddedContact {
     pub const fn trust(&self) -> ContactTrust {
         self.trust
     }
+
+    /// What the add did to the nodes kept with the contact: what a caller shows, so a second card
+    /// of a contact never replaces its nodes unseen.
+    #[must_use]
+    pub const fn kept_nodes(&self) -> KeptNodesChange {
+        self.kept_nodes
+    }
 }
 
 /// What one node of a card, or the directory node of an entry, served for the claimed account.
 struct Answer {
+    /// The address the node was asked at.
+    address: String,
     account_id: AccountId,
     identity_doc: Vec<u8>,
     device_list: Vec<u8>,
@@ -87,7 +101,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// [`AddedContact`] carries the safety number to compare out of band and the
     /// trust state. Adding a contact the profile already holds
     /// (a stranger whose first message stored it) keeps its records and its
-    /// post-quantum pin, and adding the same account again changes nothing.
+    /// post-quantum pin, and adding the same account again changes no record of it. The nodes of
+    /// the card that served the records the contact holds after the add are kept with it in place of
+    /// the ones kept before ([`AddedContact::kept_nodes`]); a refused add leaves those.
     /// Nothing is sent to any node but the two directory fetches of each card
     /// node.
     ///
@@ -147,14 +163,20 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 )
             })
             .collect();
-        let contact = match username {
-            Some(username) => {
+        let (contact, kept_nodes) = if let Some(username) = username {
+            let contact =
                 self.profile
-                    .add_contact_from_entry_answers(&account_id, &served, username)?
-            }
-            None => self
-                .profile
-                .add_contact_from_answers(&account_id, &served)?,
+                    .add_contact_from_entry_answers(&account_id, &served, username)?;
+            (contact, KeptNodesChange::None)
+        } else {
+            let answered: Vec<String> = answers
+                .iter()
+                .map(|answer| answer.address.clone())
+                .collect();
+            let (contact, written) =
+                self.profile
+                    .add_contact_from_card_answers(&account_id, &served, &answered)?;
+            (contact, written.into())
         };
         // A call of the safety number of this crate (the other is the verify of
         // `Profile::verify_contact`): after the commit, from the stored (verified)
@@ -166,6 +188,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             account_id,
             safety_number,
             trust,
+            kept_nodes,
         })
     }
 
@@ -216,6 +239,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .await?
             .of_contact(&OwnAccount::of_profile(self.profile))?;
         Ok(Answer {
+            address: address.to_owned(),
             account_id,
             identity_doc,
             device_list,

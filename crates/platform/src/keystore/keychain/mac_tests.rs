@@ -4,11 +4,16 @@
 //! create they remove again, with two exceptions: a mark is never deleted, as in the product,
 //! and the item of the access-list test stays for the oracle, which reads its access list and
 //! removes it.
+//!
+//! A test program has an ad-hoc signature, which sets up no key. The tests of the item rules
+//! therefore run on [`SignedBuild`]; the tests of the signature itself run on the product's
+//! keychain.
 #![cfg(target_os = "macos")]
 
 use super::calls::PinnedKeychain;
+use super::classify::CallFailure;
 use super::driver;
-use super::seam::{KeychainCalls, Kind};
+use super::seam::{KeychainCalls, KeychainFile, KeychainStatus, Kind, StoredValue};
 use super::worker::Bounds;
 use crate::keystore::t1_name::{ItemName, StoreTag};
 use crate::keystore::{
@@ -18,8 +23,51 @@ use crate::keystore::{
 
 const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 
-fn open() -> PinnedKeychain {
-    PinnedKeychain::of_the_effective_user()
+/// The real login keychain, asked by a program whose signature passes the check. Every other
+/// call is the one of the product.
+struct SignedBuild(PinnedKeychain);
+
+impl KeychainCalls for SignedBuild {
+    fn keychain_file(&self) -> KeychainFile {
+        self.0.keychain_file()
+    }
+
+    fn interaction_allowed(&self) -> Result<bool, CallFailure> {
+        self.0.interaction_allowed()
+    }
+
+    fn own_signature(&self) -> Result<(), CallFailure> {
+        Ok(())
+    }
+
+    fn status(&self) -> Result<KeychainStatus, CallFailure> {
+        self.0.status()
+    }
+
+    fn accounts(
+        &self,
+        kind: Kind,
+        account: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>, CallFailure> {
+        self.0.accounts(kind, account, limit)
+    }
+
+    fn read_value(&self, account: &str) -> Result<StoredValue, CallFailure> {
+        self.0.read_value(account)
+    }
+
+    fn create(&self, kind: Kind, account: &str, value: &[u8]) -> Result<(), CallFailure> {
+        self.0.create(kind, account, value)
+    }
+
+    fn delete(&self, kind: Kind, account: &str) -> Result<(), CallFailure> {
+        self.0.delete(kind, account)
+    }
+}
+
+fn open() -> SignedBuild {
+    SignedBuild(PinnedKeychain::of_the_effective_user())
 }
 
 fn value() -> T1Value {
@@ -139,19 +187,16 @@ fn a_rebuilt_binary_reads_the_item_of_an_earlier_build() {
     };
     let locator = KeyLocator::new(locator.into_encoded_bytes());
     let (answer, _) = read(&locator);
+    let refusal = open().read_value(name_of(&locator).as_str()).err();
+    println!("the read answers {answer:?}, the call itself {refusal:?}");
     let denied = Err(FactorSourceError::Temporary(
         TemporaryReason::PermissionDenied,
     ));
     assert!(answer == Ok(T1Value::LEN) || answer == denied, "{answer:?}");
     let removal = removed(&locator);
-    assert!(
-        removal == Ok(Removal::Deleted)
-            || removal
-                == Err(FactorSourceError::Temporary(
-                    TemporaryReason::PermissionDenied
-                )),
-        "{removal:?}"
-    );
+    println!("the removal answers {removal:?}");
+    // The system refuses the value to another build, not the removal of the item.
+    assert_eq!(removal, Ok(Removal::Deleted));
 }
 
 #[test]
@@ -239,4 +284,28 @@ fn the_boot_tag_is_the_boot_session_uuid() {
         .collect();
     let tag = super::calls::of_this_boot().expect("a canonical boot session id");
     assert_eq!(tag.as_str(), digits);
+}
+
+/// The product's own answer for a program without an Apple-issued signature: no store, so the
+/// first run makes a password-only profile, and no name, so no mark is added.
+#[test]
+#[ignore = "reads the login keychain; run on a Mac only, with an ad-hoc signature"]
+fn an_ad_hoc_build_has_no_store_and_adds_no_mark() {
+    let product = PinnedKeychain::of_the_effective_user;
+    println!("the signature check: {:?}", product().own_signature());
+    let marks = || open().accounts(Kind::Mark, None, usize::from(u8::MAX));
+    assert_eq!(open().interaction_allowed(), Ok(false));
+    let before = marks();
+    assert_eq!(
+        driver::available(Bounds::OF_THE_STORE, product),
+        Availability::Absent
+    );
+    let boot = super::calls::of_this_boot().expect("the boot session id");
+    assert_eq!(
+        driver::prepare_locator(Bounds::OF_THE_STORE, product, &boot).err(),
+        Some(FactorSourceError::Temporary(
+            TemporaryReason::ServiceUnavailable
+        ))
+    );
+    assert_eq!(marks(), before);
 }

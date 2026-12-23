@@ -5,6 +5,8 @@
 //! `Messenger::send` calls; what a real send or receive does with it is checked at the profile
 //! and messenger level.
 
+use pigeon_core::history::row_id::RowId;
+use pigeon_core::outbox::MessageId;
 use pigeon_crypto::{account::AccountId as CryptoAccountId, mothers};
 
 use super::{
@@ -13,12 +15,14 @@ use super::{
 };
 use crate::{
     handle::{
-        Handle, HandleError, HistoryCursor, HistoryDirection, HistoryPage, HistoryPageSize,
-        RetentionSetting, history::read_error,
+        ContactListPageSize, Handle, HandleError, HistoryCursor, HistoryDirection, HistoryMessage,
+        HistoryPage, HistoryPageSize, RetentionSetting, history::read_error,
     },
     identifiers::AccountId,
+    messenger::{CopyOfRow, HistoryRowId, RowDelivery},
 };
 use pigeon_store::error::{HistoryError, StoreError};
+use pigeon_store::history::SentRow;
 
 fn account_a() -> CryptoAccountId {
     *mothers::account_keys_a().unwrap().account_id()
@@ -92,6 +96,7 @@ async fn the_pages_walk_the_conversation_newest_first_and_cover_it_once() {
         let mut cursor = None;
         let mut pages = 0;
         loop {
+            assert!(pages < 3, "the walk has no end");
             let page = handle
                 .history_page(&of(account_a()), cursor, size(3))
                 .await
@@ -266,8 +271,12 @@ async fn the_usage_is_the_charged_bytes_of_the_conversation_and_of_the_profile()
         let usage = handle.history_usage(&of(account_a())).await.unwrap();
         let other = handle.history_usage(&of(account_b())).await.unwrap();
 
-        // "message 0" is 9 bytes: a 19-byte row value and 1 024 bytes of overhead each.
-        assert_eq!(usage.conversation_charged(), 3 * (19 + 1_024));
+        // "message 0" is 9 bytes: a 35-byte row value, 1 024 bytes of overhead and the pointer
+        // of the row (1 024 of overhead, 43 fixed bytes and one entry of 17) each.
+        assert_eq!(
+            usage.conversation_charged(),
+            3 * (35 + 1_024 + 1_024 + 43 + 17)
+        );
         assert_eq!(usage.profile_charged(), usage.conversation_charged());
         assert_eq!(usage.conversation_bound(), 32 * 1024 * 1024);
         assert_eq!(usage.profile_bound(), 64 * 1024 * 1024);
@@ -355,6 +364,133 @@ async fn retention_is_off_by_default_and_the_setting_is_kept_across_a_reopen() {
         );
         reopened.set_history_retention(None).await.unwrap();
         assert_eq!(reopened.history_retention().await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn every_row_of_a_page_has_its_own_id_and_the_same_id_after_the_handle_is_reopened() {
+    within(async {
+        let home = home_with(account_a(), &numbered(4));
+        let ids = |page: &HistoryPage| -> Vec<HistoryRowId> {
+            page.messages().iter().map(HistoryMessage::id).collect()
+        };
+        let handle = running(&home).await;
+        let first = ids(&handle
+            .history_page(&of(account_a()), None, size(10))
+            .await
+            .unwrap());
+        handle.close().await.unwrap();
+
+        let reopened = running(&home).await;
+        let again = ids(&reopened
+            .history_page(&of(account_a()), None, size(10))
+            .await
+            .unwrap());
+
+        assert_eq!(first.len(), 4);
+        assert_eq!(first, again, "the ids are the same after a reopen");
+        let distinct: std::collections::HashSet<_> = first.iter().collect();
+        assert_eq!(distinct.len(), 4, "no two rows share an id");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_delivery_of_the_rows_of_a_page_is_read_in_one_call_and_an_unknown_id_says_so() {
+    within(async {
+        let home = home_with(account_a(), &numbered(3));
+        let handle = running(&home).await;
+        let page = handle
+            .history_page(&of(account_a()), None, size(10))
+            .await
+            .unwrap();
+        let mut ids: Vec<HistoryRowId> = page.messages().iter().map(HistoryMessage::id).collect();
+        ids.push(HistoryRowId::from_bytes([0xEE; 16]));
+
+        let answers = handle.delivery_of_rows(ids).await.unwrap();
+
+        assert_eq!(answers.len(), 4);
+        for answer in &answers[..3] {
+            let Ok(RowDelivery::Copies { copies, .. }) = answer else {
+                panic!("a stored row answers: {answer:?}");
+            };
+            assert_eq!(copies.len(), 1);
+            assert_eq!(
+                copies[0].copy(),
+                CopyOfRow::Gone,
+                "the copy of the row has no record in the outbox: it is not waiting"
+            );
+        }
+        assert!(matches!(answers[3], Ok(RowDelivery::Unknown)));
+    })
+    .await;
+}
+
+/// A send to two devices of which one could not be sealed lists one copy; after a reopen the
+/// answer still says that the send reaches two devices, so the message is not read as delivered to
+/// everyone.
+#[tokio::test]
+async fn a_device_that_could_not_be_sealed_is_a_device_reached_with_no_copy_after_a_reopen() {
+    within(async {
+        let home = Home::new();
+        {
+            let profile = home.opener()().unwrap();
+            let sent = SentRow {
+                id: RowId::fresh(),
+                devices: 2,
+                copies: vec![(1, MessageId::fresh())],
+            };
+            assert_eq!(
+                profile.record_sent_text_to(&account_a(), b"sealed for one", &sent),
+                None
+            );
+        }
+        let handle = running(&home).await;
+        let page = handle
+            .history_page(&of(account_a()), None, size(10))
+            .await
+            .unwrap();
+        let ids: Vec<HistoryRowId> = page.messages().iter().map(HistoryMessage::id).collect();
+
+        let answers = handle.delivery_of_rows(ids).await.unwrap();
+
+        let [Ok(RowDelivery::Copies { devices, copies })] = answers.as_slice() else {
+            panic!("the stored row answers: {answers:?}");
+        };
+        assert_eq!(*devices, 2, "the send reaches two devices");
+        assert_eq!(copies.len(), 1, "one copy is listed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn more_than_a_page_of_ids_is_refused_by_the_handle() {
+    within(async {
+        let handle = running(&Home::new()).await;
+        let ids: Vec<HistoryRowId> = (0..=100)
+            .map(|byte| HistoryRowId::from_bytes([byte; 16]))
+            .collect();
+
+        let refused = handle.delivery_of_rows(ids).await;
+
+        assert!(matches!(refused, Err(HandleError::Sdk(_))), "{refused:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_profile_with_nothing_to_send_lists_no_contact() {
+    within(async {
+        let handle = running(&home_with(account_a(), &numbered(2))).await;
+
+        let page = handle
+            .contacts_to_send(None, ContactListPageSize::default())
+            .await
+            .unwrap();
+
+        assert!(page.rows().is_empty());
+        assert!(page.next_cursor().is_none());
     })
     .await;
 }

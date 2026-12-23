@@ -24,7 +24,7 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.per_device(), 256);
     assert_eq!(defaults.per_account(), 512);
     assert_eq!(defaults.total(), 4096);
-    assert_eq!(defaults.bytes(), 64 * 1024 * 1024);
+    assert_eq!(defaults.bytes(), 32 * 1024 * 1024);
     assert_eq!(defaults.terminal_total(), 4096);
     assert_eq!(defaults.terminal_retention(), Duration::from_hours(7 * 24));
     assert_eq!(defaults.max_age(), Duration::from_hours(7 * 24));
@@ -156,15 +156,15 @@ fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
 
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
-fn the_byte_cap_is_between_sixteen_largest_copies_and_64_mib() {
+fn the_byte_cap_is_between_sixteen_largest_copies_and_32_mib() {
     assert!(settings(|v| v.bytes = 4_199_152).is_ok());
     assert_eq!(
         settings(|v| v.bytes = 4_199_151),
         out_of_range(OutboxValue::Bytes)
     );
-    assert!(settings(|v| v.bytes = 64 * 1024 * 1024).is_ok());
+    assert!(settings(|v| v.bytes = 32 * 1024 * 1024).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 64 * 1024 * 1024 + 1),
+        settings(|v| v.bytes = 32 * 1024 * 1024 + 1),
         out_of_range(OutboxValue::Bytes)
     );
 }

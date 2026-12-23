@@ -2,7 +2,10 @@
 //! The ranges and the relation of the two bounds, the charge of a row and the verdict of
 //! [`admit`] at each bound minus one, at the bound and one above it.
 
-use super::charge::{ROW_OVERHEAD, Room, Scope, Usage, admit, row_charge};
+use super::charge::{
+    MAX_SEND_DEVICES, POINTER_ENTRY_BYTES, POINTER_FIXED_BYTES, ROW_OVERHEAD, Room, Scope, Usage,
+    admit, pointer_charge, row_charge, sent_row_bytes,
+};
 use super::settings::{
     HistorySettings, HistorySettingsError, HistoryValue, HistoryValues, MAX_CONVERSATION_BYTES,
     MAX_PROFILE_BYTES, MIN_CONVERSATION_BYTES, MIN_PROFILE_BYTES,
@@ -132,8 +135,9 @@ fn charged(charged: u64) -> Usage {
 
 #[test]
 fn the_profile_bound_with_the_smallest_row_fits_the_total_cap_of_the_seen_set() {
-    const SMALLEST_ROW_CHARGE: u64 = 1_035;
-    assert_eq!(MAX_PROFILE_BYTES / SMALLEST_ROW_CHARGE, 64_839);
+    // A received row of one byte: a 26 byte header, the text and the overhead.
+    const SMALLEST_ROW_CHARGE: u64 = 27 + ROW_OVERHEAD;
+    assert_eq!(MAX_PROFILE_BYTES / SMALLEST_ROW_CHARGE, 63_852);
     const { assert!(TOTAL_CAP as u64 >= MAX_PROFILE_BYTES / SMALLEST_ROW_CHARGE) };
 }
 
@@ -193,4 +197,20 @@ fn a_usage_whose_sum_overflows_is_full_and_never_fits() {
         admit(&settings, Usage::default(), Usage::default(), u64::MAX),
         Room::Full(Scope::Conversation)
     );
+}
+
+#[test]
+fn the_pointer_of_a_sent_row_is_43_bytes_and_17_for_each_device_and_a_row_of_its_own() {
+    assert_eq!((POINTER_FIXED_BYTES, POINTER_ENTRY_BYTES), (43, 17));
+    assert_eq!(pointer_charge(1), 1024 + 43 + 17);
+    assert_eq!(pointer_charge(3), 1024 + 43 + 51);
+    assert_eq!(pointer_charge(MAX_SEND_DEVICES), 1024 + 43 + 17 * 127);
+    assert_eq!(pointer_charge(u64::MAX), u64::MAX);
+}
+
+#[test]
+fn a_sent_row_adds_its_value_and_its_pointer_and_a_received_row_only_its_value() {
+    assert_eq!(sent_row_bytes(100, 2), 100 + pointer_charge(2));
+    assert_eq!(sent_row_bytes(258_017, 127), 261_243);
+    assert_eq!(sent_row_bytes(u64::MAX, 1), u64::MAX);
 }

@@ -96,6 +96,19 @@ struct CardNode {
     peer_id: PeerId,
 }
 
+impl CardNode {
+    /// The node at the multiaddr `binary`, which must be canonical and end in `/p2p/<peer id>`.
+    fn at_binary_address(binary: &[u8]) -> Result<Self, ContactCardError> {
+        let (address, peer_id) =
+            canonical_address(binary).ok_or(ContactCardError::InvalidAddress)?;
+        Ok(Self {
+            text: address.to_string(),
+            binary: binary.to_vec(),
+            peer_id,
+        })
+    }
+}
+
 /// A device's public card. Public data; no secret in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContactCard {
@@ -144,6 +157,29 @@ impl ContactCard {
         Self::new_crypto(account_id.as_crypto(), node_addresses)
     }
 
+    /// A card for `account_id` at the multiaddrs `addresses` in binary form, as
+    /// [`ContactCard::node_bytes`] gives them.
+    ///
+    /// # Errors
+    /// The errors of [`ContactCard::new_crypto`].
+    pub(crate) fn at_binary_addresses<'a>(
+        account_id: &AccountId,
+        addresses: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<Self, ContactCardError> {
+        let nodes = addresses
+            .map(CardNode::at_binary_address)
+            .collect::<Result<_, _>>()?;
+        Self::checked(*account_id.as_bytes(), nodes)
+    }
+
+    /// The card without the nodes at the addresses `left_out` accepts, or `None` when no node is
+    /// left.
+    pub(crate) fn without_nodes(self, left_out: impl Fn(&str) -> bool) -> Option<Self> {
+        let mut card = self;
+        card.nodes.retain(|node| !left_out(&node.text));
+        (!card.nodes.is_empty()).then_some(card)
+    }
+
     /// The count and duplicate rules, shared by the writer and the reader.
     fn checked(
         account_id: [u8; ACCOUNT_ID_LEN],
@@ -173,6 +209,11 @@ impl ContactCard {
     /// The node addresses, in card order, as the transport dials them.
     pub fn node_addresses(&self) -> impl Iterator<Item = &str> {
         self.nodes.iter().map(|node| node.text.as_str())
+    }
+
+    /// The node addresses, in card order, as multiaddrs in binary form.
+    pub(crate) fn node_bytes(&self) -> impl Iterator<Item = &[u8]> {
+        self.nodes.iter().map(|node| node.binary.as_slice())
     }
 
     /// The bytes to hand out.
@@ -227,13 +268,7 @@ impl ContactCard {
             let (binary, after) = after
                 .split_at_checked(length)
                 .ok_or(ContactCardError::Truncated)?;
-            let (address, peer_id) =
-                canonical_address(binary).ok_or(ContactCardError::InvalidAddress)?;
-            nodes.push(CardNode {
-                text: address.to_string(),
-                binary: binary.to_vec(),
-                peer_id,
-            });
+            nodes.push(CardNode::at_binary_address(binary)?);
             rest = after;
         }
         let card = Self::checked(account_id, nodes)?;
@@ -290,7 +325,8 @@ impl<'a> CardNodes<'a> {
     }
 
     /// Every address of `addresses` as an intro node: a target this device made of a held
-    /// contact names this device's directory node and no node of the mailbox.
+    /// contact names the nodes kept with it or this device's directory node, and no node of the
+    /// mailbox.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address.

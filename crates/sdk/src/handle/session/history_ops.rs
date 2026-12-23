@@ -7,7 +7,8 @@ use pigeon_core::history::retention::RetentionSetting;
 use super::Session;
 use crate::{
     handle::{
-        HistoryCursor, HistoryPage, HistoryPageSize, command::Reply, history::read_error,
+        ConversationListCursor, ConversationListPageSize, ConversationPage, HistoryCursor,
+        HistoryPage, HistoryPageSize, PreviewLength, command::Reply, history::read_error,
         wire::Slot,
     },
     identifiers::AccountId,
@@ -38,6 +39,28 @@ where
             )
             .map(HistoryPage::of)
             .map_err(read_error);
+        reply.send(page);
+    }
+
+    /// Reads the list of conversations and gives the page that `cursor` and `size` name, with the
+    /// previews cut to `preview`, or refuses a cursor that was made at another order of the list.
+    pub(super) fn conversations(
+        &mut self,
+        cursor: Slot<Option<ConversationListCursor>>,
+        size: Slot<ConversationListPageSize>,
+        preview: Slot<PreviewLength>,
+        reply: Reply<ConversationPage>,
+    ) {
+        let (cursor, size, preview) =
+            (cursor.into_inner(), size.into_inner(), preview.into_inner());
+        let start = cursor.map_or(0, ConversationListCursor::position);
+        let page = self
+            .profile
+            .conversation_list(start, size.rows())
+            .map_err(read_error)
+            .and_then(|list| {
+                ConversationPage::of(list, (cursor, size, preview), &mut self.conversations)
+            });
         reply.send(page);
     }
 

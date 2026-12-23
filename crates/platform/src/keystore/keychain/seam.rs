@@ -65,7 +65,7 @@ pub(super) enum KeychainFile {
 impl KeychainFile {
     /// The answer of the `lstat` of the pinned file: `None` when there is no path (the password
     /// entry or its home could not be read), else whether it is a regular file or the kind of
-    /// its error. Only `ENOENT` is a missing file, the one `Absent` of the store (ADR 0008
+    /// its error. Only `ENOENT` is a missing file, the one `Absent` of the file check (ADR 0008
     /// section 2.3 rule 3: an `Absent` at first run sets up T2 for good); every other error
     /// stays temporary.
     pub(super) fn of_the_check(check: Option<Result<bool, ErrorKind>>) -> Self {
@@ -106,6 +106,9 @@ pub(super) trait KeychainCalls {
     /// Whether keychain user interaction is allowed for the process (after it was turned off
     /// once, before the first keychain call of the process).
     fn interaction_allowed(&self) -> Result<bool, CallFailure>;
+    /// The check of the signature of this program: success when it is an Apple-issued one,
+    /// else the status of the refusal. It reaches no keychain.
+    fn own_signature(&self) -> Result<(), CallFailure>;
     /// The status of the keychain.
     fn status(&self) -> Result<KeychainStatus, CallFailure>;
     /// The accounts of at most `limit` generic passwords of `kind` (of `account` when given),

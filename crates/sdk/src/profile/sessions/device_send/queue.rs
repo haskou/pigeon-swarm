@@ -45,9 +45,8 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     database::Transaction,
-    error::{HistoryError, OutboxError, SeenMessageError, StoreError},
-    history,
-    outbox::{self, QueuedCopy},
+    error::{OutboxError, SeenMessageError, StoreError},
+    outbox::{self, AccountLeft, QueuedCopy},
     seen_messages,
 };
 
@@ -195,7 +194,7 @@ impl Profile {
                 let (attempt, written) = Self::attempt_of_new_copy(
                     transaction,
                     &self.history_settings(),
-                    device,
+                    (device, queue.id),
                     row.as_deref(),
                     &entry,
                 )?;
@@ -222,11 +221,12 @@ impl Profile {
 
     /// The attempt a new copy carries and the index of the history row this transaction wrote
     /// for it, if it did: a text takes the index of the row of its send, written here by the
-    /// first copy that commits; a control copy has no text.
+    /// first copy that commits, which also lists `copy` (its device and its id) in the pointer
+    /// of the row; a control copy has no text.
     fn attempt_of_new_copy(
         transaction: &Transaction<'_>,
         history_settings: &HistorySettings,
-        device: &RemoteDevice,
+        copy: (&RemoteDevice, MessageId),
         row: Option<&SentRow>,
         entry: &Entry<'_>,
     ) -> Result<(Attempt, Option<u64>), EnqueueError> {
@@ -235,8 +235,15 @@ impl Profile {
                 Ok((Attempt::Control, None))
             }
             (Admission::Message, Some(row), Some(text)) => {
-                let (index, wrote) =
-                    Self::row_of_keep(transaction, history_settings, device, row, text)?;
+                let (device, id) = copy;
+                let (index, wrote) = Self::row_of_keep(
+                    transaction,
+                    history_settings,
+                    device.account_id(),
+                    row,
+                    text,
+                    &[(device.device_id().get(), id)],
+                )?;
                 Ok((
                     Attempt::First {
                         history_index: index,
@@ -245,26 +252,6 @@ impl Profile {
                 ))
             }
             _ => Err(StoreError::from(OutboxError::CopyInvalid).into()),
-        }
-    }
-
-    /// Refuses a later copy of a send whose history row is not the text of the send any more: a
-    /// handle that deleted the conversation and wrote a new row between two commits leaves the
-    /// cached `index` naming another text, which the copy would carry to the re-seal.
-    fn ensure_row_is_still_the_text(
-        transaction: &Transaction<'_>,
-        device: &RemoteDevice,
-        row: &SentRow,
-        text: &[u8],
-        index: u64,
-    ) -> Result<(), EnqueueError> {
-        let held = history::sent_message_in(transaction, device.account_id(), index)
-            .map_err(EnqueueError::HistoryRow)?;
-        match held {
-            Some(message) if message.time_ms() == row.time_ms() && message.text() == text => Ok(()),
-            _ => Err(EnqueueError::HistoryRow(
-                HistoryError::HistoryDamaged.into(),
-            )),
         }
     }
 
@@ -354,10 +341,25 @@ impl Profile {
         Ok(outbox::queued_accounts(&self.database)?.holds_account(account))
     }
 
+    /// The contacts that still have something in the outbox that has to go out and what each
+    /// holds, ascending by account bytes, from the names and the contact rows alone: no node is
+    /// asked.
+    pub(crate) fn accounts_to_send(
+        &self,
+    ) -> Result<Vec<(AccountId, outbox::ToSendKinds)>, SdkError> {
+        Ok(outbox::accounts_to_send(&self.database)?)
+    }
+
     /// Whether any copy of the account `account` is queued, that is, no node took it: only those
     /// need a node to be sent. A pending text needs one only when the local rules let it move.
     pub(crate) fn holds_unsent_copy(&self, account: &AccountId) -> Result<bool, SdkError> {
         Ok(outbox::queued_accounts(&self.database)?.holds_queued(account))
+    }
+
+    /// What `account` still holds in the outbox, from the rows: the copies and kept texts to
+    /// send of each device address, and the copies that wait for their acknowledgement.
+    pub(crate) fn outbox_left_rows(&self, account: &AccountId) -> Result<AccountLeft, SdkError> {
+        Ok(outbox::left_of_account(&self.database, account)?)
     }
 
     /// The account of the queued copies has no stored contact: they can never

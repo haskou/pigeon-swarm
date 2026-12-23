@@ -27,7 +27,12 @@ negative cases of the data directory. What is not proven, and is closed in the p
 2. the command-line client running from a Mac;
 3. the repository building and running natively on a Mac.
 
-A Mac keeps tier T1, a login Keychain item, until the platform release adds the stronger key factor. The access list of
+A build that carries an Apple-issued signature has tier T1 on a Mac, a login Keychain item, until the platform release
+adds the stronger key factor. A build without one, the local ad-hoc build among them, sets up no Keychain key: its
+profile is password-only (T2) and the banner says so. macOS would refuse the item of a build with another signature,
+an ad-hoc one included, to its next build, so an update would lock the user out; and it would let every other unsigned
+program past the partition check of an item that a program with no signature made
+([ADR 0008 section 2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware), rule 3). The access list of
 that item admits any application of the user with no prompt (`crates/macos/src/sys/access.rs`); the item is not limited
 to the client ([threat model section 2.3](threat-model.md#23-malware-running-as-the-same-user)).
 
@@ -748,7 +753,8 @@ can reach.
     the same time must both succeed: the marks made by such a race are all valid, and their number refuses no later
     set-up (ADR 0008 section 2.7).
     The T1 adapter for the macOS Keychain is built, and its item rules ran on a real Mac; its unlock, lock and upgrade
-    paths did not (section 1, "macOS"). ADR 0008 has no text for item names and the store mark on macOS (open
+    paths did not (section 1, "macOS"). A build without an Apple-issued signature puts no item in that store (section 1,
+    "macOS"); it still opens and removes an item that it stored. ADR 0008 has no text for item names and the store mark on macOS (open
     decision 10).
 
     **Why:** a clean-up in one profile that removed the item of another would lock that profile out of its key.
@@ -982,7 +988,9 @@ can reach.
     - selects or lowers the key-protection tier. The tier follows the rules of
       [ADR 0008 section 2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware) and
       [section 2.9](../adr/0008-keystore-second-factor.md#29-unlock-modes-header-and-aad-no-silent-downgrade), and
-      moves down only by an explicit choice of the user on screen;
+      moves down only by an explicit choice of the user on screen. A macOS build without an Apple-issued signature has
+      no T1 store and is T2 from the start: that is the state of the signature of the program, which the system checks
+      on the running code (`check_own_signature` of `crates/macos/src/sys/signature.rs`, no argument), not a switch;
     - switches screen-capture protection off. It is on for the whole window, always (SEC-35). Built: the client's
       window is built with `with_content_protection(true)` (`window()` in `apps/client/src/app.rs`, held by
       `the_window_is_kept_out_of_screen_captures_and_has_the_title_of_the_app` and
@@ -1180,7 +1188,8 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 9. **The profile directory.** Decided and built: the default folder of the user for a start with no argument, the
    argument `--profile-dir <path>` for another one, and no other start argument (rule 22; tests in
    `apps/client/src/args/tests.rs` and `apps/client/src/start_folder/tests.rs`).
-10. **T1 on macOS.** Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
+10. **T1 on macOS.** Decided and built: only a build with an Apple-issued signature sets up a Keychain key
+    (ADR 0008 section 2.3 rule 3). Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
     profiles share the store.
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** This process can clear the general
     pasteboard after a paste into the seed field, guarded by its change count so a later copy of the user is never

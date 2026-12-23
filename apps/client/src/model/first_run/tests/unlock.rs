@@ -354,6 +354,10 @@ fn each_fault_leads_to_its_own_state() {
             UnlockFault::KeyStoreAdapterFault,
             UnlockState::KeyStoreAdapterFault,
         ),
+        (
+            UnlockFault::KeyOfAnotherBuild,
+            UnlockState::KeyOfAnotherBuild,
+        ),
         (UnlockFault::KeyLost, UnlockState::KeyLost),
         (UnlockFault::OpenElsewhere, UnlockState::OpenElsewhere),
         (UnlockFault::TargetRefused, UnlockState::TargetRefused),
@@ -408,6 +412,7 @@ fn retry_and_try_again_lead_back_to_an_empty_form_and_send_nothing() {
         },
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
+        UnlockState::KeyOfAnotherBuild,
     ];
     for state in retrying {
         let mut flow = flow(gate(state));

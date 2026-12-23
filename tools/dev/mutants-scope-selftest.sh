@@ -13,7 +13,7 @@
 # Part 3, the wiring: the live text of the justfile (never a comment line) computes the scopes, passes the config and the mutated package as the only test package, runs no filter of a card, has no flag or word that would
 # mark a row killed by inspection or set a timeout, runs the passes of a daemon card on one diff, drops no package quietly, passes the node-test priority override to every pass, never names `iterate` outside the recipe
 # `mutants`, runs the scopes beside each other only in their own build directory and stops the later scopes after a stage that ends red with no verdict; each needle is dropped in turn.
-# Part 4, the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants and what the status, the test mount, the OOM-kill counter and the options (`iterate`, `survivors`) decide; each rule is broken in turn.
+# Part 4, the names of the compile-fail tests (`compile_fail_problems`), and the recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants and what the status, the test mount, the OOM-kill counter and the options (`iterate`, `survivors`) decide; each rule is broken in turn.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -418,10 +418,9 @@ case_tmp_mount_check() {
     got=$(check "$tmpfs"); expect_status 0 "$got" "" "ms12 test mount: a tmpfs of root with mode 1777 passes" || return 1
     got=$(check "$tmpfs" STUB_NO_MOUNT=1) || true; refused_empty "$got" 1 "is not a mount point" "ms12 test mount: a folder that is no mount point" || return 1
     got=$(check "$tmpfs" STUB_FSTYPE=ext4) || true; refused_empty "$got" 1 "not a tmpfs" "ms12 test mount: another file system" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_OWNER=1000) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: an owner that is not root" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0755" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=777) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 0777 with no sticky bit" || return 1
-    got=$(check "$tmpfs" STUB_TMPFS_MODE=1755) || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: mode 1755" || return 1
+    for bad in STUB_TMPFS_OWNER=1000 STUB_TMPFS_MODE=755 STUB_TMPFS_MODE=777 STUB_TMPFS_MODE=1755; do
+        got=$(check "$tmpfs" "$bad") || true; refused_empty "$got" 1 "want root 1777" "ms12 test mount: $bad" || return 1
+    done
     got=$(check "$work/fake-tmpfs-link") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: a symlink to the mount" || return 1
     got=$(check "") || true; refused_empty "$got" 1 "empty or a symlink" "ms12 test mount: no folder" || return 1
 }
@@ -771,10 +770,10 @@ tmp-mount-symlink-allowed	ms12 test mount: a symlink to the mount	[[ -n $dir && 
 tmp-mount-empty-allowed	ms12 test mount: no folder	[[ -n $dir && ! -L $dir ]] ||	[[ ! -L $dir ]] ||
 tmp-mount-no-mount-point-allowed	ms12 test mount: a folder that is no mount point	|| { echo "mutants-scope: $dir is not a mount point" >&2; return 1; }	|| fstype=tmpfs
 tmp-mount-fstype-unchecked	ms12 test mount: another file system	[[ $fstype == tmpfs ]] ||	true ||
-tmp-mount-owner-unchecked	ms12 test mount: an owner that is not root	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == *" 1777" ]] ||
-tmp-mount-mode-unchecked	ms12 test mount: mode 0755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "* ]] ||
-tmp-mount-sticky-unchecked	ms12 test mount: mode 0777 with no sticky bit	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "*777 ]] ||
-tmp-mount-mode-prefix	ms12 test mount: mode 1755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 1"* ]] ||
+tmp-mount-owner-unchecked	ms12 test mount: STUB_TMPFS_OWNER=1000	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == *" 1777" ]] ||
+tmp-mount-mode-unchecked	ms12 test mount: STUB_TMPFS_MODE=755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "* ]] ||
+tmp-mount-sticky-unchecked	ms12 test mount: STUB_TMPFS_MODE=777	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 "*777 ]] ||
+tmp-mount-mode-prefix	ms12 test mount: STUB_TMPFS_MODE=1755	[[ $owner_mode == "0 1777" ]] ||	[[ $owner_mode == "0 1"* ]] ||
 node-priority-refused-set-gets-override	ms9 a set with no expression gets an override	expression=$(ms_node_filter "$1") || return 1	expression=$(ms_node_filter "$1") || true
 oom-counter-unanchored	ms13 oom kills	's/^oom_kill \(	's/oom_kill \(
 oom-missing-counter-passes	ms13 oom kills	[[ $count =~ ^[0-9]+$ ]] ||	true ||
@@ -812,8 +811,9 @@ mapfile -t wiring_rows <<'ROWS'
 1	for function in ms_config_check ms_daemon_filter ms_join ms_signal_deaths ms_tmp_mount_check ms_diff_skips ms_node_filter ms_mutated_modules ms_changed_tests ms_node_priority; do
 1	node_filter=$(ms_node_filter tools/dev/mutants-node-tests.txt) || refuse
 1	1) rm -rfv "$prebuilt_dir"; node_set=$(ms_node_filter tools/dev/mutants-node-tests.txt) || fail "cannot read the node-driving tests of tools/dev/mutants-node-tests.txt" ;;
-2	if [[ -n $node_set ]]; then
-1	if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
+1	if [[ -n $node_set ]]; then
+1	compile_fail='binary(/_ui$/)'
+1	filter_args=(-E "${filter:+($filter) & }not ($compile_fail${node_set:+ | $node_set})")
 1	node_closure=" $(pn_closure_names <(printf '%s\n' "$closure_tree") | tr '\n' ' ')"
 1	removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; }
 1	if removes_node "$package"; then expression="($expression) & not ($node_filter)"; fi
@@ -927,41 +927,42 @@ planted_files=$(find "$work/occurrences" -name '*.justfile' | wc -l)
 for file in "$work"/occurrences/*.justfile; do
     [[ -n $(wiring_problems "$file") ]] || fail "a planted justfile ($(basename "$file"): one live line turned into a comment) passes the wiring check"
 done
+# added_line_problems <line>: the wiring problems of the justfile with that line added.
+added_line_problems() { printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "$1" >"$work/added.justfile"; wiring_problems "$work/added.justfile"; }
+# text_plants <checker> <file> <sed program>...: each program must change the file, and the checker must find a problem in the result.
+text_plants() {
+    local checker=$1 source=$2 program; shift 2
+    for program in "$@"; do
+        sed "$program" "$source" >"$work/planted"
+        if cmp -s "$source" "$work/planted"; then fail "the plant '$program' changes nothing"
+        elif [[ -z $("$checker" "$work/planted") ]]; then fail "the plant '$program' passes $checker"; fi
+    done
+}
 # A flag or a word of the forbidden list added to a live line, one at a time.
 for word in '--no-config' '--exclude-re foo' '--exclude foo' '--timeout 99' '--in-place' '--file src/lib.rs' '--re foo' '--baseline=skip' 'killed by inspection' 'waived'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    echo $word" >"$work/forbidden.justfile"
-    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a live line with '$word' passes the wiring check"
+    [[ -n $(added_line_problems "    echo $word") ]] || fail "a live line with '$word' passes the wiring check"
 done
 # Every timeout flag of cargo-mutants, the flags of the test set and the flag that replaces the repository's nextest file, one at a time.
 for word in '--timeout-multiplier 2' '--build-timeout 9' '--build-timeout-multiplier 2' '--minimum-test-timeout 99' '--minimum-test-timeout=99' '--test-package pigeon-sdk' '--test-workspace' '--test-workspace=true' '--config-file x.toml'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x" >"$work/forbidden.justfile"
-    [[ -n $(wiring_problems "$work/forbidden.justfile") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
+    [[ -n $(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $word -- x") ]] || fail "a cargo-mutants call with '$word' passes the wiring check"
 done
 # The recipe without the priority override, the copy flag, the no-test rule or the one test package; with the config file of the repository replaced: each must be named.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/ "\${order_args\[@\]}" --no-tests=fail --fail-fast/ --no-tests=fail --fail-fast/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ --copy-vcs=false//' \
-    's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/timeoutplant.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/timeoutplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
-    [[ -n $(wiring_problems "$work/timeoutplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
-done
+text_plants wiring_problems "$JUSTFILE_UNDER_TEST" 's/ "\${order_args\[@\]}" --no-tests=fail --fail-fast/ --no-tests=fail --fail-fast/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ --copy-vcs=false//' \
+    's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'
 # The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
 for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '-C x' '-d x' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x' '--test-workspace' '--workspace' '--check' \
     '--cargo-test-arg x' '--cargo-arg x' '--features x' '--all-features' '--no-default-features' '--profile dev' '--manifest-path x' '--dir x' '--shuffle' '--no-shuffle' '--list-files'; do
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    scope=($flag --list)" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a flag array with '$flag' passes the wiring check"
-    printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    packages=(--package x $flag)" >"$work/flag.justfile"
-    [[ -n $(wiring_problems "$work/flag.justfile") ]] || fail "a package array with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" $flag -- x") ]] || fail "a cargo-mutants call with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    scope=($flag --list)") ]] || fail "a flag array with '$flag' passes the wiring check"
+    [[ -n $(added_line_problems "    packages=(--package x $flag)") ]] || fail "a package array with '$flag' passes the wiring check"
 done
-printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast" >"$work/flag.justfile"
-[[ -z $(wiring_problems "$work/flag.justfile") ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $(wiring_problems "$work/flag.justfile")"
-# The scope read through a process substitution again; the list-only branch moved behind the environment checks; text changes of the lines that
+problems=$(added_line_problems "    \"\$cargo_mutants\" mutants \"\${scope[@]}\" --list -- -E foo --fail-fast")
+[[ -z $problems ]] || fail "-E after the -- of the cargo-mutants call is nextest's and must pass the wiring check: $problems"
+# The scope read through a process substitution again; no `ci-selftest` line that runs this file; the list-only branch moved behind the environment checks; text changes of the lines that
 # decide what leaves the run (`-le 5` for `== 0`, the live scope list emptied, the kept scope dropped): each one removes a needle.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-sed 's/^    mapfile -t packages <"\$owners"$/    mapfile -t packages < <(ms_scope_packages "$members" <"$changed")/' "$JUSTFILE_UNDER_TEST" >"$work/procsub.justfile"
-[[ -n $(wiring_problems "$work/procsub.justfile") ]] || fail "a scope read through a process substitution passes the wiring check"
+text_plants wiring_problems "$JUSTFILE_UNDER_TEST" 's/^    mapfile -t packages <"\$owners"$/    mapfile -t packages < <(ms_scope_packages "$members" <"$changed")/' 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//'
 python3 -I - "$JUSTFILE_UNDER_TEST" "$work/list-after-env.justfile" <<'PY'
 import sys
 
@@ -978,11 +979,7 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 [[ -n $(wiring_problems "$work/list-after-env.justfile") ]] || fail "a list-only branch behind the daemon environment checks passes the wiring check"
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode" "\$pass_option"$/ mutants "$package" "$mode" iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/' 's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/textplant.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/textplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
-    [[ -n $(wiring_problems "$work/textplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
-done
+text_plants wiring_problems "$JUSTFILE_UNDER_TEST" 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode" "\$pass_option"$/ mutants "$package" "$mode" iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default incremental/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/' 's/^\( *no_verdict_stop() {.*\)$/\1\n    no_verdict_stop() { :; }/'
 # The two scripts that the recipe hands to `bash -c` (`pass_script` and `join_script`) are run as the justfile holds them: a finished pass (0, 2, 3) is green and
 # any other status stays; the join is red for a mutant no pass killed, and is never a verdict when a pass is missing.
 live_script() { # <justfile> <variable>: the text between the single quotes of `<variable>='...'` in the live text
@@ -1037,17 +1034,30 @@ behaviour_problems() { # <justfile>: what the live scripts do wrong
 problems=$(behaviour_problems "$JUSTFILE_UNDER_TEST")
 [[ -z $problems ]] || fail "wiring, behaviour of the live scripts: $problems"
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/closure_failed -eq 1 ||/closure_failed -eq 9 ||/' 's/\${MUTANTS_JOBS:-1} != 1 || \$node_closure/${MUTANTS_JOBS:-1} == 9 || $node_closure/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 2 | 3 | 4) exit 0 ;;/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 3) exit 0 ;;/' 's/\[\[ \$# -eq \$expected \]\]/[[ $# -ge 0 ]]/' 's/ || join_status=\$?/ || join_status=0/' 's/^        cat "\$survivors"; exit "\$join_status"/        cat "$survivors"; exit 0/' 's/ || " \${\*:3} " == \*" \$2 "\*//' 's/ || \$2 == SKIPPED//' 's/mutants_blocked="\${mutants_blocked:-\$1 ended/mutants_blocked="$1 ended/' 's/\[\[ \$2 == 0 ||/[[ $2 != 9 ||/'; do
-    sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/behaviour.justfile"
-    cmp -s "$JUSTFILE_UNDER_TEST" "$work/behaviour.justfile" && { fail "the behaviour plant '$program' changes nothing"; continue; }
-    [[ -n $(behaviour_problems "$work/behaviour.justfile") ]] || fail "the behaviour plant '$program' passes the live-script check"
-done
+text_plants behaviour_problems "$JUSTFILE_UNDER_TEST" 's/\$node_closure == \*" \$1 "\*/$node_closure == *"$1"*/' 's/closure_failed -eq 1 ||/closure_failed -eq 9 ||/' 's/\${MUTANTS_JOBS:-1} != 1 || \$node_closure/${MUTANTS_JOBS:-1} == 9 || $node_closure/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 2 | 3 | 4) exit 0 ;;/' 's/case \$status in 0 | 2 | 3) exit 0 ;;/case $status in 0 | 3) exit 0 ;;/' 's/\[\[ \$# -eq \$expected \]\]/[[ $# -ge 0 ]]/' 's/ || join_status=\$?/ || join_status=0/' 's/^        cat "\$survivors"; exit "\$join_status"/        cat "$survivors"; exit 0/' 's/ || " \${\*:3} " == \*" \$2 "\*//' 's/ || \$2 == SKIPPED//' 's/mutants_blocked="\${mutants_blocked:-\$1 ended/mutants_blocked="$1 ended/' 's/\[\[ \$2 == 0 ||/[[ $2 != 9 ||/'
 # --- part 4: the live recipe `mutants` run with stubbed tools: what the pass hands to cargo-mutants, and what its status and the files of the pass directory decide ---
 # The recipe text is cut out of the justfile and rendered (its `{{ }}` expressions, the tool path, /target, /tmp-tests and the cgroup file are replaced by folders of this
 # self-test); cargo, just and cargo-mutants are stubs that log their arguments and environment. The statuses are those of docs/dev.md, "Group-run mutants": 0, 2, 3 pass
 # through, 4 the unmutated baseline fails, 28 files that stay in the pass directory after a green cargo-mutants or a rise of the OOM-kill counter, 65 no mutant, 67 a changed node.
 stub=$work/stub
 mkdir -p "$stub/bin"
+# compile_fail_problems <root>: the pass leaves the binaries `*_ui` out, so the files that use trybuild must be exactly the test binaries of that name, no other target or package may end so, and such a file includes no module (it could hold another kind of test).
+compile_fail_problems() {
+    local uses named
+    uses=$(cd "$1" && grep -rl --include='*.rs' 'trybuild::' crates apps | LC_ALL=C sort) || true
+    named=$(cd "$1" && { find crates apps -regextype posix-extended -regex '[^/]+/[^/]+/(tests|src/bin)/[^/]*_ui(\.rs|/main\.rs)'; grep -rlE --include=Cargo.toml '^name = "[^"]*[-_]ui"' crates apps || true; } | LC_ALL=C sort)
+    [[ -n $uses && $uses == "$named" ]] || echo "the files that use trybuild (<) are not the test binaries named _ui (>): $(diff <(echo "$uses") <(echo "$named"))"
+    ! (cd "$1" && xargs -r grep -HnE '^[[:space:]]*(pub(\([a-z ]+\))? )?mod |include!' <<<"$uses") || echo "a compile-fail binary includes a module or a file"
+}
+problems=$(compile_fail_problems "$root")
+[[ -z $problems ]] || fail "compile-fail tests: $problems"
+# The control: one good binary, then beside it a trybuild binary of another name, a `_ui` binary without trybuild, trybuild in a unit test, a program and a package named `_ui`, and a good file that includes a module.
+mkdir -p "$work/names/apps" "$work/names/crates/a/tests"; echo 'trybuild::TestCases::new();' >"$work/names/crates/a/tests/x_ui.rs"
+[[ -z $(compile_fail_problems "$work/names") ]] || fail "one trybuild binary named _ui is refused"
+for row in 'tests/cases.rs trybuild::' 'tests/y_ui.rs none' 'src/lib.rs trybuild::' 'src/bin/z_ui.rs none' 'Cargo.toml name = "b-ui"' 'tests/y_ui.rs mod other; // trybuild::'; do
+    rm -rf "$work/names/crates/b"; mkdir -p "$work/names/crates/b/tests" "$work/names/crates/b/src/bin"; echo "${row#* }" >"$work/names/crates/b/${row%% *}"
+    [[ -n $(compile_fail_problems "$work/names") ]] || fail "the compile-fail check passes with '$row'"
+done
 cat >"$stub/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 case $1 in
@@ -1168,7 +1178,7 @@ expect_stub() {
     done
 }
 recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
-    local r=$1 dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment
+    local r=$1 assignments dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment
     # A pass: the mutated package only (no test package, no timeout flag, no recipe baseline), the copy without .git, the order and node-set filter after the `--` (as for the baseline of cargo-mutants), TMPDIR, the priority file.
     stub_run "$r" pigeon-crypto
     expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
@@ -1176,7 +1186,7 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     [[ -s $prio ]] || echo "recipe, a pass: the priority file is not in the pass output folder ($prio)"
     [[ -d $dir && -z $(ls -A "$dir") ]] || echo "recipe, a pass: $dir is gone or not empty after the run"
     cm=$(grep -m1 '^cargo-mutants' "$stub/calls" || true)
-    [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
+    [[ $cm == *' -- -E not (binary(/_ui$/) | '*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
     stub_run "$r" pigeon-crypto OPTION=iterate
     expect_stub "the iterate option" 0 "--iterate --output" "mutants: iterate: on"; [[ $(grep -m1 '^cargo-mutants' "$stub/calls" | sed 's/ --iterate//') == "$cm" ]] || echo "recipe, iterate: the call differs from a pass by more than --iterate"
     stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "'iterate' or 'survivors'" "!cargo-mutants mutants"
@@ -1204,7 +1214,7 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     for assignment in NO_CGROUP=1 NO_COUNTER=1; do stub_run "$r" pigeon-crypto "$assignment"; expect_stub "no OOM-kill counter before the pass ($assignment)" 28 "OOM-kill counter of the cgroup cannot be read" "!cargo-mutants mutants"; done
     # The daemon pass: the same rule (the mutated package only), the daemon filter without the node set, the ignored tests.
     stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only
-    expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
+    expect_stub "a daemon pass" 0 ") & not (binary(/_ui\$/) | " "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
     # Statuses of cargo-mutants pass through (4 is its own baseline failing in the copy, before a mutant runs); a scope of 0 mutants is 65 and runs no cargo-mutants.
     stub_run "$r" pigeon-crypto STUB_COUNT=0
     expect_stub "a scope of 0 mutants" 65 "NO-MUTANTS" "!--fail-fast"
@@ -1239,16 +1249,10 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     stub_run "$r" pigeon-crypto MUTANTS_JOBS=2 NO_TMPFS=1
     expect_stub "two jobs without the tmpfs" 0 "env TMPDIR=unset" "!bytes free"
     # A mutant build that a signal ended is Unviable for cargo-mutants (cargo exits 101): no verdict, exit 28, whatever its finished status and in the daemon pass too; a compile error, a kill and a failed baseline stay as they were; unreadable outcomes are exit 1.
-    stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo
-    expect_stub "a mutant build ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
-    stub_run "$r" pigeon-crypto STUB_SIGNAL=link
-    expect_stub "a mutant link ended by a signal" 28 "SIGNAL-DEATH" "log/m0.log"
-    for line in 2 3; do
-        stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=$line
-        expect_stub "a signal death beside cargo-mutants status $line" 28 "SIGNAL-DEATH"
+    for line in STUB_SIGNAL=cargo STUB_SIGNAL=link "STUB_SIGNAL=cargo STUB_CM_EXIT=2" "STUB_SIGNAL=cargo STUB_CM_EXIT=3" "STUB_SIGNAL=cargo MODE=daemon MUTANTS_RUN_IGNORED=only"; do
+        read -r -a assignments <<<"$line"; stub_run "$r" pigeon-crypto "${assignments[@]}"
+        expect_stub "a mutant build ended by a signal ($line)" 28 "SIGNAL-DEATH" "log/m0.log"
     done
-    stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only STUB_SIGNAL=cargo
-    expect_stub "a signal death in the daemon pass" 28 "SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=cargo STUB_CM_EXIT=4
     expect_stub "a failed baseline keeps its status" 4 "!SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=compile
@@ -1257,9 +1261,9 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     expect_stub "a kill whose test output names a signal" 0 "!SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_NO_OUT=1
     expect_stub "no outcomes after a finished cargo-mutants" 1 "cannot read the outcomes"
-    # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and removes no node-driving test.
+    # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and leaves out the compile-fail tests only.
     stub_run "$r" pigeon-store
-    expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "!-E not ("
+    expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "-- -E not (binary(/_ui\$/)) --tool-config-file" "compile-fail tests left out: "
     stub_run "$r" pigeon-store STUB_NODE=1 STUB_CM_EXIT=2
     expect_stub "a node changed by cargo-mutants" 67 "PREBUILT-CHANGED"
 }
@@ -1268,21 +1272,17 @@ problems=$(recipe_problems "$stub/recipe.sh")
 [[ -z $problems ]] || fail "recipe mutants with stubbed tools: $problems"
 # One change of the recipe at a time (the rule it breaks is named): every one must make a row above red.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/"\$previous") || fail "cannot read/"$previous") || echo "cannot read/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' '/^ *\[\[ -f \$first\/stamp && /d' 's/ \&\& -n \${MUTANTS_RUN_ID:-} \]\]/ ]]/' '/^ *dead=\$(ms_signal_deaths "\$first/d' '/^ *printf .%s %s\\n. "\${MUTANTS_RUN_ID:-}"/d' 's/grep -vxFf <(printf .%s\\n. "\$survivors") /cat /' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
+text_plants recipe_problems "$stub/recipe.sh" 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/"\$previous") || fail "cannot read/"$previous") || echo "cannot read/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' '/^ *\[\[ -f \$first\/stamp && /d' 's/ \&\& -n \${MUTANTS_RUN_ID:-} \]\]/ ]]/' '/^ *dead=\$(ms_signal_deaths "\$first/d' '/^ *printf .%s %s\\n. "\${MUTANTS_RUN_ID:-}"/d' 's/grep -vxFf <(printf .%s\\n. "\$survivors") /cat /' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
     's/^packages=(--package "\$package")$/packages=(--package "$package" --test-package pigeon-sdk)/' 's/ "\${filter_args\[@\]}" "\${order_args\[@\]}"/ "${order_args[@]}"/' \
     's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
     "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" '/MUTANTS_JOBS above 1 is refused while the copy/d' 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
     's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "cargo-mutants" || exit \$?//' 's/ || pn_check_unchanged "\$node_sha" "\$prebuilt_dir" "the node step" || exit \$?//' \
     's/; \[\[ -z \$tmpdir \]\] || find "\$tmpdir" -mindepth 1 -delete || true//' 's/|| find "\$tmpdir" -mindepth 1 -delete || true/|| rm -rf "$tmpdir" || true/' 's#/\$package/\$mode/priority.toml#/$package-$mode-priority.toml#' \
-    's/else filter_args=(-E "not (\$node_set)"); fi/else filter_args=(); fi/' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
+    's/\${node_set:+ | \$node_set}//' "s/^compile_fail=.*/compile_fail='binary(\/_ui\/)'/" 's/(\$compile_fail\${node_set/(none()${node_set/' 's/\${filter:+(\$filter) & }//' 's/^packages=(--package "\$package")$/packages=(--package "$package" --test-workspace)/' \
     's/-mindepth 1 -delete || fail "cannot empty/-mindepth 1 -delete || echo "cannot empty/' 's/^ *find [^ ]*tmp-tests -mindepth 1 -delete || fail "cannot empty [^ ]*"$/true/' 's/^ *ms_tmp_mount_check .*$/true/' 's/^ *tmpdir=\(.*\)tmp-tests$/    tmpdir=\1tmp-tests\/x/' '\#"\$kept" | sed -n#d' 's/ --fail-fast "\${extra\[@\]}" || mutants_status/ --fail-fast || mutants_status/' \
     '/^ *oom_before=/d' 's/ || { echo "mutants: the OOM-kill counter[^}]*exit 28; }/ || oom_before=0/' 's/no pass without it" >&2; exit 28; }/no pass without it" >\&2; exit 2; }/' 's/\[\[ \$oom_after -eq \$oom_before \]\]/true/' 's/oom_after=\$(ms_oom_kills \([^)]*\)) || exit 28/oom_after=$(ms_oom_kills \1) || oom_after=$oom_before/' 's/run again" >&2; exit 28; }$/run again" >\&2; exit 1; }/' \
     '/^ *export CARGO_INCREMENTAL=1$/d' 's/export CARGO_INCREMENTAL=1/export CARGO_INCREMENTAL=0/' 's/MUTANTS_TMP_SHARED:-} == 1 \]\]; then/MUTANTS_TMP_SHARED:-} == 2 ]]; then/' '/MUTANTS_TMP_SHARED == 1 \]\] || fail/d' \
-    's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'; do
-    sed "$program" "$stub/recipe.sh" >"$stub/planted.sh"
-    if cmp -s "$stub/recipe.sh" "$stub/planted.sh"; then fail "the recipe plant '$program' changes nothing"; continue; fi
-    [[ -n $(recipe_problems "$stub/planted.sh") ]] || fail "the recipe plant '$program' leaves every row green"
-done
+    's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'
 # A commented copy of a needle beside a removed live line does not stand in for it (a comment never counts).
 python3 -I - "$JUSTFILE_UNDER_TEST" "$work/comment-copy.justfile" <<'PY'
 import sys
@@ -1299,10 +1299,7 @@ PY
 [[ -n $(wiring_problems "$work/comment-copy.justfile") ]] || fail "a commented copy of the join line passes the wiring check"
 # A live line that takes the scope from a card argument again.
 # shellcheck disable=SC2016 # the planted line is text of the justfile, not expanded here
-printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" '    run_stage gate x -- just mutants-diff "$card" crates/core' >"$work/card-scope.justfile"
-[[ -n $(wiring_problems "$work/card-scope.justfile") ]] || fail "a live line that takes the scope from a card passes the wiring check"
-sed 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/noselftest.justfile"
-[[ -n $(wiring_problems "$work/noselftest.justfile") ]] || fail "a justfile without the ci-selftest line passes the wiring check"
+[[ -n $(added_line_problems '    run_stage gate x -- just mutants-diff "$card" crates/core') ]] || fail "a live line that takes the scope from a card passes the wiring check"
 
 # The gate path: tools/ is a gate path, so a change of the exclusions (tools/dev/mutants.toml) falls under the gate-path review.
 gate_lists_tools() { grep -qxF 'tools/' "$1"; }

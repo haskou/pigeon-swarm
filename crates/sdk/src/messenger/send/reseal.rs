@@ -3,20 +3,25 @@
 //! "Re-seal"), run inside [`Messenger::resend_queued`](crate::Messenger::resend_queued).
 //!
 //! The pass has two parts. [`Messenger::settle_awaiting`] reads only the profile, before any node
-//! is asked: it applies `pigeon_core::outbox::reseal::verdict` to each copy awaiting its
-//! acknowledgement, ends the ones the rules end (a holder that changed, a text that is gone, a
-//! message past its age limit, a re-sealed round that nothing answered) and returns the ones that
-//! are due. [`Messenger::reseal_due`] then seals each due copy again, after the list of the
-//! contact was fetched and its dropped keys were removed: the queued room is checked, the text is
-//! read from its history row, and the copy takes the route of a fresh send of the device, which
-//! queues it, in the transaction of its session row, as the one re-seal. A failure of any step
-//! before that transaction leaves the copy awaiting its acknowledgement for the next resend.
+//! but the own mailbox node is asked: it applies `pigeon_core::outbox::reseal::verdict` to each
+//! copy awaiting its acknowledgement, ends the ones the rules end (a holder that changed, a text
+//! that is gone, a message past its age limit, a re-sealed round that nothing answered) and
+//! returns the ones that are due. A copy whose acknowledgement may still wait in an own mailbox
+//! keeps its state (`inbox_first.rs`). [`Messenger::reseal_due`] then seals each due copy again,
+//! after the list of the contact was fetched and its dropped keys were removed: the queued room is
+//! checked, the text is read from its history row, and the copy takes the route of a fresh send of
+//! the device, which queues it, in the transaction of its session row, as the one re-seal. A
+//! failure of any step before that transaction leaves the copy awaiting its acknowledgement for
+//! the next resend.
 //!
 //! The text of a copy is read for one copy at a time and dropped with it.
+
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use pigeon_core::{
     outbox::{
         MessageId as CoreMessageId,
+        inbox_read::{OwnMailboxes, waits_for_inbox},
         reseal::{Gate, HistoryRow, ResealFacts, ResealVerdict, verdict},
         state::{Admission, DeliveryState as CoreState, DropReason, Round, Trigger, Unconfirmed},
     },
@@ -56,12 +61,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// Applies the local rules of the re-seal to every copy awaiting its acknowledgement under
     /// the address of one of `holders`, the active holders of the stored contact `peer`, and ends
     /// the ones they end. Copies under any other address of the account are dropped first: a copy
-    /// is never sent to a new holder of its device id. Reads the profile only. Returns the copies
-    /// that are due for a new seal.
+    /// is never sent to a new holder of its device id. A copy that `mailboxes` does not prove
+    /// unanswered stays and is counted. Reads the profile only, and each row of the conversation
+    /// once, however many devices hold a copy of its text. Returns the copies that are due for a
+    /// new seal.
     pub(super) fn settle_awaiting(
         &self,
         peer: &AccountId,
         holders: &[RemoteDevice],
+        mailboxes: &OwnMailboxes,
         report: &mut ResendReport,
     ) -> Result<Vec<DueReseal>, SdkError> {
         let settings = self.profile.outbox_settings();
@@ -77,17 +85,18 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Err(other) => return Err(other),
         };
         let mut due = Vec::new();
+        // What the row of each history index said, for the other copies of the same text; never
+        // the text.
+        let mut rows = BTreeMap::new();
         for (device, address) in holders.iter().zip(&addresses) {
             for record in self.profile.awaiting_copies(address)? {
                 if !settings.is_reseal_due(record.sent_at(), now) {
                     continue;
                 }
                 let history_index = record.attempt().history_index();
-                let history = match self.profile.sent_message(peer, history_index)? {
-                    Some(message) => HistoryRow::Written {
-                        written_at: seconds_of(message.time_ms()),
-                    },
-                    None => HistoryRow::Gone,
+                let history = match rows.entry(history_index) {
+                    Entry::Occupied(known) => *known.get(),
+                    Entry::Vacant(row) => *row.insert(self.history_row(peer, history_index)?),
                 };
                 let facts = ResealFacts {
                     round: record.round(),
@@ -97,7 +106,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     gate,
                 };
                 let id = *record.id();
-                match verdict(&settings, &facts) {
+                let verdict = verdict(&settings, &facts);
+                if waits_for_inbox(&settings, verdict, record.sent_at(), now, mailboxes) {
+                    report.waiting_for_inbox += 1;
+                    continue;
+                }
+                match verdict {
                     ResealVerdict::NotDue | ResealVerdict::WaitForGate => {}
                     ResealVerdict::Drop(reason) => self.drop_copy(device, &id, reason, report)?,
                     ResealVerdict::Expire => {
@@ -124,6 +138,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
         }
         Ok(due)
+    }
+
+    /// Whether the row `index` of the conversation with `peer` still holds a sent text, and when
+    /// it was written. The text it read is dropped here.
+    fn history_row(&self, peer: &AccountId, index: u64) -> Result<HistoryRow, SdkError> {
+        Ok(match self.profile.sent_message(peer, index)? {
+            Some(message) => HistoryRow::Written {
+                written_at: seconds_of(message.time_ms()),
+            },
+            None => HistoryRow::Gone,
+        })
     }
 
     /// Ends the copy `id` of `device` as `Dropped` for `reason` and counts it in `report`.

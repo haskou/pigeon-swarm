@@ -34,7 +34,7 @@ use pigeon_store::{
 use super::{
     history::{OneNode, SharedDirectory, node_of},
     outbox::smallest_device_cap,
-    outbox_paths::{Watched, keep_grant_of, roles},
+    outbox_paths::{OwnPost, Watched, keep_grant_of, roles},
     outbox_resend::{card_at, node_address, refusal},
     revoked_support::{learn, revoking_list, standby_list},
     *,
@@ -73,6 +73,10 @@ struct Scene<'a> {
     directory: Arc<std::sync::Mutex<MemoryDirectory>>,
     directory_up: Arc<AtomicBool>,
     directory_budget: Arc<AtomicUsize>,
+    /// The reads of the own mailbox so far.
+    reads: Arc<AtomicUsize>,
+    /// What the own mailbox serves.
+    post: OwnPost,
     clock: ManualClock,
     id: MessageId,
 }
@@ -97,11 +101,13 @@ impl<'a> Scene<'a> {
         let (mesh, directory) = (node.mesh.clone(), Arc::clone(&node.directory));
         let directory_up = Arc::new(AtomicBool::new(true));
         let directory_budget = Arc::new(AtomicUsize::new(usize::MAX));
+        let (reads, post) = (Arc::new(AtomicUsize::new(0)), OwnPost::default());
         let watched = Watched {
             node,
-            reads: Arc::new(AtomicUsize::new(0)),
+            reads: Arc::clone(&reads),
             directory_up: Arc::clone(&directory_up),
             directory_budget: Arc::clone(&directory_budget),
+            post: post.clone(),
         };
         let messenger =
             Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
@@ -125,6 +131,8 @@ impl<'a> Scene<'a> {
             directory,
             directory_up,
             directory_budget,
+            reads,
+            post,
             clock,
             id,
         }
@@ -212,7 +220,12 @@ async fn a_copy_no_acknowledgement_answered_is_sealed_again_once_the_wait_has_pa
 
     let early = run.resend().await;
 
-    assert_eq!(early, ResendReport::default(), "nothing is due yet");
+    assert_eq!(counts(&early), (0, 0, 0, 0), "nothing is due yet");
+    assert_eq!(
+        (early.to_send(), early.awaiting_ack()),
+        (0, 1),
+        "the copy waits for its acknowledgement"
+    );
     assert_eq!(run.intros(), 1, "nothing was sent before the wait passed");
     assert_eq!(run.core(), AWAITING_FIRST);
     run.pass(Duration::from_secs(1));
@@ -273,7 +286,7 @@ fn grant_in(name: &[u8]) -> pigeon_crypto::write_grant::ReceivedWriteGrant {
 async fn a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
-    let run = Scene::taken(&alice, &bob, node, clock.clone()).await;
+    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     let second = network(b"second");
     let second_network = SdkNetworkId::from_proto(second.clone());
     let mut second_inbox = run
@@ -291,6 +304,8 @@ async fn a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there
         &grant_in(b"second"),
     );
     run.pass(WAIT);
+    // The acknowledgement could wait in the mailbox of either network.
+    assert!(run.inbox.poll().await.unwrap().is_none());
     let (intros, puts) = (run.intros(), run.mesh.all_put_attempts());
 
     let report = run
@@ -508,13 +523,15 @@ async fn a_later_copy_of_a_send_whose_row_was_replaced_meanwhile_is_refused() {
     let (alice, bob, node) = parties(&clock).await;
     let run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     let device = bob.remote();
+    let (second, third) = (device_of(&bob, 2), device_of(&bob, 3));
     let row = SentRow::at(1_800_000_000_000);
+    row.reaches(3);
     assert!(
         queue_text_copy(&alice, &device, &row, 1),
         "the first copy writes the row"
     );
     assert!(
-        queue_text_copy(&alice, &device, &row, 2),
+        queue_text_copy(&alice, &second, &row, 2),
         "the row is still the text"
     );
 
@@ -534,12 +551,30 @@ async fn a_later_copy_of_a_send_whose_row_was_replaced_meanwhile_is_refused() {
     let before = outbox_rows(&alice);
 
     assert!(
-        !queue_text_copy(&alice, &device, &row, 3),
+        !queue_text_copy(&alice, &third, &row, 3),
         "the cached index names another text"
     );
 
     assert_eq!(outbox_rows(&alice), before, "nothing was queued");
     assert_eq!(run.core(), Some(dropped(DropReason::HistoryGone)));
+}
+
+/// Device `number` of Bob's account, as a list that names it and device 1 gives it.
+fn device_of(bob: &Party, number: u8) -> RemoteDevice {
+    let id = pigeon_crypto::device::DeviceId::new(number).unwrap();
+    let mut devices = super::confirmation::alices_devices(bob);
+    devices
+        .add(id, pigeon_crypto::mothers::device_auth_public_key())
+        .unwrap();
+    let list = super::confirmation::alices_list(bob, FIRST_VERSION + 1, &devices);
+    pigeon_crypto::identity_records::device_list::VerifiedDeviceList::verify(
+        &list,
+        bob.account.keys().unwrap(),
+        None,
+    )
+    .unwrap()
+    .active_device(id)
+    .unwrap()
 }
 
 /// The queued rows of the profile.
@@ -614,22 +649,33 @@ async fn a_grant_of_a_sibling_device_only_makes_the_failure_unacknowledged() {
 
 #[tokio::test]
 async fn a_grant_in_another_network_only_makes_the_failure_unacknowledged() {
-    let other_network = network(b"elsewhere");
-    let outcome = failed_with(|alice, bob| {
-        super::grants::with_mailbox(alice, b"elsewhere");
-        let sender = bob.remote();
-        let networks = [other_network.clone()];
-        alice.profile.keep_received_grant(
-            &GrantSource {
-                held_holder: Some(&sender),
-                sender: &sender,
-                sender_networks: &networks,
-            },
-            &super::grants::received_grant(b"elsewhere"),
-        );
-    })
-    .await;
-    assert_eq!(outcome, Some(failed(FailureReason::Unacknowledged)));
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
+    run.pass(WAIT);
+    run.resend().await;
+    let elsewhere = network(b"elsewhere");
+    let mut other_inbox = run
+        .messenger
+        .publish_inbox(&SdkNetworkId::from_proto(elsewhere.clone()), &roles())
+        .await
+        .unwrap();
+    let sender = bob.remote();
+    alice.profile.keep_received_grant(
+        &GrantSource {
+            held_holder: Some(&sender),
+            sender: &sender,
+            sender_networks: std::slice::from_ref(&elsewhere),
+        },
+        &super::grants::received_grant(b"elsewhere"),
+    );
+    run.pass(WAIT);
+    // The acknowledgement could wait in the mailbox of either network.
+    assert!(other_inbox.poll().await.unwrap().is_none());
+
+    run.resend().await;
+
+    assert_eq!(run.core(), Some(failed(FailureReason::Unacknowledged)));
 }
 
 #[tokio::test]
@@ -1063,6 +1109,7 @@ async fn the_copy_of_the_next_route_takes_the_place_of_the_copy_before_it_under_
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -1115,6 +1162,7 @@ async fn the_copy_of_the_next_route_that_fails_to_commit_leaves_the_copy_before_
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -1203,6 +1251,11 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
         row_before,
         "the session record is unchanged"
     );
+    assert_eq!(
+        alice.profile.is_correspondent_crypto(&bob.account_id()),
+        Ok(true),
+        "the accepted-correspondent record is written before the first seal and stays"
+    );
     assert_eq!(mesh.intro_attempts() + mesh.all_put_attempts(), 0);
     let bundle_fetches = directory
         .lock()
@@ -1217,5 +1270,6 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
     );
 }
 
+mod inbox_first;
 mod request_settle;
 mod sender_time;

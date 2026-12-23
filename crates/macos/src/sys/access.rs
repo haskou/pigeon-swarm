@@ -3,7 +3,8 @@
 //! user may read it, with no prompt. `SecAccessCreate` makes an access that trusts only the
 //! calling binary; every entry that authorises decryption is then set to no application list
 //! (any application) and no prompt flag. A list bound to the creator would refuse every rebuilt
-//! binary of an ad-hoc signed build for good; the system still adds the creator's partition.
+//! binary of an ad-hoc signed build for good. The system still adds the creator's partition, which
+//! does the same to such a build, so the caller makes no item there (module `signature`).
 
 use std::ptr;
 

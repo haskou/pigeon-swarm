@@ -94,6 +94,13 @@ impl NodeRoles {
     pub fn is_split(&self) -> bool {
         self.own != self.named
     }
+
+    /// Whether `address` names the node that takes class U alone, by its text or its peer id: no
+    /// class N request may go there (ADR 0021 section 2.13). Never while one node takes both
+    /// classes.
+    pub(crate) fn takes_class_u_only(&self, address: &str) -> bool {
+        self.is_split() && same_node(address, &self.own)
+    }
 }
 
 /// The addresses a check of the own `DeviceList` may ask, out of `reachable` in the order given to
@@ -229,6 +236,19 @@ mod tests {
 
         assert_eq!((roles.own(), roles.named()), ("node-a", "node-a"));
         assert!(!roles.is_split());
+    }
+
+    #[test]
+    fn only_the_own_node_of_split_roles_takes_class_u_only_by_address_or_peer_id() {
+        let (own, named) = ("/ip4/1.1.1.1/tcp/1/p2p/A", "/ip4/2.2.2.2/tcp/1/p2p/B");
+        let split = NodeRoles::choose(&addresses(&[own, named])).unwrap();
+        let one_node = NodeRoles::choose(&addresses(&[own])).unwrap();
+
+        assert!(split.takes_class_u_only(own));
+        assert!(split.takes_class_u_only("/dns4/node-a.example/tcp/9/p2p/A"));
+        assert!(!split.takes_class_u_only(named));
+        assert!(!split.takes_class_u_only("/ip4/1.1.1.1/tcp/1/p2p/C"));
+        assert!(!one_node.takes_class_u_only(own));
     }
 
     #[test]

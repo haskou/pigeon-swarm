@@ -33,7 +33,7 @@ use crate::keychain::{
 };
 
 /// `status` as a result: success, or the status as it came.
-fn checked(status: i32) -> Result<(), CallError> {
+pub(super) fn checked(status: i32) -> Result<(), CallError> {
     if status == SUCCESS {
         Ok(())
     } else {

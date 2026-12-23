@@ -14,6 +14,34 @@ use super::settings::HistorySettings;
 /// row, and a bound on value bytes alone would let one-byte texts make millions of rows.
 pub const ROW_OVERHEAD: u64 = 1024;
 
+/// The fixed part of the pointer record of a sent row, in bytes: the format byte, the account,
+/// the index of the row, the number of devices of the send and the number of copies listed.
+pub const POINTER_FIXED_BYTES: u64 = 1 + 32 + 8 + 1 + 1;
+
+/// What each copy listed in a pointer costs, in bytes: the device byte and the copy id.
+pub const POINTER_ENTRY_BYTES: u64 = 1 + 16;
+
+/// The most devices one send reaches: the device ids are 1 to 127.
+pub const MAX_SEND_DEVICES: u64 = 127;
+
+/// What a sent row adds to the value bytes of its scopes on top of its own value: the pointer
+/// record that joins it to its copies, charged as a row of its own ([`ROW_OVERHEAD`]) and for
+/// its value at the full size of the `devices` the send reaches, at the first copy, so a later
+/// entry in the pointer adds nothing and a prune of the row gives back exactly this.
+#[must_use]
+pub const fn pointer_charge(devices: u64) -> u64 {
+    ROW_OVERHEAD
+        .saturating_add(POINTER_FIXED_BYTES)
+        .saturating_add(POINTER_ENTRY_BYTES.saturating_mul(devices))
+}
+
+/// The value bytes a sent row of the stored length `row_len` adds to its scopes: its own value
+/// and its pointer ([`pointer_charge`]) for a send to `devices` devices.
+#[must_use]
+pub const fn sent_row_bytes(row_len: u64, devices: u64) -> u64 {
+    row_len.saturating_add(pointer_charge(devices))
+}
+
 /// The rows and the stored value bytes of one scope, before the overhead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Usage {

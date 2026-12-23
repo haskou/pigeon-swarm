@@ -146,7 +146,14 @@ fn fill_conversation(database: &Database, account: &AccountId) -> Vec<u64> {
     let mut indexes = Vec::new();
     loop {
         let written = database.transaction(|transaction| {
-            history::record_sent(transaction, &settings, account, 1, text.as_bytes())
+            history::record_sent(
+                transaction,
+                &settings,
+                account,
+                1,
+                text.as_bytes(),
+                &crate::history::SentRow::to_one_device(),
+            )
         });
         match written {
             Ok(index) => indexes.push(index),

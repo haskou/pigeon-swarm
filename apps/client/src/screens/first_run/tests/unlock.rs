@@ -21,6 +21,7 @@ use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::unlock::{STATUS_ID, UNLOCKING_BODY_ID};
 use crate::test_probes::{english, escaped};
+use crate::text::Language;
 use crate::text::first_run as keys;
 
 /// What the derivation needs and what is free, in a test. Not the sample
@@ -79,6 +80,7 @@ fn states() -> Vec<UnlockState> {
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
         UnlockState::KeyStoreAdapterFault,
+        UnlockState::KeyOfAnotherBuild,
         UnlockState::KeyLost,
         UnlockState::Damaged,
         UnlockState::OpenElsewhere,
@@ -152,6 +154,7 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::Opening
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
+        | UnlockState::KeyOfAnotherBuild
         | UnlockState::OpenElsewhere
         | UnlockState::Opened => BTreeSet::new(),
     };
@@ -717,6 +720,7 @@ fn each_fault_screen_shows_its_own_words() {
         (UnlockState::AllocFailed, text::ALLOC_FAILED),
         (UnlockState::KeyStoreTemporary, text::TEMPORARY),
         (UnlockState::KeyStoreAdapterFault, text::ADAPTER_FAULT),
+        (UnlockState::KeyOfAnotherBuild, text::ANOTHER_BUILD),
         (UnlockState::OpenElsewhere, text::OPEN_ELSEWHERE_NOTICE),
     ];
     for (state, notice) in cases {
@@ -790,6 +794,51 @@ fn an_unexpected_answer_of_the_key_store_offers_close_and_the_restore() {
         "{html}"
     );
     assert!(password_form(&html).is_none(), "{html}");
+}
+
+/// What a person must know about a key of another build: this build cannot
+/// read it, the build that made the account can, the folder stays whole, and
+/// the seed does not bring everything back.
+#[test]
+fn a_key_of_another_build_says_in_both_languages_what_opens_the_account_and_what_is_lost() {
+    let said = [
+        (
+            Language::ENGLISH,
+            [
+                "This build of Pigeon Swarm cannot read the key of your account",
+                "the build that made your account still opens it",
+                "Leave the account folder as it is, or move it whole.",
+                "does not bring back the messages and contacts that are only here",
+            ],
+            "Unlock it",
+        ),
+        (
+            Language::SPANISH,
+            [
+                "Esta versión de Pigeon Swarm no puede leer la clave de tu cuenta",
+                "la versión que creó tu cuenta todavía la abre",
+                "Deja la carpeta de la cuenta como está o muévela entera.",
+                "no trae de vuelta los mensajes ni los contactos que solo están aquí",
+            ],
+            "Desbloquéalo",
+        ),
+    ];
+    for (language, sentences, unlock_it) in said {
+        let html = Run::in_language(
+            gate(None, UnlockState::KeyOfAnotherBuild),
+            Session::new(),
+            Script::all_good(),
+            crate::test_probes::catalogue().0,
+            language,
+        )
+        .html();
+        let region = status(&html);
+        for sentence in sentences {
+            assert!(region.contains(&escaped(sentence)), "{sentence}: {region}");
+        }
+        assert!(!html.contains(unlock_it), "{html}");
+        assert!(password_form(&html).is_none(), "{html}");
+    }
 }
 
 #[test]

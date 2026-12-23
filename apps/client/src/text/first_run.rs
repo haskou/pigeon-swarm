@@ -103,6 +103,8 @@ pub mod unlock {
         ADAPTER_FAULT_TITLE = "first-run-unlock-adapter-fault-title";
         ADAPTER_FAULT_TEXT = "first-run-unlock-adapter-fault-text";
         ADAPTER_SUPPORT = "first-run-unlock-adapter-support";
+        ANOTHER_BUILD_TITLE = "first-run-unlock-another-build-title";
+        ANOTHER_BUILD_TEXT = "first-run-unlock-another-build-text";
         CLOSE_APP_LABEL = "first-run-unlock-close-app-label";
         LOST_NOTICE_TITLE = "first-run-unlock-lost-notice-title";
         MEMORY_SHORT(Memory) = "first-run-unlock-memory-short";

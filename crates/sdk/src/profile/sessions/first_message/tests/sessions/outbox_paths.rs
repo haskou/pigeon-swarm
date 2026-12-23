@@ -27,7 +27,7 @@ use super::{
     history::{OneNode, SharedDirectory, node_of},
     identity_change::{marks_a_change_of, verifies},
     outbox::smallest_device_cap,
-    outbox_resend::{card_at, node_address, refusal, scene},
+    outbox_resend::{card_at, node_address, refusal, scene, texts_of},
     revoked_support::{learn, revoking_list},
     *,
 };
@@ -108,7 +108,11 @@ async fn a_card_of_another_account_sends_nothing_and_leaves_the_copies_queued() 
         .await
         .unwrap();
 
-    assert_eq!(report, ResendReport::default());
+    assert_eq!(
+        (report.sent(), report.still_queued(), report.failed()),
+        (0, 0, 0)
+    );
+    assert_eq!(report.to_send(), 1, "the copy of the account is still left");
     assert_eq!(
         mesh.intro_attempts(),
         attempts,
@@ -315,7 +319,7 @@ async fn an_intro_a_node_refuses_for_good_at_the_first_send_ends_its_copy_as_fai
 }
 
 #[tokio::test]
-async fn a_send_refused_before_any_copy_is_queued_is_reported_as_failed_not_queued() {
+async fn a_send_refused_before_any_copy_is_queued_is_the_error_of_its_first_failed_device() {
     let (alice, bob, node) = scene(true).await;
     alice.profile.set_outbox_settings(smallest_device_cap());
     let mesh = node.mesh.clone();
@@ -342,20 +346,20 @@ async fn a_send_refused_before_any_copy_is_queued_is_reported_as_failed_not_queu
 
     let refused = messenger
         .send(&mut inbox, &card, &network, b"one too many")
-        .await
-        .unwrap();
+        .await;
 
     assert!(
         matches!(
-            refused.devices(),
-            [(
-                _,
-                Delivery::Failed(SdkError::OutboxFull(crate::messenger::OutboxCap::Device))
-            )]
+            refused,
+            Err(SdkError::OutboxFull(crate::messenger::OutboxCap::Device))
         ),
         "{refused:?}"
     );
-    assert!(refused.copies().is_empty(), "no copy was queued");
+    assert_eq!(
+        texts_of(&alice, &bob).len(),
+        16,
+        "the refused text has no history row"
+    );
 }
 
 #[tokio::test]
@@ -452,11 +456,57 @@ pub(super) struct Watched {
     pub(super) directory_up: Arc<AtomicBool>,
     /// How many more connections to the directory open before none does (`usize::MAX`: no limit).
     pub(super) directory_budget: Arc<AtomicUsize>,
+    /// What the own mailbox serves.
+    pub(super) post: OwnPost,
+}
+
+/// What a read of the own mailbox gives: the test sets it. The node keeps every blob until the
+/// test takes it away, so a handled blob is served again, as after a confirm that was lost.
+#[derive(Clone, Default)]
+pub(super) struct OwnPost(Arc<std::sync::Mutex<Post>>);
+
+#[derive(Default)]
+struct Post {
+    blobs: Vec<Vec<u8>>,
+    mode: PostMode,
+}
+
+/// How the node answers a read of the own mailbox.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PostMode {
+    #[default]
+    Answers,
+    /// The read fails.
+    Refuses,
+    /// The read never ends.
+    Hangs,
+}
+
+impl OwnPost {
+    /// The mailbox holds `blobs` and nothing else.
+    pub(super) fn hold(&self, blobs: Vec<Vec<u8>>) {
+        self.0.lock().unwrap().blobs = blobs;
+    }
+
+    pub(super) fn set_mode(&self, mode: PostMode) {
+        self.0.lock().unwrap().mode = mode;
+    }
+
+    /// The answer of one read; `None` for a read that never ends.
+    fn answer(&self) -> Option<Result<Vec<Vec<u8>>, TransportError>> {
+        let post = self.0.lock().unwrap();
+        match post.mode {
+            PostMode::Answers => Some(Ok(post.blobs.clone())),
+            PostMode::Refuses => Some(Err(TransportError::TimedOut)),
+            PostMode::Hangs => None,
+        }
+    }
 }
 
 pub(super) struct WatchedOwn {
     inner: <OneNode as NodeConnector>::Own,
     reads: Arc<AtomicUsize>,
+    post: OwnPost,
 }
 
 impl NodeConnector for Watched {
@@ -469,10 +519,12 @@ impl NodeConnector for Watched {
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
         let connecting = self.node.connect_own(address);
         let reads = Arc::clone(&self.reads);
+        let post = self.post.clone();
         async move {
             Ok(WatchedOwn {
                 inner: connecting.await?,
                 reads,
+                post,
             })
         }
     }
@@ -520,10 +572,16 @@ impl OwnMailboxNode for WatchedOwn {
 
     fn fetch(
         &mut self,
-        mailbox_key: &MailboxKey,
+        _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.fetch(mailbox_key)
+        let answer = self.post.answer();
+        async move {
+            match answer {
+                Some(answer) => answer,
+                None => std::future::pending().await,
+            }
+        }
     }
 
     fn confirm(
@@ -587,6 +645,7 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
         reads: Arc::clone(&reads),
         directory_up: Arc::new(AtomicBool::new(true)),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -764,6 +823,7 @@ async fn downable<'a>(alice: &'a Party, bob: &Party, node: OneNode) -> Downable<
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::clone(&directory_up),
         directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
+        post: OwnPost::default(),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());

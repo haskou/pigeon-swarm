@@ -7,7 +7,7 @@
 //!
 //! Layout: format `0x01`, the row count as `u64` big endian, then the sum of the stored value
 //! lengths as `u64` big endian, 17 bytes in all. The reader refuses every other length and format
-//! byte, a row count of 0 and a sum outside `rows x 11` to `rows x 258 001`. A malformed total is
+//! byte, a row count of 0 and a sum outside `rows x 27` to `rows x 261 243`. A malformed total is
 //! refused by every reader and only a delete of a conversation repairs it; a malformed counter
 //! fails a rebuild closed, so nothing is written over it (a counter cannot be planted from
 //! outside, its tag and the keyed set sum are checked at every open).
@@ -15,7 +15,7 @@
 use pigeon_core::history::charge::Usage;
 use pigeon_core::record::RecordReader;
 
-use super::counter::{Counter, layout, malformed, value_bytes_fit};
+use super::counter::{decode_named, layout, malformed, value_bytes_fit};
 use super::names::{COUNTER_PREFIX, TOTAL_NAME};
 use crate::database::{RawRecords, range_of_prefix};
 use crate::error::StoreError;
@@ -57,8 +57,8 @@ pub(super) fn decode(value: &[u8]) -> Result<Usage, StoreError> {
 pub(super) fn rebuild(reader: &impl RawRecords) -> Result<Usage, StoreError> {
     let (first, end) = range_of_prefix(COUNTER_PREFIX);
     let mut total = Usage::default();
-    for (_, value) in reader.read_name_range(&first, &end)? {
-        let usage = Counter::decode(&value)?.usage();
+    for (name, value) in reader.read_name_range(&first, &end)? {
+        let usage = decode_named(&name, &value)?.usage();
         total = Usage::new(
             total
                 .rows()
@@ -127,20 +127,20 @@ mod tests {
     }
 
     #[test]
-    fn the_value_sum_must_lie_between_eleven_and_258_001_bytes_a_row() {
-        assert_eq!(decode(&value(0x01, 4, 44)), Ok(Usage::new(4, 44)));
-        assert_eq!(decode(&value(0x01, 4, 43)), Err(malformed()));
+    fn the_value_sum_must_lie_between_27_and_261_243_bytes_a_row() {
+        assert_eq!(decode(&value(0x01, 4, 108)), Ok(Usage::new(4, 108)));
+        assert_eq!(decode(&value(0x01, 4, 107)), Err(malformed()));
         assert_eq!(
-            decode(&value(0x01, 4, 4 * 258_001)),
-            Ok(Usage::new(4, 4 * 258_001))
+            decode(&value(0x01, 4, 4 * 261_243)),
+            Ok(Usage::new(4, 4 * 261_243))
         );
-        assert_eq!(decode(&value(0x01, 4, 4 * 258_001 + 1)), Err(malformed()));
+        assert_eq!(decode(&value(0x01, 4, 4 * 261_243 + 1)), Err(malformed()));
     }
 
     #[test]
     fn a_row_count_of_zero_is_refused_with_any_sum() {
         assert_eq!(decode(&value(0x01, 0, 0)), Err(malformed()));
-        assert_eq!(decode(&value(0x01, 0, 11)), Err(malformed()));
+        assert_eq!(decode(&value(0x01, 0, 27)), Err(malformed()));
     }
 
     #[test]
@@ -151,10 +151,10 @@ mod tests {
 
     #[test]
     fn another_format_or_length_is_refused_and_a_counter_is_not_a_total() {
-        let good = value(0x01, 1, 11);
-        assert_eq!(decode(&good), Ok(Usage::new(1, 11)));
-        assert_eq!(decode(&value(0x02, 1, 11)), Err(malformed()));
-        assert_eq!(decode(&value(0x00, 1, 11)), Err(malformed()));
+        let good = value(0x01, 1, 27);
+        assert_eq!(decode(&good), Ok(Usage::new(1, 27)));
+        assert_eq!(decode(&value(0x02, 1, 27)), Err(malformed()));
+        assert_eq!(decode(&value(0x00, 1, 27)), Err(malformed()));
         assert_eq!(decode(&good[..16]), Err(malformed()));
         assert_eq!(decode(&[good.clone(), vec![0]].concat()), Err(malformed()));
         assert_eq!(decode(&[]), Err(malformed()));

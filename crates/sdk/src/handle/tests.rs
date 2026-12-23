@@ -10,6 +10,7 @@ mod classes;
 mod confirmed_start;
 mod contact_list;
 mod contacts;
+mod conversations;
 mod delivery;
 mod first_check;
 pub(super) mod fixture;

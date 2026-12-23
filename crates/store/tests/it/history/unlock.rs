@@ -32,7 +32,14 @@ fn fill(database: &Database, account: &AccountId, text: &[u8]) -> u64 {
         let (rows, full) = database
             .transaction(|transaction| {
                 for row in 0..ROWS_PER_TRANSACTION {
-                    match history::record_sent(transaction, &settings, account, 1, text) {
+                    match history::record_sent(
+                        transaction,
+                        &settings,
+                        account,
+                        1,
+                        text,
+                        &pigeon_store::history::SentRow::to_one_device(),
+                    ) {
                         Ok(_) => {}
                         Err(StoreError::History(HistoryError::HistoryFull(_))) => {
                             return Ok::<_, StoreError>((row, true));

@@ -162,6 +162,13 @@ gs_group_path_class ()
             ;;
             .github/workflows/pages.yml | .github/workflows/probe.yml)
                 gs_group_document_row "$path"
+            # The keys that the test f07_revoke_device of pigeon-libp2p-client searches for come from this script.
+            ;;
+            e2e/harness/derive_oracle.py)
+                GS_CLASS_PACKAGE=pigeon-libp2p-client
+            ;;
+            e2e/*)
+                gs_e2e_light_path "$path" || GS_CLASS_EVERY=1
             ;;
             */*)
                 GS_CLASS_EVERY=1

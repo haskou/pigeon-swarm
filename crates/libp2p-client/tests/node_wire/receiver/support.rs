@@ -220,7 +220,7 @@ where
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);
     assert_eq!(bob.next_message().await, b"first");
     let accepted = bob.accept(&alice.card).await;
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     alice.next_control().await;
     assert_eq!(
         alice

@@ -743,6 +743,18 @@ fn the_message_id_draw_has_the_documented_signature() {
     assert_eq!(pigeon_crypto::random::message_id::MESSAGE_ID_LEN, 16);
 }
 
+/// ADR 0013 row 46: the id of a history row is 16 bytes drawn per call from the
+/// operating system, with no argument.
+#[test]
+fn the_history_row_id_draw_has_the_documented_signature() {
+    let _: fn() -> [u8; pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN] =
+        pigeon_crypto::random::history_row_id::history_row_id_bytes;
+    assert_eq!(
+        pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN,
+        16
+    );
+}
+
 /// ADR 0013 rows 32 to 34 and 36: the bounded uniform draw takes a closed use, a
 /// non-zero bound, the root key and the clock port, and no generator.
 #[test]

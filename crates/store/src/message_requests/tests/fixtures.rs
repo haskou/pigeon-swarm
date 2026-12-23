@@ -23,6 +23,7 @@ use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
 
 use crate::contacts::{ContactRecord, SignedRecord};
 use crate::database::{Database, RawRecords};
+use crate::kept_nodes::{self, KeptNodes};
 use crate::message_requests::{self, RequestHead};
 use crate::outbox::{QueuedCopy, Route, enqueue_in};
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
@@ -34,13 +35,14 @@ use crate::{contacts, correspondents, grant_fanout, history, public_profiles, se
 pub(super) const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-pub(super) const FAMILIES: [&str; 15] = [
+pub(super) const FAMILIES: [&str; 16] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
     "trust.v1.",
+    "kept-nodes.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "history.v1.",
@@ -53,16 +55,16 @@ pub(super) const FAMILIES: [&str; 15] = [
 ];
 
 /// An account with real keys: its id, the key its contact is pinned to and its signed document.
-pub(super) struct Stranger {
-    pub(super) seed: Vec<u8>,
-    pub(super) account: AccountId,
+pub(crate) struct Stranger {
+    pub(crate) seed: Vec<u8>,
+    pub(crate) account: AccountId,
     pin: IdentityPqPublicKey,
     document: Vec<u8>,
 }
 
 impl Stranger {
     /// The account of `number`: one seed, one account.
-    pub(super) fn new(number: u8) -> Self {
+    pub(crate) fn new(number: u8) -> Self {
         let mut seed = mothers::provisioning_a().to_vec();
         seed[0] = b'a' + number / 26;
         seed[1] = b'a' + number % 26;
@@ -84,7 +86,7 @@ impl Stranger {
     }
 
     /// The contact record of the account, as a first message of it writes it.
-    pub(super) fn contact(&self) -> ContactRecord {
+    pub(crate) fn contact(&self) -> ContactRecord {
         ContactRecord::new(
             &self.account,
             self.pin.clone(),
@@ -172,8 +174,8 @@ pub(super) fn plant_request(
 }
 
 /// A row of every family of `stranger` besides the contact and the request: a session row of a
-/// device, notices, a cached profile, a trust record, a grant, a fan-out record, a conversation
-/// and a queued control copy.
+/// device, notices, a cached profile, a trust record, kept nodes, a grant, a fan-out record, a
+/// conversation and a queued control copy.
 pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: u8) {
     let database = &profile.database;
     let digits = stranger.digits();
@@ -203,8 +205,10 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
             b"grant",
         )
         .unwrap();
+    let nodes = KeptNodes::new(vec![b"node".to_vec()]).unwrap();
     database
         .transaction(|transaction| {
+            kept_nodes::set_in(transaction, &stranger.account, &nodes)?;
             grant_fanout::add_pending_in(transaction, stranger.account.as_bytes())?;
             history::record_sent(
                 transaction,
@@ -212,6 +216,7 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
                 &stranger.account,
                 1,
                 b"hello",
+                &crate::history::SentRow::to_one_device(),
             )?;
             let mut id = [0xEE; 16];
             id[0] = tag;

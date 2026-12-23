@@ -651,3 +651,14 @@ fn the_store_cap_for_a_signed_record_is_the_protocol_cap() {
         pigeon_proto::identity_records::MAX_RECORD_BYTES
     );
 }
+
+impl Profile {
+    /// Stores `row` as the kept nodes of `account_id` with no check, for a test of a damaged row.
+    pub(crate) fn plant_kept_nodes_for_tests(
+        &self,
+        account_id: &pigeon_crypto::account::AccountId,
+        row: &[u8],
+    ) {
+        pigeon_store::kept_nodes::plant_row_for_a_test(&self.database, account_id, row).unwrap();
+    }
+}

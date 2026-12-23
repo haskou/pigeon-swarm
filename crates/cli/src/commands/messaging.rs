@@ -47,7 +47,8 @@ use crate::{
 /// # Errors
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that
 /// cannot be opened with the password, a verified contact whose identity
-/// changed, or [`CommandError::NotDelivered`] when the message did not reach
+/// changed, a contact with no active device (the error says so, and nothing was
+/// written), or [`CommandError::NotDelivered`] when no node took the message for
 /// every device. A text for a contact the profile holds, whose keys no node of the card
 /// could give, is kept (ADR 0021 section 2.6.2, "Pending") and also ends in
 /// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node answers
@@ -91,7 +92,7 @@ pub(super) async fn send_through(
             "message for a device"
         );
     }
-    if !report.delivered_to_all() {
+    if !report.taken_for_every_device() {
         return Err(CommandError::NotDelivered);
     }
     tracing::info!(devices = report.devices().len(), "message sent");
@@ -165,6 +166,9 @@ async fn resend_for_card<'profile>(
         still_queued = report.still_queued(),
         failed = report.failed(),
         dropped = report.dropped(),
+        to_send = report.to_send(),
+        awaiting_ack = report.awaiting_ack(),
+        waiting_for_inbox = report.waiting_for_inbox(),
         "queued copies sent again"
     );
     Ok(report)
@@ -174,22 +178,34 @@ async fn resend_for_card<'profile>(
 /// account of the card, in the order they were queued (ADR 0021 section 2.6.1, "In flight"),
 /// and seal the texts kept until the keys of the account could be fetched (section 2.6.2,
 /// "Pending").
-/// The counts are logged; a copy that is still queued ends the command with
-/// [`CommandError::StillQueued`], and a card of an account the profile holds no contact of has
-/// no copy, so nothing is asked of any node.
+/// The counts are logged. The command decides on what is left in the stored rows after the run,
+/// never on the counts of the run (they are zero while an address waits): while a copy or a kept
+/// text is left to send it ends with [`CommandError::StillQueued`], and a copy that only waits
+/// for its acknowledgement is no failure. When the acknowledgement of a copy may still wait in the
+/// inbox, which this command does not read, it writes [`INBOX_FIRST_NOTE`] to standard error and
+/// its outcome stays the same. A card of an account the profile holds no contact of
+/// has no copy, so nothing is asked of any node.
 ///
 /// # Errors
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that cannot be
-/// opened, or [`CommandError::StillQueued`] while a copy is still queued.
+/// opened, or [`CommandError::StillQueued`] while a copy or a kept text is left to send.
 pub async fn resend(args: &ResendArgs, profile: &Profile) -> Result<(), CommandError> {
-    resend_through(connector(&args.node, args.dial.third_party), args, profile).await
+    resend_through(
+        connector(&args.node, args.dial.third_party),
+        args,
+        profile,
+        &mut std::io::stderr(),
+    )
+    .await
 }
 
-/// [`resend`] over `connector`: the seam of the tests, as [`send_through`].
+/// [`resend`] over `connector`, with [`INBOX_FIRST_NOTE`] written to `notes` (standard error in
+/// `resend`): the seam of the tests, as [`send_through`].
 pub(super) async fn resend_through(
     connector: Libp2pConnector,
     args: &ResendArgs,
     profile: &Profile,
+    notes: &mut impl Write,
 ) -> Result<(), CommandError> {
     let messenger = messenger(profile, connector)?;
     let card = read_card(&args.to)?;
@@ -198,10 +214,26 @@ pub(super) async fn resend_through(
     let network = network(&args.network.0)?;
     let mut receiver = messenger.publish_inbox(&network, &roles).await?;
     let report = resend_for_card(&messenger, &mut receiver, profile, &card, &network).await?;
-    if report.still_queued() > 0 {
-        return Err(CommandError::StillQueued);
+    if report.waiting_for_inbox() > 0 {
+        writeln!(notes, "{INBOX_FIRST_NOTE}").map_err(CommandError::Output)?;
     }
-    Ok(())
+    left_to_send(report.to_send())
+}
+
+/// The line `resend` writes to standard error when a copy that a node took was neither ended nor
+/// sealed again because its acknowledgement may wait in the inbox (ADR 0021 section 2.6.2, "The
+/// inbox comes first"). It names no account, device or message.
+pub(super) const INBOX_FIRST_NOTE: &str = "note: the acknowledgement of a sent message may wait \
+     in the inbox; run `receive` until it finds no message, then `resend` again";
+
+/// The outcome of a `resend` that left `to_send` copies and kept texts in the profile: the
+/// command fails while any is left, so a script that retries stops only when nothing is.
+const fn left_to_send(to_send: usize) -> Result<(), CommandError> {
+    if to_send > 0 {
+        Err(CommandError::StillQueued)
+    } else {
+        Ok(())
+    }
 }
 
 /// The line `send` writes to standard error, never to standard output, when
@@ -576,7 +608,7 @@ mod tests {
 
     use super::{
         Expected, OutputKind, Shown, ShownSender, Sinks, TRUST_UNREADABLE_WARNING,
-        UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of, shown_of,
+        UNCONFIRMED_SENDER, deliver, hand_over_shown, left_to_send, receive, route_of, shown_of,
         warning_after_a_failed_send,
     };
     use crate::{
@@ -585,6 +617,14 @@ mod tests {
         input::read_input,
         notices::NoticeReporter,
     };
+
+    #[test]
+    fn a_resend_that_leaves_a_copy_or_a_kept_text_to_send_fails_and_one_that_leaves_none_succeeds()
+    {
+        assert!(left_to_send(0).is_ok());
+        assert!(matches!(left_to_send(1), Err(CommandError::StillQueued)));
+        assert!(matches!(left_to_send(7), Err(CommandError::StillQueued)));
+    }
 
     /// The account of the sender in these tests, as `receive` prints it.
     const ALICE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";

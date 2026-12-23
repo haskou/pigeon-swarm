@@ -161,7 +161,8 @@ Rules:
   blob to the device and not to the application (K2, K3), and so does not need a Developer ID. Route B
   (`security-framework` persistent keys, K4) needs an app signed with a Developer ID, a provisioning profile and the
   `keychain-access-groups` entitlement, so on route B the T0 tier exists only in builds signed with our identity and
-  development and CI builds (ad-hoc signed) fall to T1 or T2. Which route is used is ADR 0008 D1 and stays open; this
+  development and CI builds (ad-hoc signed) fall to T2, because the macOS T1 store is also only for a build with an
+  Apple-issued signature (ADR 0008 section 2.3 rule 3). Which route is used is ADR 0008 D1 and stays open; this
   ADR assumes neither. For either route the packaging work must test, on Apple hardware, which tier a **downloaded,
   notarised, hardened-runtime build** reaches (the hardened runtime and the entitlement list of the previous bullet
   can change what the shim may do; the Rust binding was not run in S6).

@@ -51,12 +51,21 @@ impl OutboxPacing {
         self.waits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether `address` may be tried at `now_ms`. A due time further away than `longest_ms` is a
-    /// clock that moved back: it is due now, so no address waits for ever.
+    /// When `address` may be tried, in milliseconds on the wall clock: the end of its wait, or
+    /// `now_ms` when it has none, it is over, or it ends further away than `longest_ms` (a clock
+    /// that moved back), so no address waits for ever.
+    pub(in crate::messenger) fn due_at(&self, address: &str, now_ms: u64, longest_ms: u64) -> u64 {
+        match self.waits().get(address) {
+            Some(wait) if wait.due_ms.saturating_sub(now_ms) <= longest_ms => {
+                wait.due_ms.max(now_ms)
+            }
+            _ => now_ms,
+        }
+    }
+
+    /// Whether `address` may be tried at `now_ms` ([`OutboxPacing::due_at`]).
     pub(in crate::messenger) fn is_due(&self, address: &str, now_ms: u64, longest_ms: u64) -> bool {
-        self.waits()
-            .get(address)
-            .is_none_or(|wait| wait.due_ms <= now_ms || wait.due_ms - now_ms > longest_ms)
+        self.due_at(address, now_ms, longest_ms) <= now_ms
     }
 
     /// The number of failures in a row of `address`.

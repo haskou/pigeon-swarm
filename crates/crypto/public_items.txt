@@ -245,6 +245,7 @@ const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
 const prekeys::RETIRED_STATIC_PREKEY_GRACE:Duration
 const prekeys::STATIC_PREKEY_ROTATION_PERIOD:Duration
+const random::history_row_id::HISTORY_ROW_ID_LEN:usize
 const random::message_id::MESSAGE_ID_LEN:usize
 const random::padding_fresh::PADDING_FRESH_BYTES:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
@@ -1367,6 +1368,7 @@ fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&I
 fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
 fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
+fn random::history_row_id::history_row_id_bytes()->[u8;HISTORY_ROW_ID_LEN]
 fn random::message_id::message_id_bytes()->[u8;MESSAGE_ID_LEN]
 fn random::node_challenge_nonce(_charter:&NodeCharter,hedge_key:&NodeHedgeKey,clock:&dyn Clock)->Result<[u8;CHALLENGE_NONCE_BYTES],CryptoError>
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
@@ -1620,6 +1622,7 @@ mod prekeys
 mod prekeys::retired
 mod prekeys::window
 mod random
+mod random::history_row_id
 mod random::message_id
 mod random::padding_fresh
 mod random::uniform

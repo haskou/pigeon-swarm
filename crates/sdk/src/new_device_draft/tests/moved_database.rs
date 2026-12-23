@@ -33,7 +33,7 @@ const PASSWORD: &[u8] = b"the password of the moved profile";
 
 /// The name and bytes of every file in `directory` but the lock sidecar
 /// `<db>.lock`, sorted.
-fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
+pub(super) fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap())

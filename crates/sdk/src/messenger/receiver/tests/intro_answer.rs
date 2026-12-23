@@ -69,6 +69,8 @@ use crate::{
     test_signing,
 };
 
+mod strangers;
+
 /// The profile of `fixture` holds the contact of the account of `seed`, whose
 /// verified `IdentityDoc` lists `networks`, and returns its one device as a
 /// contact sees it. The account is not a correspondent yet.

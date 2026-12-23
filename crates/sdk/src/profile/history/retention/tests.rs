@@ -49,7 +49,11 @@ fn a_run_with_no_contact_and_a_run_with_retention_off_change_nothing_and_do_not_
     profile.set_history_retention(Some(setting(100))).unwrap();
     profile.prune_history_when_due();
 
-    let value_bytes: u64 = (0..150).map(|n| 10 + format!("m{n}").len() as u64).sum();
+    // A sent row is its 26 header bytes and its text, with the pointer of its row (1 024 of
+    // overhead, 43 fixed bytes and one entry of 17) in the value bytes.
+    let value_bytes: u64 = (0..150)
+        .map(|n| 26 + format!("m{n}").len() as u64 + 1_024 + 43 + 17)
+        .sum();
     assert_eq!(
         profile
             .history_usage(&account)

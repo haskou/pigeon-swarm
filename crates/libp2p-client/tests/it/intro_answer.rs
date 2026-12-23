@@ -489,7 +489,7 @@ async fn alice_wrote_first(alice: &mut Device<'_>, bob: &mut Device<'_>) {
 /// [`Device::drains_alices_answer`].
 async fn bob_accepts(alice: &mut Device<'_>, bob: &mut Device<'_>) {
     let accepted = bob.accept(&alice.card).await;
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     let (puts, intros) = (alice.net.count("put"), alice.net.count("send_intro"));
     alice.next_control().await;
     assert_eq!(alice.party.grants_held(), 1);

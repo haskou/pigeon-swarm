@@ -28,7 +28,7 @@ use pigeon_store::outbox::PendingCopy;
 
 use super::{
     CardNodes, Content, Delivery, QueuedCopyRef, SendReport, Target,
-    copies::MessageId,
+    copies::{HistoryRowId, MessageId},
     report::ResendReport,
     reseal::ResealPass,
     routes::{CopyTrail, Routed},
@@ -147,11 +147,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         else {
             return Err(error);
         };
-        Ok(Self::report_of_kept(kept))
+        Ok(Self::report_of_kept(
+            kept,
+            HistoryRowId::from_core(*row.id()),
+        ))
     }
 
     /// The report of a send that kept its text for every device in `kept`.
-    fn report_of_kept(kept: Vec<KeptCopy>) -> SendReport {
+    fn report_of_kept(kept: Vec<KeptCopy>, row: HistoryRowId) -> SendReport {
         let copies = kept
             .iter()
             .map(|copy| QueuedCopyRef {
@@ -163,7 +166,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .into_iter()
             .map(|copy| (copy.device, Delivery::Queued))
             .collect();
-        SendReport::new(devices, copies, false)
+        SendReport::new(devices, copies, Some(row), false)
     }
 
     /// The route of one device of a send of a text, in the order of the device's texts: a text

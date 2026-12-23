@@ -234,6 +234,45 @@ async fn an_awaiting_copy_keeps_its_row_and_every_row_after_it() {
 }
 
 #[tokio::test]
+async fn an_awaiting_copy_past_the_age_limit_of_its_text_holds_no_row_and_a_clock_with_no_time_prunes_nothing()
+ {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Kept::stored(&alice, &bob, node, clock.clone()).await;
+    let id = run.send(b"awaiting text").await.unwrap().copies()[0].id;
+    fill(&alice, &bob, 130);
+    alice
+        .profile
+        .set_history_retention(Some(setting(100)))
+        .unwrap();
+    assert_eq!(
+        rows(&alice, &bob),
+        131,
+        "the copy may still be sealed again"
+    );
+    let before_1970 =
+        clock.now().duration_since(std::time::UNIX_EPOCH).unwrap() + Duration::from_secs(1);
+    clock.set_back(before_1970);
+    alice.profile.set_history_retention(None).unwrap();
+
+    alice
+        .profile
+        .set_history_retention(Some(setting(100)))
+        .unwrap();
+
+    assert_eq!(rows(&alice, &bob), 131, "no time: no copy is called old");
+    clock.advance(before_1970);
+    run.pass(DAY * 7);
+    alice.profile.prune_history_when_due();
+    assert_eq!(rows(&alice, &bob), 100);
+    assert_eq!(
+        run.state(&id),
+        Some(DeliveryState::Sent),
+        "the prune ends no copy"
+    );
+}
+
+#[tokio::test]
 async fn the_setting_stays_when_a_conversation_is_deleted_and_when_a_contact_is_removed() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;

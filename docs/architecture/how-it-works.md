@@ -1166,6 +1166,19 @@ conversation and there is no group. The SDK stores every sealed copy in a durabl
 same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
 `Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
+A send answers with an error only when nothing was committed (a contact with no active device
+included); once one copy is committed it answers with a report that names the committed copies and
+marks the rest failed, and its `taken_for_every_device` says that a node took a copy for every
+device, never that a device has the message (only an acknowledgement says that). The report of
+`resend_queued` also says what is left after the run, read from the stored rows: the copies and
+kept texts to send, the copies that await an acknowledgement and the time of the next attempt, so
+the same numbers come back after a restart. Every message of the history, sent or received, also has
+one lasting id of its own, 16 random bytes that stay on the device: a send names the id of its row,
+a history page gives the same id for each message also after a restart, and `delivery_of_rows` reads
+the delivery of a page of own messages by those ids (at most 100), device by device, saying `Gone`
+for a copy whose finished record was pruned and `Unknown` for an id no own row has. After a
+restart `contacts_to_send` lists, page by page and without asking a node, the contacts that still
+have a queued copy, a kept text or a copy awaiting its acknowledgement.
 Every text carries the id of its copy inside the session. The receiving device acknowledges each
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
 sent into the sender's mailbox after a jittered delay, at the node of the grant held, also when the
@@ -1189,7 +1202,10 @@ makes no network request. A text that was already shown builds no request again 
 the session that the delete removed is refused when it is a ratchet message or rests on a one-time prekey, and makes a new
 request when it is a text on the last-resort prekey. Two limits are known: a message with no text can bring back an empty
 request after a delete, and a delete is not synchronised to the other devices of the account, each of which keeps its own
-requests. A first message is refused for
+requests. A setting, off by default and of this device only, refuses the first messages of strangers: a message of an account
+that this device holds neither as a contact nor as a request is dropped before it is decrypted and is confirmed to the node.
+The node still stores such messages until the device reads them, and can tell a refused one from an opened one (ADR 0021
+section 4, "Refusing strangers"). A first message is refused for
 good, and nothing of it is stored, when its account would list more live base keys than it may (64
 for a request, 254 for an accepted correspondent or the own account), or when it is a request
 whose session data would pass one largest message. The
@@ -1214,6 +1230,15 @@ hold the device's bundle and one-time prekeys and its intro queue. The sender pr
 by fetching the `IdentityDoc` from a card node and checking that its two keys hash to the
 account on the card, and only then fetches the device list and the bundles.
 
+A contact added by its card keeps the nodes of the card that served the records it holds after the
+add, at most three and never the mailbox node of a card with more than one. They stay with the
+contact until the user adds it again or deletes it, also after a restart and after the contact sent
+a write grant. `Messenger::target_of_contact` makes the target of a held contact: the kept nodes
+when there are some, or else the directory node of the device (a contact added by its username has
+none), never both. A second card of the same account replaces them, and the add says so. The kept
+nodes are not copied to a linked device ([ADR 0021](../adr/0021-mailbox-write-permission.md) section
+2.16.1, item 4).
+
 A card also has a text form, for a person to paste: `PIGEON://CARD/` followed by the card bytes in
 Crockford base32, upper case, with no checksum and one canonical text per card
 ([ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.12). The reader takes that text only,
@@ -1225,7 +1250,8 @@ bundle this device verified, or was confirmed once against a device list fetched
 `0x01` means a first message was bound but not yet confirmed. Only a send-ready session may
 carry a secret, a write grant included.
 
-Source: `pigeon-sdk` `contact_card`, `messenger::send`, `profile::sessions`;
+Source: `pigeon-sdk` `contact_card`, `messaging_target`, `messenger::contact_target`, `messenger::send`,
+`profile::sessions`; `pigeon-store` `kept_nodes`;
 `pigeon-core` `outbound`, `inbox`; `pigeon-crypto` `session::provenance`;
 [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.
 
@@ -1459,7 +1485,8 @@ before anything is sent, when its text cannot be stored.
 The history is bounded in bytes, so that opening the profile stays quick: one bound for the whole
 history (64 MiB by default, 4 to 64 MiB) and one for each conversation (32 MiB by default, 1 to 32 MiB,
 at most half of the first). Each message counts its stored size plus 1 024 bytes, so many short
-messages count too. At a bound nothing is deleted: a send is refused with an error that names the
+messages count too; a sent message also counts the small record that joins it to its copies (1 024
+bytes plus 43 and 17 for each device it reached). At a bound nothing is deleted: a send is refused with an error that names the
 conversation or the whole history, and a received text is shown once and not saved; the user makes
 room by deleting a conversation. `history_usage` reports what a conversation and the whole history
 hold against the bounds. The CLI has `delete-history --to <card>` and `history-retention --keep <rows>
@@ -1473,6 +1500,10 @@ or lowered. A conversation with a text that is still queued or kept for a node i
 not yet acknowledged, that row and every newer one stay, and only the rows below it are deleted.
 The ids of the messages already shown stay, so a deleted text cannot come back.
 `history_retention` reads the setting.
+
+Each message has a lasting id of 16 random bytes, made when it is stored and never sent: a page
+carries it with every message, and the delivery of an own message is read by it, also after a
+reopen. After a delete, a new message that takes the place of an old one never answers for it.
 
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in

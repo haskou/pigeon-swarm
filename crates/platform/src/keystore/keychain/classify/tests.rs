@@ -75,7 +75,7 @@ fn every_row_of_the_macos_table_has_its_class() {
         ),
         (
             Read(Unlocked),
-            [OTHER, OTHER, DENIED, OTHER, OTHER, OTHER, OTHER, FAULT],
+            [OTHER, OTHER, DENIED, DENIED, DENIED, OTHER, OTHER, FAULT],
         ),
         (
             Remove(Locked),
@@ -115,6 +115,7 @@ fn every_row_of_available_has_its_class() {
     };
     let temporary = Availability::Temporary;
     let rows = [
+        (Probe::NotAppleIssued, Availability::Absent),
         (Probe::NoFile, Availability::Absent),
         (state(true, true, true), Availability::Present),
         (
@@ -164,6 +165,33 @@ fn every_row_of_available_has_its_class() {
     ];
     for (probe, answer) in rows {
         assert_eq!(availability_of(probe), answer, "{probe:?}");
+    }
+}
+
+/// The numbers are the ones of `CSCommon.h`. Only a success proves the issuer, and only these
+/// two statuses prove that there is none; the rest is no verdict.
+#[test]
+fn only_a_success_proves_an_issuer_and_only_two_statuses_prove_that_there_is_none() {
+    assert_eq!(apple_issued(Ok(())), Ok(true));
+    for code in [-67050, -67062] {
+        assert_eq!(apple_issued(Err(status(code))), Ok(false), "{code}");
+    }
+    let without_a_verdict = LISTED
+        .into_iter()
+        .chain([0, -67034, -67049, -67051, -67061, -67063])
+        .map(status)
+        .chain([
+            CallFailure::Malformed,
+            CallFailure::Bound,
+            CallFailure::NoWorker,
+            CallFailure::Answered(UNAVAILABLE),
+        ]);
+    for failure in without_a_verdict {
+        assert_eq!(
+            apple_issued(Err(failure)),
+            Err(CallFailure::UNCLASSIFIED),
+            "{failure:?}"
+        );
     }
 }
 

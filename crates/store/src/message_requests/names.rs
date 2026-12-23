@@ -4,7 +4,8 @@
 //!
 //! `message-request.v1.a.<account hex>` is the head. Every name starts with the reserved prefix of
 //! [`super`]. A name that a range read returns is read back only through [`parse_head`], which
-//! accepts exactly the computed name.
+//! accepts exactly the computed name. `message-request.v1.refuse-strangers` is the setting of
+//! `setting.rs`: it is outside [`HEAD_PREFIX`], so no range of the heads reads it.
 
 use pigeon_core::message_requests::AccountBytes;
 use pigeon_crypto::hex;
@@ -13,6 +14,9 @@ use crate::record_hex::unhex;
 
 /// The start of the name of every head.
 pub(super) const HEAD_PREFIX: &str = "message-request.v1.a.";
+
+/// The name of the setting that refuses the first messages of strangers.
+pub(super) const REFUSE_STRANGERS: &str = "message-request.v1.refuse-strangers";
 
 /// The name of the head of `account`.
 pub(super) fn head(account: &AccountBytes) -> String {

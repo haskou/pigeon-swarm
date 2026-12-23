@@ -74,3 +74,38 @@ fn a_cleared_address_is_due_again() {
     assert!(pacing.is_due("a", 1_000, LONGEST));
     assert_eq!(pacing.failures("a"), 0);
 }
+
+#[test]
+fn an_address_is_due_at_the_end_of_its_wait_and_at_now_when_it_has_none_or_it_is_over() {
+    let pacing = OutboxPacing::new();
+    pacing.failed("a", 2, 61_000);
+
+    assert_eq!(pacing.due_at("a", 1_000, LONGEST), 61_000);
+    assert_eq!(pacing.due_at("a", 60_999, LONGEST), 61_000);
+    assert_eq!(
+        pacing.due_at("a", 61_000, LONGEST),
+        61_000,
+        "over exactly now"
+    );
+    assert_eq!(pacing.due_at("a", 70_000, LONGEST), 70_000, "over: due now");
+    assert_eq!(
+        pacing.due_at("b", 1_000, LONGEST),
+        1_000,
+        "no wait: due now"
+    );
+}
+
+#[test]
+fn a_wait_further_away_than_the_longest_is_a_clock_that_moved_back_and_is_due_now() {
+    let pacing = OutboxPacing::new();
+    pacing.failed("a", 9, 10_000_000);
+
+    assert_eq!(
+        pacing.due_at("a", 10_000_000 - LONGEST, LONGEST),
+        10_000_000
+    );
+    assert_eq!(
+        pacing.due_at("a", 10_000_000 - LONGEST - 1, LONGEST),
+        10_000_000 - LONGEST - 1
+    );
+}

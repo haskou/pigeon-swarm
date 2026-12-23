@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands on the message requests: one read or one transaction of the profile in the owner
-//! thread, with no await and no node, so none is cut short half way and none sends anything.
+//! The commands on the message requests and on the setting that refuses strangers: one read or one
+//! transaction of the profile in the owner thread, with no await and no node, so none is cut short
+//! half way and none sends anything.
 
 use super::Session;
 use crate::{
+    error::SdkError,
     handle::{
         DeletedMessageRequests, HandleError, MessageRequestCursor, MessageRequestPage,
         MessageRequestPageSize, command::Reply, wire::Slot,
@@ -11,6 +13,18 @@ use crate::{
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
+
+use pigeon_store::error::{MessageRequestError, StoreError};
+
+/// The error of the setting as the caller sees it: a damaged record has a name of its own.
+fn setting_error(error: StoreError) -> HandleError {
+    match error {
+        StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed) => {
+            HandleError::StrangerSettingDamaged
+        }
+        other => HandleError::Sdk(SdkError::from(other)),
+    }
+}
 
 impl<C> Session<'_, '_, C>
 where
@@ -54,6 +68,20 @@ where
                     DeletedMessageRequests::new(deleted.removed().len(), deleted.unreadable())
                 })
                 .map_err(HandleError::Sdk),
+        );
+    }
+
+    /// Reads the setting that refuses strangers.
+    pub(super) fn refuses_strangers(&mut self, reply: Reply<bool>) {
+        reply.send(self.profile.refuses_strangers().map_err(setting_error));
+    }
+
+    /// Turns the setting that refuses strangers on or off.
+    pub(super) fn set_refuse_strangers(&mut self, refuse: Slot<bool>, reply: Reply<()>) {
+        reply.send(
+            self.profile
+                .set_refuses_strangers(refuse.into_inner())
+                .map_err(setting_error),
         );
     }
 }

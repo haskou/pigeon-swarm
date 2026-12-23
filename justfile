@@ -465,7 +465,7 @@ ci-crate-clean-only target prebuilt="":
 
 # Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the only own code is the small join of tools/dev/mutants-scope.sh. The scope is computed, never chosen:
 # `mutants-scopes` lists the packages that own a changed `.rs` file of the diff against `branch.<branch>.pigeonBase` (never an argument: a later base would shrink the diff in silence), `mutants-diff <package>` writes
-# the diff of one package and `mutants <package> <mode>` runs cargo-mutants on it with no nextest filter, through ./dev on the group volume, from the group worktree:
+# the diff of one package and `mutants <package> <mode>` runs cargo-mutants on it without the compile-fail tests, through ./dev on the group volume, from the group worktree:
 #   DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN ./dev just mutants-scopes
 
 # `<package> <test package>,<test package>...` per line, sorted; nothing when no changed `.rs` file belongs to a workspace member.
@@ -531,12 +531,12 @@ mutants-diff package:
 
 # Runs cargo-mutants on that diff, in copy mode (`--in-place` is forbidden), with the target directory of the volume (`--copy-target=false`), the exclusions of tools/dev/mutants.toml
 # (checked first by `ms_config_check`; the recipe never passes `--no-config`, `--exclude`, `--exclude-re`, `--file`, `--re` or `--timeout`), nextest and `MUTANTS_JOBS` jobs (1 to 6, default 1).
-# `--package` is the mutated package and no `--test-package` is passed: a mutant is tested by the tests of its own package only, with no nextest filter, and a MISSED or TIMEOUT row is red
+# `--package` is the mutated package and no `--test-package` is passed: a mutant is tested by the tests of its own package only, all but the compile-fail ones (`compile_fail`), and a MISSED or TIMEOUT row is red
 # (exit 2 or 3), with `--fail-fast`; a row that only a dependent's test kills is MISSED, the fix is a test in the package. The tests run in this order (nextest priority overrides, `ms_node_priority`):
 # the modules of the mutated files, the integration tests that the diff changes, the rest of the package, the heavy tests, the tests that drive the node. The one baseline is the one of
 # cargo-mutants, in its copy, with the arguments of every mutant run (exit 4 when it fails); the test timeout is its own (the greater of 20 s and 5 times the baseline), no timeout flag is passed.
 # With /tmp-tests (the tmpfs of every ./dev container, refused unless root 1777) `TMPDIR` is /tmp-tests, emptied before and after cargo-mutants; bytes left after a green one are exit 28.
-# `mode` is the pass: `default` (every non-ignored test) or `daemon` (`MUTANTS_RUN_IGNORED=only` and `--run-ignored only` with the filter of `ms_daemon_filter`); a gate run joins the passes per mutant (`ms_join`).
+# `mode` is the pass: `default` (every other non-ignored test) or `daemon` (`MUTANTS_RUN_IGNORED=only` and `--run-ignored only` with the filter of `ms_daemon_filter`); a gate run joins the passes per mutant (`ms_join`).
 # Verdicts are the files of /target/mut/<package>/<mode>/mutants.out; the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed); 28 test files kept, a mutant
 # build ended by a signal (`ms_signal_deaths`) or an `oom_kill` rise (`ms_oom_kills`); 1 outcomes that cannot be read; 65 a scope with 0 mutants; 66 and 67 the prebuilt node (tools/dev/prebuilt-node.sh).
 # A compiler wrapper or a set `CARGO_MUTANTS_*` variable is exit 2. The binary is off PATH: this absolute path is its only caller. Every pass builds with CARGO_INCREMENTAL=1, set here.
@@ -598,13 +598,13 @@ mutants package mode option='':
     # A test that the OOM killer ended fails like a killer and no mutant caused it: the oom_kill counter of the cgroup (the container's) must not rise over the pass,
     # and a counter that cannot be read refuses the pass.
     oom_before=$(ms_oom_kills /sys/fs/cgroup/memory.events) || { echo "mutants: the OOM-kill counter of the cgroup cannot be read: no pass without it" >&2; exit 28; }
-    # The daemon mode is the Secret Service stage's test set, one job (docs/dev.md, "Group-run mutants"); the default mode has no filter.
-    extra=() filter_args=()
+    # The daemon mode is the Secret Service stage's test set, one job (docs/dev.md, "Group-run mutants"); the default mode is every other test.
+    extra=() filter=""
     if [[ $mode == daemon ]]; then
         [[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail "the daemon mode needs MUTANTS_RUN_IGNORED=only (the daemon settings of the gate run)"
         [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || fail "MUTANTS_JOBS above 1 is refused in the daemon mode: daemon tests run one at a time per container"
         filter=$(ms_daemon_filter) || fail "cannot read the daemon filter"
-        extra=(--run-ignored only) filter_args=(-E "$filter")
+        extra=(--run-ignored only)
     else
         [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_RUN_IGNORED is set in the default mode"
     fi
@@ -639,9 +639,11 @@ mutants package mode option='':
     order_args=(--tool-config-file "pigeon-mutants:$priority_file")
     # The node is removed: no test that drives it can run (against an unmutated node it would fail on a version skew and count as a false kill),
     # so the baseline and the mutant run of this pass leave them out, through the one set of tools/dev/mutants-node-tests.txt.
-    if [[ -n $node_set ]]; then
-        if [[ $mode == daemon ]]; then filter_args=(-E "($filter) & not ($node_set)"); else filter_args=(-E "not ($node_set)"); fi
-    fi
+    # The compile-fail tests (the binaries `*_ui`, trybuild) are left out of every pass, and only those: they see signatures and visibility, not what a function
+    # does, and `card-review` has run them before the mutants. This is the one place of that pattern; it never gets wider (docs/dev.md, "Group-run mutants").
+    compile_fail='binary(/_ui$/)'
+    filter_args=(-E "${filter:+($filter) & }not ($compile_fail${node_set:+ | $node_set})")
+    echo "mutants: compile-fail tests left out: $(cat "$package_dir"/tests/*_ui{.rs,/*.rs} 2>/dev/null | grep -c '^ *#\[test\]' || true) of $package (its *_ui test binaries)"
     # The one baseline is the one of cargo-mutants: it runs the tests of the mutated package, unmutated, in its copy of the tree, with the arguments of every
     # mutant run (after the `--`), so a copy that does not build or a test that fails only in the copy ends it with exit 4 before a mutant runs. The test files go
     # to the tmpfs of ./dev (fsync on the container disk was most of the test time of a pass) and the copy of cargo-mutants with them, so a second job is refused
@@ -998,10 +1000,6 @@ _group-body +cards:
         fast_stop fast-fmt
         run_stage gate fast-clippy -- "${just_cmd[@]}" card-clippy "${packages[@]}"
         fast_stop fast-clippy
-    fi
-    if [[ $guards_full -eq 1 ]]; then
-        run_stage gate fast-guards-self-tests -- "${just_cmd[@]}" guards-self-tests
-        fast_stop fast-guards-self-tests
     fi
     # The chain is every stage that builds in /target, one after the other; the lanes run beside it, each a ledger stage of its own (docs/dev.md
     # "Order, gates and the mutants" item 3). The guards lane builds in its own folder, so its `cargo clean -p pigeon-guards` reaches no test binary.

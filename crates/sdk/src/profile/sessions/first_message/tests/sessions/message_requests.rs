@@ -7,9 +7,9 @@
 //!
 //! The modules: `flood` (the cap and the eviction), `bounds` (the bytes and the base keys one
 //! request may hold), `established` (the byte bound on a ratchet message), `replay` (a message
-//! that arrives again after its request was evicted), `user` (the user's own delete and accept)
-//! and `delete` (the delete of a request the user chose, and what it leaves for a copy that
-//! arrives later).
+//! that arrives again after its request was evicted), `user` (the user's own delete and accept),
+//! `delete` (the delete of a request the user chose, and what it leaves for a copy that arrives
+//! later) and `strangers` (the setting that refuses first messages of strangers).
 
 use std::cell::Cell;
 
@@ -28,6 +28,7 @@ mod delete;
 mod established;
 mod flood;
 mod replay;
+mod strangers;
 mod user;
 
 /// The first second of the clock of the tests.

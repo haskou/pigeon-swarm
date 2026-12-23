@@ -3,8 +3,8 @@
 //! deleter of [`Database`](super::Database) and
 //! [`Transaction`](super::Transaction) refuses a name that only the module of
 //! its table writes (ADR 0028 section 2.1 rule 1). The namespaces are in ADR
-//! 0011 section 2.6 (sessions) and section 2.6.7 (contact rows `contact.v1.` and contact
-//! tombstones), ADR 0028 section 2.10
+//! 0011 section 2.6 (sessions) and section 2.6.7 (contact rows `contact.v1.`, contact
+//! tombstones and kept nodes), ADR 0028 section 2.10
 //! (history), ADR 0021 section 2.6.2 (outbox and seen message ids) and ADR 0014 section 2.6.2
 //! (message requests and seen base keys).
 //!
@@ -14,7 +14,10 @@
 
 use super::profile_format;
 use crate::error::StoreError;
-use crate::{contacts, history, message_requests, outbox, seen_base_keys, seen_messages, sessions};
+use crate::{
+    contacts, history, kept_nodes, message_requests, outbox, seen_base_keys, seen_messages,
+    sessions,
+};
 
 /// What a generic caller asks to do with a record name.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,8 +41,9 @@ struct Namespace {
 /// 2.6.2), a contact row and a contact tombstone are written and removed only by `contacts`
 /// (ADR 0011 section 2.6.7), a seen message id only by `seen_messages` (ADR 0021 section 2.6.2),
 /// the head of a message request only by `message_requests` and a seen base key and its list only
-/// by `seen_base_keys` (ADR 0014 section 2.6.2).
-const NAMESPACES: [Namespace; 8] = [
+/// by `seen_base_keys` (ADR 0014 section 2.6.2). The nodes kept with a contact are written and
+/// removed only by `kept_nodes` (ADR 0011 section 2.6.7).
+const NAMESPACES: [Namespace; 9] = [
     Namespace {
         prefix: sessions::NAME_PREFIX,
         deletable: true,
@@ -70,6 +74,10 @@ const NAMESPACES: [Namespace; 8] = [
     },
     Namespace {
         prefix: seen_base_keys::RESERVED_PREFIX,
+        deletable: false,
+    },
+    Namespace {
+        prefix: kept_nodes::RESERVED_PREFIX,
         deletable: false,
     },
 ];

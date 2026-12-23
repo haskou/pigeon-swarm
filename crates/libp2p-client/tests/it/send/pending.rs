@@ -42,7 +42,7 @@ async fn a_first_text_kept_while_no_node_of_the_card_answers_is_sealed_and_read_
         matches!(kept.devices(), [(_, Delivery::Queued)]),
         "{kept:?}"
     );
-    assert!(!kept.delivered_to_all());
+    assert!(!kept.taken_for_every_device());
     assert_eq!(kept.copies().len(), 1);
     let id = kept.copies()[0].id;
     assert_eq!(

@@ -21,7 +21,7 @@ use std::{
 
 use pigeon_core::{
     history::{
-        charge::{ROW_OVERHEAD, Scope},
+        charge::{ROW_OVERHEAD, Scope, pointer_charge},
         settings::{HistorySettings, HistoryValues},
     },
     outbox::MessageId,
@@ -391,7 +391,7 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         "a grant-only answer is no message of the conversation"
     );
 
-    // The node now serves the list that revokes Bob's key: the next send reaches no device.
+    // The node now serves the list that revokes Bob's key: the next send is refused.
     let revoking = revoking_list(&bob, FIRST_VERSION + 1);
     let mut publisher = DirectoryClient::new(SharedDirectory(directory));
     publisher
@@ -404,10 +404,12 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         .unwrap();
     let nothing = messenger
         .send(&mut inbox, &card, &network, b"to no device")
-        .await
-        .unwrap();
+        .await;
 
-    assert!(nothing.devices().is_empty(), "{:?}", nothing.devices());
+    assert!(
+        matches!(nothing, Err(crate::error::SdkError::NoActiveDevice)),
+        "{nothing:?}"
+    );
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
@@ -429,8 +431,8 @@ fn small_bounds() -> HistorySettings {
 }
 
 /// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
-/// the longest texts (259 025 bytes charged each) and one text that takes what is left (for an
-/// empty conversation 11 442 bytes, 12 476 charged).
+/// the longest texts (260 125 bytes charged each, the pointer of the row included) and one text
+/// that takes what is left (for an empty conversation 5 942 bytes, 8 076 charged).
 pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
     owner.profile.set_history_bounds_for_test(small_bounds());
     let longest = "x".repeat(MAX_TEXT_BYTES);
@@ -444,7 +446,8 @@ pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
     }
     let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
     let left = usage.conversation_bound() - usage.conversation_charged();
-    let rest = "x".repeat(usize::try_from(left - ROW_OVERHEAD - value_len(0)).unwrap());
+    let rest = "x"
+        .repeat(usize::try_from(left - ROW_OVERHEAD - pointer_charge(1) - value_len(0)).unwrap());
     assert_eq!(
         owner
             .profile
@@ -573,7 +576,12 @@ async fn a_refusal_at_a_bound_in_the_transaction_of_the_first_copy_rolls_the_who
 
 /// `from` seals `text` for the device of `to` as one more copy of the send whose history row is
 /// `row`.
-async fn seal_copy_of(from: &Party, to: &mut Party, row: &Arc<SentRow>, text: &[u8]) {
+async fn seal_copy_of(
+    from: &Party,
+    to: &mut Party,
+    row: &Arc<SentRow>,
+    text: &[u8],
+) -> Result<(), SdkError> {
     let queue = QueueCopy::of_text(
         CopyRoute::Mailbox {
             network: b"public".to_vec(),
@@ -596,27 +604,34 @@ async fn seal_copy_of(from: &Party, to: &mut Party, row: &Arc<SentRow>, text: &[
             Some(&queue),
         )
         .await
-        .unwrap();
+        .map(drop)
 }
 
 #[tokio::test]
-async fn a_second_copy_of_a_send_is_not_charged_again() {
+async fn a_second_new_copy_for_the_same_device_of_a_send_is_refused_and_charges_nothing() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let row = alice.profile.sent_row_now();
 
-    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+    seal_copy_of(&alice, &mut bob, &row, b"to bob")
+        .await
+        .unwrap();
     let after_the_first = alice.profile.history_usage(&bob.account_id()).unwrap();
-    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+    let second = seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
 
+    assert_eq!(
+        second,
+        Err(SdkError::HistoryWrite(HistoryWriteError::Damaged)),
+        "the pointer of the row lists the device already"
+    );
     assert_eq!(
         alice.profile.history_usage(&bob.account_id()).unwrap(),
         after_the_first
     );
     assert_eq!(
         after_the_first.conversation_charged(),
-        1_040,
-        "one row: 6 text bytes, 10 header bytes, 1 024 overhead"
+        2_140,
+        "one row: 6 text bytes, 26 header bytes, 1 024 overhead and the pointer of a send to one device"
     );
     assert_eq!(conversation(&alice, &bob).len(), 1, "one row for the send");
 }

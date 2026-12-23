@@ -8,7 +8,8 @@
 //!    record is read);
 //! 2. the history row of the text is gone: [`ResealVerdict::Drop`] with `HistoryGone`;
 //! 3. the first round only: the message is past its age limit: [`ResealVerdict::Expire`], before
-//!    the send gate and before any node is asked, so a gate that never opens cannot stall it;
+//!    the send gate and before any node but the own mailbox node is asked, so a gate that never
+//!    opens cannot stall it;
 //! 4. the send gate is closed: [`ResealVerdict::WaitForGate`], the copy stays and is looked at at
 //!    the next drain, step 3 ends it later.
 //!
@@ -20,6 +21,8 @@
 //! the caller in the `sdk`: the list fetch of the first send after an open (a revoked key drops
 //! the copy), the queued caps (a full queue ends the copy as failed), the route and the seal; any
 //! of them that fails rolls the seal back and leaves the awaiting record.
+//! A verdict that rests on the missing acknowledgement also waits until the own mailbox was read
+//! to empty (`super::inbox_read`).
 //! Every `match` here lists its variants (`wildcard_enum_match_arm` is denied on each).
 
 use super::{

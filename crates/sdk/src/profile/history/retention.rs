@@ -121,11 +121,13 @@ impl Profile {
 
     /// Prunes every stored contact's conversation under the setting, chunk by chunk, and records
     /// the time of the run. With retention off, or its record malformed, nothing is read of the
-    /// contacts.
+    /// contacts. A clock that gives no time runs nothing: whether a copy may still be sealed again
+    /// cannot be said, and the next run with a time prunes.
     fn run_history_prune(&self) {
-        if let Ok(now) = unix_seconds(self.wall_clock.as_ref()) {
-            self.history_retention_schedule.ran(now);
-        }
+        let Ok(now) = unix_seconds(self.wall_clock.as_ref()) else {
+            return;
+        };
+        self.history_retention_schedule.ran(now);
         if !matches!(self.read_history_retention(), Ok(Some(_))) {
             return;
         }
@@ -140,17 +142,19 @@ impl Profile {
             }
         };
         for account in accounts.iter().flatten() {
-            self.prune_conversation(account);
+            self.prune_conversation(account, now);
         }
     }
 
     /// One transaction per chunk of the conversation with `account`, until a chunk deletes
-    /// nothing. A store that fails ends the walk of this conversation.
+    /// nothing. `now` is the time of the run in unix seconds. A store that fails ends the walk of
+    /// this conversation.
     #[deny(clippy::wildcard_enum_match_arm)] // step enum: list every variant, no `_`
-    fn prune_conversation(&self, account: &pigeon_crypto::account::AccountId) {
+    fn prune_conversation(&self, account: &pigeon_crypto::account::AccountId, now: u64) {
+        let outbox = self.outbox_settings();
         loop {
             let step = self.transact_with::<_, StoreError>(|transaction| {
-                history::prune_chunk_in(transaction, account)
+                history::prune_chunk_in(transaction, account, &outbox, now)
             });
             match step {
                 Ok(PruneStep::Pruned { .. }) => {}

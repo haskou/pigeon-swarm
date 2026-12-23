@@ -52,6 +52,7 @@ pub mod device_state;
 pub mod error;
 pub mod grant_fanout;
 pub mod history;
+pub mod kept_nodes;
 pub mod key_files;
 pub mod local_names;
 mod mailbox_names;

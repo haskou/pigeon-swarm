@@ -146,6 +146,7 @@ fn drain(profile: &Profile, device: &SessionRecordAddress) -> Vec<MessageId> {
     let mut order = Vec::new();
     while let Some(copy) = head_of_line(&profile.database, device).unwrap().copy {
         order.push(*copy.id());
+        assert!(order.len() <= 1_000, "a finished copy leaves the line");
         profile
             .database
             .transaction(|transaction| {

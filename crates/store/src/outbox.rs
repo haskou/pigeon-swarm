@@ -6,7 +6,7 @@
 //!
 //! Four record families under the reserved prefix `outbox.`, so a count never
 //! reads a value: a queued copy
-//! `outbox.q.v1.<session address>.<sequence>.<message id>` with its blob
+//! `outbox.q.v1.<session address>.<sequence>.<kind>.<message id>` with its blob
 //! (`copy`), a text that cannot be sealed yet
 //! `outbox.p.v1.<session address>.<sequence>.<message id>` with no blob and no text
 //! (`pending`, written and read by `keep`), a message copy a node took that awaits its
@@ -19,7 +19,8 @@
 //! `pigeon_core::outbox::state`, which this module enforces; nothing writes a
 //! queued row from another one but `continuation`, which seals an awaiting copy
 //! again once and puts a copy on its next route, and `enqueue_in` with its kept
-//! admission, which seals a pending text. `queue` holds the caps and the
+//! admission, which seals a pending text. `account_left` reads what an account still holds, for
+//! the report of a send; `queue` holds the caps and the
 //! reads of the drain, `held` what the store holds for a copy, `ending` the
 //! moves and the acknowledgement, `drops` the range drops of a revocation, a
 //! seal, a deleted history and the age limit, `contact_gone` the end of every
@@ -27,6 +28,7 @@
 //! of a copy read by its message id alone. The generic writers of the database
 //! refuse the prefix; only this module writes it.
 
+mod account_left;
 mod address_rows;
 mod awaiting;
 mod awaiting_rows;
@@ -52,8 +54,10 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use account_left::{AccountLeft, AddressCopies, AwaitingCopyRow, left_of_account};
 pub use awaiting::AwaitingRecord;
 pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address};
+pub(crate) use by_id::copy_states;
 pub use by_id::{state_of_copy, states_of_copies};
 pub use contact_gone::drop_for_deleted_contact_in;
 pub use continuation::{reroute_in, reseal_in};
@@ -68,7 +72,8 @@ pub use keep::{PendingOfAddress, keep_pending_in, pending_of_address};
 pub use pending::PendingCopy;
 pub use pruning::prune_terminal_in;
 pub use queue::{
-    HeadOfLine, QueuedAccounts, check_room, enqueue_in, head_of_line, queued_accounts,
+    HeadOfLine, QueuedAccounts, ToSendKinds, accounts_to_send, check_room, enqueue_in,
+    head_of_line, queued_accounts,
 };
 pub use terminal::TerminalRecord;
 

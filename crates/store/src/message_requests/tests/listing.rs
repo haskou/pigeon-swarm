@@ -5,7 +5,7 @@
 use super::fixtures::{NOW, Stranger, accept, accepted_with_its_head_kept, plant_request};
 use crate::contacts;
 use crate::database::{Database, RawRecords};
-use crate::message_requests::{RequestListing, listing_in, names};
+use crate::message_requests::{RequestListing, listing_in, names, open_accounts_in};
 use crate::test_fixture::Profile;
 
 fn listed(database: &Database) -> RequestListing {
@@ -104,6 +104,63 @@ fn a_head_contact_or_correspondent_record_that_does_not_read_back_is_counted_and
 
     assert_eq!(accounts(&listing), [open.bytes()]);
     assert_eq!(listing.unreadable(), 4);
+}
+
+#[test]
+fn the_open_accounts_are_the_readable_heads_with_no_correspondent_and_no_contact_is_read() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let (open, accepted, no_contact, damaged_head, damaged_correspondent) = (
+        Stranger::new(1),
+        Stranger::new(2),
+        Stranger::new(3),
+        Stranger::new(4),
+        Stranger::new(5),
+    );
+    for stranger in [
+        &open,
+        &accepted,
+        &no_contact,
+        &damaged_head,
+        &damaged_correspondent,
+    ] {
+        plant_request(database, stranger, NOW, false, &[]);
+    }
+    accept(database, &accepted);
+    database
+        .transaction(|transaction| {
+            RawRecords::put(transaction, &names::head(&damaged_head.bytes()), &[0xFF; 3])?;
+            RawRecords::put(
+                transaction,
+                &crate::correspondents::record_name(&damaged_correspondent.account),
+                &[0xFF; 3],
+            )?;
+            RawRecords::delete(transaction, &format!("contact.v1.{}", no_contact.digits()))
+        })
+        .unwrap();
+
+    let open_accounts = database.transaction(open_accounts_in).unwrap();
+
+    let mut expected = [open.bytes(), no_contact.bytes()];
+    expected.sort_unstable();
+    assert_eq!(
+        open_accounts, expected,
+        "ascending, a request with no contact included"
+    );
+    assert_eq!(
+        accounts(&listed(database)),
+        [open.bytes()],
+        "the list reads the contact"
+    );
+}
+
+#[test]
+fn a_profile_with_no_request_has_no_open_account() {
+    let profile = Profile::new();
+
+    let open = profile.database.transaction(open_accounts_in).unwrap();
+
+    assert_eq!(open.len(), 0);
 }
 
 #[test]

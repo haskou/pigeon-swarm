@@ -105,12 +105,10 @@ PAC_MARKERS=(
     # The module of the operation counters; every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
-    # The module of the unlock timing hook; its hook is
-    # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
+    # The module of the unlock timing hook, `#[inline(never)]`, so its symbol carries the name.
     kdf_timing
-    # The module of the test mothers: every public
-    # item is a non-generic `#[inline(never)]` function, so its symbol carries
-    # `7mothers` in its path; the seed bytes are private constants.
+    # The module of the test mothers: every public item is a non-generic `#[inline(never)]`
+    # function, so its symbol carries the name; the seed bytes are private constants.
     mothers
     # The module of the log-secret check: its public
     # functions and methods are non-generic, so their symbols carry `9log_forms`
@@ -119,10 +117,8 @@ PAC_MARKERS=(
     # The runtime holder of the `argon2-heavy` nextest group; its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
-    # The reader of the private bytes of the mailbox, write and received write
-    # keys for the F07 canary scan: every public item is a
-    # non-generic `#[inline(never)]` function, so its symbol carries
-    # `12canary_bytes` in its path.
+    # The reader of the private bytes of the mailbox, write and received write keys for the F07
+    # canary scan: every public item is a non-generic `#[inline(never)]` function, as above.
     canary_bytes
     # The OS-only device authentication key constructor for tests; the
     # product constructors are `generate_hedged` and `open_sealed`.
@@ -184,8 +180,8 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
-    # The three feature-gated `test_support` modules (every other one is `cfg(test)`): `pigeon-keys` (key
-    # helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
+    # The feature-gated `test_support` modules: `pigeon-sdk` (setters of settings for tests), `pigeon-key-protection` (file system and lock
+    # doubles), `pigeon-keys` (key helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
     # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key.
     test_support
     wire_base_key
@@ -202,6 +198,9 @@ PAC_MARKERS=(
     # The reader of the held admission token of a profile for the CLI and SDK tests (`pigeon-sdk`): a
     # non-generic function, so its symbol carries the name; the product reads it only through the vault.
     admission_held_for_test
+    # Of `pigeon-store`: the smallest sent row of the history tests, which lists a copy no outbox holds,
+    # and the writer of a damaged record of the setting that refuses strangers.
+    to_one_device plant_stranger_setting_for_a_test
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

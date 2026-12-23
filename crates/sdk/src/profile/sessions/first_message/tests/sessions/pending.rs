@@ -31,7 +31,7 @@ async fn a_text_sent_while_no_node_answers_is_kept_and_sealed_once_a_node_does()
         matches!(sent.devices(), [(_, Delivery::Queued)]),
         "{sent:?}"
     );
-    assert!(!sent.delivered_to_all());
+    assert!(!sent.taken_for_every_device());
     let id = sent.copies()[0].id;
     assert_eq!(run.state(&id), Some(DeliveryState::Pending));
     assert_eq!(run.pending_names().len(), 1);

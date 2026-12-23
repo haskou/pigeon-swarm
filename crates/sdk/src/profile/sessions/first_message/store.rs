@@ -92,6 +92,15 @@ impl CommitScope<'_> {
         }
     }
 
+    /// Whether the profile held a contact row of the sender when the open started; never for a
+    /// sibling, which has none.
+    const fn contact_held(&self) -> bool {
+        match self {
+            Self::Contact { read, .. } => read.is_some(),
+            Self::Own { .. } => false,
+        }
+    }
+
     /// Runs just before the transaction of a contact's message; a gap tests
     /// use to make another handle write the contact. Nothing for a sibling.
     fn before_store(&self) {
@@ -217,6 +226,7 @@ impl ProfileInbox<'_> {
                     &RequestCommit {
                         account,
                         tombstone_removed,
+                        contact_held: scope.contact_held(),
                         now: seconds_of(now_ms),
                     },
                 )?),

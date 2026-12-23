@@ -11,14 +11,19 @@ use tokio::sync::oneshot;
 
 use super::{
     contact_list::{ContactListCursor, ContactListPage},
+    conversations::{ConversationListCursor, ConversationPage},
     delivery::Handed,
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
     interrupts::Care,
-    limits::{ContactListPageSize, HistoryPageSize, MessageRequestPageSize},
+    limits::{
+        ContactListPageSize, ConversationListPageSize, HistoryPageSize, MessageRequestPageSize,
+        PreviewLength,
+    },
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
     message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    outbox::{ToSendCursor, ToSendPage},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -35,7 +40,8 @@ use crate::{
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+        AddedContact, DeliveryState, HistoryRowId, MessageId, ResendReport, RotationRunReport,
+        RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -132,12 +138,19 @@ commands! {
             cursor: Option<ContactListCursor>,
             size: ContactListPageSize,
         } -> ContactListPage,
+        Conversations {
+            cursor: Option<ConversationListCursor>,
+            size: ConversationListPageSize,
+            preview: PreviewLength,
+        } -> ConversationPage,
         MessageRequests {
             cursor: Option<MessageRequestCursor>,
             size: MessageRequestPageSize,
         } -> MessageRequestPage,
         DeleteMessageRequest { account: AccountId } -> (),
         DeleteAllMessageRequests {} -> DeletedMessageRequests,
+        RefusesStrangers {} -> bool,
+        SetRefuseStrangers { refuse: bool } -> (),
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -172,6 +185,11 @@ commands! {
         HistoryRetention {} -> Option<RetentionSetting>,
         OutboxState { id: MessageId } -> Option<DeliveryState>,
         OutboxStates { ids: Vec<MessageId> } -> Vec<Result<Option<DeliveryState>, HandleError>>,
+        DeliveryOfRows { ids: Vec<HistoryRowId> } -> Vec<Result<RowDelivery, HandleError>>,
+        ContactsToSend {
+            cursor: Option<ToSendCursor>,
+            size: ContactListPageSize,
+        } -> ToSendPage,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
@@ -219,9 +237,12 @@ impl Command {
             | Self::SetContactLocalName { .. }
             | Self::ContactLocalName { .. }
             | Self::ContactList { .. }
+            | Self::Conversations { .. }
             | Self::MessageRequests { .. }
             | Self::DeleteMessageRequest { .. }
             | Self::DeleteAllMessageRequests { .. }
+            | Self::RefusesStrangers { .. }
+            | Self::SetRefuseStrangers { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }
@@ -247,6 +268,8 @@ impl Command {
             | Self::HistoryRetention { .. }
             | Self::OutboxState { .. }
             | Self::OutboxStates { .. }
+            | Self::DeliveryOfRows { .. }
+            | Self::ContactsToSend { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }
     }

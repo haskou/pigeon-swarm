@@ -13,12 +13,18 @@ use super::{HistoryHold, history_hold_in};
 use crate::database::{Database, RawRecords};
 use crate::outbox::names::awaiting_name;
 use crate::outbox::test_support::{Profile, account, address_of, id};
-use crate::outbox::{PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in};
+use crate::outbox::{
+    PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in, reseal_in,
+};
 
 const NOW: u64 = 1_800_000_000;
 
 fn hold(database: &Database) -> HistoryHold {
-    history_hold_in(database, &account()).unwrap()
+    hold_at(database, NOW)
+}
+
+fn hold_at(database: &Database, now: u64) -> HistoryHold {
+    history_hold_in(database, &account(), &OutboxSettings::default(), now).unwrap()
 }
 
 fn queue(database: &Database, address: &SessionRecordAddress, byte: u8, history_index: u64) {
@@ -198,4 +204,55 @@ fn a_finished_copy_holds_nothing() {
             floor: None
         }
     );
+}
+
+/// Seals the awaiting copy again and has a node take the new seal: the re-sealed round awaits.
+fn resealed(database: &Database, address: &SessionRecordAddress, byte: u8, history_index: u64) {
+    awaiting(database, address, byte, history_index);
+    let copy = QueuedCopy::new(
+        id(byte),
+        NOW,
+        Route::Mailbox { network: vec![1] },
+        Attempt::Reseal { history_index },
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    let settings = OutboxSettings::default();
+    database
+        .transaction(|transaction| {
+            reseal_in(transaction, &settings, address, &copy)?;
+            finish_in(
+                transaction,
+                &settings,
+                address,
+                &id(byte),
+                Trigger::NodeAccepted,
+                NOW + 1,
+            )
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_awaiting_copy_that_can_no_longer_be_sealed_again_does_not_hold_the_retention() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    // The re-sealed round has no later seal, whatever its age.
+    resealed(&profile.database, &device, 1, 3);
+    awaiting(&profile.database, &device, 2, 20);
+    let age_limit = NOW + 1 + OutboxSettings::default().max_age().as_secs();
+
+    for (what, now, floor) in [
+        ("one second below the age limit", age_limit - 1, Some(20)),
+        ("at the age limit", age_limit, None),
+    ] {
+        assert_eq!(
+            hold_at(&profile.database, now),
+            HistoryHold {
+                unfinished_copy: false,
+                floor
+            },
+            "{what}"
+        );
+    }
 }

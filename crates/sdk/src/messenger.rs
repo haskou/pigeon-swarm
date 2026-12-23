@@ -48,8 +48,9 @@ pub use self::rotation_run::{
     RotationRunReport, RoundOutcome, RoundReport,
 };
 pub use self::send::{
-    Delivery, DeliveryState, DeviceUnreachable, DroppedReason, FailedReason, FanoutReport,
-    MessageId, OutboxCap, QueuedCopyRef, ResendReport, SendReport,
+    CopyOfRow, Delivery, DeliveryState, DeviceDelivery, DeviceUnreachable, DroppedReason,
+    FailedReason, FanoutReport, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef, ResendReport,
+    RowDelivery, SendReport, ToSendKinds,
 };
 use crate::{
     contact_card::ContactCard,

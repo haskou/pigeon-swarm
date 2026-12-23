@@ -36,7 +36,7 @@ pub(super) fn read_terminal(
 /// The record stored under `name`, which must be the canonical one of copy `id`:
 /// `decode` reads the value and `id_of` names the copy the record is of. `None` for
 /// no row, an error for a row that is not that record.
-pub(super) fn read_record<T>(
+fn read_record<T>(
     reader: &impl RawRecords,
     name: &str,
     id: &MessageId,
@@ -86,7 +86,7 @@ fn read_queued_value(
     name: &str,
 ) -> Result<QueuedCopy, StoreError> {
     read_canonical(reader, name, QueuedCopy::decode, |copy| {
-        queued_name(address, copy.sequence(), copy.id()) == name
+        queued_name(address, copy.sequence(), copy.attempt().kind(), copy.id()) == name
     })?
     .ok_or_else(|| OutboxError::RecordMalformed.into())
 }

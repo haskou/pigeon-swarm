@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The list of conversations through the owned handle: one row for each contact with a history,
+//! newest first, each with the time and a preview of its newest message and, when that message is
+//! the user's own, where it is delivered (ADR 0028 sections 2.9 and 2.10, "Conversation list").
+//!
+//! A page holds the contact graph of the user and a part of the text of each conversation, so it
+//! is classed secret: no `Debug`, `Display`, `Clone` or `Serialize`, and the preview is wiped on
+//! drop. Open message requests are a list of their own and are not here. Which cursors still hold
+//! is the rule of the `contact_list::revision` module, with a [`Revisions`] of its own; two
+//! rules live here and nowhere else: the cut of a preview ([`cut_preview`]) and the rows a page
+//! shows ([`ConversationPage::of`]).
+
+use std::future::Future;
+
+use pigeon_store::error::StoreError;
+use pigeon_store::history::{
+    ConversationList, ConversationRow as StoredRow, RowDelivery as StoredDelivery,
+};
+use zeroize::Zeroizing;
+
+use super::{
+    ConversationListPageSize, Handle, HandleError, HistoryDirection, PreviewLength,
+    command::Command,
+    contact_list::{Revision, Revisions},
+    wire::Slot,
+};
+use crate::{error::SdkError, identifiers::AccountId, messenger::RowDelivery};
+
+/// The accounts of the list as the counters hold them, in the order of the list: what two reads
+/// are compared by.
+pub(super) type Order = [u8; pigeon_crypto::account::ACCOUNT_ID_LEN];
+
+/// Where a page of the list of conversations starts: the number of rows before it, in the order
+/// of the list the page before it was cut from. The owner thread alone makes it and it has no
+/// constructor from numbers, so a caller can only hand back a cursor that a page gave it. It names
+/// no contact. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConversationListCursor {
+    /// The order of the list the position counts in.
+    revision: Revision,
+    /// The number of rows before the page.
+    position: usize,
+}
+
+impl ConversationListCursor {
+    /// The number of rows before the page: where the store starts reading.
+    pub(super) const fn position(self) -> usize {
+        self.position
+    }
+}
+
+/// One conversation of the list. No `Debug`, `Display`, `Clone` or `Serialize`: it names a contact
+/// of the user and holds a part of a message.
+pub struct ConversationRow {
+    account_id: AccountId,
+    time_ms: u64,
+    direction: HistoryDirection,
+    preview: Zeroizing<Vec<u8>>,
+    cut: bool,
+    delivery: Option<Result<RowDelivery, HandleError>>,
+}
+
+impl ConversationRow {
+    /// The account of the contact: the id every command on one contact takes.
+    #[must_use]
+    pub const fn account_id(&self) -> AccountId {
+        self.account_id
+    }
+
+    /// The local time the newest message was written at, in milliseconds since 1970: the time the
+    /// list is ordered by.
+    #[must_use]
+    pub const fn time_ms(&self) -> u64 {
+        self.time_ms
+    }
+
+    /// Which way the newest message went.
+    #[must_use]
+    pub const fn direction(&self) -> HistoryDirection {
+        self.direction
+    }
+
+    /// The start of the text of the newest message: at most the [`PreviewLength`] of the call, cut
+    /// at a character boundary, so it is strict UTF-8.
+    #[must_use]
+    pub fn preview(&self) -> &[u8] {
+        &self.preview
+    }
+
+    /// Whether the text of the newest message is longer than [`ConversationRow::preview`].
+    #[must_use]
+    pub const fn preview_is_cut(&self) -> bool {
+        self.cut
+    }
+
+    /// The preview, wiped when the buffer drops.
+    #[must_use]
+    pub fn into_preview(self) -> Zeroizing<Vec<u8>> {
+        self.preview
+    }
+
+    /// Where the copies of the newest message are, when the user sent it, as
+    /// [`Handle::delivery_of_rows`] answers for its id; `None` when the contact sent it. Only the
+    /// newest message is asked, never an older one of the conversation. The error of the read of
+    /// this one message is its own.
+    #[must_use]
+    pub const fn delivery(&self) -> Option<&Result<RowDelivery, HandleError>> {
+        self.delivery.as_ref()
+    }
+}
+
+/// One page of the list of conversations, newest first. No `Debug`, `Display`, `Clone` or
+/// `Serialize`: it holds contacts and messages of the user.
+pub struct ConversationPage {
+    rows: Vec<ConversationRow>,
+    next: Option<ConversationListCursor>,
+}
+
+impl ConversationPage {
+    /// The rows of the page, in the order of the list.
+    #[must_use]
+    pub fn rows(&self) -> &[ConversationRow] {
+        &self.rows
+    }
+
+    /// The rows of the page, moved out.
+    #[must_use]
+    pub fn into_rows(self) -> Vec<ConversationRow> {
+        self.rows
+    }
+
+    /// Where the next page starts; `None` when this page reaches the end of the list.
+    #[must_use]
+    pub const fn next_cursor(&self) -> Option<ConversationListCursor> {
+        self.next
+    }
+
+    /// The page that `list` holds, read at the position `cursor` names (`None`: the start) for at
+    /// most `size` rows. `revisions` is what the owner thread remembers of the order of the list;
+    /// this read becomes its last. The delivery of the own newest messages is in the list already,
+    /// read by the store with the rows.
+    ///
+    /// # Errors
+    /// [`HandleError::ConversationListChanged`] for a cursor that was made at another order of the
+    /// list, or by another owner thread.
+    pub(super) fn of(
+        list: ConversationList,
+        (cursor, size, preview): (
+            Option<ConversationListCursor>,
+            ConversationListPageSize,
+            PreviewLength,
+        ),
+        revisions: &mut Revisions<Order>,
+    ) -> Result<Self, HandleError> {
+        let (order, stored) = list.into_parts();
+        let next = next_cursor(order, (cursor, size), revisions)?;
+        let rows = stored
+            .into_iter()
+            .map(|row| ConversationRow::of(row, preview))
+            .collect();
+        Ok(Self { rows, next })
+    }
+}
+
+impl ConversationRow {
+    /// The row of a stored conversation, its newest message cut to `preview`. The full text drops
+    /// here, wiped, and only the preview leaves.
+    fn of(stored: StoredRow, preview: PreviewLength) -> Self {
+        let (account_id, time_ms) = (AccountId::from_crypto(*stored.account()), stored.last_ms());
+        let (newest, delivery) = stored.into_newest_and_delivery();
+        let text = newest.text();
+        let kept = cut_preview(text, preview);
+        Self {
+            account_id,
+            time_ms,
+            direction: HistoryDirection::of(newest.direction()),
+            cut: kept.len() < text.len(),
+            delivery: delivery.map(delivery_of),
+            preview: kept,
+        }
+    }
+}
+
+/// The delivery of the newest message as the handle gives it: the answer of the store for that
+/// one message, or its own error.
+fn delivery_of(stored: Result<StoredDelivery, StoreError>) -> Result<RowDelivery, HandleError> {
+    stored
+        .map_err(SdkError::from)
+        .and_then(RowDelivery::of)
+        .map_err(HandleError::Sdk)
+}
+
+/// The cursor of the page after the one that `cursor` and `size` name in the list whose order is
+/// `order`: `None` when that page reaches the end of the list. `revisions` is what the owner
+/// thread remembers of the order of the list; this read becomes its last.
+///
+/// # Errors
+/// [`HandleError::ConversationListChanged`] for a cursor that was made at another order of the
+/// list, or by another owner thread.
+fn next_cursor(
+    order: Vec<Order>,
+    (cursor, size): (Option<ConversationListCursor>, ConversationListPageSize),
+    revisions: &mut Revisions<Order>,
+) -> Result<Option<ConversationListCursor>, HandleError> {
+    let total = order.len();
+    let revision = revisions.of(order);
+    let start = match cursor {
+        None => 0,
+        // A page gives a cursor only before the end of its order, so a position of this
+        // revision is inside the list; the cut keeps the arithmetic safe without trusting it.
+        Some(cursor) if cursor.revision == revision => cursor.position.min(total),
+        Some(_) => return Err(HandleError::ConversationListChanged),
+    };
+    let end = start.saturating_add(size.rows()).min(total);
+    Ok((end < total).then_some(ConversationListCursor {
+        revision,
+        position: end,
+    }))
+}
+
+/// The start of `text`, at most `preview` bytes of it, cut at the last character boundary that
+/// fits and copied into a wiping buffer of exactly its length. `text` is strict UTF-8, as every
+/// text of the history is, so a byte that is not a continuation byte starts a character.
+fn cut_preview(text: &[u8], preview: PreviewLength) -> Zeroizing<Vec<u8>> {
+    let limit = preview.bytes().min(text.len());
+    let end = (0..=limit)
+        .rev()
+        .find(|&at| at == text.len() || !is_continuation(text[at]))
+        .unwrap_or(0);
+    Zeroizing::new(text[..end].to_vec())
+}
+
+/// Whether `byte` continues a character of UTF-8 instead of starting one.
+const fn is_continuation(byte: u8) -> bool {
+    byte & 0b1100_0000 == 0b1000_0000
+}
+
+impl Handle {
+    /// One page of the list of conversations: one row for each contact that has a history, newest
+    /// first by the local time of its newest message, at most `size` rows from `cursor` on, or from
+    /// the first row when there is none. A history with no conversation is an empty page with no
+    /// cursor.
+    ///
+    /// **A row** is the contact, the time and the direction of its newest message, the start of
+    /// its text (at most `preview` bytes, cut at a character boundary) and, when that message is
+    /// the user's own, where its copies are ([`ConversationRow::delivery`], the answer of
+    /// [`Handle::delivery_of_rows`] for that one message; no older message is read). The accounts
+    /// of the open message requests are not in the list: they have a list of their own
+    /// ([`Handle::message_requests`]) and join this one when accepted. A conversation has a row
+    /// only for an accepted contact that reads back: a contact that is not stored, a contact or a
+    /// correspondent record that does not read back, and a request record that does not read back
+    /// leave it out.
+    ///
+    /// **Order.** The time of the newest message first, equal times by the bytes of the account
+    /// id. A message, a deleted conversation or contact, or an accepted request changes it.
+    ///
+    /// **Pages.** Every call reads the list anew. A cursor holds as long as the order does: when
+    /// it changed since the page that gave the cursor, or another handle gave it, the call is
+    /// refused with [`HandleError::ConversationListChanged`] and gives no row: read from the first
+    /// page again. It asks no node. Cost: one range read of the counters and one of the heads of
+    /// the open requests, then, for each row of the page (at most 16), the correspondent record,
+    /// the contact and the newest message and, for an own newest message, its pointer; one walk of
+    /// the names of the outbox serves the whole page and reads no value of a queued copy. The
+    /// measured cost, with the open and a send, and what it leaves out (contacts with long key
+    /// lists) are in ADR 0028 section 2.10, "Cost of the conversation list".
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::ConversationListChanged`] for a stale cursor,
+    /// [`HandleError::HistoryDamaged`] when a counter or a newest row is not in the shape the store
+    /// writes, and [`HandleError::Sdk`] for a store failure.
+    pub fn conversations(
+        &self,
+        cursor: Option<ConversationListCursor>,
+        size: ConversationListPageSize,
+        preview: PreviewLength,
+    ) -> impl Future<Output = Result<ConversationPage, HandleError>> + Send + use<> {
+        self.call(|reply| Command::Conversations {
+            cursor: Slot::new(cursor),
+            size: Slot::new(size),
+            preview: Slot::new(preview),
+            reply,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

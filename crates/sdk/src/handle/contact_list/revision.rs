@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which cursors of a list of accounts still hold (ADR 0028 section 2.9): the contact list and the
-//! list of message requests, each with a [`Revisions`] of its own.
+//! Which cursors of a list of accounts still hold (ADR 0028 section 2.9): the contact list, the
+//! list of message requests, the list of contacts to send and the list of conversations, each with
+//! a [`Revisions`] of its own.
 //!
 //! A cursor is a position in the order of the list, and every call reads the list anew. When the
 //! order changed between two calls (a contact was added, a fetched name moved a row, a request
@@ -9,8 +10,10 @@
 //! numbers every change of it with a [`Revision`]. A cursor carries the revision it was made at,
 //! and a page refuses a cursor of another one.
 //!
-//! Two orders are compared account by account, with no digest: orders that differ never share a
-//! revision, and a cursor, which is public data, holds nothing that is derived from the contacts.
+//! Two orders are compared account by account, whatever form the list names an account in (an
+//! [`AccountId`], or the 32 bytes of a conversation counter), with no digest: orders that differ
+//! never share a revision, and a cursor, which is public data, holds nothing that is derived from
+//! the contacts.
 //! A trust state or a name that changes and moves no row changes no order, so the cursors hold
 //! and the next page shows the state of the moment.
 
@@ -27,12 +30,12 @@ pub(in crate::handle) struct Revision {
 /// What the owner thread remembers of a list it read last: the order of its accounts and the
 /// revision of that order. It holds the accounts of the user and never leaves the thread: no
 /// `Debug`, no `Clone`.
-pub(in crate::handle) struct Revisions {
+pub(in crate::handle) struct Revisions<A = AccountId> {
     current: Revision,
-    accounts: Vec<AccountId>,
+    accounts: Vec<A>,
 }
 
-impl Revisions {
+impl<A: PartialEq> Revisions<A> {
     /// No list was read yet in the owner thread `owner`: the order of a list with no account.
     pub(in crate::handle) const fn new(owner: u64) -> Self {
         Self {
@@ -43,7 +46,7 @@ impl Revisions {
 
     /// The revision of `accounts`, the order of the list that was just read: the one of the last
     /// read when the order is the same, and a new one when it is not.
-    pub(in crate::handle) fn of(&mut self, accounts: Vec<AccountId>) -> Revision {
+    pub(in crate::handle) fn of(&mut self, accounts: Vec<A>) -> Revision {
         if accounts != self.accounts {
             // Wrapping on purpose. A number comes back only after 2^64 changes of the order in
             // one owner thread, which no profile reaches; a counter that stopped at its end would

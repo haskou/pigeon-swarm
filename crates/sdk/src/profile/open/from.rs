@@ -35,6 +35,7 @@ use crate::profile::{
     directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
     environment::Environment,
     open::staging::{self, CreatedBy, StagedDevice},
+    own_mailbox_reads::EmptyReads,
     prekeys::mark_held_ids_used,
     stored_seed::SeedSource,
 };
@@ -151,6 +152,7 @@ impl Profile {
             intro_answers: IntroAnswers::default(),
             seen_sweep: SeenSweep::default(),
             reading_nodes: ReadingNodes::default(),
+            empty_reads: EmptyReads::default(),
             history_retention_schedule: RetentionSchedule::default(),
             contact_events,
             vault,

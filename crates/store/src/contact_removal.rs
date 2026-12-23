@@ -7,10 +7,10 @@
 //! The families, each removed by the module that owns its names: the contact record (replaced by
 //! its tombstone on a delete), the sessions of every device, the notices of removed devices, the
 //! cached public profile, the correspondent record (none on an eviction), the trust record, the
-//! local name, the write grants received, the fan-out record, every queued or waiting copy (ended
-//! as `Dropped(ContactGone)`), the local history, the head of a message request and the list of
-//! seen base keys of the account, removed by name without reading it so a damaged list never blocks
-//! the delete. The acknowledgements still owed for the account are settled: its owed seen ids
+//! local name, the kept nodes, the write grants received, the fan-out record, every queued or
+//! waiting copy (ended as `Dropped(ContactGone)`), the local history, the head of a message request
+//! and the list of seen base keys of the account, removed by name without reading it so a damaged
+//! list never blocks the delete. The acknowledgements still owed for the account are settled: its owed seen ids
 //! become shown ones, so a later acceptance of the account acknowledges no text that was removed.
 //! What stays is replay protection that expires on its own: used prekey ids and seen message ids,
 //! and the seen-base-key rows. Those rows go only with the wipe of their prekey pair or with a
@@ -25,9 +25,9 @@ use crate::database::Transaction;
 use crate::error::StoreError;
 use crate::seen_base_keys::BaseKeyEntry;
 use crate::{
-    contact_device_notices, contacts, correspondents, grant_fanout, history, local_names,
-    message_requests, outbox, public_profiles, received_grants, seen_base_keys, seen_messages,
-    sessions,
+    contact_device_notices, contacts, correspondents, grant_fanout, history, kept_nodes,
+    local_names, message_requests, outbox, public_profiles, received_grants, seen_base_keys,
+    seen_messages, sessions,
 };
 
 /// What the removal of an account does besides removing its records: whether it leaves a
@@ -104,6 +104,7 @@ pub(crate) fn remove_account_in(
     correspondents::delete_in(transaction, account_id)?;
     correspondents::trust::delete_in(transaction, account_id)?;
     local_names::delete_in(transaction, account_id)?;
+    kept_nodes::delete_in(transaction, account_id)?;
     received_grants::delete_account_in(transaction, account_id)?;
     grant_fanout::delete_in(transaction, account_id)?;
     outbox::drop_for_deleted_contact_in(transaction, settings, account_id, now)?;

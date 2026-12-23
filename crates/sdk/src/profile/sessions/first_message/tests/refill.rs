@@ -96,6 +96,19 @@ fn first_message_naming(
     from.seal(&mut conversation, text)
 }
 
+/// Without the record a refill can draw an id that is held, and the merge refuses the batch.
+#[test]
+fn every_id_a_fresh_receiver_holds_is_recorded_as_used() {
+    let bob = receiver(10);
+
+    let used = bob.profile.used_prekey_ids().unwrap();
+
+    let held = bob.held_ids();
+    assert_eq!(held.len(), 10);
+    assert!(held.iter().all(|id| used.contains(*id)));
+    assert_eq!(used.len(), held.len());
+}
+
 #[tokio::test]
 async fn a_first_message_from_a_refilled_key_opens_and_spends_that_key() {
     let bob = receiver(10);

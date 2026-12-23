@@ -365,7 +365,8 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
 }
 
 /// As [`receiver_as_device`], with the profile opened in `environment` (a test that moves the
-/// wall clock of the profile).
+/// wall clock of the profile). The ids of the batch are recorded as used, as every publication of
+/// the product records them: a refill then never draws an id the receiver holds.
 fn receiver_in(batch_size: usize, device_id: u8, environment: &ProfileEnvironment) -> Receiver {
     let seed = seed_of("receiver");
     let directory = tempfile::tempdir().unwrap();
@@ -399,6 +400,13 @@ fn receiver_in(batch_size: usize, device_id: u8, environment: &ProfileEnvironmen
     profile
         .keep_private_prekeys(&records.private_prekeys)
         .unwrap();
+    let ids = batch.one_time_prekeys.iter().map(|prekey| prekey.id);
+    let repeated = profile
+        .used_prekey_ids()
+        .unwrap()
+        .record(&profile.database, ids)
+        .unwrap();
+    assert!(repeated.is_empty(), "a new profile has used no id");
     let device = verified_device(account, &records);
     Receiver {
         directory,

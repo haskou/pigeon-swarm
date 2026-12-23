@@ -1143,6 +1143,10 @@ expect_classes() { # <expected line> <path>...
     group_classes "$@"
     [[ $GCLASS == "$expected" ]] || fail "n6 $(printf '%q ' "$@"): got '$GCLASS', want '$expected'"
 }
+# The kinds of file under e2e/ that only the host step and the stages of every run read, one path each, and paths near them that are none.
+LIGHT_E2E=(e2e/README.md e2e/flows.yaml e2e/flows/f01_x/run.sh e2e/harness/run.sh e2e/harness/derive_oracle.py)
+OTHER_E2E=(e2e/cli/Dockerfile e2e/compose.yml e2e/.gitignore e2e/tcpdump/capture.sh e2e/flows/f09_x/tool.Dockerfile e2e/flows/f01_x/a.yaml
+    e2e/flows/f01_x/deep/a.sh e2e/flows/a.sh e2e/flows/.cargo/a.sh e2e/harness/deep/a.sh e2e/harness/other.py e2e/README.md.bak e2e/newkind/a.sh)
 case_n6_the_group_run_table_classes_each_path() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
@@ -1178,7 +1182,13 @@ case_n6_the_group_run_table_classes_each_path() {
     expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" crates/sdk/README.md
     expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/guards/fixtures/a/README.md
     expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/flows/fixtures/a.md
-    expect_classes "$everything" e2e/README.md
+    # The light kinds of e2e/ select shellcheck and the host step (case n11), and in the family table the scan only; the oracle script also
+    # selects the crate whose test runs it. Any other path selects everything in both tables.
+    for path in "${LIGHT_E2E[@]:0:4}"; do expect_classes "packages= docs-only=0 every=0 guards=0 shell=1 fuzz=0 cross-ns=0" "$path"; done
+    expect_classes "packages=pigeon-libp2p-client docs-only=0 every=0 guards=0 shell=1 fuzz=0 cross-ns=0" "${LIGHT_E2E[@]}"
+    [[ $GS_GROUP_CRYPTO_UI -eq 0 ]] || fail "n6: a light kind of e2e/ selects the compile-fail run"
+    for path in "${LIGHT_E2E[@]}"; do expect_row "$path" scan; done
+    for path in "${OTHER_E2E[@]}"; do expect_classes "$everything" "$path"; expect_row "$path" every; done
     expect_classes "$everything" .github/a.md
     # A guard input in a doc folder is no document: ADR 0004 is read by the guard tool's own
     # tests (adr_graph), so its group takes the no-crate branch, whose guards-card runs the self-tests.
@@ -1498,8 +1508,8 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
         crates/core/src/padding.rs crates/store/src/key_files.rs crates/crypto/tests/vectors/ml_dsa_87/openssl_frozen.txt crates/image/src/lib.rs \
         crates/net/src/lib.rs crates/proto/src/lib.rs crates/platform/src/keystore.rs crates/win32/src/lib.rs crates/sdk-node/Cargo.toml \
         crates/sdk-node/build.rs apps/client/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml Dockerfile \
-        .dockerignore vendor/yamux/src/lib.rs e2e/harness/run.sh e2e/flows/f04_unlock_with_factor/flow.sh e2e/cli/Dockerfile e2e/compose.yml \
-        e2e/README.md e2e/flows.yaml tools/dev/secret-service/control.py tools/dev/product-artifact-check.sh tools/dev/guards-select.sh justfile \
+        .dockerignore vendor/yamux/src/lib.rs "${OTHER_E2E[@]}" \
+        "${LIGHT_E2E[@]}" tools/dev/secret-service/control.py tools/dev/product-artifact-check.sh tools/dev/guards-select.sh justfile \
         .config/nextest.toml .github/workflows/other.yml deny.toml.bak foo/bar a//b crates/ghost/src/lib.rs crates/sdk-node README.md.d/x docs/x/Cargo.toml \
         .gitignore crates/core/.cargo/config.toml; do
         expect_e2e 1 "$path"
@@ -2390,6 +2400,18 @@ planted_group_run_controls() {
     planted workflow-pages-row-dropped "$n6" '            .github/workflows/pages.yml | .github/workflows/probe.yml)' '            __none__ | .github/workflows/probe.yml)'
     planted workflow-probe-row-dropped "$n6" '            .github/workflows/pages.yml | .github/workflows/probe.yml)' '            .github/workflows/pages.yml | __none__)'
     planted markdown-anywhere-is-a-document "$n6" $'            */*)\n                GS_CLASS_EVERY=1' $'            */*.md)\n                gs_group_document_row "$path"'
+    # The light kinds of e2e/: each taken out of the list, then the list, the oracle's crate and the folder rule loosened, in both tables.
+    local kind kinds='        e2e/README.md | e2e/flows.yaml | e2e/flows/*/*.sh | e2e/harness/*.sh | e2e/harness/derive_oracle.py)'
+    for kind in e2e/README.md e2e/flows.yaml 'e2e/flows/*/*.sh' 'e2e/harness/*.sh'; do
+        planted "light-${kind//[^a-zA-Z]/-}-read-as-everything" "$n6" "$kinds" "${kinds/"$kind"/__none__}"
+    done
+    planted light-oracle-read-as-every-family "$n6" "$kinds" "${kinds/ | e2e\/harness\/derive_oracle.py/}"
+    planted light-oracle-without-its-crate "$n6" $'                GS_CLASS_PACKAGE=pigeon-libp2p-client\n' $'                GS_CLASS_PACKAGE=\n'
+    planted light-list-open "$n6" "$kinds" '        e2e/*)'
+    planted light-folder-rule-dropped "$n6" '        e2e/flows/*/*/* | e2e/harness/*/*)' '        __none__)'
+    planted light-build-shape-unchecked "$n6" $'{ \n    if gs_is_build_shape "$1"; then\n        return 1;' $'{ \n    if false; then\n        return 1;'
+    planted light-kind-runs-every-family "$n6" '            if gs_e2e_light_path "$path"; then' '            if false; then'
+    planted other-e2e-path-runs-the-scan-only "$n6" '            if gs_e2e_light_path "$path"; then' '            if true; then'
     planted empty-set-read-as-documents-only "$n6" $'    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then\n        GS_GROUP_DOCS_ONLY=1;\n    fi;' $'    GS_GROUP_DOCS_ONLY=1;'
     planted a-crate-beside-documents-read-as-documents-only "$n6" $'        if [[ $GS_CLASS_DOC -eq 0 ]]; then\n            GS_GROUP_DOCS_ONLY=0;\n        fi;' $'        :;'
     # The rows of gs_fuzz_for_path, each dropped in turn, and the select-every rows the other triggers rest on (case n9).

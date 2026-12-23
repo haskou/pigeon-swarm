@@ -509,6 +509,9 @@ pub enum UnlockFault {
     KeyStoreTemporary,
     /// The key store of the system answered with something unexpected.
     KeyStoreAdapterFault,
+    /// The key store gives the key to the build that stored it, not to this
+    /// one.
+    KeyOfAnotherBuild,
     /// The key that protects the data is no longer on this computer.
     KeyLost,
     /// Another process has this profile open.

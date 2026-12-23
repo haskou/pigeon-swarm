@@ -1216,7 +1216,8 @@ first message as on a user add, so a deleted account costs a stranger no more th
 (an account that is no contact changes nothing); then, per account, it replaces the record by the
 tombstone and removes: every session row of every device address (`session.v1.<account>.`), the
 device notices (`contact.device_notices.v1.`), the cached public profile (`contact.profile.v1.`), the
-correspondent and trust records, the received write grants (`grant.v1.<account>.`), the fan-out
+correspondent and trust records, the local name, the kept nodes (`kept-nodes.v1.`), the received
+write grants (`grant.v1.<account>.`), the fan-out
 record, every queued copy and every copy awaiting its acknowledgement (ended as
 `Dropped(ContactGone)`, ADR 0021 section 2.6.2) and the local chat history. Each family is removed
 by the module that owns its names, and a row of a family that is not canonical is removed too: a
@@ -1227,7 +1228,9 @@ keys, used prekey ids and seen message ids.
 (`remove_account_in`) as the delete, for an account that never became a correspondent. The
 head of a request (`message-request.v1.a.<account>`: format `0x01`, the unix seconds it was first
 seen, a flag) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
-2.6.2) are removed by both; the list goes by name, without being read. The
+2.6.2) are removed by both; the list goes by name, without being read. The setting that refuses strangers
+(`message-request.v1.refuse-strangers`, ADR 0021 section 2.7.1) shares the reserved prefix and names no account, so no
+removal touches it and it never counts as a request. The
 differences: the eviction takes a token that `pigeon_core::message_requests::admit` decided (the
 victim, the exact bytes of its head and the count of requests, applied as a compare-and-swap on all
 three, ADR 0028 section 2.6); it refuses an account that has a correspondent record (a record that
@@ -1375,6 +1378,26 @@ provisioning set of a linked device: it is a row of the profile file and nothing
 so no other device of the user and no contact learns it. It names a contact of the
 user, so the types have no `Debug`, `Display` or `Serialize` and an error carries no
 text of a name. It holds no key and no secret.
+
+**Module notes: `crates/store/src/kept_nodes.rs`.**
+
+The nodes kept with a contact that was added by its card (ADR 0021 section 2.16.1, item 4).
+Record `kept-nodes.v1.<account id in lower-case hex>`: the format byte `1`, the count (one
+byte, 1 to 3), then for each node the length of its address (one byte, 1 to 255) and the
+address as a binary multiaddr, and nothing after the last one: at most 770 bytes. The store
+checks this layout at the write and at each read. The SDK checks, at the write and at each
+read, that every address is canonical and ends in `/p2p/<peer id>` and that no peer id appears
+twice, with the constructor of a contact card, so one list of nodes has one encoding. A row that
+fails either check is `ContactError::KeptNodesMalformed`: never read as "no kept nodes".
+
+`set_in` writes the row of an account that holds a contact record
+(`ContactError::ContactUnknown` otherwise, nothing written) and says whether a row was
+stored, was the same or was replaced; it compares the stored bytes and does not read them, so it
+also repairs a damaged row. Only the add of a contact by card calls it, and only the add by username and
+`contact_removal::remove_account_in` delete the row. The prefix is closed to the generic writers
+and deleters of the database (ADR 0028 section 2.1). The addresses name nodes that a contact of
+the user uses, so the type has no `Debug`, `Display` or `Serialize`, and an error carries
+no address. The row holds no key and no secret.
 
 **Module notes: `crates/store/src/sessions.rs`.**
 

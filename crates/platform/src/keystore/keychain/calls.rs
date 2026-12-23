@@ -85,6 +85,10 @@ impl KeychainCalls for PinnedKeychain {
         interaction_allowed().map_err(failure_of)
     }
 
+    fn own_signature(&self) -> Result<(), CallFailure> {
+        pigeon_macos::signature::check_own_signature().map_err(failure_of)
+    }
+
     fn status(&self) -> Result<KeychainStatus, CallFailure> {
         let state = self.keychain()?.state().map_err(failure_of)?;
         Ok(KeychainStatus {

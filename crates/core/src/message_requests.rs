@@ -11,6 +11,9 @@
 //! caller's: the room of the list of base keys first, then the room for the request ([`admit`]),
 //! then the session bytes ([`check_session_bytes`]).
 //!
+//! The user can refuse the first messages of strangers ([`admit_sender`], ADR 0021 section 2.7.1).
+//! Who a stranger is has one rule, [`is_stranger`].
+//!
 //! The records and the removal are in `pigeon-store`; the eviction runs only with the
 //! [`EvictionToken`] that [`admit`] returns (ADR 0028 section 2.6), so no caller of the store can
 //! evict an account of its own choosing. The constants are bounds, not settings.
@@ -58,11 +61,11 @@ impl RequestCap {
     }
 }
 
-/// Why a request is refused. The blob that caused it can never open: both are final.
+/// Why a request is refused. The refusal is final for the blob that caused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the two limits of a request; a caller decides what each one means"
+    reason = "the limits of a request and the setting; a caller decides what each one means"
 )]
 pub enum RequestRefusal {
     /// The profile holds the most requests and none of them can be evicted.
@@ -71,6 +74,50 @@ pub enum RequestRefusal {
     /// The session rows of the request would hold more than [`SESSION_BYTES_BOUND`] bytes.
     #[error("the session rows of the message request are over their byte bound")]
     SessionTooLarge,
+    /// The profile refuses strangers and the sender is one ([`is_stranger`]).
+    #[error("the profile refuses first messages from strangers")]
+    Stranger,
+}
+
+/// What this device holds of the account that a message names as its sender. The caller reads each
+/// fact from the record itself: a record that does not read back is an error of the read, never a
+/// `false` here, so damage never makes a stranger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownSender {
+    /// The account is the own one: the sender is another device of the user.
+    pub own_account: bool,
+    /// The account has a correspondent record: the user added it, wrote to it, replied to it or
+    /// accepted it, on this device or on the device that linked this one.
+    pub correspondent: bool,
+    /// The account has a contact row, which it had before the message: a contact that was only
+    /// looked up, or an open request.
+    pub contact: bool,
+}
+
+/// Whether the sender is a stranger: this device holds neither a correspondent record nor a
+/// contact row of it, and it is not the own account. A deleted contact, a deleted request and an
+/// evicted one are strangers again; the tombstone of a deletion is no contact row. The queue the
+/// message came through never counts.
+#[must_use]
+pub const fn is_stranger(sender: KnownSender) -> bool {
+    !(sender.own_account || sender.correspondent || sender.contact)
+}
+
+/// Whether a message of `sender` may go on: always while `refuses_strangers` is off, and only for
+/// a sender that is no stranger while it is on.
+///
+/// # Errors
+///
+/// [`RequestRefusal::Stranger`].
+pub const fn admit_sender(
+    refuses_strangers: bool,
+    sender: KnownSender,
+) -> Result<(), RequestRefusal> {
+    if refuses_strangers && is_stranger(sender) {
+        Err(RequestRefusal::Stranger)
+    } else {
+        Ok(())
+    }
 }
 
 /// Refuses session rows that total more than [`SESSION_BYTES_BOUND`] bytes. A total at the bound

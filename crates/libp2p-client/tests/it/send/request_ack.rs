@@ -69,7 +69,7 @@ async fn a_request_is_acknowledged_once_after_the_acceptance_and_the_arrival_of_
 
     // The acceptance sends Bob's grant; Alice's answer brings hers, and with it the settle.
     let accepted = bob_device.accept(&alice_device.card).await;
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     alice_device.next_control().await;
     bob_device.next_control().await;
     assert_eq!(bob_device.grants_held(), 1, "Alice's grant arrived");

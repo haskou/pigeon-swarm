@@ -7,7 +7,10 @@
 //! settled first, by the verdict of `pending.rs` for each row, and sealed per device before the
 //! queued copies of that device are sent.
 
-use pigeon_core::outbox::state::{DropReason, Trigger};
+use pigeon_core::outbox::{
+    left::{AddressToSend, AwaitingCopy, Left},
+    state::{DropReason, Trigger},
+};
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
@@ -64,6 +67,18 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// the report, never an error. The list of the contact is fetched first, so the copies of a
     /// key it shows revoked are dropped before any is sent.
     ///
+    /// The report also says what is left, read from the stored rows after the run: the copies
+    /// and kept texts still to send, the copies awaiting their acknowledgement and the time of
+    /// the next attempt ([`ResendReport::to_send`]). The counts of the run are zero for an address
+    /// that waits, so a caller that retries decides on what is left, never on them.
+    ///
+    /// The inbox comes first: when the wait of a copy that a node took is over, the own mailbox of
+    /// `inbox` is fetched once, and nothing in it is opened, handed out or confirmed. Until the
+    /// own mailboxes were read to empty the copy stays sent and
+    /// [`ResendReport::waiting_for_inbox`] counts it: read the inbox of every network of the
+    /// profile until it gives nothing, then resend again at once. If that resend still counts
+    /// copies, or the inbox cannot be read, wait as after a failed send before the next try.
+    ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
     /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile;
@@ -84,7 +99,36 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .as_ref()
             .is_ok_and(|report| report.sent + report.failed + report.dropped > 0);
         inbox.settle_owed_after_drain(ended).await;
-        drained
+        let mut report = drained?;
+        report.left = self.left_of(account.as_crypto())?;
+        Ok(report)
+    }
+
+    /// What the outbox holds for `account` after a run, read from the stored rows and the waits of
+    /// this open: the copies and kept texts to send, the copies awaiting their acknowledgement
+    /// and the earliest time a resend has something to do (`pigeon_core::outbox::left`).
+    fn left_of(&self, account: &AccountId) -> Result<Left, SdkError> {
+        let rows = self.profile.outbox_left_rows(account)?;
+        let now_ms = timestamp_ms(self.clock.as_ref())?;
+        let settings = self.profile.outbox_settings();
+        let longest_ms = duration_ms(settings.max_delay());
+        let to_send: Vec<AddressToSend> = rows
+            .to_send
+            .iter()
+            .map(|row| AddressToSend {
+                copies: row.copies,
+                due_ms: self.outbox.due_at(&row.address, now_ms, longest_ms),
+            })
+            .collect();
+        let awaiting: Vec<AwaitingCopy> = rows
+            .awaiting
+            .iter()
+            .map(|row| AwaitingCopy {
+                reseal_due_ms: settings.reseal_due_ms(row.sent_at, now_ms),
+                address_due_ms: self.outbox.due_at(&row.address, now_ms, longest_ms),
+            })
+            .collect();
+        Ok(Left::of(&to_send, &awaiting))
     }
 
     /// The drain of [`Messenger::resend_queued`], before the owed acknowledgements are tried.
@@ -118,19 +162,21 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !self.profile.queues_account(&claimed)? {
             return Ok(report);
         }
-        // What the stored contact says before any node is asked: the devices whose copies could
-        // go, and whether the contact exists at all.
+        // The look waits for the own mailbox node, so everything below is read after it.
+        let mailboxes = self.look_when_due(inbox, &claimed).await?;
+        // What the stored contact says before any other node is asked: the devices whose copies
+        // could go, and whether the contact exists at all.
         let Some(held) = self.profile.contact_crypto(&claimed)? else {
             report.dropped = self.profile.drop_queued_for_gone_contact(&claimed)?;
             return Ok(report);
         };
         let before: Vec<RemoteDevice> = held.active_holders();
         // The copies a node took and nothing acknowledged: the local rules end the ones they end
-        // before any node is asked, and the rest wait for the list of the contact below.
-        let due_reseals = self.settle_awaiting(&claimed, &before, &mut report)?;
-        // The kept texts the local rules end or let move, before any node is asked.
+        // before any other node is asked, and the rest wait for the list of the contact below.
+        let due_reseals = self.settle_awaiting(&claimed, &before, &mailboxes, &mut report)?;
+        // The kept texts the local rules end or let move, before any other node is asked.
         let due_pending = self.settle_pending(&claimed, &before, &mut report)?;
-        // Nothing to send and nothing to seal: no node is asked.
+        // Nothing to send and nothing to seal: no other node is asked.
         if due_reseals.is_empty()
             && due_pending.is_empty()
             && !self.profile.holds_unsent_copy(&claimed)?

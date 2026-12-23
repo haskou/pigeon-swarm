@@ -14,8 +14,9 @@ use super::{
 use crate::{
     ContactCard, MessagingTarget,
     handle::{
-        ContactListPageSize, GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText,
-        MessageRequestPageSize, OutgoingText, TypedSafetyNumber, TypedSeed,
+        ContactListPageSize, ConversationListPageSize, GatePassword, HistoryPageSize,
+        LinkConfirmation, LinkingCodeText, MessageRequestPageSize, OutgoingText, PreviewLength,
+        TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -359,8 +360,9 @@ fn contact_list_rows() -> Vec<Row> {
     )]
 }
 
-/// The commands of the message requests: one read and two deletes, each one store call or
-/// transaction on the owner thread with no await and no node, so nothing could cut them.
+/// The commands of the message requests: a read, two deletes and the setting that refuses
+/// strangers, each one store call or transaction on the owner thread with no await and no node, so
+/// nothing could cut them.
 fn message_request_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
@@ -387,6 +389,21 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
             },
             Care::Whole,
         ),
+        (
+            "RefusesStrangers",
+            Command::RefusesStrangers {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetRefuseStrangers",
+            Command::SetRefuseStrangers {
+                refuse: Slot::new(true),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
     ]
 }
 
@@ -399,6 +416,16 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
                 account: Slot::new(*account),
                 cursor: Slot::new(None),
                 size: Slot::new(HistoryPageSize::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "Conversations",
+            Command::Conversations {
+                cursor: Slot::new(None),
+                size: Slot::new(ConversationListPageSize::default()),
+                preview: Slot::new(PreviewLength::default()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -653,7 +680,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 57, "one row per command");
+    assert_eq!(table.len(), 60, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

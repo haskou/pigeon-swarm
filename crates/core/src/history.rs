@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The size bound of the local chat history, as pure rules: the two validated bounds
 //! ([`settings`]), the charge of a row and the verdict on a new one ([`charge`]) and the optional
-//! retention of the newest rows of a conversation ([`retention`]). The rows,
+//! retention of the newest rows of a conversation ([`retention`]) and the lasting id of a row
+//! ([`row_id`]). The rows,
 //! their counters and the transaction that applies the verdict live in `pigeon-store`; the
 //! refusal a user sees lives in `pigeon-sdk` (ADR 0028 section 2.10).
 //!
@@ -11,6 +12,7 @@
 
 pub mod charge;
 pub mod retention;
+pub mod row_id;
 pub mod settings;
 
 #[cfg(test)]

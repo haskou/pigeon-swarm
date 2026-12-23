@@ -17,7 +17,7 @@ use pigeon_platform::clock::ManualClock;
 use super::{
     confirmation::{alices_devices, alices_list},
     history::{OneNode, SharedDirectory, node_of},
-    outbox_paths::{Watched, roles},
+    outbox_paths::{OwnPost, Watched, roles},
     outbox_resend::card_at,
     revoked_support::key_of,
     *,
@@ -141,6 +141,7 @@ impl<'a> Kept<'a> {
             reads: Arc::new(AtomicUsize::new(0)),
             directory_up: Arc::clone(&directory_up),
             directory_budget: Arc::clone(&directory_budget),
+            post: OwnPost::default(),
         };
         let messenger =
             Messenger::new(watched, &alice.profile, Arc::new(clock.wall_clock())).unwrap();

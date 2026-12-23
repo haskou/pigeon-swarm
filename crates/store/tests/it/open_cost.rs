@@ -7,12 +7,14 @@
 //! time is the sum of the families. Every family is filled through the public writers of
 //! `pigeon-store`, once at the default outbox caps and once at the range maximum of each cap, the
 //! file is reopened five times, and the median of the opens is printed with the time of one
-//! batched read of the delivery states of the worst page of 50 messages (the newest, whose copies
-//! are the largest queued ones), of one send and of the check of a message copy at the filled
-//! caps. Printed, never asserted (a wall clock is not a test oracle). Each test fills for about
-//! 40 minutes, so it runs by hand with the profile files in memory (`TMPDIR` on a tmpfs, where a
-//! commit costs no sync); the command is in ADR 0028 section 2.10. The asserts are on what the
-//! fill built.
+//! batched read of the delivery states of 50 messages (the newest, whose copies are the largest
+//! queued ones), of one send and of the check of a message copy at the filled caps, and of the
+//! pages of the history (`states_of_rows`) and of the conversation list in the shapes of
+//! `page_shapes`: rows that list queued copies, whose state is in their names, and rows that list
+//! 127 copies each that a node took, whose state is in a record of each. Printed, never asserted
+//! (a wall clock is not a test oracle). Each test fills for about 40 minutes, so it runs by hand
+//! with the profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the
+//! command is in ADR 0028 section 2.10. The asserts are on what the fill built.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -21,6 +23,7 @@ use std::time::{Duration, Instant};
 use pigeon_core::base_key_list::{
     ACCOUNT_BASE_KEY_CAP, AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room,
 };
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::message_requests::{AccountBytes, REQUEST_CAP, SESSION_BYTES_BOUND};
 use pigeon_core::outbox::attempt::Attempt;
@@ -29,7 +32,7 @@ use pigeon_core::outbox::state::{Admission, Trigger};
 use pigeon_core::outbox::{MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId};
 use pigeon_core::seen_messages::watermark::WATERMARK_CAP;
 use pigeon_core::seen_messages::{EXPIRY, TOTAL_CAP};
-use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
@@ -43,14 +46,15 @@ use pigeon_proto::identity_records::{
     DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_NETWORK_ID_BYTES,
 };
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use pigeon_store::contacts::{
     ContactRecord, KeyAddedAt, MAX_ALLOWED_PAIRS, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES,
     ReloadPair, SignedRecord,
 };
 use pigeon_store::database::{Database, Transaction};
 use pigeon_store::error::{HistoryError, SessionError, StoreError};
-use pigeon_store::history;
-use pigeon_store::message_requests::{RequestHead, write_head_in};
+use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS};
+use pigeon_store::message_requests::{self, RequestHead, write_head_in};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
     states_of_copies,
@@ -60,6 +64,7 @@ use pigeon_store::seen_messages::{Insert, OwedAck, insert_owed_in, sweep};
 use pigeon_store::sessions::{SessionRows, account_bytes_in};
 use pigeon_store::{contact_device_notices, contacts, correspondents};
 
+use crate::history::support::{account_number, seed_bytes, store_real_contact};
 use crate::shared::{Holding, Profile, remote_device};
 
 /// How many times the profile is reopened; the median of the opens is the figure.
@@ -74,6 +79,13 @@ const STATE_CALLS: usize = 50;
 /// fill before the total does.
 const OUTBOX_ACCOUNTS: u32 = 16;
 const DEVICES_PER_ACCOUNT: u8 = 4;
+
+/// The outbox account of the contact of `MAX_ROW_COPIES` devices, after the accounts above.
+const WIDE_ACCOUNT: u32 = OUTBOX_ACCOUNTS;
+
+/// The copies that a page of `STATE_CALLS` rows lists when each send reached `MAX_ROW_COPIES`
+/// devices.
+const WIDE_COPIES: usize = STATE_CALLS * MAX_ROW_COPIES;
 
 /// Rows that one transaction of a fill writes.
 const ROWS_PER_TRANSACTION: usize = 100;
@@ -99,26 +111,6 @@ const COHORT_SENDER_SPAN_MS: u64 = 100_000;
 /// The clock of the outbox rows, in unix seconds.
 const NOW: u64 = 1_800_000_000;
 
-const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-
-/// A seed of 64 characters of `[0-9a-z]` that ends in `number` in base 36, so each number is
-/// another account.
-fn seed_bytes(prefix: u8, number: u32) -> [u8; 64] {
-    let mut text = [prefix; 64];
-    let mut rest = number;
-    for byte in text[48..].iter_mut().rev() {
-        *byte = DIGITS[(rest % 36) as usize];
-        rest /= 36;
-    }
-    text
-}
-
-/// The account of seed number `number`, whose post-quantum key hash is `pq_hash`.
-fn account_number(number: u32, pq_hash: &IdentityPqKeyHash) -> AccountId {
-    let seed = Seed::from_provisioning(&seed_bytes(b'a', number)).unwrap();
-    AccountId::of(&seed.identity().unwrap().public_key().unwrap(), pq_hash)
-}
-
 /// A message id whose first eight bytes are `number`.
 fn id_of(number: u64) -> MessageId {
     let mut bytes = [0xEE; MESSAGE_ID_LEN];
@@ -142,7 +134,7 @@ fn range_maxima() -> OutboxSettings {
         values.per_device = 1024;
         values.per_account = 4096;
         values.total = 8192;
-        values.bytes = 64 * 1024 * 1024;
+        values.bytes = 32 * 1024 * 1024;
         values.terminal_total = 4096;
         values.awaiting_per_account = 8192;
         values.awaiting_total = 16_384;
@@ -170,6 +162,7 @@ fn fill_history(database: &Database) {
                                 account,
                                 1,
                                 text.as_bytes(),
+                                &pigeon_store::history::SentRow::to_one_device(),
                             ) {
                                 Ok(_) => {}
                                 Err(StoreError::History(HistoryError::HistoryFull(_))) => {
@@ -243,7 +236,7 @@ fn fill_seen(database: &Database) {
     let pq_hash = *mothers::account_keys_a().unwrap().pq_key_hash();
     let started = Instant::now();
     let accounts: Vec<AccountId> = (0..cohorts * COHORT + DRIVERS + total)
-        .map(|number| account_number(number, &pq_hash))
+        .map(|number| account_number(b'a', number, &pq_hash))
         .collect();
     let (cohort_accounts, rest) = accounts.split_at((cohorts * COHORT) as usize);
     let (driver_accounts, final_accounts) = rest.split_at(DRIVERS as usize);
@@ -314,18 +307,29 @@ struct Outbox {
     turn: usize,
     /// The ids of the queued copies of the largest stored size, in the order they were queued.
     large_ids: Vec<MessageId>,
+    /// The devices of the contact of `MAX_ROW_COPIES` devices.
+    wide_devices: Vec<SessionRecordAddress>,
+    /// The ids of the copies to those devices that a node took, in the order they were sent.
+    wide_ids: Vec<MessageId>,
+    /// For each account of `devices`, the ids of its newest copies that await their
+    /// acknowledgement.
+    awaiting_ids: Vec<Vec<MessageId>>,
 }
 
 impl Outbox {
     /// The writers for `settings`, whose message ids start at `first_id`.
     fn new(settings: OutboxSettings, first_id: u64) -> Self {
         let key = mothers::device_auth_public_key();
+        let address = |account: u32, device: u8| {
+            let seed = seed_bytes(b'o', account);
+            SessionRecordAddress::of(&remote_device(&seed, device, key)).unwrap()
+        };
         let devices = (0..OUTBOX_ACCOUNTS)
             .flat_map(|account| (1..=DEVICES_PER_ACCOUNT).map(move |device| (account, device)))
-            .map(|(account, device)| {
-                let seed = seed_bytes(b'o', account);
-                SessionRecordAddress::of(&remote_device(&seed, device, key)).unwrap()
-            })
+            .map(|(account, device)| address(account, device))
+            .collect();
+        let wide_devices = (1..=MAX_DEVICE_ID)
+            .map(|device| address(WIDE_ACCOUNT, device))
             .collect();
         Self {
             settings,
@@ -333,6 +337,9 @@ impl Outbox {
             next_id: first_id,
             turn: 0,
             large_ids: Vec::new(),
+            wide_devices,
+            wide_ids: Vec::new(),
+            awaiting_ids: vec![Vec::new(); OUTBOX_ACCOUNTS as usize],
         }
     }
 
@@ -398,27 +405,56 @@ impl Outbox {
         }
     }
 
-    /// Queues one copy, a text under the message admission or a control copy, and has a node take
-    /// it: a control copy ends at once, a text awaits its acknowledgement.
-    fn queue_and_take(&mut self, transaction: &Transaction<'_>, text: bool) {
-        let address = self.next_device();
+    /// Queues one copy for `address`, a text under the message admission or a control copy, and
+    /// has a node take it: a control copy ends at once, a text awaits its acknowledgement. Returns
+    /// its id.
+    fn queue_and_take(
+        &mut self,
+        transaction: &Transaction<'_>,
+        address: &SessionRecordAddress,
+        text: bool,
+    ) -> MessageId {
         let (copy, admission) = if text {
             (self.text_copy(), Admission::Message)
         } else {
             (self.control_copy(1, 3), Admission::Control)
         };
-        enqueue_in(transaction, &self.settings, &address, &copy, admission).unwrap();
-        take(transaction, &self.settings, &address, copy.id());
+        enqueue_in(transaction, &self.settings, address, &copy, admission).unwrap();
+        take(transaction, &self.settings, address, copy.id());
+        *copy.id()
     }
 
-    /// Fills the finished records to their cap.
+    /// Fills the finished records to their cap, less the ones of [`Self::fill_wide`].
     fn fill_terminal(&mut self, database: &Database) {
-        let cap = self.settings.terminal_total() as usize;
-        let missing = cap - count(database, "outbox.t.v1.");
-        self.batches(database, missing, |outbox, transaction| {
-            outbox.queue_and_take(transaction, false);
+        let rows = self.settings.terminal_total() as usize - self.wide_finished();
+        self.batches(database, rows, |outbox, transaction| {
+            let address = outbox.next_device();
+            outbox.queue_and_take(transaction, &address, false);
         });
-        assert_eq!(count(database, "outbox.t.v1."), cap);
+        assert_eq!(count(database, "outbox.t.v1."), rows);
+    }
+
+    /// The copies of a page of `WIDE_COPIES` that cannot await their acknowledgement, because one
+    /// account is at its cap with the others.
+    fn wide_finished(&self) -> usize {
+        WIDE_COPIES.saturating_sub(self.settings.awaiting_per_account() as usize)
+    }
+
+    /// Fills the awaiting records of one contact to the cap of an account, one copy for each of
+    /// its `MAX_ROW_COPIES` devices in turn, after the older copies that ended already.
+    fn fill_wide(&mut self, database: &Database) {
+        let finished = self.wide_finished();
+        let copies = finished + self.settings.awaiting_per_account() as usize;
+        self.batches(database, copies, |outbox, transaction| {
+            let sent = outbox.wide_ids.len();
+            let address = outbox.wide_devices[sent % MAX_ROW_COPIES].clone();
+            let id = outbox.queue_and_take(transaction, &address, sent >= finished);
+            outbox.wide_ids.push(id);
+        });
+        assert_eq!(
+            count(database, "outbox.t.v1."),
+            self.settings.terminal_total() as usize
+        );
     }
 
     /// Fills the awaiting records to the most the caps let a profile hold: text copies that a node
@@ -429,7 +465,8 @@ impl Outbox {
         let cap = self.settings.awaiting_total() as usize;
         let missing = cap - 1 - count(database, "outbox.s.v1.");
         self.batches(database, missing, |outbox, transaction| {
-            outbox.queue_and_take(transaction, true);
+            let address = outbox.next_device();
+            outbox.queue_and_take(transaction, &address, true);
         });
         let queued_room = self.settings.total() as usize - 1;
         let mut queued = Vec::with_capacity(queued_room);
@@ -444,6 +481,9 @@ impl Outbox {
                 Admission::Message,
             )
             .unwrap();
+            let device = outbox.turn % outbox.devices.len();
+            let account = device / usize::from(DEVICES_PER_ACCOUNT);
+            outbox.awaiting_ids[account].push(*copy.id());
             queued.push((address, *copy.id()));
         });
         let mut queued = queued.into_iter();
@@ -523,6 +563,8 @@ impl Outbox {
         let started = Instant::now();
         self.fill_terminal(database);
         println!("outbox: finished records filled at {:?}", started.elapsed());
+        self.fill_wide(database);
+        println!("outbox: wide sends filled at {:?}", started.elapsed());
         self.fill_awaiting(database);
         println!("outbox: awaiting records filled at {:?}", started.elapsed());
         self.fill_queue(database);
@@ -643,6 +685,292 @@ fn time_states(database: &Database, ids: &[MessageId]) -> Duration {
     elapsed
 }
 
+/// Replaces the conversation with the first account of the fill by `STATE_CALLS` sent rows of the
+/// longest text, each pointing at one copy of `page`, and returns their ids: the worst page of a
+/// front end that asks the delivery of its messages by the id of their rows. The history stays
+/// within its bound, which the removed conversation had held.
+fn plant_worst_rows(database: &Database, page: &[MessageId]) -> Vec<RowId> {
+    let account = *mothers::account_keys_a().unwrap().account_id();
+    database
+        .transaction(|transaction| {
+            history::delete_conversation(transaction, &account, &OutboxSettings::default(), NOW)
+        })
+        .unwrap();
+    let text = "a".repeat(MAX_TEXT_BYTES);
+    page.iter()
+        .map(|copy| {
+            let sent = history::SentRow {
+                id: RowId::fresh(),
+                devices: 1,
+                copies: vec![(1, *copy)],
+            };
+            database
+                .transaction(|transaction| {
+                    history::record_sent(
+                        transaction,
+                        &HistorySettings::default(),
+                        &account,
+                        1,
+                        text.as_bytes(),
+                        &sent,
+                    )
+                })
+                .unwrap();
+            sent.id
+        })
+        .collect()
+}
+
+/// Times one batched read of the delivery of `ids`, each by the id of its row, which must all
+/// have copies with a state.
+fn time_rows(database: &Database, ids: &[RowId]) -> Duration {
+    let started = Instant::now();
+    let answers = history::states_of_rows(database, ids).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(answers.len(), ids.len());
+    assert!(answers.iter().all(|answer| matches!(
+        answer,
+        Ok(history::RowDelivery::Copies { copies, .. })
+            if copies.iter().all(|copy| matches!(copy.copy, history::CopyOfRow::State(_)))
+    )));
+    elapsed
+}
+
+/// The first account number of the contacts of the conversation page; the fill uses none of them.
+const PAGE_ACCOUNT_BASE: u32 = 1 << 20;
+
+/// The most devices one send reaches, and so the most copies one row lists.
+const MAX_ROW_COPIES: usize = 127;
+
+/// One shape of page: for each conversation, the copies that its newest sent row of the longest
+/// text lists, one for each device.
+struct PageShape {
+    label: String,
+    groups: Vec<Vec<MessageId>>,
+}
+
+impl PageShape {
+    /// `copies` cut into `rows` groups of the same size, the last one shorter.
+    fn spread(label: String, copies: &[MessageId], rows: usize) -> Self {
+        let width = copies.len().div_ceil(rows);
+        let groups = copies.chunks(width).map(<[_]>::to_vec).collect();
+        Self { label, groups }
+    }
+}
+
+/// The shapes of page that are timed: the queued copies that hold the most bytes, one for each
+/// row, shared by the rows of a page of the conversation list and of the history, and all listed
+/// by one row (a contact of `MAX_ROW_COPIES` devices that stay offline); then the pages whose
+/// rows list the most copies that a node took: 50 rows of one contact that never acknowledges,
+/// and one row for each of the contacts of a page of the conversation list.
+fn page_shapes(outbox: &Outbox) -> Vec<PageShape> {
+    let large = &outbox.large_ids;
+    let large = &large[large.len().saturating_sub(MAX_ROW_COPIES)..];
+    let page = worst_page(outbox);
+    vec![
+        PageShape {
+            label: format!("one copy for each of {CONVERSATION_PAGE_ROWS} rows"),
+            groups: page[..CONVERSATION_PAGE_ROWS]
+                .iter()
+                .map(|copy| vec![*copy])
+                .collect(),
+        },
+        PageShape::spread(
+            format!("the largest queued copies shared by {CONVERSATION_PAGE_ROWS} rows"),
+            large,
+            CONVERSATION_PAGE_ROWS,
+        ),
+        PageShape::spread(
+            format!("the largest queued copies shared by {STATE_CALLS} rows"),
+            large,
+            STATE_CALLS,
+        ),
+        PageShape::spread(
+            "the largest queued copies listed by one row".to_string(),
+            large,
+            1,
+        ),
+        PageShape::spread(
+            format!("{MAX_ROW_COPIES} copies that a node took for each of {STATE_CALLS} rows"),
+            &outbox.wide_ids[outbox.wide_ids.len() - WIDE_COPIES..],
+            STATE_CALLS,
+        ),
+        PageShape {
+            label: format!(
+                "{MAX_ROW_COPIES} copies that a node took for each of {CONVERSATION_PAGE_ROWS} \
+                 contacts"
+            ),
+            groups: outbox.awaiting_ids[..CONVERSATION_PAGE_ROWS]
+                .iter()
+                .map(|ids| ids[ids.len() - MAX_ROW_COPIES..].to_vec())
+                .collect(),
+        },
+    ]
+}
+
+/// Plants one conversation for each group of `shape`, with a real accepted contact and a newest
+/// sent row of the longest text that lists the group as its copies, the contacts numbered from
+/// `first_number`; the conversation of the first account of the fill goes first, as in
+/// [`plant_worst_rows`], so the planted rows have the room it held. Returns the accounts, newer
+/// than every conversation of the fill, so they are the page.
+fn plant_conversations(
+    database: &Database,
+    shape: &PageShape,
+    first_number: u32,
+) -> Vec<AccountId> {
+    let first = *mothers::account_keys_a().unwrap().account_id();
+    database
+        .transaction(|transaction| {
+            history::delete_conversation(transaction, &first, &OutboxSettings::default(), NOW)
+        })
+        .unwrap();
+    let text = "a".repeat(MAX_TEXT_BYTES);
+    (first_number..)
+        .zip(&shape.groups)
+        .map(|(number, group)| {
+            let account = store_real_contact(database, number);
+            let sent = history::SentRow {
+                id: RowId::fresh(),
+                devices: u8::try_from(MAX_ROW_COPIES).unwrap(),
+                copies: (1..)
+                    .zip(group)
+                    .map(|(device, copy)| (device, *copy))
+                    .collect(),
+            };
+            database
+                .transaction(|transaction| {
+                    history::record_sent(
+                        transaction,
+                        &HistorySettings::default(),
+                        &account,
+                        2,
+                        text.as_bytes(),
+                        &sent,
+                    )
+                })
+                .unwrap();
+            account
+        })
+        .collect()
+}
+
+/// The median of five timings of `read`.
+fn median_of_five(mut read: impl FnMut() -> Duration) -> Duration {
+    let mut times: Vec<Duration> = (0..5).map(|_| read()).collect();
+    times.sort();
+    times[2]
+}
+
+/// What `time_pages` measured for one shape: the page of the conversation list (none when the
+/// shape has more rows than a page of it) and the delivery of the same rows by their ids.
+struct PageTimes {
+    label: String,
+    rows: usize,
+    conversations: Option<Duration>,
+    by_id: Duration,
+}
+
+/// For each shape of page, plants it, then times the page of the conversation list (the contacts,
+/// the newest rows and their delivery in one transaction) and the delivery of the same rows asked
+/// by the lasting id of each (the page of the history), median of five each, and deletes the
+/// conversations again.
+fn time_pages(database: &Database, shapes: &[PageShape]) -> Vec<PageTimes> {
+    (PAGE_ACCOUNT_BASE..)
+        .step_by(1000)
+        .zip(shapes)
+        .map(|(first_number, shape)| {
+            let accounts = plant_conversations(database, shape, first_number);
+            let rows = accounts.len();
+            let read = |start: usize| {
+                database
+                    .transaction(|transaction| {
+                        history::conversations_in(
+                            transaction,
+                            start,
+                            CONVERSATION_PAGE_ROWS.min(rows - start),
+                        )
+                    })
+                    .unwrap()
+            };
+            let ids: Vec<RowId> = (0..rows)
+                .step_by(CONVERSATION_PAGE_ROWS)
+                .flat_map(|start| {
+                    let page = read(start);
+                    let ids: Vec<RowId> = page.rows().iter().map(|row| row.newest().id()).collect();
+                    ids
+                })
+                .collect();
+            let conversations = (rows <= CONVERSATION_PAGE_ROWS).then(|| {
+                median_of_five(|| {
+                    let started = Instant::now();
+                    let list = read(0);
+                    let elapsed = started.elapsed();
+                    assert_eq!(list.rows().len(), rows);
+                    assert!(list.rows().iter().all(|row| matches!(
+                        row.delivery(),
+                        Some(Ok(history::RowDelivery::Copies { copies, .. }))
+                            if copies.iter().all(|copy| matches!(copy.copy, history::CopyOfRow::State(_)))
+                    )));
+                    elapsed
+                })
+            });
+            let by_id = median_of_five(|| time_rows(database, &ids));
+            for account in &accounts {
+                database
+                    .transaction(|transaction| {
+                        history::delete_conversation(
+                            transaction,
+                            account,
+                            &OutboxSettings::default(),
+                            NOW,
+                        )
+                    })
+                    .unwrap();
+            }
+            PageTimes {
+                label: shape.label.clone(),
+                rows,
+                conversations,
+                by_id,
+            }
+        })
+        .collect()
+}
+
+/// Prints what the list of the open requests costs when it reads the contact of each (the list
+/// that a front end asks for) and when it reads the heads alone (what the order of the
+/// conversations needs), and how many requests the list returned and left out. The worst
+/// requests of the fill hold filler bytes as their identity document, so the list leaves every
+/// one of them out as unreadable and its time does not cover requests that read back.
+fn print_cost_of_the_request_list(database: &Database) {
+    let started = Instant::now();
+    let open = database
+        .transaction(message_requests::open_accounts_in)
+        .unwrap();
+    let heads = started.elapsed();
+    let started = Instant::now();
+    let listing = database.transaction(message_requests::listing_in).unwrap();
+    println!(
+        "{} open requests: by their heads {heads:?}, listed with their contacts {:?} ({} listed, \
+         {} left out as unreadable)",
+        open.len(),
+        started.elapsed(),
+        listing.requests().len(),
+        listing.unreadable()
+    );
+}
+
+/// Prints the open plus the slowest page of `what` plus the larger send, and the room left below
+/// the threshold.
+fn print_room(label: &str, what: &str, sum: Duration) {
+    let sum = millis(sum);
+    println!(
+        "{label}: open plus the slowest page of the {what} plus the larger of the two sends \
+         {sum:.0} ms, room {:.0} ms",
+        THRESHOLD_MS - sum
+    );
+}
+
 /// Opens the profile five times, then times one batched read of the delivery states of the
 /// worst page (`STATE_CALLS` messages whose copies are the largest queued ones) and of a page of
 /// finished records, one send and the check before the seal of a message copy, and prints each
@@ -656,21 +984,55 @@ fn measure(label: &str, profile: &mut Profile, outbox: &mut Outbox) {
         rows_of_families(&profile.database),
         profile.path.parent().unwrap().display()
     );
-    let worst = time_states(&profile.database, &worst_page(outbox));
+    let page = worst_page(outbox);
+    let worst = time_states(&profile.database, &page);
     let finished: Vec<MessageId> = finished_ids().take(STATE_CALLS).collect();
     let cheap = time_states(&profile.database, &finished);
+    let pages = time_pages(&profile.database, &page_shapes(outbox));
+    print_cost_of_the_request_list(&profile.database);
+    let planted = plant_worst_rows(&profile.database, &page);
+    let rows = median_of_five(|| time_rows(&profile.database, &planted));
     let (check, enqueue) = outbox.send(&profile.database);
     let message_check = outbox.message_check(&profile.database);
     let send = check + enqueue;
+    let larger = send.max(message_check);
+    let by_id = pages.iter().map(|times| times.by_id).chain([rows]).max();
+    let conversations = pages.iter().filter_map(|times| times.conversations).max();
+    print_room(label, "history", median + by_id.unwrap() + larger);
+    print_room(
+        label,
+        "conversations",
+        median + conversations.unwrap() + larger,
+    );
+    let conversations = pages
+        .into_iter()
+        .map(|times| {
+            let page = times.conversations.map_or_else(
+                || "no conversation page".to_owned(),
+                |page| format!("conversation page {page:?} -> {:?}", median + page + larger),
+            );
+            format!(
+                "{}: {} rows, {page}, by their ids {:?} -> {:?}",
+                times.label,
+                times.rows,
+                times.by_id,
+                median + times.by_id + larger
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     println!(
         "{label}: open median {median:?} of {REOPENS} (range {:?} to {:?}), {STATE_CALLS} delivery \
          states in one batch: worst page (the largest queued copies) {worst:?}, finished records \
          {cheap:?}; one send {send:?} (check_room {check:?}, enqueue_in {enqueue:?}), check_room \
          of a message copy {message_check:?}; open plus worst page plus the larger of the two \
-         sends {:?}",
+         sends {:?}; the same page by the id of {STATE_CALLS} rows of the longest text {rows:?}, \
+         open plus that page plus the larger of the two sends {:?}; pages by shape, each with the \
+         open plus the page plus the larger of the two sends: {conversations}",
         opens[0],
         opens[REOPENS - 1],
-        median + worst + send.max(message_check)
+        median + worst + send.max(message_check),
+        median + rows + send.max(message_check)
     );
 }
 
@@ -692,7 +1054,8 @@ const REQUESTS_VARIABLE: &str = "OPEN_COST_REQUESTS";
 
 /// The open and the sum of the default fill without any request, in milliseconds, from which the
 /// delta test predicts the open and the sum at each candidate count. The values are the
-/// default row of ADR 0028 section 2.10 before the requests; a run of the default fill with
+/// default row of ADR 0028 section 2.10 before the requests, taken at 64 MiB of queued bytes and
+/// with the page of copies asked by their message ids; a run of the default fill with
 /// `OPEN_COST_REQUESTS=0` prints new ones, which these variables replace.
 const BASELINE_OPEN_VARIABLE: &str = "OPEN_COST_BASELINE_OPEN_MS";
 const BASELINE_SUM_VARIABLE: &str = "OPEN_COST_BASELINE_SUM_MS";
@@ -928,7 +1291,7 @@ fn fill_requests(database: &Database, requests: usize, keys: &SharedKeys) {
 /// of `ACCOUNT_BASE_KEY_CAP` entries with their rows.
 fn fill_accepted(database: &Database) {
     let pq_hash = *mothers::account_keys_a().unwrap().pq_key_hash();
-    let account = account_number(ACCEPTED_ACCOUNT_NUMBER, &pq_hash);
+    let account = account_number(b'a', ACCEPTED_ACCOUNT_NUMBER, &pq_hash);
     database
         .transaction(|transaction| {
             correspondents::add_in(transaction, &account)?;

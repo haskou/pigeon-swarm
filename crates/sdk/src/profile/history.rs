@@ -18,12 +18,17 @@
 //! the write.
 //! The optional retention that deletes the oldest rows of a conversation is in `retention.rs`.
 
+mod conversations;
 mod retention;
+mod rows;
 mod settings;
 mod usage;
 
-use pigeon_core::history::charge::{Room, Scope};
 use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::history::{
+    charge::{Room, Scope},
+    row_id::RowId,
+};
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
@@ -129,7 +134,14 @@ impl Profile {
             {
                 return Ok(Some(seen));
             }
-            history::record_received(transaction, &settings, sender, time_ms, text)?;
+            history::record_received(
+                transaction,
+                &settings,
+                sender,
+                time_ms,
+                RowId::fresh(),
+                text,
+            )?;
             Ok(None)
         });
         match (stored, id) {
@@ -164,12 +176,25 @@ impl Profile {
         peer: &AccountId,
         text: &[u8],
     ) -> Option<HistoryWriteError> {
+        self.record_sent_text_to(peer, text, &history::SentRow::to_one_device())
+    }
+
+    /// Writes the text of a message sent to `peer` with the send `sent` describes, in a
+    /// transaction of its own: a test builds a send that reaches more devices than it has
+    /// copies of. `None` when the row is stored.
+    #[cfg(test)]
+    pub(crate) fn record_sent_text_to(
+        &self,
+        peer: &AccountId,
+        text: &[u8],
+        sent: &history::SentRow,
+    ) -> Option<HistoryWriteError> {
         let time_ms = self.history_time_ms();
         let settings = self.history_settings();
         let stored = self.transact_with::<_, StoreError>(|transaction| {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
-            history::record_sent(transaction, &settings, peer, time_ms, text)
+            history::record_sent(transaction, &settings, peer, time_ms, text, sent)
         });
         history_outcome(stored.map(drop))
     }
@@ -210,9 +235,10 @@ impl Profile {
     }
 
     /// Writes the text of a message the user sent to `account`, in the caller's transaction:
-    /// the commit of the first copy of the send. Returns the index of the row, which every copy
-    /// of the send carries so a later seal can read the text back. An error rolls the whole
-    /// transaction back: no copy exists without its row.
+    /// the commit of the first copy of the send, under the id of the row and with the copies of
+    /// `send` listed in its pointer. Returns the index of the row, which every copy of the send
+    /// carries so a later seal can read the text back. An error rolls the whole transaction back:
+    /// no copy exists without its row.
     ///
     /// # Errors
     /// The errors of [`history::record_sent`].
@@ -222,10 +248,11 @@ impl Profile {
         account: &AccountId,
         time_ms: u64,
         text: &[u8],
+        send: &history::SentRow,
     ) -> Result<u64, StoreError> {
         #[cfg(test)]
         fault_hook::fail_when_armed()?;
-        history::record_sent(transaction, settings, account, time_ms, text)
+        history::record_sent(transaction, settings, account, time_ms, text, send)
     }
 
     /// The message the user sent to `account`, row `index`, for a new seal of its text: `None`
@@ -238,6 +265,8 @@ impl Profile {
         account: &AccountId,
         index: u64,
     ) -> Result<Option<StoredMessage>, StoreError> {
+        #[cfg(test)]
+        fault_hook::run_on_sent_read(index);
         history::sent_message(&self.database, account, index)
     }
 
@@ -292,17 +321,30 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) mod fault_hook {
-    //! The test hook of a history write: a test arms the failure the next
-    //! writes of its thread meet inside their transaction.
+    //! The test hooks of a history write and of the read of a sent row: a test arms the failure
+    //! the next writes of its thread meet inside their transaction, or sees which rows are read.
 
     use super::StoreError;
     use crate::hook_slot::{self, Armed, HookSlot};
 
     type Fault = Box<dyn FnMut() -> Result<(), StoreError>>;
+    type RowSeen = Box<dyn FnMut(u64)>;
 
     thread_local! {
         static BEFORE_ROW: HookSlot<Fault> = const { hook_slot::empty() };
         static BEFORE_WRITE: HookSlot<hook_slot::Hook> = const { hook_slot::empty() };
+        static ON_SENT_READ: HookSlot<RowSeen> = const { hook_slot::empty() };
+    }
+
+    /// Calls `seen` with the index of each row this test thread reads as a sent message, until
+    /// the guard drops.
+    pub(crate) fn on_sent_read(seen: impl FnMut(u64) + 'static) -> Armed<RowSeen> {
+        hook_slot::arm(&ON_SENT_READ, Box::new(seen))
+    }
+
+    /// Runs the hook armed by [`on_sent_read`], on every read.
+    pub(super) fn run_on_sent_read(index: u64) {
+        hook_slot::run(&ON_SENT_READ, |seen| seen(index));
     }
 
     /// Makes the next write of a received text of this test thread run `hook` just before its

@@ -292,6 +292,11 @@ pub mod unlock {
     /// It says nothing about whether the account was finished.
     pub const DAMAGED: Notice =
         Notice::danger(keys::unlock::DAMAGED_TITLE, keys::unlock::DAMAGED_TEXT);
+    /// Not in the design. The notice of a key that another build stored.
+    pub const ANOTHER_BUILD: Notice = Notice::danger(
+        keys::unlock::ANOTHER_BUILD_TITLE,
+        keys::unlock::ANOTHER_BUILD_TEXT,
+    );
     /// Not in the design. The notice of a profile another process has open.
     pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
 

@@ -32,12 +32,11 @@ const REFUSALS: [SetUpRefusal; 5] = [
     SetUpRefusal::StaleT1Locator,
 ];
 
-/// Every temporary reason of the key store but the three with a class of their
-/// own: the two of an adapter fault and `AnotherStore`.
-const TEMPORARY: [TemporaryReason; 6] = [
+/// Every temporary reason of the key store but the four with a class of their
+/// own: the two of an adapter fault, `AnotherStore` and `PermissionDenied`.
+const TEMPORARY: [TemporaryReason; 5] = [
     TemporaryReason::StoreLocked,
     TemporaryReason::Busy,
-    TemporaryReason::PermissionDenied,
     TemporaryReason::ServiceUnavailable,
     TemporaryReason::ServiceInterrupted,
     TemporaryReason::Unclassified,
@@ -86,6 +85,10 @@ fn every_lower_error() -> Vec<(ProfileError, Option<UnlockRefusal>)> {
         (
             factor(FactorError::Temporary(TemporaryReason::AnotherStore)),
             Some(UnlockRefusal::AnotherKeyStore),
+        ),
+        (
+            factor(FactorError::Temporary(TemporaryReason::PermissionDenied)),
+            Some(UnlockRefusal::KeyOfAnotherBuild),
         ),
         (
             key_file(KeyFileError::KeyStoreNotReady),
@@ -177,6 +180,13 @@ fn a_store_without_the_mark_of_the_profile_is_another_key_store() {
     assert_class(Some(UnlockRefusal::AnotherKeyStore), 1);
 }
 
+/// A key that the unlocked store refuses to this program is told apart from a
+/// store that cannot answer: no "unlock it" is true for it.
+#[test]
+fn a_key_refused_to_this_program_is_the_key_of_another_build() {
+    assert_class(Some(UnlockRefusal::KeyOfAnotherBuild), 1);
+}
+
 #[test]
 fn an_adapter_fault_and_an_adapter_of_another_kind_are_an_adapter_fault() {
     assert_class(Some(UnlockRefusal::AdapterFault), 2);
@@ -193,8 +203,8 @@ fn every_other_error_is_no_refusal_of_an_unlock() {
 }
 
 /// The key-store class is read from the refusal: temporary for `Temporary`,
-/// `AnotherKeyStore` and `AdapterFault`, key loss for `KeyLost`, none for the rest; a T1 set-up
-/// refused before a write is temporary and no refusal of an unlock.
+/// `AnotherKeyStore`, `KeyOfAnotherBuild` and `AdapterFault`, key loss for `KeyLost`, none for
+/// the rest; a T1 set-up refused before a write is temporary and no refusal of an unlock.
 #[test]
 fn the_key_store_class_agrees_with_the_refusal_for_every_lower_error() {
     for (error, refusal) in every_lower_error() {
@@ -205,6 +215,7 @@ fn the_key_store_class_agrees_with_the_refusal_for_every_lower_error() {
                 Some(
                     UnlockRefusal::Temporary
                     | UnlockRefusal::AnotherKeyStore
+                    | UnlockRefusal::KeyOfAnotherBuild
                     | UnlockRefusal::AdapterFault,
                 ),
             ) => Some(KeyStoreClass::Temporary),

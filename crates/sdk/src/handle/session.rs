@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use super::{
     command::Command,
     contact_list::Revisions,
+    conversations::Order,
     delivery::Returned,
     interrupts::{Interrupts, Recheck},
     lifecycle::Shutdown,
@@ -57,6 +58,10 @@ where
     contact_list: Revisions,
     /// The same for the list of message requests.
     message_requests: Revisions,
+    /// The same for the list of contacts that have something to send.
+    to_send: Revisions,
+    /// The same for the list of conversations, whose order is the account bytes of the counters.
+    conversations: Revisions<Order>,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -87,6 +92,8 @@ where
             usernames,
             contact_list: Revisions::new(owner),
             message_requests: Revisions::new(owner),
+            to_send: Revisions::new(owner),
+            conversations: Revisions::new(owner),
         }
     }
 
@@ -155,6 +162,12 @@ where
                 size,
                 reply,
             } => self.contact_list(cursor, size, reply),
+            Command::Conversations {
+                cursor,
+                size,
+                preview,
+                reply,
+            } => self.conversations(cursor, size, preview, reply),
             Command::MessageRequests {
                 cursor,
                 size,
@@ -164,6 +177,10 @@ where
                 self.delete_message_request(account, reply);
             }
             Command::DeleteAllMessageRequests { reply } => self.delete_all_message_requests(reply),
+            Command::RefusesStrangers { reply } => self.refuses_strangers(reply),
+            Command::SetRefuseStrangers { refuse, reply } => {
+                self.set_refuse_strangers(refuse, reply);
+            }
             Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
@@ -269,6 +286,12 @@ where
             Command::HistoryRetention { reply } => self.history_retention(reply),
             Command::OutboxState { id, reply } => self.outbox_state(id, reply),
             Command::OutboxStates { ids, reply } => self.outbox_states(ids, reply),
+            Command::DeliveryOfRows { ids, reply } => self.delivery_of_rows(ids, reply),
+            Command::ContactsToSend {
+                cursor,
+                size,
+                reply,
+            } => self.contacts_to_send(cursor, size, reply),
             Command::ResendQueued {
                 receiver,
                 account,

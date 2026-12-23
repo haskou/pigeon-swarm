@@ -17,7 +17,7 @@ use pigeon_platform::{
 use pigeon_sdk::{
     FirstPublication, Profile, ProfileError, RecoveryError,
     new_device_draft::ProfileEnvironment,
-    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
+    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel, UnlockRefusal},
 };
 use zeroize::Zeroizing;
 
@@ -199,6 +199,10 @@ pub const T2_BANNER: &str = "No hardware or system key store. Your data depends 
 /// answer now, and the user is not sent to the seed.
 pub const RETRY_TEXT: &str = "The key store is not available right now; unlock it and try again";
 
+/// The message of ADR 0008 section 2.3 rule 7 (b): the key store gives the key to
+/// the build that stored it, not to this one, so unlocking the store does not help.
+pub const ANOTHER_BUILD_TEXT: &str = "The key store refused this build; a profile opens with the build that made it, so keep its files as they are";
+
 /// The key-loss message of ADR 0008 section 2.3 rule 1.
 pub const RESTORE_TEXT: &str = "The device key is unavailable; restore from your seed";
 
@@ -236,10 +240,11 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
     }
 }
 
-/// The retry or the restore text of ADR 0008 section 2.3 rule 1 for the first
-/// profile error in the source chain of `error`, chosen by its class
-/// ([`ProfileError::key_store_class`]), never by its message; `None` when no
-/// key-store failure is in the chain.
+/// The text of ADR 0008 section 2.3 for the first profile error in the source
+/// chain of `error`: the one of another build for
+/// [`UnlockRefusal::KeyOfAnotherBuild`], else the retry or the restore text of
+/// its class ([`ProfileError::key_store_class`]), never chosen by its message;
+/// `None` when no key-store failure is in the chain.
 ///
 /// `recover` wraps its profile error in transparent variants
 /// ([`CommandError::Recovery`], [`RecoveryError::Profile`]), which forward
@@ -247,12 +252,14 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
 /// [`ProfileError`] inside them: [`profile_error_of`] reads it by type.
 #[must_use]
 pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    profile_error_in(error)
-        .and_then(ProfileError::key_store_class)
-        .map(|class| match class {
-            KeyStoreClass::Temporary => RETRY_TEXT,
-            KeyStoreClass::KeyLost => RESTORE_TEXT,
-        })
+    let error = profile_error_in(error)?;
+    if error.unlock_refusal() == Some(UnlockRefusal::KeyOfAnotherBuild) {
+        return Some(ANOTHER_BUILD_TEXT);
+    }
+    error.key_store_class().map(|class| match class {
+        KeyStoreClass::Temporary => RETRY_TEXT,
+        KeyStoreClass::KeyLost => RESTORE_TEXT,
+    })
 }
 
 /// The first [`ProfileError`] in the source chain of `error`, read by type (see
@@ -1021,8 +1028,8 @@ the seed line
         assert_eq!(stdin.echoes, Vec::<Echo>::new());
     }
 
-    /// K39: the T1 notice, and with it the T2 banner, the retry and the restore
-    /// texts, are the texts of ADR 0008.
+    /// K39: the T1 notice, and with it the T2 banner and the retry, the restore
+    /// and the another-build texts, are the texts of ADR 0008.
     #[test]
     fn the_t1_notice_is_the_adr_text() {
         // Read at run time, not `include_str!`: the ADR is outside the crate, and the
@@ -1039,6 +1046,7 @@ the seed line
         assert!(adr.contains(&format!("persistent banner: \"{T2_BANNER}\"")));
         assert!(adr.contains(&format!("(\"{RETRY_TEXT}\")")));
         assert!(adr.contains(&format!("\"{RESTORE_TEXT}\"")));
+        assert!(adr.contains(&format!("\"{ANOTHER_BUILD_TEXT}\"")));
     }
 
     #[test]
@@ -1105,6 +1113,23 @@ the seed line
         assert_eq!(key_store_text(&temporary), Some(RETRY_TEXT));
         assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
         assert_eq!(key_store_text(&other), None);
+    }
+
+    #[test]
+    fn a_key_of_another_build_has_its_own_text_and_never_the_retry_text() {
+        let refused = || {
+            ProfileError::from(pigeon_crypto::error::LocalProtectionError::Factor(
+                pigeon_crypto::factor::FactorError::Temporary(
+                    pigeon_platform::keystore::TemporaryReason::PermissionDenied,
+                ),
+            ))
+        };
+        let plain = refused();
+        let in_a_recovery = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(refused()));
+
+        assert_eq!(key_store_text(&plain), Some(ANOTHER_BUILD_TEXT));
+        assert_eq!(key_store_text(&in_a_recovery), Some(ANOTHER_BUILD_TEXT));
+        assert_ne!(ANOTHER_BUILD_TEXT, RETRY_TEXT);
     }
 
     #[test]

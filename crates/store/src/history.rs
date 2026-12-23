@@ -3,13 +3,17 @@
 //! profile store, so the text is under the record tags and inside `SQLCipher`
 //! like every other record, and nowhere else.
 //!
-//! `history.v1.<account hex>.m.<index hex>` is one message, written once; the counter
-//! `history.v1.n.<account hex>` holds the lowest live index, the index the next message takes
-//! and the value bytes of the rows, and `history.v1.total` the rows and value bytes of the
-//! profile (`counter.rs`, `total.rs`). A missing counter is a conversation with no message yet and
-//! is created by the first write (ADR 0028 section 2.5.9); a counter that is missing while row 0
-//! exists makes the write fail, never overwrite. Only this module reads or writes an index: a
-//! caller passes an account, a text and a time. The rows are contiguous `low..next`, so a read
+//! `history.v1.<account hex>.m.<index hex>` is one message, written once, and carries the lasting
+//! id of its row; `history.v1.i.<id hex>` is the pointer of a sent row, which lists the copies of
+//! its send so the delivery of a message is read by that id (`pointer.rs`, `states.rs`); the
+//! counter `history.v1.n.<account hex>` holds the lowest live index, the index the next message
+//! takes, the value bytes of the rows, the time of the newest row and the account, and
+//! `history.v1.total` the rows and value bytes of the profile (`counter.rs`, `total.rs`); the
+//! conversations are listed newest first from the counters (`conversations.rs`). A missing
+//! counter is a conversation with no message yet and is created by the first write (ADR 0028
+//! section 2.5.9); a counter that is missing while row 0 exists makes the write fail, never
+//! overwrite. Only this module reads or writes an index: a caller passes an account, a text and
+//! a time. The rows are contiguous `low..next`, so a read
 //! that finds another set of names is [`HistoryError::HistoryDamaged`]. A delete removes whatever
 //! exists and so is the way out of such a conversation.
 //!
@@ -22,22 +26,31 @@
 //! (`RESERVED_PREFIX`).
 //! Layout: ADR 0028 section 2.10, `history.rs`.
 
+mod conversations;
 mod counter;
 mod names;
+mod pointer;
 mod record;
 mod retention;
+mod states;
 mod total;
 mod window;
 
-use pigeon_core::history::charge::{Room, Usage, admit};
+use pigeon_core::history::charge::{Room, Usage, admit, sent_row_bytes};
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use zeroize::Zeroizing;
 
+pub use self::conversations::{
+    CONVERSATION_PAGE_ROWS, ConversationList, ConversationRow, conversations_in,
+};
 pub use self::record::value_len;
 pub use self::retention::{PruneStep, prune_chunk_in, retention, set_retention};
+pub use self::states::{CopyOfRow, RowCopy, RowDelivery, states_of_rows};
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
@@ -101,6 +114,7 @@ impl Cursor {
 pub struct StoredMessage {
     direction: Direction,
     time_ms: u64,
+    id: RowId,
     text: Zeroizing<Vec<u8>>,
 }
 
@@ -115,6 +129,12 @@ impl StoredMessage {
     #[must_use]
     pub const fn time_ms(&self) -> u64 {
         self.time_ms
+    }
+
+    /// The lasting id of the row, the same after a reopen and never reused.
+    #[must_use]
+    pub const fn id(&self) -> RowId {
+        self.id
     }
 
     /// The text: 1 to `MAX_TEXT_BYTES` bytes of strict UTF-8.
@@ -157,19 +177,51 @@ impl Page {
     }
 }
 
+/// The send a sent row belongs to: the lasting id of its row, the number of devices the send
+/// reaches and the copies the transaction that writes the row queues or keeps, each a device id
+/// (1 to 127) and the id of its copy, the devices strictly ascending. The first copy of a send
+/// writes the row with one copy; a text kept for every device writes it with all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentRow {
+    /// The lasting id of the row.
+    pub id: RowId,
+    /// How many devices the send reaches, 1 to 127: the pointer of the row is charged at this
+    /// size once, so a copy listed later adds nothing.
+    pub devices: u8,
+    /// The copies of this transaction, at least one.
+    pub copies: Vec<(u8, MessageId)>,
+}
+
+impl SentRow {
+    /// A send to one device whose first copy is queued for device 1 under a new copy id: the
+    /// smallest send, which the first copy of a message to a contact with one device is. It lists
+    /// a copy that no outbox holds, so only tests build it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn to_one_device() -> Self {
+        Self {
+            id: RowId::fresh(),
+            devices: 1,
+            copies: vec![(1, MessageId::fresh())],
+        }
+    }
+}
+
 /// Stores a message the user sent to `account`, in the caller's transaction, and returns the
 /// index of its row: the history index a queued copy of the text carries, so the text can be read
 /// back for a new seal of that copy. `account` is the account the send proved, never a claim of a
-/// contact card. The row and the first queued copy of the send are written in one transaction,
-/// so a write that fails ends the send before any copy exists.
+/// contact card. The row, its pointer (which lists `sent.copies`) and the first queued copy of
+/// the send are written in one transaction, so a write that fails ends the send before any copy
+/// exists. The row is charged its value and its pointer at the size of `sent.devices`.
 ///
 /// # Errors
 ///
 /// [`HistoryError::HistoryFull`] for a row that would pass the bound of the conversation or of
 /// the profile (`settings`), with nothing written;
-/// [`HistoryError::HistoryMalformed`] for a text that is not one valid text or a counter or
-/// total the writer would not write; [`HistoryError::HistoryDamaged`] when a row is already at
-/// the next index; [`HistoryError::HistoryCounterOverflow`]; [`StoreError::BackendFault`] and the
+/// [`HistoryError::HistoryMalformed`] for a text that is not one valid text, a send the pointer
+/// layout does not allow or a counter or total the writer would not write;
+/// [`HistoryError::HistoryDamaged`] when a row is already at the next index or the id already
+/// has a pointer; [`HistoryError::HistoryCounterOverflow`]; [`StoreError::BackendFault`] and the
 /// authentication errors of a row read. The transaction rolls back when the caller returns the
 /// error.
 pub fn record_sent(
@@ -178,19 +230,41 @@ pub fn record_sent(
     account: &AccountId,
     time_ms: u64,
     text: &[u8],
+    sent: &SentRow,
 ) -> Result<u64, StoreError> {
     append(
         transaction,
         settings,
         account,
-        Direction::Sent,
-        time_ms,
+        (Direction::Sent, time_ms, sent.id),
         text,
+        Some(sent),
     )
 }
 
-/// Stores a message `sender` sent to this device, in the caller's transaction.
-/// The conversation is the account of the confirmed sender: there is no account
+/// Lists the copy `copy` of `device` among the copies of the sent row `row` of the conversation
+/// with `account`, at `index`, in the caller's transaction: the commit of a later copy of the
+/// same send. Nothing is charged: the pointer was charged at the first copy.
+///
+/// # Errors
+///
+/// [`HistoryError::HistoryDamaged`] when the row has no pointer, the pointer is of another
+/// place, the device is listed already or every device of the send is;
+/// [`HistoryError::HistoryMalformed`] for a stored pointer the writer would not write;
+/// [`StoreError::BackendFault`].
+pub fn add_sent_copy_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    index: u64,
+    row: &RowId,
+    device: u8,
+    copy: MessageId,
+) -> Result<(), StoreError> {
+    pointer::add_copy(transaction, row, (account.as_bytes(), index), device, copy)
+}
+
+/// Stores a message `sender` sent to this device, in the caller's transaction, under the row id
+/// `id`. The conversation is the account of the confirmed sender: there is no account
 /// argument to name another one.
 ///
 /// # Errors
@@ -201,6 +275,7 @@ pub fn record_received<P>(
     settings: &HistorySettings,
     sender: &ConfirmedSender<P>,
     time_ms: u64,
+    id: RowId,
     text: &[u8],
 ) -> Result<(), StoreError> {
     let account = sender.as_ref().account_id();
@@ -208,17 +283,18 @@ pub fn record_received<P>(
         transaction,
         settings,
         account,
-        Direction::Received,
-        time_ms,
+        (Direction::Received, time_ms, id),
         text,
+        None,
     )
     .map(drop)
 }
 
 /// Whether a text of `text_len` bytes would fit the conversation with the account of `account`
 /// bytes (the bytes a contact card claims, which a send proves before it writes) and the profile
-/// now, read-only: the verdict [`record_sent`] reaches in its transaction, asked before anything
-/// is resolved, fetched or sealed. A write that follows asks again inside its transaction.
+/// now, read-only: the verdict [`record_sent`] reaches in its transaction for a send to one
+/// device, asked before anything is resolved, fetched or sealed. A send to more devices is
+/// charged more, so the write that follows asks again inside its transaction.
 ///
 /// # Errors
 ///
@@ -236,7 +312,7 @@ pub fn room(
         settings,
         conversation,
         profile,
-        record::value_len(text_len),
+        sent_row_bytes(record::value_len(text_len), 1),
     ))
 }
 
@@ -281,19 +357,6 @@ pub fn sent_message(
     sent_of(database.get(&names::message_name(account, index))?)
 }
 
-/// [`sent_message`], read inside `transaction`: the row a write of the same transaction sees.
-///
-/// # Errors
-///
-/// As [`sent_message`].
-pub fn sent_message_in(
-    transaction: &Transaction<'_>,
-    account: &AccountId,
-    index: u64,
-) -> Result<Option<StoredMessage>, StoreError> {
-    sent_of(transaction.get(&names::message_name(account, index))?)
-}
-
 /// The sent message a stored value holds: `None` for no value, a received message or a value that
 /// is not a message.
 fn sent_of(value: Option<Zeroizing<Vec<u8>>>) -> Result<Option<StoredMessage>, StoreError> {
@@ -309,35 +372,47 @@ fn sent_of(value: Option<Zeroizing<Vec<u8>>>) -> Result<Option<StoredMessage>, S
 
 /// The one write path: the value is checked and built first, then the counter and the total
 /// are read and the core rule gives its verdict, before any write; only then the row is
-/// inserted at the index of the counter and the counter and the total move up, all in the
-/// transaction (its write lock keeps any other writer out between the reads and the writes).
-/// Returns the index of the row.
+/// inserted at the index of the counter, the pointer of a sent row is written beside it and the
+/// counter and the total move up, all in the transaction (its write lock keeps any other writer
+/// out between the reads and the writes). A sent row counts its pointer too, at the size of its
+/// devices. Returns the index of the row.
 fn append(
     transaction: &Transaction<'_>,
     settings: &HistorySettings,
     account: &AccountId,
-    direction: Direction,
-    time_ms: u64,
+    (direction, time_ms, id): (Direction, u64, RowId),
     text: &[u8],
+    sent: Option<&SentRow>,
 ) -> Result<u64, StoreError> {
-    let value = record::encode(direction, time_ms, text)?;
-    let value_len = value.len() as u64;
+    let value = record::encode(direction, time_ms, &id, text)?;
+    let counted = match sent {
+        Some(sent) => sent_row_bytes(value.len() as u64, u64::from(sent.devices)),
+        None => value.len() as u64,
+    };
     let held = counter::read(transaction, account.as_bytes())?;
     let conversation = held.usage();
     let profile = total::read(transaction, conversation)?;
-    if let Room::Full(scope) = admit(settings, conversation, profile, value_len) {
+    if let Room::Full(scope) = admit(settings, conversation, profile, counted) {
         return Err(HistoryError::HistoryFull(scope).into());
     }
     let overflow = || StoreError::from(HistoryError::HistoryCounterOverflow);
-    let conversation_after = held.with_row(value_len).ok_or_else(overflow)?;
-    let profile_after = profile.with_row(value_len).ok_or_else(overflow)?;
+    let conversation_after = held.with_row(counted, time_ms).ok_or_else(overflow)?;
+    let profile_after = profile.with_row(counted).ok_or_else(overflow)?;
     let index = held.next();
+    let pointer = sent
+        .map(|sent| {
+            pointer::Pointer::new(account.as_bytes(), index, sent.devices, sent.copies.clone())
+        })
+        .transpose()?;
     let inserted =
         RawRecords::put_if_absent(transaction, &names::message_name(account, index), &value)?;
     if !inserted {
         return Err(HistoryError::HistoryDamaged.into());
     }
-    counter::write(transaction, account.as_bytes(), &conversation_after)?;
+    if let Some(pointer) = &pointer {
+        pointer::write_new(transaction, &id, pointer)?;
+    }
+    counter::write(transaction, &conversation_after)?;
     total::write(transaction, profile_after)?;
     Ok(index)
 }
@@ -443,6 +518,7 @@ pub fn delete_conversation(
         if chunk.width() == 0 {
             continue;
         }
+        remove_pointers_of_chunk(transaction, account, &chunk)?;
         transaction.delete_name_range(
             &names::message_name(account, chunk.first),
             &names::message_name(account, chunk.end),
@@ -450,6 +526,27 @@ pub fn delete_conversation(
     }
     RawRecords::delete(transaction, &names::counter_name(account.as_bytes()))?;
     total::write(transaction, total::rebuild(transaction)?)
+}
+
+/// Removes the pointers of the sent rows of `chunk` (at most [`MAX_PAGE_ROWS`] rows), read from
+/// the chunk before it goes, so a row that is removed leaves no pointer that could answer for
+/// it. A row that cannot be read as a sent row has no pointer to find: a delete is the way out
+/// of a damaged conversation and never stops on one.
+fn remove_pointers_of_chunk(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    chunk: &Window,
+) -> Result<(), StoreError> {
+    let rows = transaction.read_name_range(
+        &names::message_name(account, chunk.first),
+        &names::message_name(account, chunk.end),
+    )?;
+    for (_, value) in rows {
+        if let Some(id) = record::sent_id(&value) {
+            pointer::remove(transaction, &id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the counter of the conversation with `account` reads back, so a removal of the

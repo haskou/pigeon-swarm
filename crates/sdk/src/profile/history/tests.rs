@@ -105,9 +105,10 @@ fn the_usage_is_the_charged_bytes_of_the_conversation_and_of_the_profile_with_bo
 
     let usage = profile.history_usage(&account_a()).unwrap();
 
-    // Each row is its 10 header bytes, its text and 1 024 bytes of overhead.
-    assert_eq!(usage.conversation_charged(), 1_035 + 1_036);
-    assert_eq!(usage.profile_charged(), 1_035 + 1_036 + 1_035);
+    // Each row is its 26 header bytes, its text, 1 024 bytes of overhead and the pointer of the
+    // row (1 024 of overhead, 43 fixed bytes and one entry of 17).
+    assert_eq!(usage.conversation_charged(), 2_135 + 2_136);
+    assert_eq!(usage.profile_charged(), 2_135 + 2_136 + 2_135);
     assert_eq!(usage.conversation_bound(), 32 * MIB);
     assert_eq!(usage.profile_bound(), 64 * MIB);
     let stranger = *mothers::account_keys_c().unwrap().account_id();

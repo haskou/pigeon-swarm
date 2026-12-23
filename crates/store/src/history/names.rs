@@ -4,6 +4,7 @@
 //!
 //! `history.v1.<account hex>.m.<index hex>` is one message,
 //! `history.v1.n.<account hex>` is the counter of its conversation and
+//! `history.v1.i.<id hex>` is the pointer of a sent row (`pointer.rs`),
 //! `history.v1.total` is the total of the profile and `history.v1.retention` the
 //! retention setting. The counters sit under one prefix that no message name can
 //! share (`n` is not a hex digit), so the total is rebuilt from one range read;
@@ -12,20 +13,35 @@
 //! the index and compared with what a read returns, never parsed back, so a row
 //! under another spelling is not a message of the conversation.
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 
 use super::NAME_PREFIX;
-use crate::contacts::account_hex;
 
-/// The start of every name of the conversation with `account`.
-pub(super) fn conversation_prefix(account: &AccountId) -> String {
-    format!("{NAME_PREFIX}{}.", account_hex(account))
+/// The start of every name of the conversation with the account of `account` bytes.
+pub(super) fn conversation_prefix(account: &[u8; ACCOUNT_ID_LEN]) -> String {
+    format!("{NAME_PREFIX}{}.", hex::encode(account))
 }
 
 /// The name of the message at `index`: 16 hex digits, zero padded.
 pub(super) fn message_name(account: &AccountId, index: u64) -> String {
+    message_name_of(account.as_bytes(), index)
+}
+
+/// [`message_name`] for the account named by its bytes, as a pointer holds them.
+pub(super) fn message_name_of(account: &[u8; ACCOUNT_ID_LEN], index: u64) -> String {
     format!("{}m.{index:016x}", conversation_prefix(account))
+}
+
+/// The start of every pointer name: `history.v1.i.<id hex>`, one record per sent row (see
+/// `pointer.rs`). `i` is not a hex digit, so no message name can share the prefix, and it is
+/// neither `n`, `t` nor `r`, so no counter, total or setting can.
+pub(super) const POINTER_PREFIX: &str = "history.v1.i.";
+
+/// The name of the pointer of the row with the lasting id `id`: 32 lower-case hex digits.
+pub(super) fn pointer_name(id: &RowId) -> String {
+    format!("{POINTER_PREFIX}{}", hex::encode(id.as_bytes()))
 }
 
 /// The start of every counter name: one record per conversation, read as one
@@ -88,7 +104,7 @@ mod tests {
     fn the_retention_name_is_outside_the_counters_and_every_conversation() {
         assert_eq!(RETENTION_NAME, "history.v1.retention");
         assert!(!RETENTION_NAME.starts_with(COUNTER_PREFIX));
-        assert!(!RETENTION_NAME.starts_with(&conversation_prefix(&account_a())));
+        assert!(!RETENTION_NAME.starts_with(&conversation_prefix(account_a().as_bytes())));
         assert_ne!(RETENTION_NAME, TOTAL_NAME);
         assert!(
             !RETENTION_NAME
@@ -112,8 +128,8 @@ mod tests {
 
     #[test]
     fn the_names_of_two_accounts_share_no_prefix() {
-        let first = conversation_prefix(&account_a());
-        let second = conversation_prefix(&account_b());
+        let first = conversation_prefix(account_a().as_bytes());
+        let second = conversation_prefix(account_b().as_bytes());
         assert_ne!(first, second);
         assert!(!message_name(&account_b(), 0).starts_with(&first));
         assert_ne!(
@@ -124,9 +140,34 @@ mod tests {
 
     #[test]
     fn no_counter_or_total_name_is_inside_the_prefix_of_a_conversation() {
-        let prefix = conversation_prefix(&account_a());
+        let prefix = conversation_prefix(account_a().as_bytes());
         assert!(!counter_name(account_a().as_bytes()).starts_with(&prefix));
         assert!(!TOTAL_NAME.starts_with(&prefix));
         assert!(!message_name(&account_a(), 0).starts_with(COUNTER_PREFIX));
+    }
+
+    #[test]
+    fn a_pointer_name_is_the_prefix_and_the_32_hex_digits_of_the_id() {
+        let id = RowId::from_bytes([0xAB; 16]);
+        assert_eq!(
+            pointer_name(&id),
+            format!("history.v1.i.{}", "ab".repeat(16))
+        );
+        assert!(pointer_name(&id).starts_with(POINTER_PREFIX));
+    }
+
+    #[test]
+    fn no_pointer_name_is_a_message_a_counter_a_total_or_a_setting() {
+        let name = pointer_name(&RowId::from_bytes([0; 16]));
+        assert!(!name.starts_with(&conversation_prefix(account_a().as_bytes())));
+        assert!(!name.starts_with(COUNTER_PREFIX));
+        assert_ne!(name, TOTAL_NAME);
+        assert_ne!(name, RETENTION_NAME);
+        // A conversation prefix starts with 64 hex digits and a dot: `i` is none of them.
+        assert!(
+            !POINTER_PREFIX
+                .strip_prefix(NAME_PREFIX)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit() || c == 'n'))
+        );
     }
 }

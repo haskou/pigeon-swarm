@@ -11,28 +11,38 @@
 //! 2.6.2, "Pending"): `send` reports it as not delivered, `resend` to the dead card fails, and
 //! `resend` to a live card seals it and the recipient reads it once.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, InboxOutcome, Messenger, NetworkId, NodeRoles, RegistrationId,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ContactCard, DeliveryState, DeviceAccount, InboxOutcome, Messenger, NetworkId, NodeRoles,
+    Profile, RegistrationId,
+    messenger::{MIN_RECEIVE_POLL_INTERVAL, MessageId},
 };
 
 use super::{
-    super::{CommandError, resend},
+    super::{
+        CommandError,
+        messaging::{INBOX_FIRST_NOTE, resend_through},
+        receive, resend,
+    },
     *,
 };
 use crate::args::DialArgs;
 use crate::{
-    args::{NetworkIdBytes, ResendArgs, SendArgs},
+    args::{NetworkIdBytes, ReceiveArgs, ResendArgs, SendArgs},
     input::read_input,
     notice_support::{OneDevice, PASSWORD, account_with_one_device, reopen},
+    notices::NoticeReporter,
 };
 use send_to_a_card::card_of;
 
 /// The network of the fixture's nodes.
-const NETWORK: &[u8] = b"public";
+pub(super) const NETWORK: &[u8] = b"public";
 
 /// How long a read of a mailbox waits for a message that was sent already.
 const WAIT: Duration = Duration::from_secs(30);
@@ -73,13 +83,13 @@ fn card_with_only_dead_nodes(account: &OneDevice) -> ContactCard {
     ContactCard::new(&account_id, &[DEAD_NODE.to_owned()]).unwrap()
 }
 
-fn card_file(folder: &Path, name: &str, card: &ContactCard) -> std::path::PathBuf {
+pub(super) fn card_file(folder: &Path, name: &str, card: &ContactCard) -> std::path::PathBuf {
     let path = folder.join(name);
     pigeon_test_support::files::write(&path, card.encode()).unwrap();
     path
 }
 
-fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
+pub(super) fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
     crate::args::ProfileArgs {
         profile: account.first_profile.clone(),
         password_file: None,
@@ -87,7 +97,11 @@ fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
 }
 
 /// `send` of `message` from `sender` to the card in `card`.
-fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), CommandError> {
+pub(super) fn send_message(
+    sender: &OneDevice,
+    card: &Path,
+    message: &[u8],
+) -> Result<(), CommandError> {
     let args = SendArgs {
         dial: DialArgs::default(),
         profile: profile_args(sender),
@@ -101,15 +115,20 @@ fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), C
     block_on(send_typing_every_started_node(&args, &input, profile))
 }
 
-/// `resend` from `sender` to the card in `card`.
-fn resend_to(sender: &OneDevice, card: &Path) -> Result<(), CommandError> {
-    let args = ResendArgs {
+/// The arguments of a `resend` from `sender` to the card in `card`.
+fn resend_args(sender: &OneDevice, card: &Path) -> ResendArgs {
+    ResendArgs {
         dial: DialArgs::default(),
         profile: profile_args(sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),
         to: card.to_owned(),
-    };
+    }
+}
+
+/// `resend` from `sender` to the card in `card`.
+pub(super) fn resend_to(sender: &OneDevice, card: &Path) -> Result<(), CommandError> {
+    let args = resend_args(sender, card);
     let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
     block_on(resend_typing_every_started_node(&args, &profile))
 }
@@ -174,7 +193,7 @@ fn recipient_accepts(recipient: &OneDevice, sender: &OneDevice) {
             .accept(&mut inbox, &card_of(sender), &network())
             .await
             .unwrap();
-        assert!(accepted.delivered_to_all());
+        assert!(accepted.taken_for_every_device());
     });
 }
 
@@ -318,8 +337,10 @@ fn a_send_that_fails_still_sends_the_queued_copies_of_its_card_first() {
 
     let outcome = send_message(&sender, &live, &too_large);
 
+    // Nothing of the message was committed, so it is the error of its device and not the answer
+    // of a send that holds a message: a script may run the send again with another text.
     assert!(
-        matches!(outcome, Err(CommandError::NotDelivered)),
+        matches!(outcome, Err(CommandError::Sdk(_))),
         "the message is too large to send: {outcome:?}"
     );
     assert_eq!(recipient_reads(&recipient, 1), [b"queued one".to_vec()]);
@@ -397,4 +418,114 @@ fn a_send_to_a_dead_card_of_an_unknown_account_fails_and_keeps_nothing() {
         resend_to(&sender, &dead).is_ok(),
         "nothing is queued for an account the profile holds no contact of"
     );
+}
+
+/// The profile of `account` opened past the wait before a re-seal (72 hours, the default of the
+/// outbox settings).
+fn reopen_past_the_wait(account: &OneDevice) -> Profile {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let clock = ManualClock::at_unix_secs((now + Duration::from_hours(73)).as_secs());
+    let environment = crate::notice_fixture_environment().with_wall_clock(clock.wall_clock());
+    Profile::open_existing_in(&account.first_profile, PASSWORD.as_bytes(), &environment).unwrap()
+}
+
+/// `sender` sends "first" to `recipient` through the `sdk`: the id of the copy.
+fn send_first_with_its_id(sender: &OneDevice, recipient: &OneDevice) -> MessageId {
+    let roles = NodeRoles::choose(std::slice::from_ref(&sender.address)).unwrap();
+    let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
+    let card = card_of(recipient);
+    block_on(async {
+        let messenger = Messenger::new(
+            crate::notice_support::connector(),
+            &profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
+        let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
+        let sent = messenger
+            .send(&mut inbox, &card, &network(), b"first")
+            .await
+            .unwrap();
+        assert!(sent.taken_for_every_device());
+        sent.copies()[0].id
+    })
+}
+
+/// The state of the copy `id` in `profile`.
+fn state_of(profile: &Profile, id: &MessageId) -> Option<DeliveryState> {
+    Messenger::new(
+        crate::notice_support::connector(),
+        profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap()
+    .outbox_state(id)
+    .unwrap()
+}
+
+/// `resend` on `profile`: its outcome and what it wrote to standard error.
+fn resend_noting(args: &ResendArgs, profile: &Profile) -> (Result<(), CommandError>, String) {
+    let mut notes = Vec::new();
+    let outcome = block_on(resend_through(
+        crate::notice_support::connector(),
+        args,
+        profile,
+        &mut notes,
+    ));
+    (outcome, String::from_utf8(notes).unwrap())
+}
+
+#[test]
+fn a_resend_with_an_unread_inbox_ends_nothing_and_says_to_receive_first() {
+    let (sender, recipient) = (account_with_one_device(), account_with_one_device());
+    let folder = tempfile::tempdir().unwrap();
+    let id = send_first_with_its_id(&sender, &recipient);
+    recipient_accepts(&recipient, &sender);
+    sender_takes_the_grant(&sender);
+    // The second text carries the grant of the sender, so the recipient can acknowledge.
+    let to_recipient = card_file(folder.path(), "recipient.card", &card_of(&recipient));
+    send_message(&sender, &to_recipient, b"second").unwrap();
+    assert_eq!(recipient_reads(&recipient, 1), [b"second".to_vec()]);
+    // The recipient acknowledges both texts before it sends its answer, all into the mailbox of
+    // the sender, which nothing reads until `receive` below.
+    let back = card_file(folder.path(), "sender.card", &card_of(&sender));
+    send_message(&recipient, &back, b"the answer").unwrap();
+    let args = resend_args(&sender, &to_recipient);
+    let profile = reopen_past_the_wait(&sender);
+
+    let (outcome, notes) = resend_noting(&args, &profile);
+
+    assert!(outcome.is_ok(), "a waiting copy is no failure: {outcome:?}");
+    assert_eq!(notes, format!("{INBOX_FIRST_NOTE}\n"));
+    assert_eq!(state_of(&profile, &id), Some(DeliveryState::Sent));
+
+    let read = ReceiveArgs {
+        dial: DialArgs::default(),
+        profile: profile_args(&sender),
+        node: vec![sender.address.clone()],
+        network: NetworkIdBytes(NETWORK.to_vec()),
+        card_out: folder.path().join("own.card"),
+        timeout_secs: WAIT.as_secs(),
+        expect_stdin: true,
+        expect_sender: None,
+    };
+    let input = read_input(&b"the answer"[..], false).unwrap();
+    let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+    block_on(receive(&read, &input, &profile, &mut notices)).unwrap();
+    // As the note says: again, until it finds no message.
+    let last = ReceiveArgs {
+        timeout_secs: 1,
+        ..read
+    };
+    let ended = block_on(receive(&last, &input, &profile, &mut notices));
+    assert!(
+        matches!(ended, Err(CommandError::Sdk(SdkError::NothingReceived))),
+        "{ended:?}"
+    );
+    assert_eq!(state_of(&profile, &id), Some(DeliveryState::Acknowledged));
+
+    let (outcome, notes) = resend_noting(&args, &profile);
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(notes, "", "nothing waits any more");
 }

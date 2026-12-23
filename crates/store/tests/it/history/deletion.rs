@@ -28,10 +28,10 @@ fn deleting_a_conversation_of_several_chunks_removes_every_row_and_its_counter()
     let borrowed: Vec<&str> = long.iter().map(String::as_str).collect();
     send_all(database, &account_a(), &borrowed);
     send_all(database, &account_b(), &["b0", "b1", "b2"]);
-    let of_b = rows(database).len() - (long.len() + 1);
+    let of_b = rows(database).len() - (2 * long.len() + 1);
     assert_eq!(
-        of_b, 5,
-        "three messages and a counter of account B, and the total"
+        of_b, 8,
+        "three messages, their three pointers and a counter of account B, and the total"
     );
 
     database
@@ -40,8 +40,8 @@ fn deleting_a_conversation_of_several_chunks_removes_every_row_and_its_counter()
 
     assert_eq!(
         rows(database).len(),
-        5,
-        "only account B's rows and the total are left"
+        8,
+        "only account B's rows, their pointers and the total are left"
     );
     assert!(
         read(database, &account_a(), None, 50)
@@ -146,8 +146,10 @@ fn every_generic_delete_refuses_a_history_name_and_leaves_the_conversation_whole
     let message = format!("history.v1.{hex}.m.{:016x}", 0);
     let counter = format!("history.v1.n.{hex}");
     let total = "history.v1.total".to_owned();
+    let id = read(database, &account, None, 1).unwrap().messages()[0].id();
+    let pointer = format!("history.v1.i.{}", pigeon_crypto::hex::encode(id.as_bytes()));
 
-    for name in [&message, &counter, &total] {
+    for name in [&message, &counter, &total, &pointer] {
         assert_eq!(
             database.delete(name),
             Err(StoreError::ReservedRecordName),

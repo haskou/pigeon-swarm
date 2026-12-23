@@ -41,6 +41,7 @@ mod confirm;
 mod cursor;
 mod handler;
 mod handout;
+mod look;
 mod notice;
 mod open;
 mod prekeys;

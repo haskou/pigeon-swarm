@@ -159,6 +159,7 @@ async fn walk(handle: &Handle, rows: usize) -> Vec<ContactListPage> {
     let mut pages = Vec::new();
     let mut cursor = None;
     loop {
+        assert!(pages.len() < 100, "the walk has no end");
         let page = handle.contact_list(cursor, size(rows)).await.unwrap();
         cursor = page.next_cursor();
         pages.push(page);

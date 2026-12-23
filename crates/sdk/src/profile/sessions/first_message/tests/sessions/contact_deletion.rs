@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The delete of a contact at the profile (ADR 0011 section 2.6.7, "The tombstone"): real profiles,
 //! real sessions, real signed lists, the copies a real seal queued. The contact record, the
-//! sessions, the notices, the cached profile, the correspondent and trust records, the received
+//! sessions, the notices, the cached profile, the correspondent and trust records, the kept nodes, the received
 //! grants, the fan-out record, the copies and the history of the first contact are gone but its
 //! tombstone; a second contact is untouched; a fault inside the transaction leaves every row.
 
@@ -14,6 +14,7 @@ use pigeon_store::{
     contacts::{held_account_of_claim, load_tombstone},
     correspondents,
     error::StoreError,
+    kept_nodes::{self, KeptNodes},
     local_names::LocalName,
     public_profiles,
     received_grants::SenderDeviceAddress,
@@ -29,7 +30,7 @@ use crate::{
 };
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 14] = [
+const FAMILIES: [&str; 15] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
@@ -37,6 +38,7 @@ const FAMILIES: [&str; 14] = [
     "correspondent.v1.",
     "trust.v1.",
     "local-name.v1.",
+    "kept-nodes.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "session.v1.",
@@ -91,6 +93,10 @@ pub(super) async fn hold_everything_of(
     owner
         .profile
         .set_contact_local_name(&account, &LocalName::new("a name of the user").unwrap())
+        .unwrap();
+    let nodes = KeptNodes::new(vec![b"node".to_vec()]).unwrap();
+    database
+        .transaction(|transaction| kept_nodes::set_in(transaction, &account, &nodes))
         .unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
     database.put(&grant, b"grant").unwrap();

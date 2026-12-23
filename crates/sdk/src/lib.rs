@@ -137,10 +137,10 @@ pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
 };
 pub use linking_code::{LinkingCode, LinkingCodeError};
-pub use messaging_target::{AsMessagingTarget, MessagingTarget, TargetProvenance};
+pub use messaging_target::{AsMessagingTarget, KeptNodesChange, MessagingTarget, TargetProvenance};
 pub use messenger::{
-    DeliveryState, DroppedReason, FailedReason, MessageId, Messenger, OutboxCap, QueuedCopyRef,
-    Receiver, ResendReport,
+    CopyOfRow, DeliveryState, DeviceDelivery, DroppedReason, FailedReason, HistoryRowId, MessageId,
+    Messenger, OutboxCap, QueuedCopyRef, Receiver, ResendReport, RowDelivery, ToSendKinds,
 };
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};

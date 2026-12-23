@@ -10,13 +10,18 @@ use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
     contact_list::{ContactListCursor, ContactListPage},
+    conversations::{ConversationListCursor, ConversationPage},
     delivery::{Handed, Ticket},
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
-    limits::{ContactListPageSize, HistoryPageSize, MessageRequestPageSize},
+    limits::{
+        ContactListPageSize, ConversationListPageSize, HistoryPageSize, MessageRequestPageSize,
+        PreviewLength,
+    },
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
     message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    outbox::{ToSendCursor, ToSendPage},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -33,7 +38,8 @@ use crate::{
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
+        AddedContact, DeliveryState, HistoryRowId, MessageId, ResendReport, RotationRunReport,
+        RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -55,6 +61,8 @@ wire_public!(ContactListCursor);
 wire_public!(ContactListPageSize);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
+wire_public!(ConversationListCursor);
+wire_public!(ConversationListPageSize);
 wire_public!(DeletedMessageRequests);
 wire_public!(Duration);
 wire_public!(RetentionSetting);
@@ -64,6 +72,7 @@ wire_public!(HandleName);
 wire_public!(HandleSuffix);
 wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
+wire_public!(HistoryRowId);
 wire_public!(HistoryUsage);
 wire_public!(KnownNode);
 wire_public!(LinkedView);
@@ -81,6 +90,7 @@ wire_public!(OwnDeviceRow);
 wire_public!(OwnProfile);
 wire_public!(PaperSeedCheck);
 wire_public!(PendingRotation);
+wire_public!(PreviewLength);
 wire_public!(ProfileEdit);
 wire_public!(ProvisioningReceipt);
 wire_public!(PublicProfile);
@@ -89,9 +99,11 @@ wire_public!(RecheckSettings);
 wire_public!(ReplyEvent);
 wire_public!(ResendReport);
 wire_public!(RotationRunReport);
+wire_public!(RowDelivery);
 wire_public!(SafetyNumber);
 wire_public!(SendReport);
 wire_public!(StoredNode);
+wire_public!(ToSendCursor);
 wire_public!(TransportError);
 wire_public!(UsernameOutcome);
 wire_public!(UsernameStatus);
@@ -100,10 +112,12 @@ wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
 // message, the two secrets of the linking commands, the number a user typed, the seed a user
-// typed, the contacts of the user (a page of the contact list), the names the user gave them and
-// the strangers that wrote to the user (a page of the message requests). None has `Debug` or
+// typed, the contacts of the user (a page of the contact list), the names the user gave them, the
+// contacts with a part of their newest message (a page of the conversation list) and the
+// strangers that wrote to the user (a page of the message requests). None has `Debug` or
 // `Display`, which `wire_secret!` asserts.
 wire_secret!(ContactListPage);
+wire_secret!(ConversationPage);
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(HistoryPage);
@@ -113,5 +127,6 @@ wire_secret!(LocalContactName);
 wire_secret!(MessageRequestPage);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
+wire_secret!(ToSendPage);
 wire_secret!(TypedSafetyNumber);
 wire_secret!(TypedSeed);

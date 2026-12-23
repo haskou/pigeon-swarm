@@ -137,7 +137,9 @@ unlock it and try again`: nothing is written and nothing is changed. With
 before they read the password and, only when the key store is there but cannot
 answer, make the profile on tier T2 instead of stopping; a key store that
 answers is still used, so the flag never lowers a profile on a machine whose
-store works. A missing
+store works. On macOS a key store that refuses this build says so: open the
+profile with the build that made it. The line is `The key store refused this build;
+a profile opens with the build that made it, so keep its files as they are`. A missing
 item or locator is key loss, with `The device key is unavailable; restore from
 your seed`. No failure deletes or rewrites a file or an item of the store.
 
@@ -419,6 +421,15 @@ pigeon-cli: The key store is not available right now; unlock it and try again
   is changed and the profile does not fall back to the password alone. What you
   do: unlock the keyring, or log in to the desktop session, and run the command
   again.
+
+```text
+pigeon-cli: cannot open the profile: the key store is not available right now
+pigeon-cli: The key store refused this build; a profile opens with the build that made it, so keep its files as they are
+```
+
+- **The key store refuses this build** (macOS). Another build stored the key, and
+  the system gives it to that build only. Nothing is changed. What you do: open
+  the profile with the build that made it, and keep its files together.
 - **No terminal prompt.** `unlock`, `send`, `receive`, `add-contact`, `verify`,
   `reconfirm` and `answer-change` refuse a password on a terminal. What you do:
   use `--password-file`, or pipe the password:
@@ -1147,7 +1158,8 @@ the same way, with exit code 1 and `the password or the device key is wrong`,
 because the two are not told apart. A key store that cannot answer now (a locked
 keyring) ends with `The key store is not available right now; unlock it and try
 again`, and one that lost the item with `The device key is unavailable; restore
-from your seed`. No failure changes a file or an item of the key store.
+from your seed`. On macOS a key store that refuses this build says so: open the
+profile with the build that made it. No failure changes a file or an item of the key store.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- unlock --profile alice.db
@@ -1329,7 +1341,9 @@ the message to every active device of the account on the card. A device whose
 grant this device holds gets the message in the mailbox it granted (spec
 §4.5.5); every other device gets it in its intro queue (spec §4.5.8). When a
 device could not be reached, `send` exits with code 1 and the reason `the
-message was not delivered to every device of the recipient`. The card of the
+message was not taken by a node for every device of the recipient`. A node
+taking a copy is all `send` knows: only the acknowledgement of a device (see
+[`receive`](#receive)) means that the device has the message. The card of the
 recipient names its mailbox node first (the only node `send` writes a `Put` to,
 because the recipient issued the card; ADR 0021 section 2.16)
 and its intro nodes after it (where `send` asks for the directory, the bundle and
@@ -1349,9 +1363,27 @@ instead, and the send's own error and exit code stay as they are.
 
 A text for a contact the profile holds, whose keys no node of the card could
 give, is kept in the profile and not sent: `send` exits with code 1 and the
-reason `the message was not delivered to every device of the recipient`, the text
-is shown as queued, and a later `resend` or `send` to the same card seals it
-once a node answers.
+reason `the message was not taken by a node for every device of the recipient`,
+the text is shown as queued, and a later `resend` or `send` to the same card
+seals it once a node answers.
+
+When the list of devices that a node serves for the recipient has no active
+device (every device was revoked), `send` exits with code 1 and the reason `the
+recipient has no active device`. The list it fetched is kept, so the
+revocation is learned, and nothing else is written: no history row, no copy, no
+kept text.
+
+Two kinds of exit 1 tell a script what to do. With the reason `the message was
+not taken by a node for every device of the recipient` the message is in the
+profile: at least one copy is committed (queued, kept, taken by a node or
+ended) and the log says what each device got. Run `resend`, and never run
+`send` again with the same text, which would reach a device that took its copy
+twice. A copy that could not be committed after an earlier one (the
+conversation was deleted in between) is logged as `failed` for its device and
+has no row; the delete ended the committed copies, so nothing is sent twice.
+With any other reason (a cap of the outbox, no active device, a history that is
+full, a transport failure with the identity of the contact marked changed, an
+unreadable card) nothing was committed and `send` may be run again.
 
 Every text `send` accepts is also written to the local history of the contact
 (see [The local history](#the-local-history)). When it would pass a bound of the
@@ -1390,9 +1422,34 @@ and nothing else. The log (standard error) says in counts how many copies a node
 took (`sent`), how many are still queued (`still_queued`), how many ended as
 failed (`failed`) and how many were dropped because their device key was revoked
 or the contact is gone (`dropped`); it names no account, device or message. The
-command exits with code 1 while a copy is still queued, with the reason `a
-queued copy was not delivered; it stays queued and can be sent again`, and with
-code 0 when none is.
+log also says what is left, read from the rows of the profile after the run:
+`to_send` is the number of copies and kept texts still to send and `awaiting_ack`
+the number of copies a node took that no device acknowledged yet. A copy of an
+address that waits after a failed attempt counts in `to_send` and not in
+`still_queued`, because the run did not try it. The command exits with code 1
+while a copy or a kept text is left to send, with the reason `a copy or a kept
+text is left to send; it stays in the profile and can be sent again`, and with
+code 0 when none is; a copy that only awaits an acknowledgement does not fail
+it. A text that a closed send gate holds (the identity of the contact is marked
+changed and you verified it: reconfirm it) and a copy bound to another network
+stay left, whatever the time of the next attempt. A new run of the command after the profile is reopened reads the same
+numbers from the rows alone.
+
+A copy that a node took and no device acknowledged in time is sealed again once,
+or ends as failed, only after your own mailbox was read to empty, because the
+acknowledgement may wait there. `resend` looks into that mailbox but opens
+nothing in it, so no message is lost. While something in it is unread, or the
+mailbox node does not answer, the copy stays as it is: `waiting_for_inbox` in
+the log counts these copies, and standard error has the line
+
+```text
+note: the acknowledgement of a sent message may wait in the inbox; run `receive` until it finds no message, then `resend` again
+```
+
+`receive` ends after one message, so repeat it until it ends at its time limit
+with no message, then run `resend`. The same line appears when the mailbox node
+does not answer, or when the profile has a mailbox in another network; `receive`
+does not help there. The exit code does not change.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- resend --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card

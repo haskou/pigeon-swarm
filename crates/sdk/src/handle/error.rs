@@ -92,6 +92,18 @@ pub enum HandleError {
     /// skip a contact or give one twice. No row was given. Read the first page again.
     #[error("the contact list changed since the cursor was given")]
     ContactListChanged,
+    /// The list of the contacts that have something to send changed since the page that gave the
+    /// cursor (a copy was sent or queued, a contact was added), or another handle gave the cursor:
+    /// its position would skip a contact or give one twice. No row was given. Read the first
+    /// page again.
+    #[error("the list of contacts to send changed since the cursor was given")]
+    ToSendChanged,
+    /// The order of the list of conversations changed since the page that gave the cursor (a
+    /// message moved a conversation to the top, a conversation or a contact was deleted, a request
+    /// was accepted), or another handle gave the cursor: its position would skip a conversation or
+    /// give one twice. No row was given. Read the first page again.
+    #[error("the list of conversations changed since the cursor was given")]
+    ConversationListChanged,
     /// The order of the list of message requests changed since the page that gave the cursor (a
     /// request arrived, was accepted, deleted or evicted), or another handle gave the cursor: its
     /// position would skip a request or give one twice. No row was given. Read the first page
@@ -102,6 +114,10 @@ pub enum HandleError {
     /// record of it does not read back. Nothing was removed.
     #[error(transparent)]
     DeleteRequest(#[from] DeleteRequestError),
+    /// The setting that refuses the first messages of strangers does not read back. Until it is
+    /// set again it counts as on: this device drops those messages.
+    #[error("the setting that refuses strangers is damaged and counts as on until it is set")]
+    StrangerSettingDamaged,
     /// The history rows of the conversation are not in the shape the store keeps them in: a page
     /// that reaches the damage is refused until the conversation is deleted (a page that stops
     /// before it is still read).

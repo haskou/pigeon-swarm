@@ -14,10 +14,12 @@ use crate::{
     error::SdkError,
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
+        ConversationListCursor, ConversationListPageSize, ConversationPage, ConversationRow,
         DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
         LinkingCodeText, LocalContactName, MessageRequestCursor, MessageRequestPage,
-        MessageRequestPageSize, MessageRequestRow, OutgoingText, PaperSeedCheck, TypedSafetyNumber,
-        TypedSafetyNumberError, TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
+        MessageRequestPageSize, MessageRequestRow, OutgoingText, PaperSeedCheck, PreviewLength,
+        TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
     profile::HistoryUsage,
@@ -237,4 +239,28 @@ fn the_answer_of_a_contact_delete_is_public_data_with_debug_and_no_serde() {
     assert!(implements!(HandleError: Debug));
     assert!(!implements!(HandleError: Serialize));
     assert!(!implements!(HandleError: DeserializeOwned));
+}
+
+#[test]
+fn a_conversation_page_and_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ConversationPage: Debug));
+    assert!(!implements!(ConversationPage: Display));
+    assert!(!implements!(ConversationPage: Clone));
+    assert!(!implements!(ConversationPage: Serialize));
+    assert!(!implements!(ConversationPage: DeserializeOwned));
+    assert!(!implements!(ConversationRow: Debug));
+    assert!(!implements!(ConversationRow: Display));
+    assert!(!implements!(ConversationRow: Clone));
+    assert!(!implements!(ConversationRow: Serialize));
+    assert!(!implements!(ConversationRow: DeserializeOwned));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_preview_length_of_the_conversations_are_public_data() {
+    assert!(implements!(ConversationListCursor: Debug));
+    assert!(!implements!(ConversationListCursor: Serialize));
+    assert!(implements!(ConversationListPageSize: Debug));
+    assert!(!implements!(ConversationListPageSize: Serialize));
+    assert!(implements!(PreviewLength: Debug));
+    assert!(!implements!(PreviewLength: Serialize));
 }

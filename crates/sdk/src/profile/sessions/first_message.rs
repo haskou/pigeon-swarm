@@ -13,7 +13,8 @@
 //! (`established.rs`, step 2) and the transaction of step 6 (`store.rs`); the
 //! claimed account of step 1 is read in `open_once`. The contact branch is
 //! `contact.rs` (acceptance of the attached records, `commit.rs`); the own
-//! branch is `own_account.rs`.
+//! branch is `own_account.rs`. The setting that refuses strangers is asked
+//! before any of them (`strangers.rs`).
 
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ mod list_due;
 mod own_account;
 mod received;
 mod store;
+mod strangers;
 
 pub use error::ReceiveError;
 use error::contention;
@@ -214,6 +216,7 @@ impl ProfileInbox<'_> {
         // up: the own account has its own branch, and a foreign claim under
         // the own key is refused here (spec section 3.11.3 step 1).
         let branch = route::route(account, &claimed)?;
+        self.refuse_stranger(branch, &claimed.account_id)?;
         let starts_session = Inbox::starts_session(blob)?;
         // A session-starting blob is opened on the held set as the store has it
         // now (ADR 0014 section 2.6.1): a key another handle added opens, and one

@@ -58,8 +58,8 @@
 # that every package, binary and module a filter names exists, and the
 # dev-dependency that compiles the runtime group holder in.
 # A test is in one group only (the first override that matches wins), so a
-# test that is both goes to `nested-cargo`, the stricter group; the order of
-# the two overrides below is that rule. Nothing is skipped and no retry is
+# test that is both goes to `nested-cargo`, the stricter group: its override
+# stands before that of `argon2-heavy`. Nothing is skipped and no retry is
 # added.
 # Merged test binaries. A per-crate test merge turns the integration binaries
 # of a crate into the modules of one `tests/it/main.rs` binary named `it`; the
@@ -109,12 +109,15 @@
 # - `f06_link_device` 45 s (one test; in the group already, for its nested `cargo`);
 # - the `it` modules `f29_*`, `f30_*` and `f31_*` 11 s to 14 s (the whole `it`
 #   binary: 39 s).
-# Only `f07_revoke_device` is over 60 s, so it joined the `nested-cargo` override
-# beside `f06_link_device`: it takes the 60 s x 12 bound, and the group lets its
-# tests start one at a time instead of racing. It starts no nested `cargo` itself.
-# `tools/dev/nextest-groups-check.py` pins both values and is a closed
+# Only `f07_revoke_device` is over 60 s, so it takes the 60 s x 12 bound too, and
+# its tests start one at a time instead of racing. It starts no nested `cargo`, so
+# it has a group of its own, `revoke-flow` (max-threads 1): inside `nested-cargo`
+# it was about 50 s of the serial queue that sets the length of the test pass of a
+# gate run. The runtime holder of the Argon2 groups does not name `revoke-flow`:
+# its tests derive at the test cost, and one at the production cost fails there.
+# `tools/dev/nextest-groups-check.py` pins these values and is a closed
 # allowlist for time bounds and retries: the only keys that set one are the
-# default `slow-timeout` and the `slow-timeout` of the `nested-cargo` override;
+# default `slow-timeout` and that of the `revoke-flow` and `nested-cargo` overrides;
 # an override without a group, a longer `slow-timeout` or a `retries` anywhere
 # else, and any such key in another profile, fail the check. A test that really
 # needs more time is a change to the checker (its values, its allowlist and its
@@ -152,6 +155,7 @@
 # `nested-cargo`.
 [test-groups]
 cli-kdf = { max-threads = 2 }
+revoke-flow = { max-threads = 1 }
 nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 6 }
 
@@ -170,6 +174,11 @@ filter = "package(pigeon-cli) & binary(notices)"
 test-group = "cli-kdf"
 
 [[profile.default.overrides]]
+filter = "package(pigeon-libp2p-client) & binary(f07_revoke_device)"
+test-group = "revoke-flow"
+slow-timeout = { period = "60s", terminate-after = 12 }
+
+[[profile.default.overrides]]
 filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui) | binary(doctest_boundary)))
 | (package(pigeon-keys) & binary(it) & test(/^keys_digest::/))
@@ -178,7 +187,7 @@ filter = """
 | (package(pigeon-store) & binary(key_files_ui))
 | (package(pigeon-store) & binary(store_charter_ui))
 | (package(pigeon-directory) & binary(directory_charter_ui))
-| (package(pigeon-node) & binary(linking_gate_ui))
+| (package(pigeon-node) & (binary(linking_gate_ui) | binary(clippy_key_bans)))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
 | (package(pigeon-fsio) & binary(purpose_types_ui))
 | (package(pigeon-secret-bus) & binary(checked_stream_ui))
@@ -186,7 +195,7 @@ filter = """
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & binary(linking_state_ui))
 | (package(pigeon-key-protection) & binary(handle_ui))
-| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(f07_revoke_device) | binary(permits_ui)))
+| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 | (package(pigeon-client) & binary(source_rules))
 """

@@ -3,10 +3,11 @@
 //! candidate until the store runs on a Mac).
 //!
 //! Pure: it reads a status code of the Security framework, a probe of the keychain file and the
-//! lock state read before a call, never a value. Every method has its own table; a status it
-//! does not list is `Temporary(Unclassified)`, never key loss and never `Absent`, and
-//! `errSecMissingEntitlement` (the data-protection keychain was reached, which the adapter never
-//! asks for) is `Temporary(AdapterFault)` in every table.
+//! lock state read before a call, never a value. The check of the program's signature has its own
+//! table ([`apple_issued`]). Every method has its own table; a status it does not list is
+//! `Temporary(Unclassified)`, never key loss and never `Absent`, and `errSecMissingEntitlement`
+//! (the data-protection keychain was reached, which the adapter never asks for) is
+//! `Temporary(AdapterFault)` in every table.
 
 use crate::keystore::{Availability, FactorSourceError, TemporaryReason};
 
@@ -26,13 +27,17 @@ pub(super) const NO_ACCESS_FOR_ITEM: i32 = -25243;
 pub(super) const NO_SUCH_KEYCHAIN: i32 = -25294;
 /// `errSecInvalidKeychain`.
 pub(super) const INVALID_KEYCHAIN: i32 = -25295;
+/// `errSecCSReqFailed`: the signature of the program does not meet the requirement.
+pub(super) const REQUIREMENT_FAILED: i32 = -67050;
+/// `errSecCSUnsigned`: the program has no signature.
+pub(super) const UNSIGNED: i32 = -67062;
 /// `errSecMissingEntitlement`: the data-protection keychain was reached.
 pub(super) const MISSING_ENTITLEMENT: i32 = -34018;
 
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const PERMISSION_DENIED: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::PermissionDenied);
-const SERVICE_UNAVAILABLE: FactorSourceError =
+pub(super) const SERVICE_UNAVAILABLE: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceUnavailable);
 const SERVICE_INTERRUPTED: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
@@ -96,6 +101,8 @@ pub(super) enum Method {
 /// What `available` found before or at the status read of the pinned keychain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Probe {
+    /// This program has no Apple-issued signature.
+    NotAppleIssued,
     /// The pinned keychain file is not there (`ENOENT`).
     NoFile,
     /// The password entry of the effective uid or its home could not be read.
@@ -117,13 +124,32 @@ pub(super) enum Probe {
     },
 }
 
-/// The answer of `available` (ADR 0008 section 2.3 rule 3): only the missing file is
-/// [`Availability::Absent`], since a first-run `Absent` sets up T2 for good; a store that was
-/// there but cannot be read is temporary.
+/// Whether the check of the program's own signature proved an Apple-issued one
+/// (ADR 0008 section 2.3 rule 3). Only a success is `true`, and only the two statuses that prove
+/// another signer or no signature are `false`; a check without a verdict is an error, whatever
+/// the tables of the keychain calls say of its status.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(super) const fn apple_issued(check: Result<(), CallFailure>) -> Result<bool, CallFailure> {
+    match check {
+        Ok(()) => Ok(true),
+        Err(CallFailure::Status(REQUIREMENT_FAILED | UNSIGNED)) => Ok(false),
+        Err(
+            CallFailure::Status(_)
+            | CallFailure::Malformed
+            | CallFailure::Bound
+            | CallFailure::NoWorker
+            | CallFailure::Answered(_),
+        ) => Err(CallFailure::UNCLASSIFIED),
+    }
+}
+
+/// The answer of `available` (ADR 0008 section 2.3 rule 3): only a program without an
+/// Apple-issued signature and a missing file are [`Availability::Absent`], since a first-run `Absent`
+/// sets up T2 for good; a store that was there but cannot be read is temporary.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(super) fn availability_of(probe: Probe) -> Availability {
     let reason = match probe {
-        Probe::NoFile => return Availability::Absent,
+        Probe::NotAppleIssued | Probe::NoFile => return Availability::Absent,
         Probe::State {
             unlocked: true,
             readable: true,
@@ -161,9 +187,8 @@ pub(super) const fn store_error_of(failure: CallFailure, method: Method) -> Fact
             INTERACTION_NOT_ALLOWED | AUTH_FAILED | NO_ACCESS_FOR_ITEM,
         ) => STORE_LOCKED,
         (Method::Create, AUTH_FAILED | NO_ACCESS_FOR_ITEM)
-        | (Method::Read(LockState::Unlocked), INTERACTION_NOT_ALLOWED)
         | (
-            Method::Remove(LockState::Unlocked),
+            Method::Read(LockState::Unlocked) | Method::Remove(LockState::Unlocked),
             INTERACTION_NOT_ALLOWED | AUTH_FAILED | NO_ACCESS_FOR_ITEM,
         ) => PERMISSION_DENIED,
         _ => common_error_of(failure),

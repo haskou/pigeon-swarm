@@ -16,7 +16,7 @@
 
 use std::time::Duration;
 
-use super::settings::OutboxSettings;
+use super::{settings::OutboxSettings, state::Round};
 use crate::time::duration_ms;
 
 /// The shortest wait between two attempts on one address, and the lowest first
@@ -74,6 +74,32 @@ impl OutboxSettings {
             return true;
         }
         now.saturating_sub(sent_at) >= self.reseal_wait().as_secs()
+    }
+
+    /// The time in unix milliseconds at which a copy a node took at `sent_at` (unix seconds) may
+    /// be sealed again: the end of its `reseal_wait`, or `now_ms` when
+    /// [`OutboxSettings::is_reseal_due`] says the wait is over (it also counts as over for a
+    /// sent time beyond the clock). The one place that turns the wait into a time.
+    #[must_use]
+    pub fn reseal_due_ms(&self, sent_at: u64, now_ms: u64) -> u64 {
+        if self.is_reseal_due(sent_at, now_ms / 1000) {
+            return now_ms;
+        }
+        sent_at
+            .saturating_mul(1000)
+            .saturating_add(duration_ms(self.reseal_wait()))
+    }
+
+    /// Whether a copy of `round` that a node took at `sent_at` (unix seconds) may still be sealed
+    /// again at `now`: it is in its first round and under the age limit
+    /// ([`OutboxSettings::is_expired`]). Only such a copy still needs the history row of its text.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn may_seal_again(&self, round: Round, sent_at: u64, now: u64) -> bool {
+        match round {
+            Round::First => !self.is_expired(sent_at, now),
+            Round::Reseal => false,
+        }
     }
 
     /// Whether a text written at `written_at` (unix seconds) is older at `now` than any of its

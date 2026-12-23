@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contact records and their tombstones, the notices of removed contact devices, the accepted
-//! correspondents, the contact trust and the local names of contacts.
+//! correspondents, the contact trust, the local names of contacts and the nodes kept with them.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no key, record content or path.
@@ -85,4 +85,10 @@ pub enum ContactError {
     /// it.
     #[error("the stored local name of a contact is malformed")]
     LocalNameMalformed,
+    /// The nodes kept with a contact are not what the store writes (format, count, lengths,
+    /// trailing bytes), or an address is not a canonical node address or names a node twice.
+    /// Never read as "no kept nodes"; an add or the delete of the contact replaces or removes
+    /// them.
+    #[error("the stored nodes of a contact are malformed")]
+    KeptNodesMalformed,
 }

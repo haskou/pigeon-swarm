@@ -452,7 +452,7 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
         .accept(&mut bob_device.inbox, &alice_device.card, &network())
         .await
         .unwrap();
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     alice_device.next_control().await;
     alice.verifies(&bob);
     // Alice holds a session with Bob, so a send asks no node for his records:

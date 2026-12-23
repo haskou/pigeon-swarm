@@ -138,8 +138,9 @@ pub enum Command {
     /// Contacts no node and changes nothing. The password is the first line of
     /// standard input, or the first line of `--password-file`. A wrong password
     /// and a wrong factor give one refusal; a key store that cannot answer now
-    /// says to unlock it and try again, and one that lost the key says to restore
-    /// from the seed.
+    /// says to unlock it and try again, a key store that refuses this build says
+    /// so: open the profile with the build that made it, and one that lost the key
+    /// says to restore from the seed.
     Unlock(UnlockArgs),
     /// Change the local password of the profile.
     ///

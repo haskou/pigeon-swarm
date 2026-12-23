@@ -51,6 +51,7 @@ fn send(database: &Database, account: &AccountId, count: u64) {
                     account,
                     number,
                     format!("m{number}").as_bytes(),
+                    &pigeon_store::history::SentRow::to_one_device(),
                 )?;
             }
             Ok::<(), StoreError>(())
@@ -61,14 +62,18 @@ fn send(database: &Database, account: &AccountId, count: u64) {
 /// One chunk of the prune of `account`, in a transaction of its own.
 fn chunk(database: &Database, account: &AccountId) -> PruneStep {
     database
-        .transaction(|transaction| history::prune_chunk_in(transaction, account))
+        .transaction(|transaction| {
+            history::prune_chunk_in(transaction, account, &OutboxSettings::default(), NOW)
+        })
         .unwrap()
 }
 
 /// Chunks of `account` until one deletes nothing: every step taken, the last one included.
 fn prune(database: &Database, account: &AccountId) -> Vec<PruneStep> {
+    let most = rows_in(database, account);
     let mut steps = Vec::new();
     loop {
+        assert!(steps.len() as u64 <= most, "a chunk deleted nothing");
         let step = chunk(database, account);
         steps.push(step);
         if !matches!(step, PruneStep::Pruned { .. }) {
@@ -377,6 +382,7 @@ fn no_index_is_used_again_after_a_prune() {
                 &account_a(),
                 9,
                 b"after",
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
         .unwrap();
@@ -429,7 +435,7 @@ fn a_delete_after_a_prune_removes_every_row_the_counter_and_the_total_and_restar
 }
 
 #[test]
-fn the_counter_is_in_the_25_byte_form_and_the_total_in_the_17_byte_form_after_a_prune() {
+fn the_counter_is_in_the_65_byte_form_and_the_total_in_the_17_byte_form_after_a_prune() {
     let profile = Profile::new();
     let database = &profile.database;
     send(database, &account_a(), 150);
@@ -441,16 +447,22 @@ fn the_counter_is_in_the_25_byte_form_and_the_total_in_the_17_byte_form_after_a_
     let counter = value_of(&format!("history.v1.n.{hex}"));
     let total = value_of("history.v1.total");
 
-    assert_eq!(counter.len(), 25);
+    assert_eq!(counter.len(), 65);
     assert_eq!(counter[0], 0x02);
     assert_eq!(counter[1..9], 50_u64.to_be_bytes(), "low");
     assert_eq!(counter[9..17], 150_u64.to_be_bytes(), "next");
+    assert_eq!(
+        counter[25..33],
+        149_u64.to_be_bytes(),
+        "the time of the newest row, which the prune does not move"
+    );
+    assert_eq!(counter[33..], *account_a().as_bytes(), "the account");
     assert_eq!(total.len(), 17);
     assert_eq!(total[0], 0x01);
     assert_eq!(total[1..9], 100_u64.to_be_bytes(), "the rows kept");
     assert_eq!(
         total[9..],
-        counter[17..],
+        counter[17..25],
         "one conversation: the same bytes"
     );
 }

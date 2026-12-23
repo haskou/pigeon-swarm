@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Security framework functions and constants this crate may call, declared here and
-//! nowhere else (ADR 0004 section 15; spec section 3.15.5, Foreign calls): exactly twelve
-//! functions and the nine `kSec` constants the queries and the access list name. A Security
-//! function that is not declared here cannot be called, so the list is closed by construction.
+//! nowhere else (ADR 0004 section 15; spec section 3.15.5, Foreign calls): exactly fifteen
+//! functions, twelve of the keychain and three that read the signature of the running program,
+//! and the nine `kSec` constants the queries and the access list name. A Security function that
+//! is not declared here cannot be called, so the list is closed by construction.
 //!
 //! Each signature is the one of the macOS SDK headers (`SecKeychain.h`, `SecKeychainItem.h`,
-//! `SecItem.h`, `SecAccess.h`, `SecACL.h`, `SecBase.h`). Not declared on purpose: every call
-//! that writes a stored value other than `SecKeychainItemCreateFromContent`, every key, random,
-//! trust or TLS call, `kSecReturnData`, `kSecValueData` and `kSecUseDataProtectionKeychain`.
+//! `SecItem.h`, `SecAccess.h`, `SecACL.h`, `SecCode.h`, `SecRequirement.h`, `SecBase.h`). Not
+//! declared on purpose: every call that writes a stored value other than
+//! `SecKeychainItemCreateFromContent`, every key, random, trust or TLS call, `kSecReturnData`,
+//! `kSecValueData` and `kSecUseDataProtectionKeychain`.
 
 use std::ffi::{c_char, c_void};
 
@@ -42,6 +44,18 @@ pub(super) struct OpaqueAcl {
     _private: [u8; 0],
 }
 
+/// The object behind a `SecCodeRef`.
+#[repr(C)]
+pub(super) struct OpaqueCode {
+    _private: [u8; 0],
+}
+
+/// The object behind a `SecRequirementRef`.
+#[repr(C)]
+pub(super) struct OpaqueRequirement {
+    _private: [u8; 0],
+}
+
 /// `SecKeychainAttribute` (`SecBase.h`): one tagged attribute of an item.
 #[repr(C)]
 pub(super) struct KeychainAttribute {
@@ -67,6 +81,8 @@ pub(super) const ACCOUNT_ATTRIBUTE: u32 = 0x6163_6374;
 pub(super) const LABEL_ATTRIBUTE: u32 = 0x6c61_626c;
 /// A `SecKeychainPromptSelector` with no flag: no prompt of any kind.
 pub(super) const NO_PROMPT: u16 = 0;
+/// `kSecCSDefaultFlags`: the default checks of a code object, with no network call asked for.
+pub(super) const NO_CODE_SIGNING_FLAG: u32 = 0;
 /// `errSecSuccess`.
 pub(super) const SUCCESS: OSStatus = 0;
 
@@ -121,6 +137,17 @@ unsafe extern "C" {
         application_list: CFArrayRef,
         description: CFStringRef,
         prompt_selector: u16,
+    ) -> OSStatus;
+    pub(super) fn SecCodeCopySelf(flags: u32, own_code: *mut *mut OpaqueCode) -> OSStatus;
+    pub(super) fn SecRequirementCreateWithString(
+        text: CFStringRef,
+        flags: u32,
+        requirement: *mut *mut OpaqueRequirement,
+    ) -> OSStatus;
+    pub(super) fn SecCodeCheckValidity(
+        code: *mut OpaqueCode,
+        flags: u32,
+        requirement: *mut OpaqueRequirement,
     ) -> OSStatus;
 
     #[link_name = "kSecClass"]

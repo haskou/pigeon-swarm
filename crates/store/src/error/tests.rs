@@ -108,6 +108,10 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
         StoreError::MessageRequest(MessageRequestError::NotARequest).to_string(),
         "the account has no message request"
     );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed).to_string(),
+        "the setting that refuses strangers is malformed"
+    );
 }
 
 #[test]

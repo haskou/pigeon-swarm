@@ -14,20 +14,28 @@
 //! The rules that decide (the room, the victim, the limits) are `pigeon_core::message_requests`;
 //! the removal of an evicted request is `evict.rs`, which takes the token of that module. The
 //! seen base keys of a request go only with an eviction, the rows its list names; a delete of the
-//! contact removes the list and keeps them (`contact_removal.rs`).
+//! contact removes the list and keeps them (`contact_removal.rs`). The setting that refuses the
+//! first messages of strangers is a record of the family too, and no head: `setting.rs`.
 
 mod codec;
 mod evict;
 mod listing;
 mod names;
 mod remove;
+mod setting;
 
 use pigeon_core::message_requests::{AccountBytes, HeadRead};
 
 pub use self::codec::{HEAD_LEN, RequestHead};
 pub use self::evict::evict_in;
-pub use self::listing::{ListedRequest, RequestListing, listing_in};
+pub use self::listing::{ListedRequest, RequestListing, listing_in, open_accounts_in};
 pub use self::remove::{DeletedRequests, delete_all_in, delete_in};
+#[cfg(any(test, feature = "test-support"))]
+pub use self::setting::plant_stranger_setting_for_a_test;
+pub use self::setting::{
+    receive_refuses_strangers, receive_refuses_strangers_in, refuses_strangers,
+    set_refuses_strangers_in,
+};
 use crate::database::{RawRecords, Transaction};
 use crate::error::{MessageRequestError, StoreError};
 
@@ -119,4 +127,4 @@ pub(crate) fn remove_head_in(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The message requests through the owned handle: the accounts that wrote a first message and that
 //! the user did not accept, apart from the contacts, newest first and read page by page, and the
-//! delete of one request or of all of them (ADR 0021 section 2.7, ADR 0028 section 2.9).
+//! delete of one request or of all of them (ADR 0021 section 2.7, ADR 0028 section 2.9), and the
+//! setting that refuses the first messages of strangers (ADR 0021 section 2.7.1).
 //!
 //! The types are the sdk's own. A page names strangers, so it is classed secret: no `Debug`,
 //! `Display`, `Clone` or `Serialize`, and no log line prints it. It holds no message text: what a
@@ -272,8 +273,9 @@ impl Handle {
     /// request. A later message of the session this call removed depends on that session: a
     /// ratchet message finds no session and is refused with nothing stored, a text on a session of
     /// a one-time prekey fails on the spent prekey, and a text on a last-resort session whose
-    /// sender has had no reply starts the session again and makes a new request. The deletion is not synchronised to the other devices of the user,
-    /// which keep their own copy of the request until they delete it too.
+    /// sender has had no reply starts the session again and makes a new request. The deletion is
+    /// not synchronised to the other devices of the user, which keep their own copy of the request
+    /// until they delete it too.
     ///
     /// # Errors
     /// The future gives [`HandleError::DeleteRequest`] with [`DeleteRequestError::NotARequest`]
@@ -308,5 +310,44 @@ impl Handle {
         &self,
     ) -> impl Future<Output = Result<DeletedMessageRequests, HandleError>> + Send + use<> {
         self.call(|reply| Command::DeleteAllMessageRequests { reply })
+    }
+
+    /// Whether this device refuses the first messages of strangers. Off unless
+    /// [`Handle::set_refuse_strangers`] turned it on.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::StrangerSettingDamaged`] for a record that does not read
+    /// back: the setting then counts as on until it is set again. [`HandleError::Sdk`] when the
+    /// database fails.
+    pub fn refuses_strangers(
+        &self,
+    ) -> impl Future<Output = Result<bool, HandleError>> + Send + use<> {
+        self.call(|reply| Command::RefusesStrangers { reply })
+    }
+
+    /// Turns the refusal of the first messages of strangers on or off. While it is on, a message
+    /// of an account that is neither a contact nor an open request of this device is dropped: it is
+    /// never decrypted, leaves nothing in the profile and cannot be read later. An account the
+    /// user added, looked up or accepted on this device, an account carried from the device that
+    /// linked this one and the other devices of the user still get through. The requests in the
+    /// list stay until the user accepts or deletes them.
+    ///
+    /// **What it does not do.** It holds for this device alone: the other devices of the user keep
+    /// their own setting, and an account accepted on one of them only is a stranger here. The node
+    /// still stores the messages until this device reads them, and they still use up the hourly
+    /// limits of the queue of this device. The sender is told nothing, but the node can tell a
+    /// dropped message from an opened one (ADR 0021 section 4). It does not block a contact.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] when the database fails; the setting is as before
+    /// then.
+    pub fn set_refuse_strangers(
+        &self,
+        refuse: bool,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::SetRefuseStrangers {
+            refuse: Slot::new(refuse),
+            reply,
+        })
     }
 }

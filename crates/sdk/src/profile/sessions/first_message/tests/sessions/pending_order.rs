@@ -236,6 +236,7 @@ async fn texts_kept_behind_a_queued_copy_go_after_it_and_in_the_order_they_were_
     let mut order = Vec::new();
     while let Some(head) = alice.profile.queue_head(&address).unwrap() {
         order.push(*head.id());
+        assert!(order.len() <= 3, "an ended copy leaves the queue");
         alice
             .profile
             .end_queued_copy(&device, head.id(), Trigger::NodeAccepted)
@@ -383,7 +384,7 @@ async fn a_bound_met_in_the_transaction_of_the_keep_keeps_nothing_and_writes_no_
 }
 
 #[tokio::test]
-async fn a_second_device_kept_as_pending_adds_no_history_charge() {
+async fn a_second_device_kept_as_pending_adds_only_its_entry_of_the_pointer_to_the_charge() {
     let clock = start();
     let (alice_one, bob_one, node_one) = parties(&clock).await;
     let mut single = Kept::stored(&alice_one, &bob_one, node_one, clock.clone()).await;
@@ -406,7 +407,11 @@ async fn a_second_device_kept_as_pending_adds_no_history_charge() {
         .history_usage(&bob.account_id())
         .unwrap()
         .conversation_charged();
-    assert_eq!(charged, charged_one, "the row is charged once");
+    assert_eq!(
+        charged,
+        charged_one + 17,
+        "the row is charged once, with the pointer at the size of the send: one entry more"
+    );
 }
 
 #[tokio::test]

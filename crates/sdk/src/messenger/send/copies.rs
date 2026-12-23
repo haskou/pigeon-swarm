@@ -7,11 +7,14 @@
 //! of them. The rules and the rows are `pigeon_core::outbox` and
 //! `pigeon_store::outbox`; the conversions below are the only way across.
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::{
     MESSAGE_ID_LEN, MessageId as CoreMessageId,
     settings::CapKind,
     state::{DeliveryState as CoreState, DropReason, FailureReason},
 };
+
+use pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN;
 
 use crate::identifiers::DeviceId;
 
@@ -42,6 +45,40 @@ impl MessageId {
 
     pub(crate) const fn to_core(self) -> CoreMessageId {
         CoreMessageId::from_bytes(self.0)
+    }
+}
+
+/// The lasting id of one own row of the local chat history: 16 random bytes drawn once for a
+/// sent message, stored in its history row and the same after a reopen. A send reports it
+/// ([`SendReport::history_row`](super::SendReport::history_row)), every own row of a history page
+/// carries it, and [`Handle::delivery_of_rows`](crate::Handle::delivery_of_rows) reads the
+/// delivery of the message by it.
+///
+/// It is local data: it never leaves the device, is never part of a copy on the wire, is never
+/// equal to the [`MessageId`] of a copy and is not the index of the row, so a row deleted and
+/// replaced at its index answers for nothing. It has no conversion from or to a [`MessageId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HistoryRowId([u8; HISTORY_ROW_ID_LEN]);
+
+impl HistoryRowId {
+    /// The id of 16 bytes, as a report or a history page gave them out.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; HISTORY_ROW_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The 16 bytes of the id.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; HISTORY_ROW_ID_LEN] {
+        &self.0
+    }
+
+    pub(crate) const fn from_core(id: RowId) -> Self {
+        Self(*id.as_bytes())
+    }
+
+    pub(crate) const fn to_core(self) -> RowId {
+        RowId::from_bytes(self.0)
     }
 }
 
@@ -125,7 +162,8 @@ pub enum DeliveryState {
     Acknowledged,
     /// The copy will never be sent.
     Failed(FailedReason),
-    /// The copy was removed before a node took it.
+    /// The copy was removed, whether or not a node had taken it: a queued copy and a copy
+    /// awaiting its acknowledgement are both dropped (ADR 0021 section 2.6.2).
     Dropped(DroppedReason),
 }
 

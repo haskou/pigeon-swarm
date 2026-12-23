@@ -18,6 +18,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     database::Transaction,
     error::{ContactError, StoreError},
+    history,
     outbox::{self, PendingCopy},
 };
 
@@ -87,6 +88,11 @@ impl Profile {
             if devices.is_empty() {
                 return Ok(None);
             }
+            if matches!(recipients, Recipients::Every) {
+                // The pointer of the row lists every device of the keep in one transaction, so it
+                // is charged at their number.
+                keep.row.reaches(devices.len());
+            }
             match self.keep_on(&basis, &devices, keep) {
                 Err(SdkError::Store(StoreCause(StoreError::Contact(
                     ContactError::ContactChanged,
@@ -126,15 +132,26 @@ impl Profile {
                 closed = true;
                 return Ok(());
             }
-            let (index, wrote) =
-                match Self::row_of_keep(transaction, &history, &devices[0], keep.row, keep.text) {
-                    Ok(row) => row,
-                    Err(EnqueueError::HistoryRow(error)) => {
-                        history_failed = Some(HistoryWriteError::from(error));
-                        return Err(error);
-                    }
-                    Err(EnqueueError::Store(error)) => return Err(error),
-                };
+            let listed: Vec<(u8, MessageId)> = copies
+                .iter()
+                .map(|(_, id, device)| (device.get(), *id))
+                .collect();
+            let account = devices[0].account_id();
+            let (index, wrote) = match Self::row_of_keep(
+                transaction,
+                &history,
+                account,
+                keep.row,
+                keep.text,
+                &listed,
+            ) {
+                Ok(row) => row,
+                Err(EnqueueError::HistoryRow(error)) => {
+                    history_failed = Some(HistoryWriteError::from(error));
+                    return Err(error);
+                }
+                Err(EnqueueError::Store(error)) => return Err(error),
+            };
             if wrote {
                 written = Some(index);
             }
@@ -166,28 +183,37 @@ impl Profile {
         ))
     }
 
-    /// The history row of the text of a send: the row an earlier copy of the send wrote, checked
-    /// to still be the text, or a new one written here. Returns its index and whether this call
-    /// wrote it.
+    /// The history row of the text of a send: the row an earlier copy of the send wrote, given an
+    /// entry in its pointer for each of `copies` (a device and the id of its copy), or a new one
+    /// written here with all of them. Returns its index and whether this call wrote it.
+    ///
+    /// The cached index names the row of the send only while the pointer of the send's row
+    /// still lists it at that index: a conversation delete that replaced the row removed the
+    /// pointer with it, so the entry is refused (`HistoryDamaged`) and the copy is not queued,
+    /// even when a new message took the index.
     pub(super) fn row_of_keep(
         transaction: &Transaction<'_>,
         settings: &HistorySettings,
-        device: &RemoteDevice,
+        account: &AccountId,
         row: &SentRow,
         text: &[u8],
+        copies: &[(u8, MessageId)],
     ) -> Result<(u64, bool), EnqueueError> {
         if let Some(index) = row.index() {
-            Self::ensure_row_is_still_the_text(transaction, device, row, text, index)?;
+            for (device, copy) in copies {
+                history::add_sent_copy_in(transaction, account, index, row.id(), *device, *copy)
+                    .map_err(EnqueueError::HistoryRow)?;
+            }
             return Ok((index, false));
         }
-        let index = Self::write_sent_row(
-            transaction,
-            settings,
-            device.account_id(),
-            row.time_ms(),
-            text,
-        )
-        .map_err(EnqueueError::HistoryRow)?;
+        let send = history::SentRow {
+            id: *row.id(),
+            devices: row.devices(),
+            copies: copies.to_vec(),
+        };
+        let index =
+            Self::write_sent_row(transaction, settings, account, row.time_ms(), text, &send)
+                .map_err(EnqueueError::HistoryRow)?;
         Ok((index, true))
     }
 

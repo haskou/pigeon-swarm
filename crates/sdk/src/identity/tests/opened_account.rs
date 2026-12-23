@@ -453,7 +453,10 @@ async fn a_dropped_resend_frees_the_lock_and_keeps_the_records() {
 
     let address = node_at(1);
     let mut resend = Box::pin(unfinished.resend(&connector, &address, &TestClock));
+    let mut polls = 0;
     while plan.calls(Op::PublishBundle) == sent {
+        polls += 1;
+        assert!(polls < 1_000_000, "the bundle is never published");
         let ended = poll_fn(|context| Poll::Ready(resend.as_mut().poll(context).is_ready())).await;
         assert!(!ended, "the node never answers the bundle");
         tokio::task::yield_now().await;

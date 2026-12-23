@@ -122,6 +122,21 @@ Rules:
    A `Temporary` answer (busy TPM, `EACCES` on `/dev/tpmrm0`, a locked store) never selects a lower tier by itself:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
    with that tier's warning.
+   **A macOS build without an Apple-issued signature has no T1 store.** An *Apple-issued signature* is, in all these
+   pages, one of the classes for which macOS records the team of the signer: App Store, Developer ID, Mac development
+   and Mac distribution. macOS ties a new Keychain item to a partition that it takes from the signature of the program.
+   For these classes it is the team, which an update keeps (read in the published source of macOS; no such build has run
+   yet). For any other signature, an ad-hoc one or one with another certificate under an Apple root, it is the hash of
+   the one build: on a real Mac another ad-hoc build of the same source was refused the item, with no dialog. A T1
+   profile needs the password and the item, so every update of such a build would lock its user out. All programs with
+   no signature share one partition, so an item of such a build would pass the partition check of every other unsigned
+   program. The macOS adapter therefore checks the signature of the running program before it looks at the Keychain
+   (ADR 0004 section 15, item 10): another signature, or no signature, is `Absent`, so the first run sets up T2 with
+   its banner; a check that gives no verdict is `Temporary(Unclassified)`, never `Present`; `prepare_locator` refuses in
+   the same cases. T2 is weaker against a stolen disk (the login password falls away, Argon2id stays), it says so at
+   all times, and it survives an update. This is the state of the signature of the program, not a switch: no
+   argument, variable, feature or setting changes the answer. A read and a removal do not ask for the signature, so a build
+   still opens and removes the item it stored.
 4. **Linux without D-Bus Secret Service and without a TPM is T2.** The kernel keyring is not a valid T1 (K8).
 5. **Tests (T1, T2 and both error classes of rule 1):** section 2.13 holds the tests of the T1 and T2 paths, the
    rule that no build carries a mock store or a store crate, and the rules (a) to (e) for the T1 adapters (the sealed
@@ -154,8 +169,20 @@ Rules:
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
    access control, and the macOS Keychain item is created readable by any application of the user,
-   with only the system's partition check, which an unsigned build passes.
+   with only the system's partition check, and only by a build with an Apple-issued signature, because a build
+   with another signature could not have its item read by its next build, and an item of a build with no signature would
+   pass the partition check of every other unsigned program (rule 3).
    The item rules of the macOS adapter have run on a real Mac; its unlock, lock and upgrade paths have not yet run against a real login Keychain.
+   A read that the unlocked Keychain refuses is `Temporary(PermissionDenied)`. The unlock refuses with a case of its own
+   (`UnlockRefusal::KeyOfAnotherBuild`), so the user reads that another build stored the key, that the build that made
+   the account still opens it and that a restore from the seed does not bring back what is only on this device; the
+   text does not say "unlock it", which would never help. The command line says: "The key store refused this build; a
+   profile opens with the build that made it, so keep its files as they are". Nothing is deleted or replaced.
+   macOS does not protect the item here: on a real Mac a build that was refused the value could still delete the item.
+   The protection is that no removal is asked for a profile that did not open, except the deletion of an incomplete
+   creation, which a database file or a key file without its staging database refuses. The files of a profile belong
+   together: a locator left without its key file counts as the rest of a crashed creation, and its item is deleted
+   (section 2.10).
    **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Closed in milestone M5 (encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
    (c) after an explicit re-wrap away from T1 (section 2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (section 2.10, "Changing the kind"); this is the completion of an explicit user action, so
@@ -165,6 +192,9 @@ Rules:
    attempt list before its locator file goes and removes the item through the clean-up of that list (section 2.10,
    "The T1 item goes with the profile"). A store that is not ready at the start refuses the removal with
    nothing removed; what stays when the store stops answering in between is the residual of section 3.
+   On macOS a program that has no T1 store (rule 3) is not refused at the start: the files go, and an item that a locked
+   Keychain does not let go stays on the attempt list and is reported (`T1ItemKept`). Its value opens nothing once the
+   key file is gone.
 
 ### 2.4 Windows and Linux (designs; each is validated on its own)
 

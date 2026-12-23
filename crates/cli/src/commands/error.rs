@@ -35,15 +35,20 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
-    /// The message reached no device of the recipient, or only some of them: a
-    /// node refused it, or no node of the card took it. Nothing says why (a node
-    /// answers one way for every refusal).
-    #[error("the message was not delivered to every device of the recipient")]
+    /// No node took the message for every device of the recipient: a node refused
+    /// it, or no node of the card took it. Nothing says why (a node answers one
+    /// way for every refusal). The message is in the profile: a copy that is queued
+    /// or kept is sent again by a later `resend` or `send` to the same card, and the
+    /// same text is never sent again by hand, which would reach a device that took
+    /// its copy twice. A node that took a copy does not say that the device has it.
+    /// Every other failure of `send` means that nothing was written.
+    #[error("the message was not taken by a node for every device of the recipient")]
     NotDelivered,
-    /// After a `resend`, at least one queued copy is still queued: no node took
-    /// it, or an earlier copy of the same device is queued. It stays in the
-    /// profile and a later `resend` or `send` to the same card tries it again.
-    #[error("a queued copy was not delivered; it stays queued and can be sent again")]
+    /// After a `resend`, at least one queued copy or kept text is left to send: no
+    /// node took it, its address waits, or an earlier copy of the same device is
+    /// queued. It stays in the profile and a later `resend` or `send` to the same
+    /// card tries it again.
+    #[error("a copy or a kept text is left to send; it stays in the profile and can be sent again")]
     StillQueued,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]

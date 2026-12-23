@@ -180,6 +180,50 @@ fn a_copy_taken_beyond_the_clock_plus_the_longest_delay_counts_as_waited() {
 }
 
 #[test]
+fn a_reseal_is_due_at_the_sent_time_plus_the_wait_in_milliseconds() {
+    let defaults = OutboxSettings::default();
+    let wait_ms = 72 * 3600 * 1000;
+    // Sent at second 1000, a moment after it: the wait runs to second 1000 + 72 h.
+    assert_eq!(defaults.reseal_due_ms(1000, 1_000_500), 1_000_000 + wait_ms);
+    assert_eq!(defaults.reseal_due_ms(1000, 1_000_000), 1_000_000 + wait_ms);
+}
+
+#[test]
+fn a_reseal_whose_wait_is_over_is_due_now() {
+    let defaults = OutboxSettings::default();
+    let wait = 72 * 3600;
+    let now_ms = (1000 + wait) * 1000 + 250;
+    assert_eq!(defaults.reseal_due_ms(1000, now_ms), now_ms);
+    assert_eq!(
+        defaults.reseal_due_ms(1000, now_ms - 251),
+        (1000 + wait) * 1000,
+        "one second short: the wait still runs"
+    );
+}
+
+#[test]
+fn a_reseal_of_a_copy_taken_beyond_the_clock_is_due_now() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert_eq!(
+        defaults.reseal_due_ms(5000 + reach + 1, 5_000_000),
+        5_000_000
+    );
+    assert_eq!(defaults.reseal_due_ms(u64::MAX, 0), 0);
+}
+
+#[test]
+fn the_reseal_time_follows_the_wait_setting_and_never_overflows() {
+    let hour = settings(|v| v.reseal_wait = Duration::from_hours(1));
+    assert_eq!(hour.reseal_due_ms(10, 10_000), 10_000 + 3_600_000);
+    assert_eq!(
+        OutboxSettings::default().reseal_due_ms(u64::MAX / 1000, u64::MAX),
+        u64::MAX,
+        "a time past the largest one is the largest one"
+    );
+}
+
+#[test]
 fn a_text_is_past_its_lifetime_at_exactly_the_age_limit_plus_the_reseal_wait() {
     let defaults = OutboxSettings::default();
     let bound = 7 * 86_400 + 72 * 3600;
@@ -199,4 +243,25 @@ fn a_text_written_beyond_the_clock_plus_the_longest_delay_is_past_its_lifetime()
     let reach = defaults.max_delay().as_secs();
     assert!(!defaults.is_past_lifetime(5000 + reach, 5000));
     assert!(defaults.is_past_lifetime(5000 + reach + 1, 5000));
+}
+
+#[test]
+fn a_taken_copy_may_be_sealed_again_in_its_first_round_until_its_age_limit() {
+    let defaults = OutboxSettings::default();
+    let limit = 7 * 86_400;
+    let reach = defaults.max_delay().as_secs();
+    for (round, sent_at, now, may) in [
+        (Round::First, 1000, 1000 + limit - 1, true),
+        (Round::First, 1000, 1000 + limit, false),
+        (Round::First, 5000 + reach, 5000, true),
+        (Round::First, 5000 + reach + 1, 5000, false),
+        (Round::Reseal, 1000, 1000, false),
+        (Round::Reseal, 1000, 1000 + limit, false),
+    ] {
+        assert_eq!(
+            defaults.may_seal_again(round, sent_at, now),
+            may,
+            "{round:?} sent at {sent_at}, now {now}"
+        );
+    }
 }

@@ -258,7 +258,9 @@ pub enum TemporaryReason {
     StoreLocked,
     /// The TPM or resource manager is busy.
     Busy,
-    /// A permission is missing (for example `EACCES` on `/dev/tpmrm0`).
+    /// The unlocked store refused the stored key to this program. The SDK tells
+    /// the user that another build stored the key, so an adapter for which that is
+    /// not true (`EACCES` on `/dev/tpmrm0`) needs a reason of its own.
     PermissionDenied,
     /// The service is not reachable yet (no bus, or no D-Bus Secret Service at
     /// the first call).
@@ -306,7 +308,10 @@ pub enum FactorSourceError {
 pub enum Availability {
     /// The hardware or store is there.
     Present,
-    /// There is no such hardware or store on this machine.
+    /// There is no such hardware or store on this machine, or none in which this
+    /// program may set up a key: a macOS program without an Apple-issued
+    /// signature has no Keychain store (ADR 0008 section 2.3 rule 3). It says
+    /// nothing of a key stored before: a read and a removal still ask the store.
     Absent,
     /// It may be there but cannot answer now; never selects a lower tier.
     Temporary(TemporaryReason),
@@ -324,7 +329,8 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
     /// The kind this adapter implements.
     fn kind(&self) -> FactorKind;
 
-    /// Whether the hardware or store exists on this machine.
+    /// Whether the hardware or store exists on this machine and this program may
+    /// set up a key in it.
     fn available(&self) -> Availability;
 
     /// Whether the access policy of the key that `locator` names makes the

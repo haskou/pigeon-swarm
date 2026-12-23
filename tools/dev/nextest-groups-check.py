@@ -3,33 +3,27 @@
 # Why not a standard tool: nextest enforces its test groups, but no standard tool finds the heavy tests that sit outside them by reading the test source.
 """Check the nextest groups and the thread cap of `.config/nextest.toml`.
 
-Why: the development VM has 7.5 GiB. Every test that runs the production
-Argon2id (256 MiB or more) or starts a nested `cargo` (clippy, trybuild, a
-`cargo build`) is heavy; nextest runs every test in its own process, with as
-many processes at once as it has threads. `.config/nextest.toml` therefore caps
-the threads and puts the heavy tests into test groups with a small
-`max-threads`. A heavy test that is not in a group silently runs next to all the
-others, so this check finds the heavy tests by their source and fails when one
-is outside its group.
+Why: a test that runs the production Argon2id (256 MiB or more) or starts a nested
+`cargo` (clippy, trybuild, a `cargo build`) is heavy, and nextest runs as many tests at
+once as it has threads. `.config/nextest.toml` puts the heavy tests into test groups with
+a small `max-threads`. A heavy test outside its group silently runs next to all the
+others, so this check finds the nested-cargo tests by their source.
 
 What it checks (exit 1 with one line per finding, 0 when clean). Time bounds
 and retries are a closed allowlist: nothing but the keys named here may set one.
-  - `[profile.default] test-threads` is 8, the groups `cli-kdf` (max-threads 2),
-    `nested-cargo` (max-threads 1) and `argon2-heavy` (max-threads 6) exist, nothing
-    else is in `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
-  - the group `cli-kdf` has exactly one override, it is the first override of the
-    default profile and its filter is `package(pigeon-cli) & binary(notices)`: the
-    `notices` tests wait for the 2 slots of the cli KDF lock, so the group admits as
-    many as there are slots (the comment of `.config/nextest.toml` has the reason);
+  - `[profile.default] test-threads` is 8, the groups are those of REQUIRED_GROUPS with
+    their `max-threads` and no other, and no profile has a `default-filter` (a hidden skip);
+  - each group of PINNED_FILTERS has exactly one override, with that filter, and these are
+    the first overrides of the default profile, in that order;
   - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
-    and the `nested-cargo` override carries `{ period = "60s", terminate-after =
-    12 }`: a test that hangs, as a mutant that loops forever does, is
+    and the overrides of `revoke-flow` and `nested-cargo` carry `{ period = "60s",
+    terminate-after = 12 }`: a test that hangs, as a mutant that loops forever does, is
     terminated and reported as a failure instead of blocking the run; the
     values are in the comment of `.config/nextest.toml`; `[profile.default]`
     holds only `test-threads`, `slow-timeout` and `overrides`; every default
     override is a group override (an override without `test-group`, or with a
-    key beyond `filter`, `test-group` and, for `nested-cargo`, `slow-timeout`,
-    is refused, so none can widen a time bound or add a retry); no other profile
+    key beyond those of GROUP_OVERRIDE_KEYS, is refused, so none can widen a time
+    bound or add a retry); no other profile
     sets `slow-timeout`, `retries`, `global-timeout`, `leak-timeout` or
     `flaky-result`, and its overrides hold only `filter` and `test-group`;
   - every `test-group` override filter uses only the supported grammar (below),
@@ -40,21 +34,11 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
     that names `test`, below) whose source, or the helper module it declares with
     `mod x;`, contains a nested-cargo marker lands in the `nested-cargo` group, taking
     nextest's rule that the first matching override wins;
-  - (ADR 0004 section 9) when the tree has the package
-    `pigeon-crypto`, it defines the feature `test-support`, and every workspace
-    package of the root `[workspace].members` (globs expanded as cargo does,
-    `exclude` honoured; a member it cannot read is an error) whose test build
-    links `pigeon-crypto` (crypto itself; a package
-    whose own normal or dev dependencies, or the normal dependencies of the
-    members below them, reach it) turns that feature on in its OWN
-    `[dev-dependencies]` (a target table counts, a `package =` rename is
-    followed, also through `workspace = true`; crypto through its self
-    dev-dependency). The runtime holder of the Argon2 group (below) is compiled
-    only under `cfg(test)` or that feature, and an integration binary or
-    another package links `pigeon-crypto` without `cfg(test)`. With the entry
-    in every such manifest, `cargo nextest run -p <package>` carries the holder
-    as much as a `--workspace` run does; without it the holder would be
-    compiled out of that package's tests with no other sign.
+  - (ADR 0004 section 9) every workspace package whose test build links `pigeon-crypto`
+    turns on its feature `test-support` in its OWN `[dev-dependencies]`
+    (`holder_findings`, `reaches_crypto`): the runtime holder of the Argon2 group (below)
+    is compiled only under `cfg(test)` or that feature, so without the entry it would be
+    compiled out of `cargo nextest run -p <package>` with no other sign.
 
 Heavy markers (source text, comments included: a comment that names one only
 over-groups a test, which is harmless):
@@ -65,20 +49,13 @@ over-groups a test, which is harmless):
     the `"cargo".into()` fallback of `var_os("CARGO")` and `const TOOL: &str =
     "cargo"`. `CARGO_BIN_EXE_`, `"Cargo.toml"` and `"cargo-deny"` are not
     markers: they do not start a compiler.
-  - argon2-heavy has no marker. A test runs the production Argon2id
-    (256 MiB, `t` = 3) only by choosing the production cost, and the unit
-    tests, integration tests and fixtures of `pigeon-sdk`, `pigeon-store` and
-    `pigeon-cli` run the test cost (`m` = 16 MiB, `t` = 1) unless their name is
-    in the `argon2-heavy` filter, which is therefore the list of the
-    production set (label `argon2-production` in `.config/nextest.toml`). A
-    source scan cannot tell the two apart (a test names `Profile` or
-    `create_password_only` at either cost), so the runtime holder decides:
-    nextest sets `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto-primitives`
-    `argon2_group`, called by the one Argon2id entry
-    (`password::argon2id` of `pigeon-crypto-primitives`) under `cfg(any(test, feature =
-    "test-support"))`, panics in a nextest test that derives at the production
-    tuple outside the group, naming it. The test tuple goes through the
-    hook-free `argon2id_core` and runs anywhere.
+  - argon2-heavy has no marker: a source scan cannot tell a test at the production cost
+    (256 MiB, `t` = 3) from one at the test cost (`m` = 16 MiB, `t` = 1). Its filter is the
+    list of the production set, and a runtime holder decides: nextest sets
+    `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto-primitives` `argon2_group`, called
+    by the one Argon2id entry (`password::argon2id`) under `cfg(any(test, feature =
+    "test-support"))`, panics in a test that derives at the production cost in a group that
+    it does not name (`revoke-flow` is one of those: its tests derive at the test cost).
 
 Filter grammar (a subset of nextest's filterset language, anything else is an
 error so the check never guesses): `a | b`, `a & b`, parentheses and the
@@ -94,11 +71,8 @@ check models each top-level `mod x;` of that binary as a unit of its own, and a
 term covers it as `package(p) & binary(it) & test(/^x::/)` (the module, or an
 ancestor of it, in the test name) or as the whole binary, `package(p) &
 binary(it)`. Its limits:
-  - `nextest` itself refuses a `binary()` term that names no binary (exit 94, and
-    96 for a term in `nextest.toml`, which stops every nextest command), so the
-    terms of a crate cannot be rekeyed before its merge: each merge rewrites its
-    own crate terms in the same change, and the old `binary(x)` terms are then
-    refused here (`has no test binary`) as well as by nextest;
+  - each merge rewrites its own crate terms in the same change (why: the comment of
+    `.config/nextest.toml`); an old `binary(x)` term is refused (`has no test binary`);
   - a term that names a module of `it` checks the module under `tests/it/`
     (`has no module`), never under `src/`: a merged term needs `binary(it)` next
     to its `test()`;
@@ -107,18 +81,8 @@ binary(it)`. Its limits:
   - a shared helper module of the binary (`mod support;`) is scanned as a unit
     too (a heavy helper is listed with `test(/^support::/)`, which matches no
     test and is harmless), and its markers count for every top-level module that
-    reaches it: by a path (`crate::support`, `super::support`, `self::support`),
-    inside a use list (`use crate::{a::{b}, support}`, nested lists too), by a
-    glob (`use super::*`, `use crate::*`: it names every top-level module, an
-    over-group and never a miss), by a renamed path root (`use crate as r;`,
-    `use super as r;`, `extern crate self as r;`: read as a glob), or through
-    the root of the binary (a root `use` that names it, or a root `macro_rules!`
-    or function that names it by a path: every module may call those), and
-    through other helpers as well. A helper that exports macros (declared
-    `#[macro_use]`, or holding `#[macro_export]`) is reached by every module: a
-    macro is called by its bare name or as `crate::name!()` with no path to the
-    helper. The root of the binary is the one place a helper can be named without
-    a path from a module, so that is where those cases are read.
+    reaches it, also through other helpers: `names_module` and `root_reaches` state
+    the ways, and an over-group is accepted where a miss would not be.
 
 Test-gated module: any `#[cfg(..)]` that names the predicate `test` and can hold
 when `test` is set: `test`, `all(test, unix)`, `any(test, feature = "x")` and
@@ -131,19 +95,7 @@ Limits, so nobody trusts it for more than it does: a tool name built at run time
 is not seen; a `mod x;` declared inside an inline test module is not followed; a module path comes from the
 file path (a `#[path]` attribute on a unit-test module is not followed; one on
 an integration helper is); a helper module declared inside a function body is
-not seen. A heavy helper that a test reaches by a path from another module (not by
-`mod x;` below it, and not under one of the names above) is not seen: the check
-reads text, not the call graph, so a module that only calls a helper that opens a
-profile is marked only through the names listed here. The class is closed by a
-runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for
-each test, and `pigeon-crypto-primitives` `argon2_group`, called by the one Argon2id entry
-(`password::argon2id`) under `cfg(any(test, feature = "test-support"))`,
-panics in a nextest test whose group is not `argon2-heavy` (or the stricter
-`nested-cargo`, where a test that also starts `cargo` lands), naming the group.
-
-The runtime holder still needs the dev-dependency entry above: it is
-compiled in every nextest run of every package that links `pigeon-crypto`, `-p`
-runs included.
+not seen.
 
 Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
         python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
@@ -161,30 +113,26 @@ REQUIRED_TEST_THREADS = 8
 # trybuild test under load) and 16 s outside that group; `.config/nextest.toml`
 # explains the choice. A missing terminate-after means a hung test never ends.
 REQUIRED_SLOW_TIMEOUT = {"period": "30s", "terminate-after": 4}
-REQUIRED_NESTED_SLOW_TIMEOUT = {"period": "60s", "terminate-after": 12}
+# The groups whose override carries a time bound of its own, and the bound.
+GROUP_SLOW_TIMEOUTS = dict.fromkeys(("revoke-flow", "nested-cargo"), {"period": "60s", "terminate-after": 12})
 # Closed allowlists (allow forms, never deny shapes).
 # A profile inherits the default profile, and an override applies to every test
 # its filter matches, so a key that sets or widens a time bound or a retry is
 # refused wherever it is not named here, whatever its filter or profile.
 DEFAULT_PROFILE_KEYS = ("test-threads", "slow-timeout", "overrides")
-GROUP_OVERRIDE_KEYS = {
-    "cli-kdf": ("filter", "test-group"),
-    "nested-cargo": ("filter", "test-group", "slow-timeout"),
-    "argon2-heavy": ("filter", "test-group"),
-}
-# What another profile may set in an override; it may set no timeout or retry.
+# What an override of another profile may set; a group of GROUP_SLOW_TIMEOUTS adds its bound.
 OTHER_OVERRIDE_KEYS = ("filter", "test-group")
 TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeout", "flaky-result")
 # Group name -> required max-threads. The order is the order of the overrides:
 # the first matching override wins, so a test that is both nested-cargo and
-# argon2-heavy must land in the stricter nested-cargo group. `cli-kdf` comes first
-# and holds one binary that starts no nested `cargo` (a test of it that did would land
-# in `cli-kdf` and be reported as needing `nested-cargo`).
-REQUIRED_GROUPS = {"cli-kdf": 2, "nested-cargo": 1, "argon2-heavy": 6}
-# The one filter of the `cli-kdf` override: the cli tests that spawn the product binary
-# behind the 2-slot cross-process KDF lock (crates/cli/tests/kdf_slots/mod.rs).
-CLI_KDF_GROUP = "cli-kdf"
-REQUIRED_CLI_KDF_FILTER = "package(pigeon-cli) & binary(notices)"
+# argon2-heavy must land in the stricter nested-cargo group.
+REQUIRED_GROUPS = {"cli-kdf": 2, "revoke-flow": 1, "nested-cargo": 1, "argon2-heavy": 6}
+# The groups that hold one binary each, the first overrides in this order (`.config/nextest.toml`
+# has the reasons). A nested-cargo test that lands in one is reported as needing `nested-cargo`.
+PINNED_FILTERS = {
+    "cli-kdf": "package(pigeon-cli) & binary(notices)",
+    "revoke-flow": "package(pigeon-libp2p-client) & binary(f07_revoke_device)",
+}
 
 MARKERS = {
     "nested-cargo": re.compile(
@@ -848,27 +796,27 @@ def config_findings(config: dict) -> list[str]:
     for name in groups:
         if name not in REQUIRED_GROUPS:
             findings.append(f"test group `{name}` is not one of {sorted(REQUIRED_GROUPS)}")
-    return findings + cli_kdf_findings(default.get("overrides", []))
+    for number, group in enumerate(PINNED_FILTERS, 1):
+        findings += pinned_findings(default.get("overrides", []), number, group)
+    return findings
 
 
-def cli_kdf_findings(overrides) -> list[str]:
-    """One `cli-kdf` override, the first of the default profile, with the pinned filter."""
+def pinned_findings(overrides, number: int, group: str) -> list[str]:
+    """One override of `group`, the `number`th of the default profile, with the pinned filter."""
     if not isinstance(overrides, list):
         return []  # group_filters refuses a default profile whose overrides are no list
-    positions = [
-        index for index, override in enumerate(overrides)
-        if isinstance(override, dict) and override.get("test-group") == CLI_KDF_GROUP
+    found = [
+        (position, override.get("filter")) for position, override in enumerate(overrides, 1)
+        if isinstance(override, dict) and override.get("test-group") == group
     ]
-    if len(positions) != 1:
-        return [f"exactly one override must use the group `{CLI_KDF_GROUP}`, found {len(positions)}"]
+    if len(found) != 1:
+        return [f"exactly one override must use the group `{group}`, found {len(found)}"]
+    position, pinned = found[0]
     findings = []
-    if positions[0] != 0:
-        findings.append(f"the override of group `{CLI_KDF_GROUP}` must be the first override, it is number {positions[0] + 1}")
-    if " ".join(str(overrides[positions[0]].get("filter", "")).split()) != REQUIRED_CLI_KDF_FILTER:
-        findings.append(
-            f"the filter of group `{CLI_KDF_GROUP}` must be `{REQUIRED_CLI_KDF_FILTER}`, "
-            f"is {overrides[positions[0]].get('filter')!r}"
-        )
+    if position != number:
+        findings.append(f"the override of group `{group}` must be override number {number}, it is number {position}")
+    if " ".join(str(pinned).split()) != PINNED_FILTERS[group]:
+        findings.append(f"the filter of group `{group}` must be `{PINNED_FILTERS[group]}`, is {pinned!r}")
     return findings
 
 
@@ -909,14 +857,14 @@ def group_filters(config: dict) -> list[tuple[str, Filter]]:
             raise CheckError(f"an override uses the unknown test group `{group}`")
         if "filter" not in override:
             raise CheckError(f"the override of group `{group}` has no filter")
-        allowed = GROUP_OVERRIDE_KEYS[group]
+        bound = GROUP_SLOW_TIMEOUTS.get(group)
+        allowed = OTHER_OVERRIDE_KEYS + (("slow-timeout",) if bound else ())
         for key in override:
             if key not in allowed:
                 raise CheckError(f"the override of group `{group}` sets `{key}`; keep it to {' and '.join(allowed)}")
-        if group == "nested-cargo" and override.get("slow-timeout") != REQUIRED_NESTED_SLOW_TIMEOUT:
+        if bound and override.get("slow-timeout") != bound:
             raise CheckError(
-                f"the override of group `nested-cargo` must set slow-timeout = {REQUIRED_NESTED_SLOW_TIMEOUT}, "
-                f"has {override.get('slow-timeout')!r}"
+                f"the override of group `{group}` must set slow-timeout = {bound}, has {override.get('slow-timeout')!r}"
             )
         result.append((group, Filter(override["filter"])))
     return result

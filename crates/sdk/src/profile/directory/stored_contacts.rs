@@ -12,6 +12,7 @@ use pigeon_store::{
     correspondents,
     database::Transaction,
     error::{ContactError, StoreError},
+    kept_nodes as stored_kept_nodes,
 };
 
 use crate::identifiers::AccountId as SdkAccountId;
@@ -25,8 +26,11 @@ use crate::{
     error::{SdkError, StoreCause},
 };
 
-/// The writes of a caller that go in the transaction of the contact they belong to.
-type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>) -> Result<(), StoreError>;
+mod kept_nodes;
+
+/// The writes of a caller that go in the transaction of the contact they belong to, given that
+/// contact as the transaction leaves it.
+type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>, &StoredContact) -> Result<(), StoreError>;
 
 /// A contact as the store holds it and as the SDK reads it back.
 pub(in crate::profile) struct ReadContact {
@@ -295,30 +299,38 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<StoredContact, SdkError> {
-        self.add_contact_answered(account_id, answers, None)
+        self.add_contact_answered(account_id, answers, None, &|_, _| Ok(()))
     }
 
     /// As [`Profile::add_contact_from_answers`] for the account of an entry a username lookup
     /// found: the contact is also labelled with `username`, the name of that entry, in the same
     /// write (a held contact is written again only when its label differs). A refused add stores
-    /// no label. The label is not an identity: the account is the one the answers prove.
+    /// no label. The label is not an identity: the account is the one the answers prove. An entry
+    /// names no node, so the nodes kept with the contact are deleted with that write.
     pub(crate) fn add_contact_from_entry_answers(
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         username: &HandleName,
     ) -> Result<StoredContact, SdkError> {
-        self.add_contact_answered(account_id, answers, Some(username))
+        self.add_contact_answered(account_id, answers, Some(username), &|writes, _| {
+            stored_kept_nodes::delete_in(writes, account_id)
+        })
     }
 
+    /// The body of every add: the contact, its correspondent record and the writes of `also` in
+    /// one transaction.
     fn add_contact_answered(
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         username: Option<&HandleName>,
+        also: TransactionWrites<'_>,
     ) -> Result<StoredContact, SdkError> {
-        let add_correspondent =
-            |writes: &Transaction<'_>| correspondents::add_in(writes, account_id);
+        let add_correspondent = |writes: &Transaction<'_>, contact: &StoredContact| {
+            correspondents::add_in(writes, account_id)?;
+            also(writes, contact)
+        };
         self.settle_answers(
             Source::Served,
             account_id,
@@ -399,7 +411,8 @@ impl Profile {
                         return Ok(basis);
                     }
                     let writes = |transaction: &Transaction<'_>| {
-                        when_accepted.map_or(Ok(()), |writes| writes(transaction))?;
+                        when_accepted
+                            .map_or(Ok(()), |writes| writes(transaction, &basis.contact))?;
                         mark(transaction)
                     };
                     match self.commit_on_unchanged_contact(&basis, writes) {
@@ -419,7 +432,7 @@ impl Profile {
             // also keeps the writes of `when_accepted` out of the transaction.
             let writes = when_accepted.filter(|_| refusal.is_none());
             let stored = self.store_contact_with(account_id, read.as_ref(), &contact, |tx| {
-                writes.map_or(Ok(()), |writes| writes(tx))?;
+                writes.map_or(Ok(()), |writes| writes(tx, &contact))?;
                 mark(tx)
             });
             return match stored {

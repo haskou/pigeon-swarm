@@ -109,7 +109,9 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | ContactError::ContactProfileNotNewer
             | ContactError::ContactProfileChanged
             // Local names are written and read by the profile calls, never by a blob.
-            | ContactError::LocalNameMalformed,
+            | ContactError::LocalNameMalformed
+            // Kept nodes are written by an add and read for a target, never by a blob.
+            | ContactError::KeptNodesMalformed,
         )
         | StoreError::OwnRecord(
             OwnRecordError::OwnRecordsMalformed
@@ -173,12 +175,14 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         )
         // The compare-and-swap of an eviction and the victims it skips are local state that the
         // commit handles itself, never a blob byte; so is the refusal of a delete the user asks
-        // for, which no open meets. They are classed for the exhaustive match.
+        // for, which no open meets, and the damaged setting, which an open reads as on. They are
+        // classed for the exhaustive match.
         | StoreError::MessageRequest(
             MessageRequestError::RequestChanged
             | MessageRequestError::RequestAccepted
             | MessageRequestError::RequestUnreadable
-            | MessageRequestError::NotARequest,
+            | MessageRequestError::NotARequest
+            | MessageRequestError::StrangerSettingMalformed,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

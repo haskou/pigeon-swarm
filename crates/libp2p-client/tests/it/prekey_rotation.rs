@@ -180,7 +180,7 @@ impl<'profile> Device<'profile> {
             .send(&mut inbox, to, &network(), text)
             .await
             .unwrap();
-        assert!(report.delivered_to_all(), "the first message left");
+        assert!(report.taken_for_every_device(), "the first message left");
     }
 }
 

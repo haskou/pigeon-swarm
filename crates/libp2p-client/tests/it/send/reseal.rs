@@ -89,6 +89,28 @@ impl Party {
             _directory: directory,
         }
     }
+
+    /// The party after its application was closed and opened again: only the database is kept, and
+    /// the clock goes on.
+    pub(super) fn reopened(self) -> Self {
+        let Self {
+            profile,
+            account_id,
+            device,
+            clock,
+            _directory: directory,
+        } = self;
+        drop(profile);
+        let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
+        let path = directory.path().join("profile.db");
+        Self {
+            profile: Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment).unwrap(),
+            account_id,
+            device,
+            clock,
+            _directory: directory,
+        }
+    }
 }
 
 pub(super) type PartyInbox<'a> =
@@ -178,7 +200,7 @@ pub(super) async fn granted(alice: &mut Device<'_>, bob: &mut Device<'_>) {
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices().len(), 1);
     assert_eq!(bob.next_message().await, b"first");
-    assert!(bob.accept(&alice.card).await.delivered_to_all());
+    assert!(bob.accept(&alice.card).await.taken_for_every_device());
     alice.next_control().await;
 }
 

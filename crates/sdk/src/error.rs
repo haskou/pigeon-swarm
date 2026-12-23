@@ -249,14 +249,20 @@ pub enum SdkError {
     #[error("the outbox is full: {0:?} cap reached")]
     OutboxFull(OutboxCap),
     /// The text of a message could not be written to the local chat history in
-    /// the transaction of a copy, so the send ended: that copy was not queued,
-    /// its ratchet did not move and it was not sent. An earlier device copy of
-    /// the same send may already be committed, and taken by its node, when the
-    /// refusal comes: a delete of the conversation replaced the history row the
-    /// send holds and removed that copy. The caller still has the text and may
-    /// send it again.
+    /// the transaction of the first copy of a send: nothing of the send was
+    /// committed, no ratchet moved and nothing was sent; only the accepted
+    /// correspondent record of the contact, written before the first seal,
+    /// stays. The caller still has the text and may send it again. A refusal of a later copy is no error:
+    /// the send reports the copies it committed and marks the other devices as
+    /// failed ([`Delivery::Failed`](crate::messenger::Delivery::Failed)).
     #[error(transparent)]
     HistoryWrite(#[from] HistoryWriteError),
+    /// The device list of the recipient, as the send just fetched and stored it,
+    /// has no active device: there is nothing to seal and nothing to send. No
+    /// history row, copy or kept text was written and the account did not become
+    /// a correspondent; the stored list, with the revocation it taught, stays.
+    #[error("the recipient has no active device")]
+    NoActiveDevice,
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),

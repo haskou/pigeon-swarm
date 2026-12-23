@@ -39,6 +39,19 @@ fn a_synthesized_target_has_its_one_node_as_the_intro_node() {
 }
 
 #[test]
+fn a_target_at_kept_nodes_has_every_node_as_an_intro_node() {
+    let card = ContactCard::new_crypto(&account(), &[address(1), address(2)]).unwrap();
+    let target = MessagingTarget::at_kept_nodes(card);
+    let addresses: Vec<&str> = target.card().node_addresses().collect();
+
+    let nodes = target.nodes(&addresses).unwrap();
+
+    assert_eq!(nodes.intro, [address(1).as_str(), address(2).as_str()]);
+    assert_eq!(target.account_bytes(), account().as_bytes());
+    assert_eq!(target.provenance(), TargetProvenance::KeptNodes);
+}
+
+#[test]
 fn a_node_a_card_cannot_carry_makes_no_target() {
     let refused = MessagingTarget::synthesized(&account(), "not an address");
 
@@ -58,6 +71,7 @@ fn a_printed_target_shows_its_provenance_and_neither_its_account_nor_its_nodes()
     let made = MessagingTarget::synthesized(&account(), &address(2)).unwrap();
     let card = ContactCard::new_crypto(&account(), &[address(1), address(2)]).unwrap();
     let issued = MessagingTarget::from(&card);
+    let kept = MessagingTarget::at_kept_nodes(card.clone());
     let account_bytes = format!("{:?}", account().as_bytes());
     let account_hex = account()
         .as_bytes()
@@ -70,6 +84,7 @@ fn a_printed_target_shows_its_provenance_and_neither_its_account_nor_its_nodes()
     for (target, shown) in [
         (&made, "MessagingTarget(Synthesized)"),
         (&issued, "MessagingTarget(PeerIssued)"),
+        (&kept, "MessagingTarget(KeptNodes)"),
     ] {
         let printed = format!("{target:?}");
         let pretty = format!("{target:#?}");

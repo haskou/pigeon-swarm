@@ -61,6 +61,7 @@ pub use self::key_protection::{
 pub use self::linking_route::InboxError;
 pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+use self::own_mailbox_reads::EmptyReads;
 use self::own_node::ReadingNodes;
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 pub use self::sessions::device_send::VerifiedListFetch;
@@ -172,6 +173,9 @@ pub struct Profile {
     /// The node that reads each own mailbox in this open (`own_node.rs`): in memory, so a
     /// grant names the node of this run and never a node an earlier run registered at.
     reading_nodes: ReadingNodes,
+    /// When each own mailbox was last read to empty in this open (`own_mailbox_reads.rs`): in
+    /// memory, so a new open has no proof that no acknowledgement waits.
+    empty_reads: EmptyReads,
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,
@@ -272,6 +276,7 @@ mod linking_send;
 mod node_address;
 mod open;
 mod open_mode;
+mod own_mailbox_reads;
 mod own_node;
 pub mod own_recheck;
 mod password_change;
@@ -284,6 +289,7 @@ mod sessions;
 mod sharing;
 mod sibling_grant_send;
 pub(crate) mod stored_seed;
+mod stranger_setting;
 #[cfg(test)]
 pub(crate) mod test_environment;
 #[cfg(test)]

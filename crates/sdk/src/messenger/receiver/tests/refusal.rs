@@ -64,6 +64,7 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::RequestCapFull, PERMANENT);
     receive_row(&ReceiveError::RequestSessionTooLarge, PERMANENT);
     receive_row(&ReceiveError::BaseKeysFull, PERMANENT);
+    receive_row(&ReceiveError::StrangerRefused, PERMANENT);
 }
 
 #[test]
@@ -286,6 +287,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Session(SessionError::BaseKeyOwnerChanged),
     StoreError::MessageRequest(MessageRequestError::RequestUnreadable),
     StoreError::MessageRequest(MessageRequestError::NotARequest),
+    StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),

@@ -5,7 +5,8 @@
 //! `pigeon_core::message_requests`. The rules are core's; this module reads the records, asks the
 //! rules and applies the answer in the same transaction.
 //!
-//! For a contact with no correspondent record, in this order: the head is written when the
+//! For a contact with no correspondent record, in this order: a stranger is refused while the
+//! profile refuses them (`strangers.rs`); the head is written when the
 //! account has none, after the room for it was made (the request first seen longest ago is
 //! evicted at the cap, never the new one); the session bytes of the account are checked. The
 //! base key of the message is listed before, for every account alike (`base_keys.rs`). Any
@@ -29,7 +30,7 @@ use pigeon_store::{
     sessions,
 };
 
-use super::super::{ProfileInbox, ReceiveError, contention};
+use super::super::{ProfileInbox, ReceiveError, contention, strangers::refuse_new_stranger_in};
 use crate::{error::SdkError, profile::sessions::seen_verdict::SeenVerdict};
 
 /// What the writes of the transaction of step 6 fail with: an error that is a [`ReceiveError`]
@@ -113,6 +114,8 @@ pub(in super::super) struct RequestCommit<'a> {
     pub(in super::super) account: &'a AccountId,
     /// Whether the write of the contact removed the tombstone of a deleted account.
     pub(in super::super) tombstone_removed: bool,
+    /// Whether the profile held a contact row of the account before the commit.
+    pub(in super::super) contact_held: bool,
     /// The clock of the commit, unix seconds: the first-seen time of a new request.
     pub(in super::super) now: u64,
 }
@@ -142,6 +145,7 @@ impl ProfileInbox<'_> {
         if correspondents::contains_in(transaction, commit.account)? {
             return Ok(RequestStanding::Accepted);
         }
+        refuse_new_stranger_in(transaction, commit.contact_held)?;
         let standing = if message_requests::head_in(transaction, account)?.is_none() {
             self.make_room_in(transaction, commit)?;
             let head = RequestHead::new(commit.now, commit.tombstone_removed);

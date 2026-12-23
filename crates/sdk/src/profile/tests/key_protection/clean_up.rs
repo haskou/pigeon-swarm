@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clean-up of the attempt list at an open and at a creation.
 
+use super::super::helpers::files_of;
 use super::*;
 use crate::error::ProtectionCause;
+use crate::profile::UnlockRefusal;
 use crate::profile::environment::ProfileEnvironment;
 use pigeon_key_protection::t1_store::T1Store;
 
@@ -168,6 +170,59 @@ fn a_refused_t1_open_runs_no_clean_up() {
         std::fs::read(sibling(&path, ATTEMPT_LIST)).unwrap(),
         list_before
     );
+}
+
+/// The store refuses the key to another build but would delete the item for it
+/// (ADR 0008 section 2.3 rule 7 (b)), so no entry of a profile asks for a removal
+/// after such a refusal, not even of the other name on the list.
+#[test]
+fn a_key_refused_to_this_build_is_never_removed_by_a_retry_or_a_new_account() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let store = leave_pending_entries(&path, 1);
+    store.set_script(answering_pending());
+    drop(create_on(&store, &path).unwrap());
+    assert_eq!(kind_on_disk(&path), T1_KIND);
+    assert_eq!(listed(&path).map(|names| names.len()), Some(1));
+    let mut another_build = Script::present();
+    another_build.read_back = Some(FactorSourceError::Temporary(
+        TemporaryReason::PermissionDenied,
+    ));
+    another_build.removals = vec![Ok(Removal::Deleted); 64];
+    store.set_script(another_build);
+    let (files, items) = (files_of(directory.path()), store.item_names());
+    let removals_before = store.count(is_remove);
+
+    let refused = [
+        open_on(&store, &path),
+        open_on(&store, &path),
+        create_on(&store, &path),
+    ];
+    let seed = crate::test_seed::from_provisioning(SEED).unwrap();
+    let new_account = with_key_store(&store, || {
+        Profile::create_with_seed_as_device(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            DeviceId::new(2).unwrap(),
+            &ProfileEnvironment::for_open(),
+        )
+    });
+
+    for refusal in refused {
+        assert_eq!(
+            refusal.err().and_then(|error| error.unlock_refusal()),
+            Some(UnlockRefusal::KeyOfAnotherBuild)
+        );
+    }
+    assert!(
+        matches!(new_account, Err(ProfileError::AlreadyExists)),
+        "{:?}",
+        new_account.err()
+    );
+    assert_eq!(store.count(is_remove), removals_before);
+    assert_eq!(store.item_names(), items);
+    assert_eq!(files_of(directory.path()), files);
 }
 
 #[test]

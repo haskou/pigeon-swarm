@@ -34,7 +34,7 @@ use super::names::{
 };
 use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
 use crate::database::{Database, RawRecords, Transaction};
-use crate::error::{OutboxError, StoreError};
+use crate::error::{ContactError, OutboxError, StoreError};
 
 /// Refuses when one more copy admitted as `admission` for `address` would pass
 /// a count cap: the queued caps, for a message copy the awaiting caps, and for
@@ -185,7 +185,7 @@ pub(super) fn put_queued(
     check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(
         transaction,
-        &queued_name(address, sequence, copy.id()),
+        &queued_name(address, sequence, copy.attempt().kind(), copy.id()),
         &value,
     )
 }
@@ -232,7 +232,9 @@ pub fn head_of_line(
     for row in rows.canonical {
         let copy = RawRecords::get(database, &row.name)?
             .and_then(|value| QueuedCopy::decode(&value))
-            .filter(|copy| queued_name(address, copy.sequence(), copy.id()) == row.name);
+            .filter(|copy| {
+                queued_name(address, copy.sequence(), copy.attempt().kind(), copy.id()) == row.name
+            });
         if copy.is_some() {
             head = copy;
             break;
@@ -244,6 +246,19 @@ pub fn head_of_line(
         copy: head,
         malformed_deleted: malformed.len(),
     })
+}
+
+/// The kinds of unfinished row an account holds in the outbox: copies a node has not taken,
+/// texts kept until their keys arrive, and copies a node took that no device acknowledged, which
+/// a re-seal may send again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToSendKinds {
+    /// At least one queued copy.
+    pub queued: bool,
+    /// At least one kept text.
+    pub kept: bool,
+    /// At least one copy awaiting its acknowledgement.
+    pub awaiting: bool,
 }
 
 /// The accounts that have at least one queued row, pending text or copy awaiting its
@@ -271,6 +286,30 @@ impl QueuedAccounts {
     pub fn holds_queued(&self, account: &AccountId) -> bool {
         self.queued
             .contains(&StoredAddressKey::account_part_of(account))
+    }
+
+    /// What each account part still holds that has to go out, from the names alone: which of the
+    /// three kinds of row have a name of the part. Ascending by part, which is the order of the
+    /// account bytes (lower-case hex of a fixed width). No value is read and no node is asked.
+    #[must_use]
+    pub fn kinds_by_part(&self) -> Vec<(&str, ToSendKinds)> {
+        let parts: BTreeSet<&String> = self
+            .queued
+            .iter()
+            .chain(&self.pending)
+            .chain(&self.awaiting)
+            .collect();
+        parts
+            .into_iter()
+            .map(|part| {
+                let kinds = ToSendKinds {
+                    queued: self.queued.contains(part),
+                    kept: self.pending.contains(part),
+                    awaiting: self.awaiting.contains(part),
+                };
+                (part.as_str(), kinds)
+            })
+            .collect()
     }
 
     /// How many accounts hold a queued row, a pending text or an awaiting copy.
@@ -327,6 +366,28 @@ pub fn queued_accounts(database: &Database) -> Result<QueuedAccounts, StoreError
         awaiting,
         malformed_deleted: malformed.len(),
     })
+}
+
+/// The contacts that still have something to send, ascending by account bytes, with what each
+/// holds: the accounts of the walk of [`queued_accounts`] whose contact row is stored. The names
+/// alone say which accounts hold rows; one contact row of each of them gives its account, because
+/// an account is never parsed back from the digits of a name. An account with rows and no stored
+/// contact (its copies are dropped as `ContactGone` at the next resend) and a contact row that
+/// cannot be read are left out. No node is asked.
+///
+/// # Errors
+/// [`StoreError::BackendFault`] and the authentication errors of the store.
+pub fn accounts_to_send(database: &Database) -> Result<Vec<(AccountId, ToSendKinds)>, StoreError> {
+    let held = queued_accounts(database)?;
+    let mut listed = Vec::new();
+    for (part, kinds) in held.kinds_by_part() {
+        match crate::contacts::account_of_contact_named(database, part) {
+            Ok(Some(account)) => listed.push((account, kinds)),
+            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(listed)
 }
 
 /// Deletes `names` in one transaction of their own; nothing to do for none.

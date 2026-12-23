@@ -32,13 +32,14 @@ use crate::shared::plant_contact_row;
 const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 12] = [
+const FAMILIES: [&str; 13] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
     "trust.v1.",
+    "kept-nodes.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "history.v1.",
@@ -78,7 +79,7 @@ struct Planted {
 }
 
 /// Plants a row of every family for the account of `seed`: the contact (with a revoked key),
-/// notices, a profile, a correspondent, a trust record, a grant, a fan-out record, a
+/// notices, a profile, a correspondent, a trust record, kept nodes, a grant, a fan-out record, a
 /// conversation and, per device, one queued control copy and one text a node took.
 fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
     let database = &profile.database;
@@ -134,6 +135,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         .unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
     database.put(&grant, b"grant").unwrap();
+    pigeon_store::kept_nodes::plant_row_for_a_test(database, &account, b"nodes").unwrap();
     database
         .transaction(|transaction| grant_fanout::add_pending_in(transaction, account.as_bytes()))
         .unwrap();
@@ -145,6 +147,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                 &account,
                 1,
                 b"hello",
+                &pigeon_store::history::SentRow::to_one_device(),
             )?;
             history::record_sent(
                 transaction,
@@ -152,6 +155,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                 &account,
                 2,
                 b"again",
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
         .unwrap();
@@ -295,6 +299,7 @@ fn an_account_that_is_no_contact_is_refused_with_a_typed_error_and_nothing_is_wr
                 &stranger,
                 1,
                 b"kept",
+                &pigeon_store::history::SentRow::to_one_device(),
             )
         })
         .unwrap();

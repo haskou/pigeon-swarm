@@ -29,6 +29,8 @@ use crate::support::{
 
 mod delivery_ack;
 mod identity_change;
+mod inbox_first;
+mod kept_nodes;
 pub(crate) mod nodes;
 mod pending;
 mod request_ack;
@@ -150,7 +152,7 @@ where
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);
     assert_eq!(bob.next_message().await, b"first");
     let accepted = bob.accept(&alice.card).await;
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     alice.next_control().await;
     assert_eq!(alice.grants_held(), 1);
     first.copies()[0].id
@@ -253,7 +255,7 @@ async fn a_first_send_adds_the_recipient_to_accepted_correspondents_before_the_g
     // would carry none and Alice would hold none.
     let reply = bob_device.send(&alice_device.card, b"reply").await;
 
-    assert!(reply.delivered_to_all());
+    assert!(reply.taken_for_every_device());
     assert!(bob.profile.is_correspondent(&alice.account_id).unwrap());
     assert_eq!(alice_device.next_message().await, b"reply");
     assert_eq!(
@@ -291,7 +293,7 @@ async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_recor
         )],
         "a typed outcome for the device, not a silent drop"
     );
-    assert!(!undelivered.delivered_to_all());
+    assert!(!undelivered.taken_for_every_device());
     assert_eq!(
         alice_device.grants_held(),
         0,

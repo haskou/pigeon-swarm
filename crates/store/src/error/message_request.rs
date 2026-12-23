@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The message requests: their records and their eviction.
+//! The message requests: their records, their eviction and the setting that refuses strangers.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and carry no
 //! account, record name or time.
@@ -31,4 +31,8 @@ pub enum MessageRequestError {
     /// one, it was accepted, or it was removed already). Nothing was removed.
     #[error("the account has no message request")]
     NotARequest,
+    /// The setting that refuses strangers holds a value this store does not write. A receive reads
+    /// it as on; the next write replaces it.
+    #[error("the setting that refuses strangers is malformed")]
+    StrangerSettingMalformed,
 }

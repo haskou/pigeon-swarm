@@ -29,7 +29,9 @@ use super::{
         DEVICE, database_path, device, key_file_path, listed, names, real_stat,
         still_holds_everything,
     },
-    drafted, drafted_choosing, seed,
+    drafted, drafted_choosing,
+    moved_database::files_of,
+    seed,
 };
 use crate::{
     new_device_draft::{
@@ -52,6 +54,10 @@ const T1_KIND: u8 = 0x10;
 
 /// The seed of the tests, as the profile entries take it.
 const SEED_TEXT: &[u8] = super::SEED_TEXT;
+
+fn is_remove(call: &StoreCall) -> bool {
+    matches!(call, StoreCall::Remove(_))
+}
 
 fn is_prepare(call: &StoreCall) -> bool {
     matches!(call, StoreCall::Prepare)
@@ -381,6 +387,47 @@ fn an_activation_cleans_up_after_each_clear_and_at_its_open() {
 
 /// A refusal of the store before a write, as the tests below script it.
 const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
+
+/// The profile at the path has a key that the store refuses to this build, while
+/// it would delete the item for it (ADR 0008 section 2.3 rule 7 (b)): the
+/// activation takes nothing of that profile for a leftover.
+#[test]
+fn an_activation_over_a_profile_of_another_build_removes_no_item_and_no_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let store = CountingKeyStore::new(Script::present());
+    let pending = leave_a_pending_entry(&store, &database);
+    drop(
+        with_key_store(&store, || {
+            Profile::open_or_create(&database, PASSWORD.as_bytes(), SEED_TEXT)
+        })
+        .unwrap(),
+    );
+    let (kind, live) = key_file_on_disk(&database);
+    assert_eq!(kind, T1_KIND);
+    assert_ne!(live, Some(pending), "the list holds one more name");
+    assert!(attempt_list_path(&database).exists());
+    let mut another_build = Script::present();
+    another_build.read_back = Some(FactorSourceError::Temporary(
+        TemporaryReason::PermissionDenied,
+    ));
+    another_build.removals = vec![Ok(Removal::Deleted); 64];
+    store.set_script(another_build);
+    let drafted = drafted_on(&store);
+    let (files, items) = (files_of(directory.path()), store.item_names());
+    let removals_before = store.count(is_remove);
+
+    let refused = activate_on(&store, &drafted, &database, &PlatformFiles);
+
+    assert!(
+        matches!(refused, Err(ActivationError::AlreadyExists)),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(store.count(is_remove), removals_before);
+    assert_eq!(store.item_names(), items);
+    assert_eq!(files_of(directory.path()), files);
+}
 
 /// Which clearing of an activation [`ClearFails`] makes fail.
 #[derive(Clone, Copy, PartialEq, Eq)]

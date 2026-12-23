@@ -26,6 +26,7 @@ use crate::{
     test_profile_net::{Peer, Served},
 };
 
+mod kept_nodes;
 mod readd;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();

@@ -107,6 +107,12 @@ pub enum ReceiveError {
     /// states of the account still open.
     #[error("the sender account lists as many live base keys as its cap")]
     BaseKeysFull,
+    /// The profile refuses first messages from strangers and the account the message names is one
+    /// (`pigeon_core::message_requests::is_stranger`). The message was not decrypted, or its commit
+    /// was rolled back because the setting was turned on meanwhile: no prekey is spent and nothing
+    /// is stored.
+    #[error("the profile refuses first messages from strangers")]
+    StrangerRefused,
 }
 
 impl From<RequestRefusal> for ReceiveError {
@@ -114,6 +120,7 @@ impl From<RequestRefusal> for ReceiveError {
         match refusal {
             RequestRefusal::CapFull => Self::RequestCapFull,
             RequestRefusal::SessionTooLarge => Self::RequestSessionTooLarge,
+            RequestRefusal::Stranger => Self::StrangerRefused,
         }
     }
 }

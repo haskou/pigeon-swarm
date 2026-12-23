@@ -134,8 +134,8 @@ pub struct OutboxValues {
     /// to 8192 (the same reason).
     pub total: u32,
     /// Queued bytes in total, counted as stored value lengths of the queued
-    /// and pending copies. Default 64 MiB, allowed sixteen of the largest stored copies
-    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 64 MiB, so the open of a full profile
+    /// and pending copies. Default 32 MiB, allowed sixteen of the largest stored copies
+    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 32 MiB, so the open of a full profile
     /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
     /// Terminal records in total. Default 4096, allowed 256 to 4096 (the same reason).
@@ -169,7 +169,7 @@ impl Default for OutboxValues {
             per_device: 256,
             per_account: 512,
             total: 4096,
-            bytes: 64 * MIB,
+            bytes: 32 * MIB,
             terminal_total: 4096,
             terminal_retention: Duration::from_hours(7 * 24),
             max_age: Duration::from_hours(7 * 24),
@@ -333,7 +333,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     Bounds { min: 32, max: 8192 }.check(&values.total, OutboxValue::Total)?;
     Bounds {
         min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
-        max: 64 * MIB,
+        max: 32 * MIB,
     }
     .check(&values.bytes, OutboxValue::Bytes)?;
     Bounds {

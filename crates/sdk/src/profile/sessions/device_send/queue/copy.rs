@@ -5,6 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use pigeon_core::{
+    history::{charge::MAX_SEND_DEVICES, row_id::RowId},
     outbox::{MessageId, state::Admission},
     time::seconds_of,
 };
@@ -46,19 +47,31 @@ impl CopyRoute {
 /// The history row of the text of one send, shared by every copy of that send: the first copy
 /// that commits writes it in its own transaction and every later copy carries its index. Its
 /// time is read once, so the row and every copy of the send are stamped alike and the message has
-/// one age.
+/// one age. It also holds the lasting id of the row, drawn once for the send, and the number of
+/// devices the send reaches, which the pointer of the row is charged at.
 pub(crate) struct SentRow {
+    id: RowId,
     time_ms: u64,
     index: OnceLock<u64>,
+    devices: OnceLock<u8>,
 }
 
 impl SentRow {
-    /// The row of a send made at `time_ms` (milliseconds since 1970), not written yet.
+    /// The row of a send made at `time_ms` (milliseconds since 1970), not written yet, under a
+    /// new id.
     pub(crate) fn at(time_ms: u64) -> Arc<Self> {
         Arc::new(Self {
+            id: RowId::fresh(),
             time_ms,
             index: OnceLock::new(),
+            devices: OnceLock::new(),
         })
+    }
+
+    /// The lasting id of the row. Local data: it is never sent, and no copy of the send carries
+    /// it.
+    pub(crate) const fn id(&self) -> &RowId {
+        &self.id
     }
 
     /// The time of the row, in milliseconds since 1970: the time every copy of the send carries
@@ -80,6 +93,20 @@ impl SentRow {
     /// Records the index a committed copy wrote the row at; a later call changes nothing.
     pub(super) fn written(&self, index: u64) {
         let _ = self.index.set(index);
+    }
+
+    /// Records how many devices the send reaches, 1 to 127; the first call wins and a later one
+    /// changes nothing, so the size the pointer of the row is charged at is the one the send
+    /// first knew.
+    pub(crate) fn reaches(&self, devices: usize) {
+        let most = usize::try_from(MAX_SEND_DEVICES).unwrap_or(1);
+        let devices = u8::try_from(devices.clamp(1, most)).unwrap_or(1);
+        let _ = self.devices.set(devices);
+    }
+
+    /// How many devices the send reaches: what [`SentRow::reaches`] recorded, one before that.
+    pub(super) fn devices(&self) -> u8 {
+        self.devices.get().copied().unwrap_or(1)
     }
 }
 

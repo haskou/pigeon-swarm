@@ -192,7 +192,7 @@ async fn accept_only(existing: &Party, friend: &Party, stranger: &Party, address
         .accept(&mut inbox, &card_of(friend, address), &network())
         .await
         .unwrap();
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     assert!(
         !existing
             .profile
@@ -313,7 +313,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         .accept(&mut linked_inbox, &card_of(&friend, &address), &network())
         .await
         .unwrap();
-    assert!(granted.delivered_to_all());
+    assert!(granted.taken_for_every_device());
     // E's grant of the accept, and the linked device's.
     control_of(&mut friend_inbox).await;
     control_of(&mut friend_inbox).await;
@@ -419,7 +419,7 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
             (second, Delivery::Intro),
         ]
     );
-    assert!(!report.delivered_to_all());
+    assert!(!report.taken_for_every_device());
     // The other device got the message in its intro queue.
     let receiving =
         Messenger::new(crate::support::connector(), &linked, Arc::new(SystemClock)).unwrap();
@@ -472,7 +472,7 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
         .unwrap();
 
     assert_eq!(sent.devices(), &[(friend.device, Delivery::Intro)]);
-    assert!(sent.delivered_to_all());
+    assert!(sent.taken_for_every_device());
     let whats: Vec<_> = recording
         .events()
         .into_iter()

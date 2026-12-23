@@ -9,23 +9,26 @@
 //! as off.
 //!
 //! A chunk is one transaction that reads the setting, the counter, the open copies of the account
-//! and the lowest row an awaiting copy reads back, asks the verdict, and only then deletes
-//! `[low, end)` and writes the counter and the total. No fact is carried from one chunk to the
-//! next, so a send between two chunks makes the next one skip. The match on the verdict lists
-//! every variant (`wildcard_enum_match_arm` is denied on the function).
+//! and the lowest row that an awaiting copy may still read back for a new seal, asks the verdict,
+//! and only then deletes `[low, end)` and the pointers of its sent rows and writes the counter and
+//! the total. No fact is carried from one chunk to the next, so a send between two chunks makes the
+//! next one skip. The match on the verdict lists every variant (`wildcard_enum_match_arm` is
+//! denied on the function).
 
-use pigeon_core::history::charge::Usage;
+use pigeon_core::history::charge::{Usage, sent_row_bytes};
 use pigeon_core::history::retention::{
     PRUNE_CHUNK_ROWS, PruneFacts, PruneRange, PruneVerdict, RetentionSetting, SkipReason,
     prune_verdict,
 };
+use pigeon_core::history::row_id::RowId;
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::record::RecordReader;
 use pigeon_crypto::account::AccountId;
 
 use super::counter::{self, Counter, layout, malformed};
 use super::names::{self, RETENTION_NAME};
 use super::window::Window;
-use super::{MAX_PAGE_ROWS, read_window, total};
+use super::{MAX_PAGE_ROWS, pointer, read_window, record, total};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
 use crate::outbox::history_hold_in;
@@ -112,7 +115,9 @@ fn active_setting(reader: &impl RawRecords) -> Result<Option<RetentionSetting>, 
 
 /// Runs one chunk of the prune of the conversation with `account` in the caller's transaction: at
 /// most [`MAX_PAGE_ROWS`] rows. Every fact is read, and the verdict reached, before the first
-/// write; a chunk that fails leaves the transaction to roll back whole.
+/// write; a chunk that fails leaves the transaction to roll back whole. `outbox` and `now` (unix
+/// seconds) say which copies awaiting their acknowledgement may still be sealed again: only those
+/// keep the row of their text and the rows after it.
 ///
 /// # Errors
 /// [`HistoryError::HistoryMalformed`] for a counter or total the writer would not write;
@@ -122,17 +127,19 @@ fn active_setting(reader: &impl RawRecords) -> Result<Option<RetentionSetting>, 
 pub fn prune_chunk_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
+    outbox: &OutboxSettings,
+    now: u64,
 ) -> Result<PruneStep, StoreError> {
     let Some(setting) = active_setting(transaction)? else {
         return Ok(PruneStep::Off);
     };
     let rows = counter::read(transaction, account.as_bytes())?;
-    let outbox = history_hold_in(transaction, account)?;
+    let hold = history_hold_in(transaction, account, outbox, now)?;
     let facts = PruneFacts {
         low: rows.low(),
         next: rows.next(),
-        floor: outbox.floor,
-        unfinished_copy: outbox.unfinished_copy,
+        floor: hold.floor,
+        unfinished_copy: hold.unfinished_copy,
     };
     match prune_verdict(setting, facts) {
         PruneVerdict::Skip(reason) => Ok(PruneStep::Skipped(reason)),
@@ -154,10 +161,7 @@ fn delete_range(
         end: range.end(),
     };
     let width = range.width();
-    let removed_bytes = read_window(transaction, account, &window)?
-        .iter()
-        .try_fold(0_u64, |sum, (_, value)| sum.checked_add(value.len() as u64))
-        .ok_or_else(malformed)?;
+    let (removed_bytes, sent_ids) = counted_bytes(transaction, account, &window)?;
     let counter_after = conversation.without_rows_below(range.end(), removed_bytes)?;
     let profile = total::read(transaction, conversation.usage())?;
     let profile_after = Usage::new(
@@ -174,9 +178,35 @@ fn delete_range(
     if removed as u64 != width {
         return Err(HistoryError::HistoryDamaged.into());
     }
-    counter::write(transaction, account.as_bytes(), &counter_after)?;
+    for id in &sent_ids {
+        pointer::remove(transaction, id)?;
+    }
+    counter::write(transaction, &counter_after)?;
     total::write(transaction, profile_after)?;
     Ok(PruneStep::Pruned { rows: width })
+}
+
+/// What the rows of `window` added to the value bytes of their scopes, and the ids of the sent
+/// ones among them: each value, and for a sent row the pointer charged with it, at the size of
+/// the devices its pointer names. A sent row with no pointer is damage, so the prune never
+/// gives back bytes it cannot account for.
+fn counted_bytes(
+    reader: &impl RawRecords,
+    account: &AccountId,
+    window: &Window,
+) -> Result<(u64, Vec<RowId>), StoreError> {
+    let mut sum = 0_u64;
+    let mut sent_ids = Vec::new();
+    for (_, value) in read_window(reader, account, window)? {
+        let mut counted = value.len() as u64;
+        if let Some(id) = record::sent_id(&value) {
+            let held = pointer::read(reader, &id)?.ok_or(HistoryError::HistoryDamaged)?;
+            counted = sent_row_bytes(counted, u64::from(held.devices()));
+            sent_ids.push(id);
+        }
+        sum = sum.checked_add(counted).ok_or_else(malformed)?;
+    }
+    Ok((sum, sent_ids))
 }
 
 #[cfg(test)]

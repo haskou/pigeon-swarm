@@ -150,6 +150,12 @@ gs_families_for_path ()
             GS_ROW=scan;
             return 0
         ;;
+        e2e/*)
+            if gs_e2e_light_path "$path"; then
+                GS_ROW=scan;
+            fi;
+            return 0
+        ;;
     esac;
     case $path in 
         crates/*/*/* | apps/*/*/*)
@@ -213,6 +219,25 @@ gs_fuzz_for_path ()
     fi;
     case $1 in 
         fuzz/* | crates/platform/* | crates/secret-bus/*)
+            return 0
+        ;;
+    esac;
+    return 1
+}
+
+# Status 0 for the kinds of file under `e2e/` that only the e2e host step, `flows`, `shellcheck` and `reuse` read, status 1 for every
+# other path: a closed list, so a new kind of file selects everything. No image copies one of them and no guard self-test opens one;
+# the one test of a crate that reads one has a row of its own in `gs_group_path_class` (derive_oracle.py). Pure.
+gs_e2e_light_path () 
+{ 
+    if gs_is_build_shape "$1"; then
+        return 1;
+    fi;
+    case $1 in 
+        e2e/flows/*/*/* | e2e/harness/*/*)
+            return 1
+        ;;
+        e2e/README.md | e2e/flows.yaml | e2e/flows/*/*.sh | e2e/harness/*.sh | e2e/harness/derive_oracle.py)
             return 0
         ;;
     esac;

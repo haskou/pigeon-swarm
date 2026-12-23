@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a send and the delivery states of a history page read (ADR 0021 section
 //! 2.6.2, "How the caps and the delivery states are read"): the names of the
-//! outbox ranges, the stored length of each value and the value of the copy
-//! asked for, never the value of another queued copy.
+//! outbox ranges, the stored length of each value, and for finished and awaiting copies the small
+//! records of the accounts they are of; the delivery state of a queued or pending copy is read
+//! from its name, so no value of a queued copy is read.
 //!
 //! The oracle is the page authentication of `SQLCipher`: one overflow page of a
 //! large queued copy is changed on disk after the open, so a statement that
@@ -283,9 +284,10 @@ fn a_send_reads_no_value_of_another_queued_copy() {
 }
 
 /// The delivery states of a page, read in one batch and one by one, read no
-/// value of the large copy: every family, and an id no copy has.
+/// value of a queued copy, the large copy asked for included: every family, and an id no copy
+/// has.
 #[test]
-fn the_delivery_states_of_a_page_read_no_value_of_another_queued_copy() {
+fn the_delivery_states_of_a_page_read_no_value_of_a_queued_copy_even_when_it_is_asked() {
     let fixture = LargeCopyProfile::new();
     let database = fixture.database();
     let mut page = Vec::new();
@@ -299,6 +301,7 @@ fn the_delivery_states_of_a_page_read_no_value_of_another_queued_copy() {
     }
     page.push((id(0, 5), Some(DeliveryState::Queued(CopyKind::Control))));
     page.push((id(8, 5), Some(DeliveryState::Queued(CopyKind::Control))));
+    page.push((large_id(), Some(DeliveryState::Queued(CopyKind::Control))));
     page.push((id(98, 0), None));
     let ids: Vec<MessageId> = page.iter().map(|(id, _)| *id).collect();
     let expected: Vec<Result<Option<DeliveryState>, StoreError>> =

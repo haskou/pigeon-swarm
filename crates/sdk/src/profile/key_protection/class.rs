@@ -43,6 +43,10 @@ pub enum UnlockRefusal {
     /// made with (ADR 0008 section 3): the key may still be in the other one.
     /// Retry, never key loss; nothing changed.
     AnotherKeyStore,
+    /// The key store is unlocked and refused the stored key to this program
+    /// (ADR 0008 section 2.3 rule 7 (b)): another build stored it, and that build
+    /// still opens the profile. Never key loss; nothing changed.
+    KeyOfAnotherBuild,
     /// The adapter of the key store is of another kind or gave output that
     /// cannot be a factor (ADR 0008 sections 2.7 rule 4 and 2.8 rule 2): the
     /// user is not told to unlock a key store.
@@ -79,9 +83,10 @@ impl UnlockRefusal {
     /// a key-store failure.
     const fn key_store_class(self) -> Option<KeyStoreClass> {
         match self {
-            Self::Temporary | Self::AnotherKeyStore | Self::AdapterFault => {
-                Some(KeyStoreClass::Temporary)
-            }
+            Self::Temporary
+            | Self::AnotherKeyStore
+            | Self::KeyOfAnotherBuild
+            | Self::AdapterFault => Some(KeyStoreClass::Temporary),
             Self::KeyLost => Some(KeyStoreClass::KeyLost),
             Self::WrongPasswordOrFactor | Self::NotEnoughMemory(_) | Self::AllocFailed => None,
         }
@@ -114,6 +119,9 @@ impl ProfileError {
             Self::Protection(ProtectionCause(LocalProtectionError::Factor(
                 FactorError::Temporary(TemporaryReason::AnotherStore),
             ))) => Some(UnlockRefusal::AnotherKeyStore),
+            Self::Protection(ProtectionCause(LocalProtectionError::Factor(
+                FactorError::Temporary(TemporaryReason::PermissionDenied),
+            ))) => Some(UnlockRefusal::KeyOfAnotherBuild),
             Self::Store(StoreCause(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)))
             | Self::Protection(ProtectionCause(LocalProtectionError::Factor(
                 FactorError::Temporary(_),
@@ -159,6 +167,7 @@ impl ProfileError {
                 | UnlockRefusal::AllocFailed
                 | UnlockRefusal::Temporary
                 | UnlockRefusal::AnotherKeyStore
+                | UnlockRefusal::KeyOfAnotherBuild
                 | UnlockRefusal::AdapterFault
                 | UnlockRefusal::KeyLost,
             )

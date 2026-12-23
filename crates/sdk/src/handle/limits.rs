@@ -45,6 +45,32 @@ pub const MIN_CONTACT_LIST_PAGE_SIZE: usize = 1;
 /// are at most 12.8 kB.
 pub const MAX_CONTACT_LIST_PAGE_SIZE: usize = 100;
 
+/// The page size of a [`ConversationListPageSize::default`]: 16 conversations, the largest page
+/// (ADR 0028 section 2.9, "Values"; section 2.10, "Cost of the conversation list").
+pub const DEFAULT_CONVERSATION_LIST_PAGE_SIZE: usize = 16;
+
+/// The smallest page size a [`ConversationListPageSize`] accepts: one conversation.
+pub const MIN_CONVERSATION_LIST_PAGE_SIZE: usize = 1;
+
+/// The largest page size a [`ConversationListPageSize`] accepts: 16 conversations. The page reads
+/// the contact, the newest message and the delivery of each one, at most 16 times the largest
+/// text (about 4.1 MB, held only while the previews are cut). It is the size that was measured: its
+/// read, added to the open of a full profile and to the larger send, stays under 1 000 ms for
+/// contacts with the usual key list; a contact with a long key list costs more and is outside that
+/// figure (ADR 0028 section 2.10, "Cost of the conversation list").
+pub const MAX_CONVERSATION_LIST_PAGE_SIZE: usize = pigeon_store::history::CONVERSATION_PAGE_ROWS;
+
+/// The preview length of a [`PreviewLength::default`]: 256 bytes (ADR 0028 section 2.9, "Values").
+pub const DEFAULT_PREVIEW_LENGTH: usize = 256;
+
+/// The shortest preview a [`PreviewLength`] accepts: 16 bytes, so one character of four bytes
+/// and a few more always fit.
+pub const MIN_PREVIEW_LENGTH: usize = 16;
+
+/// The longest preview a [`PreviewLength`] accepts: 1 024 bytes, so the previews of the largest
+/// page are at most 16 KiB.
+pub const MAX_PREVIEW_LENGTH: usize = 1024;
+
 /// The smallest page size a [`MessageRequestPageSize`] accepts: one request.
 pub const MIN_MESSAGE_REQUEST_PAGE_SIZE: usize = 1;
 
@@ -193,6 +219,87 @@ impl ContactListPageSize {
     }
 }
 
+/// Why a [`ConversationListPageSize`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ConversationListPageSizeError {
+    /// The page size is outside [`MIN_CONVERSATION_LIST_PAGE_SIZE`] to
+    /// [`MAX_CONVERSATION_LIST_PAGE_SIZE`].
+    #[error("the conversation list page size is outside 1 to 16")]
+    OutOfRange,
+}
+
+/// How many conversations one page of the conversation list holds, checked when it is made, so a
+/// call of [`Handle::conversations`](super::Handle::conversations) can never carry a size the
+/// store refuses. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConversationListPageSize(usize);
+
+impl ConversationListPageSize {
+    /// A page of `rows` conversations.
+    ///
+    /// # Errors
+    /// [`ConversationListPageSizeError::OutOfRange`] outside `1..=16`.
+    pub const fn new(rows: usize) -> Result<Self, ConversationListPageSizeError> {
+        if rows < MIN_CONVERSATION_LIST_PAGE_SIZE || rows > MAX_CONVERSATION_LIST_PAGE_SIZE {
+            return Err(ConversationListPageSizeError::OutOfRange);
+        }
+        Ok(Self(rows))
+    }
+
+    /// The number of conversations of a page, at most.
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for ConversationListPageSize {
+    fn default() -> Self {
+        Self(DEFAULT_CONVERSATION_LIST_PAGE_SIZE)
+    }
+}
+
+/// Why a [`PreviewLength`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PreviewLengthError {
+    /// The length is outside [`MIN_PREVIEW_LENGTH`] to [`MAX_PREVIEW_LENGTH`].
+    #[error("the preview length is outside 16 to 1024 bytes")]
+    OutOfRange,
+}
+
+/// The most bytes of a message that the preview of a conversation keeps, checked when it is made,
+/// so a call of [`Handle::conversations`](super::Handle::conversations) can never carry a length
+/// outside the range. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewLength(usize);
+
+impl PreviewLength {
+    /// A preview of at most `bytes` bytes.
+    ///
+    /// # Errors
+    /// [`PreviewLengthError::OutOfRange`] outside `16..=1024`.
+    pub const fn new(bytes: usize) -> Result<Self, PreviewLengthError> {
+        if bytes < MIN_PREVIEW_LENGTH || bytes > MAX_PREVIEW_LENGTH {
+            return Err(PreviewLengthError::OutOfRange);
+        }
+        Ok(Self(bytes))
+    }
+
+    /// The most bytes of a preview.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for PreviewLength {
+    fn default() -> Self {
+        Self(DEFAULT_PREVIEW_LENGTH)
+    }
+}
+
 /// Why a [`MessageRequestPageSize`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -327,6 +434,62 @@ mod tests {
         assert!(text.contains(&format!(
             "{MIN_CONTACT_LIST_PAGE_SIZE} to {MAX_CONTACT_LIST_PAGE_SIZE}"
         )));
+    }
+
+    #[test]
+    fn the_default_conversation_list_page_is_the_largest_and_is_16() {
+        assert_eq!(ConversationListPageSize::default().rows(), 16);
+        assert_eq!(DEFAULT_CONVERSATION_LIST_PAGE_SIZE, 16);
+        assert_eq!(MAX_CONVERSATION_LIST_PAGE_SIZE, 16);
+        assert_eq!(MIN_CONVERSATION_LIST_PAGE_SIZE, 1);
+    }
+
+    #[test]
+    fn a_conversation_list_page_size_of_1_and_of_16_is_accepted() {
+        assert_eq!(ConversationListPageSize::new(1).unwrap().rows(), 1);
+        assert_eq!(ConversationListPageSize::new(16).unwrap().rows(), 16);
+        assert_eq!(
+            ConversationListPageSize::new(16),
+            Ok(ConversationListPageSize::default())
+        );
+    }
+
+    #[test]
+    fn a_conversation_list_page_size_of_0_and_of_17_is_refused_and_its_text_names_the_range() {
+        let refused = Err(ConversationListPageSizeError::OutOfRange);
+        assert_eq!(ConversationListPageSize::new(0), refused);
+        assert_eq!(ConversationListPageSize::new(17), refused);
+        assert_eq!(ConversationListPageSize::new(usize::MAX), refused);
+        let text = ConversationListPageSizeError::OutOfRange.to_string();
+        assert!(text.contains(&format!(
+            "{MIN_CONVERSATION_LIST_PAGE_SIZE} to {MAX_CONVERSATION_LIST_PAGE_SIZE}"
+        )));
+    }
+
+    #[test]
+    fn the_default_preview_is_256_bytes_within_16_to_1024() {
+        assert_eq!(PreviewLength::default().bytes(), 256);
+        assert_eq!(DEFAULT_PREVIEW_LENGTH, 256);
+        assert_eq!(MIN_PREVIEW_LENGTH, 16);
+        assert_eq!(MAX_PREVIEW_LENGTH, 1024);
+    }
+
+    #[test]
+    fn a_preview_length_of_16_and_of_1024_is_accepted() {
+        assert_eq!(PreviewLength::new(16).unwrap().bytes(), 16);
+        assert_eq!(PreviewLength::new(1024).unwrap().bytes(), 1024);
+        assert_eq!(PreviewLength::new(256), Ok(PreviewLength::default()));
+    }
+
+    #[test]
+    fn a_preview_length_of_15_and_of_1025_is_refused_and_its_text_names_the_range() {
+        let refused = Err(PreviewLengthError::OutOfRange);
+        assert_eq!(PreviewLength::new(0), refused);
+        assert_eq!(PreviewLength::new(15), refused);
+        assert_eq!(PreviewLength::new(1025), refused);
+        assert_eq!(PreviewLength::new(usize::MAX), refused);
+        let text = PreviewLengthError::OutOfRange.to_string();
+        assert!(text.contains(&format!("{MIN_PREVIEW_LENGTH} to {MAX_PREVIEW_LENGTH}")));
     }
 
     #[test]

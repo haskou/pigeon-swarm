@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The message requests through the owned handle: the list apart from the contacts, newest first
-//! and page by page, and the delete of one request and of all of them. The accounts, their records
+//! and page by page, the delete of one request and of all of them, and the setting that refuses the
+//! first messages of strangers. The accounts, their records
 //! and their profiles are really signed, the requests are the rows a first message leaves (a
 //! contact record and a head, no correspondent record), and the node is the connector double, which
 //! no call may reach. How a first message becomes a request is in
@@ -86,6 +87,7 @@ async fn walk(handle: &Handle, rows: usize) -> Vec<MessageRequestPage> {
     let mut pages = Vec::new();
     let mut cursor = None;
     loop {
+        assert!(pages.len() < 100, "the walk has no end");
         let page = handle.message_requests(cursor, size(rows)).await.unwrap();
         cursor = page.next_cursor();
         pages.push(page);
@@ -618,6 +620,54 @@ async fn a_closed_handle_answers_closed_to_the_three_calls() {
         assert!(matches!(list, Err(HandleError::Closed)));
         assert!(matches!(one, Err(HandleError::Closed)));
         assert!(matches!(all, Err(HandleError::Closed)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn strangers_are_not_refused_by_default_and_the_setting_is_kept_across_a_reopen() {
+    within(async {
+        let mut request = None;
+        let home = home_with(|profile| {
+            request = Some(requested(profile, mothers::provisioning_b(), FIRST_SEEN));
+        });
+        let (handle, _script) = running(&home).await;
+        assert!(!handle.refuses_strangers().await.unwrap());
+
+        handle.set_refuse_strangers(true).await.unwrap();
+
+        assert!(handle.refuses_strangers().await.unwrap());
+        handle.close().await.unwrap();
+        let (reopened, _script) = running(&home).await;
+        assert!(reopened.refuses_strangers().await.unwrap());
+        let page = reopened.message_requests(None, size(10)).await.unwrap();
+        assert_eq!(
+            accounts(&page),
+            [of(&request.unwrap())],
+            "an open request stays"
+        );
+
+        reopened.set_refuse_strangers(false).await.unwrap();
+
+        assert!(!reopened.refuses_strangers().await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_damaged_setting_is_a_typed_error_until_it_is_set_again() {
+    within(async {
+        let home = home_with(Profile::damage_stranger_setting_for_a_test);
+        let (handle, _script) = running(&home).await;
+
+        let damaged = handle.refuses_strangers().await;
+
+        assert!(
+            matches!(damaged, Err(HandleError::StrangerSettingDamaged)),
+            "{damaged:?}"
+        );
+        handle.set_refuse_strangers(false).await.unwrap();
+        assert!(!handle.refuses_strangers().await.unwrap());
     })
     .await;
 }

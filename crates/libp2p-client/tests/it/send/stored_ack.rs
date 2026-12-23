@@ -89,7 +89,7 @@ async fn the_history_refuses_a_text<'a>(
     let filler = vec![b'x'; TEXT_BYTES];
     for _ in 0..FILLERS {
         let report = alice_device.send(&bob_device.card, &filler).await;
-        assert!(report.delivered_to_all(), "{report:?}");
+        assert!(report.taken_for_every_device(), "{report:?}");
         let (_, refused) = read_confirmed(&mut bob_device, &alice_device).await;
         assert_eq!(refused, None, "the text fits the bound");
     }

@@ -75,6 +75,27 @@ async fn a_message_of_the_session_the_delete_removed_cannot_be_opened_and_stores
 }
 
 #[tokio::test]
+async fn a_ratchet_message_passes_the_refusal_of_strangers_until_its_request_is_deleted() {
+    let (alice, mut bob) = established().await;
+    let before = send_id(&alice, &mut bob, b"while it is open", id(9)).await;
+    let after = send_id(&alice, &mut bob, b"once it is deleted", id(10)).await;
+    assert!(!starts_session(&before) && !starts_session(&after));
+    bob.profile.set_refuses_strangers(true).unwrap();
+
+    let opened = open(&bob, &before);
+    bob.profile
+        .delete_message_request(&alice.account_id())
+        .unwrap();
+    let refused = open(&bob, &after);
+
+    assert_eq!(opened.unwrap().as_slice(), b"while it is open");
+    assert!(
+        matches!(refused, Err(ReceiveError::StrangerRefused)),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_new_seal_of_a_deleted_text_gets_one_acknowledgement_once_the_sender_is_accepted_and_shows_nothing()
  {
     let (mut alice, mut bob) = bob_read_a_request(&[7]).await;

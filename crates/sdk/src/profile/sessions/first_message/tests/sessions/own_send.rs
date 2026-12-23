@@ -55,6 +55,20 @@ async fn a_send_to_an_active_sibling_seals_a_blob_the_sibling_opens() {
 }
 
 #[tokio::test]
+async fn a_sibling_still_gets_through_while_the_profile_refuses_strangers() {
+    let mut siblings = siblings().await;
+    siblings.two.profile.set_refuses_strangers(true).unwrap();
+    let blob = sibling_send(&siblings.one, &mut siblings.two)
+        .await
+        .unwrap();
+
+    let opened = open(&siblings.two, &blob);
+
+    assert!(matches!(opened, Ok(Received::Control)), "{opened:?}");
+    assert_no_own_contact_or_trust(&siblings.two);
+}
+
+#[tokio::test]
 async fn seal_for_device_refuses_the_own_account_before_any_request() {
     let mut siblings = siblings().await;
     let requests = requests_made(&siblings.two.served);

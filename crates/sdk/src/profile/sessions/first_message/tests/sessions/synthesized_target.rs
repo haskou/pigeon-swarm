@@ -31,6 +31,8 @@ use crate::{
     test_network::fixed_peer_id,
 };
 
+mod kept_nodes;
+
 /// The node of Alice's own mailbox (class U) in the split roles.
 const ALICE_MAILBOX_NODE: u8 = 5;
 

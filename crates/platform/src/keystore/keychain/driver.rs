@@ -5,16 +5,17 @@
 //!
 //! Every operation checks what needs no call first, then runs on its own worker within its
 //! bounds ([`run_bounded`]). Its first call reads whether user interaction is allowed: allowed is
-//! `Temporary(AdapterFault)` with no keychain call. `raw_output`, `remove` and `create` decide
-//! inside the mark window of their name, with the verdicts the Linux adapter uses
+//! `Temporary(AdapterFault)` with no keychain call. `available` and `prepare_locator` then ask for
+//! the signature of the program; no other operation does. `raw_output`, `remove` and `create`
+//! decide inside the mark window of their name, with the verdicts the Linux adapter uses
 //! (`keystore/t1_verdicts.rs`). A read hands its value back in its zeroizing buffer; it reaches
 //! `out` only once the closing mark read agreed, after the worker answered.
 
 use zeroize::Zeroizing;
 
 use super::classify::{
-    ADAPTER_FAULT, CallFailure, ITEM_NOT_FOUND, LockState, Method, Probe, availability_of,
-    store_error_of,
+    ADAPTER_FAULT, CallFailure, ITEM_NOT_FOUND, LockState, Method, Probe, SERVICE_UNAVAILABLE,
+    apple_issued, availability_of, store_error_of,
 };
 use super::seam::{KeychainCalls, KeychainFile, Kind, StoredValue};
 use super::worker::{Bounds, Calls, run_bounded};
@@ -60,6 +61,12 @@ impl<Keychain: KeychainCalls, Answer> Session<'_, Keychain, Answer> {
         } else {
             Ok(())
         }
+    }
+
+    /// Whether this program has an Apple-issued signature, so that its next build can read what
+    /// it stores.
+    fn is_apple_issued(&self) -> Result<bool, CallFailure> {
+        apple_issued(self.call(KeychainCalls::own_signature))
     }
 
     /// The lock state, read before the calls whose refusal it classifies.
@@ -171,7 +178,8 @@ where
     })
 }
 
-/// See [`crate::keystore::FactorSource::available`]: only a missing keychain file is `Absent`.
+/// See [`crate::keystore::FactorSource::available`]: only a program without an Apple-issued
+/// signature and a missing keychain file are `Absent`.
 pub(super) fn available<Keychain, Open>(bounds: Bounds, open: Open) -> Availability
 where
     Keychain: KeychainCalls,
@@ -179,6 +187,9 @@ where
 {
     let probe = run(bounds, open, |session| {
         session.require_no_interaction()?;
+        if !session.is_apple_issued()? {
+            return Ok(Probe::NotAppleIssued);
+        }
         Ok(match session.keychain.keychain_file() {
             KeychainFile::Missing => Probe::NoFile,
             KeychainFile::NoHome => Probe::NoHome,
@@ -199,7 +210,8 @@ where
 
 /// See [`crate::keystore::FactorSource::prepare_locator`]: a new name of the boot `boot` for the
 /// store that answers, under the smallest of the marks it reads, or under a new mark when the
-/// store lists none.
+/// store lists none. A program without an Apple-issued signature has no store here, as in
+/// [`available`].
 pub(super) fn prepare_locator<Keychain, Open>(
     bounds: Bounds,
     open: Open,
@@ -212,6 +224,9 @@ where
     let boot_of_the_mark = boot.clone();
     let store = run(bounds, open, move |session| {
         session.require_no_interaction()?;
+        if !session.is_apple_issued()? {
+            return Err(CallFailure::Answered(SERVICE_UNAVAILABLE));
+        }
         if session.lock_state()? == LockState::Locked {
             return Err(STORE_LOCKED);
         }

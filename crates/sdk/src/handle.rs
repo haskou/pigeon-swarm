@@ -18,6 +18,7 @@ mod classes;
 mod command;
 mod contact_calls;
 mod contact_list;
+mod conversations;
 mod delivery;
 mod error;
 mod history;
@@ -54,15 +55,19 @@ use pigeon_crypto::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 
 pub use self::contact_list::{ContactListCursor, ContactListPage, ContactRow, ContactTrustState};
+pub use self::conversations::{ConversationListCursor, ConversationPage, ConversationRow};
 pub use self::error::HandleError;
 pub use self::history::{HistoryCursor, HistoryDirection, HistoryMessage, HistoryPage};
 pub use self::limits::{
-    ContactListPageSize, ContactListPageSizeError, DEFAULT_CONTACT_LIST_PAGE_SIZE,
-    DEFAULT_HISTORY_PAGE_SIZE, DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError,
-    HistoryPageSize, HistoryPageSizeError, MAX_CONTACT_LIST_PAGE_SIZE, MAX_HISTORY_PAGE_SIZE,
-    MAX_MESSAGE_REQUEST_PAGE_SIZE, MAX_QUEUE_DEPTH, MAX_RECEIVE_WAIT, MIN_CONTACT_LIST_PAGE_SIZE,
-    MIN_HISTORY_PAGE_SIZE, MIN_MESSAGE_REQUEST_PAGE_SIZE, MIN_QUEUE_DEPTH, MessageRequestPageSize,
-    MessageRequestPageSizeError,
+    ContactListPageSize, ContactListPageSizeError, ConversationListPageSize,
+    ConversationListPageSizeError, DEFAULT_CONTACT_LIST_PAGE_SIZE,
+    DEFAULT_CONVERSATION_LIST_PAGE_SIZE, DEFAULT_HISTORY_PAGE_SIZE, DEFAULT_PREVIEW_LENGTH,
+    DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError, HistoryPageSize, HistoryPageSizeError,
+    MAX_CONTACT_LIST_PAGE_SIZE, MAX_CONVERSATION_LIST_PAGE_SIZE, MAX_HISTORY_PAGE_SIZE,
+    MAX_MESSAGE_REQUEST_PAGE_SIZE, MAX_PREVIEW_LENGTH, MAX_QUEUE_DEPTH, MAX_RECEIVE_WAIT,
+    MIN_CONTACT_LIST_PAGE_SIZE, MIN_CONVERSATION_LIST_PAGE_SIZE, MIN_HISTORY_PAGE_SIZE,
+    MIN_MESSAGE_REQUEST_PAGE_SIZE, MIN_PREVIEW_LENGTH, MIN_QUEUE_DEPTH, MessageRequestPageSize,
+    MessageRequestPageSizeError, PreviewLength, PreviewLengthError,
 };
 pub use self::linking::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,
@@ -72,6 +77,7 @@ pub use self::local_contact_name::{LocalContactName, LocalContactNameError};
 pub use self::message_requests::{
     DeletedMessageRequests, MessageRequestCursor, MessageRequestPage, MessageRequestRow,
 };
+pub use self::outbox::{ToSendCursor, ToSendPage, ToSendRow};
 pub use self::paper_check_calls::PaperSeedCheck;
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;

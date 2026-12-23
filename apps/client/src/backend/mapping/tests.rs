@@ -747,7 +747,7 @@ const OPEN_KINDS: [OpenKind; 5] = [
 ];
 
 /// The refusals of an unlock that carry no value.
-const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 5] = [
+const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 6] = [
     (
         UnlockRefusal::WrongPasswordOrFactor,
         UnlockFault::WrongPasswordOrFactor,
@@ -757,6 +757,10 @@ const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 5] = [
     (
         UnlockRefusal::AdapterFault,
         UnlockFault::KeyStoreAdapterFault,
+    ),
+    (
+        UnlockRefusal::KeyOfAnotherBuild,
+        UnlockFault::KeyOfAnotherBuild,
     ),
     (UnlockRefusal::KeyLost, UnlockFault::KeyLost),
 ];

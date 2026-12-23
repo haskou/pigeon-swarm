@@ -105,7 +105,7 @@ async fn a_message_every_device_refused_at_first_is_queued_and_shows_once_in_the
         "{sent:?}"
     );
     assert_eq!(sent.copies().len(), 1);
-    assert!(!sent.delivered_to_all());
+    assert!(!sent.taken_for_every_device());
     assert_eq!(
         texts_of(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],

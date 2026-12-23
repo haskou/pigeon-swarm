@@ -29,17 +29,30 @@ use crate::{
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
-struct Served {
+pub(super) struct Served {
     blob: Vec<u8>,
-    digest: Digest,
+    pub(super) digest: Digest,
 }
 
 /// What one read of a source returned.
-struct Answer {
+pub(super) struct Answer {
     /// Each blob with its digest, oldest first.
-    served: Vec<Served>,
+    pub(super) served: Vec<Served>,
     /// The node may have left blobs out of the answer ([`answer_is_full`]).
-    full: bool,
+    pub(super) full: bool,
+    /// When the read began, in unix seconds on the wall clock of the profile; `None` for a clock
+    /// that gives no time.
+    pub(super) began: Option<u64>,
+}
+
+/// The log line of a blob the normal handler refused. A message dropped because the user refuses
+/// strangers is no fault, so it is a debug line that carries no account.
+fn log_refusal(source: BlobSource, class: Refusal, error: &ReceiveError) {
+    if matches!(error, ReceiveError::StrangerRefused) {
+        tracing::debug!(?source, "dropped a message of a stranger, as the user set");
+    } else {
+        tracing::warn!(?source, ?class, error = %chain_text(error), "skipped a blob that does not open");
+    }
 }
 
 #[cfg(test)]
@@ -69,8 +82,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         source: BlobSource,
         take: Take,
     ) -> Result<Option<Opened>, SdkError> {
-        let Answer { served, full } = self.read(source).await?;
-        let found = self.open_first(source, served, take).await;
+        let answer = self.read(source).await?;
+        let found = self.open_first(source, &answer.served, take).await;
+        if (source, take) == (BlobSource::Mailbox, Take::Everything) {
+            self.record_own_read(&answer);
+        }
+        let full = answer.full;
+        drop(answer);
         // The outcome of `found` waits in `opened_early` across this await, so a
         // poll dropped here does not lose it.
         self.confirm_logged(source).await;
@@ -114,7 +132,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
 
     /// The answer of `source` with the digest of each blob; the digests the
     /// node no longer serves are dropped from what the receiver remembers.
-    async fn read(&mut self, source: BlobSource) -> Result<Answer, SdkError> {
+    pub(super) async fn read(&mut self, source: BlobSource) -> Result<Answer, SdkError> {
+        let began = self.profile.outbox_now().ok();
         let blobs = match source {
             BlobSource::Mailbox => self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?,
             BlobSource::IntroQueue => {
@@ -134,7 +153,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .collect();
         let answer: BTreeSet<Digest> = served.iter().map(|entry| entry.digest).collect();
         self.cursor_mut(source).keep_only(&answer);
-        Ok(Answer { served, full })
+        Ok(Answer {
+            served,
+            full,
+            began,
+        })
     }
 
     /// The first new blob of `served` that `take` takes: the rest waits for
@@ -143,14 +166,14 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     async fn open_first(
         &mut self,
         source: BlobSource,
-        served: Vec<Served>,
+        served: &[Served],
         take: Take,
     ) -> Result<Option<Digest>, SdkError> {
         for entry in served {
             if self.cursor_mut(source).is_handled(&entry.digest) {
                 continue;
             }
-            if self.route(&entry, source, take).await? {
+            if self.route(entry, source, take).await? {
                 return Ok(Some(entry.digest));
             }
         }
@@ -232,7 +255,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                         Ok(false)
                     }
                     InboxError::Receive(error) => {
-                        tracing::warn!(?source, ?class, error = %chain_text(&error), "skipped a blob that does not open");
+                        log_refusal(source, class, &error);
                         Ok(false)
                     }
                 }

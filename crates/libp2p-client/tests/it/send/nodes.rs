@@ -199,7 +199,7 @@ async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket(
         1,
         "the copy is kept to be sent again"
     );
-    assert!(!report.delivered_to_all());
+    assert!(!report.taken_for_every_device());
     assert!(
         recording.addresses_with("send_intro").is_empty(),
         "a failed Put takes no intro ticket"

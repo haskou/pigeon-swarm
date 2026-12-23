@@ -22,6 +22,7 @@ use pigeon_sdk::{
 
 mod gated;
 mod linking;
+mod strangers;
 
 use crate::support::username::roles_of;
 use crate::support::{
@@ -257,7 +258,7 @@ async fn accept_gives_the_sender_a_grant_and_its_next_send_is_a_put() {
     alice.next_control().await;
     let second = alice.send(&bob.card, b"second").await;
 
-    assert!(accepted.delivered_to_all());
+    assert!(accepted.taken_for_every_device());
     assert_eq!(second.devices(), &[(bob.account.device, Delivery::Put)]);
     assert_eq!(bob.next_message().await, b"second");
     bob.handle.confirm_delivered(bob.receiver).await.unwrap();

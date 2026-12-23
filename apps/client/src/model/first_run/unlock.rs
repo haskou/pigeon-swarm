@@ -105,6 +105,9 @@ pub enum UnlockState {
     KeyStoreTemporary,
     /// The key store of the system answered with something unexpected.
     KeyStoreAdapterFault,
+    /// The key store gives the key to the build that stored it, not to this
+    /// one.
+    KeyOfAnotherBuild,
     /// The key that protects the data is no longer on this computer.
     KeyLost,
     /// A record of the account is stored and cannot be read.
@@ -224,6 +227,7 @@ impl Unlock {
             UnlockState::MemoryShort { .. }
                 | UnlockState::AllocFailed
                 | UnlockState::KeyStoreTemporary
+                | UnlockState::KeyOfAnotherBuild
         )
     }
 
@@ -291,6 +295,7 @@ pub(super) const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::AllocFailed => UnlockState::AllocFailed,
         UnlockFault::KeyStoreTemporary => UnlockState::KeyStoreTemporary,
         UnlockFault::KeyStoreAdapterFault => UnlockState::KeyStoreAdapterFault,
+        UnlockFault::KeyOfAnotherBuild => UnlockState::KeyOfAnotherBuild,
         UnlockFault::KeyLost => UnlockState::KeyLost,
         UnlockFault::Damaged => UnlockState::Damaged,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
@@ -445,6 +450,7 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
         | UnlockState::KeyStoreAdapterFault
+        | UnlockState::KeyOfAnotherBuild
         | UnlockState::KeyLost
         | UnlockState::Damaged
         | UnlockState::OpenElsewhere

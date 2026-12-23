@@ -163,7 +163,8 @@ pub enum DeliveryState {
     Acknowledged,
     /// The copy will never be sent.
     Failed(FailureReason),
-    /// The copy was removed before a node took it.
+    /// The copy was removed, whether or not a node had taken it: a queued copy and a copy
+    /// awaiting its acknowledgement are both dropped (ADR 0021 section 2.6.2).
     Dropped(DropReason),
 }
 

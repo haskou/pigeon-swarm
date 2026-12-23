@@ -7,6 +7,9 @@ use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::Duration;
 
+use super::super::classify::{
+    AUTH_FAILED, INTERACTION_NOT_ALLOWED, NO_ACCESS_FOR_ITEM, REQUIREMENT_FAILED, UNSIGNED,
+};
 use super::*;
 use crate::keystore::t1_name::is_lowercase_hex_digit;
 use crate::keystore::{KeyLossReason, Removal};
@@ -29,6 +32,7 @@ const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Call {
     Interaction,
+    Signature,
     Status,
     Accounts(Kind),
     Read,
@@ -41,6 +45,9 @@ type Hook = Box<dyn FnMut(&mut Store, &Call) -> Option<CallFailure> + Send>;
 
 struct Store {
     interaction_allowed: bool,
+    /// The check of the signature of the program: a success is a build with an
+    /// Apple-issued one.
+    signature: Result<(), CallFailure>,
     file: KeychainFile,
     unlocked: bool,
     items: BTreeMap<(&'static str, String), Vec<u8>>,
@@ -64,6 +71,7 @@ impl Fake {
         Self {
             store: Arc::new(Mutex::new(Store {
                 interaction_allowed: false,
+                signature: Ok(()),
                 file: KeychainFile::Regular,
                 unlocked: true,
                 items: BTreeMap::new(),
@@ -144,6 +152,10 @@ impl KeychainCalls for Fake {
 
     fn interaction_allowed(&self) -> Result<bool, CallFailure> {
         Ok(self.enter(&Call::Interaction)?.interaction_allowed)
+    }
+
+    fn own_signature(&self) -> Result<(), CallFailure> {
+        self.enter(&Call::Signature)?.signature
     }
 
     fn status(&self) -> Result<super::super::seam::KeychainStatus, CallFailure> {
@@ -279,6 +291,7 @@ fn a_prepared_name_has_the_pinned_layout_and_one_encoding() {
         fake.log(),
         [
             Call::Interaction,
+            Call::Signature,
             Call::Status,
             Call::Accounts(Kind::Mark),
             Call::Create(Kind::Mark)
@@ -367,7 +380,12 @@ fn a_store_with_more_marks_than_are_read_names_under_a_listed_one_and_adds_none(
         assert_eq!(name_of(&locator).store_tag(), numbered_tag(count - 3));
         assert_eq!(
             fake.log(),
-            [Call::Interaction, Call::Status, Call::Accounts(Kind::Mark)]
+            [
+                Call::Interaction,
+                Call::Signature,
+                Call::Status,
+                Call::Accounts(Kind::Mark)
+            ]
         );
         assert_stores_and_reads(&fake, &locator);
         assert_eq!(fake.marks(), marks, "{count} marks stay as they are");
@@ -637,7 +655,6 @@ fn a_call_past_its_bound_is_service_interrupted_and_writes_nothing() {
 
 #[test]
 fn read_refused_while_locked_is_store_locked_and_while_unlocked_is_permission_denied() {
-    use super::super::classify::INTERACTION_NOT_ALLOWED;
     for (unlocked, answer) in [
         (false, LOCKED),
         (
@@ -660,6 +677,132 @@ fn read_refused_while_locked_is_store_locked_and_while_unlocked_is_permission_de
             remove(SHORT, fake.opener(), || Ok(this_boot()), &locator),
             Err(answer),
             "unlocked {unlocked}"
+        );
+    }
+}
+
+/// The two answers of a build without an Apple-issued signature: another signature, an ad-hoc
+/// one included, and no signature.
+const NOT_ISSUED_BY_APPLE: [i32; 2] = [REQUIREMENT_FAILED, UNSIGNED];
+
+/// Such a build sets up no Keychain key (ADR 0008 section 2.3 rule 3): the next build could not
+/// read it. The keychain is not reached, whatever its state.
+#[test]
+fn a_build_without_a_signature_of_apple_has_no_store_and_prepares_no_name() {
+    for status in NOT_ISSUED_BY_APPLE {
+        for unlocked in [true, false] {
+            let fake = Fake::new();
+            fake.store().signature = Err(CallFailure::Status(status));
+            fake.store().unlocked = unlocked;
+            assert_eq!(
+                available(SHORT, fake.opener()),
+                Availability::Absent,
+                "{status}"
+            );
+            assert_eq!(
+                prepare_locator(SHORT, fake.opener(), &this_boot()).err(),
+                Some(FactorSourceError::Temporary(
+                    TemporaryReason::ServiceUnavailable
+                )),
+                "{status}"
+            );
+            assert_eq!(
+                fake.log(),
+                [
+                    Call::Interaction,
+                    Call::Signature,
+                    Call::Interaction,
+                    Call::Signature
+                ]
+            );
+            assert!(fake.store().items.is_empty(), "nothing is stored");
+        }
+    }
+}
+
+/// A check of the signature without a verdict is no present and no absent store: the set-up is
+/// tried again. A status that the keychain tables know has no row of its own here.
+#[test]
+fn a_signature_check_without_a_verdict_is_temporary_and_prepares_no_name() {
+    const STATIC_CODE_CHANGED: i32 = -67034;
+    let failures = [
+        CallFailure::Status(STATIC_CODE_CHANGED),
+        CallFailure::Status(REQUIREMENT_FAILED + 1),
+        CallFailure::Status(UNSIGNED - 1),
+        CallFailure::Status(INTERACTION_NOT_ALLOWED),
+        CallFailure::Malformed,
+    ];
+    for failure in failures {
+        let fake = Fake::new();
+        fake.store().signature = Err(failure);
+        assert_eq!(
+            available(SHORT, fake.opener()),
+            Availability::Temporary(TemporaryReason::Unclassified),
+            "{failure:?}"
+        );
+        assert_eq!(
+            prepare_locator(SHORT, fake.opener(), &this_boot()).err(),
+            Some(UNCLASSIFIED),
+            "{failure:?}"
+        );
+        assert!(fake.store().items.is_empty(), "nothing is stored");
+    }
+}
+
+/// The read and the removal never ask for the signature, so a build that has a Keychain key
+/// opens it and removes it, whatever signed the build.
+#[test]
+fn a_stored_key_is_read_and_removed_by_a_build_without_a_signature_of_apple() {
+    for status in NOT_ISSUED_BY_APPLE {
+        let fake = Fake::new();
+        let locator = stored(&fake);
+        fake.store().signature = Err(CallFailure::Status(status));
+        fake.store().log.clear();
+
+        let (answer, out) = read(&fake, &locator);
+        assert_eq!(answer, Ok(T1Value::LEN));
+        assert_eq!(out.bytes(), &[0x5a; T1Value::LEN]);
+        assert_eq!(
+            remove(SHORT, fake.opener(), || Ok(this_boot()), &locator),
+            Ok(Removal::Deleted)
+        );
+
+        assert!(!fake.has(Kind::Item, name_of(&locator).as_str()));
+        assert!(!fake.log().contains(&Call::Signature), "{:?}", fake.log());
+    }
+}
+
+/// The partition check refuses the item of another build. The refusal is told apart from a
+/// locked store, and the read deletes and writes nothing.
+#[test]
+fn a_read_that_an_unlocked_keychain_refuses_is_permission_denied_and_keeps_the_item() {
+    for status in [AUTH_FAILED, NO_ACCESS_FOR_ITEM] {
+        let fake = Fake::new();
+        let locator = stored(&fake);
+        let items = fake.store().items.clone();
+        fake.plant(move |_, call| (*call == Call::Read).then_some(CallFailure::Status(status)));
+        fake.store().log.clear();
+
+        let (answer, out) = read(&fake, &locator);
+
+        assert_eq!(
+            answer,
+            Err(FactorSourceError::Temporary(
+                TemporaryReason::PermissionDenied
+            )),
+            "{status}"
+        );
+        assert_eq!(out.bytes(), &[0; T1Value::LEN]);
+        assert_eq!(fake.store().items, items);
+        assert_eq!(
+            fake.log(),
+            [
+                Call::Interaction,
+                Call::Status,
+                Call::Accounts(Kind::Mark),
+                Call::Accounts(Kind::Item),
+                Call::Read
+            ]
         );
     }
 }
@@ -730,7 +873,7 @@ fn the_closing_mark_read_comes_before_the_value_reaches_out() {
 }
 
 #[test]
-fn available_is_absent_only_without_the_keychain_file() {
+fn a_signed_build_is_absent_only_without_the_keychain_file() {
     let rows = [
         (KeychainFile::Missing, true, Availability::Absent),
         (KeychainFile::Regular, true, Availability::Present),

@@ -6,6 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::history::support::store_contact;
 use crate::mailbox_common;
 use crate::shared::plant_contact_row;
 
@@ -14,11 +15,9 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
-use pigeon_store::contacts::{ContactRecord, SignedRecord, replace};
 use pigeon_store::correspondents::{
     accepted_account_ids, add, add_carried_in, add_in, contains, contains_in,
 };
-use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -254,22 +253,6 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
         [1_u8, 0].as_slice(),
         "nothing is written over a damaged record"
     );
-}
-
-/// Stores a contact of the account of `seed`: its real identity document, pinned to its own key.
-fn store_contact(database: &Database, seed: &[u8]) -> AccountId {
-    let seed = Seed::from_provisioning(seed).unwrap();
-    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let account = *signer.keys().account_id();
-    let record = ContactRecord::new(
-        &account,
-        signer.keys().identity_pq_public_key().clone(),
-        SignedRecord::new(1, signer.identity_doc(1, Vec::new(), None).unwrap()).unwrap(),
-        SignedRecord::new(1, b"list".to_vec()).unwrap(),
-    );
-    replace(database, &account, None, &record).unwrap();
-    account
 }
 
 fn contact_row_name(account_id: &AccountId) -> String {

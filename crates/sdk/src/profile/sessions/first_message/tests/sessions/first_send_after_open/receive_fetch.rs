@@ -300,6 +300,7 @@ async fn drain(receiver: &mut Receiver<'_, Queues, Queues>) -> Vec<InboxOutcome>
     let mut outcomes = Vec::new();
     while let Some(outcome) = receiver.poll().await.unwrap() {
         outcomes.push(outcome);
+        assert!(outcomes.len() <= 1_000, "the receiver has an end");
     }
     outcomes
 }

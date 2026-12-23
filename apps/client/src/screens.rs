@@ -3,7 +3,9 @@
 //! own, and every control is a form whose handler is one call.
 
 pub mod first_run;
+pub mod locking;
 pub mod node_copy;
+pub mod notices;
 pub mod removed;
 pub mod shell;
 pub mod start_refusal;

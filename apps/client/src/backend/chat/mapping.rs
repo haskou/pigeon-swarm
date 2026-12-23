@@ -10,9 +10,10 @@
 use pigeon_sdk::handle::{
     FullHandleError, OutgoingTextError, PublicationState, TypedSafetyNumberError,
 };
+use pigeon_sdk::node_address::ConnectFailure;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
-    ContactCardError, ContactTrust, ContactTrustState, HandleError, OutboxCap,
+    ContactCardError, ContactTrust, ContactTrustState, HandleError, KeptNodesChange, OutboxCap,
     error::{SdkError, TransportError, TrustError},
 };
 
@@ -52,6 +53,18 @@ pub(super) const fn no_inbox_fault(open: Option<StartFault>) -> SendFault {
         Some(StartFault::DeviceRemoved) => SendFault::DeviceRemoved,
         Some(StartFault::NotOpen | StartFault::Closed) => SendFault::Closed,
         Some(StartFault::Unclassified) => SendFault::Unclassified,
+    }
+}
+
+/// Whether an add changed the nodes that messages to a contact go through, for
+/// a contact the person `had` before. The first nodes of a new contact change
+/// nothing; the first ones of a contact held with none do. A change this client
+/// does not know is told: no change goes unsaid.
+pub(super) const fn nodes_changed(change: KeptNodesChange, had: bool) -> bool {
+    match change {
+        KeptNodesChange::None | KeptNodesChange::Unchanged => false,
+        KeptNodesChange::Stored => had,
+        _ => true,
     }
 }
 
@@ -164,6 +177,21 @@ const fn find_reach(transport: &TransportError) -> FindFault {
         Reach::Unreachable => FindFault::Unreachable,
         Reach::Refused => FindFault::Refused,
         Reach::AddressRefused => FindFault::Unclassified,
+    }
+}
+
+/// Why the contact of a card was not added, from the error of the call that asks
+/// the node the card names: as [`add_fault`], but a destination the app refused
+/// to dial is told apart. Only the add of a card may use it: any other add asks
+/// the own node, and there these words would be false.
+pub(super) fn add_card_fault(error: &HandleError) -> AddFault {
+    match error {
+        HandleError::Sdk(SdkError::Transport(transport))
+            if ConnectFailure::of(transport) == Some(ConnectFailure::DestinationRefused) =>
+        {
+            AddFault::AddressNotPublic
+        }
+        _ => add_fault(error),
     }
 }
 

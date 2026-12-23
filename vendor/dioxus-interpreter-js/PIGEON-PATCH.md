@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm patch of `dioxus-interpreter-js` 0.7.10
 
-`vendor/dioxus-interpreter-js` is the crates.io release `dioxus-interpreter-js` 0.7.10 with three
+`vendor/dioxus-interpreter-js` is the crates.io release `dioxus-interpreter-js` 0.7.10 with four
 changes: the channel of the edits wipes its buffers when it is reset, the build script is
-gone (see "Build script"), and the page script sends no key event but Escape (see "Key events").
+gone (see "Build script"), the page script sends no key event but Escape (see "Key events"), and it
+gives the focus to an element that newly has `autofocus` (see "Focus").
 The root manifest points `[patch.crates-io]` at this folder. Status:
 not reviewed.
 
@@ -90,6 +91,28 @@ four setup screens that have a cancel control. So the script is changed to send 
   The webview run (WebKitGTK on Linux, WKWebView on macOS) that types a planted secret with a dialog
   mounted and counts the requests to `__events` is not part of the patch and is not done yet.
 
+## Focus
+
+An engine may obey `autofocus` once in the life of a page: WebKitGTK does, and the page of the client
+lives as long as the window. So the safe action of a dialog, and the control that opened it, did not
+get the focus, and Escape was not heard. The page script gives the focus itself:
+
+- `src/ts/native.ts`, `NativeInterpreter`: a method `giveFocus` and a field `askedFocus`, the set of
+  the elements that had `autofocus` after the last batch. `rafEdits` calls the method in both of its
+  branches, after `markEditsFinished`, so an error in it cannot stop the next batch.
+- An element asks when it has `autofocus` now, did not have it after the last batch, and is not under
+  `inert`. The first one in a dialog (`role="dialog"`) gets the focus, else the first one in the page:
+  one element, one call of `focus`, no second try and no timer. An element that asked under `inert`
+  does not ask again later.
+- A focused `input` or `textarea` that is not under `inert` keeps the focus, unless the element that
+  asks is in another dialog. So no typed character goes on in another control.
+- The step makes no request, evaluates no text, adds no listener and reads no value of a field. The
+  view does not scroll (`preventScroll`).
+- `src/js/native.js`, the same step written by hand in the minified form. The build tool is not run
+  and `src/js/hash.txt` is not changed, as for "Key events".
+- Held by the reviewed sha256 of `src/ts/native.ts` and `src/js/native.js` in
+  `tools/guards/metadata_check.py`: a change of one letter in either file fails `just guards-scan`.
+
 ## What the patch does not cover
 
 - The batch while it is being built and exported is live, and the copy `export_memory` returns
@@ -101,5 +124,5 @@ four setup screens that have a cancel control. So the script is changed to send 
 
 - No issue or pull request was sent; one needs the user's OK.
 - Remove this folder and its `[patch.crates-io]` entry when an upstream release wipes the
-  buffers of the channel on reset and the client needs no key listener, or the desktop copy no longer
-  uses this crate.
+  buffers of the channel on reset and gives the focus to each element that newly has `autofocus`, and
+  the client needs no key listener, or when the desktop copy no longer uses this crate.

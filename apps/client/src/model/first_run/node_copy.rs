@@ -61,6 +61,7 @@ fn shown_id(stage: &Stage) -> Result<Option<&NodeId>, Refusal> {
         | Stage::Mismatch(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }

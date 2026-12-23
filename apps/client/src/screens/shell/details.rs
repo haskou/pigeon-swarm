@@ -8,9 +8,7 @@
 //! a contact are not built, and neither is blocking: each is a not-built
 //! marker. "Set alias" and "Delete" open their dialogs. A contact the user gave
 //! a name shows that name in the head and, under it, the name the contact
-//! chose. The fingerprint of every contact stands under the head. A contact
-//! held by username also has a confirm row and a profile label that are
-//! markers: its profile is not fetched.
+//! chose. The fingerprint of every contact stands under the head.
 
 use dioxus::prelude::*;
 
@@ -27,7 +25,6 @@ use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
 use crate::model::shell::strings::RECEIVED_PICTURE;
 use crate::model::shell::strings::alias::remove_fault;
-use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
 use crate::model::shell::strings::profile::read_fault;
 use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
 use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line};
@@ -65,7 +62,6 @@ pub fn DetailsView(
     };
     let words = texts();
     let (tone, label) = verdict(row.trust);
-    let held = row.is_held();
     rsx! {
         section { class: "details",
             header { class: "details-head",
@@ -92,15 +88,8 @@ pub fn DetailsView(
                 if let Some(notice) = keys_changed(row.trust) {
                     PersonNote { notice, name: name.clone() }
                 }
-                if held {
-                    // Not built yet: the profile of a contact held by username.
-                    p { class: "details-profile",
-                        "{words.plain(key::HELD_PROFILE_LABEL)}"
-                        Unbuilt { part: HELD_PROFILE }
-                    }
-                }
                 ProfileCard { profile: details.profile.clone() }
-                Body { details, name, own, chosen, trust: row.trust, held }
+                Body { details, name, own, chosen, trust: row.trust }
             }
         }
     }
@@ -154,7 +143,6 @@ fn Body(
     own: Option<UserText>,
     chosen: Option<UserText>,
     trust: Trust,
-    held: bool,
 ) -> Element {
     match details.check {
         Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
@@ -183,35 +171,23 @@ fn Body(
                     LineView { line: Line::Named(key::VERIFIED_DONE), name: name.clone() }
                 }
             }
-            Rows { name, chosen, trust, held }
+            Rows { name, chosen, trust }
         },
     }
 }
 
 /// The id of the marker of "Keys and devices".
 const KEYS_DEVICES_MARKER: &str = "shell-keys-devices-marker";
-/// The id of the marker of "Confirm" of a contact held by username.
-const HELD_CONFIRM_MARKER: &str = "shell-held-confirm-marker";
 /// The id of the marker of "Block".
 const BLOCK_MARKER: &str = "shell-block-marker";
 
 /// The rows of the actions on the contact `name`.
 #[component]
-fn Rows(name: UserText, chosen: Option<UserText>, trust: Trust, held: bool) -> Element {
+fn Rows(name: UserText, chosen: Option<UserText>, trust: Trust) -> Element {
     let (title, line) = compare_row(trust);
     rsx! {
         div { class: "details-rows",
             Row { control: ShellControl::Compare, title, line, name: name.clone() }
-            if held {
-                // Not built yet: confirm a contact held by username.
-                MarkedRow {
-                    control: ShellControl::HeldConfirm,
-                    part: HELD_CONFIRM,
-                    anchor: HELD_CONFIRM_MARKER,
-                    title: Line::Named(key::HELD_CONFIRM_ROW),
-                    name: name.clone(),
-                }
-            }
             // Not built yet: the keys and devices of a contact.
             MarkedRow {
                 control: ShellControl::KeysDevices,
@@ -265,9 +241,6 @@ fn Rows(name: UserText, chosen: Option<UserText>, trust: Trust, held: bool) -> E
         Fixed { control: ShellControl::SendMessage }
         Fixed { control: ShellControl::EraseThis }
         Fixed { control: ShellControl::KeysDevices }
-        if held {
-            Fixed { control: ShellControl::HeldConfirm }
-        }
         Fixed { control: ShellControl::SetAlias }
         if chosen.is_some() {
             Fixed { control: ShellControl::RemoveAlias }

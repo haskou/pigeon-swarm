@@ -32,8 +32,7 @@ fn an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_it
     let kept = history(&ada, bruno_key);
     let mut chats = block_on(ada.chat.chats(None, 0)).expect("the chats");
     assert_eq!(chats.rows.len(), 1);
-    // The card of a contact is held for one session: after a close the same
-    // contact is written to through the introduction queue.
+    // That a card added the contact is known for one session.
     assert_eq!(chats.rows[0].contact.route, Route::PeerCard);
     chats.rows[0].contact.route = Route::HeldOnly;
     drop(ada);

@@ -8,7 +8,7 @@ use super::{Run, held, open_with, say};
 use crate::model::shell::strings::alias::{AliasPlaced, alias_fault, remove_fault};
 use crate::model::shell::{Alias, Check, Details, Main, Number, Op, Shell, Unalias};
 use crate::port::chat::{AliasFault, ContactLine, ContactName, ContactPage, LocalNameText, Trust};
-use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key, me};
+use crate::port::doubles::chat::{ChatCall, ChatScript, account_number, contact, key, me};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::{assert_name_shows_text, declarations, escaped, marked_parts, rule_body};
@@ -150,7 +150,7 @@ fn the_field_holds_the_name_shown_now_and_has_the_focus() {
 #[test]
 fn a_contact_with_no_name_of_its_own_starts_with_an_empty_field() {
     let row = ContactLine {
-        name: ContactName::unnamed(&"ab".repeat(32)),
+        name: ContactName::unnamed(&account_number(1)),
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);

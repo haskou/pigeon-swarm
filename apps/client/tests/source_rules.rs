@@ -17,6 +17,9 @@ const APP_CSS: &str = include_str!("../assets/app.css");
 /// The lint configuration of the crate, as written.
 const CLIPPY_TOML: &str = include_str!("../clippy.toml");
 
+/// The property file of the Mac app, as written.
+const INFO_PLIST: &str = include_str!("../macos/Info.plist");
+
 /// The manifest of the crate, as written.
 const MANIFEST: &str = include_str!("../Cargo.toml");
 
@@ -573,13 +576,11 @@ fn a_page_of_the_stored_contact_list_is_read_in_the_backend_and_nowhere_else() {
 }
 
 #[test]
-fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target() {
+fn no_card_is_made_of_a_contact_and_every_contact_is_written_to_at_its_target() {
     // A card made on this device from a contact never reaches send, accept or
-    // resend_queued. A contact held without a card it issued is written to at the target
-    // the library makes of it, asked for in one place, the send file; the confirm and the
-    // profile fetch of such a contact still carry a not-built comment. The conversation
-    // sends and resends in one place, to a card the contact issued itself (read from a
-    // pasted card and kept by the add flow) or to that target.
+    // resend_queued, and no card is a target. Every call to the nodes of a contact takes the
+    // target the library makes of it, asked for in one place, the send file. The conversation
+    // sends and resends in that place too.
     let sources = sources();
     let talk = "backend/chat/talk.rs";
     let found = offenders(&sources, |source| {
@@ -590,18 +591,10 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
         source.code.contains("MessagingTarget") && source.path != talk
     });
     assert!(found.is_empty(), "a messaging target is named in {found:?}");
-    let calls = sources
-        .iter()
-        .find(|source| source.path == "backend/chat/calls.rs")
-        .unwrap_or_else(|| panic!("backend/chat/calls.rs is missing"));
-    assert_eq!(
-        calls
-            .text
-            .matches("// Not built yet: the messaging target of a held contact, for its ")
-            .count(),
-        2,
-        "the confirm and the profile fetch of a held contact carry the marker"
-    );
+    let found = offenders(&sources, |source| {
+        squeezed(&source.code).contains("MessagingTarget::from(")
+    });
+    assert!(found.is_empty(), "a card is made a target in {found:?}");
     let found = offenders(&sources, |source| source.code.contains("ContactCard::new("));
     assert!(found.is_empty(), "a contact card is made in {found:?}");
     let found = offenders(&sources, |source| {
@@ -648,18 +641,10 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
         !talk_code.contains("ContactCard::new("),
         "{talk} names ContactCard::new"
     );
-    // A card is a target only when the contact issued it; any other contact has the target
-    // the library makes of it.
-    for name in [
-        "session.cards.get(&key).cloned()",
-        "MessagingTarget::from(card)",
-        ".target_of_contact(account,&roles)",
-    ] {
-        assert!(talk_code.contains(name), "{talk} lacks {name}");
-    }
-    // The cards the contacts issued are kept by the add flow alone.
-    let found = offenders(&sources, keeps_a_card_out_of_place);
-    assert!(found.is_empty(), "a card is kept in {found:?}");
+    assert!(
+        talk_code.contains(".target_of_contact(account,roles)"),
+        "{talk} asks for no target"
+    );
 }
 
 /// The message requests, the one place of the backend that accepts one.
@@ -700,50 +685,6 @@ fn a_request_accepted_in_a_second_file_is_found_and_the_one_home_is_not() {
         )));
     }
     assert!(!accepts_out_of_place(&source(REQUEST_ACCEPTER, planted)));
-}
-
-/// The add flow, which keeps the cards the contacts issued.
-const CARD_KEEPER: &str = "backend/chat/adding.rs";
-
-/// The one test file that fills the card map by hand: it seeds a session to
-/// prove what a deletion lets go of, and no add flow runs there.
-const CARD_SEEDING_TEST: &str = "backend/chat/removal/tests.rs";
-
-/// `true` when `source` keeps a card anywhere but in the add flow or the one
-/// test that seeds a session.
-fn keeps_a_card_out_of_place(source: &Source) -> bool {
-    squeezed(&source.code).contains("cards.insert(")
-        && source.path != CARD_KEEPER
-        && source.path != CARD_SEEDING_TEST
-}
-
-#[test]
-fn a_card_kept_outside_the_add_flow_is_found_and_the_two_homes_are_not() {
-    // The control of the rule above: the same text in any other file is an offender.
-    let planted = "session.cards.insert(key, card);";
-    let source = |path: &str| Source {
-        path: path.to_owned(),
-        text: planted.to_owned(),
-        code: planted.to_owned(),
-    };
-    for path in [
-        "backend/chat/talk.rs",
-        "backend/chat/removal.rs",
-        "backend/chat/removal/more_tests.rs",
-        "backend/chat/adding/tests.rs",
-        "screens/shell.rs",
-    ] {
-        assert!(keeps_a_card_out_of_place(&source(path)), "{path}");
-    }
-    for path in [CARD_KEEPER, CARD_SEEDING_TEST] {
-        assert!(!keeps_a_card_out_of_place(&source(path)), "{path}");
-    }
-    let spaced = Source {
-        path: "backend/chat/talk.rs".to_owned(),
-        text: String::new(),
-        code: "session . cards\n  .insert (key, card)".to_owned(),
-    };
-    assert!(keeps_a_card_out_of_place(&spaced));
 }
 
 #[test]
@@ -812,16 +753,52 @@ fn untrusted_text_is_isolated_by_the_one_component_that_draws_it() {
     );
 }
 
+/// The one line by which `text/names.rs` names the account library: a pure rule
+/// over one character, with no handle and no state.
+const BLANK_RULE: &str = "use pigeon_sdk::draws_nothing;";
+
+/// `true` for a file that names the account library and may not: every file but
+/// the backend and the guards. `text/names.rs` may hold [`BLANK_RULE`] and no
+/// second mention of the library.
+fn names_the_library_out_of_place(source: &Source) -> bool {
+    let code = if source.path == "text/names.rs" {
+        source.code.replacen(BLANK_RULE, "", 1)
+    } else {
+        source.code.clone()
+    };
+    has_word(&code, "pigeon_sdk")
+        && !source.path.starts_with("backend/")
+        && source.path != "backend.rs"
+        && source.path != "startup.rs"
+}
+
 #[test]
-fn the_account_library_is_named_only_by_the_backend_and_the_guards() {
+fn the_account_library_is_named_only_by_the_backend_the_guards_and_the_rule_of_a_blank_name() {
     let sources = sources();
-    let found = offenders(&sources, |source| {
-        has_word(&source.code, "pigeon_sdk")
-            && !source.path.starts_with("backend/")
-            && source.path != "backend.rs"
-            && source.path != "startup.rs"
-    });
+    let found = offenders(&sources, names_the_library_out_of_place);
     assert!(found.is_empty(), "pigeon_sdk is named in {found:?}");
+}
+
+#[test]
+fn a_second_item_of_the_library_beside_the_rule_of_a_blank_name_is_found() {
+    let names = "text/names.rs";
+    let allowed = planted(names, BLANK_RULE);
+    assert!(!names_the_library_out_of_place(&allowed));
+    for code in [
+        format!("{BLANK_RULE}\nuse pigeon_sdk::Handle;\n"),
+        format!("{BLANK_RULE}\n{BLANK_RULE}\n"),
+        format!("{BLANK_RULE}\nfn hex() {{ pigeon_sdk::lowercase_hex(&[]); }}\n"),
+        "use pigeon_sdk::{Handle, draws_nothing};\n".to_owned(),
+        "use pigeon_sdk::*;\n".to_owned(),
+    ] {
+        let source = planted(names, &code);
+        assert!(names_the_library_out_of_place(&source), "{code}");
+    }
+    // The line is allowed in that one file.
+    for path in ["text/shell.rs", "port/chat.rs", "components/avatar.rs"] {
+        let source = planted(path, BLANK_RULE);
+        assert!(names_the_library_out_of_place(&source), "{path}");
+    }
 }
 
 #[test]
@@ -1730,5 +1707,53 @@ fn the_log_rule_sees_a_subscriber_named_outside_its_module() {
             !names_a_log_sink_out_of_place(&planted(path, code)),
             "{path}: {code}"
         );
+    }
+}
+
+/// The keys of a property file with which macOS may end the app at once, with no
+/// close of the account.
+const ENDS_WITH_NO_CLOSE: [&str; 2] = [
+    "NSSupportsSuddenTermination",
+    "NSSupportsAutomaticTermination",
+];
+
+/// The keys of [`ENDS_WITH_NO_CLOSE`] that the property file `plist` does not
+/// set to false. Block comments are no part of the file.
+fn ends_with_no_close(plist: &str) -> Vec<&'static str> {
+    let mut text = String::new();
+    let mut rest = plist;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        text.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    text.push_str(rest);
+    ENDS_WITH_NO_CLOSE
+        .into_iter()
+        .filter(|key| {
+            text.split_once(&format!("<key>{key}</key>"))
+                .is_some_and(|(_, value)| !value.trim_start().starts_with("<false/>"))
+        })
+        .collect()
+}
+
+#[test]
+fn macos_never_ends_the_app_without_its_ordered_close() {
+    assert!(INFO_PLIST.contains("<key>CFBundleIdentifier</key>"));
+    assert_eq!(ends_with_no_close(INFO_PLIST), [] as [&str; 0]);
+}
+
+#[test]
+fn a_property_file_that_lets_macos_end_the_app_is_found() {
+    for key in ENDS_WITH_NO_CLOSE {
+        let with = |value: &str| {
+            let planted = format!("<key>{key}</key>\n\t{value}\n</dict>");
+            let plist = INFO_PLIST.replacen("</dict>", &planted, 1);
+            assert_ne!(plist, INFO_PLIST);
+            ends_with_no_close(&plist)
+        };
+        assert_eq!(with("<true/>"), [key]);
+        assert_eq!(with("<true></true>"), [key]);
+        assert_eq!(with("<false/>"), [] as [&str; 0]);
+        assert_eq!(with("<!-- not set --><true/>"), [key]);
     }
 }

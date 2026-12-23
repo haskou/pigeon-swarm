@@ -11,6 +11,7 @@ pub mod chat;
 pub mod devices;
 pub mod first_run;
 pub mod language;
+pub mod notices;
 pub mod pasted_seed;
 pub mod profile;
 pub mod public_copy;

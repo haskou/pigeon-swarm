@@ -22,16 +22,16 @@ use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{more_form, row_form};
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::test_probes::{
-    Page, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
+    Page, Region, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
     assert_takes_nothing_from_outside, catalogue, classes_of, english, escaped, has_rule_for,
-    without_comments,
+    regions_of, without_comments,
 };
 use crate::text::common::words as common;
 use crate::text::cut::LINES_PER_PIECE;
 use crate::text::history::erase;
-use crate::text::notices::{seed, this_device};
+use crate::text::notices::{kind, seed, this_device};
 use crate::text::removed::reading as text;
-use crate::text::shell::{chat as chat_text, notice, side};
+use crate::text::shell::{chat as chat_text, locking, notice, side};
 use crate::text::{Key, Language, NoArgs};
 
 /// The screens of a removed device over a double.
@@ -273,7 +273,7 @@ fn the_removed_screen_says_so_and_reads_nothing_before_it_is_asked() {
     let html = run.html();
     for key in [
         notice::OPEN_DEVICE_REMOVED_TITLE,
-        this_device::REMOVED_TEXT,
+        kind::REMOVED_TEXT,
         this_device::READ,
         seed::LINE,
         side::USER_MENU_LOCK,
@@ -305,7 +305,7 @@ fn the_button_of_the_removed_screen_opens_the_stored_chats_and_back_returns() {
     assert!(html.contains(&say(text::STATUS)), "{html}");
     run.press(RemovedControl::Back);
     let html = run.html();
-    assert!(html.contains(&say(this_device::REMOVED_TEXT)), "{html}");
+    assert!(html.contains(&say(kind::REMOVED_TEXT)), "{html}");
     assert!(!html.contains(&say(text::BAR)), "{html}");
 }
 
@@ -419,6 +419,25 @@ fn a_long_message_is_cut_and_the_one_status_region_says_when_all_of_it_is_shown(
 }
 
 #[test]
+fn only_a_chat_has_a_status_region_and_it_is_the_one_of_the_conversation() {
+    let mut chats = 0;
+    for (name, run) in every_state() {
+        let html = run.html();
+        let regions = regions_of(&html);
+        assert!(regions.window.is_empty(), "{name}: {html}");
+        assert!(regions.copy_lines.is_empty(), "{name}: {html}");
+        let expected = if html.contains("class=\"chat-stream") {
+            chats += 1;
+            vec![(Region::Conversation, "")]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(regions.others, expected, "{name}: {html}");
+    }
+    assert!(chats > 0);
+}
+
+#[test]
 fn no_state_offers_an_action_or_a_field() {
     // Every form of every state is a control that reads, goes back or locks: no composer,
     // request, contact, username or linking action, and no "Try again" under a message.
@@ -516,12 +535,29 @@ fn lock_closes_the_account_and_goes_back_to_the_unlock_from_both_pages() {
         }
         run.press(RemovedControl::Lock);
         assert_eq!(run.chat.calls().last(), Some(&ChatCall::Lock));
-        assert_eq!(
-            *run.locked.borrow(),
-            [LockNote {
-                draft_dropped: false
-            }]
-        );
+        assert_eq!(*run.locked.borrow(), [LockNote::default()]);
+    }
+}
+
+#[test]
+fn while_the_account_closes_neither_page_shows_a_chat_or_a_control() {
+    for reading in [false, true] {
+        let script = ChatScript {
+            waits: Waits::Lock,
+            ..with_chats()
+        };
+        let mut run = Run::on_the_notice(script, Language::DEFAULT);
+        if reading {
+            run.press(RemovedControl::Read);
+            assert!(run.html().contains("Bruno"));
+        }
+        run.press(RemovedControl::Lock);
+        let html = run.html();
+        for gone in ["Bruno", "<form", "<button"] {
+            assert!(!html.contains(gone), "{gone}: {html}");
+        }
+        assert!(html.contains(&say(locking::TITLE)), "{html}");
+        assert!(run.locked.borrow().is_empty());
     }
 }
 
@@ -529,7 +565,7 @@ fn lock_closes_the_account_and_goes_back_to_the_unlock_from_both_pages() {
 fn the_screens_speak_the_language_of_the_page() {
     let html = Run::on_the_notice(with_chats(), Language::SPANISH).html();
     let words = english().in_language(Language::SPANISH);
-    for key in [this_device::REMOVED_TEXT, this_device::READ, seed::LINE] {
+    for key in [kind::REMOVED_TEXT, this_device::READ, seed::LINE] {
         assert!(
             html.contains(&escaped(&words.plain(key).to_string())),
             "{html}"
@@ -587,4 +623,19 @@ fn the_way_back_keeps_its_word() {
         html.contains(&format!("</svg>{}</button>", say(common::BACK))),
         "{html}"
     );
+}
+
+#[test]
+fn both_screens_of_a_removed_device_link_to_the_guide_of_an_exposed_seed() {
+    let mut run = Run::on_the_notice(ChatScript::opened(), Language::DEFAULT);
+    let guide = |html: &str| {
+        html.split("<button")
+            .find(|tag| tag.contains("form=\"notices-guide\""))
+            .is_some_and(|tag| tag.contains(&say(seed::HELP_LINK)))
+    };
+    assert!(guide(&run.html()), "{}", run.html());
+    run.press(RemovedControl::Read);
+    let html = run.html();
+    assert!(html.contains(&say(text::BAR)), "{html}");
+    assert!(guide(&html), "{html}");
 }

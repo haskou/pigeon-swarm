@@ -17,8 +17,9 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::Account;
+use crate::backend::chat::calls::Contact;
 use crate::backend::chat::own_node::NotItself;
-use crate::backend::chat::retry::{Contact, Outbox, Page, Resent};
+use crate::backend::chat::retry::{Outbox, Page, Resent};
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::AccountKey;
@@ -32,8 +33,6 @@ pub(in crate::backend::chat) const INBOX: u8 = 7;
 pub(in crate::backend::chat) enum Call {
     /// The re-check started, with these settings.
     StartRecheck(RecheckSettings),
-    /// The re-check stopped.
-    StopRecheck,
     /// A rotation round began.
     Rotations,
     /// The renewal of the username was asked for.
@@ -294,11 +293,6 @@ impl Account for Recording {
         settings: RecheckSettings,
     ) -> impl Future<Output = Result<(), HandleError>> {
         self.record(Call::StartRecheck(settings));
-        async { Ok(()) }
-    }
-
-    fn stop_own_list_recheck(&self) -> impl Future<Output = Result<(), HandleError>> {
-        self.record(Call::StopRecheck);
         async { Ok(()) }
     }
 

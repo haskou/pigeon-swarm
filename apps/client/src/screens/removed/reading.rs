@@ -10,6 +10,7 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::LocalOffset;
 
 use super::{Fixed, Reader, RemovedControl};
+use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
@@ -24,6 +25,7 @@ use crate::model::shell::strings::{PREVIEWS, unreadable};
 use crate::model::shell::{Contacts, Conversation};
 use crate::port::chat::{AccountKey, ContactLine, Me, StoredRequests};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::notices::NoticeControl;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, shown_of};
 use crate::screens::shell::handlers::row_form;
 use crate::screens::shell::side::{name_or_you, own_name};
@@ -58,7 +60,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
         },
     };
     rsx! {
-        RemovedBar { locking: state.locking }
+        RemovedBar {}
         div { class: "shell-body",
             div { class: "shell-columns",
                 // The mark of the app. It is no way anywhere: there is one page.
@@ -70,7 +72,6 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
                     me: state.me.clone(),
                     requests: state.requests,
                     open,
-                    locking: state.locking,
                 }
                 main { class: "shell-main flush", {pane} }
             }
@@ -80,7 +81,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
 
 /// The line about the removal, over every page. It cannot be closed.
 #[component]
-fn RemovedBar(locking: bool) -> Element {
+fn RemovedBar() -> Element {
     let words = texts();
     rsx! {
         div { class: "removed-bar-area",
@@ -89,12 +90,17 @@ fn RemovedBar(locking: bool) -> Element {
                 div { class: "removed-bar-words",
                     p { class: "removed-bar-title", "{words.plain(key::BAR)}" }
                     p { class: "removed-bar-text", "{words.plain(seed::LINE)}" }
+                    ActionButton {
+                        form: NoticeControl::Guide.form(),
+                        kind: ButtonKind::Link,
+                        label: words.plain(seed::HELP_LINK),
+                        small: true,
+                    }
                 }
                 Button {
                     kind: ButtonKind::Neutral,
                     label: words.plain(common::BACK),
                     form: RemovedControl::Back.form(),
-                    busy: locking,
                     icon: IconName::Back,
                     small: true,
                 }
@@ -113,7 +119,6 @@ fn ReadSide(
     me: Option<Me>,
     requests: StoredRequests,
     open: Option<AccountKey>,
-    locking: bool,
 ) -> Element {
     let reader = use_context::<Reader>();
     let words = texts();
@@ -177,7 +182,6 @@ fn ReadSide(
                         kind: ButtonKind::Neutral,
                         label: words.plain(side::USER_MENU_LOCK),
                         form: RemovedControl::Lock.form(),
-                        busy: locking,
                         wide: true,
                         icon: IconName::Lock,
                         small: true,

@@ -101,7 +101,8 @@ Rules:
    failure, never key loss: a wrong "restore from seed" is the more harmful error. The candidate
    error codes per platform are in section 2.7 (table "Error classes"); each platform binding pins its own with tests.
    **Restore from seed stays reachable, and nothing is wiped automatically.** On a temporary failure the
-   unlock screen still offers "Restore from seed" as a secondary action (the retry is the suggested one), so a
+   unlock screen still offers "Restore from seed" as a secondary action (the retry is the suggested one; section 3,
+   Another Secret Service provider, has the one exception), so a
    user whose key store never comes back is not stuck. No failure of either class deletes, truncates, rewrites or
    moves anything: not the database, not the wrapped root key, not the locator file of section 2.10, not the keychain
    item, not the TPM or Secure Enclave objects. A restore from the seed creates a **new** profile next to the old
@@ -1940,7 +1941,9 @@ Negative / accepted:
   old one (section 2.7), so the read is `Temporary(AnotherStore)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence accepted on 2026-11-05: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. *State:* closed on 2026-12-21 (milestone MMAC). A proven absence in a
+  stays the secondary action of 2.3 rule 1, until the user confirms on the unlock screen that the old key store is gone:
+  only that confirm makes the restore the suggested action, the retry stays beside it, and the answer is held in memory
+  only and removes nothing. *State:* closed on 2026-12-21 (milestone MMAC). A proven absence in a
   store without the mark of the name has its own reason, `Temporary(AnotherStore)`, set in one place for the Linux and
   the macOS adapter (`t1_verdicts::read_answer_on_proven_absence`), so the unlock refuses with a case of its own
   (`UnlockRefusal::AnotherKeyStore`) and can tell the user that the key store answering is not the one the
@@ -1957,7 +1960,9 @@ Negative / accepted:
   `a_stale_copy_without_the_witness_reads_temporary_not_key_lost`
   (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`);
   `an_absence_in_a_keychain_without_the_mark_of_the_name_is_another_store`
-  (`crates/platform/src/keystore/keychain/mac_tests.rs`, on a Mac); `a_store_without_the_mark_of_the_profile_is_another_key_store`,
+  (`crates/platform/src/keystore/keychain/mac_tests.rs`, run on a Mac with a real login keychain that held no entry of
+  Pigeon Swarm, macOS 27.3, 2026-12-23);
+  `a_store_without_the_mark_of_the_profile_is_another_key_store`,
   `every_temporary_reason_without_a_class_of_its_own_is_temporary` (the other reasons)
   and `only_a_refusal_for_memory_gives_a_try_anyway_token` (`crates/sdk/src/profile/key_protection/class/tests.rs`);
   `an_unlock_that_another_key_store_answered_is_its_own_refusal_and_changes_no_file`

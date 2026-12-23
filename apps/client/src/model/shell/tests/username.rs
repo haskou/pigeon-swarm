@@ -9,6 +9,7 @@ mod words;
 
 use super::conversation::listed;
 use super::{moved, port, refused, user};
+use crate::model::shell::strings::username::held_chip;
 use crate::model::shell::username::{Change, Ended, NameForm};
 use crate::model::shell::{
     EditState, NameEdit, NameRead, Op, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
@@ -20,6 +21,7 @@ use crate::port::username::{
     HeldNow, KeptStep, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite,
     Written,
 };
+use crate::text::shell::account::HANDLE_WITHDRAWN;
 
 /// The name `text`, as typed.
 fn typed(text: &str) -> TypedName {
@@ -243,10 +245,9 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
         typed: typed(text),
         findable,
     };
-    let by_name = || page_of_sam(Findable::ByName);
-    for (shell, text, choice, change, write) in [
+    for (held, text, choice, change, write) in [
         (
-            page(None),
+            None,
             " Sam ",
             Findable::ByName,
             Change::Publish,
@@ -254,41 +255,42 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
         ),
         // A withdrawn name is published again like a first one.
         (
-            page_of_sam(Findable::NotPublished),
+            Some(Findable::NotPublished),
             "sam",
             Findable::FullUsernameOnly,
             Change::Publish,
             publish("sam", Findable::FullUsernameOnly),
         ),
         (
-            by_name(),
+            Some(Findable::ByName),
             "SAM",
             Findable::FullUsernameOnly,
             Change::Publish,
             publish("SAM", Findable::FullUsernameOnly),
         ),
         (
-            by_name(),
+            Some(Findable::ByName),
             "Ana",
             Findable::ByName,
             Change::Rename,
             publish("Ana", Findable::ByName),
         ),
         (
-            by_name(),
+            Some(Findable::ByName),
             "ana",
             Findable::FullUsernameOnly,
             Change::Rename,
             publish("ana", Findable::FullUsernameOnly),
         ),
         (
-            by_name(),
+            Some(Findable::ByName),
             "",
             Findable::NotPublished,
             Change::Withdraw,
             UsernameWrite::Withdraw,
         ),
     ] {
+        let shell = held.map_or_else(|| page(None), page_of_sam);
         let (shell, op, asked) = sent(shell, text, choice);
         assert_eq!(asked, write, "{text} {choice:?}");
         let NameEdit::Sending {
@@ -438,8 +440,9 @@ fn a_change_the_node_confirmed_ends_with_its_own_dialog() {
         let mut shell = answered(shell, op, Ok(()), held.clone());
         assert_eq!(shell.username.edit, NameEdit::Ended(end));
         assert_eq!(shown(&shell), held);
-        // "Done" gives the form of what is held.
-        moved(&mut shell, user(UserEvent::UsernameDismissed));
+        // "Done" gives the form of what is held, and sends nothing.
+        let effect = moved(&mut shell, user(UserEvent::UsernameDismissed));
+        assert_eq!(effect, ShellEffect::None);
         assert_eq!(
             shell.username.edit,
             NameEdit::Typing {
@@ -705,4 +708,45 @@ fn the_username_typed_for_the_account_stays_until_the_lock_and_is_in_no_debug_pr
     moved(&mut shell, port(PortAnswer::Locked));
     assert_eq!(shell.username.first_name(), None);
     assert_eq!(shell.username.offered, None);
+}
+
+#[test]
+fn after_a_rename_that_a_lock_cut_the_page_publishes_the_new_name_and_renames_nothing() {
+    let (mut shell, _, write) = sent(page_of_sam(Findable::ByName), "kim", Findable::ByName);
+    let publish = write.clone();
+    assert!(matches!(write, UsernameWrite::Publish { .. }));
+    moved(&mut shell, user(UserEvent::LockPressed));
+    moved(&mut shell, port(PortAnswer::Locked));
+
+    // After the unlock the withdrawal of the old name may still wait for the
+    // node: people may find the person by it, so the page says that it waits.
+    let waiting = standing_name("sam", Findable::ByName, Standing::Waiting);
+    let mut shell = page(Some(waiting));
+    assert!(held_chip(shell.username.held()).waiting);
+
+    // The app sends it by itself. Then no name is published, whichever way the
+    // page gets to know it.
+    let withdrawn = || Some(own_name("sam", Findable::NotPublished));
+    let event = ShellEvent::Runtime(ChatEvent::UsernameChanged);
+    let op = read_op(&moved(&mut shell, event));
+    let answer = Ok(withdrawn());
+    moved(&mut shell, port(PortAnswer::UsernameLoaded { op, answer }));
+    for mut shell in [shell, page(withdrawn())] {
+        let held = shell.username.held().expect("the name that was held");
+        assert!(!held.is_published());
+        assert_eq!(held.full, None);
+        assert_eq!(held_chip(Some(held)).words.id(), HANDLE_WITHDRAWN.id());
+        // The new name is published at once, with no question about the old
+        // one: the account library refuses a rename while no name is published.
+        let effect = moved(&mut shell, submit("kim", Findable::ByName));
+        let (_, write) = write_of(effect);
+        assert_eq!(write, publish);
+        assert!(matches!(
+            shell.username.edit,
+            NameEdit::Sending {
+                change: Change::Publish,
+                ..
+            }
+        ));
+    }
 }

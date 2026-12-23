@@ -116,12 +116,6 @@ fn link_with_another_device_does_nothing() {
     assert_does_nothing(&mut run, Control::ExistingLink);
 }
 
-#[test]
-fn restore_with_your_recovery_seed_does_nothing() {
-    let mut run = Run::at(Stage::ExistingAccount, Session::new());
-    assert_does_nothing(&mut run, Control::ExistingRestore);
-}
-
 // ---- choose a node ---------------------------------------------------------------
 
 #[test]

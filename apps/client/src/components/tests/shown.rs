@@ -74,7 +74,7 @@ fn every_text_a_component_draws_is_a_message_or_a_text_of_a_person() {
     message(|props: &SecretFieldProps| &props.reveal_name);
     maybe_message(|props: &SecretFieldProps| &props.placeholder);
     maybe_message(|props: &SecretFieldProps| &props.help);
-    message(|props: &NoteProps| &props.title);
+    maybe_message(|props: &NoteProps| &props.title);
     message(|props: &NoteProps| &props.text);
     message(|props: &TierBannerProps| &props.title);
     message(|props: &TierBannerProps| &props.text);

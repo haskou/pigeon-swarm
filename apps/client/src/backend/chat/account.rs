@@ -32,9 +32,6 @@ pub(super) trait Account: Clone + 'static {
         settings: RecheckSettings,
     ) -> impl Future<Output = Result<(), HandleError>>;
 
-    /// Stops the re-check; nothing happens when none runs.
-    fn stop_own_list_recheck(&self) -> impl Future<Output = Result<(), HandleError>>;
-
     /// Runs the rotation rounds that are due.
     fn run_due_rotations(
         &self,
@@ -94,10 +91,6 @@ impl Account for Handle {
         settings: RecheckSettings,
     ) -> impl Future<Output = Result<(), HandleError>> {
         Self::start_own_list_recheck(self, networks, settings)
-    }
-
-    fn stop_own_list_recheck(&self) -> impl Future<Output = Result<(), HandleError>> {
-        Self::stop_own_list_recheck(self)
     }
 
     async fn run_due_rotations(

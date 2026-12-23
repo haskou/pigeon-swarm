@@ -502,28 +502,20 @@ fn closing_the_settings_closes_the_form_but_not_a_save_that_runs() {
 }
 
 #[test]
-fn opening_a_contact_reads_its_profile_at_its_nodes_when_its_card_is_held() {
-    let mut shell = listed();
-    let effect = moved(&mut shell, user(UserEvent::ContactPressed(key(1))));
-    let ShellEffect::LoadContactProfile { op, account, fetch } = effect else {
-        panic!("no read in {effect:?}");
-    };
-    assert_eq!((account, fetch), (key(1), true));
-    let Main::Contact(details) = &shell.main else {
-        panic!("no details in {:?}", shell.main);
-    };
-    assert_eq!(details.profile, ContactProfile::Loading(op));
-}
-
-#[test]
-fn a_contact_held_by_username_reads_only_what_the_library_holds() {
-    let mut shell = listed();
-    shell.contacts.rows = vec![held_only(3, "Cleo"), contact(1, "Ada")];
-    let effect = moved(&mut shell, user(UserEvent::ContactPressed(key(3))));
-    assert!(matches!(
-        effect,
-        ShellEffect::LoadContactProfile { fetch: false, .. }
-    ));
+fn opening_a_contact_reads_its_profile_however_it_was_added() {
+    for row in [contact(1, "Ada"), held_only(1, "Ada")] {
+        let mut shell = listed();
+        shell.contacts.rows = vec![row];
+        let effect = moved(&mut shell, user(UserEvent::ContactPressed(key(1))));
+        let ShellEffect::LoadContactProfile { op, account } = effect else {
+            panic!("no read in {effect:?}");
+        };
+        assert_eq!(account, key(1));
+        let Main::Contact(details) = &shell.main else {
+            panic!("no details in {:?}", shell.main);
+        };
+        assert_eq!(details.profile, ContactProfile::Loading(op));
+    }
 }
 
 /// The details of the contact 1 after the read answered `answer`.

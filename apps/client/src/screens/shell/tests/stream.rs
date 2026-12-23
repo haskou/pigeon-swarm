@@ -7,7 +7,7 @@ use dioxus::core::{AttributeValue, Mutation};
 use dioxus::prelude::WritableExt;
 
 use super::conversation::{ada, chatting, read};
-use super::{Run, say, sheet};
+use super::{Run, held, say, sheet};
 use crate::components::hold::Added;
 use crate::model::shell::{
     Conversation, LocalLine, Main, MessageKey, Origin, PortAnswer, SendTicket, Shell, ShellEvent,
@@ -17,12 +17,14 @@ use crate::port::chat::{
     ChatEvent, ContactLine, ContactName, Direction, HistoryPosition, Line, MAX_MESSAGE_BYTES,
     MessageText, SendFault, Trust,
 };
-use crate::port::doubles::chat::{ChatCall, at, contact, key, line, row, sent_at, slice};
-use crate::screens::shell::handlers::{FieldForm, more_form};
-use crate::test_probes::{PAYLOADS, declarations, escaped, rule_body, visible};
+use crate::port::doubles::chat::{
+    ChatCall, ChatScript, Waits, at, contact, key, line, row, sent_at, slice,
+};
+use crate::screens::shell::handlers::{FieldForm, ShellControl, more_form};
+use crate::test_probes::{PAYLOADS, Region, declarations, escaped, regions_of, rule_body, visible};
 use crate::text::Language;
 use crate::text::cut::{ELEMENTS_PER_PIECE, LINES_PER_PIECE};
-use crate::text::shell::chat as text;
+use crate::text::shell::{chat as text, locking};
 
 /// The messages one page of the history holds.
 const PAGE: u64 = 50;
@@ -66,58 +68,22 @@ fn show_more(run: &mut Run) {
     run.page.redraw();
 }
 
-/// What marks a part of a page that a screen reader reads aloud by itself and
-/// that is no status region: the shell has none.
-pub(super) const OTHER_LIVE_PARTS: [&str; 6] = [
-    "aria-live",
-    "role=\"log\"",
-    "role=\"alert\"",
-    "role=\"timer\"",
-    "role=\"marquee\"",
-    "<output",
-];
-
-/// `html` without the answer lines of its Copy buttons, and those lines: the
-/// box of a whole node ID has a status region of its own, under the box.
-pub(super) fn without_copy_lines(html: &str) -> (String, Vec<&str>) {
-    let mut parts = html.split("<p class=\"code-help\" role=\"status\">");
-    let mut rest = parts.next().unwrap_or_default().to_owned();
-    let lines = parts
-        .map(|part| {
-            let (line, after) = part.split_once("</p>").expect("the line ends");
-            rest.push_str(after);
-            line
-        })
-        .collect();
-    (rest, lines)
-}
-
-/// The content of each status region of `html`, whole. A region is one of the
-/// two of the shell, with its class and its role and nothing else.
+/// The content of each status region of `html`, a page of the shell drawn
+/// without its window and with no box of a whole node ID. A region is one of the
+/// two of the shell.
 #[track_caller]
 pub(super) fn regions(html: &str) -> Vec<&str> {
-    let known = ["doing", "for-assistive"].map(|class| {
-        let tag = format!("<div class=\"{class}\" role=\"status\">");
-        html.matches(&tag).count()
-    });
-    assert_eq!(
-        html.matches("role=\"status\"").count(),
-        known.iter().sum::<usize>(),
-        "a status region of another form: {html}"
+    let parts = regions_of(html);
+    assert!(
+        parts.window.is_empty() && parts.copy_lines.is_empty(),
+        "{html}"
     );
-    html.split(" role=\"status\">")
-        .skip(1)
-        .map(|rest| {
-            // The region ends with the first end of a `div` that began before it.
-            let mut from = 0;
-            loop {
-                let end = from + rest[from..].find("</div>").expect("the region ends");
-                let began = rest[..end].matches("<div").count();
-                if began == rest[..end].matches("</div>").count() {
-                    return &rest[..end];
-                }
-                from = end + "</div>".len();
-            }
+    parts
+        .others
+        .into_iter()
+        .map(|(kind, content)| {
+            assert_ne!(kind, Region::Unlock, "{html}");
+            content
         })
         .collect()
 }
@@ -834,6 +800,25 @@ fn an_own_message_whose_text_goes_back_into_the_box_leaves_the_region_empty() {
         answer: Err(SendFault::HistoryFull),
     }));
     assert_eq!(region(&run.html()), "");
+}
+
+#[test]
+fn the_page_of_the_lock_says_nothing_of_the_last_press() {
+    let script = ChatScript {
+        waits: Waits::Lock,
+        ..held()
+    };
+    let mut run = Run::with(long(2), script, None);
+    show_more(&mut run);
+    let said = say(text::CUT_SPOKEN_ALL);
+    assert_eq!(region(&run.html()), spoken(&said));
+    assert!(run.press(ShellControl::Lock));
+    run.page.redraw();
+    let html = run.html();
+    assert!(!html.contains(&escaped(&said)), "{html}");
+    // It has no region: its title takes the focus.
+    assert_eq!(regions(&html), Vec::<&str>::new());
+    assert!(html.contains(&say(locking::TITLE)), "{html}");
 }
 
 #[test]

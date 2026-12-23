@@ -12,9 +12,11 @@
 //! from an error text; whether the address is accepted stays the library's
 //! decision.
 
+use std::num::NonZeroUsize;
+
 use pigeon_sdk::{
-    HandleError, ProfileError, UnfinishedState,
-    error::{SdkError, TransportError},
+    HandleError, ProfileError, RecoveryError, UnfinishedState,
+    error::{SdkError, SeedRefusalKind, TransportError},
     handle::PublicationState,
     node_address::{ConnectFailure, NodeAddressError, ReachError},
     profile::{
@@ -25,9 +27,10 @@ use pigeon_sdk::{
 
 use super::sdk_first_run::node::reached_of;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, DifferentNode, Findability, IdOrigin, LowerTierChoice, MemorySize,
-    NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault,
-    SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
+    CharacterPlace, CreateFault, DifferentNode, FindFault, Findability, GroupPlaces, IdOrigin,
+    Lookup, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier,
+    UnlockFault, Unsendable,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -304,11 +307,50 @@ pub(super) const fn confirm_fault(error: &SdkError) -> SeedFault {
     }
 }
 
+/// Why a typed recovery seed was not taken, from the kind the library names.
+/// The library counts a character from 0 and a group from 1.
+pub(super) fn seed_problem(error: &RecoveryError) -> SeedProblem {
+    let RecoveryError::Seed(cause) = error else {
+        return SeedProblem::Unclassified;
+    };
+    match cause.kind() {
+        SeedRefusalKind::TooShort => SeedProblem::TooShort,
+        SeedRefusalKind::TooLong => SeedProblem::TooLong,
+        SeedRefusalKind::BetweenForms => SeedProblem::BetweenForms,
+        SeedRefusalKind::Character { index } => {
+            SeedProblem::Character(CharacterPlace::new(NonZeroUsize::MIN.saturating_add(index)))
+        }
+        SeedRefusalKind::Groups(groups) => SeedProblem::Groups(GroupPlaces::new(groups)),
+        SeedRefusalKind::Other => SeedProblem::Unclassified,
+    }
+}
+
+/// What a lookup that found no account says: the node has none for the seed,
+/// or why it gave no answer. Every other error of the library belongs to the
+/// restore that follows a found account.
+pub(super) const fn lookup_failure(error: &RecoveryError) -> Result<Lookup, FindFault> {
+    Err(match error {
+        RecoveryError::NoIdentity => return Ok(Lookup::NoAccount),
+        RecoveryError::DeviceListMissing => FindFault::DeviceListMissing,
+        RecoveryError::IdentityDoc(_) | RecoveryError::DeviceList(_) => FindFault::RecordsRefused,
+        // An answer the client cannot read is not called a refusal.
+        RecoveryError::Sdk(SdkError::Transport(
+            TransportError::UnexpectedResponse | TransportError::Proof(_),
+        )) => FindFault::Unclassified,
+        RecoveryError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+            Reach::AddressRefused => FindFault::AddressRefused,
+            Reach::Unreachable => FindFault::Unreachable,
+            Reach::Refused => FindFault::Refused,
+        },
+        _ => FindFault::Unclassified,
+    })
+}
+
 /// What a failure of the transport means for the person.
 pub(super) enum Reach {
-    /// The address was refused before any dial.
+    /// The text is not an address the library can dial.
     AddressRefused,
-    /// The node did not answer.
+    /// No connection, or no answer; a destination refused before the dial too.
     Unreachable,
     /// The node answered and refused.
     Refused,
@@ -406,9 +448,8 @@ pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> 
             UnlockFault::MemoryShort { needed, available }
         }
         (Some(UnlockRefusal::AllocFailed), _) => UnlockFault::AllocFailed,
-        (Some(UnlockRefusal::Temporary | UnlockRefusal::AnotherKeyStore), _) => {
-            UnlockFault::KeyStoreTemporary
-        }
+        (Some(UnlockRefusal::Temporary), _) => UnlockFault::KeyStoreTemporary,
+        (Some(UnlockRefusal::AnotherKeyStore), _) => UnlockFault::AnotherKeyStore,
         (Some(UnlockRefusal::AdapterFault), _) => UnlockFault::KeyStoreAdapterFault,
         (Some(UnlockRefusal::KeyOfAnotherBuild), _) => UnlockFault::KeyOfAnotherBuild,
         (Some(UnlockRefusal::KeyLost), _) => UnlockFault::KeyLost,

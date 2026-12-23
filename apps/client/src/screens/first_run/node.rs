@@ -7,7 +7,8 @@
 //! step and the retry after a publication that failed. After an unlock the
 //! same screen asks for the node of an opened account that keeps none: only the
 //! head differs, with no line of the setup steps, a sentence that says the
-//! account is open, and a notice when the node it keeps could not be read.
+//! account is open, and a notice when the node it keeps could not be read. The
+//! restore of an account asks for the node that has it, also with no step line.
 //!
 //! The id of a node that nothing named before is drawn whole, in groups of
 //! four, to be compared with the one the owner gave, with a button that copies
@@ -38,7 +39,7 @@ use crate::model::shell::strings::nodes::UNREADABLE;
 use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode};
 use crate::screens::node_copy::NodeIdBox;
 use crate::text::common::words as common;
-use crate::text::first_run::{node as key, not_publishable, steps};
+use crate::text::first_run::{node as key, not_publishable, restore, steps};
 use crate::text::{Key, NoArgs, UserText};
 
 /// The characters at the end of an id that name a node already compared.
@@ -327,9 +328,10 @@ pub(crate) fn id_ends(id: &NodeId) -> Fact {
 #[component]
 pub fn NodeView(state: NodeStep, #[props(default)] copy: Option<NodeCopy>) -> Element {
     let words = texts();
-    let body = match state.purpose {
+    let body = match &state.purpose {
         NodeFor::NewAccount => key::BODY,
         NodeFor::OpenedAccount { .. } => key::OPENED_BODY,
+        NodeFor::Restore | NodeFor::RestoreElsewhere { .. } => restore::NODE_BODY,
     };
     let reached = shows_a_node(&state.form);
     rsx! {

@@ -572,7 +572,7 @@ fn a_shell_that_is_being_locked_reads_no_chats() {
         moved(&mut shell, user(UserEvent::LockPressed)),
         ShellEffect::Lock
     );
-    assert_eq!(moved(&mut shell, received(1)), ShellEffect::None);
+    assert_eq!(refused(&mut shell, received(1)), Refusal::Unexpected);
     moved(&mut shell, port(PortAnswer::Locked));
     assert_eq!(column(&shell), rows(&[]));
 }

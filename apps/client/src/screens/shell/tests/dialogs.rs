@@ -6,20 +6,24 @@
 use dioxus::html::input_data::keyboard_types::Key;
 
 use super::{Run, open_with_two};
-use crate::model::shell::{Choice, Outcome, PortAnswer, Read, Shell, ShellEvent, UserEvent};
-use crate::port::doubles::chat::key as account;
+use crate::model::shell::{
+    AddPhase, AddStep, Choice, Outcome, OwnCard, PortAnswer, Read, Shell, ShellEvent, UserEvent,
+    Way,
+};
+use crate::port::chat::{CardFault, LocalNameText};
+use crate::port::doubles::chat::{card_found, key as account};
 use crate::port::space::{Fullness, Space};
-use crate::test_probes::key_press;
+use crate::test_probes::{asking_in_dialog, key_press};
 
 /// `shell` after the press of `event`, which the model takes.
-fn after(mut shell: Shell, event: UserEvent) -> Shell {
+pub(super) fn after(mut shell: Shell, event: UserEvent) -> Shell {
     let outcome = shell.apply(ShellEvent::User(event));
     assert!(matches!(outcome, Outcome::Moved(_)), "refused");
     shell
 }
 
 /// The settings page, read, with the confirmation of a retention open.
-fn confirming() -> Shell {
+pub(super) fn confirming() -> Shell {
     let mut shell = after(open_with_two(), UserEvent::SettingsPressed);
     let Some(Read::Loading(op)) = shell.settings.as_ref().map(|settings| settings.read) else {
         panic!("the page does not read the space");
@@ -81,6 +85,117 @@ fn a_dialog_covers_a_screen_that_is_inert_and_asks_for_the_focus_once() {
             "{name}: {html}"
         );
         assert_eq!(run.page.listener_count("keydown"), 1, "{name}");
+    }
+}
+
+#[test]
+fn the_control_of_a_dialog_that_asks_for_the_focus_only_closes_it_or_is_its_field() {
+    // The page gives the focus to what asks for it, so an Enter pressed too
+    // soon, or meant for something else, lands there.
+    for (name, shell) in each_dialog() {
+        let html = Run::at(shell).html();
+        let (asking, closes) = asking_in_dialog(&html);
+        let field = name == "alias" && asking.starts_with("input ");
+        assert!(closes || field, "{name}: {asking}");
+    }
+    let answers = super::username::answers();
+    assert!(answers.len() >= 15, "only {} answers", answers.len());
+    for (name, shell) in answers {
+        let html = Run::at(shell).html();
+        let (asking, closes) = asking_in_dialog(&html);
+        assert!(closes, "{name}: {asking}");
+    }
+}
+
+/// Each press inside a dialog that turns the pressed control off, or takes it
+/// away, with the dialog at that moment.
+pub(super) fn each_step_inside() -> Vec<(&'static str, Shell, UserEvent)> {
+    let dialog = |wanted: &str| {
+        each_dialog()
+            .into_iter()
+            .find_map(|(name, shell)| (name == wanted).then_some(shell))
+            .expect("a dialog of that name")
+    };
+    let no_card = || {
+        let mut shell = dialog("add");
+        shell.card = OwnCard::Failed(CardFault::Unreachable);
+        shell
+    };
+    let preview = || {
+        super::add::flow(
+            Way::Card,
+            AddPhase::CardRead {
+                card: card_found(7),
+                step: AddStep::Preview,
+            },
+        )
+    };
+    vec![
+        (
+            "search",
+            dialog("add"),
+            UserEvent::SearchSubmitted(super::add::typed("ana")),
+        ),
+        (
+            "search with no own card",
+            no_card(),
+            UserEvent::SearchSubmitted(super::add::typed("ana")),
+        ),
+        (
+            "make the own card again",
+            no_card(),
+            UserEvent::RetryCardPressed,
+        ),
+        (
+            "accept the request",
+            dialog("accept a request"),
+            UserEvent::RequestConfirmed,
+        ),
+        (
+            "delete the request",
+            dialog("delete a request"),
+            UserEvent::RequestConfirmed,
+        ),
+        (
+            "delete all the requests",
+            dialog("delete all requests"),
+            UserEvent::RequestConfirmed,
+        ),
+        ("add the card", preview(), UserEvent::AddConfirmed),
+        ("back to the card", preview(), UserEvent::BackPressed),
+        (
+            "delete the contact",
+            dialog("delete contact"),
+            UserEvent::DeleteConfirmed,
+        ),
+        (
+            "erase the chat",
+            dialog("erase this chat"),
+            UserEvent::EraseConfirmed,
+        ),
+        (
+            "save the alias",
+            dialog("alias"),
+            UserEvent::AliasSubmitted(LocalNameText::new("Ana".to_owned())),
+        ),
+        (
+            "use the new node",
+            dialog("use the new node"),
+            UserEvent::NodeNewConfirmed { ticked: true },
+        ),
+    ]
+}
+
+#[test]
+fn a_dialog_keeps_the_focus_when_the_pressed_control_goes_off_or_away() {
+    // The engine takes the focus from a control that is off, and a key press
+    // outside the dialog reaches no listener: Escape would do nothing.
+    for (name, shell, press) in each_step_inside() {
+        let mut run = Run::at(shell);
+        let title = "id=\"dialog-title\" tabindex=\"-1\" autofocus=true>";
+        assert!(!run.html().contains(title), "{name}: {}", run.html());
+        run.apply(ShellEvent::User(press));
+        assert!(run.html().contains(title), "{name}: {}", run.html());
     }
 }
 

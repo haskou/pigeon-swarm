@@ -1,12 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys of the texts about a change of the devices of the account.
 
-/// This device was removed from the account.
+/// What a change is, by the kind of its part.
+pub mod kind {
+    use crate::text::key::group;
+
+    group! {
+        ADDED_TITLE = "notices-added-title";
+        ADDED_TEXT = "notices-added-text";
+        ADDED_REMOVED_TITLE = "notices-added-removed-title";
+        ADDED_REMOVED_TEXT = "notices-added-removed-text";
+        ADDED_REMOVED_MANY_TITLE(Counted) = "notices-added-removed-many-title";
+        ADDED_REMOVED_MANY_TEXT = "notices-added-removed-many-text";
+        SIBLING_TITLE = "notices-sibling-title";
+        SIBLING_TEXT = "notices-sibling-text";
+        REMOVED_TEXT = "notices-removed-text";
+        DISPLACED_TITLE = "notices-displaced-title";
+        DISPLACED_TEXT = "notices-displaced-text";
+        FULL_TITLE = "notices-full-title";
+        FULL_TEXT = "notices-full-text";
+    }
+}
+
+/// The notice around the parts of a change.
+pub mod change {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "notices-change-title";
+        PARTS(Figured) = "notices-parts";
+        MORE(Counted) = "notices-more";
+        SEEN = "notices-seen";
+        CHANGED = "notices-changed";
+    }
+}
+
+/// The question and its answers.
+pub mod answer {
+    use crate::text::key::group;
+
+    group! {
+        QUESTION = "notices-question";
+        NOT_MINE = "notices-not-mine";
+        MINE = "notices-mine";
+        NOTE = "notices-answer-note";
+        LATER = "notices-later";
+        LATER_NOTE = "notices-later-note";
+        SAVING = "notices-saving";
+        NOT_SAVED_TITLE = "notices-not-saved-title";
+        NOT_SAVED_TEXT = "notices-not-saved-text";
+    }
+}
+
+/// The bar at the top of the window while a change waits.
+pub mod bar {
+    use crate::text::key::group;
+
+    group! {
+        WAITING(Counted) = "notices-bar";
+        SPOKEN = "notices-bar-spoken";
+        VIEW = "notices-bar-open";
+    }
+}
+
+/// The changes cannot be read.
+pub mod unreadable {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "notices-unreadable-title";
+        TEXT = "notices-unreadable-text";
+        REMOVED_TEXT = "notices-unreadable-removed-text";
+        READING = "notices-reading";
+    }
+}
+
+/// The screen of a removed device.
 pub mod this_device {
     use crate::text::key::group;
 
     group! {
-        REMOVED_TEXT = "notices-removed-text";
         READ = "notices-removed-read";
     }
 }
@@ -17,8 +90,44 @@ pub mod seed {
 
     group! {
         LINE = "notices-seed-line";
+        HELP_LINK = "notices-help-link";
+    }
+}
+
+/// The short guide for a seed that may be exposed.
+pub mod guide {
+    use crate::text::key::group;
+
+    group! {
+        SAVED = "notices-help-saved";
+        TITLE = "notices-help-title";
+        NEW_TITLE = "notices-help-new-title";
+        NEW_TEXT = "notices-help-new-text";
+        HOW_TITLE = "notices-help-how-title";
+        HOW_TEXT = "notices-help-how-text";
+        OLD_TITLE = "notices-help-old-title";
+        OLD_TEXT = "notices-help-old-text";
+    }
+}
+
+/// The part that is not built.
+pub mod not_built {
+    use crate::text::key::group;
+
+    group! {
+        FULL_GUIDE = "notices-not-built-help";
     }
 }
 
 /// The keys of every group of this file.
-pub const GROUPS: &[&[crate::text::KeyInfo]] = &[this_device::ALL, seed::ALL];
+pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
+    kind::ALL,
+    change::ALL,
+    answer::ALL,
+    bar::ALL,
+    unreadable::ALL,
+    this_device::ALL,
+    seed::ALL,
+    guide::ALL,
+    not_built::ALL,
+];

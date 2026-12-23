@@ -8,16 +8,26 @@
 //! the test, from no key.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
+use std::time::Duration;
 
+use crate::port::devices::DeviceFingerprintText;
 use crate::port::first_run::{
-    AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName,
-    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, LowerTierChoice,
-    NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal, OpenAppFault, PortFuture,
-    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault, SeedSheet,
-    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
-    UsernameText,
+    AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, FindFault,
+    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, Lookup,
+    LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal,
+    OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode,
+    SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer,
+    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
+use crate::port::notices::{
+    AnswerFault, ChangePart, NoticesBackend, OwnAnswer, OwnChange, OwnChangeId, OwnChangeKind,
+    OwnChanges, ThisDevice,
+};
+use crate::port::pasted_seed::PastedCopy;
 use crate::secret::SecretText;
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
@@ -33,6 +43,7 @@ macro_rules! every_variant {
 pub(crate) use every_variant;
 
 pub(crate) mod chat;
+mod later;
 pub(crate) mod pasteboard;
 
 /// The group asked back at place `number`, from 1 to 16.
@@ -51,6 +62,7 @@ pub(crate) fn unlocked() -> Unlocked {
     Unlocked {
         account_number: account_number("0000 0000 0000 0000"),
         tier: Tier::PasswordOnly,
+        changes: Vec::new(),
         node: AccountNode::None { listed: None },
     }
 }
@@ -60,6 +72,44 @@ pub(crate) fn held() -> HeldAccount {
     HeldAccount {
         account_number: account_number("0000 0000 0000 0000"),
         tier: Tier::PasswordOnly,
+    }
+}
+
+/// The fingerprint the double gives every device it names.
+pub(crate) const PLANTED_FINGERPRINT: &str = "abcd-efgh-2345-6789";
+
+/// The part of a change of the kind `kind`, seen at `seen_unix_s`, with the
+/// planted fingerprint where a part of its kind has one.
+pub(crate) fn change_part(kind: OwnChangeKind, seen_unix_s: u64) -> ChangePart {
+    let fingerprint = match kind {
+        OwnChangeKind::ObservationFull => None,
+        OwnChangeKind::ThisDeviceRemoved
+        | OwnChangeKind::ThisDeviceDisplaced
+        | OwnChangeKind::DeviceAdded
+        | OwnChangeKind::DeviceAddedAndRemoved
+        | OwnChangeKind::SiblingRemoved => {
+            Some(DeviceFingerprintText::new(PLANTED_FINGERPRINT.to_owned()))
+        }
+    };
+    ChangePart {
+        kind,
+        fingerprint,
+        count: None,
+        seen_unix_s,
+    }
+}
+
+/// The change `number` with one part for each of `kinds`.
+pub(crate) fn own_change(number: u64, kinds: &[OwnChangeKind]) -> OwnChange {
+    let parts = kinds.iter().map(|kind| change_part(*kind, 60)).collect();
+    OwnChange::new(OwnChangeId::new(number), parts).expect("a test names a kind")
+}
+
+/// What a read of the changes `changes` says on a device of the account.
+pub(crate) const fn in_account(changes: Vec<OwnChange>) -> OwnChanges {
+    OwnChanges {
+        this_device: Ok(ThisDevice::InAccount),
+        changes: Ok(changes),
     }
 }
 
@@ -184,6 +234,21 @@ pub(crate) struct Script {
     pub(crate) open_unlocked: Result<(), OpenAppFault>,
     /// The unlock begins to improve the protection before it answers.
     pub(crate) raises: bool,
+    /// The answer of `own_changes`, or `None` while there is none.
+    pub(crate) own_changes: Option<OwnChanges>,
+    /// The answers of `next_changes`, one for each call; after them a call
+    /// waits for the next one.
+    pub(crate) next_changes: VecDeque<Option<OwnChanges>>,
+    /// The answer of `answer_change`, or `None` while there is none.
+    pub(crate) answer_change: Option<Result<(), AnswerFault>>,
+    /// The wait before a notice takes an answer is over.
+    pub(crate) pause_ends: bool,
+    /// What the app does with a pasted copy of a seed.
+    pub(crate) pasted_copy: PastedCopy,
+    /// The answer of `read_seed`.
+    pub(crate) read_seed: Result<AccountNumber, SeedProblem>,
+    /// The answer of `find_account`.
+    pub(crate) find: Result<Lookup, FindFault>,
 }
 
 impl Script {
@@ -210,6 +275,13 @@ impl Script {
             open_to_read: Ok(()),
             open_unlocked: Ok(()),
             raises: false,
+            own_changes: Some(in_account(Vec::new())),
+            next_changes: VecDeque::new(),
+            answer_change: Some(Ok(())),
+            pause_ends: true,
+            pasted_copy: PastedCopy::Tried,
+            read_seed: Ok(account_number("0000 0000 0000 0000")),
+            find: Ok(Lookup::Found),
         }
     }
 }
@@ -265,14 +337,29 @@ pub(crate) enum Call {
     OpenToRead,
     /// `close_unlocked`.
     CloseUnlocked,
+    /// `own_changes`.
+    OwnChanges,
+    /// `answer_change` with the change and the answer.
+    AnswerChange(OwnChangeId, OwnAnswer),
+    /// `read_seed`, with the planted text of the seed.
+    ReadSeed(String),
+    /// `find_account` with the node address and the choice.
+    FindAccount(String, LowerTierChoice),
+    /// `discard_restore_seed`.
+    DiscardRestoreSeed,
 }
 
 /// A backend that answers from a script and records its calls.
 pub(crate) struct ScriptedBackend {
     /// What it answers.
-    script: RefCell<Script>,
+    script: Rc<RefCell<Script>>,
+    /// The calls that wait for a change of the script.
+    waiting: Rc<RefCell<Vec<Waker>>>,
     /// What it saw, in order.
     calls: RefCell<Vec<Call>>,
+    /// The time each `pause` was asked for, in order. A pause is no call to the
+    /// account, so it is not one of `calls`.
+    pauses: RefCell<Vec<Duration>>,
 }
 
 /// The same double, under the name a test uses when it reads the calls.
@@ -282,8 +369,10 @@ impl ScriptedBackend {
     /// A backend that answers from `script`.
     pub(crate) fn new(script: Script) -> Self {
         Self {
-            script: RefCell::new(script),
+            script: Rc::new(RefCell::new(script)),
+            waiting: Rc::default(),
             calls: RefCell::new(Vec::new()),
+            pauses: RefCell::new(Vec::new()),
         }
     }
 
@@ -293,13 +382,39 @@ impl ScriptedBackend {
     }
 
     /// Changes the script, for a walk whose later calls answer differently.
+    /// The calls that wait look at it again.
     pub(crate) fn rewrite(&self, change: impl FnOnce(&mut Script)) {
         change(&mut self.script.borrow_mut());
+        for waker in self.waiting.borrow_mut().drain(..) {
+            waker.wake();
+        }
+    }
+
+    /// An answer that comes once `ready` finds it in the script.
+    fn once<T: 'static>(
+        &self,
+        ready: impl Fn(&mut Script) -> Option<T> + 'static,
+    ) -> PortFuture<T> {
+        let (script, waiting) = (Rc::clone(&self.script), Rc::clone(&self.waiting));
+        Box::pin(std::future::poll_fn(move |cx| {
+            ready(&mut script.borrow_mut()).map_or_else(
+                || {
+                    waiting.borrow_mut().push(cx.waker().clone());
+                    Poll::Pending
+                },
+                Poll::Ready,
+            )
+        }))
     }
 
     /// The calls seen so far, in order.
     pub(crate) fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
+    }
+
+    /// The time each pause was asked for, in order.
+    pub(crate) fn pauses(&self) -> Vec<Duration> {
+        self.pauses.borrow().clone()
     }
 
     /// How many of the calls seen so far satisfy `wanted`.
@@ -346,6 +461,33 @@ impl NodeBackend for ScriptedBackend {
             Some(refusal) => Err(refusal.clone()),
             None => Ok(()),
         })
+    }
+}
+
+/// The wait for the next change is a part of the open app and no call of a
+/// control, so it is not recorded; nor is the wait before an answer.
+impl NoticesBackend for ScriptedBackend {
+    fn own_changes(&self) -> PortFuture<OwnChanges> {
+        self.record(Call::OwnChanges);
+        self.once(|script| script.own_changes.clone())
+    }
+
+    fn next_changes(&self) -> PortFuture<Option<OwnChanges>> {
+        self.once(|script| script.next_changes.pop_front())
+    }
+
+    fn answer_change(
+        &self,
+        change: OwnChangeId,
+        answer: OwnAnswer,
+    ) -> PortFuture<Result<(), AnswerFault>> {
+        self.record(Call::AnswerChange(change, answer));
+        self.once(|script| script.answer_change)
+    }
+
+    fn pause(&self, time: Duration) -> PortFuture<()> {
+        self.pauses.borrow_mut().push(time);
+        self.once(|script| script.pause_ends.then_some(()))
     }
 }
 
@@ -482,6 +624,29 @@ impl FirstRunBackend for ScriptedBackend {
 
     fn close_unlocked(&self) -> PortFuture<()> {
         self.record(Call::CloseUnlocked);
+        self.answer(|_| ())
+    }
+
+    fn pasted_copy(&self) -> PastedCopy {
+        self.script.borrow().pasted_copy
+    }
+
+    fn read_seed(&self, typed: SecretText) -> PortFuture<Result<AccountNumber, SeedProblem>> {
+        self.record(Call::ReadSeed(typed.planted()));
+        self.answer(|script| script.read_seed.clone())
+    }
+
+    fn find_account(
+        &self,
+        node: &NodeAddress,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<Lookup, FindFault>> {
+        self.record(Call::FindAccount(node.text().to_owned(), choice));
+        self.answer(|script| script.find)
+    }
+
+    fn discard_restore_seed(&self) -> PortFuture<()> {
+        self.record(Call::DiscardRestoreSeed);
         self.answer(|_| ())
     }
 }

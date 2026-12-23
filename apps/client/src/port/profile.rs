@@ -9,8 +9,9 @@
 
 use std::fmt;
 
-use crate::port::chat::ContactName;
+use crate::port::chat::{ContactName, drawn_name};
 use crate::port::first_run::DisplayName;
+use crate::text::names::first_visible;
 
 /// The most a display name can hold, in UTF-8 bytes: one for each plain letter
 /// or digit. The backend compares it with the account library when it compiles.
@@ -51,10 +52,10 @@ impl ProfileName {
         &self.0
     }
 
-    /// Whether the profile has no name.
+    /// Whether the profile has no name: one that draws nothing is none.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn is_empty(&self) -> bool {
+        first_visible(&self.0).is_none()
     }
 }
 
@@ -118,10 +119,10 @@ pub struct ProfileView {
 
 impl ProfileView {
     /// The name the user bar shows for the own profile, or `None` when the
-    /// profile has no name.
+    /// profile has no name or one that draws nothing.
     #[must_use]
     pub fn own_name(&self) -> Option<ContactName> {
-        (!self.name.is_empty()).then(|| ContactName::chosen(self.name.text().to_owned()))
+        drawn_name(self.name.text())
     }
 }
 
@@ -197,3 +198,6 @@ pub enum ProfileFault {
     /// Anything else.
     Unclassified,
 }
+
+#[cfg(test)]
+mod tests;

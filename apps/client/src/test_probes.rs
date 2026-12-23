@@ -19,6 +19,12 @@ use dioxus::prelude::*;
 use crate::components::texts::{CatalogueHandle, provide_texts_in};
 use crate::text::{Catalogue, Language};
 
+mod regions;
+
+pub(crate) use regions::{
+    OTHER_LIVE_PARTS, Region, Regions, assert_only_texts, regions_of, texts_in,
+};
+
 /// `true` when `$ty` implements `$bound`, decided when the tests compile.
 ///
 /// The two implementations of `Answer` sit one reference apart, and method
@@ -115,6 +121,34 @@ pub(crate) struct Page {
     /// The value of every write of the `inert` attribute the page made, as the
     /// window receives it.
     inert_writes: Vec<AttributeValue>,
+    /// The changes of the page after the last event.
+    last: Vec<Mutation>,
+}
+
+/// The opening tag of the one element of the dialog in `html` that asks for the
+/// focus, and whether it is a button of the safe action: its form is the one a
+/// press on the backdrop submits.
+pub(crate) fn asking_in_dialog(html: &str) -> (&str, bool) {
+    let tag_of = |text: &'_ str| text.split('>').next().map(str::len).unwrap_or_default();
+    let at = html.find("class=\"dialog-backdrop\"").expect("a backdrop");
+    let backdrop = &html[at..at + tag_of(&html[at..])];
+    let safe = backdrop
+        .split(' ')
+        .find(|part| part.starts_with("form=\""))
+        .expect("the backdrop submits a form");
+    let (_, dialog) = html.split_once("role=\"dialog\"").expect("a dialog");
+    let asking: Vec<&str> = dialog
+        .split('<')
+        .map(|text| &text[..tag_of(text)])
+        .filter(|tag| tag.contains("autofocus=true"))
+        .collect();
+    let [one] = asking.as_slice() else {
+        panic!("not one element asks for the focus: {asking:?}");
+    };
+    (
+        one,
+        one.starts_with("button ") && one.split(' ').any(|part| part == safe),
+    )
 }
 
 /// A key press of `key`, as the page script sends it: the key and nothing
@@ -162,6 +196,7 @@ impl Page {
             reveals: BTreeMap::new(),
             unnamed_reveal: None,
             inert_writes: Vec::new(),
+            last: Vec::new(),
         };
         page.remember(&edits);
         page
@@ -244,6 +279,11 @@ impl Page {
             .count()
     }
 
+    /// The changes the window applied after the last event.
+    pub(crate) fn last_changes(&self) -> &[Mutation] {
+        &self.last
+    }
+
     /// How many times the page wrote the `inert` attribute.
     pub(crate) fn inert_write_count(&self) -> usize {
         self.inert_writes.len()
@@ -298,6 +338,7 @@ impl Page {
         self.dom.runtime().handle_event(kind, event.clone(), id);
         let edits = self.dom.render_immediate_to_vec().edits;
         self.remember(&edits);
+        self.last = edits;
         !event.default_action_enabled()
     }
 

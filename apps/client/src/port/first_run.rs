@@ -22,15 +22,19 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
+use super::pasted_seed::PastedCopy;
 use crate::secret::SecretText;
 
 pub mod node;
+pub mod restore;
 pub mod seed;
 
 pub use node::{
     AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend,
     NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
+pub use restore::{FindFault, GroupPlaces, Lookup, SeedProblem};
 pub use seed::{SeedGroup, SeedSheet, spell_group, spell_seed_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
@@ -186,9 +190,9 @@ pub enum ProfileStart {
     Unclassified,
 }
 
-/// The place of a character of a typed password, counted from 1. Like the
-/// library, the client keeps it out of every debug print: it is a fact about
-/// the password.
+/// The place of a character of a typed password or seed, counted from 1. Like
+/// the library, the client keeps it out of every debug print: it is a fact
+/// about the secret.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CharacterPlace(NonZeroUsize);
 
@@ -477,7 +481,9 @@ pub struct Unlocked {
     pub account_number: AccountNumber,
     /// The protection its key file has.
     pub tier: Tier,
-    /// Its node, read once from the opened account.
+    /// The changes of the own devices that wait for an answer.
+    pub changes: Vec<OwnChange>,
+    /// Its node, read once from the opened account, after the changes.
     pub node: AccountNode,
 }
 
@@ -500,10 +506,17 @@ pub enum UnlockAnswer {
     /// This device was removed from the account. The account is open on this
     /// device and nothing of it runs: it can only be read
     /// ([`FirstRunBackend::open_to_read`]).
-    Removed(HeldAccount),
-    /// Whether this device belongs to the account cannot be read. The account
-    /// is held and not opened ([`FirstRunBackend::read_state_again`]).
-    StateNotRead(HeldAccount),
+    Removed {
+        /// The account.
+        account: HeldAccount,
+        /// The changes that wait for an answer. A list that cannot be read
+        /// does not keep the account closed: nothing of it runs.
+        changes: Result<Vec<OwnChange>, NotRead>,
+    },
+    /// Whether this device belongs to the account cannot be read, or which
+    /// changes wait cannot. The account is held and not opened
+    /// ([`FirstRunBackend::read_state_again`]).
+    NotRead(HeldAccount, Unread),
     /// An account that is not finished: nothing of it runs.
     Unfinished {
         /// What is not finished about it.
@@ -531,6 +544,9 @@ pub enum UnlockFault {
     AllocFailed,
     /// The key store of the system cannot answer now.
     KeyStoreTemporary,
+    /// A key store answered, and it is not the one the account was set up with.
+    /// The key may still be in the other one: this is never a lost key.
+    AnotherKeyStore,
     /// The key store of the system answered with something unexpected.
     KeyStoreAdapterFault,
     /// The key store gives the key to the build that stored it, not to this
@@ -558,7 +574,7 @@ pub enum UnlockFault {
 /// One backend serves one flow, on the thread of the UI. A call that returns a
 /// [`PortFuture`] has started its work when it returns: the order of the calls
 /// is the order of the work.
-pub trait FirstRunBackend: NodeBackend {
+pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// What the profile folder holds.
     fn profile_start(&self) -> PortFuture<ProfileStart>;
 
@@ -667,9 +683,9 @@ pub trait FirstRunBackend: NodeBackend {
     /// until it ends or [`FirstRunBackend::close_unlocked`] closes it.
     fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>>;
 
-    /// Reads again whether this device belongs to the account that
-    /// [`FirstRunBackend::unlock`] left as [`UnlockAnswer::StateNotRead`]. It
-    /// reads the profile and asks no node.
+    /// Reads again what an unlock left as [`UnlockAnswer::NotRead`]: whether
+    /// this device belongs to the account, and the changes that wait. It reads
+    /// the profile and asks no node.
     fn read_state_again(&self) -> PortFuture<Result<UnlockAnswer, UnlockFault>>;
 
     /// Hands the account of a device that is [`UnlockAnswer::Removed`] to the
@@ -680,6 +696,34 @@ pub trait FirstRunBackend: NodeBackend {
     /// Closes the account that [`FirstRunBackend::unlock`] opened, and frees
     /// the lock of the profile. A backend that holds none does nothing.
     fn close_unlocked(&self) -> PortFuture<()>;
+
+    /// Whether [`FirstRunBackend::read_seed`] tries to clear a pasted copy of
+    /// an accepted seed from the pasteboard. The screen says what this says:
+    /// the call and the words come from the one value.
+    fn pasted_copy(&self) -> PastedCopy;
+
+    /// Reads a typed recovery seed and keeps it, parsed, for
+    /// [`FirstRunBackend::find_account`]. It asks no node and writes no file.
+    /// The answer is the account number of the seed. An earlier seed is
+    /// dropped first; a refused one is dropped at once and nothing is held.
+    ///
+    /// The text of an accepted seed is handed over once to be cleared from the
+    /// pasteboard where [`FirstRunBackend::pasted_copy`] says so; a refused
+    /// text never is.
+    fn read_seed(&self, typed: SecretText) -> PortFuture<Result<AccountNumber, SeedProblem>>;
+
+    /// Asks `node`, and no other node, for the account of the seed that is
+    /// held. It writes no file. The seed stays held after an answer that is
+    /// not [`Lookup::Found`]. `choice` is what the restore that follows would
+    /// make the profile with.
+    fn find_account(
+        &self,
+        node: &NodeAddress,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<Lookup, FindFault>>;
+
+    /// Drops the seed that [`FirstRunBackend::read_seed`] keeps.
+    fn discard_restore_seed(&self) -> PortFuture<()>;
 }
 
 #[cfg(test)]

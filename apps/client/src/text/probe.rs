@@ -133,7 +133,7 @@ fn generic(ordinal: &str, info: &KeyInfo) -> String {
     };
     let mut message = String::new();
     let Some(counter) = counter else {
-        let _ = write!(message, "{} = {LONG} {LONG} {ordinal}", info.id);
+        let _ = write!(message, "{} = {LONG} {LONG} {LONG} {ordinal}", info.id);
         rest(&mut message);
         message.push('\n');
         return message;

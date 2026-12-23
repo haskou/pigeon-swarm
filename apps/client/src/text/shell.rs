@@ -45,6 +45,16 @@ pub mod side {
     }
 }
 
+/// The page while the account closes after a lock.
+pub mod locking {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "shell-locking-title";
+        TEXT = "shell-locking-text";
+    }
+}
+
 /// The state of the link to the node, in the user bar.
 pub mod link {
     use crate::text::key::group;
@@ -94,15 +104,12 @@ pub mod not_built {
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
         BLOCK = "shell-not-built-block";
-        HELD_CONFIRM = "shell-not-built-held-confirm";
-        HELD_PROFILE = "shell-not-built-held-profile";
         DELIVERED = "shell-not-built-delivered";
         NODES_FILE = "shell-not-built-nodes-file";
         NODES_ADMIN = "shell-not-built-nodes-admin";
         NODES_CLOSED = "shell-not-built-nodes-closed";
         LINK_DEVICE = "shell-not-built-link-device";
         REMOVE_DEVICE = "shell-not-built-remove-device";
-        DEVICE_LINKED_NOTICE = "shell-not-built-device-linked-notice";
     }
 }
 
@@ -135,6 +142,7 @@ pub mod add {
         CARD_FOR = "shell-add-card-for";
         ADD_CARD = "shell-add-add-card";
         ADDING = "shell-add-adding";
+        NODES_CHANGED = "shell-add-nodes-changed";
         PASTE_NOT_A_CARD = "shell-add-paste-not-a-card";
         PASTE_TOO_LARGE = "shell-add-paste-too-large";
         PASTE_TRUNCATED = "shell-add-paste-truncated";
@@ -158,9 +166,11 @@ pub mod add {
         ADD_HISTORY_TITLE = "shell-add-history-title";
         ADD_HISTORY_TEXT = "shell-add-history-text";
         ADD_UNCLASSIFIED_TITLE = "shell-add-unclassified-title";
+        ADD_ADDRESS_TEXT = "shell-add-address-text";
         YOUR_CARD = "shell-add-your-card";
         CARD_LOADING = "shell-add-card-loading";
         COPY_HINT = "shell-add-copy-hint";
+        COPY_HINT_MAC = "shell-add-copy-hint-mac";
         COPIED = "shell-add-copied";
         QR_LABEL = "shell-add-qr-label";
         QR_UNAVAILABLE = "shell-add-qr-unavailable";
@@ -274,8 +284,6 @@ pub mod trust {
         COMPARE_ROW_COMPARED_LINE = "shell-trust-compare-row-compared-line";
         COMPARE_ROW_AGAIN = "shell-trust-compare-row-again";
         KEYS_DEVICES = "shell-trust-keys-devices";
-        HELD_CONFIRM_ROW(Named) = "shell-trust-held-confirm-row";
-        HELD_PROFILE_LABEL = "shell-trust-held-profile-label";
         BLOCK(Named) = "shell-trust-block";
         BLOCK_LINE = "shell-trust-block-line";
         DELETE(Named) = "shell-trust-delete";
@@ -480,6 +488,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     bar::ALL,
     home::ALL,
     side::ALL,
+    locking::ALL,
     link::ALL,
     notice::ALL,
     not_built::ALL,

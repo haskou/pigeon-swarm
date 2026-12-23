@@ -15,6 +15,11 @@ shell-home-publish-username = Publicar mi nombre de usuario
 shell-home-not-published-title = Ningún nombre de usuario publicado desde este dispositivo
 shell-home-not-published-text = Este dispositivo no tiene ningún nombre de usuario publicado. La gente aún puede añadirte con tu tarjeta de contacto.
 
+## La página mientras se cierra la cuenta
+
+shell-locking-title = Bloqueando Pigeon Swarm
+shell-locking-text = Tu cuenta se está cerrando en este dispositivo. Cuando termine, se abrirá la pantalla de desbloqueo.
+
 ## La columna lateral y la barra de usuario
 
 shell-side-direct-messages = Mensajes directos
@@ -52,7 +57,7 @@ shell-notice-open-unreachable-text = La aplicación muestra lo que hay guardado 
 shell-notice-open-refused-title = Tu nodo no abrió tu bandeja de entrada
 shell-notice-try-again-text = Inténtalo de nuevo.
 shell-notice-open-device-removed-title = Este dispositivo se quitó de tu cuenta
-shell-notice-open-device-removed-text = Cierra Pigeon Swarm. Este dispositivo ya no puede usar la cuenta.
+shell-notice-open-device-removed-text = Pigeon Swarm está bloqueando tu cuenta. Desbloquéala para ver el aviso.
 shell-notice-closed-title = Tu cuenta está cerrada
 shell-notice-start-again-text = Vuelve a abrir Pigeon Swarm.
 shell-notice-closed-dot-title = Tu cuenta está cerrada.
@@ -70,8 +75,6 @@ shell-not-built-unreadable-reset = Restablecer un contacto que no se puede leer
 shell-not-built-scan = Escanear un código
 shell-not-built-keys-devices = Claves y dispositivos de un contacto
 shell-not-built-block = Bloquear un contacto
-shell-not-built-held-confirm = Confirmar un contacto añadido por nombre de usuario
-shell-not-built-held-profile = El perfil de un contacto añadido por nombre de usuario
 shell-not-built-delivered = Entregado: un acuse de recibo del contacto
 
 ## El flujo de añadir y la tarjeta de contacto propia
@@ -104,6 +107,7 @@ shell-add-paste-whole = Pega la tarjeta entera, sin nada antes ni después.
 shell-add-card-for = Esta tarjeta es de
 shell-add-add-card = Añadir este contacto
 shell-add-adding = Añadiendo el contacto…
+shell-add-nodes-changed = Los mensajes a esta persona pasan ahora por los nodos de la tarjeta que acabas de añadir.
 shell-add-paste-not-a-card = Esto no es una tarjeta de contacto. Copia entera la tarjeta que te envió tu amistad y vuelve a pegarla.
 shell-add-paste-too-large = Eso es demasiado largo para ser una tarjeta de contacto. Copia solo la tarjeta, sin nada antes ni después, y vuelve a intentarlo.
 shell-add-paste-truncated = La tarjeta está cortada. Falta una parte. Pide la tarjeta otra vez y cópiala entera.
@@ -127,9 +131,11 @@ shell-add-request-text = Esta persona tiene una solicitud de mensaje que este di
 shell-add-history-title = No se añadió el contacto: el historial de mensajes está lleno.
 shell-add-history-text = El historial de mensajes de este dispositivo está lleno y hay mensajes de esta persona en espera. Libera espacio y vuelve a añadir a esta persona.
 shell-add-unclassified-title = No se añadió el contacto.
+shell-add-address-text = El nodo de esta tarjeta está en una dirección que no es pública, así que Pigeon Swarm no se conectó a él. Pide a esta persona una tarjeta con una dirección pública.
 shell-add-your-card = Tu tarjeta de contacto
 shell-add-card-loading = Obteniendo tu tarjeta…
-shell-add-copy-hint = Haz clic en la tarjeta para seleccionarla y pulsa ⌘C. Envíasela a la persona con la que quieres hablar.
+shell-add-copy-hint = Haz clic en la tarjeta para seleccionarla y pulsa Ctrl+C. Envíasela a la persona con la que quieres hablar.
+shell-add-copy-hint-mac = Haz clic en la tarjeta para seleccionarla y pulsa Comando+C. Envíasela a la persona con la que quieres hablar.
 shell-add-copied = Copiada. Envíasela a la persona con la que quieres hablar.
 shell-add-qr-label = Tu tarjeta de contacto como código QR
 shell-add-qr-unavailable = Tu tarjeta es demasiado larga para un código QR. Envía el texto en su lugar.
@@ -190,8 +196,8 @@ shell-chat-send-not-sent-title = No enviado.
 shell-chat-send-not-sent-text = Ningún nodo aceptó tu mensaje. Inténtalo de nuevo.
 shell-chat-send-not-saved-title = No se pudo guardar el mensaje en este dispositivo.
 shell-chat-send-not-saved-text = Revisa la conversación antes de volver a enviarlo.
-shell-chat-send-unreachable-text = No se puede llegar a tu nodo. Inténtalo de nuevo.
-shell-chat-send-refused-text = Tu nodo rechazó el mensaje. Inténtalo de nuevo más tarde.
+shell-chat-send-unreachable-text = No se puede llegar a un nodo que este mensaje necesita. Inténtalo de nuevo.
+shell-chat-send-refused-text = Un nodo no dio la respuesta que este mensaje necesita. Inténtalo de nuevo más tarde.
 shell-chat-send-outbox-full-title = Hay demasiados mensajes esperando para enviarse.
 shell-chat-send-outbox-full-text = Espera a que se envíen algunos y vuelve a intentarlo.
 shell-chat-send-unconfirmed-title = Hay demasiados mensajes anteriores sin confirmación.
@@ -232,8 +238,6 @@ shell-trust-compare-row-safety-number = Número de seguridad
 shell-trust-compare-row-compared-line = Lo comparaste
 shell-trust-compare-row-again = Comparar el número otra vez
 shell-trust-keys-devices = Claves y dispositivos
-shell-trust-held-confirm-row = Confirmar a { $name }
-shell-trust-held-profile-label = Perfil
 shell-trust-block = Bloquear a { $name }
 shell-trust-block-line = Le impide escribirte
 shell-trust-delete = Eliminar a { $name }
@@ -461,4 +465,3 @@ shell-devices-not-read-title = No se han podido leer tus dispositivos
 shell-devices-store-text = Pigeon Swarm no ha podido leer los datos guardados en este dispositivo. Inténtalo de nuevo. Si sigue pasando, comprueba que este dispositivo tiene espacio libre.
 shell-not-built-link-device = Vincular un dispositivo nuevo
 shell-not-built-remove-device = Quitar un dispositivo
-shell-not-built-device-linked-notice = El aviso de que se vinculó un dispositivo nuevo a tu cuenta

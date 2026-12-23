@@ -401,19 +401,17 @@ fn the_period_of_the_rotations_does_not_grow_by_the_work_of_a_round() {
 }
 
 #[test]
-fn the_quit_stops_the_loop_and_the_tick_then_the_recheck_then_closes_and_waits_for_it() {
+fn a_lock_or_a_quit_stops_the_loop_and_the_tick_and_calls_nothing_before_the_close() {
     run(async {
         let rig = Rig::new(Recording::default());
         rig.begin().await;
         rig.spawn(PERIOD);
         until("two ticks", || rig.count(&rotation()) == 3).await;
+        let before = rig.double.calls().len();
         shut_down(&rig.shared).await;
         let calls = rig.double.calls();
-        assert_eq!(
-            calls[calls.len() - 3..],
-            [Call::StopRecheck, Call::Close, Call::Closed]
-        );
-        assert_eq!(rig.count(&Call::StopRecheck), 1);
+        // A call before the close would wait behind the command that runs.
+        assert_eq!(calls[before..], [Call::Close, Call::Closed]);
         assert!(rig.shared.borrow().session.is_none());
         // Nothing runs after the quit: no tick, no read.
         tokio::time::sleep(PERIOD * 3).await;
@@ -422,13 +420,10 @@ fn the_quit_stops_the_loop_and_the_tick_then_the_recheck_then_closes_and_waits_f
 }
 
 #[test]
-fn an_account_that_was_never_started_is_stopped_and_closed_at_the_quit() {
+fn an_account_that_was_never_started_is_closed_at_the_quit() {
     run(async {
         let rig = Rig::new(Recording::default());
         shut_down(&rig.shared).await;
-        assert_eq!(
-            rig.double.calls(),
-            [Call::StopRecheck, Call::Close, Call::Closed]
-        );
+        assert_eq!(rig.double.calls(), [Call::Close, Call::Closed]);
     });
 }

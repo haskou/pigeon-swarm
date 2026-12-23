@@ -130,7 +130,7 @@ pub use handle::{
     LinkingStatus, LocalContactName, LocalContactNameError, MessageRequestCursor,
     MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
     NewPassword, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
-    TypedSafetyNumber,
+    TypedSafetyNumber, draws_nothing,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,

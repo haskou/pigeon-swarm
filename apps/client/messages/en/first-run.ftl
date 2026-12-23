@@ -77,6 +77,15 @@ first-run-unlock-alloc-failed-text = Close some apps and try again. Nothing was 
 first-run-unlock-temporary-title = The key store is not available right now
 first-run-unlock-temporary-text = Unlock it, then try again. Nothing was changed on this computer.
 first-run-unlock-temporary-support = If it never comes back, you can restore your account from your recovery seed.
+first-run-unlock-another-store-title = A different key store answered
+first-run-unlock-another-store-text = The key store that answered is not the one this account was set up with. Your device key may still be in the old key store. Nothing was changed on this computer.
+first-run-unlock-another-store-retry-line = Switch back to the old key store, or unlock it, then retry.
+first-run-unlock-another-store-gone-action = The old key store is gone
+first-run-unlock-another-store-gone-title = Is the old key store gone?
+first-run-unlock-another-store-gone-text = Choose this only if the old key store cannot be opened any more, for example because you removed it. Nothing is deleted. Restoring from your recovery seed creates a new profile next to the old one, and Retry stays available.
+first-run-unlock-another-store-gone-confirm = Yes, it is gone
+first-run-unlock-another-store-gone-cancel = Cancel
+first-run-unlock-another-store-gone-line = You said the old key store is gone. You can restore your account from your recovery seed. If the old key store comes back, Retry still works.
 first-run-unlock-lost-title = The device key is unavailable
 first-run-unlock-lost-notice-text = This computer no longer has the key that protects your data. This can happen if the security chip was reset or your data was moved here from another computer.
 first-run-unlock-lost-body = Nothing was deleted.
@@ -91,6 +100,9 @@ first-run-unlock-lost-notice-title = { "" }
 first-run-unlock-locked-title = You locked Pigeon Swarm
 first-run-unlock-locked-text = Your account is closed on this device until you unlock it.
 first-run-unlock-locked-draft = The message you were typing was not kept.
+first-run-unlock-locked-send = A message you just sent may not have been sent. Check the chat after you unlock.
+first-run-unlock-removed-title = This device was removed from your account.
+first-run-unlock-removed-text = Unlock to see the notice.
 first-run-unlock-memory-short =
     Unlocking needs about { $needed_unit ->
         [gigabytes] { $needed_whole }.{ $needed_tenth } GB
@@ -291,7 +303,6 @@ first-run-not-publishable-unsendable-title = This account can no longer be sent 
 first-run-not-publishable-unsendable-text = What this computer keeps is no longer enough to send it, so nothing was sent this time. Nothing was deleted.
 first-run-not-publishable-removed-title = This device was removed from your account
 first-run-not-publishable-removed-text = It can no longer send or use the account. Nothing was deleted.
-first-run-not-publishable-removed-warning = If you did not make this change, someone else has your recovery seed.
 first-run-not-publishable-address-body = Type the address this node has now. Your account can only go to this node.
 first-run-not-publishable-address-reached = The node answered, and it is the one your account was set up for.
 first-run-not-publishable-address-wrong-title = This is not the node of your account
@@ -343,6 +354,50 @@ first-run-ready-tier-password-only = Password only
 first-run-ready-tier-unrecognised = Not known
 first-run-ready-open-fault-title = Pigeon Swarm could not open your account
 first-run-ready-open-fault-text = Close Pigeon Swarm and start it again with a new profile folder.
+
+## Restore
+
+first-run-restore-node-body = Choose the node that has your account. Pigeon Swarm asks only this node for it.
+first-run-restore-title = Restore from your recovery seed
+first-run-restore-body = Type or paste the 16 groups you wrote down, with or without the check letters. Spaces, dashes and capital letters are fine.
+first-run-restore-seed-label = Recovery seed
+first-run-restore-seed-placeholder = 16 groups of 4 characters
+first-run-restore-show-seed = Show the recovery seed
+first-run-restore-new-profile-note = Restoring creates a new profile on this device. Nothing is deleted.
+first-run-restore-clipboard-help = If you pasted your seed, copy something else when you are done here. The app tries to clear the seed from the clipboard, but only after it accepts the seed. A copy can stay in a clipboard history or on your other devices.
+first-run-restore-clipboard-help-manual = If you pasted your seed, copy something else when you are done here. The app does not clear the clipboard on this system. A copy can stay in a clipboard history or on your other devices.
+first-run-restore-field-cleared = The field was emptied so that your seed does not stay on the screen. Type or paste it again.
+first-run-restore-too-short-help = That seed is too short. Check that you typed all 16 groups.
+first-run-restore-character-help = Character { $count } of what you typed, counting spaces and dashes, is not a digit or a letter from a to z. Check it against your notes.
+first-run-restore-too-long-help = That seed is too long. A seed has 16 groups of 4 characters. If your notes have a fifth character in each group, type those too.
+first-run-restore-between-help = That is too much for 16 groups of 4 characters and too little for 16 groups of 5. Look for a character that is there twice or missing.
+first-run-restore-groups-help =
+    { $count ->
+        [one] The fifth character of a group does not fit the other four. Check this group against your notes:
+       *[other] The fifth character of some groups does not fit the other four. Check these groups against your notes:
+    }
+first-run-restore-unclassified-help = The seed could not be checked. Try again.
+first-run-restore-reading = Checking the seed
+first-run-restore-looking-title = Looking for your account
+first-run-restore-looking-body = Asking the node for this account.
+first-run-restore-number-label = Account number
+first-run-restore-found-title = Is this your account?
+first-run-restore-found-body = This number comes from your seed. Compare it with your account on another device or with your notes. If it is different, you made a typo: go back and check the seed.
+first-run-restore-found-line = Found on the node you chose
+first-run-restore-no = No, go back
+first-run-restore-yes = Yes, this is my account
+first-run-restore-none-title = This node has no account for this seed
+first-run-restore-none-text = A typo in the seed gives another valid number, so compare the number and the seed with your notes. If both are right, your account may be on another node.
+first-run-restore-check-seed = Check the seed
+first-run-restore-nothing-changed = Nothing was changed on this computer.
+first-run-restore-node-refused-title = The node refused the request
+first-run-restore-node-refused-text = Check that the date and time on this computer are right, then try again. If that does not help, ask the owner of the node or choose another one.
+first-run-restore-list-missing-title = This node has only part of your account
+first-run-restore-list-missing-text = It knows the account but not its list of devices, and this device cannot be added without that list. Choose another node.
+first-run-restore-records-title = The answer of this node cannot be trusted
+first-run-restore-records-text = It gave records that do not check out for this account. Choose a node you trust.
+first-run-restore-unclassified-title = Something went wrong
+first-run-restore-unclassified-text = Try again, or choose another node.
 
 ## Spoken characters and group labels
 

@@ -142,7 +142,7 @@ async fn contact_of(
     let trust = read_trust(handle, &account).await?;
     let local = handle.contact_local_name(&account).await.ok().flatten();
     let username = async || known_username(shared, handle, &account).await;
-    let known = name_of(handle, &account, username, &hex).await;
+    let known = name_of(handle, &account, username).await;
     shared
         .borrow_mut()
         .session

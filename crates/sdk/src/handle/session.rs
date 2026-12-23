@@ -301,6 +301,7 @@ where
             Command::ContactLocalName { account, reply } => {
                 self.contact_local_name(account, reply);
             }
+            Command::ContactUsername { account, reply } => self.contact_username(account, reply),
             Command::MarkConversationRead {
                 account,
                 place,

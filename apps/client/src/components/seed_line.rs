@@ -4,17 +4,22 @@
 
 use dioxus::prelude::*;
 
+use super::action::ActionButton;
+use super::button::ButtonKind;
 use super::icon::{Icon, IconName, IconSize};
 use crate::text::Message;
 
-/// The box with the sentence `text`.
+/// The box with the sentence `text` and, under it, the link `link` to what to
+/// do now. The link submits the form `form`.
 #[component]
-pub fn SeedLine(text: Message) -> Element {
-    // Not built yet: the link to the guide about an exposed seed.
+pub fn SeedLine(text: Message, link: Message, form: &'static str) -> Element {
     rsx! {
         div { class: "seed-line", role: "note",
             Icon { name: IconName::Key, size: IconSize::Px17 }
-            p { class: "seed-line-text", "{text}" }
+            div { class: "seed-line-words",
+                p { class: "seed-line-text", "{text}" }
+                ActionButton { form, kind: ButtonKind::Link, label: link, small: true }
+            }
         }
     }
 }

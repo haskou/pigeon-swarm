@@ -6,11 +6,29 @@
 //! This port is apart from the one that copies a public value
 //! ([`super::public_copy`]): who holds one cannot reach the other.
 //!
-//! Not built yet: the restore of an account from its recovery seed will call
-//! this port, right after the seed is accepted. Nothing in the app calls it
-//! now, so no pasted seed is cleared.
+//! The restore of an account calls this port, right after its seed is accepted
+//! and before any node is asked, on a system where it is there at all.
+//! [`PastedCopy`] is the one value that says so, for the call and for the words
+//! of the screen.
 
 use crate::secret::SecretText;
+
+/// What the app does with a pasted copy of a seed it accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PastedCopy {
+    /// It tries to clear the copy. No one learns whether it went.
+    Tried,
+    /// It does nothing: the copy stays until something else is copied.
+    Left,
+}
+
+impl PastedCopy {
+    /// What happens with `port`: the clear is tried exactly where a port is.
+    #[must_use]
+    pub fn of(port: Option<&dyn PastedSeed>) -> Self {
+        port.map_or(Self::Left, |_| Self::Tried)
+    }
+}
 
 /// The system pasteboard, as the place a pasted seed may still be on. It can
 /// go to the thread that takes the seed, so the trait asks for [`Send`].

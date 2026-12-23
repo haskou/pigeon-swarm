@@ -25,6 +25,7 @@ use crate::port::chat::{Added, Trust};
 use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::requests::accept;
+use crate::text::shell::add::NODES_CHANGED;
 use crate::text::shell::trust as key;
 
 /// An account before the add: its name when a search found it, its
@@ -58,9 +59,10 @@ pub fn Preview(name: Option<UserText>, hex: String, colour: UserColour, step: Ad
     }
 }
 
-/// The contact just added, with the safety number and the comparison, and how
-/// many messages of its request the add deleted, when it deleted any. `own` is
-/// the own name as the contact sees it.
+/// The contact just added, with the safety number and the comparison, how many
+/// messages of its request the add deleted, when it deleted any, and that its
+/// card changed the way to it, when it did. `own` is the own name as the contact
+/// sees it.
 #[component]
 pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
     let name = UserText::new(added.contact.name.text().to_owned());
@@ -88,6 +90,9 @@ pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
                 BesideLine {
                     line: texts().words(accept::ACCEPTED_REMOVED, &counted(added.removed)),
                 }
+            }
+            if added.nodes_changed {
+                BesideLine { line: texts().plain(NODES_CHANGED) }
             }
             p { class: "who-number-title",
                 LineView { line: Line::Named(key::NUMBER_WITH), name: name.clone() }

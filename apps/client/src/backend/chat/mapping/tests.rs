@@ -8,19 +8,25 @@ use std::io;
 use pigeon_sdk::handle::{
     FullHandleError, HandleNameError, PublicationState, TypedSafetyNumberError,
 };
+use pigeon_sdk::node_address::ConnectFailure;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
-    ContactCardError, ContactTrust, ContactTrustState, HandleError,
+    ContactCardError, ContactTrust, ContactTrustState, HandleError, KeptNodesChange,
     error::{SdkError, TransportError, TrustError},
 };
 
 use super::{
-    InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, listed_trust,
-    number_fault, paste_fault, start_fault, trust, trust_read, typed_number_fault,
+    InboxError, add_card_fault, add_fault, card_fault, find_fault, findable, inbox_error,
+    list_fault, listed_trust, nodes_changed, number_fault, paste_fault, start_fault, trust,
+    trust_read, typed_number_fault,
 };
+use crate::model::first_run::strings::Notice;
+use crate::model::shell::strings::add::add_fault as add_words;
 use crate::port::chat::{
     AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, PasteFault, StartFault, Trust,
 };
+use crate::test_probes::english;
+use crate::text::Language;
 
 fn cause() -> io::Error {
     io::Error::other("made by a test")
@@ -36,6 +42,21 @@ fn a_closed_or_broken_account_is_closed_for_every_call() {
         assert_eq!(start_fault(&error), StartFault::Closed);
         assert_eq!(list_fault(&error), ListFault::Closed);
         assert_eq!(inbox_error(&error), InboxError::Closed);
+    }
+}
+
+#[test]
+fn only_new_nodes_of_a_contact_held_before_are_a_change_to_tell() {
+    for (change, had, told) in [
+        (KeptNodesChange::Replaced, true, true),
+        (KeptNodesChange::Stored, true, true),
+        // The first add of a contact changes the way to nobody.
+        (KeptNodesChange::Stored, false, false),
+        (KeptNodesChange::Unchanged, true, false),
+        (KeptNodesChange::None, true, false),
+        (KeptNodesChange::None, false, false),
+    ] {
+        assert_eq!(nodes_changed(change, had), told, "{change:?} {had}");
     }
 }
 
@@ -229,6 +250,68 @@ fn an_address_refused_before_any_dial_is_unclassified() {
     assert_eq!(add_fault(&error()), AddFault::Unclassified);
 }
 
+/// The words of `notice` in English and in Spanish, the title before the text.
+fn words(notice: Notice) -> [String; 2] {
+    let english = english();
+    let spanish = english.in_language(Language::SPANISH);
+    [english, spanish]
+        .map(|texts| format!("{} {}", texts.plain(notice.title), texts.plain(notice.text)))
+}
+
+#[test]
+fn a_card_whose_node_is_at_an_address_that_is_not_public_says_so_and_asks_for_another_card() {
+    let refused = || transport(TransportError::connect(ConnectFailure::DestinationRefused));
+    assert_eq!(
+        words(add_words(add_card_fault(&refused()))),
+        [
+            "The contact was not added. The node in this card is at an address that is not public, so Pigeon Swarm did not connect to it. Ask this person for a card with a public address.",
+            "No se añadió el contacto. El nodo de esta tarjeta está en una dirección que no es pública, así que Pigeon Swarm no se conectó a él. Pide a esta persona una tarjeta con una dirección pública.",
+        ]
+    );
+    assert_eq!(add_card_fault(&refused()), AddFault::AddressNotPublic);
+    // The add of a search result asks the own node: its words stay.
+    assert_eq!(add_fault(&refused()), AddFault::Unreachable);
+}
+
+#[test]
+fn every_other_failure_of_the_add_of_a_card_is_the_one_of_any_add() {
+    for failure in [
+        ConnectFailure::DnsLookupFailed,
+        ConnectFailure::ConnectionRefused,
+        ConnectFailure::NodeIdChanged,
+    ] {
+        let error = transport(TransportError::connect(failure));
+        assert_eq!(add_card_fault(&error), AddFault::Unreachable, "{failure:?}");
+    }
+    // The state counts only as the cause of a connection that was not made.
+    let request = TransportError::request(ConnectFailure::DestinationRefused);
+    let rows = [
+        (transport(request), AddFault::Unreachable),
+        (transport(TransportError::TimedOut), AddFault::Unreachable),
+        (
+            transport(TransportError::connect(cause())),
+            AddFault::Unreachable,
+        ),
+        (
+            transport(TransportError::InvalidAddress),
+            AddFault::Unclassified,
+        ),
+        (
+            transport(TransportError::UnexpectedResponse),
+            AddFault::Refused,
+        ),
+        (HandleError::Closed, AddFault::Closed),
+        (
+            HandleError::Sdk(SdkError::OwnListAsContactList),
+            AddFault::OwnAccount,
+        ),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(add_card_fault(&error), fault, "{error:?}");
+        assert_eq!(add_fault(&error), fault, "{error:?}");
+    }
+}
+
 #[test]
 fn a_full_queue_leaves_the_search_unfinished() {
     assert_eq!(find_fault(&HandleError::Busy), FindFault::NotComplete);
@@ -343,8 +426,32 @@ mod talk {
     use pigeon_sdk::{HandleError, OutboxCap};
 
     use super::super::{history_fault, outgoing_fault, send_fault};
-    use super::{cause, transport};
+    use super::{cause, transport, words};
+    use crate::model::shell::strings::chat::send_fault as send_words;
     use crate::port::chat::{HistoryFault, SendFault};
+
+    #[test]
+    fn a_send_a_node_failed_never_says_whose_node_it_is() {
+        // A send asks the node of the contact too, and its error names no owner.
+        let unreachable = [
+            "Not sent. A node that this message needs cannot be reached. Try again.",
+            "No enviado. No se puede llegar a un nodo que este mensaje necesita. Inténtalo de nuevo.",
+        ];
+        let refused = [
+            "Not sent. A node did not give the answer that this message needs. Try again later.",
+            "No enviado. Un nodo no dio la respuesta que este mensaje necesita. Inténtalo de nuevo más tarde.",
+        ];
+        let rows = [
+            (TransportError::connect(cause()), unreachable),
+            (TransportError::request(cause()), unreachable),
+            (TransportError::TimedOut, unreachable),
+            (TransportError::UnexpectedResponse, refused),
+        ];
+        for (error, said) in rows {
+            let error = transport(error);
+            assert_eq!(words(send_words(send_fault(&error))), said, "{error:?}");
+        }
+    }
 
     #[test]
     fn every_refusal_of_a_send_has_its_fault() {

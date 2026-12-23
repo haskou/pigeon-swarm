@@ -95,6 +95,15 @@ pub mod unlock {
         TEMPORARY_TITLE = "first-run-unlock-temporary-title";
         TEMPORARY_TEXT = "first-run-unlock-temporary-text";
         TEMPORARY_SUPPORT = "first-run-unlock-temporary-support";
+        ANOTHER_STORE_TITLE = "first-run-unlock-another-store-title";
+        ANOTHER_STORE_TEXT = "first-run-unlock-another-store-text";
+        ANOTHER_STORE_RETRY_LINE = "first-run-unlock-another-store-retry-line";
+        ANOTHER_STORE_GONE_ACTION = "first-run-unlock-another-store-gone-action";
+        ANOTHER_STORE_GONE_TITLE = "first-run-unlock-another-store-gone-title";
+        ANOTHER_STORE_GONE_TEXT = "first-run-unlock-another-store-gone-text";
+        ANOTHER_STORE_GONE_CONFIRM = "first-run-unlock-another-store-gone-confirm";
+        ANOTHER_STORE_GONE_CANCEL = "first-run-unlock-another-store-gone-cancel";
+        ANOTHER_STORE_GONE_LINE = "first-run-unlock-another-store-gone-line";
         LOST_TITLE = "first-run-unlock-lost-title";
         LOST_NOTICE_TEXT = "first-run-unlock-lost-notice-text";
         LOST_BODY = "first-run-unlock-lost-body";
@@ -110,6 +119,9 @@ pub mod unlock {
         LOCKED_TITLE = "first-run-unlock-locked-title";
         LOCKED_TEXT = "first-run-unlock-locked-text";
         LOCKED_DRAFT = "first-run-unlock-locked-draft";
+        LOCKED_SEND = "first-run-unlock-locked-send";
+        REMOVED_TITLE = "first-run-unlock-removed-title";
+        REMOVED_TEXT = "first-run-unlock-removed-text";
         CONFIRMED_TITLE = "first-run-unlock-confirmed-title";
         CONFIRMED_TEXT = "first-run-unlock-confirmed-text";
         DAMAGED_TITLE = "first-run-unlock-damaged-title";
@@ -330,7 +342,6 @@ pub mod not_publishable {
         UNSENDABLE_TEXT = "first-run-not-publishable-unsendable-text";
         REMOVED_TITLE = "first-run-not-publishable-removed-title";
         REMOVED_TEXT = "first-run-not-publishable-removed-text";
-        REMOVED_WARNING = "first-run-not-publishable-removed-warning";
         ADDRESS_BODY = "first-run-not-publishable-address-body";
         ADDRESS_REACHED = "first-run-not-publishable-address-reached";
         ADDRESS_WRONG_TITLE = "first-run-not-publishable-address-wrong-title";
@@ -400,6 +411,51 @@ pub mod ready {
     }
 }
 
+/// The restore screen.
+pub mod restore {
+    use crate::text::key::group;
+
+    group! {
+        NODE_BODY = "first-run-restore-node-body";
+        TITLE = "first-run-restore-title";
+        BODY = "first-run-restore-body";
+        SEED_LABEL = "first-run-restore-seed-label";
+        SEED_PLACEHOLDER = "first-run-restore-seed-placeholder";
+        SHOW_SEED = "first-run-restore-show-seed";
+        NEW_PROFILE_NOTE = "first-run-restore-new-profile-note";
+        CLIPBOARD_HELP = "first-run-restore-clipboard-help";
+        CLIPBOARD_HELP_MANUAL = "first-run-restore-clipboard-help-manual";
+        FIELD_CLEARED = "first-run-restore-field-cleared";
+        TOO_SHORT_HELP = "first-run-restore-too-short-help";
+        CHARACTER_HELP(Figured) = "first-run-restore-character-help";
+        TOO_LONG_HELP = "first-run-restore-too-long-help";
+        BETWEEN_HELP = "first-run-restore-between-help";
+        GROUPS_HELP(Counted) = "first-run-restore-groups-help";
+        UNCLASSIFIED_HELP = "first-run-restore-unclassified-help";
+        READING = "first-run-restore-reading";
+        LOOKING_TITLE = "first-run-restore-looking-title";
+        LOOKING_BODY = "first-run-restore-looking-body";
+        NUMBER_LABEL = "first-run-restore-number-label";
+        FOUND_TITLE = "first-run-restore-found-title";
+        FOUND_BODY = "first-run-restore-found-body";
+        FOUND_LINE = "first-run-restore-found-line";
+        NO = "first-run-restore-no";
+        YES = "first-run-restore-yes";
+        NONE_TITLE = "first-run-restore-none-title";
+        NONE_TEXT = "first-run-restore-none-text";
+        CHECK_SEED = "first-run-restore-check-seed";
+        NOTHING_CHANGED = "first-run-restore-nothing-changed";
+        NODE_REFUSED_TITLE = "first-run-restore-node-refused-title";
+        NODE_REFUSED_TEXT = "first-run-restore-node-refused-text";
+        LIST_MISSING_TITLE = "first-run-restore-list-missing-title";
+        LIST_MISSING_TEXT = "first-run-restore-list-missing-text";
+        RECORDS_TITLE = "first-run-restore-records-title";
+        RECORDS_TEXT = "first-run-restore-records-text";
+        UNCLASSIFIED_TITLE = "first-run-restore-unclassified-title";
+        UNCLASSIFIED_TEXT = "first-run-restore-unclassified-text";
+    }
+}
+
 /// The words a screen reader says for the characters of an account number or a
 /// seed, the name of a check letter and the label of a group of the seed. They
 /// are the same for every seed, so they are formatted before any seed exists
@@ -453,6 +509,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     not_finished::ALL,
     names::ALL,
     ready::ALL,
+    restore::ALL,
     spoken::ALL,
     steps::ALL,
 ];

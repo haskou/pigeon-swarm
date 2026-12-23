@@ -40,11 +40,11 @@ use pigeon_client::port::chat::{
     StoredRequests,
 };
 use pigeon_client::port::first_run::{
-    AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, Findability,
+    AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault, Findability,
     FirstRunBackend, GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress,
     NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
-    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    PublishFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished,
+    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
@@ -454,6 +454,67 @@ fn a_check_without_a_seed_is_refused() {
         Err(SeedFault::NoSeed)
     );
     backend.shut_down();
+}
+
+/// A seed of the library as a person writes it down.
+fn a_written_seed(backend: &SdkFirstRunBackend) -> String {
+    let shown = reveal(backend);
+    shown
+        .groups
+        .iter()
+        .zip(&shown.checks)
+        .map(|(group, check)| format!("{group}{check}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_seed_is_read_to_its_number_with_no_node_and_no_file_is_made() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let written = a_written_seed(&backend);
+    let read = |text: String| block_on(backend.read_seed(SecretText::from_field(text)));
+    let number = match read(written.clone()) {
+        Ok(number) => number,
+        Err(problem) => panic!("the seed is not taken: {problem:?}"),
+    };
+    assert_account_number_form(number.text());
+    // With capital letters, with dashes and without the check letters it is the
+    // same account.
+    let plain: String = written
+        .split(' ')
+        .map(|group| group.chars().take(4).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-");
+    for text in [written.to_uppercase(), plain] {
+        assert_eq!(read(text).as_ref(), Ok(&number));
+    }
+    block_on(backend.discard_restore_seed());
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_refused_seed_says_where_and_holds_nothing() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let written = a_written_seed(&backend);
+    let read = |text: String| block_on(backend.read_seed(SecretText::from_field(text)));
+    assert!(read(written.clone()).is_ok());
+    let refused = read(format!("ab!{}", &written[3..]));
+    assert_eq!(
+        refused,
+        Err(SeedProblem::Character(CharacterPlace::new(
+            std::num::NonZeroUsize::MIN.saturating_add(2)
+        )))
+    );
+    // The seed before it is gone too, so no node is asked.
+    assert_eq!(
+        block_on(backend.find_account(&stored(NODE), LowerTierChoice::FollowSelection)),
+        Err(FindFault::Unclassified)
+    );
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
 }
 
 #[test]
@@ -1177,7 +1238,7 @@ fn unlock_with(
         Ok(UnlockAnswer::Unfinished { found, .. }) => {
             panic!("the account is not finished: {found:?}")
         }
-        Ok(other @ (UnlockAnswer::Removed(_) | UnlockAnswer::StateNotRead(_))) => {
+        Ok(other @ (UnlockAnswer::Removed { .. } | UnlockAnswer::NotRead(_, _))) => {
             panic!("the device does not belong to the account: {other:?}")
         }
         Err(fault) => Err(fault),
@@ -1798,7 +1859,10 @@ fn make_removed_account(dir: &Path, node: &str) {
 fn unlock_removed(backend: &SdkFirstRunBackend) {
     let password = SecretText::from_field(PASSWORD.to_owned());
     let answer = block_on(backend.unlock(password, UnlockPolicy::Checked));
-    assert!(matches!(answer, Ok(UnlockAnswer::Removed(_))), "{answer:?}");
+    assert!(
+        matches!(answer, Ok(UnlockAnswer::Removed { .. })),
+        "{answer:?}"
+    );
 }
 
 #[test]

@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::LocalSet;
 
 use super::{
-    accept, accept_checked, accept_fault, accept_roles, delete, delete_all, delete_checked,
+    accept_checked, accept_fault, accept_one, accept_roles, delete, delete_all, delete_checked,
     delete_fault, is_replaced, listed_trust, milliseconds, name_of, requests,
 };
 use crate::backend::chat::session::{Shared, SharedState};
@@ -189,7 +189,10 @@ fn with_no_account_open_every_call_is_closed() {
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let shared: SharedState = Shared::new(events, library);
     assert_eq!(block_on(requests(&shared)), Err(ListFault::Closed));
-    assert_eq!(block_on(accept(&shared, ASKED)), Err(AcceptFault::Closed));
+    assert_eq!(
+        block_on(accept_one(&shared, ASKED)),
+        Err(AcceptFault::Closed)
+    );
     assert_eq!(
         block_on(delete(&shared, ASKED)),
         Err(RequestDeleteFault::Closed)
@@ -294,6 +297,14 @@ fn a_name_that_draws_nothing_is_no_name() {
         name_of(Some("Marta")),
         Some(ContactName::chosen("Marta".to_owned()))
     );
+}
+
+#[test]
+fn a_request_never_shows_a_signed_account_number_as_the_name() {
+    // The second is drawn cut, as the number and an ellipsis.
+    for name in ["JV6E HKKS AQK6 QR9H", "Account no: JV6E HKKS AQK6 QR9HZZ"] {
+        assert_eq!(name_of(Some(name)), None, "{name}");
+    }
 }
 
 #[test]

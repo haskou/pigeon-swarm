@@ -5,10 +5,13 @@
 //! became of the account.
 
 use crate::test_probes::english;
+use crate::text::first_run::unlock::{
+    REMOVED_TEXT as UNLOCK_REMOVED_TEXT, REMOVED_TITLE as UNLOCK_REMOVED_TITLE,
+};
 use crate::text::shell::chat::{
     OTHER_DEVICES, SEND_DEVICE_REMOVED_TEXT, SEND_DEVICE_REMOVED_TITLE,
 };
-use crate::text::shell::notice::OPEN_DEVICE_REMOVED_TITLE;
+use crate::text::shell::notice::{OPEN_DEVICE_REMOVED_TEXT, OPEN_DEVICE_REMOVED_TITLE};
 use crate::text::{Language, notices, removed};
 
 /// Words that would claim that the devices hold the same messages, in every
@@ -124,6 +127,22 @@ fn not_known_in(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The words of the message `id` in `language`, with every plural form.
+fn words_of(language: Language, id: &str) -> String {
+    let start = format!("{id} =");
+    let lines: Vec<&str> = language
+        .files()
+        .iter()
+        .flat_map(|file| file.lines())
+        .skip_while(|line| !line.starts_with(&start))
+        .enumerate()
+        .take_while(|(place, line)| *place == 0 || line.starts_with(' '))
+        .map(|(_, line)| line.trim())
+        .collect();
+    assert!(!lines.is_empty(), "{id} in {language:?}");
+    lines.join(" ").replacen(&start, "", 1)
+}
+
 #[test]
 fn no_text_of_a_removed_device_says_who_removed_it_or_what_was_read() {
     let groups = notices::GROUPS.iter().chain(removed::GROUPS);
@@ -133,13 +152,8 @@ fn no_text_of_a_removed_device_says_who_removed_it_or_what_was_read() {
         let texts = english().in_language(language);
         // The two files hold nothing but texts about the devices.
         for id in own.iter().map(|key| key.id) {
-            let line = language
-                .files()
-                .iter()
-                .flat_map(|file| file.lines())
-                .find(|line| line.starts_with(&format!("{id} =")))
-                .unwrap_or_else(|| panic!("{id} in {language:?}"));
-            assert_eq!(not_known_in(line), Vec::<&str>::new(), "{line}");
+            let words = words_of(language, id);
+            assert_eq!(not_known_in(&words), Vec::<&str>::new(), "{words}");
         }
         for key in [
             OPEN_DEVICE_REMOVED_TITLE,
@@ -165,4 +179,130 @@ fn the_search_for_what_is_not_known_finds_one_of_each_in_each_language() {
     ] {
         assert_eq!(not_known_in(planted).len(), 1, "{planted}");
     }
+}
+
+/// Parts of a sentence that a notice about the own devices cannot know, or
+/// that would calm a person who should not be calm, in every language of the
+/// client. A whole word stands between spaces.
+const NO_NOTICE_SAYS: [&str; 46] = [
+    "someone added",
+    "added by",
+    "changed by",
+    "added on",
+    "just now",
+    "at once",
+    "hacked",
+    "hacker",
+    "attacker",
+    " safe ",
+    " secure ",
+    " secured ",
+    "in good hands",
+    "blocked",
+    "revoked",
+    "stopped",
+    "no changes",
+    "account deleted",
+    "account was deleted",
+    "messages were",
+    "messages have",
+    "nothing left",
+    "no longer has access",
+    "we told",
+    "were told",
+    "was reported",
+    "alguien añadió",
+    "añadido por",
+    "cambiado por",
+    "se añadió el",
+    "ahora mismo",
+    "de inmediato",
+    "hackea",
+    "atacante",
+    " a salvo ",
+    " segura ",
+    " seguro ",
+    "bloquead",
+    "revocad",
+    "detenid",
+    "no hay cambios",
+    "cuenta eliminada",
+    "tus mensajes",
+    "no salió nada",
+    "ya no tiene acceso",
+    "avisamos",
+];
+
+/// The parts of [`NO_NOTICE_SAYS`] that `text` holds.
+fn said_wrongly_in(text: &str) -> Vec<&'static str> {
+    let words: Vec<String> = text
+        .to_lowercase()
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
+        .collect();
+    let text = format!(" {} ", words.join(" "));
+    NO_NOTICE_SAYS
+        .into_iter()
+        .filter(|claim| text.contains(claim))
+        .collect()
+}
+
+#[test]
+fn no_text_of_a_notice_makes_a_forbidden_claim() {
+    let own: Vec<_> = notices::GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .collect();
+    assert_eq!(own.len(), 46);
+    // Its words are that the old account is NOT stopped.
+    let allowed = notices::guide::OLD_TITLE.id();
+    for &language in Language::ALL {
+        for id in own.iter().map(|key| key.id).filter(|id| *id != allowed) {
+            let words = words_of(language, id);
+            assert_eq!(said_wrongly_in(&words), Vec::<&str>::new(), "{id}: {words}");
+        }
+        for key in [
+            UNLOCK_REMOVED_TITLE,
+            UNLOCK_REMOVED_TEXT,
+            OPEN_DEVICE_REMOVED_TITLE,
+            OPEN_DEVICE_REMOVED_TEXT,
+        ] {
+            let text = english().in_language(language).plain(key).to_string();
+            assert_eq!(said_wrongly_in(&text), Vec::<&str>::new(), "{text}");
+            assert_eq!(not_known_in(&text), Vec::<&str>::new(), "{text}");
+        }
+    }
+}
+
+#[test]
+fn the_one_text_allowed_by_name_says_that_the_old_account_goes_on() {
+    let title = |language| {
+        english()
+            .in_language(language)
+            .plain(notices::guide::OLD_TITLE)
+            .to_string()
+    };
+    assert_eq!(title(Language::DEFAULT), "Your old account is not stopped");
+    assert_eq!(title(Language::SPANISH), "Tu cuenta anterior sigue activa");
+}
+
+#[test]
+fn the_search_for_a_forbidden_claim_finds_one_of_each_in_each_language() {
+    // The control of the test above.
+    for planted in [
+        "Your account is safe.",
+        "The other device was blocked.",
+        "Someone added a device.",
+        "This device was added on 4 May.",
+        "There are no changes.",
+        "Tu cuenta está a salvo.",
+        "El otro dispositivo está bloqueado.",
+        "Alguien añadió un dispositivo.",
+        "Se añadió el 4 de mayo.",
+        "No hay cambios.",
+    ] {
+        assert_eq!(said_wrongly_in(planted).len(), 1, "{planted}");
+    }
+    // A plural form is searched as well as the first line of a message.
+    assert!(words_of(Language::DEFAULT, "notices-more").contains("more changes wait"));
 }

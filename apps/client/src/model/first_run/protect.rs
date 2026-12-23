@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Protect this device: the password of the new profile.
+//! Protect this device: the password of the new profile, of a new account or of
+//! one that is restored.
 //!
 //! The password itself never comes here. The submit handler reads the two
 //! fields into wiping types, judges them, and hands this model the verdict.
 //! The model answers with the effect that sends the password to the backend,
 //! or with a notice; either way the two fields are replaced by empty ones.
 
-use super::{Effect, Next, NodeStep, Refusal, SeedGate, SeedHistory, Session, Stage, Step};
+use super::{
+    Effect, Next, NodeStep, Refusal, Restore, SeedForm, SeedGate, SeedHistory, Session, Setup,
+    Stage, Step,
+};
 use crate::port::first_run::{LowerTierChoice, ProtectRefusal, Tier};
 use crate::secret::PasswordVerdict;
 
@@ -224,6 +228,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ProtectEvent) -> St
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
@@ -237,6 +242,12 @@ pub(super) fn after_a_memory_refusal(refusal: ProtectRefusal, session: &Session)
         &session.with_seed_history(SeedHistory::Discarded),
     )
     .then(Effect::CancelSetup)
+}
+
+/// Back to this step from the one that follows it: the fields are new, and the
+/// password the backend kept is dropped.
+pub(super) fn typed_again(session: &Session) -> Next {
+    editing(ProtectForm::clean(), session).then(Effect::CancelSetup)
 }
 
 /// To the form `form`, with the session as it is.
@@ -343,7 +354,11 @@ fn on_lower_tier_confirmed(form: ProtectForm, session: &Session) -> Step {
 fn on_checking(session: &Session, event: ProtectEvent) -> Step {
     match event {
         ProtectEvent::PasswordSet(Ok(())) => {
-            Ok(Next::to(Stage::SeedGate(SeedGate::idle()), session))
+            let next = match session.setup() {
+                Setup::NewAccount => Stage::SeedGate(SeedGate::idle()),
+                Setup::Restore => Stage::Restore(Restore::Form(SeedForm::empty())),
+            };
+            Ok(Next::to(next, session))
         }
         ProtectEvent::PasswordSet(Err(refusal)) => {
             // A store that stopped answering after the offer was read says

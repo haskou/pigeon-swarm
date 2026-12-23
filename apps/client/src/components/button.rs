@@ -54,8 +54,8 @@ impl ButtonKind {
 /// - `busy`: the stage is at work; the button is off and cannot be pressed
 ///   twice. The label then says what is going on.
 /// - `wide`: the button takes the whole row.
-/// - `autofocus`: the button takes the focus when it appears (the safe action
-///   of a dialog).
+/// - `autofocus`: the page script gives the button the focus when it appears
+///   (the safe action of a dialog).
 /// - `marker`: the id of the not-built marker beside the button. The button is
 ///   then announced as unavailable and described by the marker; its form does
 ///   nothing.
@@ -64,6 +64,9 @@ impl ButtonKind {
 /// - `small`: the small button of the design (h 34, label support/strong).
 /// - `spoken`: the name for assistive technology, when the label alone does not
 ///   say which of several buttons it is. It starts with the label.
+/// - `waiting`: the button is drawn in its place and size and is not ready: it
+///   belongs to no form, so no press does anything. It keeps its place in the
+///   tab order and is announced as unavailable.
 #[component]
 pub fn Button(
     kind: ButtonKind,
@@ -77,18 +80,21 @@ pub fn Button(
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
     #[props(default)] spoken: Option<Message>,
+    #[props(default)] waiting: bool,
 ) -> Element {
     let wide_class = if wide { " wide" } else { "" };
     let small_class = if small { " small" } else { "" };
-    let unavailable = marker.map(|_| "true");
+    let waiting_class = if waiting { " waiting" } else { "" };
+    let unavailable = (waiting || marker.is_some()).then_some("true");
     let spoken = spoken.as_ref().map(Message::as_str);
     rsx! {
         button {
-            r#type: "submit",
-            class: "button {kind.class()}{wide_class}{small_class}",
-            form,
+            r#type: if waiting { "button" } else { "submit" },
+            class: "button {kind.class()}{wide_class}{small_class}{waiting_class}",
+            form: form.filter(|_| !waiting),
             disabled: busy,
-            autofocus,
+            // A button that is off cannot take the focus: it asks once it is on.
+            autofocus: autofocus && !busy,
             "aria-label": spoken,
             "aria-disabled": unavailable,
             "aria-describedby": described.as_deref().or(marker),

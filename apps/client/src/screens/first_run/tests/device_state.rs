@@ -6,6 +6,7 @@ use super::{Run, say};
 use crate::model::first_run::{Session, Stage, Unlock, UnlockState};
 use crate::port::doubles::{Call, Script, held, unlocked};
 use crate::port::first_run::{UnlockAnswer, UnlockPolicy};
+use crate::port::notices::Unread;
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::escaped;
@@ -18,7 +19,7 @@ const PASSWORD: &str = "planted-state-password";
 /// answers a second read with `again`.
 fn not_read(again: UnlockAnswer) -> Run {
     let mut script = Script::all_good();
-    script.unlock = Ok(UnlockAnswer::StateNotRead(held()));
+    script.unlock = Ok(UnlockAnswer::NotRead(held(), Unread::State));
     script.state_again = Ok(again);
     let mut run = Run::with(Stage::Unlock(Unlock::fresh(None)), Session::new(), script);
     assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PASSWORD)]));
@@ -46,7 +47,7 @@ fn button_of(html: &str, control: Control) -> &str {
 
 #[test]
 fn a_state_that_cannot_be_read_says_so_and_offers_try_again_or_lock() {
-    let html = not_read(UnlockAnswer::StateNotRead(held())).html();
+    let html = not_read(UnlockAnswer::NotRead(held(), Unread::State)).html();
     assert!(html.contains(&escaped(&say(key::TITLE))), "{html}");
     assert!(html.contains(&escaped(&say(key::TEXT))), "{html}");
     let retry = button_of(&html, Control::UnlockRetry);
@@ -64,7 +65,7 @@ fn a_state_that_cannot_be_read_says_so_and_offers_try_again_or_lock() {
 fn while_the_state_is_read_again_both_buttons_are_off_and_keep_their_words() {
     let html = Run::at(
         Stage::Unlock(Unlock {
-            state: UnlockState::ReadingState,
+            state: UnlockState::ReadingAgain(Unread::State),
             ..Unlock::fresh(None)
         }),
         Session::new(),
@@ -82,9 +83,9 @@ fn while_the_state_is_read_again_both_buttons_are_off_and_keep_their_words() {
 
 #[test]
 fn try_again_reads_the_state_and_stays_closed_while_it_cannot_be_read() {
-    let mut run = not_read(UnlockAnswer::StateNotRead(held()));
+    let mut run = not_read(UnlockAnswer::NotRead(held(), Unread::State));
     assert!(run.press(Control::UnlockRetry));
-    assert_eq!(state_of(&run), Some(UnlockState::StateNotRead));
+    assert_eq!(state_of(&run), Some(UnlockState::NotRead(Unread::State)));
     assert_eq!(
         run.backend.calls(),
         [
@@ -99,7 +100,10 @@ fn a_state_read_at_last_asks_for_the_node_or_opens_for_reading() {
     let mut member = not_read(UnlockAnswer::Opened(unlocked()));
     assert!(member.press(Control::UnlockRetry));
     assert!(matches!(member.stage(), Stage::Node(_)));
-    let mut removed = not_read(UnlockAnswer::Removed(held()));
+    let mut removed = not_read(UnlockAnswer::Removed {
+        account: held(),
+        changes: Ok(Vec::new()),
+    });
     assert!(removed.press(Control::UnlockRetry));
     assert_eq!(state_of(&removed), Some(UnlockState::OpenedToRead));
     assert_eq!(removed.backend.calls().last(), Some(&Call::OpenToRead));

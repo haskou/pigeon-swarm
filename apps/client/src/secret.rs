@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The text of a secret the person typed, and the checks that read it.
 //!
-//! A secret here is a password or the seed group the person retypes. Its text
-//! comes out of the submit event of its form once, goes into a [`SecretText`]
-//! at once and from there to the account backend. Nothing else holds it: no
-//! model type, no signal, no prop.
-//!
-//! Not built yet: the restore of an account, which will bring a whole pasted
-//! seed here. No field takes one now.
+//! A secret here is a password, the seed group the person retypes or the whole
+//! recovery seed of a restore. Its text comes out of the submit event of its
+//! form once, goes into a [`SecretText`] at once and from there to the account
+//! backend. Nothing else holds it: no model type, no signal, no prop.
 //!
 //! [`SecretText`] implements no `Debug`, `Display`, `Clone`, `PartialEq` and no
 //! `Default`, on purpose: a type that has it as a field cannot derive them, so
@@ -27,7 +24,7 @@
 
 use zeroize::Zeroizing;
 
-/// A password or a seed group as typed. Wiped when dropped.
+/// A password, a seed group or a recovery seed as typed. Wiped when dropped.
 pub struct SecretText(Zeroizing<String>);
 
 impl SecretText {
@@ -47,18 +44,16 @@ impl SecretText {
         self.0.as_bytes()
     }
 
-    /// The text, for the seed confirmation of the account library. Called by
-    /// the backend only.
+    /// The text, for the seed confirmation and the seed parser of the account
+    /// library. Called by the backend only.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
 
     /// The wiping text itself, lent for one call: the clear of a pasted seed
-    /// (`backend/pasted_seed.rs`), which gives it to the platform call. Not
-    /// built yet: the restore that brings a pasted seed, so the running app
-    /// never gets here. [`Zeroizing`] can be printed and cloned, so the loan
-    /// goes nowhere else.
+    /// (`backend/pasted_seed.rs`), which gives it to the platform call.
+    /// [`Zeroizing`] can be printed and cloned, so the loan goes nowhere else.
     #[must_use]
     pub(crate) const fn wiping_text(&self) -> &Zeroizing<String> {
         &self.0

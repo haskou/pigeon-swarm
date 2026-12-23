@@ -2,12 +2,10 @@
 //! The calls of the chat port that talk: a page of the history and a send,
 //! and the calls the retries make on the library.
 //!
-//! A send goes to a target of one of two kinds. A contact whose own card the
-//! person pasted in this session is written to at that card. Any other
-//! contact is written to at the target the library makes of a held contact
-//! (`target_of_contact`): it names no node of the contact's mailbox, so the
-//! library sends through the introduction queue and never writes a mailbox at
-//! a node the contact did not name. The client builds no card itself.
+//! Every contact is written to at the target the library makes of it at that
+//! call (`target_of_contact`): the library knows which nodes lead to the
+//! contact, also after a restart, and the client neither keeps a target nor
+//! has a rule on nodes. The client builds no card itself.
 //!
 //! This file is the only one that calls `send` and `resend_queued`, and each
 //! takes a [`MessagingTarget`] made by [`target_for`].
@@ -39,16 +37,16 @@ use pigeon_sdk::handle::{
     ToSendCursor, ToSendRow,
 };
 use pigeon_sdk::{
-    AccountId, ContactCard, ContactListPageSize, Handle, HandleError, HistoryRowId, InboxOutcome,
+    AccountId, ContactListPageSize, Handle, HandleError, HistoryRowId, InboxOutcome,
     MessagingTarget, NetworkId, NodeRoles, OutgoingText, ReceiverId, ResendReport,
 };
 
 use super::super::connector;
 use super::account::Account;
-use super::calls::roles_of;
+use super::calls::{Contact, roles_of};
 use super::delivery::states_of;
 use super::mapping::{InboxError, history_fault, inbox_error, outgoing_fault, send_fault};
-use super::retry::{Contact, Outbox, Page, Resent};
+use super::retry::{Outbox, Page, Resent};
 use super::session::SharedState;
 use crate::port::chat::{
     AccountKey, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
@@ -61,10 +59,9 @@ pub(super) fn page_size<A: Account>(shared: &SharedState<A>) -> HistoryPageSize 
     shared.borrow().library.history_page
 }
 
-/// The target a message to the contact `account` goes to: the card the
-/// contact issued itself when the person pasted one this session, else the
-/// target the library makes of the held contact at `roles`, the node of this
-/// account. The library reads its store only; no node is asked.
+/// The target of a call to the nodes of the contact `account`, as the library
+/// makes it with `roles`, the node of this account. The library reads its store
+/// only; no node is asked. A caller uses it for one call and drops it.
 ///
 /// # Errors
 /// The one of the library when it makes no target: the account is no contact,
@@ -72,13 +69,9 @@ pub(super) fn page_size<A: Account>(shared: &SharedState<A>) -> HistoryPageSize 
 pub(super) async fn target_for(
     handle: &Handle,
     account: &AccountId,
-    card: Option<ContactCard>,
-    roles: NodeRoles,
+    roles: &NodeRoles,
 ) -> Result<MessagingTarget, HandleError> {
-    if let Some(card) = card {
-        return Ok(MessagingTarget::from(card));
-    }
-    handle.target_of_contact(account, &roles).await
+    handle.target_of_contact(account, roles).await
 }
 
 /// The places of the `count` rows of a page whose returned cursor is
@@ -220,8 +213,6 @@ pub(super) struct Talk<A: Account> {
     rid: A::Inbox,
     /// The account of the contact.
     account: AccountId,
-    /// The card the contact issued itself, if the person pasted one.
-    card: Option<ContactCard>,
     /// The node of this account.
     node: String,
 }
@@ -235,7 +226,6 @@ fn talk_of<A: Account>(shared: &SharedState<A>, key: AccountKey) -> Result<Talk<
         handle: session.handle.clone(),
         rid: session.inbox()?,
         account: *session.accounts.get(&key).ok_or(SendFault::Unclassified)?,
-        card: session.cards.get(&key).cloned(),
         node: session.node.clone().ok_or(SendFault::Unclassified)?,
     })
 }
@@ -304,7 +294,7 @@ async fn send_held(
     outgoing: OutgoingText,
 ) -> Result<SendOutcome, SendFault> {
     let roles = roles_of(&talk.node).ok_or(SendFault::Unclassified)?;
-    let target = target_for(&talk.handle, &talk.account, talk.card, roles)
+    let target = target_for(&talk.handle, &talk.account, &roles)
         .await
         .map_err(|error| send_fault(&error))?;
     if let Some(session) = shared.borrow_mut().session.as_mut() {
@@ -370,15 +360,11 @@ impl Outbox for Handle {
     }
 
     async fn resend(&self, inbox: ReceiverId, contact: Contact) -> Resent {
-        let Contact {
-            account,
-            card,
-            node,
-        } = contact;
+        let Contact { account, node } = contact;
         let (Some(network), Some(roles)) = (connector::public_network(), roles_of(&node)) else {
             return Resent::Refused;
         };
-        let report = match target_for(self, &account, card, roles).await {
+        let report = match target_for(self, &account, &roles).await {
             Ok(target) => self.resend_queued(inbox, &account, &target, &network).await,
             Err(error) => Err(error),
         };

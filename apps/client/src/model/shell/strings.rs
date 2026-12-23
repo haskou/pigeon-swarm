@@ -208,13 +208,6 @@ pub const REMOVE_DEVICE: NotBuilt = NotBuilt {
     what: not_built::REMOVE_DEVICE,
 };
 
-/// The notice that a new device was linked to the account: the account
-/// library does not say when a device was linked, so no row can be marked as
-/// new.
-pub const DEVICE_LINKED_NOTICE: NotBuilt = NotBuilt {
-    what: not_built::DEVICE_LINKED_NOTICE,
-};
-
 /// Choosing, changing and removing a picture of the own profile.
 pub const UPLOAD_PICTURE: NotBuilt = NotBuilt {
     what: profile_not_built::CHOOSE_PICTURE,
@@ -226,9 +219,7 @@ pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 18] = [
-    chat::HELD_CONFIRM,
-    chat::HELD_PROFILE,
+pub const NOT_BUILT: [NotBuilt; 15] = [
     chat::DELIVERED,
     SCAN,
     KEYS_DEVICES,
@@ -242,7 +233,6 @@ pub const NOT_BUILT: [NotBuilt; 18] = [
     NODES_CLOSED,
     LINK_DEVICE,
     REMOVE_DEVICE,
-    DEVICE_LINKED_NOTICE,
     UPLOAD_PICTURE,
     RECEIVED_PICTURE,
 ];

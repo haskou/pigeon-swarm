@@ -58,7 +58,9 @@ use std::{future::Future, sync::Arc, time::Duration};
 use pigeon_crypto::clock::Clock;
 use tokio::sync::{mpsc, oneshot, watch};
 
-pub use self::contact_list::{ContactListCursor, ContactListPage, ContactRow, ContactTrustState};
+pub use self::contact_list::{
+    ContactListCursor, ContactListPage, ContactRow, ContactTrustState, draws_nothing,
+};
 pub use self::conversations::{ConversationListCursor, ConversationPage, ConversationRow};
 pub use self::error::HandleError;
 pub use self::history::{

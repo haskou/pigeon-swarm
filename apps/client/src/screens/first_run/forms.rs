@@ -31,6 +31,8 @@ pub const PASSWORD_REPEAT: &str = "password-repeat";
 pub const WRITTEN_DOWN: &str = "written-down";
 /// The name of the field that takes the seed group back.
 pub const GROUP_ANSWER: &str = "group-answer";
+/// The name of the field that takes a whole recovery seed.
+pub const RECOVERY_SEED: &str = "recovery-seed";
 /// The name of the display name field.
 pub const DISPLAY_NAME: &str = "display-name";
 /// The name of the username field.
@@ -85,37 +87,38 @@ pub fn take_passwords(form: &FormData) -> PasswordEntry {
     )
 }
 
-/// The password field of a submit of the unlock form.
-#[must_use]
-pub fn take_password(form: &FormData) -> SecretText {
-    let mut password = None;
+/// The one secret field `field` of a submit.
+fn take_one(form: &FormData, field: &str) -> SecretText {
+    let mut secret = None;
     for (name, value) in form.values() {
         let FormValue::Text(text) = value else {
             continue;
         };
         // Every text of this form is wiped, also one of a field nobody named.
         let text = SecretText::from_field(text);
-        if name == PASSWORD {
-            password = Some(text);
+        if name == field {
+            secret = Some(text);
         }
     }
-    password.unwrap_or_else(no_secret)
+    secret.unwrap_or_else(no_secret)
+}
+
+/// The password field of a submit of the unlock form.
+#[must_use]
+pub fn take_password(form: &FormData) -> SecretText {
+    take_one(form, PASSWORD)
+}
+
+/// The typed recovery seed of a submit of the restore form.
+#[must_use]
+pub fn take_seed(form: &FormData) -> SecretText {
+    take_one(form, RECOVERY_SEED)
 }
 
 /// The typed seed group of a submit of the check form.
 #[must_use]
 pub fn take_answer(form: &FormData) -> SecretText {
-    let mut answer = None;
-    for (name, value) in form.values() {
-        let FormValue::Text(text) = value else {
-            continue;
-        };
-        let text = SecretText::from_field(text);
-        if name == GROUP_ANSWER {
-            answer = Some(text);
-        }
-    }
-    answer.unwrap_or_else(no_secret)
+    take_one(form, GROUP_ANSWER)
 }
 
 /// The texts of a form that has no secret field, by field name.

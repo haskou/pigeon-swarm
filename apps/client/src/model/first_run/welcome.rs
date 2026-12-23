@@ -6,7 +6,9 @@
 //! gate, any other folder on the welcome. "Create a new account" looks again,
 //! and a folder that holds an account leads to the same gate.
 
-use super::{Effect, Next, NodeStep, Refusal, SeedHistory, Session, Stage, Step, Unlock, strings};
+use super::{
+    Effect, Next, NodeStep, Refusal, SeedHistory, Session, Setup, Stage, Step, Unlock, strings,
+};
 use crate::port::first_run::ProfileStart;
 
 /// The welcome screen.
@@ -75,6 +77,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: WelcomeEvent) -> St
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
@@ -170,6 +173,7 @@ pub(super) fn route_existing(stage: &Stage, session: &Session, event: ExistingEv
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
@@ -179,7 +183,12 @@ fn on_existing(session: &Session, event: ExistingEvent) -> Step {
         ExistingEvent::BackPressed => Ok(Next::to(Stage::Welcome(Welcome::Idle), session)),
         // Not built yet: link this device with another device of the account.
         ExistingEvent::LinkPressed => Err(Refusal::NotBuilt(strings::LINK_DEVICE)),
-        // Not built yet: restore the account from its recovery seed.
-        ExistingEvent::RestorePressed => Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED)),
+        ExistingEvent::RestorePressed => {
+            let session = session.leading_to(Setup::Restore);
+            Ok(Next::to(
+                Stage::Node(NodeStep::for_session(&session)),
+                &session,
+            ))
+        }
     }
 }

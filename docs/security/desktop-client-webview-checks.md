@@ -59,5 +59,13 @@ hashes are in each record.
   with a dev-dependency on the `dioxus` umbrella crate in the copy.
 - Checks that need real input: a secondary click (rule 7), a drag of a selection out of the window (rule 28), a
   file dropped on the window (rule 8). They need a person or an input tool the user grants.
+- The focus of a dialog on WKWebView (rule 10 of the rules for every screen). Four checks: (a) each of 15 elements
+  inserted with `autofocus` gets the focus; (b) in each dialog Escape, with no click before it, takes the safe answer,
+  and the focus goes back to the control that opened the dialog; in the dialog that adds a contact, Search pressed by
+  its button: while it runs the title has the focus and Escape closes the dialog; (c) a full round of Tab and one of
+  Shift+Tab, in one dialog of the set-up and one of the shell: the page is left for one press at most, nothing behind
+  the dialog has the focus, Enter, Space and Escape at that stop change nothing, and the next press is in the dialog;
+  (d) on the screen that asks for a group of the seed: two characters, Escape three times, "Keep going", then Tab ends
+  in the field with the two characters in it. They need key presses from an input tool the user grants.
 - Screen sharing, screen recording and capture programs other than `screencapture` against the window (rule 36).
 - WebKitGTK: the `./dev` image has no GTK, so nothing of this page ran on Linux.

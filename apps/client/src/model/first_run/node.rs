@@ -13,9 +13,17 @@
 //! account, and saving it makes it the node of the account. A node the settings
 //! file lists is a start value of the field and no more. What follows an
 //! accepted node and "Back" differ (see [`NodeFor`]).
+//!
+//! The restore of an account asks here for the node that has it: once before the
+//! seed is typed, and again when the person wants to look on another node.
 
-use super::{Effect, Next, Protect, Refusal, Session, Stage, Step, Unlock, UnlockState, Welcome};
-use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode};
+use super::{
+    Effect, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState, Welcome,
+    restore,
+};
+use crate::port::first_run::{
+    AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+};
 
 /// Where a node form is, so an answer finds the screen that asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,7 +210,7 @@ pub struct NodeStep {
 }
 
 /// The account a node step is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeFor {
     /// The account the first run is about to make.
     NewAccount,
@@ -212,6 +220,14 @@ pub enum NodeFor {
         /// The account keeps a node that could not be read: the step says so.
         /// Nothing is written before the person saves another one.
         unreadable: bool,
+    },
+    /// The account of a recovery seed that was not typed yet.
+    Restore,
+    /// The account of the recovery seed the backend holds, which is looked for
+    /// on another node.
+    RestoreElsewhere {
+        /// Its account number.
+        number: AccountNumber,
     },
 }
 
@@ -223,7 +239,19 @@ impl NodeStep {
             form: session.node().map_or_else(NodeForm::empty, |node| {
                 NodeForm::typing(NodeEntry::from(node))
             }),
-            purpose: NodeFor::NewAccount,
+            purpose: match session.setup() {
+                Setup::NewAccount => NodeFor::NewAccount,
+                Setup::Restore => NodeFor::Restore,
+            },
+        }
+    }
+
+    /// The step for another node of the account `number`, whose seed the
+    /// backend holds. The field is empty: the last node had no answer.
+    pub(super) const fn for_the_restore_elsewhere(number: AccountNumber) -> Self {
+        Self {
+            form: NodeForm::empty(),
+            purpose: NodeFor::RestoreElsewhere { number },
         }
     }
 
@@ -251,7 +279,8 @@ impl NodeStep {
 /// What can happen on the node step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeEvent {
-    /// "Back". For an opened account it closes the account.
+    /// "Back". For an opened account it closes the account, and for a seed that
+    /// is held it drops the seed.
     BackPressed,
     /// An event of the form.
     Form(NodeFormEvent),
@@ -271,6 +300,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NodeEvent) -> Step 
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
@@ -282,21 +312,21 @@ fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Step {
             let (form, work) = state.form.on(event)?;
             let step = NodeStep {
                 form,
-                purpose: state.purpose,
+                purpose: state.purpose.clone(),
             };
             let stay = Next::to(Stage::Node(step), session);
             Ok(match work {
                 FormWork::Nothing => stay,
                 FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Step, entry)),
                 FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Step, node)),
-                FormWork::Accepted(node) => accepted(state.purpose, session, &node),
+                FormWork::Accepted(node) => accepted(&state.purpose, session, &node),
             })
         }
     }
 }
 
 fn back(state: &NodeStep, session: &Session) -> Next {
-    match state.purpose {
+    match &state.purpose {
         NodeFor::NewAccount => Next::to(Stage::Welcome(Welcome::Idle), session),
         // The account is closed and the gate asks for the password again.
         // Nothing of the opened account is kept but the level it named.
@@ -304,18 +334,26 @@ fn back(state: &NodeStep, session: &Session) -> Next {
             let gate = Unlock::fresh(session.tier());
             Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CloseUnlocked)
         }
+        NodeFor::Restore => Next::to(
+            Stage::ExistingAccount,
+            &session.leading_to(Setup::NewAccount),
+        ),
+        NodeFor::RestoreElsewhere { .. } => restore::back_to_the_field(session),
     }
 }
 
 /// The flow after the node was saved: the node of the session is the one the
 /// person was shown.
-fn accepted(purpose: NodeFor, session: &Session, node: &ReachedNode) -> Next {
+fn accepted(purpose: &NodeFor, session: &Session, node: &ReachedNode) -> Next {
     let address = node.address().clone();
     let mut session = session.clone();
     session.node = Some(address.clone());
     match purpose {
-        NodeFor::NewAccount => Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
-            .then(Effect::ReadOffer),
+        NodeFor::NewAccount | NodeFor::Restore => {
+            Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
+                .then(Effect::ReadOffer)
+        }
+        NodeFor::RestoreElsewhere { number } => restore::looking(number.clone(), &session),
         NodeFor::OpenedAccount { .. } => {
             let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
             Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))

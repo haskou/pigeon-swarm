@@ -17,15 +17,16 @@ use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
     CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
     NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase,
-    Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
+    Restore, Reveal, SeedForm, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage,
+    StartRefusal, Welcome,
 };
 use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
 };
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, Findability, FirstRunBackend, MemorySize, NamesFault,
-    NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
-    SessionFault, Tier, Unsendable, UsernameText,
+    AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupPlaces,
+    MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
+    PublishFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable, UsernameText,
 };
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -37,6 +38,7 @@ mod listeners;
 mod node_copy;
 mod payloads;
 mod render;
+mod restore;
 mod secrets;
 mod seed_node;
 mod unlock;
@@ -377,6 +379,117 @@ fn unfinished_states() -> Vec<(String, Stage, Session)> {
     all
 }
 
+/// A session on the way to a restore, after the node step.
+fn restoring() -> Session {
+    with_node().setup_set(Setup::Restore)
+}
+
+/// The seed form with `problem` under its field.
+const fn restore_form(problem: Option<SeedProblem>) -> Stage {
+    Stage::Restore(Restore::Form(SeedForm {
+        problem,
+        revealed: false,
+    }))
+}
+
+/// The node step of a restore, before the seed or for another node.
+fn node_for(purpose: NodeFor) -> Stage {
+    Stage::Node(NodeStep {
+        form: node_form("", NodePhase::Typing { problem: None }),
+        purpose,
+    })
+}
+
+/// Every reason a typed seed is not taken, with one and with two groups.
+fn seed_problems() -> [SeedProblem; 7] {
+    [
+        SeedProblem::TooShort,
+        SeedProblem::Character(CHARACTER_SEVEN),
+        SeedProblem::TooLong,
+        SeedProblem::BetweenForms,
+        SeedProblem::Groups(GroupPlaces::new(vec![7])),
+        SeedProblem::Groups(GroupPlaces::new(vec![2, 16])),
+        SeedProblem::Unclassified,
+    ]
+}
+
+/// Every reason a node gave no answer about an account.
+const FIND_FAULTS: [FindFault; 6] = [
+    FindFault::Unreachable,
+    FindFault::AddressRefused,
+    FindFault::Refused,
+    FindFault::DeviceListMissing,
+    FindFault::RecordsRefused,
+    FindFault::Unclassified,
+];
+
+/// The states of the restore after the seed was read.
+fn looked_states() -> Vec<(String, Stage, Session)> {
+    let number = || account_number(NUMBER);
+    let mut all = vec![
+        Restore::Looking { number: number() },
+        Restore::Found { number: number() },
+        Restore::NoAccount { number: number() },
+    ];
+    all.extend(FIND_FAULTS.map(|fault| Restore::NodeProblem {
+        number: number(),
+        fault,
+    }));
+    all.into_iter()
+        .map(|state| {
+            let name = format!("restore {state:?}");
+            (name, Stage::Restore(state), restoring())
+        })
+        .collect()
+}
+
+/// Every state on the way to a restore: its node steps, its protect step, the
+/// seed and what the node said.
+fn restore_states() -> Vec<(String, Stage, Session)> {
+    let mut states = vec![
+        (
+            "node of a restore".to_owned(),
+            node_for(NodeFor::Restore),
+            restoring(),
+        ),
+        (
+            "another node of a restore".to_owned(),
+            node_for(NodeFor::RestoreElsewhere {
+                number: account_number(NUMBER),
+            }),
+            restoring(),
+        ),
+        (
+            "protect of a restore".to_owned(),
+            protect(None),
+            restoring(),
+        ),
+        ("restore form".to_owned(), restore_form(None), restoring()),
+        (
+            "restore form, shown".to_owned(),
+            Stage::Restore(Restore::Form(SeedForm {
+                problem: None,
+                revealed: true,
+            })),
+            restoring(),
+        ),
+        (
+            "restore reading".to_owned(),
+            Stage::Restore(Restore::Reading),
+            restoring(),
+        ),
+    ];
+    for problem in seed_problems() {
+        states.push((
+            format!("restore form {problem:?}"),
+            restore_form(Some(problem)),
+            restoring(),
+        ));
+    }
+    states.extend(looked_states());
+    states
+}
+
 /// What a person typed on the names form.
 fn entry(display_name: &str, username: &str, findable: Findability) -> NamesEntry {
     NamesEntry {
@@ -485,6 +598,7 @@ fn every_state() -> Vec<(String, Stage, Session)> {
     ];
     states.extend(states_after_the_seed());
     states.extend(states_of_every_variant());
+    states.extend(restore_states());
     states.extend(unlock::every_unlock_state());
     states
 }
@@ -868,4 +982,30 @@ fn the_lists_of_variants_hold_every_variant() {
         }
     }
     assert!(every_state().len() > 50);
+}
+
+#[test]
+fn the_lists_of_a_restore_hold_every_variant() {
+    // As above: a new variant fails to compile until it is in its list.
+    for problem in seed_problems() {
+        match problem {
+            SeedProblem::TooShort
+            | SeedProblem::Character(_)
+            | SeedProblem::TooLong
+            | SeedProblem::BetweenForms
+            | SeedProblem::Groups(_)
+            | SeedProblem::Unclassified => {}
+        }
+    }
+    for fault in FIND_FAULTS {
+        match fault {
+            FindFault::Unreachable
+            | FindFault::AddressRefused
+            | FindFault::Refused
+            | FindFault::DeviceListMissing
+            | FindFault::RecordsRefused
+            | FindFault::Unclassified => {}
+        }
+    }
+    assert!(restore_states().len() > 20);
 }

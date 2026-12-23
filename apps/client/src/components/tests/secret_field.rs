@@ -289,3 +289,49 @@ fn show_changes_the_type_of_the_field_and_keeps_the_field() {
     assert_eq!(page.listener_count("toggle"), 1);
     assert!(page.html().contains("type=\"text\""), "{}", page.html());
 }
+
+#[test]
+fn a_whole_seed_has_no_shape_the_webview_checks() {
+    // The account library is the one reader of a seed.
+    assert_eq!(SecretShape::WholeSeed.shortest(), None);
+    assert_eq!(SecretShape::WholeSeed.pattern(), None);
+}
+
+#[test]
+fn a_note_of_the_screen_describes_the_input_after_the_help_line() {
+    let field = |help: Option<&'static str>, notes: Option<&'static str>| {
+        render(move || {
+            rsx! {
+                SecretField {
+                    name: "recovery-seed",
+                    label: msg("Recovery seed"),
+                    shape: SecretShape::WholeSeed,
+                    revealed: false,
+                    reveal_name: msg("Show the recovery seed"),
+                    ontoggle: |()| {},
+                    help: help.map(msg),
+                    notes,
+                }
+            }
+        })
+    };
+    for (help, notes, described) in [
+        (
+            Some("Help"),
+            Some("notes"),
+            Some("help-recovery-seed notes"),
+        ),
+        (Some("Help"), None, Some("help-recovery-seed")),
+        (None, Some("notes"), Some("notes")),
+        (None, None, None),
+    ] {
+        let html = field(help, notes);
+        match described {
+            Some(ids) => assert!(
+                html.contains(&format!("aria-describedby=\"{ids}\"")),
+                "{html}"
+            ),
+            None => assert!(!html.contains("aria-describedby"), "{html}"),
+        }
+    }
+}

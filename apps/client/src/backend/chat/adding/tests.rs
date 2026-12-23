@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a search asks the library for, and the read of a pasted card text in
+//! The order of an add: the answer comes before any later request to a node of
+//! the contact, and what the confirm finds after it is recorded and told. Then
+//! what a search asks the library for, and the read of a pasted card text in
 //! the client: it reaches the text reader of the account library as pasted, and
 //! a refusal keeps its typed fault. The case table of the reader (spellings,
 //! line ends, padding, every size edge) is in the library; these tests hold the
@@ -7,11 +9,25 @@
 //! worked out apart from it (a script writing the card bytes in upper-case
 //! Crockford base32).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use pigeon_sdk::contact_card::{CARD_TEXT_PREFIX, MAX_CARD_TEXT_BYTES, MAX_CARD_TEXT_INPUT_BYTES};
 use pigeon_sdk::profile::username::HandleLookup;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
+use tokio::task::{LocalSet, yield_now};
+use tokio::time::Instant;
 
-use super::{Asked, asked_of, card_of_text, holders};
-use crate::port::chat::{PasteFault, SearchText};
+use super::{AddCalls, Asked, asked_of, card_of_text, holders, run};
+use crate::backend::chat::calls::{Confirm, confirm_in_turn};
+use crate::backend::chat::removal::tests::{Idle, hold};
+use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::thread::{shut_down, spawn_answering};
+use crate::backend::chat::timing::CONFIRM_WAIT_START;
+use crate::backend::settings::LibrarySettings;
+use crate::port::chat::{AddFault, Added, ChatEvent, PasteFault, SearchText};
+use crate::port::doubles::chat::{added, key};
 
 /// A card of the account `[1; 32]` naming one node, as its text form.
 pub(in crate::backend::chat) const CARD_TEXT: &str = "PIGEON://CARD/080G2081040G2081040G2081040G2081040G2081040G2081040G20806420M0000430Z8D50CK0090804920081040G2081040G2081040G2081040G2081040G2081040G2081";
@@ -83,4 +99,191 @@ fn a_text_without_the_sign_is_a_username_with_no_spaces_around_it() {
 fn a_full_username_with_no_record_has_no_holder() {
     assert_eq!(holders(HandleLookup::NotFound), []);
     assert_eq!(holders(HandleLookup::Accounts(Vec::new())), []);
+}
+
+/// The calls of one add of the account 1, which answer at once and write down
+/// that they came.
+struct Calls {
+    /// The runtime the add runs on: the gate is looked at in each call.
+    shared: SharedState<Idle>,
+    /// The calls, in the order they came.
+    came: Rc<RefCell<Vec<&'static str>>>,
+    /// What the add of the library came to.
+    store: Result<(), AddFault>,
+    /// What the local reads gave.
+    read: Result<Added, AddFault>,
+    /// What the confirm came to; `None` for a node that never answers.
+    confirm: Option<Confirm>,
+}
+
+impl Calls {
+    /// The call `name` came, while the gate of the inbox loop is `held`.
+    fn came(&self, name: &'static str, held: bool) {
+        let state = self.shared.borrow();
+        let session = state.session.as_ref().expect("a session");
+        assert_eq!(session.loop_gate.try_lock().is_err(), held, "{name}");
+        self.came.borrow_mut().push(name);
+    }
+}
+
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "a double: the calls of the trait answer at once"
+)]
+impl AddCalls for Calls {
+    type Stored = ();
+
+    async fn store(&self) -> Result<(), AddFault> {
+        self.came("store", true);
+        self.store
+    }
+
+    async fn read(&self, (): &()) -> Result<Added, AddFault> {
+        self.came("read", true);
+        self.read.clone()
+    }
+
+    async fn confirm(&self) -> Confirm {
+        self.came("confirm", true);
+        match self.confirm {
+            Some(outcome) => outcome,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn fetch_name(&self) {
+        self.came("fetch the name", false);
+    }
+}
+
+/// Runs `test` on a runtime of one thread, over a session that holds the
+/// contact 1, added from its card, and the events it sends.
+fn on_runtime(test: impl AsyncFnOnce(SharedState<Idle>, UnboundedReceiver<ChatEvent>)) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime for the test");
+    let library = LibrarySettings::defaults().expect("the defaults are taken");
+    let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+    let shared = Shared::<Idle>::new(sender, library);
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+    hold(&mut session, 1);
+    shared.borrow_mut().session = Some(session);
+    LocalSet::new().block_on(&runtime, test(shared, events));
+}
+
+/// The answer of an add.
+type Reply = oneshot::Receiver<Result<Added, AddFault>>;
+
+/// Starts an add as a command of the person, with the confirm `confirm`, and
+/// lets every task that is ready run: the answer and the calls that came.
+async fn started(
+    shared: &SharedState<Idle>,
+    change: impl FnOnce(&mut Calls),
+) -> (Reply, Rc<RefCell<Vec<&'static str>>>) {
+    let came = Rc::new(RefCell::new(Vec::new()));
+    let mut calls = Calls {
+        shared: Rc::clone(shared),
+        came: Rc::clone(&came),
+        store: Ok(()),
+        read: Ok(added(1, "Ada")),
+        confirm: Some(Confirm::Done),
+    };
+    change(&mut calls);
+    let (reply, answer) = oneshot::channel();
+    spawn_answering(shared, reply, |state, answer| async move {
+        run(&state, key(1), &calls, answer).await;
+    });
+    for _ in 0..20 {
+        yield_now().await;
+    }
+    (answer, came)
+}
+
+#[test]
+fn an_add_answers_when_the_contact_is_stored_and_waits_for_no_confirm() {
+    on_runtime(async |shared, mut events| {
+        let (mut answer, came) = started(&shared, |calls| calls.confirm = None).await;
+        assert_eq!(answer.try_recv(), Ok(Ok(added(1, "Ada"))));
+        assert_eq!(*came.borrow(), ["store", "read", "confirm"]);
+        // What follows the answer is no command of the person.
+        assert!(!shared.borrow().commands.any_runs());
+        assert_eq!(events.try_recv().ok(), None);
+
+        // A lock ends the wait: nothing follows, and nothing holds the gate.
+        let gate = Rc::clone(&shared.borrow().session.as_ref().expect("held").loop_gate);
+        assert!(gate.try_lock().is_err());
+        shut_down(&shared).await;
+        assert!(gate.try_lock().is_ok());
+        assert_eq!(*came.borrow(), ["store", "read", "confirm"]);
+        assert_eq!(events.try_recv().ok(), None);
+    });
+}
+
+#[test]
+fn what_the_confirm_finds_after_the_answer_is_recorded_and_told_once() {
+    let whole = ["store", "read", "confirm", "fetch the name"];
+    for (outcome, calls, waits, by_card) in [
+        (Confirm::Done, &whole[..], false, true),
+        (Confirm::NoTarget, &whole[..], false, true),
+        // The tick tries it again.
+        (Confirm::Failed, &whole[..], true, true),
+        // Another account answered: nothing is asked of the nodes again.
+        (Confirm::OtherAccount, &whole[..3], false, false),
+    ] {
+        on_runtime(async |shared, mut events| {
+            let (mut answer, came) = started(&shared, |calls| calls.confirm = Some(outcome)).await;
+            assert_eq!(answer.try_recv(), Ok(Ok(added(1, "Ada"))), "{outcome:?}");
+            assert_eq!(*came.borrow(), calls, "{outcome:?}");
+            let told = events.try_recv().ok();
+            assert_eq!(told, Some(ChatEvent::ContactsChanged), "{outcome:?}");
+            assert_eq!(events.try_recv().ok(), None, "{outcome:?}");
+            let state = shared.borrow();
+            let session = state.session.as_ref().expect("a session");
+            let later = Instant::now() + CONFIRM_WAIT_START;
+            let waiting = session.accounts.next_to_confirm(None, later).is_some();
+            assert_eq!(waiting, waits, "{outcome:?}");
+            assert_eq!(session.by_card.contains(&key(1)), by_card, "{outcome:?}");
+        });
+    }
+}
+
+#[test]
+fn an_add_the_library_refused_asks_for_nothing_more_and_tells_nothing() {
+    on_runtime(async |shared, mut events| {
+        let refused = Err(AddFault::Unreachable);
+        let (mut answer, came) = started(&shared, |calls| calls.store = refused).await;
+        assert_eq!(answer.try_recv(), Ok(Err(AddFault::Unreachable)));
+        assert_eq!(*came.borrow(), ["store"]);
+        assert_eq!(events.try_recv().ok(), None);
+        assert!(!shared.borrow().commands.any_runs());
+    });
+}
+
+#[test]
+fn a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same() {
+    on_runtime(async |shared, mut events| {
+        let unread = Err(AddFault::Unclassified);
+        let (mut answer, came) = started(&shared, |calls| calls.read = unread).await;
+        assert_eq!(answer.try_recv(), Ok(Err(AddFault::Unclassified)));
+        assert_eq!(
+            *came.borrow(),
+            ["store", "read", "confirm", "fetch the name"]
+        );
+        assert_eq!(events.try_recv().ok(), Some(ChatEvent::ContactsChanged));
+    });
+}
+
+#[test]
+fn a_later_confirm_that_proves_another_account_is_told_too() {
+    for (outcome, told) in [
+        (Confirm::OtherAccount, Some(ChatEvent::ContactsChanged)),
+        (Confirm::Failed, None),
+        (Confirm::Done, None),
+    ] {
+        on_runtime(async |shared, mut events| {
+            let came_to = confirm_in_turn(&shared, key(1), async |_contact| outcome).await;
+            assert_eq!(came_to, outcome);
+            assert_eq!(events.try_recv().ok(), told, "{outcome:?}");
+        });
+    }
 }

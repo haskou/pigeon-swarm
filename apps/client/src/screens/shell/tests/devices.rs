@@ -90,7 +90,7 @@ fn rows_of(html: &str) -> Vec<&str> {
 }
 
 #[test]
-fn the_page_has_its_intro_the_link_marker_and_the_notice_marker() {
+fn the_page_has_its_intro_and_the_link_marker() {
     let html = html_of(every_state_of_a_device(), Some(Tier::SystemLogin));
     assert!(
         html.contains("These devices can use your account."),
@@ -99,10 +99,6 @@ fn the_page_has_its_intro_the_link_marker_and_the_notice_marker() {
     assert!(html.contains(">Link a device<"), "{html}");
     assert!(
         html.contains("Not built yet: Linking a new device"),
-        "{html}"
-    );
-    assert!(
-        html.contains("Not built yet: The notice that a new device was linked"),
         "{html}"
     );
 }

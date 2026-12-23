@@ -36,11 +36,12 @@ use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::account::own_username;
 use crate::model::shell::{EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
-use crate::port::chat::ChatBackend;
+use crate::port::chat::{ChatBackend, ChatEvent, LinkState};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
+use crate::screens::locking::LockingPage;
 use crate::screens::node_copy::pasteboard;
 use crate::shell_driver;
 use crate::text::UserText;
@@ -170,17 +171,36 @@ pub(crate) fn Fixed(control: ShellControl) -> Element {
     }
 }
 
-/// How the driver applies an event to the model `shell`. When the account is
-/// locked, the model is the shell of a new window and `on_locked` goes back to
-/// the unlock screen, with what the screen says about a draft.
-fn applier(
-    mut shell: Signal<Shell>,
-    on_locked: Callback<LockNote>,
-) -> impl FnMut(ShellEvent) -> Outcome {
+/// What the app is told of a lock.
+#[derive(Clone, Copy)]
+struct Locks {
+    /// The account begins to close, by a press or by a removal: told in the same
+    /// call, so nothing of the account stays on the window over the shell.
+    started: Callback<()>,
+    /// The account is closed: the app goes back to the unlock screen, with what
+    /// the screen says about the lock.
+    ended: Callback<LockNote>,
+}
+
+/// How the driver applies an event to the model `shell`. The app is told of a
+/// lock through `locks`.
+fn applier(mut shell: Signal<Shell>, locks: Locks) -> impl FnMut(ShellEvent) -> Outcome {
     move |event| {
         let outcome = shell.write().apply(event);
-        if let Outcome::Moved(ShellEffect::ReturnToUnlock { draft_dropped }) = outcome {
-            on_locked.call(LockNote { draft_dropped });
+        if outcome == Outcome::Moved(ShellEffect::Lock) {
+            locks.started.call(());
+        }
+        if let Outcome::Moved(ShellEffect::ReturnToUnlock {
+            draft_dropped,
+            send_unanswered,
+            removed,
+        }) = outcome
+        {
+            locks.ended.call(LockNote {
+                draft_dropped,
+                send_unanswered,
+                removed,
+            });
         }
         outcome
     }
@@ -201,7 +221,7 @@ fn nodes_of(handle: Option<BackendHandle>) -> Rc<dyn NodeBackend> {
 /// this: the root of the shell.
 fn perform(
     shell: Signal<Shell>,
-    on_locked: Callback<LockNote>,
+    locks: Locks,
     backend: &Rc<dyn ChatBackend>,
     nodes: &Rc<dyn NodeBackend>,
     effect: ShellEffect,
@@ -210,7 +230,7 @@ fn perform(
         return;
     }
     spawn(shell_driver::run(
-        applier(shell, on_locked),
+        applier(shell, locks),
         Rc::clone(backend),
         Rc::clone(nodes),
         effect,
@@ -221,13 +241,17 @@ fn perform(
 /// `tier` is the protection of this device, for the banner of a device
 /// protected by its password alone and for the Devices page. `number` is the
 /// account number the first run gave, for the Account page; `typed_username` is
-/// the username typed there, for the page that publishes it. `on_locked` runs
-/// once the account is locked and the model holds nothing of it.
+/// the username typed there, for the page that publishes it. `removed` says
+/// that this device was removed from the account: the shell locks. `on_lock`
+/// runs with the first step of a lock, and `on_locked` once the account is
+/// locked and the model holds nothing of it.
 #[component]
 pub fn ShellScreen(
     tier: Option<Tier>,
+    #[props(default)] removed: bool,
     #[props(default)] number: Option<AccountNumber>,
     #[props(default)] typed_username: Option<TypedName>,
+    #[props(default)] on_lock: Callback<()>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let shell = use_signal(|| {
@@ -236,22 +260,38 @@ pub fn ShellScreen(
             .with_typed_username(typed_username)
     });
     rsx! {
-        ShellView { shell, tier, on_locked }
+        ShellView { shell, tier, removed, on_lock, on_locked }
     }
+}
+
+/// Runs `lock` once, when it is first drawn: this device was removed from the
+/// account.
+#[component]
+fn LockNow(lock: Callback<()>) -> Element {
+    // After the draw: the lock writes the model.
+    use_hook(|| spawn(async move { lock.call(()) }));
+    rsx! {}
 }
 
 /// The root of the shell over the model `shell`: one column that fills the
 /// window. At the top the banner of a device protected by its password alone,
 /// the banner of a saved node that another node answers for (each while it
 /// holds) and the development notice; under it the left bar, the side column
-/// and the main pane.
+/// and the main pane. While the account closes after a lock, the page of the
+/// lock is in the place of all of it.
 #[component]
 pub fn ShellView(
     shell: Signal<Shell>,
     tier: Option<Tier>,
+    #[props(default)] removed: bool,
+    #[props(default)] on_lock: Callback<()>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let mut shell = shell;
+    let locks = Locks {
+        started: on_lock,
+        ended: on_locked,
+    };
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
     let nodes = nodes_of(try_use_context::<BackendHandle>());
@@ -264,15 +304,23 @@ pub fn ShellView(
         let backend = Rc::clone(&backend);
         let nodes = Rc::clone(&nodes);
         move || {
-            // The account opens once, when the shell is first drawn.
-            if shell.peek().link == Link::Opening {
-                perform(shell, on_locked, &backend, &nodes, Shell::first_effect());
+            // The account opens once, when the shell is first drawn. On a
+            // device that was removed nothing starts.
+            if shell.peek().link == Link::Opening && !removed {
+                perform(shell, locks, &backend, &nodes, Shell::first_effect());
             }
-            spawn(shell_driver::pump(
-                applier(shell, on_locked),
-                backend,
-                nodes,
-            ));
+            spawn(shell_driver::pump(applier(shell, locks), backend, nodes));
+        }
+    });
+    let lock_now = use_callback({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move |()| {
+            let removal = ShellEvent::Runtime(ChatEvent::Link(LinkState::DeviceRemoved));
+            let outcome = applier(shell, locks)(removal);
+            if let Outcome::Moved(effect) = outcome {
+                perform(shell, locks, &backend, &nodes, effect);
+            }
         }
     });
     // Which control opened the open dialog, so the focus goes back to it.
@@ -290,13 +338,13 @@ pub fn ShellView(
                 if kept {
                     set_language(language);
                 }
-                perform(shell, on_locked, &backend, &nodes, effect);
+                perform(shell, locks, &backend, &nodes, effect);
                 return;
             }
             let effect = handlers::handle(control, &mut shell.write());
             match effect {
                 ShellEffect::CopyNodeId { op, id } => {
-                    let apply = applier(shell, on_locked);
+                    let apply = applier(shell, locks);
                     spawn(shell_driver::copy_node_id(
                         pasteboard.as_ref(),
                         op,
@@ -306,7 +354,13 @@ pub fn ShellView(
                         Rc::clone(&nodes),
                     ));
                 }
-                effect => perform(shell, on_locked, &backend, &nodes, effect),
+                effect => {
+                    // The handler applied the press, not the applier.
+                    if effect == ShellEffect::Lock {
+                        locks.started.call(());
+                    }
+                    perform(shell, locks, &backend, &nodes, effect);
+                }
             }
         }
     });
@@ -316,7 +370,7 @@ pub fn ShellView(
         move |(form, data): (FieldForm, Rc<FormData>)| {
             focus.pressed(Some(form.form()));
             let effect = handlers::submit(form, &data, &mut shell.write());
-            perform(shell, on_locked, &backend, &nodes, effect);
+            perform(shell, locks, &backend, &nodes, effect);
         }
     });
     let end = use_callback({
@@ -324,12 +378,22 @@ pub fn ShellView(
         let nodes = Rc::clone(&nodes);
         move |(place, in_view)| {
             let effect = handlers::end_seen(place, in_view, &mut shell.write());
-            perform(shell, on_locked, &backend, &nodes, effect);
+            perform(shell, locks, &backend, &nodes, effect);
         }
     });
     use_context_provider(|| Desk { press, submit, end });
 
     let state = shell.read().clone();
+    if state.locking {
+        // A removal found while the account closes is told to the model too: the
+        // unlock screen says it, and this page does not.
+        return rsx! {
+            if removed {
+                LockNow { lock: lock_now }
+            }
+            LockingPage {}
+        };
+    }
     let now = try_use_context::<NowHandle>().map_or_else(SystemTime::now, |clock| (clock.0)());
     let today = side::day_of(&*offsets, now);
     let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
@@ -345,7 +409,11 @@ pub fn ShellView(
     let own_for_contacts = state
         .me
         .as_ref()
-        .map(|me| UserText::new(me.name_for_contacts().text().to_owned()));
+        .and_then(|me| {
+            let name = me.name_for_contacts().map(|name| name.text().to_owned());
+            name.or_else(|| Some(state.account_number.as_ref()?.text().to_owned()))
+        })
+        .map(UserText::new);
     let behind_dialog = state.dialog_open();
     // These two dialogs say what they do: the status region of the page is theirs.
     let speaks = state.add.is_none() && state.alias.is_none();
@@ -360,6 +428,9 @@ pub fn ShellView(
     let words = texts();
     rsx! {
         div { id: SHELL_ROOT, class: "shell",
+            if removed {
+                LockNow { lock: lock_now }
+            }
             div { class: "top-row",
                 if let Some(notice) = banner {
                     TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
@@ -373,6 +444,10 @@ pub fn ShellView(
                 }
                 DevBuildNotice {}
             }
+            // One form of the lock for each way to it: the user menu, the menu of
+            // the settings and a dialog that waits. Outside every layer that is
+            // inert.
+            Fixed { control: ShellControl::Lock }
             div { class: "shell-body",
                 if let Some(settings) = state.settings.clone() {
                     settings::SettingsPage { settings, pages: settings::Pages {

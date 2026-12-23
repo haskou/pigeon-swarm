@@ -2,13 +2,12 @@
 //! Whether this device still belongs to the account it holds.
 //!
 //! The account library keeps the own device list in the profile and says the
-//! state of each key of it. The state of this device is read there, once,
-//! right after a session starts, and no node is asked. A device that was
-//! removed opens for reading only, and one whose state is not known does not
-//! open (`docs/security/desktop-client.md`, rule 23b).
+//! state of each key of it. The state of this device is read there, right after
+//! a session starts and after every change of the list, and no node is asked.
+//! A device that was removed opens for reading only, and one whose state is not
+//! known does not open (`docs/security/desktop-client.md`, rule 23b).
 
-use pigeon_sdk::{Handle, OwnDeviceRow, OwnDeviceState};
-use tokio::runtime::Runtime;
+use pigeon_sdk::{Handle, HandleError, OwnDeviceRow, OwnDeviceState};
 
 /// What the own device list says about this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,20 +16,22 @@ pub(super) enum Standing {
     InAccount,
     /// It was removed from the account.
     Removed,
-    /// The list cannot be read, or it does not name this device.
+    /// The list does not name this device.
     NotRead,
 }
 
 /// Reads the standing of this device from the profile `handle` holds.
-pub(super) fn of_this_device(runtime: &Runtime, handle: &Handle) -> Standing {
-    match runtime.block_on(handle.own_devices()) {
-        Ok(rows) => standing_of(
-            rows.iter()
-                .filter(|row| row.is_this_device())
-                .map(OwnDeviceRow::state),
-        ),
-        Err(_) => Standing::NotRead,
-    }
+///
+/// # Errors
+/// The error of the library: a queue that is full now ([`HandleError::Busy`])
+/// is not a list that cannot be read.
+pub(super) async fn of_this_device(handle: &Handle) -> Result<Standing, HandleError> {
+    let rows = handle.own_devices().await?;
+    Ok(standing_of(
+        rows.iter()
+            .filter(|row| row.is_this_device())
+            .map(OwnDeviceRow::state),
+    ))
 }
 
 /// The standing the states of the rows of this device give. One removed row is

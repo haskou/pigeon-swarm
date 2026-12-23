@@ -12,22 +12,23 @@ use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
     MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeCopyEvent,
     NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect,
-    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, RevealField,
-    SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent,
-    UnlockState, Welcome, WelcomeEvent,
+    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, Restore,
+    RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage,
+    StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
-    AccountNode, AfterPublish, CreateFault, Findability, GroupCheck, HeldAccount, LowerTierChoice,
-    MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal,
-    PublishFailure, PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished,
-    UnlockFault, Unlocked, Unsendable,
+    AccountNode, AfterPublish, CreateFault, FindFault, Findability, GroupCheck, HeldAccount,
+    Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFailure, PublishFault, SeedFault, SeedProblem,
+    SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
 };
+use crate::port::notices::Unread;
 use crate::secret::{AnswerShape, PasswordVerdict};
 
 /// The number of stages, and of event groups.
-const GROUPS: usize = 12;
+const GROUPS: usize = 13;
 
 /// The place of the group of `stage`. Every stage is named: a new one does not
 /// compile until it has a place and a sample in [`stages`].
@@ -45,10 +46,12 @@ const fn group_of_stage(stage: &Stage) -> usize {
         Stage::Names(_) => 9,
         Stage::Ready(_) => 10,
         Stage::Unlock(_) => 11,
+        Stage::Restore(_) => 12,
     }
 }
 
 /// The places of the stages that take `event`: one, but for the Copy button.
+/// An event of the notices is for no stage: its tests are in `notices`.
 const fn groups_of_event(event: &Event) -> &'static [usize] {
     match event {
         Event::Welcome(_) => &[0],
@@ -63,7 +66,9 @@ const fn groups_of_event(event: &Event) -> &'static [usize] {
         Event::Names(_) => &[9],
         Event::Ready(_) => &[10],
         Event::Unlock(_) => &[11],
+        Event::Restore(_) => &[12],
         Event::NodeCopy(_) => &[2, 8],
+        Event::Notices(_) => &[],
     }
 }
 
@@ -246,6 +251,13 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         },
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
+        UnlockState::AnotherKeyStore {
+            old_store_gone: false,
+        },
+        UnlockState::AskingOldStoreGone,
+        UnlockState::AnotherKeyStore {
+            old_store_gone: true,
+        },
         UnlockState::KeyStoreAdapterFault,
         UnlockState::KeyOfAnotherBuild,
         UnlockState::KeyLost,
@@ -255,8 +267,10 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::Unclassified,
         UnlockState::HandOverFailed,
         UnlockState::Opened,
-        UnlockState::StateNotRead,
-        UnlockState::ReadingState,
+        UnlockState::NotRead(Unread::State),
+        UnlockState::ReadingAgain(Unread::State),
+        UnlockState::NotRead(Unread::Notices),
+        UnlockState::ReadingAgain(Unread::Notices),
         UnlockState::OpeningToRead,
         UnlockState::OpenedToRead,
     ]
@@ -287,6 +301,7 @@ pub(super) fn unlock_events() -> Vec<Event> {
     let unlocked = Unlocked {
         account_number: account_number(NUMBER),
         tier: Tier::PasswordOnly,
+        changes: Vec::new(),
         node: AccountNode::None { listed: None },
     };
     let held = HeldAccount {
@@ -301,6 +316,7 @@ pub(super) fn unlock_events() -> Vec<Event> {
         },
         UnlockFault::AllocFailed,
         UnlockFault::KeyStoreTemporary,
+        UnlockFault::AnotherKeyStore,
         UnlockFault::KeyStoreAdapterFault,
         UnlockFault::KeyOfAnotherBuild,
         UnlockFault::KeyLost,
@@ -321,9 +337,13 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockEvent::RestorePressed,
         UnlockEvent::LinkPressed,
         UnlockEvent::ClosePressed,
+        UnlockEvent::OldStoreGonePressed,
+        UnlockEvent::OldStoreGoneCancelled,
+        UnlockEvent::OldStoreGoneConfirmed,
         UnlockEvent::Answered(Ok(unlocked)),
-        UnlockEvent::FoundRemoved(held.clone()),
-        UnlockEvent::StateNotRead(held),
+        UnlockEvent::FoundRemoved(held.clone(), Ok(Vec::new())),
+        UnlockEvent::NotRead(held.clone(), Unread::State),
+        UnlockEvent::NotRead(held, Unread::Notices),
         UnlockEvent::LockPressed,
         UnlockEvent::FoundUnfinished(
             Unfinished::NotConfirmed {
@@ -340,12 +360,63 @@ pub(super) fn unlock_events() -> Vec<Event> {
     all.into_iter().map(Event::Unlock).collect()
 }
 
+/// Every stage of the restore, and the node step for another node of it.
+fn restore_stages() -> Vec<Stage> {
+    let number = || account_number(NUMBER);
+    let form = |problem| {
+        Stage::Restore(Restore::Form(SeedForm {
+            problem,
+            revealed: false,
+        }))
+    };
+    vec![
+        form(None),
+        form(Some(SeedProblem::TooShort)),
+        Stage::Restore(Restore::Reading),
+        Stage::Restore(Restore::Looking { number: number() }),
+        Stage::Restore(Restore::Found { number: number() }),
+        Stage::Restore(Restore::NoAccount { number: number() }),
+        Stage::Restore(Restore::NodeProblem {
+            number: number(),
+            fault: FindFault::Unreachable,
+        }),
+        Stage::Node(NodeStep {
+            form: node_form("", None),
+            purpose: NodeFor::Restore,
+        }),
+        Stage::Node(NodeStep {
+            form: node_form("", None),
+            purpose: NodeFor::RestoreElsewhere { number: number() },
+        }),
+    ]
+}
+
+/// The events of the restore.
+fn restore_events() -> Vec<Event> {
+    [
+        RestoreEvent::Submitted,
+        RestoreEvent::RevealToggled,
+        RestoreEvent::SeedRead(Ok(account_number(NUMBER))),
+        RestoreEvent::SeedRead(Err(SeedProblem::Unclassified)),
+        RestoreEvent::Looked(Ok(Lookup::Found)),
+        RestoreEvent::Looked(Ok(Lookup::NoAccount)),
+        RestoreEvent::Looked(Err(FindFault::Unclassified)),
+        RestoreEvent::BackPressed,
+        RestoreEvent::ConfirmPressed,
+        RestoreEvent::TryAgainPressed,
+        RestoreEvent::AnotherNodePressed,
+    ]
+    .map(Event::Restore)
+    .into()
+}
+
 /// Every stage, in every sub-state.
-fn stages() -> Vec<Stage> {
+pub(super) fn stages() -> Vec<Stage> {
     let mut all = early_stages();
     all.extend(seed_stages());
     all.extend(late_stages());
     all.extend(unlock_stages());
+    all.extend(restore_stages());
     all
 }
 
@@ -502,6 +573,7 @@ fn events() -> Vec<Event> {
     all.extend(seed_events());
     all.extend(late_events());
     all.extend(unlock_events());
+    all.extend(restore_events());
     all.extend([
         Event::NodeCopy(NodeCopyEvent::Pressed),
         Event::NodeCopy(NodeCopyEvent::Answered {
@@ -691,6 +763,7 @@ fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
         Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)),
         Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
         Event::Unlock(UnlockEvent::Submitted),
+        Event::Restore(RestoreEvent::Submitted),
     ];
     let mut seen = 0;
     for trial in trials() {
@@ -711,6 +784,7 @@ fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
             Event::Protect(ProtectEvent::Submitted(_))
                 | Event::Check(CheckEvent::Submitted(_))
                 | Event::Unlock(UnlockEvent::Submitted)
+                | Event::Restore(RestoreEvent::Submitted)
         );
         let changed = discriminant(trial.before.stage()) != discriminant(trial.after.stage());
         let replaced = trial.after.forms() != trial.before.forms();

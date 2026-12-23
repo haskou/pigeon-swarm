@@ -100,13 +100,4 @@ impl ContactsPort for ChatDouble {
         let answer = self.script.borrow().contact_profile.clone();
         Box::pin(std::future::ready(answer))
     }
-
-    fn refresh_contact_profile(
-        &self,
-        account: AccountKey,
-    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
-        self.record(ChatCall::RefreshContactProfile(account));
-        let answer = self.script.borrow().contact_profile.clone();
-        Box::pin(std::future::ready(answer))
-    }
 }

@@ -47,7 +47,8 @@ pub enum ShellControl {
     PublishUsername,
     /// "User settings" in the user menu.
     UserSettings,
-    /// "Lock" in the user menu.
+    /// "Lock Pigeon Swarm", in the user menu, in the menu of the settings and in a
+    /// dialog that cannot be closed.
     Lock,
     /// The row of a contact in the side column: its conversation.
     OpenChat(AccountKey),
@@ -77,8 +78,6 @@ pub enum ShellControl {
     Scan,
     /// "Keys and devices" in the details.
     KeysDevices,
-    /// "Confirm {name}" in the details of a contact held by username.
-    HeldConfirm,
     /// "Set alias" in the details: the dialog for the contact.
     SetAlias,
     /// The cross, the backdrop and "Cancel" of the alias of a contact.
@@ -213,7 +212,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 81] = [
+    pub const FIXED: [Self; 80] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -233,7 +232,6 @@ impl ShellControl {
         Self::SendMessage,
         Self::Scan,
         Self::KeysDevices,
-        Self::HeldConfirm,
         Self::SetAlias,
         Self::AliasCancel,
         Self::RemoveAlias,
@@ -321,7 +319,6 @@ impl ShellControl {
             Self::SendMessage => Some("shell-send-message"),
             Self::Scan => Some("shell-scan"),
             Self::KeysDevices => Some("shell-keys-devices"),
-            Self::HeldConfirm => Some("shell-held-confirm"),
             Self::SetAlias => Some("shell-alias-set"),
             Self::AliasCancel => Some("shell-alias-cancel"),
             Self::RemoveAlias => Some("shell-remove-alias"),
@@ -628,8 +625,6 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
         | ShellControl::KeysDevices
-        // Not built yet: confirm a contact held by username.
-        | ShellControl::HeldConfirm
         // Not built yet: block a contact.
         | ShellControl::Block
         // Not built yet: choose, change and remove a picture.

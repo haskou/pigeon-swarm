@@ -253,3 +253,13 @@ fn the_real_clipboard_keeps_another_text() {
         "the text of the user is gone"
     );
 }
+
+#[test]
+fn the_clear_is_tried_on_linux_only() {
+    let expected = if cfg!(target_os = "linux") {
+        PastedClear::Tried
+    } else {
+        PastedClear::NotTried
+    };
+    assert_eq!(PastedClear::CURRENT, expected);
+}

@@ -3,8 +3,10 @@
 //! each state draws, every refusal with its own words, and the own card.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use dioxus::html::SerializedClipboardData;
+use dioxus::prelude::*;
 
 use super::{Run, notice_said, open, open_with_two, say, sheet};
 use crate::components::icon::IconName;
@@ -14,17 +16,21 @@ use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddFault, Added, CardFault, CardText, ContactName, FindFault, PasteFault, PastedCard,
-    SearchText, Trust, TypedNumber,
+    AddFault, Added, CardFault, CardText, ChatBackend, ContactName, FindFault, PasteFault,
+    PastedCard, SearchText, Trust, TypedNumber,
 };
-use crate::port::doubles::chat::{ChatCall, ChatScript, added, card_found, found, key, number};
+use crate::port::doubles::chat::{
+    ChatCall, ChatDouble, ChatScript, added, card_found, found, key, number,
+};
 use crate::port::first_run::Tier;
-use crate::screens::shell::card_column::CARD_TEXT;
+use crate::screens::shell::card_column::{CARD_TEXT, CopyKeys};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
+use crate::screens::shell::{ChatHandle, OffsetHandle, ShellView};
 use crate::test_probes::{
-    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, english, escaped,
-    has_rule_for, marked_parts,
+    Page, assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, english,
+    escaped, has_rule_for, marked_parts,
 };
+use crate::text::Language;
 use crate::text::arguments::Counted;
 use crate::text::requests::accept;
 use crate::text::shell::{add as text, trust};
@@ -91,6 +97,61 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
         marked.iter().all(|part| !part.contains("username")),
         "{marked:?}"
     );
+}
+
+/// The page of the add flow in `language` on a system with the copy keys `keys`.
+fn flow_on(keys: CopyKeys, language: Language) -> String {
+    drawn_on(keys, language, flow(Way::Username, AddPhase::Idle))
+}
+
+/// The page of `start` in `language` on a system with the copy keys `keys`.
+fn drawn_on(keys: CopyKeys, language: Language, start: Shell) -> String {
+    let mut page = Page::open_in(crate::test_probes::catalogue().0, language, move || {
+        let port: Rc<dyn ChatBackend> = Rc::new(ChatDouble::new(super::held()));
+        use_context_provider(|| ChatHandle(port));
+        use_context_provider(OffsetHandle::utc);
+        use_context_provider(|| keys);
+        let shell = use_signal(|| start.clone());
+        rsx! {
+            ShellView { shell, tier: Some(Tier::SystemLogin) }
+        }
+    });
+    page.redraw();
+    page.html()
+}
+
+#[test]
+fn the_hint_under_the_card_names_the_copy_keys_of_the_system() {
+    let (linux, mac) = (CopyKeys::of_system("linux"), CopyKeys::of_system("macos"));
+    let rows = [
+        (
+            Language::ENGLISH,
+            linux,
+            "Click the card to select it, then press Ctrl+C. Send it to the person you want to talk to.",
+        ),
+        (
+            Language::ENGLISH,
+            mac,
+            "Click the card to select it, then press Command+C. Send it to the person you want to talk to.",
+        ),
+        (
+            Language::SPANISH,
+            linux,
+            "Haz clic en la tarjeta para seleccionarla y pulsa Ctrl+C. Envíasela a la persona con la que quieres hablar.",
+        ),
+        (
+            Language::SPANISH,
+            mac,
+            "Haz clic en la tarjeta para seleccionarla y pulsa Comando+C. Envíasela a la persona con la que quieres hablar.",
+        ),
+    ];
+    for (language, keys, hint) in rows {
+        let html = flow_on(keys, language);
+        assert!(
+            html.contains(&format!("<p class=\"card-hint\">{hint}</p>")),
+            "{keys:?}: {html}"
+        );
+    }
 }
 
 #[test]
@@ -394,6 +455,7 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
         AddFault::RecordsDidNotCheck,
         AddFault::OwnAccount,
         AddFault::Gone,
+        AddFault::AddressNotPublic,
         AddFault::Unreachable,
         AddFault::Refused,
         AddFault::DeviceRemoved,
@@ -411,6 +473,10 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
         let notice = text_strings::add_fault(fault);
         assert!(
             html.contains(&escaped(&say(notice.title))),
+            "{fault:?}: {html}"
+        );
+        assert!(
+            html.contains(&escaped(&say(notice.text))),
             "{fault:?}: {html}"
         );
         assert!(html.contains(">Add this contact</button>"), "{fault:?}");
@@ -440,6 +506,30 @@ fn the_added_card_tells_the_messages_that_the_add_deleted() {
             removed > 0,
             "{removed}: {html}"
         );
+    }
+}
+
+#[test]
+fn the_added_card_tells_that_it_changed_the_nodes_of_a_contact_and_a_first_add_does_not() {
+    let english = "Messages to this person now go through the nodes of the card you just added.";
+    let spanish =
+        "Los mensajes a esta persona pasan ahora por los nodos de la tarjeta que acabas de añadir.";
+    for nodes_changed in [false, true] {
+        let phase = AddPhase::Added {
+            added: Added {
+                nodes_changed,
+                ..added(6, "Ana")
+            },
+            check: Check::Idle,
+        };
+        let shell = flow(Way::Card, phase);
+        let html = Run::at(shell.clone()).html();
+        assert_eq!(html.matches(english).count(), usize::from(nodes_changed));
+        assert_eq!(html.contains("class=\"note info\""), nodes_changed);
+        // The line takes nothing away from the words that nothing was compared.
+        assert!(html.contains("Not verified"), "{html}");
+        let html = drawn_on(CopyKeys::of_system("linux"), Language::SPANISH, shell);
+        assert_eq!(html.matches(spanish).count(), usize::from(nodes_changed));
     }
 }
 

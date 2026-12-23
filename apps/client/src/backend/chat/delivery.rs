@@ -337,7 +337,7 @@ async fn is_proven(
         Some((*session.accounts.get(&with)?, roles))
     });
     let holds = match target {
-        Some((account, roles)) => target_for(handle, &account, None, roles).await.is_ok(),
+        Some((account, roles)) => target_for(handle, &account, &roles).await.is_ok(),
         None => false,
     };
     asked.insert(with, holds);

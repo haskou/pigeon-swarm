@@ -100,21 +100,18 @@ pub(super) fn open_unread(shell: &Shell, account: AccountKey) -> Step {
     ))
 }
 
-/// The details of `account` over `shell`, and the read of its profile. A
-/// contact whose card this session holds is asked at its nodes first; any
-/// other gives the profile the library already holds.
+/// The details of `account` over `shell`, and the read of its profile.
 pub(super) fn show(shell: &Shell, account: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone();
     let op = next.take_op();
-    let fetch = next.row(account).is_some_and(|row| !row.is_held());
     next.main = Main::Contact(Details {
         profile: ContactProfile::Loading(op),
         ..Details::of(account)
     });
-    (next, ShellEffect::LoadContactProfile { op, account, fetch })
+    (next, ShellEffect::LoadContactProfile { op, account })
 }
 
-/// The answer of `contact_profile` or `fetch_contact_profile` of the
+/// The answer of `contact_profile` of the
 /// operation `op` for the contact `account`.
 pub(super) fn profile_loaded(
     shell: &Shell,

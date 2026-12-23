@@ -8,21 +8,19 @@ use crate::model::shell::{
 };
 use crate::port::chat::{ChatEvent, LinkState, StartFault};
 
-/// Every fault of the open.
-const FAULTS: [StartFault; 6] = [
+/// Every fault of the open that stays on screen: a removal locks the app.
+const FAULTS: [StartFault; 5] = [
     StartFault::NotOpen,
     StartFault::Unreachable,
     StartFault::Refused,
-    StartFault::DeviceRemoved,
     StartFault::Closed,
     StartFault::Unclassified,
 ];
 
-/// Every state of an open link.
-const STATES: [LinkState; 4] = [
+/// Every state of an open link that stays on screen: a removal locks the app.
+const STATES: [LinkState; 3] = [
     LinkState::Connected,
     LinkState::Unreachable,
-    LinkState::DeviceRemoved,
     LinkState::Closed,
 ];
 

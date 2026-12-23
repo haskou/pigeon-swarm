@@ -77,6 +77,15 @@ first-run-unlock-alloc-failed-text = Cierra algunas aplicaciones y vuelve a inte
 first-run-unlock-temporary-title = El almacén de claves no está disponible ahora mismo
 first-run-unlock-temporary-text = Desbloquéalo y vuelve a intentarlo. No se ha cambiado nada en este ordenador.
 first-run-unlock-temporary-support = Si nunca vuelve, puedes restaurar tu cuenta desde tu semilla de recuperación.
+first-run-unlock-another-store-title = Ha respondido otro almacén de claves
+first-run-unlock-another-store-text = El almacén de claves que ha respondido no es el que se usó al configurar esta cuenta. Puede que la clave de tu dispositivo siga en el almacén anterior. No se ha cambiado nada en este equipo.
+first-run-unlock-another-store-retry-line = Vuelve al almacén de claves anterior, o desbloquéalo, y reintenta.
+first-run-unlock-another-store-gone-action = El almacén de claves anterior ya no está
+first-run-unlock-another-store-gone-title = ¿Ya no está el almacén de claves anterior?
+first-run-unlock-another-store-gone-text = Elige esto solo si el almacén de claves anterior ya no se puede abrir, por ejemplo porque lo quitaste. No se borra nada. Si restauras con tu semilla de recuperación, se crea un perfil nuevo junto al anterior, y Reintentar sigue disponible.
+first-run-unlock-another-store-gone-confirm = Sí, ya no está
+first-run-unlock-another-store-gone-cancel = Cancelar
+first-run-unlock-another-store-gone-line = Has indicado que el almacén de claves anterior ya no está. Puedes restaurar tu cuenta con tu semilla de recuperación. Si el almacén anterior vuelve, Reintentar sigue funcionando.
 first-run-unlock-lost-title = La clave del dispositivo no está disponible
 first-run-unlock-lost-notice-text = Este ordenador ya no tiene la clave que protege tus datos. Puede ocurrir si se reinició el chip de seguridad o si tus datos se trajeron aquí desde otro ordenador.
 first-run-unlock-lost-body = No se ha borrado nada.
@@ -91,6 +100,9 @@ first-run-unlock-lost-notice-title = { "" }
 first-run-unlock-locked-title = Has bloqueado Pigeon Swarm
 first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
 first-run-unlock-locked-draft = El mensaje que estabas escribiendo no se ha guardado.
+first-run-unlock-locked-send = Puede que un mensaje que acabas de enviar no se haya enviado. Compruébalo en el chat después de desbloquear.
+first-run-unlock-removed-title = Este dispositivo se quitó de tu cuenta.
+first-run-unlock-removed-text = Desbloquea para ver el aviso.
 first-run-unlock-memory-short =
     Desbloquear necesita unos { $needed_unit ->
         [gigabytes] { $needed_whole },{ $needed_tenth } GB
@@ -288,7 +300,6 @@ first-run-not-publishable-unsendable-title = Esta cuenta ya no se puede enviar d
 first-run-not-publishable-unsendable-text = Lo que guarda este ordenador ya no basta para enviarla, así que esta vez no se envió nada. No se ha borrado nada.
 first-run-not-publishable-removed-title = Este dispositivo se quitó de tu cuenta
 first-run-not-publishable-removed-text = Ya no puede enviar ni usar la cuenta. No se ha borrado nada.
-first-run-not-publishable-removed-warning = Si tú no hiciste este cambio, otra persona tiene tu semilla de recuperación.
 first-run-not-publishable-address-body = Escribe la dirección que tiene ahora este nodo. Tu cuenta solo puede ir a este nodo.
 first-run-not-publishable-address-reached = El nodo respondió, y es el nodo para el que se preparó tu cuenta.
 first-run-not-publishable-address-wrong-title = Este no es el nodo de tu cuenta
@@ -340,6 +351,50 @@ first-run-ready-tier-password-only = Solo contraseña
 first-run-ready-tier-unrecognised = Desconocido
 first-run-ready-open-fault-title = Pigeon Swarm no pudo abrir tu cuenta
 first-run-ready-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con una carpeta de perfil nueva.
+
+## Restore
+
+first-run-restore-node-body = Elige el nodo que tiene tu cuenta. Pigeon Swarm se la pide solo a este nodo.
+first-run-restore-title = Restaurar desde tu semilla de recuperación
+first-run-restore-body = Escribe o pega los 16 grupos que apuntaste, con las letras de control o sin ellas. Los espacios, los guiones y las mayúsculas valen.
+first-run-restore-seed-label = Semilla de recuperación
+first-run-restore-seed-placeholder = 16 grupos de 4 caracteres
+first-run-restore-show-seed = Mostrar la semilla de recuperación
+first-run-restore-new-profile-note = Restaurar crea un perfil nuevo en este dispositivo. No se borra nada.
+first-run-restore-clipboard-help = Si has pegado la semilla, copia otra cosa cuando termines aquí. La aplicación intenta borrar la semilla del portapapeles, pero solo después de aceptarla. Puede quedar una copia en un historial del portapapeles o en tus otros dispositivos.
+first-run-restore-clipboard-help-manual = Si has pegado la semilla, copia otra cosa cuando termines aquí. La aplicación no borra el portapapeles en este sistema. Puede quedar una copia en un historial del portapapeles o en tus otros dispositivos.
+first-run-restore-field-cleared = El campo se ha vaciado para que tu semilla no se quede en la pantalla. Escríbela o pégala de nuevo.
+first-run-restore-too-short-help = Esa semilla es demasiado corta. Comprueba que escribiste los 16 grupos.
+first-run-restore-character-help = El carácter { $count } de lo que escribiste, contando espacios y guiones, no es un dígito ni una letra de la a a la z sin acentos. Compruébalo con tus notas.
+first-run-restore-too-long-help = Esa semilla es demasiado larga. Una semilla tiene 16 grupos de 4 caracteres. Si tus notas tienen un quinto carácter en cada grupo, escríbelos también.
+first-run-restore-between-help = Eso es demasiado para 16 grupos de 4 caracteres y muy poco para 16 grupos de 5. Busca un carácter repetido o que falte.
+first-run-restore-groups-help =
+    { $count ->
+        [one] El quinto carácter de un grupo no encaja con los otros cuatro. Comprueba este grupo con tus notas:
+       *[other] El quinto carácter de algunos grupos no encaja con los otros cuatro. Comprueba estos grupos con tus notas:
+    }
+first-run-restore-unclassified-help = No se pudo comprobar la semilla. Inténtalo de nuevo.
+first-run-restore-reading = Comprobando la semilla
+first-run-restore-looking-title = Buscando tu cuenta
+first-run-restore-looking-body = Pidiendo esta cuenta al nodo.
+first-run-restore-number-label = Número de cuenta
+first-run-restore-found-title = ¿Es esta tu cuenta?
+first-run-restore-found-body = Este número sale de tu semilla. Compáralo con tu cuenta en otro dispositivo o con tus notas. Si es distinto, hay un error al escribir: vuelve atrás y revisa la semilla.
+first-run-restore-found-line = Encontrada en el nodo que elegiste
+first-run-restore-no = No, volver atrás
+first-run-restore-yes = Sí, esta es mi cuenta
+first-run-restore-none-title = Este nodo no tiene ninguna cuenta para esta semilla
+first-run-restore-none-text = Un error al escribir la semilla da otro número válido, así que compara el número y la semilla con tus notas. Si los dos son correctos, tu cuenta puede estar en otro nodo.
+first-run-restore-check-seed = Revisar la semilla
+first-run-restore-nothing-changed = No se ha cambiado nada en este ordenador.
+first-run-restore-node-refused-title = El nodo rechazó la petición
+first-run-restore-node-refused-text = Comprueba que la fecha y la hora de este ordenador son correctas y vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo o elige otro.
+first-run-restore-list-missing-title = Este nodo solo tiene una parte de tu cuenta
+first-run-restore-list-missing-text = Conoce la cuenta pero no su lista de dispositivos, y sin esa lista no se puede añadir este dispositivo. Elige otro nodo.
+first-run-restore-records-title = No se puede confiar en la respuesta de este nodo
+first-run-restore-records-text = Dio registros que no superan la comprobación para esta cuenta. Elige un nodo en el que confíes.
+first-run-restore-unclassified-title = Algo salió mal
+first-run-restore-unclassified-text = Inténtalo de nuevo o elige otro nodo.
 
 ## Caracteres hablados y etiquetas de grupo
 

@@ -13,6 +13,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{ShellControl, erase_chat_form};
+use super::parts::LockWhile;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -73,24 +74,18 @@ pub fn FullNotice(kind: Full) -> Element {
 /// the list.
 #[component]
 pub fn EraseModal(erase: Erase, rows: Vec<ContactLine>) -> Element {
-    match erase {
-        Erase::Choosing => rsx! {
-            Choose { rows }
-        },
-        Erase::Asking { with, fault } => rsx! {
-            Ask {
-                row: rows.into_iter().find(|row| row.account == with),
-                fault,
-                busy: false,
-            }
-        },
-        Erase::Deleting { with, .. } => rsx! {
-            Ask {
-                row: rows.into_iter().find(|row| row.account == with),
-                fault: None,
-                busy: true,
-            }
-        },
+    let (with, fault, busy) = match erase {
+        Erase::Choosing => {
+            return rsx! {
+                Choose { rows }
+            };
+        }
+        Erase::Asking { with, fault } => (with, fault, false),
+        Erase::Deleting { with, .. } => (with, None, true),
+    };
+    let row = rows.into_iter().find(|row| row.account == with);
+    rsx! {
+        Ask { row, fault, busy }
     }
 }
 
@@ -171,7 +166,9 @@ fn Ask(row: Option<ContactLine>, fault: Option<ClearFault>, busy: bool) -> Eleme
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel_form(),
             on_escape: move |()| desk.press(ShellControl::EraseCancel),
+            step: u8::from(busy),
             actions: rsx! {
+                LockWhile { waiting: busy }
                 ActionButton {
                     form: cancel_form(),
                     kind: ButtonKind::Neutral,

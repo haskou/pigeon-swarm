@@ -83,6 +83,9 @@ impl SessionPort for ChatDouble {
 
     fn lock(&self) -> PortFuture<()> {
         self.record(ChatCall::Lock);
+        if self.script.borrow().waits == Waits::Lock {
+            return self.locked.answer();
+        }
         Box::pin(std::future::ready(()))
     }
 }

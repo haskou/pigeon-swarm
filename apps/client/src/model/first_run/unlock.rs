@@ -20,6 +20,10 @@
 //!   [`UnlockState::Unclassified`], never a guess at a class; a key store that
 //!   cannot answer is never shown as a lost key, and nothing is wiped or
 //!   changed by a refusal.
+//! - When another key store answers, "Retry" is the suggested action. Only the
+//!   confirm of "The old key store is gone" makes the restore the suggested
+//!   one, and "Retry" stays. That choice is held by the state alone: it is
+//!   written nowhere, it removes nothing, and the next refusal starts without it.
 //! - "Try anyway" covers one attempt: it leads to a password form, and only
 //!   the submit of that form skips the memory check. "Back" on that form sends
 //!   nothing and returns to the refusal. The model keeps no choice: while that
@@ -39,18 +43,22 @@
 //!   the screens of the finishing stage (`finishing::unfinished`).
 //! - The account of a device that was removed asks for no node: it goes to the
 //!   app for reading only ([`UnlockState::OpenedToRead`]). An account whose
-//!   device state cannot be read stays closed on this gate: the state is read
-//!   again, or the account is locked.
+//!   device state or whose notices cannot be read stays closed on this gate:
+//!   both are read again, or the account is locked.
+//! - The changes of the own devices come with the answer of the unlock, before
+//!   the step to a node: they are on screen first ([`super::notices`]).
 //! - The gate that follows a lock says so ([`super::LockNote`]); the note
 //!   stays until an unlock opens the account.
 
 mod device_state;
 
+use super::notices::Notices;
 use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, strings, welcome};
 use crate::port::first_run::{
     AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, Tier, Unfinished,
     UnlockFault, UnlockPolicy, Unlocked,
 };
+use crate::port::notices::{NotRead, OwnChange, Unread};
 
 /// The unlock gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +120,15 @@ pub enum UnlockState {
     AllocFailed,
     /// The key store of the system cannot answer now.
     KeyStoreTemporary,
+    /// The key store that answered is not the one the account was set up with.
+    AnotherKeyStore {
+        /// The person confirmed that the old key store is gone: the restore is
+        /// the suggested action, and "Retry" stays.
+        old_store_gone: bool,
+    },
+    /// The question "Is the old key store gone?" is open over
+    /// [`UnlockState::AnotherKeyStore`].
+    AskingOldStoreGone,
     /// The key store of the system answered with something unexpected.
     KeyStoreAdapterFault,
     /// The key store gives the key to the build that stored it, not to this
@@ -131,11 +148,11 @@ pub enum UnlockState {
     HandOverFailed,
     /// The app holds the open account.
     Opened,
-    /// The account opened, and whether this device belongs to it cannot be
-    /// read. The backend holds the account, and nothing of it runs.
-    StateNotRead,
-    /// The state of this device is read again.
-    ReadingState,
+    /// The account opened, and this cannot be read. The backend holds the
+    /// account, and nothing of it runs.
+    NotRead(Unread),
+    /// The state of this device and the changes are read again.
+    ReadingAgain(Unread),
     /// This device was removed from the account: the backend hands the account
     /// to the app for reading only.
     OpeningToRead,
@@ -176,17 +193,23 @@ pub enum UnlockEvent {
     LinkPressed,
     /// "Close Pigeon Swarm".
     ClosePressed,
+    /// "The old key store is gone": opens the question.
+    OldStoreGonePressed,
+    /// The question: "Cancel", the close button, the backdrop, the Escape key.
+    OldStoreGoneCancelled,
+    /// The question: "Yes, it is gone".
+    OldStoreGoneConfirmed,
     /// The backend opened the account, or could not.
     Answered(Result<Unlocked, UnlockFault>),
     /// The password is right, and the account in the folder is not finished.
     /// The protection is the one the opened account names.
     FoundUnfinished(Unfinished, Tier),
     /// The password is right, and this device was removed from the account.
-    FoundRemoved(HeldAccount),
-    /// The password is right, and whether this device belongs to the account
-    /// cannot be read.
-    StateNotRead(HeldAccount),
-    /// "Lock Pigeon Swarm" while the state of this device cannot be read.
+    /// With it, the changes that wait for an answer.
+    FoundRemoved(HeldAccount, Result<Vec<OwnChange>, NotRead>),
+    /// The password is right, and this cannot be read.
+    NotRead(HeldAccount, Unread),
+    /// "Lock Pigeon Swarm" while something cannot be read.
     LockPressed,
     /// The backend handed the open account to the app, or could not.
     AppOpened(Result<(), OpenAppFault>),
@@ -203,12 +226,15 @@ impl UnlockEvent {
             | Self::RestorePressed
             | Self::LinkPressed
             | Self::ClosePressed
+            | Self::OldStoreGonePressed
+            | Self::OldStoreGoneCancelled
+            | Self::OldStoreGoneConfirmed
             | Self::RaiseStarted
             | Self::BackPressed
             | Self::Answered(_)
             | Self::FoundUnfinished(..)
-            | Self::FoundRemoved(_)
-            | Self::StateNotRead(_)
+            | Self::FoundRemoved(..)
+            | Self::NotRead(..)
             | Self::LockPressed
             | Self::AppOpened(_) => false,
         }
@@ -256,8 +282,15 @@ impl Unlock {
             UnlockState::MemoryShort { .. }
                 | UnlockState::AllocFailed
                 | UnlockState::KeyStoreTemporary
+                | UnlockState::AnotherKeyStore { .. }
                 | UnlockState::KeyOfAnotherBuild
         )
+    }
+
+    /// `true` while the question about the old key store is open.
+    #[must_use]
+    pub const fn asks_about_the_old_store(self) -> bool {
+        matches!(self.state, UnlockState::AskingOldStoreGone)
     }
 
     /// `true` while the backend opens the account or reads the state of this
@@ -270,7 +303,7 @@ impl Unlock {
                 | UnlockState::UnlockingAnyway
                 | UnlockState::Improving
                 | UnlockState::ImprovingAnyway
-                | UnlockState::ReadingState
+                | UnlockState::ReadingAgain(_)
         )
     }
 
@@ -331,6 +364,7 @@ pub(super) const fn after_fault(fault: UnlockFault) -> UnlockState {
         }
         UnlockFault::AllocFailed => UnlockState::AllocFailed,
         UnlockFault::KeyStoreTemporary => UnlockState::KeyStoreTemporary,
+        UnlockFault::AnotherKeyStore => another_store(false),
         UnlockFault::KeyStoreAdapterFault => UnlockState::KeyStoreAdapterFault,
         UnlockFault::KeyOfAnotherBuild => UnlockState::KeyOfAnotherBuild,
         UnlockFault::KeyLost => UnlockState::KeyLost,
@@ -357,7 +391,8 @@ pub(super) fn route(stage: &Stage, session: &Session, event: UnlockEvent) -> Ste
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => Err(Refusal::WrongStage),
+        | Stage::Ready(_)
+        | Stage::Restore(_) => Err(Refusal::WrongStage),
     }
 }
 
@@ -365,6 +400,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: UnlockEvent) -> Ste
 /// step asks for one.
 fn opened(unlock: Unlock, session: &Session, answer: Unlocked) -> Next {
     let mut opened = opened_session(session, answer.account_number, answer.tier);
+    opened.notices = Notices::at_unlock(false, Ok(answer.changes));
     let step = match answer.node {
         AccountNode::Kept(kept) => {
             let address = kept.address().clone();
@@ -398,7 +434,7 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::RetryPressed if unlock.offers_retry() => {
             Ok(to(UnlockState::Form { problem: None }))
         }
-        UnlockEvent::FoundRemoved(_) | UnlockEvent::StateNotRead(_) | UnlockEvent::LockPressed => {
+        UnlockEvent::FoundRemoved(..) | UnlockEvent::NotRead(..) | UnlockEvent::LockPressed => {
             device_state::on(unlock, session, event)
         }
         UnlockEvent::RetryPressed | UnlockEvent::Answered(Err(_)) | UnlockEvent::AppOpened(_)
@@ -455,6 +491,17 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
             .map_or(Err(Refusal::Unexpected), |(needed, available)| {
                 Ok(to(UnlockState::MemoryShort { needed, available }))
             }),
+        // The three presses about the old key store change this state and
+        // nothing else: no file, no record and no item of a key store.
+        UnlockEvent::OldStoreGonePressed if unlock.state == another_store(false) => {
+            Ok(to(UnlockState::AskingOldStoreGone))
+        }
+        UnlockEvent::OldStoreGoneCancelled if unlock.asks_about_the_old_store() => {
+            Ok(to(another_store(false)))
+        }
+        UnlockEvent::OldStoreGoneConfirmed if unlock.asks_about_the_old_store() => {
+            Ok(to(another_store(true)))
+        }
         // Not built yet: restore the account from its recovery seed.
         UnlockEvent::RestorePressed if offers_restore(unlock.state) => {
             Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED))
@@ -473,11 +520,20 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         | UnlockEvent::RestorePressed
         | UnlockEvent::LinkPressed
         | UnlockEvent::ClosePressed
+        | UnlockEvent::OldStoreGonePressed
+        | UnlockEvent::OldStoreGoneCancelled
+        | UnlockEvent::OldStoreGoneConfirmed
         | UnlockEvent::RaiseStarted
         | UnlockEvent::Answered(_)
         | UnlockEvent::FoundUnfinished(..)
         | UnlockEvent::AppOpened(_) => Err(Refusal::Unexpected),
     }
+}
+
+/// The state of a key store that is not the one of the set-up. `old_store_gone`
+/// is what the person confirmed, and only the confirm says it.
+const fn another_store(old_store_gone: bool) -> UnlockState {
+    UnlockState::AnotherKeyStore { old_store_gone }
 }
 
 /// The session once an unlock opened the account `number`, with no node yet.
@@ -492,7 +548,8 @@ fn opened_session(session: &Session, number: AccountNumber, tier: Tier) -> Sessi
 }
 
 /// `true` when the state offers "Restore from seed": every state but the
-/// two that wait for the backend and the ones after the account opened.
+/// two that wait for the backend, the open question about the old key store
+/// and the ones after the account opened.
 #[must_use]
 pub const fn offers_restore(state: UnlockState) -> bool {
     match state {
@@ -502,6 +559,7 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::MemoryShort { .. }
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
+        | UnlockState::AnotherKeyStore { .. }
         | UnlockState::KeyStoreAdapterFault
         | UnlockState::KeyOfAnotherBuild
         | UnlockState::KeyLost
@@ -509,15 +567,16 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused
         | UnlockState::Unclassified => true,
-        UnlockState::Unlocking
+        UnlockState::AskingOldStoreGone
+        | UnlockState::Unlocking
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving
         | UnlockState::ImprovingAnyway
         | UnlockState::Opening
         | UnlockState::HandOverFailed
         | UnlockState::Opened
-        | UnlockState::StateNotRead
-        | UnlockState::ReadingState
+        | UnlockState::NotRead(_)
+        | UnlockState::ReadingAgain(_)
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead => false,
     }

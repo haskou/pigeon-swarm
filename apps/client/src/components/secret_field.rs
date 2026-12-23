@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The secret field: the one way a password or a seed group is typed.
+//! The secret field: the one way a password, a seed group or a whole recovery
+//! seed is typed.
 //!
 //! What the component guarantees:
 //!
@@ -40,6 +41,9 @@ pub enum SecretShape {
     /// The answer to the seed check: the four letters or digits of a group,
     /// or these and its check letter.
     GroupAnswer,
+    /// A whole recovery seed: any text, not empty. The account library reads
+    /// it; a pattern here would be a second reader.
+    WholeSeed,
 }
 
 impl SecretShape {
@@ -47,7 +51,7 @@ impl SecretShape {
     #[must_use]
     pub const fn shortest(self) -> Option<&'static str> {
         match self {
-            Self::Password => None,
+            Self::Password | Self::WholeSeed => None,
             Self::GroupAnswer => Some("4"),
         }
     }
@@ -56,7 +60,7 @@ impl SecretShape {
     #[must_use]
     pub const fn pattern(self) -> Option<&'static str> {
         match self {
-            Self::Password => None,
+            Self::Password | Self::WholeSeed => None,
             Self::GroupAnswer => Some("[0-9A-Za-z]{4,5}"),
         }
     }
@@ -71,6 +75,8 @@ impl SecretShape {
 /// - `ontoggle`: called with no data when the user presses Show or Hide.
 /// - `state`: [`FieldState::Disabled`] draws a field that takes no text and has
 ///   no Show control.
+/// - `notes`: the id of an element of the screen that says more about the
+///   field, read after the help.
 #[component]
 pub fn SecretField(
     name: &'static str,
@@ -82,9 +88,14 @@ pub fn SecretField(
     #[props(default)] placeholder: Option<Message>,
     #[props(default)] help: Option<Message>,
     #[props(default)] state: FieldState,
+    #[props(default)] notes: Option<&'static str>,
 ) -> Element {
     let help_id = format!("help-{name}");
-    let described_by = help.as_ref().map(|_| help_id.clone());
+    let described_by = match (&help, notes) {
+        (Some(_), Some(notes)) => Some(format!("{help_id} {notes}")),
+        (Some(_), None) => Some(help_id.clone()),
+        (None, notes) => notes.map(str::to_owned),
+    };
     let field_type = if revealed { "text" } else { "password" };
     let words = texts();
     let reveal_word = words.plain(if revealed {

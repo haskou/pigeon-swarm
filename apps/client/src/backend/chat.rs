@@ -11,9 +11,8 @@
 //! runtime thread, and the UI sees only client types.
 //!
 //! Dropping the backend is the quit: it tells the runtime to stop, and waits
-//! until the thread has stopped its tasks, stopped the re-check and closed the
-//! account. The window drops the page, and with it this backend, when it
-//! closes.
+//! until the thread has stopped its tasks and closed the account. The window
+//! drops the page, and with it this backend, when it closes.
 
 mod account;
 mod adding;
@@ -68,14 +67,35 @@ use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 use thread::{ChatCommand, OwnCommand, RequestsCommand};
 
+pub(super) use commands::Commands;
+pub(super) use timing::BUSY_PAUSE;
+
 /// The name of the chat runtime thread.
 const THREAD_NAME: &str = "pigeon-chat";
 
 /// The way from the first-run worker to the chat runtime: the one door
 /// through which the open account goes over.
-pub struct ChatInbox(UnboundedSender<ChatCommand>);
+pub struct ChatInbox {
+    /// The way to the runtime.
+    commands: UnboundedSender<ChatCommand>,
+    /// The commands of the person that the runtime runs now.
+    running: Commands,
+}
 
 impl ChatInbox {
+    /// The count of the commands of the person, which end a quiet read of the
+    /// inbox: for the calls of the person that go to the account and not
+    /// through the runtime.
+    pub(super) fn running(&self) -> Commands {
+        self.running.clone()
+    }
+
+    /// Whether the runtime is gone: it closed its account, or ended without
+    /// that.
+    pub(super) fn has_ended(&self) -> bool {
+        self.commands.is_closed()
+    }
+
     /// Hands `handle`, the account open on `node` whose key is `own`, to the
     /// runtime; without a node the account is read only. The answer arrives
     /// once the runtime holds it, or gives the handle back.
@@ -89,7 +109,7 @@ impl ChatInbox {
         own: AccountKey,
     ) -> Result<oneshot::Receiver<Result<(), Handle>>, Option<Handle>> {
         let (done, answer) = oneshot::channel();
-        self.0
+        self.commands
             .send(ChatCommand::Adopt {
                 handle,
                 node,
@@ -98,6 +118,30 @@ impl ChatInbox {
             })
             .map(|()| answer)
             .map_err(|mpsc::error::SendError(command)| command.into_handle())
+    }
+}
+
+#[cfg(test)]
+impl ChatInbox {
+    /// The way to a runtime that ends with the account it is given: right after
+    /// it `took` the account, or before it answered.
+    pub(super) fn of_a_runtime_that_ends(took: bool) -> Self {
+        let (commands, mut queue) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let command = queue.blocking_recv();
+            // It is gone before anyone hears of it.
+            drop(queue);
+            if let Some(ChatCommand::Adopt { handle, done, .. }) = command {
+                drop(handle);
+                if took {
+                    let _ = done.send(Ok(()));
+                }
+            }
+        });
+        Self {
+            commands,
+            running: Commands::default(),
+        }
     }
 }
 
@@ -141,9 +185,11 @@ pub(super) fn start(
         .map_err(BackendStartError::ChatRuntime)?;
     let (commands, queue) = mpsc::unbounded_channel();
     let (events_out, events_in) = mpsc::unbounded_channel();
+    let running = Commands::default();
+    let counted = running.clone();
     let thread = std::thread::Builder::new()
         .name(THREAD_NAME.to_owned())
-        .spawn(move || thread::run(&runtime, queue, events_out, library))
+        .spawn(move || thread::run(&runtime, queue, events_out, library, counted))
         .map_err(BackendStartError::ChatThread)?;
     let backend = SdkChatBackend {
         commands: commands.clone(),
@@ -151,7 +197,7 @@ pub(super) fn start(
         quit: QuitOnDrop(commands.clone()),
         thread: Joined(Some(thread)),
     };
-    Ok((backend, ChatInbox(commands)))
+    Ok((backend, ChatInbox { commands, running }))
 }
 
 impl SdkChatBackend {
@@ -373,16 +419,6 @@ impl ContactsPort for SdkChatBackend {
     ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
         self.ask(
             |reply| ChatCommand::ContactProfile(account, reply),
-            Err(ProfileFault::Closed),
-        )
-    }
-
-    fn refresh_contact_profile(
-        &self,
-        account: AccountKey,
-    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
-        self.ask(
-            |reply| ChatCommand::RefreshContactProfile(account, reply),
             Err(ProfileFault::Closed),
         )
     }

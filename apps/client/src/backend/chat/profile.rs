@@ -16,8 +16,9 @@ use pigeon_sdk::{
 };
 
 use super::super::mapping::{Reach, reach};
+use super::calls::{fetch_once, fetch_profile};
 use super::session::SharedState;
-use crate::port::chat::AccountKey;
+use crate::port::chat::{AccountKey, ChatEvent};
 use crate::port::profile::{
     MAX_BIO_CHARS, MAX_NAME_BYTES, PictureState, ProfileBio, ProfileEntry, ProfileFault,
     ProfileName, ProfileView,
@@ -141,40 +142,24 @@ pub(super) async fn publish_profile(
     Ok(view_of(published.profile(), published.is_published()))
 }
 
-/// The port call `contact_profile`.
+/// The port call `contact_profile`. A fetch that ran may have brought another
+/// name, so the UI is told to read the list again.
 pub(super) async fn contact_profile(
     shared: &SharedState,
     key: AccountKey,
 ) -> Result<Option<ProfileView>, ProfileFault> {
     let (handle, account) = contact(shared, key)?;
-    held_profile(&handle, &account).await
-}
-
-/// The port call `refresh_contact_profile`.
-pub(super) async fn refresh_contact_profile(
-    shared: &SharedState,
-    key: AccountKey,
-) -> Result<Option<ProfileView>, ProfileFault> {
-    let (handle, account) = contact(shared, key)?;
-    let card = shared
-        .borrow()
-        .session
-        .as_ref()
-        .and_then(|session| session.cards.get(&key).cloned());
     // A node that cannot be asked, and an account with none, leave the profile that is held.
-    if super::calls::base(shared).is_some() {
-        super::calls::fetch_name(&handle, card.as_ref()).await;
+    if fetch_once(shared, key, async |contact| {
+        fetch_profile(&handle, contact).await;
+    })
+    .await
+    {
+        shared.borrow().emit(ChatEvent::ContactsChanged);
     }
-    held_profile(&handle, &account).await
-}
-
-/// The profile the account library holds for `account`, verified again.
-async fn held_profile(
-    handle: &Handle,
-    account: &AccountId,
-) -> Result<Option<ProfileView>, ProfileFault> {
+    // Verified again by the library.
     let held = handle
-        .contact_profile(account)
+        .contact_profile(&account)
         .await
         .map_err(|error| profile_fault(&error))?;
     Ok(held.map(|profile| view_of(&profile, true)))

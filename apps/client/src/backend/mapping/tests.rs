@@ -3,19 +3,20 @@
 //!
 //! The values are those a client can build: unit variants, the errors of the
 //! transport, and errors the library returns from a real call that needs no
-//! profile. Four rows have no test here because no client can build their
-//! value: the key store that lost its key, the username that breaks a rule of
+//! profile. Six rows have no test here because no client can build their
+//! value: the two records of an account that do not verify, the key store that lost its key, the username that breaks a rule of
 //! its form, the display name the library refuses, and the creation whose
 //! memory could not be allocated. The refusal for short memory is built by a
 //! real check of a new password under a memory reading the test fixes.
 
 use std::io;
+use std::num::NonZeroUsize;
 
 use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, Profile, ProfileError, UnfinishedState,
+    HandleError, Profile, ProfileError, RecoveryError, RecoverySeed, UnfinishedState,
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
@@ -28,14 +29,14 @@ use pigeon_sdk::{
 
 use super::{
     OpenKind, classify, confirm_fault, create_fault, endpoint_refusal, first_run_choice,
-    long_address_refusal, names_fault, offered_tier, profile_start, protect_refusal,
-    publication_state, publish_fault, reach_refusal, reveal_fault, send_again_fault, session_fault,
-    tier, unlock_fault,
+    long_address_refusal, lookup_failure, names_fault, offered_tier, profile_start,
+    protect_refusal, publication_state, publish_fault, reach_refusal, reveal_fault, seed_problem,
+    send_again_fault, session_fault, tier, unlock_fault,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SendAgainFault, SessionFault, Tier, UnlockFault,
-    Unsendable,
+    CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Lookup, LowerTierChoice,
+    MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault,
+    SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
 };
 
 /// A cause for a transport error.
@@ -756,13 +757,14 @@ const OPEN_KINDS: [OpenKind; 5] = [
 ];
 
 /// The refusals of an unlock that carry no value.
-const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 6] = [
+const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 7] = [
     (
         UnlockRefusal::WrongPasswordOrFactor,
         UnlockFault::WrongPasswordOrFactor,
     ),
     (UnlockRefusal::AllocFailed, UnlockFault::AllocFailed),
     (UnlockRefusal::Temporary, UnlockFault::KeyStoreTemporary),
+    (UnlockRefusal::AnotherKeyStore, UnlockFault::AnotherKeyStore),
     (
         UnlockRefusal::AdapterFault,
         UnlockFault::KeyStoreAdapterFault,
@@ -879,5 +881,106 @@ fn only_a_stored_record_that_cannot_be_read_is_called_damaged() {
         ProfileError::AlreadyOpen,
     ] {
         assert_ne!(unlock_fault(&error), UnlockFault::Damaged, "{error:?}");
+    }
+}
+
+/// Why the library does not take `typed` as a recovery seed.
+fn refused_seed(typed: &str) -> SeedProblem {
+    match RecoverySeed::parse(typed) {
+        Ok(_) => panic!("the text is a seed"),
+        Err(error) => seed_problem(&error),
+    }
+}
+
+#[test]
+fn each_refusal_of_a_typed_seed_is_its_own_problem() {
+    assert_eq!(refused_seed("abcd"), SeedProblem::TooShort);
+    assert_eq!(refused_seed(&"a".repeat(81)), SeedProblem::TooLong);
+    assert_eq!(refused_seed(&"a".repeat(70)), SeedProblem::BetweenForms);
+    // The library counts from 0 and the person from 1.
+    let place = NonZeroUsize::new(3).expect("not zero");
+    assert_eq!(
+        refused_seed("ab!d"),
+        SeedProblem::Character(CharacterPlace::new(place))
+    );
+    // The error that is no refusal of the text.
+    assert_eq!(
+        seed_problem(&RecoveryError::NoIdentity),
+        SeedProblem::Unclassified
+    );
+}
+
+#[test]
+fn the_groups_whose_check_letter_does_not_fit_are_named_as_on_paper() {
+    let mut pending = pigeon_sdk::begin_identity().expect("a seed can be made");
+    let groups: Vec<(String, String)> = pending
+        .expose_for_display(|text| {
+            SeedSheet::new(text).map(|sheet| {
+                sheet
+                    .groups()
+                    .map(|group| (group.data.to_owned(), group.check.to_owned()))
+                    .collect()
+            })
+        })
+        .expect("the first display works")
+        .expect("a sheet of 16 groups");
+    let mut typed = String::new();
+    for (index, (data, check)) in groups.iter().enumerate() {
+        typed.push_str(data);
+        let other = if check == "a" { "b" } else { "a" };
+        typed.push_str(if [1, 15].contains(&index) {
+            other
+        } else {
+            check
+        });
+    }
+    assert_eq!(
+        refused_seed(&typed),
+        SeedProblem::Groups(GroupPlaces::new(vec![2, 16]))
+    );
+}
+
+#[test]
+fn a_node_with_no_identity_for_the_seed_has_no_account_and_that_is_no_fault() {
+    assert_eq!(
+        lookup_failure(&RecoveryError::NoIdentity),
+        Ok(Lookup::NoAccount)
+    );
+}
+
+#[test]
+fn each_failure_of_the_lookup_is_told_apart() {
+    let transport = |error| RecoveryError::Sdk(SdkError::Transport(error));
+    for (error, fault) in [
+        (
+            RecoveryError::DeviceListMissing,
+            FindFault::DeviceListMissing,
+        ),
+        (transport(TransportError::TimedOut), FindFault::Unreachable),
+        (
+            transport(TransportError::connect(cause())),
+            FindFault::Unreachable,
+        ),
+        (
+            transport(TransportError::InvalidAddress),
+            FindFault::AddressRefused,
+        ),
+        (
+            transport(TransportError::TimestampRefused { node_time_ms: 1 }),
+            FindFault::Refused,
+        ),
+        (
+            transport(TransportError::UnexpectedResponse),
+            FindFault::Unclassified,
+        ),
+        // The errors of the restore that follows a found account.
+        (RecoveryError::DeviceIdTaken, FindFault::Unclassified),
+        (RecoveryError::GateRefused, FindFault::Unclassified),
+        (
+            RecoveryError::Profile(store_cannot_answer()),
+            FindFault::Unclassified,
+        ),
+    ] {
+        assert_eq!(lookup_failure(&error), Err(fault), "{error:?}");
     }
 }

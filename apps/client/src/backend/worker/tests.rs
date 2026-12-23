@@ -1,14 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock budget of the settings file in the worker.
+//! The worker on its own thread of the test: the way an unlocked account may
+//! go, the unlock budget it is given, and the order of what happens to a typed
+//! recovery seed.
 //!
 //! The environment of the library has no reader for its budget, so the test
 //! pins what the worker is given; the rule for the environments is stated in
 //! the doc of `base_environment`.
+//!
+//! The seeds are made by the library for these tests and belong to no account.
+//! The node is a listener on this computer that hangs up on every caller.
+
+use std::io::ErrorKind;
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use pigeon_sdk::{UnlockBudget, new_device_draft::ProfileEnvironment};
 
-use super::{Reach, Worker};
+use super::{Connector, Outlets, Reach, Way, Worker, way_of};
+use crate::backend::notices::OwnNotices;
 use crate::backend::settings::{LibrarySettings, parse};
+use crate::port::doubles::own_change;
+use crate::port::doubles::pasteboard::PastedSeedDouble;
+use crate::port::first_run::{FindFault, LowerTierChoice, SeedProblem, SeedSheet};
+use crate::port::notices::{NotRead, OwnChangeKind, OwnChanges, ThisDevice, Unread};
+use crate::port::pasted_seed::{PastedCopy, PastedSeed};
+use crate::secret::SecretText;
+
+#[test]
+fn an_unlocked_account_goes_the_way_its_read_leaves_open() {
+    let list = vec![own_change(1, &[OwnChangeKind::DeviceAdded])];
+    let state = Way::Nowhere(Unread::State);
+    let notices = Way::Nowhere(Unread::Notices);
+    for (this_device, changes, way) in [
+        (
+            Ok(ThisDevice::InAccount),
+            Ok(list.clone()),
+            Way::WithNode(list.clone()),
+        ),
+        // An unread list is no empty list: the account does not open.
+        (Ok(ThisDevice::InAccount), Err(NotRead), notices),
+        (Ok(ThisDevice::Removed), Ok(list.clone()), Way::ToRead),
+        (Ok(ThisDevice::Removed), Err(NotRead), Way::ToRead),
+        (Err(NotRead), Ok(list), state),
+        (Err(NotRead), Err(NotRead), Way::Nowhere(Unread::State)),
+    ] {
+        let read = OwnChanges {
+            this_device,
+            changes,
+        };
+        assert_eq!(way_of(&read), way, "{read:?}");
+    }
+}
 
 #[test]
 fn the_worker_keeps_the_unlock_budget_of_the_settings_file_not_the_default() {
@@ -24,12 +67,204 @@ fn the_worker_keeps_the_unlock_budget_of_the_settings_file_not_the_default() {
     let worker = Worker::new(
         runtime,
         "profile".into(),
-        "profile/profile.db".into(),
-        None,
+        Outlets::none(),
         budget,
         ProfileEnvironment::for_open,
         Reach::of_the_product(),
+        OwnNotices::default(),
     );
 
     assert_eq!(worker.unlock_budget, budget);
+}
+
+/// A worker whose accepted seeds go to `pasted_seed`.
+fn worker_over(pasted_seed: Option<Box<dyn PastedSeed>>) -> Worker<Connector> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    Worker::new(
+        runtime,
+        "profile".into(),
+        Outlets {
+            chat: None,
+            pasted_seed,
+        },
+        UnlockBudget::DEFAULT,
+        || ProfileEnvironment::for_open().without_key_store(),
+        Reach::of_the_product(),
+        OwnNotices::default(),
+    )
+}
+
+/// A new seed of the library, as a person writes it down: 16 groups, each with
+/// its check letter.
+fn new_seed() -> String {
+    let mut pending = pigeon_sdk::begin_identity().expect("a seed can be made");
+    pending
+        .expose_for_display(|text| {
+            SeedSheet::new(text).map(|sheet| {
+                sheet
+                    .groups()
+                    .map(|group| format!("{}{}", group.data, group.check))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        })
+        .expect("the first display works")
+        .expect("a sheet of 16 groups")
+}
+
+fn typed(text: &str) -> SecretText {
+    SecretText::from_field(text.to_owned())
+}
+
+/// Whether nobody called `listener` yet.
+fn nobody_called(listener: &TcpListener) -> bool {
+    listener
+        .accept()
+        .is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+}
+
+/// Runs `ask` while `listener` takes every caller and hangs up. Gives the
+/// answer and how many called.
+fn hanging_up<T>(listener: &TcpListener, ask: impl FnOnce() -> T) -> (T, usize) {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let node = scope.spawn(|| {
+            let mut callers = 0;
+            while !done.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok(_) => callers += 1,
+                    Err(_) => std::thread::sleep(Duration::from_millis(2)),
+                }
+            }
+            callers
+        });
+        let answer = ask();
+        done.store(true, Ordering::Release);
+        (answer, node.join().expect("the listener ends"))
+    })
+}
+
+/// A listener in place of a node, and its address.
+fn listener() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    listener
+        .set_nonblocking(true)
+        .expect("a listener that does not wait");
+    let port = listener.local_addr().expect("an address").port();
+    let id = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+    (listener, format!("/ip4/127.0.0.1/tcp/{port}/p2p/{id}"))
+}
+
+#[test]
+fn an_accepted_seed_goes_to_the_clipboard_port_after_the_parse_and_before_the_lookup() {
+    let pasteboard = PastedSeedDouble::default();
+    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let (listener, node) = listener();
+    let seed = new_seed();
+
+    let read = worker.read_seed(typed(&seed));
+    assert!(read.is_ok(), "the seed is not taken: {read:?}");
+    // The answer is here: the port has the typed text, once, and no node was
+    // called.
+    assert_eq!(pasteboard.seen(), [seed.as_str()]);
+    assert!(nobody_called(&listener));
+
+    let (found, callers) = hanging_up(&listener, || {
+        worker.find_account(&node, LowerTierChoice::FollowSelection)
+    });
+    assert!(callers > 0, "the node was not asked");
+    assert_eq!(found, Err(FindFault::Unreachable));
+    assert_eq!(pasteboard.seen().len(), 1);
+}
+
+#[test]
+fn a_refused_seed_never_reaches_the_clipboard_port() {
+    let pasteboard = PastedSeedDouble::default();
+    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let seed = new_seed();
+    let short = seed.chars().take(20).collect::<String>();
+    assert_eq!(worker.read_seed(typed(&short)), Err(SeedProblem::TooShort));
+    assert_eq!(pasteboard.seen().len(), 0);
+    assert!(worker.custody.restore_seed.is_none());
+    // A refusal drops the seed that was held before it.
+    assert!(worker.read_seed(typed(&seed)).is_ok());
+    assert!(worker.custody.restore_seed.is_some());
+    assert_eq!(worker.read_seed(typed(&short)), Err(SeedProblem::TooShort));
+    assert_eq!(pasteboard.seen().len(), 1);
+    assert!(worker.custody.restore_seed.is_none());
+}
+
+#[test]
+fn another_try_at_a_node_makes_no_second_clipboard_call() {
+    let pasteboard = PastedSeedDouble::default();
+    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let (listener, node) = listener();
+    assert!(worker.read_seed(typed(&new_seed())).is_ok());
+    for _ in 0..2 {
+        let (found, callers) = hanging_up(&listener, || {
+            worker.find_account(&node, LowerTierChoice::FollowSelection)
+        });
+        assert!(callers > 0, "the node was not asked");
+        assert_eq!(found, Err(FindFault::Unreachable));
+        // The seed is held for the next try.
+        assert!(worker.custody.restore_seed.is_some());
+    }
+    assert_eq!(pasteboard.seen().len(), 1);
+}
+
+#[test]
+fn a_worker_without_a_pasteboard_takes_the_seed_all_the_same() {
+    let mut worker = worker_over(None);
+    assert!(worker.read_seed(typed(&new_seed())).is_ok());
+    assert!(worker.custody.restore_seed.is_some());
+}
+
+#[test]
+fn a_lookup_without_a_seed_asks_no_node() {
+    let mut worker = worker_over(None);
+    let (listener, node) = listener();
+    assert_eq!(
+        worker.find_account(&node, LowerTierChoice::FollowSelection),
+        Err(FindFault::Unclassified)
+    );
+    assert!(nobody_called(&listener));
+}
+
+#[test]
+fn a_cancel_drops_the_seed_of_the_restore() {
+    let mut worker = worker_over(None);
+    assert!(worker.read_seed(typed(&new_seed())).is_ok());
+    worker.cancel();
+    assert!(worker.custody.restore_seed.is_none());
+}
+
+#[test]
+fn a_flow_that_starts_again_after_a_lock_finds_no_seed() {
+    // The first run asks this at its start and after every lock, also the one
+    // of a device that was removed.
+    let mut worker = worker_over(None);
+    assert!(worker.read_seed(typed(&new_seed())).is_ok());
+    let _ = worker.profile_start();
+    assert!(worker.custody.restore_seed.is_none());
+}
+
+#[test]
+fn the_screen_says_that_the_app_tries_exactly_where_a_seed_reaches_the_port() {
+    // One value: the port the worker calls is the one the words are read from.
+    for (pasteboard, copy, calls) in [
+        (Some(PastedSeedDouble::default()), PastedCopy::Tried, 1),
+        (None, PastedCopy::Left, 0),
+    ] {
+        let port = pasteboard
+            .clone()
+            .map(|double| -> Box<dyn PastedSeed> { Box::new(double) });
+        assert_eq!(PastedCopy::of(port.as_deref()), copy);
+        let mut worker = worker_over(port);
+        assert!(worker.read_seed(typed(&new_seed())).is_ok());
+        let seen = pasteboard.map_or(0, |double| double.seen().len());
+        assert_eq!(seen, calls);
+    }
 }

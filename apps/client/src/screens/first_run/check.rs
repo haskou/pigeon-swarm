@@ -9,7 +9,8 @@
 //! is sent, and "Start again with a new seed" is always there. The screen has no
 //! way back.
 //! The Escape key opens the question that stops the setup; the screen draws no
-//! button for it.
+//! button for it, so the element that hears Escape takes the focus back when the
+//! question closes. What was typed stays in the field.
 
 use dioxus::prelude::*;
 
@@ -40,7 +41,10 @@ pub fn CheckView(state: CheckNotes, generation: u64) -> Element {
         (FieldState::Ready, key::ANSWER_HELP)
     };
     rsx! {
-        EscapeScope { active: !state.asked, on_escape: move |()| flow.press(Control::CheckCancel),
+        EscapeScope {
+            active: !state.asked,
+            takes_back: true,
+            on_escape: move |()| flow.press(Control::CheckCancel),
             GateCard { width: GateWidth::Regular, inert: state.asked,
                 StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
                 GateTitle { text: words.plain(key::TITLE) }

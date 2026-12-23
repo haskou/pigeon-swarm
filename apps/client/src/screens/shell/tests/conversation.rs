@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime};
 
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
-use super::stream::OTHER_LIVE_PARTS;
 use super::variants::{
     DELIVERY_STATES, HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS,
 };
@@ -35,8 +34,9 @@ use crate::screens::shell::FixedOffset;
 use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
-    DIRECTION_CONTROLS, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
-    assert_takes_nothing_from_outside, classes_of, has_rule_for, marked_parts, rule_body,
+    DIRECTION_CONTROLS, OTHER_LIVE_PARTS, assert_name_shows_text, assert_only_user_colours,
+    assert_slot_shows_text, assert_takes_nothing_from_outside, classes_of, has_rule_for,
+    marked_parts, rule_body,
 };
 use crate::text::Language;
 use crate::text::cut::LINES_PER_PIECE;
@@ -390,7 +390,7 @@ fn chat_details_opens_the_details_of_the_contact_and_reads_only_its_profile() {
     );
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::RefreshContactProfile(key(1))]
+        [ChatCall::NextEvent, ChatCall::ContactProfile(key(1))]
     );
     assert!(
         run.html()
@@ -798,7 +798,7 @@ fn a_refused_send_says_why_on_its_row_keeps_its_text_and_offers_try_again() {
     assert!(type_and_send(&mut run, "hola"));
     let html = run.html();
     assert!(
-        html.contains("Your node cannot be reached. Try again."),
+        html.contains("A node that this message needs cannot be reached. Try again."),
         "{html}"
     );
     assert!(html.contains("hola"), "{html}");
@@ -894,11 +894,6 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
     let note = html.find("has not written back yet").expect("the note");
     let composer = html.find("class=\"composer\"").expect("the composer");
     assert!(note < composer, "{html}");
-    // The composer asks for nothing that the other one does not.
-    assert!(
-        !marked_parts(&html).contains(&say(chat_strings::HELD_CONFIRM.what)),
-        "{html}"
-    );
 }
 
 #[test]
@@ -996,7 +991,7 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
     );
     let html = Run::at(refused).html();
     assert!(
-        html.contains("Your node refused the message. Try again later."),
+        html.contains("A node did not give the answer that this message needs. Try again later."),
         "{html}"
     );
     assert!(html.contains("has not written back yet"), "{html}");
@@ -1081,6 +1076,26 @@ fn every_refusal_of_a_send_shows_its_own_words() {
             "{fault:?}: {html}"
         );
     }
+}
+
+#[test]
+fn a_send_that_the_close_of_the_account_cut_is_not_known_and_is_not_offered_again() {
+    let empty = own_messages(ada(Trust::NotVerified), &[]);
+    let cut = pending(empty, 1, "on its way", Some(SendFault::Closed));
+    let run = Run::at(cut);
+    let html = run.html();
+    assert!(html.contains("on its way"), "{html}");
+    for words in [chat::SEND_NOT_KNOWN_TITLE, chat::SEND_NOT_KNOWN_TEXT] {
+        assert!(
+            html.contains(&crate::test_probes::escaped(&say(words))),
+            "{html}"
+        );
+    }
+    for other in [chat::SENT, chat::SEND_NOT_SENT_TITLE] {
+        assert!(!html.contains(&format!(">{}<", say(other))), "{html}");
+    }
+    let retry = retry_pending_form(SendTicket::new(1));
+    assert!(!run.page.shows_id(&retry), "{html}");
 }
 
 #[test]

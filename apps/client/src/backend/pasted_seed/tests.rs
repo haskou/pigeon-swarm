@@ -7,9 +7,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use pigeon_platform::pasted_secret::PastedClear;
 use zeroize::Zeroizing;
 
-use super::{PastedSeedClear, Running, Shared, THREAD_NAME, Turn, Work};
+use super::{PastedSeedClear, Running, Shared, THREAD_NAME, Turn, Work, for_this_system};
 use crate::backend::own_thread::{no_thread, own_thread};
 use crate::port::doubles::pasteboard::PastedSeedDouble;
 use crate::port::pasted_seed::PastedSeed;
@@ -186,4 +187,13 @@ fn the_seed_is_wiped_before_another_can_be_taken() {
         assert!(states.try_recv() == Ok(Turn::Running), "{way}");
         assert!(*shared.turn() == Turn::Idle, "{way}");
     }
+}
+
+#[test]
+fn the_app_has_a_pasteboard_exactly_where_the_platform_tries_the_clear() {
+    // Made and dropped: no text goes in, so the real pasteboard is not read.
+    assert_eq!(
+        for_this_system().is_some(),
+        PastedClear::CURRENT == PastedClear::Tried
+    );
 }

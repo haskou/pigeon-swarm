@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words of the flow: every typed state has its text, in English as the
-//! screens show it, and no text is built from a value but the six that take
+//! screens show it, and no text is built from a value but the eight that take
 //! one.
 
 use super::{
@@ -8,15 +8,17 @@ use super::{
     SESSION_FAULTS,
 };
 use crate::model::first_run::strings::{
-    self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready, seed,
-    step_line, tier_notice, unlock, welcome,
+    self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready,
+    restore, seed, step_line, tier_notice, unlock, welcome,
 };
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::{different_node, group};
 use crate::port::first_run::{
-    CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, Unsendable,
+    CreateFault, FindFault, Findability, GroupPlaces, IdOrigin, MemorySize, NamesFault,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem, SessionFault,
+    Tier, Unsendable,
 };
+use crate::port::pasted_seed::PastedCopy;
 use crate::test_probes::english;
 use crate::text::first_run as keys;
 use crate::text::{Key, NoArgs};
@@ -97,6 +99,58 @@ fn only_the_step_line_the_group_and_the_memory_take_a_value() {
         texts.words(keys::check::LABEL, &check::numbered(group(16))),
         "Group 16"
     );
+    let restore::Problem::Character(place) =
+        restore::problem(&SeedProblem::Character(CHARACTER_SEVEN))
+    else {
+        panic!("the refused character has a place");
+    };
+    let place = texts
+        .words(keys::restore::CHARACTER_HELP, &place)
+        .to_string();
+    assert!(
+        place.starts_with("Character 7 of what you typed"),
+        "{place}"
+    );
+    for (groups, words) in [
+        (vec![7], "Check this group"),
+        (vec![2, 16], "Check these groups"),
+    ] {
+        let restore::Problem::Groups(count) =
+            restore::problem(&SeedProblem::Groups(GroupPlaces::new(groups)))
+        else {
+            panic!("the refused groups are counted");
+        };
+        let text = texts.words(keys::restore::GROUPS_HELP, &count).to_string();
+        assert!(text.contains(words), "{text}");
+    }
+}
+
+#[test]
+fn one_value_picks_the_line_about_a_pasted_seed() {
+    assert_eq!(
+        restore::clipboard(PastedCopy::Tried),
+        keys::restore::CLIPBOARD_HELP
+    );
+    assert_eq!(
+        restore::clipboard(PastedCopy::Left),
+        keys::restore::CLIPBOARD_HELP_MANUAL
+    );
+}
+
+#[test]
+fn every_fault_of_the_lookup_has_words_and_the_way_that_can_help_first() {
+    for (fault, another) in [
+        (FindFault::Unreachable, false),
+        (FindFault::AddressRefused, true),
+        (FindFault::Refused, false),
+        (FindFault::DeviceListMissing, true),
+        (FindFault::RecordsRefused, true),
+        (FindFault::Unclassified, false),
+    ] {
+        assert_says_something(restore::fault(fault));
+        assert_eq!(restore::another_node_first(fault), another, "{fault:?}");
+    }
+    assert_eq!(restore::fault(FindFault::RecordsRefused).tone, Tone::Danger);
 }
 
 #[test]

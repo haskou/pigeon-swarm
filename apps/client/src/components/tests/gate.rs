@@ -37,6 +37,17 @@ fn a_centred_title_has_the_centred_class() {
 }
 
 #[test]
+fn a_title_that_takes_the_focus_is_read_with_what_describes_it() {
+    let html = render(|| {
+        rsx! { GateTitle { text: msg("Locking"), focus: true, described: "why" } }
+    });
+    assert_eq!(
+        html,
+        "<h1 class=\"gate-title\" tabindex=\"-1\" autofocus=true aria-describedby=\"why\">Locking</h1>"
+    );
+}
+
+#[test]
 fn the_text_is_a_paragraph() {
     let html = render(|| rsx! { GateText { text: msg("A node stores your messages.") } });
     assert_eq!(

@@ -10,26 +10,38 @@
 //! inbox loop together: no read of the inbox comes between the record of the
 //! contact and the record of its devices.
 //!
-//! The card a contact issued itself is kept in memory for the session, for
-//! the confirm and the fetch of the profile. A contact added by name has no
-//! card: it is not confirmed and its profile is not fetched, and nothing here
-//! sends to it; the send path writes to it at the target the library makes of
-//! it.
+//! The answer of an add waits for the add of the library only ([`run`]). The
+//! confirm and the fetch of the profile ask the nodes of the card again, and a
+//! node of a contact can be silent: they come after the answer, and the UI is
+//! told to read the list again when they ended.
+//!
+//! The card is dropped with the add: the library keeps the nodes of it that
+//! answered, and makes the target of the confirm and of the fetch from the
+//! stored contact, however it was added. When a card changed the nodes of a
+//! contact that the person had already, the answer says so.
+
+use std::rc::Rc;
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
 use pigeon_sdk::{ContactCard, Handle, LocalContactName, NodeRoles, lowercase_hex};
 
 use super::super::connector;
+use super::account::Account;
 use super::calls::{
-    Confirm, base, confirm_held, fetch_name, name_of, names_of, record_confirm, roles_of,
+    Confirm, base, confirm_held, confirm_senders, fetch_once, fetch_profile, name_of, names_of,
+    record_confirm, roles_of,
 };
-use super::list::stored_username;
-use super::mapping::{add_fault, card_fault, find_fault, paste_fault, trust_read};
-use super::session::{SharedState, key_of, route_of};
+use super::list::{is_contact, stored_username};
+use super::mapping::{
+    add_card_fault, add_fault, card_fault, find_fault, nodes_changed, paste_fault, trust_read,
+};
+use super::session::{ChatSession, SharedState, key_of, route_of};
+use super::thread::Answer;
 use crate::port::chat::{
-    AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ContactLine,
-    ContactName, FindFault, Found, PasteFault, PastedCard, Route, SafetyNumber, SearchText,
+    AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent,
+    ContactLine, ContactName, FindFault, Found, PasteFault, PastedCard, Route, SafetyNumber,
+    SearchText,
 };
 
 /// The port call `own_card`.
@@ -134,19 +146,29 @@ pub(super) fn read_card(
     })
 }
 
-/// What an add works with: the handle, the roles of its node, and the gate
-/// of the inbox loop.
-struct Base {
-    handle: Handle,
-    roles: NodeRoles,
-    gate: std::rc::Rc<tokio::sync::Mutex<()>>,
+/// Who an add takes: what the person chose, as the account library gave it.
+enum Source {
+    /// An account of the last search, with the roles of the own node.
+    Found(AccountHandle, NodeRoles),
+    /// The card read last.
+    Card(ContactCard),
 }
 
-/// The base of an add, and what `pick` takes out of the session.
-fn base_with<T>(
+/// One add of the account `key`, with the calls of the library it makes.
+struct OneAdd {
+    shared: SharedState,
+    handle: Handle,
+    key: AccountKey,
+    source: Source,
+}
+
+/// The add of the account `key`, of what `pick` takes out of the session with
+/// the roles of its node.
+fn add_of(
     shared: &SharedState,
-    pick: impl FnOnce(&super::session::ChatSession) -> Option<T>,
-) -> Result<(Base, T), AddFault> {
+    key: AccountKey,
+    pick: impl FnOnce(&ChatSession, NodeRoles) -> Option<Source>,
+) -> Result<OneAdd, AddFault> {
     let state = shared.borrow();
     let session = state.session.as_ref().ok_or(AddFault::Closed)?;
     let roles = session
@@ -154,104 +176,186 @@ fn base_with<T>(
         .as_deref()
         .and_then(roles_of)
         .ok_or(AddFault::Unclassified)?;
-    let picked = pick(session).ok_or(AddFault::Gone)?;
-    let base = Base {
+    let source = pick(session, roles).ok_or(AddFault::Gone)?;
+    Ok(OneAdd {
+        shared: Rc::clone(shared),
         handle: session.handle.clone(),
-        roles,
-        gate: std::rc::Rc::clone(&session.loop_gate),
-    };
-    Ok((base, picked))
+        key,
+        source,
+    })
 }
 
 /// The port call `add_found`: the account `key` of the last search.
-pub(super) async fn add_found(shared: &SharedState, key: AccountKey) -> Result<Added, AddFault> {
-    let (base, entry) = base_with(shared, |session| {
+pub(super) async fn add_found(
+    shared: &SharedState,
+    key: AccountKey,
+    answer: Answer<Result<Added, AddFault>>,
+) {
+    let add = add_of(shared, key, |session, roles| {
         session
             .last_search
             .iter()
             .find(|entry| AccountKey::new(entry.account_id) == key)
-            .cloned()
-    })?;
-    let added = {
-        let _held = base.gate.lock().await;
-        let added = base
-            .handle
-            .add_contact_from_entry(&entry, &base.roles)
-            .await
-            .map_err(|error| add_fault(&error))?;
-        hold(shared, &base, key, &added, None).await?;
-        added
-    };
-    fetch_name(&base.handle, None).await;
-    let username = ContactName::chosen(entry.name.as_str().to_owned());
-    let route = route_of(shared, key);
-    finish(&base.handle, key, &added, Some(username), route).await
+            .map(|entry| Source::Found(entry.clone(), roles))
+    });
+    match add {
+        Ok(add) => run(shared, key, &add, answer).await,
+        Err(fault) => answer.send(Err(fault)),
+    }
 }
 
 /// The port call `add_card`: the account `key` of the last card read.
-pub(super) async fn add_card(shared: &SharedState, key: AccountKey) -> Result<Added, AddFault> {
-    let (base, card) = base_with(shared, |session| {
+pub(super) async fn add_card(
+    shared: &SharedState,
+    key: AccountKey,
+    answer: Answer<Result<Added, AddFault>>,
+) {
+    let add = add_of(shared, key, |session, _| {
         session
             .last_card
             .clone()
             .filter(|card| AccountKey::new(*card.account_bytes()) == key)
-    })?;
-    let added = {
-        let _held = base.gate.lock().await;
-        let added = base
-            .handle
-            .add_contact(&card)
-            .await
-            .map_err(|error| add_fault(&error))?;
-        hold(shared, &base, key, &added, Some(&card)).await?;
-        added
-    };
-    fetch_name(&base.handle, Some(&card)).await;
-    let route = route_of(shared, key);
-    finish(&base.handle, key, &added, None, route).await
+            .map(Source::Card)
+    });
+    match add {
+        Ok(add) => run(shared, key, &add, answer).await,
+        Err(fault) => answer.send(Err(fault)),
+    }
 }
 
-/// Keeps the contact the library just added under `key`, with the card it
-/// issued itself, and confirms its senders; the caller holds the gate. The
-/// account the library proved must be the one asked for.
-async fn hold(
-    shared: &SharedState,
-    base: &Base,
+/// The calls of the library that one add makes. [`run`] gives their order.
+trait AddCalls {
+    /// What the library says of the contact it stored.
+    type Stored;
+
+    /// The library asks the node for the records of the account and stores the
+    /// contact; the session holds it then.
+    async fn store(&self) -> Result<Self::Stored, AddFault>;
+
+    /// The answer of the add, read from the store alone.
+    async fn read(&self, stored: &Self::Stored) -> Result<Added, AddFault>;
+
+    /// The confirm of the senders of the contact, at its nodes.
+    async fn confirm(&self) -> Confirm;
+
+    /// The fetch of the profile of the contact, at its nodes.
+    async fn fetch_name(&self);
+}
+
+/// Runs the add `calls` of the account `key` and sends its `answer` as soon as
+/// the library stored the contact: no later request to a node holds it up.
+///
+/// The confirm of the senders follows under the same hold of the gate of the
+/// inbox loop, so no read of the inbox comes between the two. What it finds is
+/// recorded as the confirm on the tick records it: a failed one is tried again
+/// there. The profile is fetched last, and then the UI reads the list again.
+async fn run<A: Account, C: AddCalls>(
+    shared: &SharedState<A>,
     key: AccountKey,
-    added: &AddedContact,
-    card: Option<&ContactCard>,
-) -> Result<(), AddFault> {
-    let account = added.account_id();
-    if key_of(&account) != key {
-        return Err(AddFault::RecordsDidNotCheck);
-    }
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.accounts.hold(key, account);
-        // An add can store another username: the list is asked for it again.
-        session.usernames.remove(&key);
-        if let Some(card) = card {
-            session.cards.insert(key, card.clone());
-        }
-    }
-    let outcome = confirm_held(&base.handle, key, card).await;
+    calls: &C,
+    answer: Answer<Result<Added, AddFault>>,
+) {
+    let gate = match shared.borrow().session.as_ref() {
+        Some(session) => Rc::clone(&session.loop_gate),
+        None => return answer.send(Err(AddFault::Closed)),
+    };
+    let held = gate.lock().await;
+    let stored = match calls.store().await {
+        Ok(stored) => stored,
+        Err(fault) => return answer.send(Err(fault)),
+    };
+    answer.send(calls.read(&stored).await);
+    let outcome = calls.confirm().await;
     record_confirm(shared, key, outcome);
-    if outcome == Confirm::OtherAccount {
-        return Err(AddFault::RecordsDidNotCheck);
+    drop(held);
+    // Another account was told with the record, and its profile is not asked for.
+    if outcome != Confirm::OtherAccount {
+        calls.fetch_name().await;
+        shared.borrow().emit(ChatEvent::ContactsChanged);
     }
-    Ok(())
+}
+
+/// A contact the library stored.
+struct StoredContact {
+    /// What the library says of it.
+    added: AddedContact,
+    /// The card changed the nodes of a contact that the person had already.
+    nodes_changed: bool,
+}
+
+impl AddCalls for OneAdd {
+    type Stored = StoredContact;
+
+    /// The account the library proved must be the one asked for.
+    async fn store(&self) -> Result<StoredContact, AddFault> {
+        let (added, by_card, nodes_changed) = match &self.source {
+            // The words on changed nodes are about a card.
+            Source::Found(entry, roles) => {
+                let added = self.handle.add_contact_from_entry(entry, roles).await;
+                (added.map_err(|error| add_fault(&error))?, false, false)
+            }
+            Source::Card(card) => {
+                // Asked before the add, which makes it a contact. When the list
+                // cannot be read, a change of the nodes is told.
+                let had = is_contact(&self.shared, &self.handle, self.key)
+                    .await
+                    .unwrap_or(true);
+                let added = self.handle.add_contact(card).await;
+                let added = added.map_err(|error| add_card_fault(&error))?;
+                let nodes_changed = nodes_changed(added.kept_nodes(), had);
+                (added, true, nodes_changed)
+            }
+        };
+        let account = added.account_id();
+        if key_of(&account) != self.key {
+            return Err(AddFault::RecordsDidNotCheck);
+        }
+        if let Some(session) = self.shared.borrow_mut().session.as_mut() {
+            session.added(self.key, account, by_card);
+        }
+        Ok(StoredContact {
+            added,
+            nodes_changed,
+        })
+    }
+
+    async fn read(&self, stored: &StoredContact) -> Result<Added, AddFault> {
+        let username = match &self.source {
+            Source::Found(entry, _) => Some(ContactName::chosen(entry.name.as_str().to_owned())),
+            Source::Card(_) => None,
+        };
+        let route = route_of(&self.shared, self.key);
+        finish(&self.handle, self.key, stored, username, route).await
+    }
+
+    async fn confirm(&self) -> Confirm {
+        confirm_held(&self.shared, self.key, async |contact| {
+            confirm_senders(&self.handle, contact).await
+        })
+        .await
+    }
+
+    async fn fetch_name(&self) {
+        fetch_once(&self.shared, self.key, async |contact| {
+            fetch_profile(&self.handle, contact).await;
+        })
+        .await;
+    }
 }
 
 /// The answer of an add: the row of the contact with the name the list shows
 /// for it (the name of the user first, else the name it signed or the username
-/// it was added by), the trust the library stores now, the safety number, and
-/// how many messages of a request of the person the add deleted.
+/// it was added by), the trust the library stores now, the safety number, how
+/// many messages of a request of the person the add deleted, and whether the
+/// card changed the nodes of the contact.
 async fn finish(
     handle: &Handle,
     key: AccountKey,
-    added: &AddedContact,
+    stored: &StoredContact,
     username: Option<ContactName>,
     route: Route,
 ) -> Result<Added, AddFault> {
+    let added = &stored.added;
     let account = added.account_id();
     let number =
         SafetyNumber::from_digits(added.safety_number().digits()).ok_or(AddFault::Unclassified)?;
@@ -266,7 +370,7 @@ async fn finish(
         Some(username) => Some(username.clone()),
         None => stored_username(handle, &account).await.ok().flatten(),
     };
-    let known = name_of(handle, &account, added_by, &hex).await;
+    let known = name_of(handle, &account, added_by).await;
     // A contact held already may carry a name of the user's own: the card
     // shows the name the list shows.
     let local = handle.contact_local_name(&account).await.ok().flatten();
@@ -283,6 +387,7 @@ async fn finish(
         username,
         number,
         removed: added.request_texts_deleted(),
+        nodes_changed: stored.nodes_changed,
     })
 }
 

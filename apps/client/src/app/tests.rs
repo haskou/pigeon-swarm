@@ -15,21 +15,23 @@ use super::{
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::StartLanguage;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
-use crate::port::chat::ChatBackend;
-use crate::port::doubles::chat::{ChatCall, ChatDouble};
+use crate::port::chat::{ChatBackend, ChatEvent, LinkState};
+use crate::port::doubles::chat::{ChatCall, ChatDouble, Waits};
 use crate::port::doubles::{
-    Call, Script, ScriptedBackend, account_number, held, node_address, saved_node,
+    Call, PLANTED_FINGERPRINT, Script, ScriptedBackend, account_number, held, in_account,
+    node_address, own_change, saved_node,
 };
 use crate::port::first_run::{
     AccountNode, FirstRunBackend, ProfileStart, Tier, UnlockAnswer, Unlocked,
 };
+use crate::port::notices::{NotRead, OwnChange, OwnChangeKind, OwnChanges, ThisDevice, Unread};
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::handlers::ShellControl;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::start_refusal::RefusalNotice;
 use crate::test_probes::{
-    Page, catalogue, classes_of, english, has_rule_for, render, without_comments,
+    Page, catalogue, classes_of, english, has_rule_for, regions_of, render, without_comments,
 };
 use crate::text::{Key, Language, NoArgs};
 
@@ -299,7 +301,7 @@ fn the_root_starts_with_the_three_style_sheets() {
     let html = render(root);
     assert!(
         html.starts_with(
-            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/fonts.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div lang=\"en\"><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
+            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/fonts.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div lang=\"en\"><div class=\"app\"><div class=\"window-news for-assistive\" role=\"status\"></div><div class=\"notice-bars\"></div><div class=\"app-page\"><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
         ),
         "{html}"
     );
@@ -633,8 +635,8 @@ fn a_bad_node_address_after_the_unlock_keeps_the_node_step_and_hands_nothing_ove
     );
 }
 
-#[test]
-fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell() {
+/// The window after an unlock that went to the shell.
+fn in_the_shell() -> (Page, Rc<ScriptedBackend>, Rc<ChatDouble>) {
     let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
     page.redraw();
     assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
@@ -644,6 +646,52 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
     assert!(page.submit("node-use", &[]));
     page.redraw();
     assert!(page.html().contains("id=\"shell\""));
+    (page, backend, chat)
+}
+
+/// Presses the lock `control` and draws the page of the lock; then the account
+/// is closed, and the unlock screen must follow with its note.
+fn lock_that_ends_later(page: &mut Page, chat: &ChatDouble, control: &str) {
+    chat.rewrite(|script| script.waits = Waits::Lock);
+    assert!(page.submit(control, &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"locking\""), "{html}");
+    assert!(!html.contains(&format!("id=\"{control}\"")), "{html}");
+    assert!(!html.contains("id=\"unlock-submit\""), "{html}");
+
+    chat.end_the_lock();
+    page.redraw();
+    let html = page.html();
+    assert!(!html.contains("id=\"locking\""), "{html}");
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(html.contains("You locked Pigeon Swarm"), "{html}");
+    let calls = chat.calls();
+    let locks = calls.iter().filter(|call| **call == ChatCall::Lock);
+    assert_eq!(locks.count(), 1);
+}
+
+#[test]
+fn a_lock_that_ends_after_its_page_was_drawn_leads_from_the_shell_to_the_unlock() {
+    let (mut page, _backend, chat) = in_the_shell();
+    lock_that_ends_later(&mut page, &chat, "shell-lock");
+}
+
+#[test]
+fn a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_unlock() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(removed_device(Ok(Vec::new()))));
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+    assert!(page.submit("removed-read", &[]));
+    page.redraw();
+    lock_that_ends_later(&mut page, &chat, "removed-lock");
+}
+
+#[test]
+fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell() {
+    let (mut page, backend, chat) = in_the_shell();
     assert!(!page.html().contains("id=\"unlock-submit\""));
 
     // The row of the user menu locks the account.
@@ -671,6 +719,7 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
         script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
             account_number: account_number("0000 0000 0000 0000"),
             tier: Tier::PasswordOnly,
+            changes: Vec::new(),
             node: AccountNode::Kept(saved_node(UNLOCK_NODE)),
         }));
     });
@@ -718,7 +767,7 @@ fn the_page_of_a_refused_start_draws_over_no_backend_in_the_language_of_the_star
 #[test]
 fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock() {
     let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
-    backend.rewrite(|script| script.unlock = Ok(UnlockAnswer::Removed(held())));
+    backend.rewrite(|script| script.unlock = Ok(removed_device(Ok(Vec::new()))));
     page.redraw();
     let unlock = &[("password", "planted-launch-password")];
     assert!(page.submit("unlock-submit", unlock));
@@ -754,7 +803,7 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
 #[test]
 fn a_device_whose_state_cannot_be_read_gets_neither_app() {
     let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
-    backend.rewrite(|script| script.unlock = Ok(UnlockAnswer::StateNotRead(held())));
+    backend.rewrite(|script| script.unlock = Ok(UnlockAnswer::NotRead(held(), Unread::State)));
     page.redraw();
     assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
     page.redraw();
@@ -766,4 +815,277 @@ fn a_device_whose_state_cannot_be_read_gets_neither_app() {
     assert!(!html.contains("id=\"shell\""), "{html}");
     assert!(!html.contains("id=\"removed\""), "{html}");
     assert_eq!(chat.calls(), []);
+}
+
+/// Unlocks the account of the page with a planted password.
+fn unlock(page: &mut Page) {
+    page.redraw();
+    assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
+    page.redraw();
+}
+
+/// The account of a device that was removed from it, with its `changes`.
+fn removed_device(changes: Result<Vec<OwnChange>, NotRead>) -> UnlockAnswer {
+    UnlockAnswer::Removed {
+        account: held(),
+        changes,
+    }
+}
+
+/// An account that keeps its node, with `changes` that wait for an answer.
+fn pending(changes: Vec<OwnChange>) -> UnlockAnswer {
+    UnlockAnswer::Opened(Unlocked {
+        account_number: account_number("0000 0000 0000 0000"),
+        tier: Tier::PasswordOnly,
+        changes,
+        node: AccountNode::Kept(saved_node(UNLOCK_NODE)),
+    })
+}
+
+#[test]
+fn an_unanswered_notice_covers_the_app_and_stops_no_receive() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    let change = own_change(1, &[OwnChangeKind::DeviceAdded]);
+    backend.rewrite(|script| script.unlock = Ok(pending(vec![change])));
+    unlock(&mut page);
+    let html = page.html();
+    assert!(html.contains("id=\"notices\""), "{html}");
+    assert!(
+        html.contains("A device was added to your account"),
+        "{html}"
+    );
+    // Behind it the account is open and takes messages.
+    assert!(html.contains("id=\"shell\""), "{html}");
+    let calls = chat.calls();
+    assert!(calls.contains(&ChatCall::Start), "{calls:?}");
+    assert!(calls.contains(&ChatCall::NextEvent), "{calls:?}");
+    // "Decide later" leads to the app, with the line that a change waits.
+    assert!(page.submit("notices-later", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(!html.contains("id=\"notices\""), "{html}");
+    assert!(html.contains("waits for your answer"), "{html}");
+    assert_eq!(chat.calls(), calls);
+}
+
+/// The app is open and learns that this device was removed, with `changes` as
+/// its list: it locks, says why, and the next unlock starts nothing.
+fn assert_a_removal_locks(changes: Result<Vec<OwnChange>, NotRead>) {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(pending(Vec::new())));
+    unlock(&mut page);
+    assert!(page.html().contains("id=\"shell\""), "{}", page.html());
+    let removed = OwnChanges {
+        this_device: Ok(ThisDevice::Removed),
+        changes: changes.clone(),
+    };
+    backend.rewrite(|script| script.next_changes.push_back(Some(removed)));
+    page.redraw();
+    page.redraw();
+    let html = page.html();
+    assert_eq!(chat.calls().last(), Some(&ChatCall::Lock));
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(
+        html.contains("This device was removed from your account."),
+        "{html}"
+    );
+    assert!(!html.contains("You locked Pigeon Swarm"), "{html}");
+    // No notice stays on a locked window.
+    assert!(!html.contains("id=\"notices\""), "{html}");
+    assert!(!html.contains("for your answer"), "{html}");
+
+    let calls = chat.calls().len();
+    backend.rewrite(|script| script.unlock = Ok(removed_device(changes)));
+    unlock(&mut page);
+    // The removed device starts nothing and does not lock again.
+    assert!(page.html().contains("id=\"removed\""), "{}", page.html());
+    assert_eq!(chat.calls().len(), calls);
+}
+
+#[test]
+fn a_removal_while_the_app_is_open_locks_it_and_the_next_unlock_says_why() {
+    let removal = own_change(1, &[OwnChangeKind::ThisDeviceRemoved]);
+    assert_a_removal_locks(Ok(vec![removal]));
+}
+
+#[test]
+fn a_removal_locks_when_the_changes_cannot_be_read() {
+    assert_a_removal_locks(Err(NotRead));
+}
+
+#[test]
+fn a_removed_device_shows_its_notice_and_then_the_screens_that_read() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    let removal = own_change(1, &[OwnChangeKind::ThisDeviceRemoved]);
+    backend.rewrite(|script| script.unlock = Ok(removed_device(Ok(vec![removal]))));
+    unlock(&mut page);
+    assert!(page.html().contains("id=\"notices\""), "{}", page.html());
+    assert!(page.submit("notices-mine", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(!html.contains("id=\"notices\""), "{html}");
+    assert!(html.contains("id=\"removed\""), "{html}");
+    assert!(
+        html.contains("This device was removed from your account"),
+        "{html}"
+    );
+    assert_eq!(chat.calls(), []);
+}
+
+#[test]
+fn a_removed_device_whose_changes_cannot_be_read_opens_for_reading_and_says_so() {
+    let (mut page, backend, _) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(removed_device(Err(NotRead))));
+    unlock(&mut page);
+    let html = page.html();
+    assert!(html.contains("id=\"removed\""), "{html}");
+    let line = "There may be other changes to your devices that cannot be shown now.";
+    assert!(html.contains(line), "{html}");
+    // The new read finds them, and they come on screen.
+    let found = OwnChanges {
+        this_device: Ok(ThisDevice::Removed),
+        ..in_account(vec![own_change(1, &[OwnChangeKind::ThisDeviceRemoved])])
+    };
+    backend.rewrite(|script| script.own_changes = Some(found));
+    assert!(page.submit("notices-retry", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"notices\""), "{html}");
+    assert!(!html.contains(line), "{html}");
+}
+
+#[test]
+fn an_unlock_whose_changes_cannot_be_read_opens_nothing() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    let unread = UnlockAnswer::NotRead(held(), Unread::Notices);
+    backend.rewrite(|script| script.unlock = Ok(unread));
+    unlock(&mut page);
+    let html = page.html();
+    assert!(
+        html.contains("The changes to your devices cannot be read"),
+        "{html}"
+    );
+    assert!(!html.contains("id=\"shell\""), "{html}");
+    assert_eq!(chat.calls(), []);
+}
+
+/// The page of the lock is all there is on `page`: nothing of the notices lies
+/// over it or on it.
+#[track_caller]
+fn assert_only_the_lock(page: &Page) {
+    let html = page.html();
+    assert!(html.contains("id=\"locking\""), "{html}");
+    // Nothing is read aloud but the title, which takes the focus.
+    let regions = regions_of(&html);
+    assert_eq!(regions.window, [""], "{html}");
+    assert!(regions.copy_lines.is_empty() && regions.others.is_empty());
+    for gone in [
+        "id=\"notices\"",
+        "class=\"notice-bar\"",
+        "<form",
+        "<button",
+        PLANTED_FINGERPRINT,
+    ] {
+        assert!(!html.contains(gone), "{gone}: {html}");
+    }
+}
+
+/// The account is closed: the unlock says `title`, and one lock was asked for.
+#[track_caller]
+fn assert_one_lock_then(page: &mut Page, chat: &ChatDouble, title: &str) {
+    chat.end_the_lock();
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(html.contains(title), "{html}");
+    let calls = chat.calls();
+    let locks = calls.iter().filter(|call| **call == ChatCall::Lock);
+    assert_eq!(locks.count(), 1);
+}
+
+const REMOVED_TITLE: &str = "This device was removed from your account.";
+const LOCKED_TITLE: &str = "You locked Pigeon Swarm";
+
+/// What a read finds on a device that was removed.
+fn found_removed() -> OwnChanges {
+    OwnChanges {
+        this_device: Ok(ThisDevice::Removed),
+        ..in_account(vec![own_change(9, &[OwnChangeKind::ThisDeviceRemoved])])
+    }
+}
+
+/// The backend reports the changes `read` to the open app, and the page draws
+/// what follows.
+fn report(page: &mut Page, backend: &ScriptedBackend, read: OwnChanges) {
+    backend.rewrite(|script| script.next_changes.push_back(Some(read)));
+    page.redraw();
+    page.redraw();
+}
+
+#[test]
+fn no_change_that_waits_or_comes_is_on_the_page_of_the_lock() {
+    for removal in [false, true] {
+        let start = ProfileStart::ProfileExists { tier: None };
+        let (mut page, backend, chat) = root_over_with_chat(start);
+        let added = |number| own_change(number, &[OwnChangeKind::DeviceAdded]);
+        backend.rewrite(|script| script.unlock = Ok(pending(vec![added(1)])));
+        unlock(&mut page);
+        assert!(page.html().contains(PLANTED_FINGERPRINT));
+        assert!(page.submit("notices-later", &[]));
+        page.redraw();
+        assert!(page.html().contains("waits for your answer"));
+
+        chat.rewrite(|script| script.waits = Waits::Lock);
+        assert!(page.submit("shell-lock", &[]));
+        assert_only_the_lock(&page);
+        report(&mut page, &backend, in_account(vec![added(1), added(2)]));
+        assert_only_the_lock(&page);
+        // A removal is not said there either: only the password leads to it.
+        if removal {
+            report(&mut page, &backend, found_removed());
+            assert_only_the_lock(&page);
+            assert!(!page.html().contains("removed"), "{}", page.html());
+        }
+        let title = if removal { REMOVED_TITLE } else { LOCKED_TITLE };
+        assert_one_lock_then(&mut page, &chat, title);
+    }
+}
+
+#[test]
+fn a_removal_that_the_chats_report_takes_an_open_notice_off_the_window() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    let change = own_change(1, &[OwnChangeKind::DeviceAdded]);
+    backend.rewrite(|script| script.unlock = Ok(pending(vec![change])));
+    chat.rewrite(|script| {
+        script.waits = Waits::Lock;
+        let removal = ChatEvent::Link(LinkState::DeviceRemoved);
+        script.events.push_back(removal);
+    });
+    unlock(&mut page);
+    assert_only_the_lock(&page);
+    // The notices find the same removal.
+    report(&mut page, &backend, found_removed());
+    assert_only_the_lock(&page);
+    assert_one_lock_then(&mut page, &chat, REMOVED_TITLE);
+}
+
+#[test]
+fn a_new_read_that_ends_during_the_lock_of_a_removed_device_shows_nothing() {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| {
+        script.unlock = Ok(removed_device(Err(NotRead)));
+        script.own_changes = None;
+    });
+    chat.rewrite(|script| script.waits = Waits::Lock);
+    unlock(&mut page);
+    assert!(page.submit("notices-retry", &[]));
+    page.redraw();
+    assert_eq!(backend.calls().last(), Some(&Call::OwnChanges));
+    assert!(page.submit("removed-lock", &[]));
+    assert_only_the_lock(&page);
+    backend.rewrite(|script| script.own_changes = Some(found_removed()));
+    page.redraw();
+    page.redraw();
+    assert_only_the_lock(&page);
+    assert_one_lock_then(&mut page, &chat, LOCKED_TITLE);
 }

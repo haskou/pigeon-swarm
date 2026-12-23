@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use dioxus::html::input_data::keyboard_types::Key;
+
 use super::{Run, say};
 use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, node, unlock as text};
@@ -18,12 +20,13 @@ use crate::port::first_run::{
     AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished,
     UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
 };
+use crate::port::notices::Unread;
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::unlock::{STATUS_ID, UNLOCKING_BODY_ID};
-use crate::test_probes::{english, escaped};
-use crate::text::Language;
+use crate::test_probes::{asking_in_dialog, catalogue, english, escaped, key_press};
 use crate::text::first_run as keys;
+use crate::text::{Language, Texts};
 
 /// What the derivation needs and what is free, in a test. Not the sample
 /// figures of the design.
@@ -62,6 +65,16 @@ fn opened_session(tier: Tier) -> Session {
         .account_number_set(account_number("3MY6 0AH1 K2P9 ZZ7Q"))
 }
 
+/// Another key store answered.
+const ANOTHER_STORE: UnlockState = UnlockState::AnotherKeyStore {
+    old_store_gone: false,
+};
+
+/// The person confirmed that the old key store is gone.
+const OLD_STORE_GONE: UnlockState = UnlockState::AnotherKeyStore {
+    old_store_gone: true,
+};
+
 /// Every state of the gate.
 fn states() -> Vec<UnlockState> {
     vec![
@@ -89,6 +102,13 @@ fn states() -> Vec<UnlockState> {
         },
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
+        UnlockState::AnotherKeyStore {
+            old_store_gone: false,
+        },
+        UnlockState::AskingOldStoreGone,
+        UnlockState::AnotherKeyStore {
+            old_store_gone: true,
+        },
         UnlockState::KeyStoreAdapterFault,
         UnlockState::KeyOfAnotherBuild,
         UnlockState::KeyLost,
@@ -112,8 +132,13 @@ fn gate(tier: Option<Tier>, state: UnlockState) -> Stage {
 /// Every state of the gate the render tests of the flow walk: each state for
 /// a key file that names no level, and the form for each level.
 pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
-    // The state of this device has a card of its own, with no status region.
-    let card = [UnlockState::StateNotRead, UnlockState::ReadingState];
+    // What cannot be read has a card of its own, with no status region.
+    let card = [
+        UnlockState::NotRead(Unread::State),
+        UnlockState::ReadingAgain(Unread::State),
+        UnlockState::NotRead(Unread::Notices),
+        UnlockState::ReadingAgain(Unread::Notices),
+    ];
     let mut all: Vec<(String, Stage, Session)> = states()
         .into_iter()
         .chain(card)
@@ -172,18 +197,26 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::Opening
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
+        | UnlockState::AnotherKeyStore { .. }
+        | UnlockState::AskingOldStoreGone
         | UnlockState::KeyOfAnotherBuild
         | UnlockState::OpenElsewhere
         | UnlockState::Opened
-        | UnlockState::StateNotRead
-        | UnlockState::ReadingState
+        | UnlockState::NotRead(_)
+        | UnlockState::ReadingAgain(_)
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead => BTreeSet::new(),
     };
-    if offers_restore(state) {
+    if draws_restore(state) {
         parts.insert(say(strings::RESTORE_FROM_SEED.what));
     }
     parts
+}
+
+/// `true` for a state whose screen draws "Restore from seed": the ones that
+/// offer it, and the one behind the open question about the old key store.
+fn draws_restore(state: UnlockState) -> bool {
+    offers_restore(state) || state == UnlockState::AskingOldStoreGone
 }
 
 /// The markup of the flow on the gate.
@@ -433,10 +466,7 @@ fn draw_after_a_lock(state: UnlockState, note: LockNote) -> String {
 
 #[test]
 fn the_gate_after_a_lock_says_so_over_the_password_form() {
-    let note = LockNote {
-        draft_dropped: false,
-    };
-    let html = draw_after_a_lock(UnlockState::Form { problem: None }, note);
+    let html = draw_after_a_lock(UnlockState::Form { problem: None }, LockNote::default());
     let region = above_the_form(&html);
     assert!(region.contains("role=\"note\""), "{region}");
     assert!(
@@ -458,31 +488,40 @@ fn the_gate_after_a_lock_says_so_over_the_password_form() {
 }
 
 #[test]
-fn the_note_of_a_lock_adds_the_draft_line_only_when_a_draft_was_dropped() {
-    let state = UnlockState::Form { problem: None };
-    let with = draw_after_a_lock(
-        state,
-        LockNote {
-            draft_dropped: true,
-        },
-    );
-    let without = draw_after_a_lock(
-        state,
-        LockNote {
-            draft_dropped: false,
-        },
-    );
-    let line = say(keys::unlock::LOCKED_DRAFT);
-    assert!(
-        above_the_form(&with).contains(&line),
-        "{}",
-        above_the_form(&with)
-    );
-    assert!(
-        !above_the_form(&without).contains(&line),
-        "{}",
-        above_the_form(&without)
-    );
+fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answer() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let words = Texts::new(catalogue().0, language);
+        for row in 0..8 {
+            let note = LockNote {
+                removed: row & 4 != 0,
+                draft_dropped: row & 2 != 0,
+                send_unanswered: row & 1 != 0,
+            };
+            let gate = gate(None, UnlockState::Form { problem: None });
+            let session = Session::new().locked_set(note);
+            let script = Script::all_good();
+            let html = Run::in_language(gate, session, script, catalogue().0, language).html();
+            let region = above_the_form(&html);
+            // Every sentence the note can have, in the order it has them.
+            let mut last = 0;
+            for (key, told) in [
+                (keys::unlock::LOCKED_TITLE, !note.removed),
+                (keys::unlock::REMOVED_TITLE, note.removed),
+                (keys::unlock::LOCKED_TEXT, !note.removed),
+                (keys::unlock::REMOVED_TEXT, note.removed),
+                (keys::unlock::LOCKED_DRAFT, note.draft_dropped),
+                (keys::unlock::LOCKED_SEND, note.send_unanswered),
+            ] {
+                let line = escaped(words.plain(key).as_str());
+                let at = region.find(&line);
+                assert_eq!(at.is_some(), told, "{note:?}, {line:?}: {region}");
+                if let Some(at) = at {
+                    assert!(at > last, "{note:?}, {line:?}: {region}");
+                    last = at;
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -741,6 +780,9 @@ fn each_fault_screen_shows_its_own_words() {
     let cases = [
         (UnlockState::AllocFailed, text::ALLOC_FAILED),
         (UnlockState::KeyStoreTemporary, text::TEMPORARY),
+        (ANOTHER_STORE, text::ANOTHER_STORE),
+        (UnlockState::AskingOldStoreGone, text::ANOTHER_STORE),
+        (OLD_STORE_GONE, text::ANOTHER_STORE),
         (UnlockState::KeyStoreAdapterFault, text::ADAPTER_FAULT),
         (UnlockState::KeyOfAnotherBuild, text::ANOTHER_BUILD),
         (UnlockState::OpenElsewhere, text::OPEN_ELSEWHERE_NOTICE),
@@ -907,7 +949,7 @@ fn restore_is_on_every_state_that_offers_it() {
         let html = draw(None, state);
         assert_eq!(
             html.contains(&format!(">{}</button>", "Restore from seed")),
-            offers_restore(state),
+            draws_restore(state),
             "{state:?}"
         );
     }
@@ -1102,6 +1144,7 @@ fn after_an_unlock_with(node: AccountNode) -> Run {
     script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
         tier: Tier::SystemLogin,
+        changes: Vec::new(),
         node,
     }));
     let mut run = on_the_form(script);
@@ -1353,6 +1396,8 @@ fn a_submit_while_it_unlocks_sends_nothing() {
 fn retry_leads_back_to_the_form_without_the_backend() {
     for state in [
         UnlockState::KeyStoreTemporary,
+        ANOTHER_STORE,
+        OLD_STORE_GONE,
         UnlockState::AllocFailed,
         UnlockState::MemoryShort {
             needed: NEEDED,
@@ -1374,6 +1419,8 @@ fn retry_leads_back_to_the_form_without_the_backend() {
 fn the_controls_that_are_not_built_do_nothing() {
     let cases = [
         (UnlockState::Form { problem: None }, Control::UnlockRestore),
+        (ANOTHER_STORE, Control::UnlockRestore),
+        (OLD_STORE_GONE, Control::UnlockRestore),
         (UnlockState::KeyLost, Control::UnlockLink),
         (UnlockState::KeyStoreAdapterFault, Control::UnlockClose),
     ];
@@ -1405,6 +1452,7 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
             let mut script = answering(Ok(Unlocked {
                 account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
                 tier,
+                changes: Vec::new(),
                 node: AccountNode::None { listed: None },
             }));
             script.open_unlocked = Err(fault);
@@ -1443,6 +1491,7 @@ fn a_good_unlock_keeps_the_account_number_the_backend_read() {
     script.unlock = Ok(UnlockAnswer::Opened(Unlocked {
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
         tier: Tier::SystemLogin,
+        changes: Vec::new(),
         node: AccountNode::None { listed: None },
     }));
     let mut run = on_the_form(script);
@@ -1510,4 +1559,152 @@ fn a_damaged_account_says_so_and_asks_for_no_password() {
     assert!(html.contains(&say(text::DAMAGED.title)), "{html}");
     assert!(html.contains(&say(text::DAMAGED.text)), "{html}");
     assert!(!html.contains("type=\"password\""), "{html}");
+}
+
+// ---- another key store answered ----------------------------------------------
+
+/// The kind and the form of each button of the card in `html`, in their order.
+fn choices(html: &str) -> Vec<(&str, &str)> {
+    let card = html.split("role=\"dialog\"").next().unwrap_or_default();
+    let of = |tag: &'_ str, name: &str| -> Option<(usize, usize)> {
+        let start = tag.find(&format!("{name}=\""))? + name.len() + 2;
+        Some((start, start + tag[start..].find('"')?))
+    };
+    card.split("<button")
+        .skip(1)
+        .filter_map(|tag| {
+            let (class, form) = (of(tag, "class")?, of(tag, "form")?);
+            let kind = tag[class.0..class.1].split(' ').nth(1)?;
+            Some((kind, &tag[form.0..form.1]))
+        })
+        .collect()
+}
+
+#[test]
+fn another_key_store_suggests_retry_and_only_the_confirm_suggests_the_restore() {
+    let (retry, restore) = (Control::UnlockRetry.form(), Control::UnlockRestore.form());
+    let first = [
+        ("primary", retry),
+        ("neutral", restore),
+        ("ghost", Control::UnlockOldStoreGone.form()),
+    ];
+    let after = [("primary", restore), ("neutral", retry)];
+    let mut run = Run::at(gate(Some(Tier::SystemLogin), ANOTHER_STORE), Session::new());
+    assert_eq!(choices(&run.html()), first);
+    // Cancel, and the Escape key, leave the screen as it was.
+    assert!(run.press(Control::UnlockOldStoreGone));
+    assert_eq!(choices(&run.html())[..3], first);
+    assert!(run.press(Control::UnlockOldStoreCancel));
+    assert_eq!(choices(&run.html()), first);
+    assert!(run.press(Control::UnlockOldStoreGone));
+    run.page.send_last("keydown", key_press(Key::Escape));
+    assert_eq!(choices(&run.html()), first);
+    // The confirm turns the two round, and Retry stays.
+    assert!(run.press(Control::UnlockOldStoreGone));
+    assert!(run.press(Control::UnlockOldStoreConfirm));
+    assert_eq!(choices(&run.html()), after);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn the_screens_of_another_key_store_say_no_key_is_lost_and_ask_for_no_password() {
+    for state in [
+        ANOTHER_STORE,
+        UnlockState::AskingOldStoreGone,
+        OLD_STORE_GONE,
+    ] {
+        let html = draw(Some(Tier::SystemLogin), state);
+        assert!(html.contains(&text_of_tier(Tier::SystemLogin)), "{html}");
+        assert!(!html.contains(&say(strings::SYSTEM_LOGIN_NOTICE.title)));
+        assert!(password_form(&html).is_none(), "{html}");
+        assert!(!html.contains(&escaped(&say(keys::unlock::FORGOT))));
+        assert!(!html.contains(&say(keys::unlock::LOST_TITLE)), "{html}");
+        assert!(!html.contains(&say(keys::unlock::LINK)), "{html}");
+        let gone = state == OLD_STORE_GONE;
+        for (key, shown) in [
+            (keys::unlock::ANOTHER_STORE_RETRY_LINE, !gone),
+            (keys::unlock::ANOTHER_STORE_GONE_LINE, gone),
+        ] {
+            assert_eq!(html.contains(&escaped(&say(key))), shown, "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn after_a_lock_its_note_comes_first_and_another_key_store_has_the_next_screen_alone() {
+    let note = LockNote {
+        removed: true,
+        draft_dropped: true,
+        send_unanswered: true,
+    };
+    let of_the_lock = [
+        keys::unlock::REMOVED_TITLE,
+        keys::unlock::REMOVED_TEXT,
+        keys::unlock::LOCKED_DRAFT,
+        keys::unlock::LOCKED_SEND,
+    ];
+    let mut run = Run::with(
+        gate(None, UnlockState::Form { problem: None }),
+        Session::new().locked_set(note),
+        answering(Err(UnlockFault::AnotherKeyStore)),
+    );
+    // One notice at a time, whole: the one of the lock, or the one of the store.
+    let says_the_lock = |run: &mut Run, lock: bool| {
+        let html = run.html();
+        for key in of_the_lock {
+            assert_eq!(html.contains(&escaped(&say(key))), lock, "{key:?}: {html}");
+        }
+        for key in [text::ANOTHER_STORE.title, text::ANOTHER_STORE.text] {
+            assert_eq!(html.contains(&escaped(&say(key))), !lock, "{key:?}: {html}");
+        }
+    };
+    says_the_lock(&mut run, true);
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(run.stage(), gate(None, ANOTHER_STORE));
+    says_the_lock(&mut run, false);
+    assert!(run.press(Control::UnlockOldStoreGone));
+    says_the_lock(&mut run, false);
+    assert!(run.press(Control::UnlockOldStoreConfirm));
+    assert_eq!(run.stage(), gate(None, OLD_STORE_GONE));
+    says_the_lock(&mut run, false);
+    // No answer but an open account ends the note: the form has it again.
+    assert!(run.press(Control::UnlockRetry));
+    says_the_lock(&mut run, true);
+}
+
+#[test]
+fn the_question_about_the_old_store_has_the_focus_on_cancel_and_gives_it_back() {
+    let mut run = Run::at(gate(None, ANOTHER_STORE), Session::new());
+    assert!(run.press(Control::UnlockOldStoreGone));
+    let html = run.html();
+    let (asking, closes) = asking_in_dialog(&html);
+    assert!(closes, "{asking}");
+    for key in [
+        keys::unlock::ANOTHER_STORE_GONE_TITLE,
+        keys::unlock::ANOTHER_STORE_GONE_TEXT,
+        keys::unlock::ANOTHER_STORE_GONE_CONFIRM,
+        keys::unlock::ANOTHER_STORE_GONE_CANCEL,
+    ] {
+        assert!(html.contains(&escaped(&say(key))), "{html}");
+    }
+    // The elements that ask for the focus under the status region, which asks
+    // since the screen appeared and is not new.
+    let asking = |run: &mut Run| -> Vec<String> {
+        run.page.redraw();
+        let html = run.html();
+        html.split('<')
+            .filter(|tag| tag.contains("autofocus=true") && !tag.contains(STATUS_ID))
+            .map(|tag| tag.split('>').next().unwrap_or_default().to_owned())
+            .collect()
+    };
+    assert!(run.press(Control::UnlockOldStoreCancel));
+    let opener = asking(&mut run);
+    assert_eq!(opener.len(), 1, "{opener:?}");
+    assert!(opener[0].contains(Control::UnlockOldStoreGone.form()));
+    // After the confirm that button is gone: the line that says so has it.
+    assert!(run.press(Control::UnlockOldStoreGone));
+    assert!(run.press(Control::UnlockOldStoreConfirm));
+    let line = asking(&mut run);
+    assert_eq!(line.len(), 1, "{line:?}");
+    assert!(line[0].contains("old-store-gone") && line[0].contains("tabindex=\"-1\""));
 }

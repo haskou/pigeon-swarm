@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notice: an icon, a title and a sentence on a tinted bar.
+//! The notice: an icon, a title and a sentence on a tinted bar. A notice under
+//! a heading that says the same has no title of its own.
 //!
 //! A notice never relies on colour alone: the icon and the words carry it. It
 //! is no live region: assistive technology reads it in the order of the page.
@@ -44,28 +45,45 @@ impl NoteKind {
     }
 }
 
-/// A notice with a title and a sentence. `icon` replaces the icon of the kind;
-/// `more` is a second sentence in the same paragraph.
+/// A notice with a title, where it has one, and a sentence. `icon` replaces the
+/// icon of the kind; `more` holds the sentences after it in the same paragraph.
 #[component]
 pub fn Note(
     kind: NoteKind,
-    title: Message,
+    #[props(default)] title: Option<Message>,
     text: Message,
     #[props(default)] icon: Option<IconName>,
-    #[props(default)] more: Option<Message>,
+    #[props(default)] more: Vec<Message>,
 ) -> Element {
     rsx! {
         div { class: kind.class(), role: "note",
             Icon { name: icon.unwrap_or_else(|| kind.icon()), size: IconSize::Px17 }
             div { class: "note-words",
-                p { class: "note-title", "{title}" }
+                if let Some(title) = title {
+                    p { class: "note-title", "{title}" }
+                }
                 p { class: "note-text",
                     "{text}"
-                    if let Some(more) = more {
-                        " {more}"
+                    for sentence in more {
+                        " {sentence}"
                     }
                 }
             }
+        }
+    }
+}
+
+/// A notice of one sentence. `icon` replaces the icon of the kind.
+#[component]
+pub fn NoteLine(
+    kind: NoteKind,
+    text: Message,
+    #[props(default)] icon: Option<IconName>,
+) -> Element {
+    rsx! {
+        div { class: kind.class(), role: "note",
+            Icon { name: icon.unwrap_or_else(|| kind.icon()), size: IconSize::Px17 }
+            p { class: "note-text", "{text}" }
         }
     }
 }

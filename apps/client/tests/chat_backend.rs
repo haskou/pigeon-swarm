@@ -92,6 +92,9 @@ mod directory;
 // own.
 #[path = "../../../crates/libp2p-client/tests/support/node_process.rs"]
 mod node_process;
+#[path = "chat_backend/reached.rs"]
+mod reached;
+use reached::names_until;
 mod support;
 
 use accounts::Reached;
@@ -277,8 +280,8 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     }
     assert_eq!(own_node, [(node, NodeAnswer::Itself)]);
 
-    // The quit: the drop stops the inbox loop and the tick, stops the re-check
-    // and closes the account before it returns.
+    // The quit: the drop stops the inbox loop and the tick and closes the
+    // account, which ends the re-check, before it returns.
     drop(backends);
     assert_lock_free(dir.path());
 }
@@ -305,8 +308,16 @@ fn two_people_add_each_other_by_card_and_the_library_compares_their_number() {
     assert_eq!(ada_at_bruno.contact.trust, Trust::NotVerified);
     assert_eq!(bruno_at_ada.contact.trust, Trust::NotVerified);
     assert_eq!(ada_at_bruno.username, None);
-    assert_eq!(ada_at_bruno.contact.name.text(), "Ada Lovelace");
-    assert_eq!(bruno_at_ada.contact.name.text(), "Bruno Diaz");
+    // The answer waits for no profile, so it names nobody; the list does then.
+    let name_of = |backends: &Backends, added: &Added| {
+        assert!(!added.contact.name.is_named());
+        listed_name(backends, added.contact.account)
+    };
+    assert_eq!(
+        name_of(&bruno, &ada_at_bruno).as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert_eq!(name_of(&ada, &bruno_at_ada).as_deref(), Some("Bruno Diaz"));
 
     // Both see the same number, and the details compute it again.
     assert_eq!(ada_at_bruno.number, bruno_at_ada.number);
@@ -424,17 +435,16 @@ fn locked_and_opened_again(backends: &Backends, node: &str) -> StartReport {
     opened_on(backends, node)
 }
 
-/// Checks what `ada`, whose full username is `ada_full`, sees when she adds
-/// `cy`, whose signed name draws nothing, by the full username of `cy_name`;
-/// the card of the add.
+/// Checks what `ada`, of the account and the full username given, sees when she
+/// adds `cy`, whose signed name draws nothing, by the full username of
+/// `cy_name`; the card of the add.
 fn cy_is_added_by_full_username(
     ada: &Backends,
-    ada_full: &str,
+    (ada_key, ada_full): (AccountKey, &str),
     cy: &Backends,
-    cy_name: &str,
+    (cy_key, cy_name): (AccountKey, &str),
     node: &str,
 ) -> Added {
-    let cy_key = own_account(cy);
     // As a person pastes it: with the space and the line end around it.
     let cy_full = full_username(cy_key, cy_name);
     let added = match add_by_full_username(ada, &format!(" {cy_full}\r\n"), cy_key) {
@@ -478,13 +488,14 @@ fn cy_is_added_by_full_username(
         panic!("no full username");
     };
     assert_eq!(search(ada, &format!("{cy_name}#{ada_part}")), []);
-    let own = add_by_full_username(ada, ada_full, own_account(ada));
+    let own = add_by_full_username(ada, ada_full, ada_key);
     assert_eq!(own.err(), Some(AddFault::OwnAccount));
     assert_eq!(listed(ada), expected);
     added
 }
 
-/// The own account of `backends`.
+/// The own account of `backends`. It asks the library several times, and each
+/// question can wait for a read of the inbox to end: a test keeps the answer.
 fn own_account(backends: &Backends) -> AccountKey {
     match block_on(backends.chat.start()) {
         Ok(report) => report.me.account,
@@ -492,6 +503,8 @@ fn own_account(backends: &Backends) -> AccountKey {
     }
 }
 
+/// The refusals that one person can get alone are in
+/// `each_refusal_of_a_card_a_search_and_a_profile_is_typed_and_a_damaged_store_is_a_store_fault`.
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
 fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_typed() {
@@ -522,12 +535,34 @@ fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_type
     // Ada adds Cy by the full username, and computes the same number.
     let ada_full = full_username(one.account, &ada_name);
     let cy_key = own_account(&cy);
-    let cy_at_ada = cy_is_added_by_full_username(&ada, &ada_full, &cy, &cy_name, &node);
+    let cy_at_ada = cy_is_added_by_full_username(
+        &ada,
+        (one.account, &ada_full),
+        &cy,
+        (cy_key, &cy_name),
+        &node,
+    );
     assert_eq!(cy_at_ada.number, added.number);
 
-    // The refusals, each typed.
+    // The last search of Ada found another account.
+    assert_eq!(
+        block_on(ada.chat.add_found(cy_key)).err(),
+        Some(AddFault::Gone)
+    );
+}
+
+/// Checks the type of each refusal of a card and of a search that `ada`, whose
+/// username is `ada_name` and who holds nobody, can get alone.
+fn a_card_or_a_search_is_refused_with_its_type(ada: &Backends, ada_name: &str) {
+    // A card whose node is at an address that is not public, and is not the node
+    // Ada typed: the app refuses to dial it, says so, and holds nobody.
+    let fault = add_by_card_fault(ada, CARD);
+    assert_eq!(fault, AddFault::AddressNotPublic);
+    assert_eq!(listed(ada), []);
+
+    let ada_full = full_username(own_account(ada), ada_name);
     let padded = format!("a{ada_full}{}", " ".repeat(128));
-    let misnamed = ada_full.replacen(&ada_name, "Not A Name", 1);
+    let misnamed = ada_full.replacen(ada_name, "Not A Name", 1);
     for (bad, fault) in [
         ("Not A Name".to_owned(), FindFault::Format),
         (padded, FindFault::Format),
@@ -535,21 +570,16 @@ fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_type
         (format!("{ada_name}#abcd"), FindFault::Suffix),
         (format!("{ada_full}#"), FindFault::Suffix),
     ] {
-        let refused = block_on(cy.chat.search(&SearchText::new(bad.clone())));
+        let refused = block_on(ada.chat.search(&SearchText::new(bad.clone())));
         assert_eq!(refused, Err(fault), "{bad:?}");
     }
     let not_card = PastedCard::new("hello".to_owned());
     assert_eq!(
-        block_on(cy.chat.read_card(&not_card)),
+        block_on(ada.chat.read_card(&not_card)),
         Err(PasteFault::NotACard)
     );
-    let own = add_by_card_fault(&cy, &card_of(&cy));
+    let own = add_by_card_fault(ada, &card_of(ada));
     assert_eq!(own, AddFault::OwnAccount);
-    // The last search of Ada found another account.
-    assert_eq!(
-        block_on(ada.chat.add_found(cy_key)).err(),
-        Some(AddFault::Gone)
-    );
 }
 
 /// `backends` reads the pasted `card` and its add is refused; the fault.
@@ -622,7 +652,7 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     assert_eq!(listed(&ada), []);
     // Cy by the card he issued: confirmed, and a message can go to him.
     let cy_key = add_by_card(&ada, &card_of(&cy)).contact.account;
-    // Bruno by name: held with no card he issued, so not confirmed and paused.
+    // Bruno by name.
     let bruno_key = add_by_name(&ada, &bruno_name);
     let mut rows = listed(&ada);
     rows.sort_by_key(|row| row.0.bytes().to_owned());
@@ -632,9 +662,10 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     ];
     expected.sort_by_key(|row| row.0.bytes().to_owned());
     assert_eq!(rows, expected);
-    // Bruno's profile is not fetched with no target: the row shows the
-    // username Ada found him by, never his account in hex.
-    assert_eq!(listed_name(&ada, bruno_key), Some(bruno_name.clone()));
+    // The row shows the username Ada found him by until his profile was read,
+    // and never his account number.
+    let before = names_until(&ada, bruno_key, "Bruno Diaz");
+    assert!(before.iter().all(|name| *name == bruno_name), "{before:?}");
     assert_eq!(listed_name(&ada, cy_key).as_deref(), Some("Cy Young"));
     // Cy's card again: still one row for him.
     let _again = add_by_card(&ada, &card_of(&cy));
@@ -889,10 +920,10 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
 
-    // Bruno holds Ada by name: no card she issued, so the library makes the
-    // target and the message goes through her introduction queue, never to a
-    // mailbox node nobody named.
+    // Bruno holds Ada by name: no card names a node of hers, so the message goes
+    // through her introduction queue, never to a mailbox node nobody named.
     let ada_key = add_by_name(&bruno, &ada_name);
+    names_until(&bruno, ada_key, "Ada Lovelace");
     assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
     let sent = match block_on(
         bruno
@@ -918,10 +949,10 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     );
     // A request that nobody answered yet can still change.
     assert!(told_of(&bruno, ada_key, sent.row).open);
-    // Its chat has the username Ada was found by, the one name Bruno knows.
+    // Its chat has the name Ada chose, as the list has.
     let state = state_of(&sent);
-    let (_, _, direction, text, _) = own_chat(ada_key, &ada_name, "before the card");
-    assert_eq!(chats(&bruno), [(ada_key, ada_name, direction, text, state)]);
+    let (_, name, direction, text, _) = own_chat(ada_key, "Ada Lovelace", "before the card");
+    assert_eq!(chats(&bruno), [(ada_key, name, direction, text, state)]);
     // With its history deleted the contact has no chat and stays a contact.
     assert_eq!(block_on(bruno.chat.delete_history(ada_key)), Ok(()));
     assert_eq!(chats(&bruno), []);
@@ -1274,7 +1305,7 @@ fn a_removed_device_still_reads(
     let password = SecretText::from_field(PASSWORD.to_owned());
     let unlocked = block_on(device.first_run.unlock(password, UnlockPolicy::Checked));
     assert!(
-        matches!(unlocked, Ok(UnlockAnswer::Removed(_))),
+        matches!(unlocked, Ok(UnlockAnswer::Removed { .. })),
         "{unlocked:?}"
     );
     assert_eq!(
@@ -2058,7 +2089,8 @@ fn the_scan_finds_a_planted_text_and_a_long_hex_run_and_passes_a_clean_log() {
 /// Words that the people of these tests write and are called by.
 const MESSAGE: &str = "plantedmessage-7f3c1d-never-in-a-log";
 const REPLY: &str = "plantedreply-91ab44-never-in-a-log";
-/// A full username and a card text that nobody of these tests has.
+/// A full username and a card text that nobody of these tests has. The one node
+/// of the card is at `10.0.0.1`, with an id that no node has.
 const FULL_USERNAME: &str = "plantedname#K7Q2-M9XD-3F6T-HW48";
 const CARD: &str = "PIGEON://CARD/080G2081040G2081040G2081040G2081040G2081040G2081040G20806420M0000430Z8D50CK0090804920081040G2081040G2081040G2081040G2081040G2081040G2081";
 const ADA: &str = "Plantedada Lovelace";
@@ -2171,10 +2203,10 @@ fn a_person_publishes_the_own_profile_and_a_contact_reads_it_with_no_picture_byt
     assert_eq!(saved.bio.text(), "Analytical engines.\nTea.");
     assert_eq!(block_on(ada.chat.own_profile()), Ok(Some(saved.clone())));
 
-    // A contact added by card reads the profile at the nodes of the card.
+    // A contact added by card has the profile read at its nodes.
     let ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
     let ada_key = ada_at_bruno.contact.account;
-    let seen = block_on(bruno.chat.refresh_contact_profile(ada_key))
+    let seen = block_on(bruno.chat.contact_profile(ada_key))
         .expect("the profile of the contact is read")
         .expect("the contact published one");
     assert_eq!(seen.name.text(), "Ada King");
@@ -2191,9 +2223,11 @@ fn a_person_publishes_the_own_profile_and_a_contact_reads_it_with_no_picture_byt
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn a_bio_over_the_limit_is_refused_and_a_damaged_store_is_a_store_fault() {
+fn each_refusal_of_a_card_a_search_and_a_profile_is_typed_and_a_damaged_store_is_a_store_fault() {
     let node = node_address();
-    let (dir, ada, _) = opened(&node, "Ada Lovelace");
+    let (dir, ada, ada_name) = opened(&node, "Ada Lovelace");
+    a_card_or_a_search_is_refused_with_its_type(&ada, &ada_name);
+
     let with_bio = |bio: String| ProfileEntry {
         name: DisplayName::typed("Ada King".to_owned()),
         bio: BioText::typed(bio),

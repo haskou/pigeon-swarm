@@ -2,7 +2,7 @@
 //! The link to the node: the open of the account, a retry after it failed, by
 //! the person or by the runtime itself, and the changes the inbox loop reports.
 
-use super::{Refusal, Shell, ShellEffect, Step, requests};
+use super::{Refusal, Shell, ShellEffect, Step, lock, requests};
 use crate::port::chat::{LinkState, StartFault, StartReport};
 
 /// The link to the node, as the shell shows it.
@@ -62,7 +62,7 @@ pub(super) fn retry(shell: &Shell) -> Step {
     }
 }
 
-/// The answer of `start`.
+/// The answer of `start`. An account whose device was removed is locked.
 pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) -> Step {
     match shell.link {
         Link::Opening => {}
@@ -76,6 +76,7 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
             // The report holds no message requests.
             requests::due_after(next.with_report(Ok(report.contacts), report.chats))
         }
+        Err(StartFault::DeviceRemoved) => lock::removed(shell),
         Err(fault) => {
             next.link = Link::OpenFailed(fault);
             (next, ShellEffect::None)
@@ -85,8 +86,11 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
 
 /// The runtime opened the account by itself after its node was away, or found
 /// that it cannot. A press of "Try again" may wait for its answer: that one
-/// says why it failed.
+/// says why it failed. An account whose device was removed is locked.
 pub(super) fn opened(shell: &Shell, answer: Result<(), StartFault>) -> Step {
+    if answer == Err(StartFault::DeviceRemoved) {
+        return Ok(lock::removed(shell));
+    }
     let link = match (shell.link, answer) {
         (Link::OpenFailed(fault), answer) if can_retry(fault) => {
             answer.map_or_else(Link::OpenFailed, |()| Link::Open(LinkState::Connected))
@@ -115,8 +119,12 @@ pub(super) fn opened(shell: &Shell, answer: Result<(), StartFault>) -> Step {
     })
 }
 
-/// The inbox loop reports the link. Only an open account has one.
+/// The inbox loop reports the link. Only an open account has one. That this
+/// device was removed is taken in every state: it locks the app.
 pub(super) fn changed(shell: &Shell, state: LinkState) -> Step {
+    if state == LinkState::DeviceRemoved {
+        return Ok(lock::removed(shell));
+    }
     match shell.link {
         Link::Open(_) => Ok((
             Shell {

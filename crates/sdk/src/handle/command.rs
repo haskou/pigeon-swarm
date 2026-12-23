@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use pigeon_core::history::retention::RetentionSetting;
+use pigeon_crypto::handle::name::HandleName;
 use tokio::sync::oneshot;
 
 use super::{
@@ -138,6 +139,7 @@ commands! {
         DeleteContact { account: AccountId } -> (),
         SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
         ContactLocalName { account: AccountId } -> Option<LocalContactName>,
+        ContactUsername { account: AccountId } -> Option<HandleName>,
         ContactList {
             cursor: Option<ContactListCursor>,
             size: ContactListPageSize,
@@ -245,6 +247,7 @@ impl Command {
             | Self::DeleteContact { .. }
             | Self::SetContactLocalName { .. }
             | Self::ContactLocalName { .. }
+            | Self::ContactUsername { .. }
             | Self::ContactList { .. }
             | Self::Conversations { .. }
             | Self::MessageRequests { .. }

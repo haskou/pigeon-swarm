@@ -20,12 +20,11 @@ use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::IconName;
-use crate::components::marker::MarkerKind;
 use crate::components::texts::texts;
 use crate::model::shell::DevicesPage;
 use crate::model::shell::devices::{RemoveOffer, protection_of, remove_offer};
 use crate::model::shell::strings::account::{devices_fault, protection_chip, state_chip};
-use crate::model::shell::strings::{DEVICE_LINKED_NOTICE, LINK_DEVICE, REMOVE_DEVICE};
+use crate::model::shell::strings::{LINK_DEVICE, REMOVE_DEVICE};
 use crate::port::devices::DeviceRow;
 use crate::port::first_run::Tier;
 use crate::screens::first_run::ready::spoken;
@@ -43,8 +42,6 @@ pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
     let words = texts();
     rsx! {
         p { class: "settings-card-text", "{words.plain(key::INTRO)}" }
-        // Not built yet: the notice that a new device was linked.
-        Unbuilt { part: DEVICE_LINKED_NOTICE, kind: MarkerKind::Panel }
         div { class: "device-actions",
             // Not built yet: link a device.
             Unbuilt { part: LINK_DEVICE, anchor: LINK_MARKER }

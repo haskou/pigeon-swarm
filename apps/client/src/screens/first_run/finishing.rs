@@ -28,17 +28,20 @@ use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
 use crate::components::note::{Note, NoteKind};
+use crate::components::seed_line::SeedLine;
 use crate::components::texts::texts;
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
 use crate::model::first_run::{Finishing, NodeForm};
 use crate::model::node_copy::NodeCopy;
 use crate::port::first_run::{CreateFault, NodeAddress, PublishFault, SessionFault, Unsendable};
+use crate::screens::notices::NoticeControl;
 use crate::text::UserText;
 use crate::text::common::words as common;
 use crate::text::first_run::{
     check, finishing as key, node, not_finished, not_publishable, protect, ready, steps, unlock,
 };
+use crate::text::notices::seed;
 use crate::text::{Key, NoArgs};
 
 /// The screen while the backend works: what it does, and no control.
@@ -250,8 +253,6 @@ fn SendingAgain(sentence: Key<NoArgs>) -> Element {
 fn CannotBeSent(why: Unsendable, node: NodeAddress) -> Element {
     let words = texts();
     let notice = notices::unsendable(why);
-    let warning =
-        (why == Unsendable::DeviceRemoved).then(|| words.plain(not_publishable::REMOVED_WARNING));
     rsx! {
         GateCard { width: GateWidth::Regular,
             GateTitle { text: words.plain(not_publishable::TITLE) }
@@ -260,7 +261,13 @@ fn CannotBeSent(why: Unsendable, node: NodeAddress) -> Element {
                 kind: NoteKind::Danger,
                 title: words.plain(notice.title),
                 text: words.plain(notice.text),
-                more: warning,
+            }
+            if why == Unsendable::DeviceRemoved {
+                SeedLine {
+                    text: words.plain(seed::LINE),
+                    link: words.plain(seed::HELP_LINK),
+                    form: NoticeControl::Guide.form(),
+                }
             }
             NoticeBox { notice: notices::KEEP_THE_SEED }
             Footer {

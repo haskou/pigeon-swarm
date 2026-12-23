@@ -12,15 +12,6 @@ use crate::text::history::full;
 use crate::text::shell::{chat, not_built, notice};
 use crate::text::{Key, NoArgs};
 
-/// Confirming a contact held by username.
-pub const HELD_CONFIRM: NotBuilt = NotBuilt {
-    what: not_built::HELD_CONFIRM,
-};
-/// The profile of a contact held by username.
-pub const HELD_PROFILE: NotBuilt = NotBuilt {
-    what: not_built::HELD_PROFILE,
-};
-
 /// "Delivered": the device of the contact confirmed the message, which the app
 /// does not show yet.
 pub const DELIVERED: NotBuilt = NotBuilt {

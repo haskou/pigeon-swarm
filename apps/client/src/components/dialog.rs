@@ -12,15 +12,19 @@
 //!   seed uses it, so the seed cannot be read or captured from the dialog.
 //! - The screen behind a dialog is inert (the screen sets the `inert`
 //!   attribute on the layer behind, with [`inert`]): nothing in it takes the
-//!   focus or a press, so Tab stays in the dialog. The screen gives the safe
-//!   button of the foot `autofocus`; it takes the focus when the dialog
-//!   appears. Nothing is confirmed by a timer.
+//!   focus or a press, so Tab reaches nothing behind the dialog. After the last
+//!   control it leaves the page for one press, as it does in a browser, and
+//!   comes back into the dialog. The screen gives the safe button of the foot
+//!   `autofocus`, and the page script gives the focus to it when the dialog
+//!   appears: an engine may obey that attribute only once in the life of a
+//!   page. Nothing is confirmed by a timer.
 //! - A screen whose cancel control opens a dialog hears Escape before any
 //!   dialog is open through [`EscapeScope`], the only other key listener of the
 //!   client. It sits beside the dialog, never around it.
 //! - When a dialog closes, the control that opened it is drawn again as a new
-//!   element with `autofocus`, and takes the focus back ([`Opener`],
-//!   [`use_focus_return`]). No focus, blur or mounted listener is needed.
+//!   element with `autofocus`, and the page script gives it the focus back
+//!   ([`Opener`], [`use_focus_return`]). No focus, blur or mounted listener is
+//!   needed.
 
 use dioxus::prelude::*;
 
@@ -61,6 +65,11 @@ const TITLE_ID: &str = "dialog-title";
 /// - `focus_close`: the cross of the head takes the focus. Only a dialog with
 ///   no safe action in its foot sets it; every other dialog asks for the
 ///   focus on the safe action of its foot.
+/// - `step`: the number of the state the dialog draws. A dialog with a control
+///   that goes off, or away, when it is pressed gives another number after
+///   that press: the engine takes the focus from such a control, and a key
+///   press outside the dialog reaches no listener. The title takes the focus
+///   at each change of the number, except from a field in use.
 /// - `children`: the body, as paragraphs.
 /// - `actions`: the buttons of the foot.
 #[component]
@@ -70,13 +79,23 @@ pub fn Dialog(
     dismiss: &'static str,
     on_escape: Callback<()>,
     #[props(default)] focus_close: bool,
+    #[props(default)] step: u8,
     actions: Element,
     children: Element,
 ) -> Element {
     let close = texts().plain(controls::CLOSE);
+    let mut drawn = use_hook(|| CopyValue::new((step, 0_u32)));
+    let (last, mut changes) = *drawn.peek();
+    if last != step {
+        changes += 1;
+        drawn.set((step, changes));
+    }
     rsx! {
         div {
             class: backdrop.class(),
+            // A press on plain text of the dialog puts the focus here, so the
+            // listener under it still hears Escape.
+            tabindex: "-1",
             // The key listener of the dialog. Only Escape reaches it.
             onkeydown: move |event: KeyboardEvent| {
                 if event.key() == Key::Escape {
@@ -96,7 +115,18 @@ pub fn Dialog(
                 "aria-modal": "true",
                 "aria-labelledby": TITLE_ID,
                 header { class: "dialog-head",
-                    h2 { class: "dialog-title", id: TITLE_ID, "{title}" }
+                    // A new element at each step, so the page script gives it
+                    // the focus.
+                    for key in [changes] {
+                        h2 {
+                            key: "{key}",
+                            class: "dialog-title",
+                            id: TITLE_ID,
+                            tabindex: (changes > 0).then_some("-1"),
+                            autofocus: changes > 0,
+                            "{title}"
+                        }
+                    }
                     button {
                         class: "icon-button",
                         r#type: "submit",
@@ -123,20 +153,29 @@ pub const fn inert(open: bool) -> Option<&'static str> {
 }
 
 /// The Escape scope of a screen with no dialog open: one wrapper around the
-/// screen card that takes the focus when it is drawn (`tabindex` -1 and
-/// `autofocus`), so a key press has a place to land inside the page, and whose
-/// key listener reads Escape and nothing else of the event. `on_escape` is the
-/// press of the screen's own cancel control. A dialog is never inside the
-/// scope: it is drawn beside it, so its own Escape is heard once, by the
-/// dialog. While `active` is `false` (a dialog is open over the screen) the
-/// scope answers nothing.
+/// screen card that gets the focus when it is drawn (`tabindex` -1 and
+/// `autofocus`, which the page script answers), so a key press has a place to
+/// land inside the page, and whose key listener reads Escape and nothing else
+/// of the event. `on_escape` is the press of the screen's own cancel control. A
+/// dialog is never inside the scope: it is drawn beside it, so its own Escape is
+/// heard once, by the dialog. While `active` is `false` (a dialog is open over
+/// the screen) the scope answers nothing.
+///
+/// `takes_back`: the screen has no button that opens its question, so the scope
+/// takes the focus back when the question closes: it asks for the focus only
+/// while it is active.
 #[component]
-pub fn EscapeScope(active: bool, on_escape: Callback<()>, children: Element) -> Element {
+pub fn EscapeScope(
+    active: bool,
+    #[props(default)] takes_back: bool,
+    on_escape: Callback<()>,
+    children: Element,
+) -> Element {
     rsx! {
         div {
             class: "escape-scope",
             tabindex: "-1",
-            autofocus: true,
+            autofocus: active || !takes_back,
             onkeydown: move |event: KeyboardEvent| {
                 if active && event.key() == Key::Escape {
                     on_escape.call(());
@@ -189,6 +228,11 @@ impl FocusReturn {
     /// The press of the control whose form is `form`. A press after a close
     /// ends the return: the control is not asked to take the focus again.
     pub fn pressed(mut self, form: Option<&'static str>) {
+        // A press inside a dialog opens no dialog of the screen, so a dialog
+        // that follows it gives the focus back to the control behind both.
+        if self.seen.peek().open {
+            return;
+        }
         self.pressed.set(form);
         if self.seen.peek().returns.is_some() {
             self.seen.write().returns = None;
@@ -239,7 +283,8 @@ pub struct Return {
     /// closed.
     pub autofocus: bool,
     /// The key of the element: it changes at each close, so the page inserts
-    /// the control again, and `autofocus` acts on an insertion only.
+    /// the control again: the page script gives the focus to an element that
+    /// newly has `autofocus`, and a new element does.
     pub key: u32,
 }
 

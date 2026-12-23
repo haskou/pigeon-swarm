@@ -15,6 +15,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
+use super::parts::LockWhile;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -77,7 +78,9 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::AliasCancel),
+            step: u8::from(busy),
             actions: rsx! {
+                LockWhile { waiting: busy }
                 ActionButton {
                     form: cancel,
                     kind: ButtonKind::Ghost,

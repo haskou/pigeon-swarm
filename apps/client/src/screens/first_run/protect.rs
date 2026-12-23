@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Protect this device: the password of the new profile, typed twice.
+//! Protect this device: the password of the new profile, typed twice. The
+//! restore of an account shows the same screen with no line of the setup steps,
+//! which count those of a new account.
 //!
 //! The two fields are secret fields in one form. Nothing is heard while the
 //! person types: the form is read once, when it is submitted, and then
@@ -23,7 +25,7 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::protect::{self as notices, Placed};
 use crate::model::first_run::strings::{self, SetupStep};
-use crate::model::first_run::{Protect, ProtectNotice};
+use crate::model::first_run::{Protect, ProtectNotice, Setup};
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
 use crate::text::first_run::{protect as key, steps, unlock as unlock_key};
@@ -78,7 +80,12 @@ const fn field_state(busy: bool, refused: bool) -> FieldState {
 /// protection the device offered when the step opened: the chip shows it, and
 /// no chip is drawn while it is not known.
 #[component]
-pub fn ProtectView(state: Protect, generation: u64, offered: Option<Tier>) -> Element {
+pub fn ProtectView(
+    state: Protect,
+    generation: u64,
+    offered: Option<Tier>,
+    setup: Setup,
+) -> Element {
     let flow = use_context::<Flow>();
     let words = texts();
     let (notice, show_password, show_repeat, dialog, lower, busy) = match state {
@@ -128,7 +135,9 @@ pub fn ProtectView(state: Protect, generation: u64, offered: Option<Tier>) -> El
     };
     rsx! {
         GateCard { width: GateWidth::Regular, inert: dialog,
-            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Protect)) }
+            if setup == Setup::NewAccount {
+                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Protect)) }
+            }
             GateTitle { text: words.plain(key::TITLE) }
             if let Some((kind, label, icon)) = offered.map(|tier| level(&words, tier)) {
                 div { class: "level",

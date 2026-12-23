@@ -42,6 +42,7 @@ use dioxus::core::Mutation;
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
+use super::card_column::CopyKeys;
 use super::handlers::ShellControl;
 use super::{ChatHandle, NowHandle, OffsetHandle, ShellView};
 use crate::app::{ASSETS, STYLESHEET_PATH};
@@ -54,6 +55,7 @@ use crate::port::chat::{
 };
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, own_name};
 use crate::port::first_run::Tier;
+use crate::screens::notices::tests::UnderNews;
 use crate::test_probes::{Page, english, user, without_comments};
 use crate::text::{Catalogue, Key, Language, NoArgs, Part};
 
@@ -166,6 +168,36 @@ impl Run {
         catalogue: Rc<Catalogue>,
         language: Language,
     ) -> Self {
+        Self::drawn(start, script, tier, offset, catalogue, language, false)
+    }
+
+    /// The shell at `start` in `language`, in the window where a change of the
+    /// own devices just came.
+    fn under_news(start: Shell, language: Language) -> Self {
+        let catalogue = crate::test_probes::catalogue().0;
+        let tier = Some(Tier::SystemLogin);
+        Self::drawn(
+            start,
+            held(),
+            tier,
+            UtcOffset::UTC,
+            catalogue,
+            language,
+            true,
+        )
+    }
+
+    /// The page of every way above. `under_news`: in the window, where a change
+    /// just came.
+    fn drawn(
+        start: Shell,
+        script: ChatScript,
+        tier: Option<Tier>,
+        offset: UtcOffset,
+        catalogue: Rc<Catalogue>,
+        language: Language,
+        under_news: bool,
+    ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
         let locked = Rc::new(RefCell::new(Vec::new()));
@@ -178,6 +210,7 @@ impl Run {
                 use_context_provider(|| ChatHandle(port));
                 use_context_provider(|| OffsetHandle::fixed(offset));
                 use_context_provider(|| NowHandle(now));
+                use_context_provider(|| CopyKeys::Control);
                 let shell = use_signal(|| start.clone());
                 held.set(Some(shell));
                 seen.replace(shell.read().clone());
@@ -185,8 +218,13 @@ impl Run {
                     let locked = Rc::clone(&locked);
                     Callback::new(move |note| locked.borrow_mut().push(note))
                 };
-                rsx! {
+                let view = rsx! {
                     ShellView { shell, tier, on_locked }
+                };
+                if under_news {
+                    rsx! { UnderNews { {view} } }
+                } else {
+                    view
                 }
             }
         });

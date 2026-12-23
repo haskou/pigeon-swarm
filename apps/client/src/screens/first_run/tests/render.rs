@@ -17,8 +17,8 @@ use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodePhase,
-    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory,
-    SeedShown, Session, Stage, Welcome,
+    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Restore, Reveal, SeedGate,
+    SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
 use crate::port::doubles::{
     PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
@@ -286,7 +286,7 @@ fn welcome_says_why_the_folder_cannot_take_a_new_account() {
 // ---- I already have an account ---------------------------------------------------
 
 #[test]
-fn existing_account_shows_the_two_ways_as_not_built() {
+fn existing_account_offers_the_seed_and_shows_the_link_as_not_built() {
     let html = draw(Stage::ExistingAccount, Session::new());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(
@@ -297,25 +297,23 @@ fn existing_account_shows_the_two_ways_as_not_built() {
         html.contains(&body("Choose how to bring your account here.")),
         "{html}"
     );
-    for (form, marker, row_title, row_text, part) in [
+    for (form, state, row_title, row_text) in [
         (
             "existing-link",
-            "existing-link-marker",
+            " aria-disabled=\"true\" aria-describedby=\"existing-link-marker\"",
             "Link with another device",
             "Scan a code with a device where you are already signed in. Nothing to type.",
-            strings::LINK_DEVICE,
         ),
         (
             "existing-restore",
-            "existing-restore-marker",
+            "",
             "Restore with your recovery seed",
             "Use the 16 groups you wrote down when you made your account, with or without the check letters. Choose this if you no longer have another device.",
-            strings::RESTORE_FROM_SEED,
         ),
     ] {
         assert!(
             html.contains(&format!(
-                "<button type=\"submit\" class=\"choice-row\" form=\"{form}\" aria-disabled=\"true\" aria-describedby=\"{marker}\">"
+                "<button type=\"submit\" class=\"choice-row\" form=\"{form}\"{state}>"
             )),
             "{html}"
         );
@@ -325,14 +323,14 @@ fn existing_account_shows_the_two_ways_as_not_built() {
             )),
             "{html}"
         );
-        assert!(
-            html.contains(&format!(
-                "</button><span class=\"todo-marker\" id=\"{marker}\" role=\"note\""
-            )),
-            "{html}"
-        );
-        assert_marker(&html, part);
     }
+    assert!(
+        html.contains(
+            "</button><span class=\"todo-marker\" id=\"existing-link-marker\" role=\"note\""
+        ),
+        "{html}"
+    );
+    assert_marker(&html, strings::LINK_DEVICE);
     assert!(
         html.contains(&action("ghost", Control::ExistingBack, "Back")),
         "{html}"
@@ -345,10 +343,7 @@ fn existing_account_shows_the_two_ways_as_not_built() {
             Control::ExistingRestore
         ])
     );
-    assert_eq!(
-        marked_parts(&html),
-        parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED])
-    );
+    assert_eq!(marked_parts(&html), parts_of(&[strings::LINK_DEVICE]));
     assert!(!html.contains("step-line"), "{html}");
     assert!(!html.contains("<input"), "{html}");
 }
@@ -939,7 +934,10 @@ fn protect_shows_a_field_only_when_the_person_asked() {
 #[test]
 fn protect_asks_before_it_lowers_the_protection() {
     let html = draw(protect_without_key_store(true), with_node());
-    assert!(html.contains("<div class=\"dialog-layer\">"), "{html}");
+    assert!(
+        html.contains("<div class=\"dialog-layer\" tabindex=\"-1\">"),
+        "{html}"
+    );
     assert!(!html.contains("dialog-layer opaque"), "{html}");
     assert!(
         html.contains(&format!(
@@ -1099,7 +1097,7 @@ fn the_gate_says_why_no_seed_was_shown() {
 /// Checks the question that stops the setup, with the forms of its answers.
 fn assert_stop_question(html: &str, keep: Control, stop: Control) {
     assert!(
-        html.contains("<div class=\"dialog-layer opaque\">"),
+        html.contains("<div class=\"dialog-layer opaque\" tabindex=\"-1\">"),
         "{html}"
     );
     assert!(
@@ -1565,7 +1563,10 @@ fn a_failed_creation_asks_before_it_lowers_the_protection() {
         create_failed(CreateFault::KeyStoreTemporary, true),
         with_node(),
     );
-    assert!(html.contains("<div class=\"dialog-layer\">"), "{html}");
+    assert!(
+        html.contains("<div class=\"dialog-layer\" tabindex=\"-1\">"),
+        "{html}"
+    );
     assert!(html.contains("Use password only?"), "{html}");
     assert!(html.contains("No hardware or system key store. Your data depends on your password alone. Use a long password."), "{html}");
     assert!(
@@ -1868,7 +1869,7 @@ fn a_send_under_way_says_what_it_does_and_offers_nothing() {
 
 #[test]
 fn an_account_that_cannot_be_sent_again_offers_no_send_and_says_why() {
-    let warning = say(crate::text::first_run::not_publishable::REMOVED_WARNING);
+    let warning = say(crate::text::notices::seed::LINE);
     for why in UNSENDABLE {
         let html = draw(unsendable(why), created(Tier::SystemLogin));
         assert!(html.contains(NODE), "{why:?}: {html}");
@@ -1881,6 +1882,10 @@ fn an_account_that_cannot_be_sent_again_offers_no_send_and_says_why() {
             why == Unsendable::DeviceRemoved,
             "{why:?}: {html}"
         );
+        // Its link opens the guide, which the window holds.
+        let link = html.contains("form=\"notices-guide\"")
+            && html.contains(&say(crate::text::notices::seed::HELP_LINK));
+        assert_eq!(link, why == Unsendable::DeviceRemoved, "{why:?}: {html}");
         assert_notice(&html, strings::finishing::KEEP_THE_SEED);
         assert!(
             !html.contains(&say(crate::text::first_run::not_publishable::LATER_TEXT)),
@@ -2349,6 +2354,7 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
             | Stage::CheckNotes(_)
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
+            | Stage::Restore(_)
             | Stage::Names(_) => false,
         };
         assert_eq!(
@@ -2386,6 +2392,7 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
+            | Stage::Restore(_)
             | Stage::Ready(_) => session.tier() == Some(Tier::PasswordOnly),
         };
         let html = draw(stage, session.clone());
@@ -2711,7 +2718,8 @@ fn every_marker_of_a_state_names_its_part() {
         let html = draw(stage.clone(), session);
         let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
-            Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED]),
+            Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE]),
+            Stage::Restore(Restore::Found { .. }) => parts_of(&[strings::RESTORE_FROM_SEED]),
             // The node that answered is shown, not asked for: no part of the
             // search for nodes is on that screen.
             Stage::Node(step)
@@ -2754,6 +2762,7 @@ fn every_marker_of_a_state_names_its_part() {
             | Stage::CheckNotes(_)
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
+            | Stage::Restore(_)
             | Stage::Ready(_) => BTreeSet::new(),
         };
         assert_eq!(marked_parts(&html), expected, "{name}");
@@ -2763,12 +2772,14 @@ fn every_marker_of_a_state_names_its_part() {
 #[test]
 fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
     for (name, stage, session) in every_state() {
-        let html = draw(stage.clone(), session);
+        let html = draw(stage.clone(), session.clone());
         let expected = match stage {
             Stage::Node(NodeStep {
                 purpose: NodeFor::NewAccount,
                 ..
             }) => Some("Step 1 of 5"),
+            // The steps are those of a new account; a restore has none.
+            Stage::Protect(_) if session.setup() == Setup::Restore => None,
             Stage::Protect(_) => Some("Step 2 of 5"),
             Stage::SeedGate(_) | Stage::SeedShown(_) => Some("Step 3 of 5"),
             // A failed publication shows the node step again, outside the
@@ -2786,6 +2797,7 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
             | Stage::Welcome(_)
             | Stage::ExistingAccount
             | Stage::Ready(_)
+            | Stage::Restore(_)
             | Stage::Unlock(_) => None,
             Stage::CheckNotes(_) | Stage::Mismatch(_) | Stage::Finishing(_) => Some("Step 4 of 5"),
             Stage::Names(_) => Some("Step 5 of 5"),
@@ -2798,7 +2810,7 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
 }
 
 #[test]
-fn no_screen_from_the_seed_on_has_a_way_back() {
+fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session);
         let back = html.contains(">Back</button>");
@@ -2808,7 +2820,10 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
             Stage::ExistingAccount
             | Stage::Node(_)
             | Stage::Finishing(Finishing::NotConfirmed { form: Some(_), .. })
-            | Stage::Protect(Protect::Reading | Protect::Checking) => true,
+            | Stage::Protect(Protect::Reading | Protect::Checking)
+            | Stage::Restore(Restore::Form(_) | Restore::Reading | Restore::NodeProblem { .. }) => {
+                true
+            }
             Stage::Welcome(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)
@@ -2816,6 +2831,9 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
+            | Stage::Restore(
+                Restore::Looking { .. } | Restore::Found { .. } | Restore::NoAccount { .. },
+            )
             | Stage::Ready(_) => false,
             // The form after "Try anyway" is the one unlock screen with a way back.
             Stage::Unlock(unlock) => unlock.try_anyway_sizes().is_some(),
@@ -2836,13 +2854,18 @@ fn every_control_is_drawn_by_some_state_with_a_form_of_its_own() {
             html.matches("<form id=\"").count(),
             "{name}: {html}"
         );
-        // Every button names a form of the screen, or sits inside one.
+        // Every button names a form of the screen, or sits inside one. The
+        // form of the guide is in the window around the flow.
         for form in html
             .split(" form=\"")
             .skip(1)
             .filter_map(|rest| rest.split('"').next())
         {
-            assert!(ids.contains(form), "{name}: no form {form} in {html}");
+            let around = form == crate::screens::notices::NoticeControl::Guide.form();
+            assert!(
+                around || ids.contains(form),
+                "{name}: no form {form} in {html}"
+            );
         }
         drawn.extend(ids.into_iter().map(str::to_owned));
     }

@@ -4,13 +4,14 @@
 //! test mothers; the read of a real profile is in `handle/tests/contact_list.rs`.
 
 use pigeon_crypto::{account::AccountId as CryptoAccountId, mothers};
+use pigeon_proto::identity_records::is_control_character;
 
 use super::{
     ContactListCursor, ContactListPage, ContactRow, ContactTrustState, Revisions, draws_nothing,
 };
 use crate::{
     ContactTrust,
-    handle::{ContactListPageSize, HandleError},
+    handle::{ContactListPageSize, HandleError, LocalContactName},
     messenger::{ContactListing, ListedContact},
     text_display::lowercase_hex,
 };
@@ -509,15 +510,35 @@ fn a_refused_cursor_stays_refused_and_the_first_page_gives_one_that_holds() {
 }
 
 #[test]
-fn besides_white_space_the_default_ignorable_code_points_and_the_braille_blank_draw_nothing() {
+fn besides_white_space_the_controls_the_default_ignorable_code_points_and_the_braille_blank_draw_nothing()
+ {
     let besides_white_space = ('\0'..=char::MAX)
         .filter(|character| draws_nothing(*character) && !character.is_whitespace())
         .count();
 
     // `Default_Ignorable_Code_Point` of Unicode 18.0 has 4174 code points, none of them white
-    // space; the one more is U+2800.
-    assert_eq!(besides_white_space, 4174 + 1);
+    // space; 59 of the 65 control characters are no white space; the one more is U+2800.
+    assert_eq!(besides_white_space, 4174 + 59 + 1);
     assert!(draws_nothing('\u{2800}'));
+    for control in ['\0', '\u{7}', '\u{1b}', '\u{7f}', '\u{9f}'] {
+        assert!(draws_nothing(control), "{}", control.escape_unicode());
+    }
+}
+
+#[test]
+fn a_control_character_that_draws_nothing_changes_no_name_since_no_name_can_hold_one() {
+    let mut seen = 0;
+    for control in ('\0'..=char::MAX).filter(|character| character.is_control()) {
+        // The rule of a display name, checked before it is signed and when it is read.
+        assert!(is_control_character(control), "{control:?}");
+        // A name the user gives a contact.
+        assert!(
+            LocalContactName::new(&format!("a{control}")).is_err(),
+            "{control:?}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 65);
 }
 
 #[test]

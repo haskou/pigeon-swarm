@@ -2,12 +2,13 @@
 //! The dialogs of the flow in a page: the root knows which states hold the
 //! screen, the layer behind is inert, and the safe action asks for the focus.
 
+use dioxus::core::{AttributeValue, ElementId, Mutation};
 use dioxus::html::input_data::keyboard_types::Key;
 
-use super::{Run, every_state, gate, with_node};
+use super::{Run, check, every_state, gate, with_node};
 use crate::model::first_run::{MismatchStep, SeedGate, SeedShown, Stage};
 use crate::screens::first_run::handlers::Control;
-use crate::test_probes::key_press;
+use crate::test_probes::{asking_in_dialog, key_press};
 
 #[test]
 fn a_dialog_is_drawn_exactly_where_the_flow_says_one_is_open() {
@@ -39,6 +40,8 @@ fn each_dialog_of_the_flow_asks_for_the_focus_on_its_safe_action_only() {
             1,
             "{name}: {html}"
         );
+        let (asking, closes) = asking_in_dialog(&html);
+        assert!(closes, "{name}: {asking}");
         seen += 1;
     }
     assert!(seen >= 5, "the walk met only {seen} dialogs");
@@ -98,6 +101,7 @@ fn has_the_escape_scope(stage: &Stage) -> bool {
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => false,
     }
 }
@@ -153,6 +157,86 @@ fn one_escape_with_the_question_open_keeps_the_setup_going_once() {
     }
 }
 
+/// The Escape scope while it asks for the focus.
+const ASKING_SCOPE: &str = "<div class=\"escape-scope\" tabindex=\"-1\" autofocus=true>";
+
+/// The writes of `autofocus` in `edits`: the element, and whether it asks.
+fn autofocus_writes(edits: &[Mutation]) -> Vec<(ElementId, bool)> {
+    edits
+        .iter()
+        .filter_map(|edit| match edit {
+            Mutation::SetAttribute {
+                name: "autofocus",
+                value: AttributeValue::Bool(asks),
+                id,
+                ..
+            } => Some((*id, *asks)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_check_of_the_notes_takes_the_focus_back_and_keeps_its_form_when_the_question_closes() {
+    // The screen has no button that opens the question, so the element that
+    // hears Escape asks again. The form is the same element, so the characters
+    // typed in its field stay.
+    let mut run = Run::at(check(), with_node());
+    let form = run.page.element(Control::CheckSubmit.form());
+    assert!(run.html().contains(ASKING_SCOPE), "{}", run.html());
+    run.page.send("keydown", 0, key_press(Key::Escape));
+    let html = run.html();
+    assert!(!html.contains(ASKING_SCOPE), "{html}");
+    assert_eq!(html.matches("autofocus=true").count(), 1, "{html}");
+    let gone: Vec<ElementId> = autofocus_writes(run.page.last_changes())
+        .into_iter()
+        .filter_map(|(id, asks)| (!asks).then_some(id))
+        .collect();
+    run.page.send_last("keydown", key_press(Key::Escape));
+    assert!(run.html().contains(ASKING_SCOPE), "{}", run.html());
+    let edits = run.page.last_changes();
+    let [(scope, true)] = autofocus_writes(edits)[..] else {
+        panic!("one element asks again: {edits:?}");
+    };
+    assert!(gone.contains(&scope), "the same element: {gone:?}");
+    assert!(
+        !edits
+            .iter()
+            .any(|edit| matches!(edit, Mutation::LoadTemplate { .. })),
+        "nothing is inserted again: {edits:?}"
+    );
+    assert_eq!(run.page.element(Control::CheckSubmit.form()), form);
+}
+
+#[test]
+fn a_screen_whose_button_opens_the_question_gives_the_focus_back_to_that_button() {
+    // Its scope never stops asking, so it is not new when the question closes
+    // and does not win over the button, which stands after it.
+    let shown = Run::with_seed_shown(with_node());
+    let screens = [
+        Run::at(gate(), with_node()),
+        Run::at(Stage::Mismatch(MismatchStep::Shown), with_node()),
+        shown,
+    ];
+    for mut run in screens {
+        let name = format!("{:?}", run.stage());
+        run.page.send_last("keydown", key_press(Key::Escape));
+        assert!(super::super::dialog_open(&run.stage()), "{name}");
+        assert!(run.html().contains(ASKING_SCOPE), "{name}");
+        run.page.send_last("keydown", key_press(Key::Escape));
+        assert!(!super::super::dialog_open(&run.stage()), "{name}");
+        run.page.redraw();
+        let html = run.html();
+        let (_, screen) = html.split_once(ASKING_SCOPE).expect("the scope asks");
+        let asking: Vec<&str> = screen
+            .split('<')
+            .filter(|tag| tag.contains("autofocus=true"))
+            .collect();
+        assert_eq!(asking.len(), 1, "{name}: {asking:?}");
+        assert!(asking[0].starts_with("button "), "{name}: {asking:?}");
+    }
+}
+
 #[test]
 fn a_press_of_cancel_setup_opens_the_same_question_as_escape() {
     // The visible button and the key press the same control.
@@ -205,6 +289,7 @@ const fn has_the_scope_under_the_question(stage: &Stage) -> bool {
         | Stage::Node(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => false,
     }
 }

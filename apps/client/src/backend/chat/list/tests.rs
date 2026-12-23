@@ -6,13 +6,30 @@
 
 use std::cell::RefCell;
 
-use super::{Pages, Place, RESTARTS, page_size, username_in, walk, walk_from_start};
-use crate::port::chat::{ContactName, ListFault};
+use super::{Pages, RESTARTS, may_hold, page_size, walk, walk_from_start};
+use crate::port::chat::ListFault;
 use crate::port::doubles::block_on;
-use crate::port::doubles::chat::contact;
+use crate::port::doubles::chat::{contact, key};
 
 /// What a scripted source gives for the cursor it is asked at.
 type Script = Vec<Result<Pages<u8>, ListFault>>;
+
+#[test]
+fn an_account_may_be_a_contact_when_it_is_listed_or_an_entry_cannot_be_read() {
+    for (listed, unreadable, may) in [
+        (vec![key(1), key(2)], 0, true),
+        (vec![key(2)], 1, true),
+        (vec![key(2)], 0, false),
+        (Vec::new(), 0, false),
+    ] {
+        let all: Pages<u8, _> = Pages {
+            rows: listed,
+            unreadable,
+            next: None,
+        };
+        assert_eq!(may_hold(&all, key(1)), may, "{unreadable}");
+    }
+}
 
 fn page(names: &[(u8, &str)], unreadable: usize, next: Option<u8>) -> Pages<u8> {
     Pages {
@@ -142,64 +159,5 @@ fn a_page_is_as_big_as_the_rows_asked_for_within_the_bounds_of_the_library() {
     assert_eq!(
         page_size(MAX_CONTACT_LIST_PAGE_SIZE + 400).rows(),
         MAX_CONTACT_LIST_PAGE_SIZE
-    );
-}
-
-/// Runs `username_in` on `script`, which answers one page per call in order;
-/// the cursors the source was asked at come back with the answer.
-fn username_read(
-    script: Vec<Result<Place<u8>, ListFault>>,
-) -> (Result<Option<ContactName>, ListFault>, Vec<Option<u8>>) {
-    let asked = RefCell::new(Vec::new());
-    let places = RefCell::new(script.into_iter());
-    let answer = block_on(username_in(async |cursor| {
-        asked.borrow_mut().push(cursor);
-        places.borrow_mut().next().expect("a page was scripted")
-    }));
-    (answer, asked.into_inner())
-}
-
-/// The page that holds the contact, added by the username "ana".
-fn here() -> Place<u8> {
-    Place::Here(Some(ContactName::chosen("ana".to_owned())))
-}
-
-#[test]
-fn the_username_of_a_contact_is_found_on_a_later_page() {
-    let ana = Ok(Some(ContactName::chosen("ana".to_owned())));
-    assert_eq!(username_read(vec![Ok(here())]), (ana.clone(), vec![None]));
-    let later = vec![Ok(Place::Later(1)), Ok(Place::Later(2)), Ok(here())];
-    assert_eq!(username_read(later), (ana, vec![None, Some(1), Some(2)]));
-}
-
-#[test]
-fn a_contact_with_no_username_and_one_that_is_not_listed_have_none() {
-    assert_eq!(
-        username_read(vec![Ok(Place::Here(None))]),
-        (Ok(None), vec![None])
-    );
-    let absent = vec![Ok(Place::Later(1)), Ok(Place::Nowhere)];
-    assert_eq!(username_read(absent), (Ok(None), vec![None, Some(1)]));
-}
-
-#[test]
-fn a_list_that_changes_under_the_username_is_read_again_from_its_start() {
-    let script = vec![Ok(Place::Later(1)), Err(ListFault::Changed), Ok(here())];
-    let (answer, asked) = username_read(script);
-    assert_eq!(answer, Ok(Some(ContactName::chosen("ana".to_owned()))));
-    assert_eq!(asked, [None, Some(1), None]);
-}
-
-#[test]
-fn a_list_that_keeps_changing_or_cannot_be_read_is_not_a_contact_with_no_username() {
-    let script = (0..=RESTARTS).map(|_| Err(ListFault::Changed)).collect();
-    let (answer, asked) = username_read(script);
-    assert_eq!(
-        (answer, asked.len()),
-        (Err(ListFault::Changed), RESTARTS + 1)
-    );
-    assert_eq!(
-        username_read(vec![Err(ListFault::Store)]),
-        (Err(ListFault::Store), vec![None])
     );
 }

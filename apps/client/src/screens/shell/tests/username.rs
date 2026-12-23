@@ -140,6 +140,26 @@ pub(super) fn dialogs() -> Vec<(&'static str, Shell)> {
     ]
 }
 
+/// Each dialog of the page that opens on the answer of the node, with no press
+/// of the person at that moment, with its name.
+pub(super) fn answers() -> Vec<(String, Shell)> {
+    let ends = [
+        Ended::Published(Findable::ByName),
+        Ended::Published(Findable::FullUsernameOnly),
+        Ended::Renamed,
+        Ended::Withdrawn,
+    ]
+    .map(NameEdit::Ended);
+    let stops = NODE_FAULTS
+        .iter()
+        .map(|fault| refused(Stopped::Node(*fault)));
+    ends.into_iter()
+        .chain(stops)
+        .chain([true, false].map(halfway))
+        .map(|edit| (format!("{edit:?}"), over(Findable::ByName, edit)))
+        .collect()
+}
+
 /// Every fault that stands on the page itself.
 const FAULTS: [UsernameFault; 16] = [
     UsernameFault::TooShort,

@@ -27,8 +27,8 @@ use super::{Job, forms};
 use crate::driver::{self, Carried};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
-    NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RevealField,
-    SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent,
+    RevealField, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
@@ -151,11 +151,29 @@ pub enum Control {
     UnlockLink,
     /// Unlock, unexpected answer of the key store: "Close Pigeon Swarm".
     UnlockClose,
+    /// Unlock, another key store answered: "The old key store is gone".
+    UnlockOldStoreGone,
+    /// Unlock, the question about the old key store: "Cancel", the close
+    /// button, the backdrop.
+    UnlockOldStoreCancel,
+    /// Unlock, the question about the old key store: "Yes, it is gone".
+    UnlockOldStoreConfirm,
+    /// Restore: "Continue", with the seed field.
+    RestoreContinue,
+    /// Restore, one step back: "Back", "No, go back" and "Check the seed".
+    /// Each is on a screen of its own.
+    RestoreBack,
+    /// Restore, account found: "Yes, this is my account".
+    RestoreConfirm,
+    /// Restore, no answer from the node: "Try again".
+    RestoreTryAgain,
+    /// Restore, no account or no answer: "Choose another node".
+    RestoreAnotherNode,
 }
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 61] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -209,6 +227,14 @@ impl Control {
         Self::UnlockRestore,
         Self::UnlockLink,
         Self::UnlockClose,
+        Self::UnlockOldStoreGone,
+        Self::UnlockOldStoreCancel,
+        Self::UnlockOldStoreConfirm,
+        Self::RestoreContinue,
+        Self::RestoreBack,
+        Self::RestoreConfirm,
+        Self::RestoreTryAgain,
+        Self::RestoreAnotherNode,
     ];
 
     /// The id of the form whose submit is this control.
@@ -268,6 +294,14 @@ impl Control {
             Self::UnlockRestore => "unlock-restore",
             Self::UnlockLink => "unlock-link",
             Self::UnlockClose => "unlock-close",
+            Self::UnlockOldStoreGone => "unlock-old-store-gone",
+            Self::UnlockOldStoreCancel => "unlock-old-store-cancel",
+            Self::UnlockOldStoreConfirm => "unlock-old-store-confirm",
+            Self::RestoreContinue => "restore-continue",
+            Self::RestoreBack => "restore-back",
+            Self::RestoreConfirm => "restore-confirm",
+            Self::RestoreTryAgain => "restore-try-again",
+            Self::RestoreAnotherNode => "restore-another-node",
         }
     }
 }
@@ -283,6 +317,8 @@ pub enum Toggle {
     Answer,
     /// The password field of the unlock.
     Unlock,
+    /// The seed field of the restore.
+    Seed,
 }
 
 /// Show or Hide of the secret field `which`: the model flips its flag. No
@@ -293,6 +329,7 @@ pub fn toggle(which: Toggle, model: &mut FirstRun) {
         Toggle::Repeat => Event::Protect(ProtectEvent::RevealToggled(RevealField::Repeat)),
         Toggle::Answer => Event::Check(CheckEvent::RevealToggled),
         Toggle::Unlock => Event::Unlock(UnlockEvent::RevealToggled),
+        Toggle::Seed => Event::Restore(RestoreEvent::RevealToggled),
     };
     // A refused toggle changes nothing, and nothing follows a taken one.
     let _ = model.apply(event);
@@ -353,6 +390,7 @@ fn dispatch(
         ),
         Control::CheckSubmit => check_submit(model, form),
         Control::UnlockSubmit => unlock_submit(model, form),
+        Control::RestoreContinue => restore_continue(model, form),
         Control::NodeConnect => press(
             model,
             Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(
@@ -413,7 +451,14 @@ fn dispatch(
         | Control::UnlockBack
         | Control::UnlockRestore
         | Control::UnlockLink
-        | Control::UnlockClose => press_of(control, model),
+        | Control::UnlockClose
+        | Control::UnlockOldStoreGone
+        | Control::UnlockOldStoreCancel
+        | Control::UnlockOldStoreConfirm
+        | Control::RestoreBack
+        | Control::RestoreConfirm
+        | Control::RestoreTryAgain
+        | Control::RestoreAnotherNode => press_of(control, model),
     }
 }
 
@@ -437,7 +482,6 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::ExistingBack => Event::Existing(ExistingEvent::BackPressed),
         // Not built yet: link this device with another device of the account.
         Control::ExistingLink => Event::Existing(ExistingEvent::LinkPressed),
-        // Not built yet: restore the account from its recovery seed.
         Control::ExistingRestore => Event::Existing(ExistingEvent::RestorePressed),
         Control::NodeBack => Event::Node(NodeEvent::BackPressed),
         Control::NodeUse => Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
@@ -479,12 +523,20 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::UnlockLock => Event::Unlock(UnlockEvent::LockPressed),
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
         Control::UnlockBack => Event::Unlock(UnlockEvent::BackPressed),
-        // Not built yet: restore the account from its recovery seed.
+        // Not built yet: restore the account next to the one in the folder.
         Control::UnlockRestore => Event::Unlock(UnlockEvent::RestorePressed),
         // Not built yet: link this device with another device of the account.
         Control::UnlockLink => Event::Unlock(UnlockEvent::LinkPressed),
         // Not built yet: close the app from this screen.
         Control::UnlockClose => Event::Unlock(UnlockEvent::ClosePressed),
+        Control::UnlockOldStoreGone => Event::Unlock(UnlockEvent::OldStoreGonePressed),
+        Control::UnlockOldStoreCancel => Event::Unlock(UnlockEvent::OldStoreGoneCancelled),
+        Control::UnlockOldStoreConfirm => Event::Unlock(UnlockEvent::OldStoreGoneConfirmed),
+        Control::RestoreBack => Event::Restore(RestoreEvent::BackPressed),
+        // Not built yet: make the profile of the account that was found.
+        Control::RestoreConfirm => Event::Restore(RestoreEvent::ConfirmPressed),
+        Control::RestoreTryAgain => Event::Restore(RestoreEvent::TryAgainPressed),
+        Control::RestoreAnotherNode => Event::Restore(RestoreEvent::AnotherNodePressed),
         Control::NodeConnect
         | Control::ProtectContinue
         | Control::SeedShow
@@ -492,7 +544,8 @@ const fn pressed(control: Control) -> Option<Event> {
         | Control::CheckSubmit
         | Control::FinishingNodeConnect
         | Control::NamesDone
-        | Control::UnlockSubmit => return None,
+        | Control::UnlockSubmit
+        | Control::RestoreContinue => return None,
     })
 }
 
@@ -538,6 +591,20 @@ fn unlock_submit(model: &mut FirstRun, form: &FormData) -> Job {
         Outcome::Moved(effect @ Effect::Unlock(_)) => Job {
             effect,
             carried: Carried::Password(password),
+        },
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
+    }
+}
+
+/// "Continue" of the restore. The seed field is read into a wiping type; the
+/// model learns only that the form was sent. The seed goes on beside the effect
+/// that reads it, and is dropped here when the model takes no seed now.
+fn restore_continue(model: &mut FirstRun, form: &FormData) -> Job {
+    let typed = forms::take_seed(form);
+    match model.apply(Event::Restore(RestoreEvent::Submitted)) {
+        Outcome::Moved(effect @ Effect::ReadSeed) => Job {
+            effect,
+            carried: Carried::Seed(typed),
         },
         outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
     }

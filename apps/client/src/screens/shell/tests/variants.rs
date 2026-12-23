@@ -114,6 +114,7 @@ every_variant!(pub(super) ADD_FAULTS: AddFault = [
     AddFault::RecordsDidNotCheck,
     AddFault::OwnAccount,
     AddFault::Gone,
+    AddFault::AddressNotPublic,
     AddFault::Unreachable,
     AddFault::Refused,
     AddFault::DeviceRemoved,

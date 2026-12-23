@@ -63,24 +63,63 @@ pub fn GateCard(width: GateWidth, #[props(default)] inert: bool, children: Eleme
     }
 }
 
-/// The title of a card: the one heading of the screen.
+/// The title of a card: the one heading of the screen. `focus` and `described`
+/// are those of [`GateAlert`].
 #[component]
-pub fn GateTitle(text: Message, #[props(default)] align: Align) -> Element {
+pub fn GateTitle(
+    text: Message,
+    #[props(default)] align: Align,
+    #[props(default)] focus: bool,
+    #[props(default)] described: Option<&'static str>,
+) -> Element {
     rsx! {
-        h1 { class: "gate-title{align.class()}", "{text}" }
+        h1 {
+            class: "gate-title{align.class()}",
+            tabindex: focus.then_some("-1"),
+            autofocus: focus,
+            "aria-describedby": described,
+            "{text}"
+        }
     }
 }
 
-/// The title of a card that says something went wrong, with the danger icon.
+/// The weight of the icon of an alert title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlertTone {
+    /// Something went wrong or cannot be undone.
+    #[default]
+    Danger,
+    /// Something to look at.
+    Warn,
+}
+
+impl AlertTone {
+    /// The class the style sheet adds for this tone.
+    const fn class(self) -> &'static str {
+        match self {
+            Self::Danger => "",
+            Self::Warn => " warn",
+        }
+    }
+}
+
+/// The title of a card that says something went wrong, with the alert icon.
 /// `focus` gives it the focus when the card appears: it is read first, and the
-/// keys Enter and Space do nothing there.
+/// keys Enter and Space do nothing there. `described` is the id of what stands
+/// over it, so that is read with it.
 #[component]
-pub fn GateAlert(text: Message, #[props(default)] focus: bool) -> Element {
+pub fn GateAlert(
+    text: Message,
+    #[props(default)] tone: AlertTone,
+    #[props(default)] focus: bool,
+    #[props(default)] described: Option<&'static str>,
+) -> Element {
     rsx! {
         h1 {
-            class: "gate-title gate-alert",
+            class: "gate-title gate-alert{tone.class()}",
             tabindex: focus.then_some("-1"),
             autofocus: focus,
+            "aria-describedby": described,
             Icon { name: IconName::Alert, size: IconSize::Px24 }
             span { "{text}" }
         }

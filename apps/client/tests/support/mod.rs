@@ -230,7 +230,12 @@ pub fn card_of(backends: &Backends) -> String {
     }
 }
 
-/// `backends` reads the pasted `card` and adds its account; the account.
+/// How long the profile of a new contact may take on the node of the tests.
+const NAMED_WAIT: Duration = Duration::from_secs(60);
+
+/// `backends` reads the pasted `card` and adds its account, and waits until the
+/// list shows a name for it: the app asks for the profile after the answer. The
+/// answer, as it came.
 pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat::Added {
     let pasted = PastedCard::new(format!("{card}\r\n"));
     let read = match block_on(backends.chat.read_card(&pasted)) {
@@ -240,9 +245,28 @@ pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat
     match block_on(backends.chat.add_card(read.account)) {
         Ok(added) => {
             assert_eq!(added.contact.account, read.account);
+            wait_for_a_name(backends, read.account);
             added
         }
         Err(fault) => panic!("the card was not added: {fault:?}"),
+    }
+}
+
+/// Waits until the list of `backends` shows the contact `account` by a name. It
+/// takes no event of the runtime from the test.
+fn wait_for_a_name(backends: &Backends, account: AccountKey) {
+    let deadline = Instant::now() + NAMED_WAIT;
+    loop {
+        let page = match block_on(backends.chat.contacts(None, 0)) {
+            Ok(page) => page,
+            Err(fault) => panic!("the contacts were not read: {fault:?}"),
+        };
+        let mut rows = page.rows.iter();
+        if rows.any(|row| row.account == account && row.name.is_named()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no name in {NAMED_WAIT:?}");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -276,9 +300,7 @@ pub fn wait_for_requests(backends: &Backends, count: usize, wait: Duration) -> V
 
 /// Waits up to `wait` for the event that says a message of `from` was
 /// stored; every other event is passed over, except a message the runtime
-/// could not name or store, which fails the test with what it was. An account
-/// opened again confirms its held contacts, so a message of one of them comes
-/// named after a reopen as well.
+/// could not name or store, which fails the test with what it was.
 pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
     let deadline = Instant::now() + wait;
     loop {
@@ -294,7 +316,8 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
                 | ChatEvent::UsernameChanged
                 | ChatEvent::Delivery { .. }
                 | ChatEvent::Received { .. }
-                | ChatEvent::RequestsChanged,
+                | ChatEvent::RequestsChanged
+                | ChatEvent::ContactsChanged,
             )) => {}
             Some(Some(
                 other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),

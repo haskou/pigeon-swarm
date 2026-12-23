@@ -3,7 +3,7 @@
 //!
 //! The card is shown as a QR code and as text. The client writes no card to the
 //! pasteboard: the person selects the text and copies it with the keys of the
-//! system. The element listens for `copy`, which carries no data, only to say
+//! system ([`CopyKeys`]). The element listens for `copy`, which carries no data, only to say
 //! "Copied"; the copy itself is the webview's and is never stopped. The card is
 //! public data: an account id and node addresses. Scanning is not built.
 
@@ -21,11 +21,47 @@ use crate::model::shell::{OwnCard, Qr};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::common::words as common;
 use crate::text::shell::add as key;
+use crate::text::{Key, NoArgs};
 
 /// The id of the element that shows the own card.
 pub const CARD_TEXT: &str = "shell-card-text";
 /// The id of the marker of "Scan a code".
 const SCAN_MARKER: &str = "shell-scan-marker";
+
+/// The keys that copy a selected text on the system the app runs on, as a value
+/// of the root context: the hint under the card names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKeys {
+    /// Ctrl+C: every system but macOS.
+    Control,
+    /// Command+C: macOS.
+    Command,
+}
+
+impl CopyKeys {
+    /// The keys of the system `os`, a name of `std::env::consts::OS`.
+    #[must_use]
+    pub fn of_system(os: &str) -> Self {
+        if os == "macos" {
+            Self::Command
+        } else {
+            Self::Control
+        }
+    }
+
+    /// The hint that names these keys.
+    const fn hint(self) -> Key<NoArgs> {
+        match self {
+            Self::Control => key::COPY_HINT,
+            Self::Command => key::COPY_HINT_MAC,
+        }
+    }
+}
+
+/// The line under the card: how to copy it, then that it was copied.
+const fn under_card(copied: bool, keys: CopyKeys) -> Key<NoArgs> {
+    if copied { key::COPIED } else { keys.hint() }
+}
 
 /// The QR code of the card, or the line that says there is none.
 #[component]
@@ -49,6 +85,7 @@ fn CardQr(qr: Qr) -> Element {
 #[component]
 pub fn CardColumn(card: OwnCard) -> Element {
     let desk = use_context::<Desk>();
+    let keys = use_context::<CopyKeys>();
     let words = texts();
     rsx! {
         aside { class: "card-column",
@@ -69,7 +106,7 @@ pub fn CardColumn(card: OwnCard) -> Element {
                         oncopy: move |_| desk.press(ShellControl::CardCopied),
                         "{text.as_text()}"
                     }
-                    p { class: "card-hint", if copied { "{words.plain(key::COPIED)}" } else { "{words.plain(key::COPY_HINT)}" } }
+                    p { class: "card-hint", "{words.plain(under_card(copied, keys))}" }
                 },
                 OwnCard::Failed(fault) => rsx! {
                     NoticeBox { notice: card_fault(fault) }

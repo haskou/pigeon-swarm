@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock when the state of this device cannot be read: the account does
-//! not open. The state is read again, or the account is locked.
+//! The unlock when the state of this device, or the notices about the devices
+//! of the account, cannot be read: the account does not open. Both are read
+//! again, or the account is locked.
 
 use dioxus::prelude::*;
 
@@ -10,19 +11,26 @@ use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateAlert, GateCard, GateText, GateWidth};
 use crate::components::texts::texts;
+use crate::port::notices::Unread;
+use crate::screens::notices::retry_label;
 use crate::text::common::words as common;
-use crate::text::removed::state as key;
+use crate::text::notices::unreadable;
+use crate::text::removed::state;
 use crate::text::shell::side;
 
-/// The card. While the state is read again (`reading`) both buttons are off and
-/// keep their words.
+/// The card about `unread`. During the new read (`reading`) both buttons are
+/// off.
 #[component]
-pub fn StateNotRead(reading: bool) -> Element {
+pub fn DevicesNotRead(unread: Unread, reading: bool) -> Element {
     let words = texts();
+    let (title, text, retry) = match unread {
+        Unread::State => (state::TITLE, state::TEXT, words.plain(common::TRY_AGAIN)),
+        Unread::Notices => (unreadable::TITLE, unreadable::TEXT, retry_label(reading)),
+    };
     rsx! {
         GateCard { width: GateWidth::Broad,
-            GateAlert { text: words.plain(key::TITLE) }
-            GateText { text: words.plain(key::TEXT) }
+            GateAlert { text: words.plain(title) }
+            GateText { text: words.plain(text) }
             Footer {
                 start: rsx! {
                     ActionButton {
@@ -36,7 +44,7 @@ pub fn StateNotRead(reading: bool) -> Element {
                     ActionButton {
                         form: Control::UnlockRetry.form(),
                         kind: ButtonKind::Primary,
-                        label: words.plain(common::TRY_AGAIN),
+                        label: retry,
                         busy: reading,
                         autofocus: true,
                     }

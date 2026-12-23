@@ -10,7 +10,8 @@
 use super::verify::Check;
 use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFound, FindFault, Found, PasteFault, PastedCard, SearchText,
+    AccountKey, AddFault, Added, CardFound, ContactLine, FindFault, Found, PasteFault, PastedCard,
+    SearchText,
 };
 
 /// The way the add flow takes.
@@ -522,6 +523,21 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
                 ShellEffect::None,
             ))
         }
+    }
+}
+
+/// The contact just added shows the name that `rows`, the list read again, give
+/// it: the add answers before the profile of the contact is asked for, so its
+/// answer can name a new contact by its account alone.
+pub(super) fn renamed(shell: &mut Shell, rows: &[ContactLine]) {
+    if let Some(AddFlow {
+        phase: AddPhase::Added { added, .. },
+        ..
+    }) = shell.add.as_mut()
+        && let Some(row) = rows.iter().find(|row| row.account == added.contact.account)
+    {
+        added.contact.name.clone_from(&row.name);
+        added.contact.chosen.clone_from(&row.chosen);
     }
 }
 

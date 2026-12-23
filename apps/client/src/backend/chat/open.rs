@@ -35,7 +35,7 @@ use super::session::{LastRenewal, SharedState};
 use super::timing::RENEWAL_CHECK;
 use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
-    AccountHex, AccountKey, ContactName, ListFault, Me, NodeAnswer, StartFault, StartReport,
+    AccountHex, AccountKey, ListFault, Me, NodeAnswer, StartFault, StartReport, drawn_name,
 };
 
 /// The port call `start`.
@@ -200,10 +200,7 @@ pub(super) async fn me(
     let username = username::read(handle, network, LastRenewal::KeysKept)
         .await
         .map_err(|error| start_fault(&error))?;
-    let name = profile
-        .map(|own| own.profile().display_name().to_owned())
-        .filter(|name| !name.is_empty())
-        .map(ContactName::chosen);
+    let name = profile.and_then(|own| drawn_name(own.profile().display_name()));
     Ok(Me {
         account: own,
         hex: AccountHex::new(lowercase_hex(own.bytes())),

@@ -63,7 +63,7 @@ use pigeon_client::{app, report_hardening, secure_start, start_folder, start_lan
 use pigeon_platform::default_dir::default_profile_dir;
 use pigeon_platform::error_chain::chain_text;
 
-/// Every block the process frees is zeroed first, in every crate: text nodes of a shown seed,
+/// Every block that Rust code frees is zeroed first, in every crate: text nodes of a shown seed,
 /// the copies of edit batches and event bodies the UI runtime drops, and their growth copies.
 #[global_allocator]
 static ALLOCATOR: dioxus_desktop::WipeOnFree = dioxus_desktop::WipeOnFree::system();

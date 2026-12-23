@@ -308,6 +308,18 @@ remaining device (a normal linking with a new key; a revoked key is never valid 
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
 
+**In the desktop client.** The commit of a removal locks the app, as soon as the calls asked before have ended: the
+session closes, nothing is wiped, and the notice is the first screen after the next unlock. Waiting for the answer would
+leave the account open for whoever holds a device that the owner removed because it was lost. The unlock of a removed
+device starts no session with a node. It shows its pending notices and then a screen that says the device was removed.
+That screen is read from the observed set and not from the notice, so it stays after the answer. At every unlock the
+client reads the notices before it asks for a node or reaches one; an account that no node confirmed yet has no session,
+and its notices are read once it opens. The person may decide later, which answers nothing: the notice stays pending and
+is first again at the next unlock. A change that comes while the app is open, or that waits when the setup or a repeated
+send opens the account, puts a line at the top of the window that stays until the change is answered. Until SE-01 is
+built, the notice links to a short form of its guidance: only a new account with a new seed protects the person, how to
+make one, and that the old account goes on. Deleting the profile and linking again are not built in the client.
+
 **How every send is held to the refusal.** Every port method that sends for the account, or signs with the device key,
 takes a `SendPermit` by value: the registration of a mailbox (`register`), a put (`put`, through a `PutPermit` that
 holds it), the linking intro calls `reserve_linking_intro` and `put_linking_intro`, the intro calls `send_intro` and
@@ -362,8 +374,9 @@ the held list and the observed set and in every writer that adds a notice; the a
 No configuration turns the events off. The CLI prints every pending notice at unlock and before the output of every
 command until it is answered, and has a command to answer one change. The Node.js binding will expose the same events and
 calls, so a bot receives them (not built yet; planned for milestone M4); whether a bot answers programmatically is its
-operator's choice. The notice screen of the client is not built yet either: a draft design exists and is not final yet
-(section 7, C4), and the screen is planned for milestone M4. It is a sensitive screen and gets a security review.
+operator's choice. The desktop client shows each notice until it is answered (2.4, "In the desktop client"); the full
+screen, with the history of the answered notices, is planned for milestone M4. It is a sensitive screen and gets a
+security review.
 
 ### 2.6 Bootstrap, catch-up and stale state
 
@@ -543,7 +556,7 @@ first listed below its floor, and its floor still revokes them. The observation 
 | T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; a lower id costs at most one verification per id step, ids only go down (2.2 step 2); a displacing entry costs at most one verification per key, and per id for the own key; rule (c) costs at most 1 024 lookups and no signature before it is evidence; notices bounded (2.4, section 10) |
 | T7 | A path that updates the held list without observing (a relay, a later transport, reconcile) | One observation step; every store writer takes an `ObservedTransition` that only the `pigeon-crypto` observation function makes, proven by a trybuild compile-fail test (2.2, C2) |
 | T8 | An outbound path that absorbs other devices' changes as this device's own | Only the intended change of a gated operation is exempt; everything else in a kept list raises a notice (2.3) |
-| T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5). Built for the CLI; the bot half rests on the Node.js binding and the UI half on the notice screen, neither built yet (milestone M4) |
+| T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5). Built for the CLI and for the desktop client, which shows each notice until it is answered (the full screen is planned for milestone M4); the bot half rests on the Node.js binding, which is not built yet (milestone M4) |
 | T10 | A seed holder hides the newer list from the owner (eclipse of every node the device reaches) | Not met: residual R2 |
 
 ## 4. Residual risks
@@ -742,7 +755,8 @@ first listed below its floor, and its floor still revokes them. The observation 
 - **C4. Notice screen design** (security review; depends on
   this ADR). Design of the notice at unlock, the answer, the link to SE-01 and the removed state; the design is
   final before C5 starts (a draft design exists and is not final yet; planned for milestone M4).
-- **C5. Notice screen** (depends on C2 and C4; not built yet; planned for milestone M4).
+- **C5. Notice screen** (depends on C2 and C4). The desktop client shows each notice until it is answered (built); the
+  full screen is not built yet (planned for milestone M4).
 
 ## 8. Open points
 

@@ -10,9 +10,6 @@
 use dioxus::prelude::*;
 
 use crate::components::action::ActionForm;
-use crate::components::banner::TierBanner;
-use crate::components::marker::DevBuildNotice;
-use crate::components::texts::texts;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::removed::{Outcome, Page, Removed, RemovedEffect, RemovedEvent};
@@ -20,6 +17,8 @@ use crate::model::shell::MessageKey;
 use crate::port::chat::{AccountKey, StoredChats};
 use crate::port::first_run::Tier;
 use crate::removed_driver;
+use crate::screens::first_run::top_row;
+use crate::screens::locking::LockingPage;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 
 pub mod notice;
@@ -110,25 +109,31 @@ pub(crate) fn Fixed(control: RemovedControl) -> Element {
 
 /// The app of a removed device, over the chat backend of the root context.
 /// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone. `on_locked` runs once the account is
-/// locked and the model holds nothing of it.
+/// protected by its password alone. `unreadable` is set when the changes of
+/// the own devices cannot be read, and says whether they are read again now.
+/// `on_lock` runs with the first step of a lock, and `on_locked` once the
+/// account is locked and the model holds nothing of it.
 #[component]
 pub fn RemovedScreen(
     tier: Option<Tier>,
+    #[props(default)] unreadable: Option<bool>,
+    #[props(default)] on_lock: Callback<()>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let removed = use_signal(Removed::new);
     rsx! {
-        RemovedView { removed, tier, on_locked }
+        RemovedView { removed, tier, unreadable, on_lock, on_locked }
     }
 }
 
 /// The page of the model `removed` that is open, under the row of the banner
-/// and the development notice.
+/// and the development notice; the page of the lock while the account closes.
 #[component]
 pub fn RemovedView(
     removed: Signal<Removed>,
     tier: Option<Tier>,
+    #[props(default)] unreadable: Option<bool>,
+    #[props(default)] on_lock: Callback<()>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let mut removed = removed;
@@ -137,10 +142,11 @@ pub fn RemovedView(
     let press = use_callback(move |control: RemovedControl| {
         let mut apply = move |event| {
             let outcome = removed.write().apply(event);
+            if outcome == Outcome::Moved(RemovedEffect::Lock) {
+                on_lock.call(());
+            }
             if outcome == Outcome::Moved(RemovedEffect::ReturnToUnlock) {
-                on_locked.call(LockNote {
-                    draft_dropped: false,
-                });
+                on_locked.call(LockNote::default());
             }
             outcome
         };
@@ -152,18 +158,15 @@ pub fn RemovedView(
     use_context_provider(|| Reader(press));
 
     let state = removed.read().clone();
+    if state.locking {
+        return rsx! { LockingPage {} };
+    }
     let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
-    let words = texts();
     rsx! {
         div { id: REMOVED_ROOT, class: "shell",
-            div { class: "top-row",
-                if let Some(notice) = banner {
-                    TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
-                }
-                DevBuildNotice {}
-            }
+            {top_row(banner)}
             match state.page {
-                Page::Notice => rsx! { notice::RemovedNotice { locking: state.locking } },
+                Page::Notice => rsx! { notice::RemovedNotice { unreadable } },
                 Page::Reading => reading::reading_view(&state, offsets.as_ref()),
             }
         }

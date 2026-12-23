@@ -17,6 +17,26 @@ mod selections;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod tests;
 
+/// Whether a program may tell its user that it tries to clear a pasted secret
+/// on this system, and so whether it calls [`clear_if_still_held`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PastedClear {
+    /// The program makes the call.
+    Tried,
+    /// The program makes no call: on macOS the read could show the user a
+    /// question of the system, and elsewhere there is nothing to call.
+    NotTried,
+}
+
+impl PastedClear {
+    /// The value of the system the program runs on.
+    pub const CURRENT: Self = if cfg!(target_os = "linux") {
+        Self::Tried
+    } else {
+        Self::NotTried
+    };
+}
+
 /// Clears the system pasteboard if it still holds `pasted`, on Linux also the
 /// PRIMARY selection. White space does not count in the comparison, because a
 /// one-line field changes the line breaks of a pasted text; letter case does.

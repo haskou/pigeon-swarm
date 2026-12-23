@@ -139,10 +139,10 @@ fn the_row_of_the_open_chat_reads_nothing_again() {
 fn chat_details_opens_the_details_of_the_contact_of_the_chat() {
     let mut shell = chatting(listed(), 2, slice(vec![]));
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::DetailsPressed));
-    let ShellEffect::LoadContactProfile { op, account, fetch } = effect else {
+    let ShellEffect::LoadContactProfile { op, account } = effect else {
         panic!("no read of the profile in {effect:?}");
     };
-    assert_eq!((account, fetch), (key(2), true));
+    assert_eq!(account, key(2));
     assert_eq!(
         shell.main,
         Main::Contact(Details {

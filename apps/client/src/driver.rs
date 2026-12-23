@@ -28,11 +28,12 @@ use std::task::Poll;
 
 use crate::model::first_run::{
     CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent,
-    NodeSite, Outcome, ProtectEvent, ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
+    NodeSite, NoticesEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent, SeedGateEvent,
+    UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::first_run::{
-    FirstRunBackend, NodeId, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy,
+    FirstRunBackend, LowerTierChoice, NodeId, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy,
 };
 use crate::port::public_copy::{self, PublicPasteboard};
 use crate::secret::SecretText;
@@ -46,6 +47,8 @@ pub enum Carried {
     Password(SecretText),
     /// The typed seed group, for [`Effect::ConfirmGroup`].
     Answer(SecretText),
+    /// The typed recovery seed, for [`Effect::ReadSeed`].
+    Seed(SecretText),
 }
 
 impl Carried {
@@ -109,7 +112,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
             Carried::Answer(answer) => Rest::Event(Event::Check(CheckEvent::Checked(
                 backend.confirm_group(answer),
             ))),
-            Carried::Nothing | Carried::Password(_) => Rest::Done,
+            Carried::Nothing | Carried::Password(_) | Carried::Seed(_) => Rest::Done,
         },
         Effect::DiscardSeed => {
             backend.discard_seed();
@@ -135,7 +138,12 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::ReadStateAgain
         | Effect::OpenToRead
         | Effect::CloseUnlocked
-        | Effect::CopyNodeId { .. } => Rest::NotMine(effect, carried),
+        | Effect::ReadSeed
+        | Effect::FindAccount(..)
+        | Effect::DiscardRestoreSeed
+        | Effect::CopyNodeId { .. }
+        | Effect::ReadChanges
+        | Effect::AnswerChange(..) => Rest::NotMine(effect, carried),
     }
 }
 
@@ -167,6 +175,47 @@ pub fn run_sync(
     }
 }
 
+/// Hands the new password to the backend. Without one nothing is asked.
+async fn set_password(
+    backend: &dyn FirstRunBackend,
+    carried: Carried,
+    choice: LowerTierChoice,
+) -> Rest {
+    match carried {
+        Carried::Password(password) => Rest::Event(Event::Protect(ProtectEvent::PasswordSet(
+            backend.set_password(password, choice).await,
+        ))),
+        Carried::Nothing | Carried::Answer(_) | Carried::Seed(_) => Rest::Done,
+    }
+}
+
+/// Unlocks with the password. Without one nothing is asked.
+async fn unlock(
+    backend: &dyn FirstRunBackend,
+    carried: Carried,
+    policy: UnlockPolicy,
+    apply: &mut dyn FnMut(Event) -> Outcome,
+) -> Rest {
+    match carried {
+        Carried::Password(password) => {
+            let answer = unlock_telling_the_raise(backend, password, policy, apply).await;
+            Rest::Event(Event::Unlock(unlock_event(answer)))
+        }
+        Carried::Nothing | Carried::Answer(_) | Carried::Seed(_) => Rest::Done,
+    }
+}
+
+/// Hands the typed seed of a restore to the backend. Without one nothing is
+/// asked.
+async fn read_seed(backend: &dyn FirstRunBackend, carried: Carried) -> Rest {
+    match carried {
+        Carried::Seed(typed) => Rest::Event(Event::Restore(RestoreEvent::SeedRead(
+            backend.read_seed(typed).await,
+        ))),
+        Carried::Nothing | Carried::Password(_) | Carried::Answer(_) => Rest::Done,
+    }
+}
+
 /// Performs `effect` when it is one that takes time.
 ///
 /// An unlock is the one effect that says something on the way: when the
@@ -193,12 +242,7 @@ async fn perform(
         Effect::ReadOffer => Rest::Event(Event::Protect(ProtectEvent::OfferRead(
             backend.protection_offer().await,
         ))),
-        Effect::SetPassword(choice) => match carried.take() {
-            Carried::Password(password) => Rest::Event(Event::Protect(ProtectEvent::PasswordSet(
-                backend.set_password(password, choice).await,
-            ))),
-            Carried::Nothing | Carried::Answer(_) => Rest::Done,
-        },
+        Effect::SetPassword(choice) => set_password(backend, carried.take(), choice).await,
         Effect::CancelSetup => {
             backend.cancel().await;
             Rest::Done
@@ -224,13 +268,7 @@ async fn perform(
         Effect::OpenApp => Rest::Event(Event::Ready(ReadyEvent::AppOpened(
             backend.open_app().await,
         ))),
-        Effect::Unlock(policy) => match carried.take() {
-            Carried::Password(password) => {
-                let answer = unlock_telling_the_raise(backend, password, policy, apply).await;
-                Rest::Event(Event::Unlock(unlock_event(answer)))
-            }
-            Carried::Nothing | Carried::Answer(_) => Rest::Done,
-        },
+        Effect::Unlock(policy) => unlock(backend, carried.take(), policy, apply).await,
         Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
             backend.open_unlocked(&node).await,
         ))),
@@ -244,6 +282,21 @@ async fn perform(
             backend.close_unlocked().await;
             Rest::Done
         }
+        Effect::ReadChanges => Rest::Event(Event::Notices(NoticesEvent::Listed(
+            backend.own_changes().await,
+        ))),
+        Effect::AnswerChange(change, answer) => {
+            let result = backend.answer_change(change, answer).await;
+            Rest::Event(Event::Notices(NoticesEvent::Answered { change, result }))
+        }
+        Effect::ReadSeed => read_seed(backend, carried.take()).await,
+        Effect::FindAccount(node, choice) => Rest::Event(Event::Restore(RestoreEvent::Looked(
+            backend.find_account(&node, choice).await,
+        ))),
+        Effect::DiscardRestoreSeed => {
+            backend.discard_restore_seed().await;
+            Rest::Done
+        }
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to, and an ID is copied only by
         // `copy_node_id`, from the press of its button.
@@ -253,13 +306,15 @@ async fn perform(
 }
 
 /// The event of the answer of an unlock: an account that is not finished, one
-/// whose device was removed and one whose device state cannot be read have
+/// whose device was removed and one with something that cannot be read have
 /// events of their own, so nothing takes them for an open one.
 fn unlock_event(answer: Result<UnlockAnswer, UnlockFault>) -> UnlockEvent {
     match answer {
         Ok(UnlockAnswer::Opened(unlocked)) => UnlockEvent::Answered(Ok(unlocked)),
-        Ok(UnlockAnswer::Removed(found)) => UnlockEvent::FoundRemoved(found),
-        Ok(UnlockAnswer::StateNotRead(found)) => UnlockEvent::StateNotRead(found),
+        Ok(UnlockAnswer::Removed { account, changes }) => {
+            UnlockEvent::FoundRemoved(account, changes)
+        }
+        Ok(UnlockAnswer::NotRead(found, unread)) => UnlockEvent::NotRead(found, unread),
         Ok(UnlockAnswer::Unfinished { found, tier }) => UnlockEvent::FoundUnfinished(found, tier),
         Err(fault) => UnlockEvent::Answered(Err(fault)),
     }

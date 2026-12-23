@@ -135,18 +135,11 @@ async fn settings_answer(
             op,
             answer: backend.write_username(&write).await,
         }),
-        ShellEffect::LoadContactProfile { op, account, fetch } => {
-            let answer = if fetch {
-                backend.refresh_contact_profile(account).await
-            } else {
-                backend.contact_profile(account).await
-            };
-            Ok(PortAnswer::ContactProfileLoaded {
-                op,
-                account,
-                answer,
-            })
-        }
+        ShellEffect::LoadContactProfile { op, account } => Ok(PortAnswer::ContactProfileLoaded {
+            op,
+            account,
+            answer: backend.contact_profile(account).await,
+        }),
         other => Err(other),
     }
 }

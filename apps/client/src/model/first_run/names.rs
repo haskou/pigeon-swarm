@@ -96,6 +96,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NamesEvent) -> Step
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }

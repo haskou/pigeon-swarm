@@ -7,17 +7,20 @@
 //! them is the order in which they happen.
 //!
 //! [`Custody`] is the one place that holds the password, the confirmed seed,
-//! the identity of the new device and the open account. Each is dropped as
-//! soon as the flow no longer needs it, on a cancel, and when the worker ends.
+//! the seed of a restore, the identity of the new device and the open account.
+//! Each is dropped as soon as the flow no longer needs it, on a cancel, and when
+//! the worker ends.
 //!
 //! An unlock has a path of its own: its password is gone when the open ends,
 //! and the account it opened waits in [`Unlocked`] until the app takes it, or
 //! until the person goes back and it is closed. The unlock first reads whether
-//! this device belongs to the account ([`standing`]). Only then it reads the node
+//! this device belongs to the account, and the changes of its devices that wait
+//! for an answer ([`super::notices`]). Only then it reads the node
 //! of the account, from its record in the encrypted profile, and the answer
 //! carries it. The settings file gives a start value for the node step only when
 //! there is no record. A device that was removed goes to the app with no node, for
-//! reading only, and one whose state cannot be read goes nowhere.
+//! reading only. One whose state cannot be read goes nowhere, and neither does a
+//! device of the account whose changes cannot be read.
 //!
 //! An account that no node confirmed starts no session ([`opening`]). It waits
 //! in [`Custody`], open and with the lock of its folder, while its screen
@@ -25,6 +28,12 @@
 //! choice of "Try anyway" that a refusal for memory gives waits in
 //! [`Custody`] until the next unlock takes it: that unlock spends it if the
 //! person asked for "Try anyway", and drops it otherwise.
+//!
+//! A typed recovery seed is read here and nowhere else. Its text is lent to the
+//! parser of the library. A refused text is wiped at once. The text of an
+//! accepted seed is moved once to the pasteboard port, where there is one, and
+//! wiped there; the parsed seed waits in [`Custody`]. The lookup at the node is
+//! a later command, so it never starts before that hand-over.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,8 +42,8 @@ use std::sync::mpsc::Receiver;
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
     ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
-    UnfinishedProfile, UnlockBudget, new_device_draft::ProfileEnvironment,
-    port::DirectoryConnector, profile::TryAnyway,
+    RecoverySeed, UnfinishedProfile, UnlockBudget, linking_code::CheckCode,
+    new_device_draft::ProfileEnvironment, port::DirectoryConnector, profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
@@ -42,18 +51,21 @@ use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
 use super::connector::Connector;
+use super::notices::OwnNotices;
 use super::opening::{self, Found, NotStarted, Sent, Started};
-use super::sdk_first_run::node;
+use super::sdk_first_run::{PROFILE_DATABASE_FILE, node};
 use super::standing::{self, Standing};
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run;
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, Findability, HeldAccount, LowerTierChoice,
-    NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
-    ReachedNode, SavedNode, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault,
-    UnlockPolicy,
+    AccountNumber, AfterPublish, CreateFault, FindFault, Findability, HeldAccount, Lookup,
+    LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
+    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedProblem, SendAgainFault,
+    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
 };
+use crate::port::notices::{NotRead, OwnChange, OwnChanges, ThisDevice, Unread};
+use crate::port::pasted_seed::PastedSeed;
 use crate::secret::SecretText;
 
 /// One request of the UI half of the backend.
@@ -165,6 +177,25 @@ pub(super) enum Command {
     OpenToRead(Sender<Result<(), OpenAppFault>>),
     /// Close the unlocked account.
     CloseUnlocked(Sender<()>),
+    /// Read a typed recovery seed and hold it. The answer is its account
+    /// number.
+    ReadSeed {
+        /// The typed seed.
+        typed: SecretText,
+        /// Where the answer goes.
+        reply: Sender<Result<AccountNumber, SeedProblem>>,
+    },
+    /// Ask this node for the account of the held seed.
+    FindAccount {
+        /// The address, checked.
+        node: String,
+        /// The choice for a key store that cannot answer.
+        choice: LowerTierChoice,
+        /// Where the answer goes.
+        reply: Sender<Result<Lookup, FindFault>>,
+    },
+    /// Drop the held seed.
+    DiscardRestoreSeed(Sender<()>),
 }
 
 /// What the worker holds between two calls.
@@ -194,6 +225,11 @@ struct Custody {
     /// the next attempt takes it or drops it. It opens once and is kept
     /// nowhere else.
     try_anyway: Option<TryAnyway>,
+    /// The recovery seed the person typed, parsed, until its account is found
+    /// or the person goes back.
+    // Not built yet: the restore, which will take the account that was found.
+    // Until then nothing of the seed is kept once it is.
+    restore_seed: Option<Box<RecoverySeed>>,
 }
 
 /// An account the unlock opened, until the app takes it.
@@ -204,24 +240,51 @@ struct Unlocked {
     own: AccountKey,
     /// What the screens show of it.
     shown: HeldAccount,
-    /// What the own device list says about this device. Only
-    /// [`Standing::InAccount`] goes over with a node.
-    standing: Standing,
+    /// What the profile says about the own devices. Only a device of the
+    /// account whose changes were read goes over with a node.
+    read: OwnChanges,
+}
+
+/// Where an unlocked account may go.
+#[derive(Debug, PartialEq, Eq)]
+enum Way {
+    /// To the app, with a node. These are the changes that were read.
+    WithNode(Vec<OwnChange>),
+    /// To the app, for reading only.
+    ToRead,
+    /// Nowhere, until this is read.
+    Nowhere(Unread),
+}
+
+/// The way the read `read` leaves open. That this device was removed counts
+/// also when the changes cannot be read.
+fn way_of(read: &OwnChanges) -> Way {
+    match (&read.this_device, &read.changes) {
+        (Ok(ThisDevice::Removed), Ok(_) | Err(NotRead)) => Way::ToRead,
+        (Ok(ThisDevice::InAccount), Ok(changes)) => Way::WithNode(changes.clone()),
+        (Ok(ThisDevice::InAccount), Err(NotRead)) => Way::Nowhere(Unread::Notices),
+        (Err(NotRead), Ok(_) | Err(NotRead)) => Way::Nowhere(Unread::State),
+    }
 }
 
 impl Unlocked {
     /// What the unlock says about this account. Its node is read, from the
-    /// profile or `profile_dir`, only for a device that belongs to it.
+    /// profile or `profile_dir`, only for a device that belongs to it and after
+    /// the changes that wait were read.
     fn answer(&self, runtime: &Runtime, profile_dir: &Path) -> UnlockAnswer {
         let shown = self.shown.clone();
-        match self.standing {
-            Standing::InAccount => UnlockAnswer::Opened(first_run::Unlocked {
+        match way_of(&self.read) {
+            Way::WithNode(changes) => UnlockAnswer::Opened(first_run::Unlocked {
                 account_number: shown.account_number,
                 tier: shown.tier,
+                changes,
                 node: node::of_account(runtime.block_on(self.handle.stored_node()), profile_dir),
             }),
-            Standing::Removed => UnlockAnswer::Removed(shown),
-            Standing::NotRead => UnlockAnswer::StateNotRead(shown),
+            Way::ToRead => UnlockAnswer::Removed {
+                account: shown,
+                changes: self.read.changes.clone(),
+            },
+            Way::Nowhere(unread) => UnlockAnswer::NotRead(shown, unread),
         }
     }
 }
@@ -272,9 +335,31 @@ pub(super) struct Worker<D> {
     unlocked: Option<Unlocked>,
     /// How nodes are reached.
     reach: Reach<D>,
-    /// The way to the chat runtime, which takes the open account when the
-    /// person opens the app; `None` for a worker with no app behind it.
-    chat: Option<ChatInbox>,
+    /// Where the open account and the text of an accepted seed go.
+    outlets: Outlets,
+    /// The notices of the open account, shared with the half on the thread of
+    /// the UI.
+    notices: OwnNotices,
+}
+
+/// Where the worker hands on what it does not keep.
+pub(super) struct Outlets {
+    /// The way to the chat runtime, which takes the open account; `None` for a
+    /// worker with no app behind it.
+    pub(super) chat: Option<ChatInbox>,
+    /// The pasteboard for the text of an accepted recovery seed; `None` where
+    /// the app leaves a pasted copy alone.
+    pub(super) pasted_seed: Option<Box<dyn PastedSeed>>,
+}
+
+impl Outlets {
+    /// No app and no pasteboard: a worker of a test.
+    pub(super) const fn none() -> Self {
+        Self {
+            chat: None,
+            pasted_seed: None,
+        }
+    }
 }
 
 /// The environment of every profile call: the one `maker` gives, with the unlock
@@ -301,38 +386,42 @@ fn environment(
 }
 
 impl<D: DirectoryConnector> Worker<D> {
-    /// A worker for the profile in `profile_dir`, whose database is
-    /// `database`.
+    /// A worker for the profile in `profile_dir`.
     pub(super) fn new(
         runtime: Runtime,
         profile_dir: PathBuf,
-        database: PathBuf,
-        chat: Option<ChatInbox>,
+        outlets: Outlets,
         unlock_budget: UnlockBudget,
         environment_maker: fn() -> ProfileEnvironment,
         reach: Reach<D>,
+        notices: OwnNotices,
     ) -> Self {
         Self {
             runtime,
+            database: profile_dir.join(PROFILE_DATABASE_FILE),
             profile_dir,
-            database,
             custody: Custody::default(),
             unlock_budget,
             environment_maker,
             unlocked: None,
             reach,
-            chat,
+            outlets,
+            notices,
         }
     }
 
     /// Serves commands until the UI half is gone, then closes an open account
-    /// and drops what is held.
+    /// and drops what is held. An app that runs closes its own account; one
+    /// that ended without that leaves it to this thread.
     pub(super) fn run(mut self, commands: &Receiver<Command>) {
         while let Ok(command) = commands.recv() {
             self.serve(command);
         }
         self.close_session();
         self.close_unlocked();
+        if self.outlets.chat.as_ref().is_some_and(ChatInbox::has_ended) {
+            self.close_what_is_left();
+        }
     }
 
     /// Runs one command and answers.
@@ -389,6 +478,16 @@ impl<D: DirectoryConnector> Worker<D> {
                 self.close_unlocked();
                 answer(reply, ());
             }
+            Command::ReadSeed { typed, reply } => answer(reply, self.read_seed(typed)),
+            Command::FindAccount {
+                node,
+                choice,
+                reply,
+            } => answer(reply, self.find_account(&node, choice)),
+            Command::DiscardRestoreSeed(reply) => {
+                self.custody.restore_seed = None;
+                answer(reply, ());
+            }
         }
     }
 
@@ -414,7 +513,17 @@ impl<D: DirectoryConnector> Worker<D> {
         })
     }
 
-    fn profile_start(&self) -> ProfileStart {
+    /// What the folder holds, for the first screen of the window. The window
+    /// asks at its start and after every lock, so an account that only the
+    /// notices still hold has no owner left: its app closed it, or ended
+    /// without that. It is closed here, and the lock of the profile is free.
+    /// The flow begins again too, so a recovery seed of the flow before it is
+    /// dropped.
+    fn profile_start(&mut self) -> ProfileStart {
+        self.custody.restore_seed = None;
+        if !self.holds_an_account() {
+            self.close_what_is_left();
+        }
         // `main` made the folder and judged it at the start; a folder that was
         // taken away since then is reported, never made here.
         if !self.profile_dir.is_dir() {
@@ -594,15 +703,16 @@ impl<D: DirectoryConnector> Worker<D> {
             own,
             ..
         } = started.map_err(|NotStarted| SessionFault::Unclassified)?;
-        match standing::of_this_device(&self.runtime, &handle) {
-            Standing::InAccount => {}
-            Standing::Removed | Standing::NotRead => {
+        match self.runtime.block_on(standing::of_this_device(&handle)) {
+            Ok(Standing::InAccount) => {}
+            Ok(Standing::Removed | Standing::NotRead) | Err(_) => {
                 self.custody.password = None;
                 // The account is closed whatever the close answers.
                 let _ = self.runtime.block_on(handle.close());
                 return Err(SessionFault::Unclassified);
             }
         }
+        self.notices.hold(&handle);
         self.custody.session = Some(handle);
         self.custody.own = Some(own);
         self.custody.password = None;
@@ -665,35 +775,51 @@ impl<D: DirectoryConnector> Worker<D> {
     /// An account the runtime could not take stays here, so the end of the
     /// worker closes it and frees the lock of the profile.
     fn hand_over(&mut self) -> Result<(), OpenAppFault> {
-        let Some(chat) = self.chat.as_ref() else {
+        if self.outlets.chat.is_none() {
             return Err(OpenAppFault::Unclassified);
-        };
+        }
         let (Some(node), Some(own)) = (self.custody.node.clone(), self.custody.own) else {
             return Err(OpenAppFault::NotOpen);
         };
         let Some(handle) = self.custody.session.take() else {
             return Err(OpenAppFault::NotOpen);
         };
-        let taken = match chat.adopt(handle, Some(node), own) {
-            Ok(answer) => self.runtime.block_on(answer),
-            Err(given_back) => {
-                self.custody.session = given_back;
-                return Err(OpenAppFault::Unclassified);
-            }
+        if let Err(kept) = self.give_to_the_app(handle, Some(node), own) {
+            self.custody.session = kept;
+            return Err(OpenAppFault::Unclassified);
+        }
+        self.custody.node = None;
+        self.custody.own = None;
+        Ok(())
+    }
+
+    /// Gives the open account to the chat runtime and answers once the runtime
+    /// holds it. `Err` is the account, when the runtime did not take it; `None`
+    /// when the runtime ended with it, and then the account is closed.
+    fn give_to_the_app(
+        &self,
+        handle: Handle,
+        node: Option<String>,
+        own: AccountKey,
+    ) -> Result<(), Option<Handle>> {
+        let Some(chat) = self.outlets.chat.as_ref() else {
+            return Err(Some(handle));
         };
-        match taken {
-            Ok(Ok(())) => {
-                self.custody.node = None;
-                self.custody.own = None;
-                Ok(())
-            }
-            Ok(Err(handle)) => {
-                self.custody.session = Some(handle);
-                Err(OpenAppFault::Unclassified)
-            }
-            // The runtime ended before it answered; the account went with
-            // its command.
-            Err(_) => Err(OpenAppFault::Unclassified),
+        let Ok(taken) = self.runtime.block_on(chat.adopt(handle, node, own)?) else {
+            // The runtime ended before it answered. The account went with its
+            // command, and the notices hold the last way to its session.
+            self.close_what_is_left();
+            return Err(None);
+        };
+        taken.map_err(Some)
+    }
+
+    /// Closes the session the notices still hold, and waits until its owner
+    /// thread ended. One that is closed already stays so.
+    fn close_what_is_left(&self) {
+        if let Some(handle) = self.notices.forget() {
+            // As for the session: the account is closed either way.
+            let _ = self.runtime.block_on(handle.close());
         }
     }
 
@@ -769,8 +895,9 @@ impl<D: DirectoryConnector> Worker<D> {
             tier,
         } = opening::start(&self.runtime, &self.reach.connector, profile)
             .map_err(|NotStarted| UnlockFault::Unclassified)?;
+        self.notices.hold(&handle);
         let held = self.unlocked.insert(Unlocked {
-            standing: standing::of_this_device(&self.runtime, &handle),
+            read: self.runtime.block_on(self.notices.read()),
             handle,
             own,
             shown: HeldAccount {
@@ -781,11 +908,11 @@ impl<D: DirectoryConnector> Worker<D> {
         Ok(held.answer(&self.runtime, &self.profile_dir))
     }
 
-    /// Reads the own device list of the unlocked account again. Without an
-    /// unlocked account there is nothing to read.
+    /// Reads the own devices of the unlocked account and their changes again.
+    /// Without an unlocked account there is nothing to read.
     fn read_state_again(&mut self) -> Result<UnlockAnswer, UnlockFault> {
         let held = self.unlocked.as_mut().ok_or(UnlockFault::Unclassified)?;
-        held.standing = standing::of_this_device(&self.runtime, &held.handle);
+        held.read = self.runtime.block_on(self.notices.read());
         Ok(held.answer(&self.runtime, &self.profile_dir))
     }
 
@@ -795,20 +922,20 @@ impl<D: DirectoryConnector> Worker<D> {
     /// runtime could not take stays here, with its key, so a close or the end
     /// of the worker closes it and frees the lock of the profile.
     fn hand_unlocked(&mut self, node: Option<String>) -> Result<(), OpenAppFault> {
-        let wanted = if node.is_some() {
-            Standing::InAccount
-        } else {
-            Standing::Removed
-        };
-        let Some(chat) = self.chat.as_ref() else {
+        if self.outlets.chat.is_none() {
             return Err(OpenAppFault::Unclassified);
+        }
+        let fits = |held: &mut Unlocked| match way_of(&held.read) {
+            Way::WithNode(_) => node.is_some(),
+            Way::ToRead => node.is_none(),
+            Way::Nowhere(_) => false,
         };
         let Some(Unlocked {
             handle,
             own,
             shown,
-            standing,
-        }) = self.unlocked.take_if(|held| held.standing == wanted)
+            read,
+        }) = self.unlocked.take_if(fits)
         else {
             return Err(OpenAppFault::NotOpen);
         };
@@ -816,30 +943,54 @@ impl<D: DirectoryConnector> Worker<D> {
             handle,
             own,
             shown,
-            standing,
+            read,
         };
         // The account was opened before its node was known: the library holds a clone of this
         // connector, and the node counts as typed in it from here on.
         if let Some(node) = &node {
             self.reach.connector.type_node(node);
         }
-        let taken = match chat.adopt(handle, node, own) {
-            Ok(answer) => self.runtime.block_on(answer),
-            Err(given_back) => {
-                self.unlocked = given_back.map(kept);
-                return Err(OpenAppFault::Unclassified);
-            }
-        };
-        match taken {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(handle)) => {
-                self.unlocked = Some(kept(handle));
-                Err(OpenAppFault::Unclassified)
-            }
-            // The runtime ended before it answered; the account went with
-            // its command.
-            Err(_) => Err(OpenAppFault::Unclassified),
+        self.give_to_the_app(handle, node, own).map_err(|back| {
+            self.unlocked = back.map(kept);
+            OpenAppFault::Unclassified
+        })
+    }
+
+    /// Reads a typed recovery seed: no node is asked and no file is touched. An
+    /// earlier seed is dropped first.
+    fn read_seed(&mut self, typed: SecretText) -> Result<AccountNumber, SeedProblem> {
+        self.custody.restore_seed = None;
+        let seed = RecoverySeed::parse(typed.as_str())
+            .map_err(|refused| mapping::seed_problem(&refused))?;
+        // Moved, not copied: the port wipes it. Without a port it is wiped
+        // here.
+        if let Some(pasteboard) = &self.outlets.pasted_seed {
+            pasteboard.clear_if_still_held(typed);
         }
+        let number = CheckCode::of(&seed.account_id()).to_display_text();
+        self.custody.restore_seed = Some(Box::new(seed));
+        Ok(AccountNumber::new(number))
+    }
+
+    /// Asks `node` for the account of the held seed. The library takes the seed
+    /// and gives it back with every refusal, so it can be asked for again.
+    fn find_account(&mut self, node: &str, choice: LowerTierChoice) -> Result<Lookup, FindFault> {
+        let seed = self
+            .custody
+            .restore_seed
+            .take()
+            .ok_or(FindFault::Unclassified)?;
+        self.reach.connector.type_node(node);
+        let environment = environment(self.environment_maker, self.unlock_budget, choice);
+        let found = self
+            .runtime
+            .block_on(seed.find(&self.reach.directories, node, environment));
+        let Err(refused) = found else {
+            return Ok(Lookup::Found);
+        };
+        let answer = mapping::lookup_failure(&refused.error);
+        self.custody.restore_seed = Some(Box::new(refused.seed));
+        answer
     }
 
     /// Closes the open account and waits until its owner thread ended: the
@@ -847,6 +998,7 @@ impl<D: DirectoryConnector> Worker<D> {
     fn close_session(&mut self) {
         self.custody.own = None;
         if let Some(handle) = self.custody.session.take() {
+            let _ = self.notices.forget();
             // The close fails only when the owner thread ended by a panic;
             // the account is closed either way.
             let _ = self.runtime.block_on(handle.close());
@@ -862,6 +1014,7 @@ impl<D: DirectoryConnector> Worker<D> {
     fn close_unlocked(&mut self) {
         self.custody.unfinished = None;
         if let Some(Unlocked { handle, .. }) = self.unlocked.take() {
+            let _ = self.notices.forget();
             // As for the session: the account is closed either way.
             let _ = self.runtime.block_on(handle.close());
         }

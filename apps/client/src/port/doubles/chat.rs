@@ -50,6 +50,8 @@ use crate::port::username::{
 };
 use kept::KeptChats;
 
+use super::later::Later;
+
 /// The account key with every byte `byte`.
 pub(crate) const fn key(byte: u8) -> AccountKey {
     AccountKey::new([byte; 32])
@@ -269,6 +271,7 @@ pub(crate) fn added(byte: u8, name: &str) -> Added {
         username: None,
         number: number(),
         removed: 0,
+        nodes_changed: false,
     }
 }
 
@@ -300,7 +303,7 @@ pub(crate) fn profile(name: &str, bio: &str) -> ProfileView {
     }
 }
 
-/// The call of a double that never answers.
+/// The call of a double that does not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Waits {
     /// Every call answers.
@@ -311,6 +314,9 @@ pub(crate) enum Waits {
     Page,
     /// `start`: an open that is still running.
     Start,
+    /// `lock`: an account that is still closing, until
+    /// [`ChatDouble::end_the_lock`].
+    Lock,
 }
 
 /// What a [`ChatDouble`] answers.
@@ -328,7 +334,7 @@ pub(crate) struct ChatScript {
     pub(crate) events: VecDeque<ChatEvent>,
     /// `next_event` waits forever once the queue is empty.
     pub(crate) hold: bool,
-    /// The call that never answers.
+    /// The call that does not answer.
     pub(crate) waits: Waits,
     /// The answer of `own_card`.
     pub(crate) card: Result<CardText, CardFault>,
@@ -382,7 +388,7 @@ pub(crate) struct ChatScript {
     pub(crate) username: Result<Option<OwnName>, UsernameFault>,
     /// The answer of `write_username`.
     pub(crate) written: Written,
-    /// The answer of `contact_profile` and `refresh_contact_profile`.
+    /// The answer of `contact_profile`.
     pub(crate) contact_profile: Result<Option<ProfileView>, ProfileFault>,
     /// The answer of `own_person`.
     pub(crate) person: Option<Me>,
@@ -510,8 +516,6 @@ pub(crate) enum ChatCall {
     WriteUsername(UsernameWrite),
     /// `contact_profile`, with the account.
     ContactProfile(AccountKey),
-    /// `refresh_contact_profile`, with the account.
-    RefreshContactProfile(AccountKey),
     /// `own_person`.
     OwnPerson,
     /// `stored_requests`.
@@ -542,9 +546,16 @@ pub(crate) struct ChatDouble {
     /// sends, the deletions of the history and the space it takes in the place
     /// of the script.
     kept: Option<KeptChats>,
+    /// The answer of a `lock` that waits.
+    locked: Later<()>,
 }
 
 impl ChatDouble {
+    /// The account whose `lock` waits ([`Waits::Lock`]) is closed now.
+    pub(crate) fn end_the_lock(&self) {
+        self.locked.give(());
+    }
+
     /// A double that answers from `script`.
     pub(crate) fn new(script: ChatScript) -> Self {
         Self {
@@ -552,6 +563,7 @@ impl ChatDouble {
             calls: Rc::new(RefCell::new(Vec::new())),
             record: Rc::new(DropRecord::default()),
             kept: None,
+            locked: Later::default(),
         }
     }
 

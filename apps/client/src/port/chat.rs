@@ -28,9 +28,9 @@ mod talk;
 
 use std::fmt;
 
-use crate::port::first_run::NodeAddress;
+use crate::port::first_run::{AccountNumber, NodeAddress};
 use crate::port::username::OwnName;
-use crate::text::names::first_visible;
+use crate::text::names::{first_visible, reads_as_account_number};
 
 pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
@@ -71,18 +71,14 @@ impl fmt::Debug for AccountKey {
     }
 }
 
-/// The digits shown of each end of an account id that stands for a name.
-const SHORT_ID_DIGITS: usize = 8;
-
-/// A name from the network or from the person: a display name, or the short
-/// form of the account id in hex when the contact has chosen none. Untrusted
-/// when shown.
+/// A name from the network or from the person: a display name, or the account
+/// number when the contact has chosen none. Untrusted when shown.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ContactName {
     /// The text.
     text: String,
-    /// `true` for a name the person chose; `false` when the text is the short
-    /// form of the account id.
+    /// `true` for a name the person chose; `false` when the text is the
+    /// account number.
     named: bool,
 }
 
@@ -93,21 +89,12 @@ impl ContactName {
         Self { text, named: true }
     }
 
-    /// The start and the end of the account id `hex`, in the place of a name
-    /// nobody chose. To be read on a screen only: it identifies nobody, and the
-    /// whole id is an [`AccountHex`].
+    /// The account number `number`, in the place of a name nobody chose: the
+    /// form a message request shows, so the two are matched by eye.
     #[must_use]
-    pub fn unnamed(hex: &str) -> Self {
-        let start = hex.get(..SHORT_ID_DIGITS);
-        let end = hex
-            .len()
-            .checked_sub(SHORT_ID_DIGITS)
-            .and_then(|at| hex.get(at..));
+    pub fn unnamed(number: &AccountNumber) -> Self {
         Self {
-            text: match (start, end) {
-                (Some(start), Some(end)) => format!("{start}…{end}"),
-                (_, _) => hex.to_owned(),
-            },
+            text: number.text().to_owned(),
             named: false,
         }
     }
@@ -209,23 +196,41 @@ impl AccountHex {
     }
 }
 
-/// The name of a person with no alias: the display name they signed, else the
-/// username `username` they are known by, else the short form of `hex`. A
-/// signed name with no visible character (empty, white space, direction
-/// controls, zero width characters) is none.
+/// The name `text`, or `None` for one with no character a reader sees
+/// ([`first_visible`]).
+pub(crate) fn drawn_name(text: &str) -> Option<ContactName> {
+    first_visible(text).map(|_| ContactName::chosen(text.to_owned()))
+}
+
+/// The display name `text` that another person signed, or `None` for one that
+/// is not shown as a name: one that draws nothing ([`drawn_name`]), and one in
+/// the form of an account number ([`reads_as_account_number`]), which would
+/// stand where the client writes the number of an unnamed account. Every display
+/// name that another person signed is read here.
+pub(crate) fn signed_name(text: &str) -> Option<ContactName> {
+    drawn_name(text).filter(|_| !reads_as_account_number(text))
+}
+
+/// The name of a person with no alias: the display name they signed
+/// ([`signed_name`]), else the username `username` they are known by, unless it
+/// has the form of an account number too: it stands alone, with no number beside
+/// it.
+fn chosen_name(signed: Option<&str>, username: Option<&ContactName>) -> Option<ContactName> {
+    signed.and_then(signed_name).or_else(|| {
+        username
+            .filter(|username| !reads_as_account_number(username.text()))
+            .cloned()
+    })
+}
+
+/// The name a person with no alias is shown by: the one they chose
+/// ([`chosen_name`]), else their account `number`.
 pub(crate) fn shown_name(
     signed: Option<&str>,
     username: Option<&ContactName>,
-    hex: &str,
+    number: &AccountNumber,
 ) -> ContactName {
-    match (
-        signed.filter(|name| first_visible(name).is_some()),
-        username,
-    ) {
-        (Some(name), _) => ContactName::chosen(name.to_owned()),
-        (None, Some(username)) => username.clone(),
-        (None, None) => ContactName::unnamed(hex),
-    }
+    chosen_name(signed, username).unwrap_or_else(|| ContactName::unnamed(number))
 }
 
 impl fmt::Debug for AccountHex {
@@ -277,20 +282,19 @@ pub struct Me {
 
 impl Me {
     /// The own name as a contact most likely sees it, by the one rule of the
-    /// names in the list, with the username that is published. A guess: a
-    /// contact who gave an alias, or who added this person by username, may
-    /// see another one.
+    /// names in the list, with the username that is published: `None` when a
+    /// contact sees the account number. A guess: a contact who gave an alias,
+    /// or who added this person by username, may see another one.
     #[must_use]
-    pub fn name_for_contacts(&self) -> ContactName {
+    pub fn name_for_contacts(&self) -> Option<ContactName> {
         let published = self
             .username
             .as_ref()
             .filter(|held| held.is_published())
             .map(|held| ContactName::chosen(held.name.clone()));
-        shown_name(
+        chosen_name(
             self.name.as_ref().map(ContactName::text),
             published.as_ref(),
-            self.hex.digits(),
         )
     }
 }
@@ -307,19 +311,15 @@ impl fmt::Debug for Me {
     }
 }
 
-/// Whether a message can go to a contact.
-///
-/// A contact whose own card the person pasted in this session is written to at
-/// the nodes of that card. A contact held without one (added by username, or
-/// by a card in an earlier run) is written to by the runtime through the
-/// introduction queue, at the target the library makes of it; the shell
-/// offers the same composer for it, with a note over it until the contact
-/// has written.
+/// How a contact came to be held, for the words of its chat only. A message
+/// goes the same way to both kinds: to the target the library makes of the
+/// contact. The shell offers the same composer, with a note over it until a
+/// contact that is [`Route::HeldOnly`] has written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    /// The card the contact issued is held in this session.
+    /// The person added it from a pasted card in this session.
     PeerCard,
-    /// Held with no card the contact issued.
+    /// Added by username, accepted, or added before this session.
     HeldOnly,
 }
 
@@ -334,18 +334,17 @@ pub struct ContactLine {
     pub hex: AccountHex,
     /// The trust in the keys.
     pub trust: Trust,
-    /// Whether a message can go to it.
+    /// How it came to be held.
     pub route: Route,
-    /// What the contact chose to be called (or the short form of the account
-    /// id; the whole id is `hex`), when
+    /// What the contact chose to be called (or its account number), when
     /// `name` is the name the user gave the contact: that name stays shown
     /// beside it. `None` when the user gave no name.
     pub chosen: Option<ContactName>,
 }
 
 impl ContactLine {
-    /// Whether the contact is held with no card it issued: written to
-    /// through the introduction queue ([`Route::HeldOnly`]).
+    /// Whether the contact was not added from a card in this session
+    /// ([`Route::HeldOnly`]).
     #[must_use]
     pub const fn is_held(&self) -> bool {
         matches!(self.route, Route::HeldOnly)
@@ -484,6 +483,10 @@ pub enum ChatEvent {
     /// The message requests may have changed: the list is read again. It
     /// names no account and gives no notification.
     RequestsChanged,
+    /// What the app does by itself after an add came to its end, or it found
+    /// that a card is not of its contact: the row of a contact may have changed,
+    /// so the list is read again. It names no account and gives no notification.
+    ContactsChanged,
     /// The link to the node changed.
     Link(LinkState),
     /// An account whose node was away at the start was opened again by itself,
@@ -610,9 +613,10 @@ pub enum SendFault {
     OutboxFull,
     /// Too many messages that went out have no confirmation yet.
     TooManyUnconfirmed,
-    /// The node did not answer.
+    /// A node did not answer: the own one or one of the contact. The library does
+    /// not say which.
     Unreachable,
-    /// The node answered and refused.
+    /// A node, of either side as above, answered and refused.
     Refused,
     /// The account removed this device.
     DeviceRemoved,
@@ -809,6 +813,10 @@ pub struct Added {
     /// How many messages of a request of this person the add deleted, because
     /// the person has since removed the device that sent them.
     pub removed: usize,
+    /// A card changed the nodes that messages to a contact go through, and the
+    /// person had this contact already. Says nothing about whom the card came
+    /// from.
+    pub nodes_changed: bool,
 }
 
 /// Why the own contact card could not be made.
@@ -878,6 +886,10 @@ pub enum AddFault {
     OwnAccount,
     /// The result or the card is no longer the one the runtime holds.
     Gone,
+    /// The node of the card is at an address that is not public, and nothing
+    /// was dialled there. Only the add of a card gives it: the add of a search
+    /// result asks the own node.
+    AddressNotPublic,
     /// The node did not answer.
     Unreachable,
     /// The node answered and refused.

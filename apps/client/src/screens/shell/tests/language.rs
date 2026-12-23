@@ -102,6 +102,14 @@ fn add_states() -> Vec<(String, Shell)> {
         };
         states.push((format!("added, {removed} deleted"), flow(Way::Card, phase)));
     }
+    let phase = AddPhase::Added {
+        added: Added {
+            nodes_changed: true,
+            ..added(1, "Ada")
+        },
+        check: Check::Idle,
+    };
+    states.push(("added, other nodes".to_owned(), flow(Way::Card, phase)));
     states
 }
 
@@ -211,6 +219,23 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
     states
 }
 
+/// Every state of the shell and the page while the account closes, which takes
+/// the place of the shell, by name.
+pub(super) fn every_page() -> Vec<(String, Shell)> {
+    let locking = Shell {
+        locking: true,
+        ..Shell::new()
+    };
+    let removed = Shell {
+        removed: true,
+        ..locking.clone()
+    };
+    let mut pages = every_state();
+    pages.push(("locking".to_owned(), locking));
+    pages.push(("locking, removed".to_owned(), removed));
+    pages
+}
+
 /// The runtime keeps running and does not finish the open, so the state
 /// `opening` stays what it is.
 fn waiting() -> ChatScript {
@@ -235,7 +260,7 @@ fn in_test_language(shell: Shell, tier: Tier) -> String {
 
 #[test]
 fn every_screen_of_the_shell_shows_no_english_in_the_test_language() {
-    for (name, shell) in every_state() {
+    for (name, shell) in every_page() {
         let english = Run::with(shell.clone(), waiting(), Some(Tier::SystemLogin)).html();
         let html = in_test_language(shell, Tier::SystemLogin);
         let left = english_left(&html);
@@ -304,7 +329,7 @@ fn in_spanish(shell: Shell, tier: Tier) -> String {
 
 #[test]
 fn every_screen_of_the_shell_shows_no_english_in_spanish() {
-    for (name, shell) in every_state() {
+    for (name, shell) in every_page() {
         let english = Run::with(shell.clone(), waiting(), Some(Tier::SystemLogin)).html();
         let html = in_spanish(shell, Tier::SystemLogin);
         let left = still_english(&html, &english);

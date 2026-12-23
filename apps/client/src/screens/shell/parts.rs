@@ -9,6 +9,9 @@
 
 use dioxus::prelude::*;
 
+use super::handlers::ShellControl;
+use crate::components::action::ActionButton;
+use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::NoteKind;
@@ -18,7 +21,7 @@ use crate::model::first_run::strings::Tone;
 use crate::model::shell::strings::trust::{ChipTone, chip};
 use crate::model::shell::strings::{Line, PersonNotice, add::fingerprint};
 use crate::port::chat::{SafetyNumber, Trust};
-use crate::text::shell::add;
+use crate::text::shell::{add, side};
 use crate::text::{Named, UserText};
 
 /// The words of `line`, with `name` isolated where the message puts it.
@@ -30,6 +33,27 @@ pub fn LineView(line: Line, name: UserText) -> Element {
         Line::Named(key) => rsx! {
             Sentence { parts: words.sentence(key, &Named, &[name]) }
         },
+    }
+}
+
+/// "Lock Pigeon Swarm", first in the foot of a dialog, while `waiting`: the
+/// dialog waits for its call and cannot be closed, and the user menu behind it
+/// is inert. It submits the one form of the lock, which the root of the shell
+/// holds. A dialog that shows it gives another `step` when it comes and goes.
+#[component]
+pub fn LockWhile(waiting: bool) -> Element {
+    let words = texts();
+    rsx! {
+        if waiting {
+            div { class: "dialog-lock",
+                ActionButton {
+                    form: ShellControl::Lock.form().unwrap_or_default(),
+                    kind: ButtonKind::Ghost,
+                    label: words.plain(side::USER_MENU_LOCK),
+                    icon: IconName::Lock,
+                }
+            }
+        }
     }
 }
 

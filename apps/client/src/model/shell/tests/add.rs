@@ -7,10 +7,12 @@ use crate::model::shell::{
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddFault, Added, CardFault, CardText, ContactPage, FindFault, PasteFault, PastedCard,
-    SearchText,
+    AddFault, Added, CardFault, CardText, ChatEvent, ContactLine, ContactPage, FindFault,
+    MessageText, PasteFault, PastedCard, Route, SearchText, Trust, shown_name,
 };
-use crate::port::doubles::chat::{added, card_found, contact, found, key};
+use crate::port::doubles::chat::{
+    account_number, added, card_found, contact, found, held_only, key,
+};
 
 fn answer(answer: PortAnswer) -> ShellEvent {
     ShellEvent::Port(answer)
@@ -814,4 +816,118 @@ fn an_add_that_ends_while_the_list_is_read_queues_one_more_read() {
     };
     moved(&mut shell, answer(PortAnswer::ContactsLoaded(Ok(page))));
     assert!(shell.holds(key(6)));
+}
+
+#[test]
+fn a_card_that_changed_the_nodes_of_a_contact_is_kept_with_the_answer_of_the_add() {
+    for nodes_changed in [false, true] {
+        let mut shell = at(Way::Card, card_read_of(6, AddStep::Adding(op(0))));
+        let told = Added {
+            nodes_changed,
+            ..added(6, "Ana")
+        };
+        let ended = answer(PortAnswer::Added {
+            op: op(0),
+            answer: Ok(told.clone()),
+        });
+        moved(&mut shell, ended);
+        assert_phase(
+            &shell,
+            &AddPhase::Added {
+                added: told,
+                check: Check::Idle,
+            },
+        );
+    }
+}
+
+/// The contact 6 as the answer of its add names it: by its account alone, for
+/// its profile was not asked for yet.
+fn unnamed_ana() -> Added {
+    let mut told = added(6, "Ana");
+    told.contact.name = shown_name(None, None, &account_number(6));
+    told
+}
+
+/// The shell after the add of the contact 6 answered and the list was read.
+fn added_ana() -> Shell {
+    let mut shell = at(Way::Card, card_read_of(6, AddStep::Adding(op(0))));
+    let ended = answer(PortAnswer::Added {
+        op: op(0),
+        answer: Ok(unnamed_ana()),
+    });
+    moved(&mut shell, ended);
+    lists(&mut shell, vec![unnamed_ana().contact]);
+    shell
+}
+
+/// The list read of `shell` ends with `rows`.
+fn lists(shell: &mut Shell, rows: Vec<ContactLine>) {
+    assert!(shell.contacts.loading);
+    let page = ContactPage {
+        rows,
+        ..ContactPage::default()
+    };
+    moved(shell, answer(PortAnswer::ContactsLoaded(Ok(page))));
+}
+
+/// The runtime ended what follows an add, or let go of a card, and `shell`
+/// reads the list, which has `rows` now.
+fn told(shell: &mut Shell, rows: Vec<ContactLine>) {
+    let effect = moved(shell, ShellEvent::Runtime(ChatEvent::ContactsChanged));
+    assert_eq!(effect, reload(shell));
+    lists(shell, rows);
+}
+
+#[test]
+fn a_confirm_that_finds_another_account_after_the_dialog_closed_reaches_the_contact() {
+    let mut shell = added_ana();
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    assert_eq!(
+        shell.row(key(6)).map(|row| row.route),
+        Some(Route::PeerCard)
+    );
+    // Its card is not of this contact: it is written to as a contact of an
+    // earlier run, which no card confirms.
+    told(&mut shell, vec![held_only(6, "Ana")]);
+    assert_eq!(
+        shell.row(key(6)).map(|row| row.route),
+        Some(Route::HeldOnly)
+    );
+}
+
+#[test]
+fn a_confirm_that_fails_after_the_dialog_closed_keeps_the_contact_and_its_messages_come() {
+    let mut shell = added_ana();
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    told(&mut shell, vec![contact(6, "Ana")]);
+    assert_eq!(shell.row(key(6)), Some(&contact(6, "Ana")));
+    // Until a later try confirms it, a message of it comes with no name, as
+    // after the start of the app.
+    let text = MessageText::new("hello".to_owned());
+    let unnamed = ChatEvent::Unnamed { text: text.clone() };
+    moved(&mut shell, ShellEvent::Runtime(unnamed));
+    assert_eq!(shell.unnamed.last().map(|line| &line.text), Some(&text));
+}
+
+#[test]
+fn the_contact_just_added_takes_its_name_from_the_list_and_nothing_else() {
+    let mut shell = added_ana();
+    let of_a_stranger = contact(8, "Eve");
+    told(&mut shell, vec![of_a_stranger]);
+    let phase = |added: Added| AddPhase::Added {
+        added,
+        check: Check::Idle,
+    };
+    assert_phase(&shell, &phase(unnamed_ana()));
+    let row = ContactLine {
+        chosen: Some(contact(6, "Ana").name),
+        trust: Trust::Verified,
+        ..contact(6, "Mum")
+    };
+    told(&mut shell, vec![row.clone()]);
+    let mut named = unnamed_ana();
+    named.contact.name = row.name;
+    named.contact.chosen = row.chosen;
+    assert_phase(&shell, &phase(named));
 }

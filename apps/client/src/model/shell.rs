@@ -95,6 +95,7 @@ pub use full::Full;
 pub use keep::{Choice, Form, KeepPage, Read, Save};
 pub use language::{Note as LanguageNote, Page};
 pub use link::Link;
+pub use lock::Dropped;
 pub use nodes::{Check as NodeCheck, Entry as NodeEntryState, NodesPage, UseNew};
 pub use op::Op;
 pub use own_node::OwnNode;
@@ -200,8 +201,13 @@ pub struct Shell {
     /// The account number the first run gave this shell, for the Account page:
     /// `None` when the first run kept none.
     pub account_number: Option<AccountNumber>,
-    /// The account is being locked: every press is refused until the answer.
+    /// The account is being locked: the shell holds nothing of it, and takes
+    /// only the answer of the lock.
     pub locking: bool,
+    /// While the account is being locked: the messages the lock dropped.
+    pub dropped: Dropped,
+    /// While the account is being locked: this device was removed from it.
+    pub removed: bool,
 }
 
 /// What the main pane shows.
@@ -649,7 +655,7 @@ pub enum PortAnswer {
         /// What came of the change, and what is held after it.
         answer: Written,
     },
-    /// The answer of `contact_profile` or `refresh_contact_profile` of the
+    /// The answer of `contact_profile` of the
     /// operation `op` for the contact `account`.
     ContactProfileLoaded {
         /// The operation that asked.
@@ -940,16 +946,13 @@ pub enum ShellEffect {
         /// The change.
         write: UsernameWrite,
     },
-    /// Read the profile of a contact: the port call `contact_profile`, or
-    /// `refresh_contact_profile` when `fetch` is set. The answer comes back
-    /// with `op`.
+    /// Read the profile of a contact: the port call `contact_profile`. The
+    /// answer comes back with `op`.
     LoadContactProfile {
         /// The operation.
         op: Op,
         /// The contact.
         account: AccountKey,
-        /// Ask the nodes of the card of the contact first.
-        fetch: bool,
     },
     /// Lock the app: the port call `lock`.
     Lock,
@@ -959,6 +962,11 @@ pub enum ShellEffect {
     ReturnToUnlock {
         /// A message the person had not sent was dropped with the lock.
         draft_dropped: bool,
+        /// A send had no answer at the press of the lock, or one that does not
+        /// say whether its message went out.
+        send_unanswered: bool,
+        /// This device was removed from the account.
+        removed: bool,
     },
 }
 
@@ -1031,6 +1039,8 @@ impl Shell {
             username: UsernamePage::closed(),
             account_number: None,
             locking: false,
+            dropped: Dropped::NOTHING,
+            removed: false,
         }
     }
 
@@ -1080,6 +1090,9 @@ impl Shell {
 
     /// The next state for `event`, or why the event is refused.
     fn step(&self, event: ShellEvent) -> Step {
+        if self.locking {
+            return lock::closing(self, &event);
+        }
         match event {
             ShellEvent::User(event @ UserEvent::MorePressed(_)) => self.on_user(event),
             // Any other press ends what the page says of the last one.
@@ -1094,9 +1107,6 @@ impl Shell {
 
     /// A press of the person.
     fn on_user(&self, event: UserEvent) -> Step {
-        if self.locking {
-            return Err(Refusal::Busy);
-        }
         // A press takes the answer of an earlier Copy away.
         self.without_node_copy().on_press(event)
     }
@@ -1160,7 +1170,7 @@ impl Shell {
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
             UserEvent::KeepConfirmed => keep::confirm(self),
             UserEvent::KeepCancelled => keep::cancel(self),
-            UserEvent::LockPressed => lock::press(self),
+            UserEvent::LockPressed => Ok(lock::press(self)),
             UserEvent::SettingsPagePressed(page) => language::show(self, page),
             UserEvent::NodesPressed => own_node::to_nodes(self),
             UserEvent::NodeChangePressed => nodes::change(self),
@@ -1258,7 +1268,7 @@ impl Shell {
             } => details::profile_loaded(self, op, account, answer),
             PortAnswer::NodeSaved { op, answer } => nodes::saved(self, op, answer),
             PortAnswer::NodeIdCopied { op, answer } => node_copy::answered(self, op, answer),
-            PortAnswer::Locked => lock::locked(self),
+            PortAnswer::Locked => Err(Refusal::Unexpected),
         }
     }
 
@@ -1279,6 +1289,7 @@ impl Shell {
             } => own_node::reported(self, node, name_and_port, answer),
             ChatEvent::UsernameChanged => Ok(username::changed(self)),
             ChatEvent::RequestsChanged => requests::changed(self),
+            ChatEvent::ContactsChanged => Ok(self.clone().reloading()),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }
     }

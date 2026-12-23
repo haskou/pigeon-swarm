@@ -5,9 +5,10 @@
 //!
 //! The quit, on [`ChatCommand::Quit`] or when every sender is gone: every task
 //! is aborted and has ended (a cut read parks its message in the library),
-//! then the re-check of the own device list stops, then the account is closed
-//! and the close is awaited: the root key is wiped and the lock of the profile
-//! is free when the thread ends. No call of the account comes after the close.
+//! then the account is closed and the close is awaited: the re-check of the own
+//! device list ends with it, the root key is wiped and the lock of the profile
+//! is free when the thread ends. No other call of the account comes before the
+//! close, for it would wait behind the command that runs, and none after it.
 //!
 //! The lock, on [`ChatCommand::Lock`], does the same and keeps the runtime: it
 //! holds no account afterwards and takes the next one the first run hands over.
@@ -22,6 +23,7 @@ use std::future::Future;
 
 use super::super::settings::LibrarySettings;
 use super::account::Account;
+use super::commands::{Commands, Running};
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
     adding, chats, delivery, devices, list, naming, open, own_node, profile, removal, requests,
@@ -120,8 +122,6 @@ pub(super) enum ChatCommand {
     Own(OwnCommand),
     /// The port call `contact_profile`.
     ContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
-    /// The port call `refresh_contact_profile`.
-    RefreshContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
     /// The port call `own_person`.
     OwnPerson(Reply<Option<Me>>),
     /// The port call `stored_requests`.
@@ -191,7 +191,6 @@ impl ChatCommand {
             | Self::OwnDevices(_)
             | Self::Own(_)
             | Self::ContactProfile(..)
-            | Self::RefreshContactProfile(..)
             | Self::OwnPerson(_)
             | Self::StoredRequests(_)
             | Self::Requests(_)
@@ -201,24 +200,23 @@ impl ChatCommand {
     }
 }
 
-/// Runs the runtime on this thread until the quit.
+/// Runs the runtime on this thread until the quit. The commands of the person
+/// are counted in `running`.
 pub(super) fn run(
     runtime: &Runtime,
     commands: UnboundedReceiver<ChatCommand>,
     events: UnboundedSender<ChatEvent>,
     library: LibrarySettings,
+    running: Commands,
 ) {
+    let shared = Shared::new(events, library);
+    shared.borrow_mut().commands = running;
     let local = LocalSet::new();
-    local.block_on(runtime, serve(commands, events, library));
+    local.block_on(runtime, serve(commands, shared));
 }
 
 /// Serves commands until the quit, then shuts down.
-async fn serve(
-    mut commands: UnboundedReceiver<ChatCommand>,
-    events: UnboundedSender<ChatEvent>,
-    library: LibrarySettings,
-) {
-    let shared = Shared::new(events, library);
+async fn serve(mut commands: UnboundedReceiver<ChatCommand>, shared: SharedState) {
     while let Some(command) = commands.recv().await {
         if serve_one(&shared, command).await == Served::Quit {
             break;
@@ -275,15 +273,19 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::Search(typed, reply) => spawn(shared, reply, |state| async move {
             adding::search(&state, &typed).await
         }),
-        ChatCommand::AddFound(key, reply) => spawn(shared, reply, |state| async move {
-            adding::add_found(&state, key).await
-        }),
+        ChatCommand::AddFound(key, reply) => {
+            spawn_answering(shared, reply, |state, answer| async move {
+                adding::add_found(&state, key, answer).await;
+            });
+        }
         ChatCommand::ReadCard(pasted, reply) => {
             let _ = reply.send(adding::read_card(shared, &pasted));
         }
-        ChatCommand::AddCard(key, reply) => spawn(shared, reply, |state| async move {
-            adding::add_card(&state, key).await
-        }),
+        ChatCommand::AddCard(key, reply) => {
+            spawn_answering(shared, reply, |state, answer| async move {
+                adding::add_card(&state, key, answer).await;
+            });
+        }
         ChatCommand::SafetyNumber(key, reply) => spawn(shared, reply, |state| async move {
             trust::safety_number(&state, key).await
         }),
@@ -324,11 +326,6 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::ContactProfile(key, reply) => spawn(shared, reply, |state| async move {
             profile::contact_profile(&state, key).await
         }),
-        ChatCommand::RefreshContactProfile(key, reply) => {
-            spawn(shared, reply, |state| async move {
-                profile::refresh_contact_profile(&state, key).await
-            });
-        }
         ChatCommand::OwnPerson(reply) => spawn(shared, reply, |state| async move {
             stored::own_person(&state).await
         }),
@@ -370,9 +367,11 @@ pub(super) fn serve_requests(shared: &SharedState, command: RequestsCommand) {
         RequestsCommand::List(reply) => spawn(shared, reply, |state| async move {
             requests::requests(&state).await
         }),
-        RequestsCommand::Accept(request, reply) => spawn(shared, reply, |state| async move {
-            requests::accept(&state, request).await
-        }),
+        RequestsCommand::Accept(request, reply) => {
+            spawn_answering(shared, reply, |state, answer| async move {
+                requests::accept(&state, request, answer).await;
+            });
+        }
         RequestsCommand::Delete(request, reply) => spawn(shared, reply, |state| async move {
             requests::delete(&state, request).await
         }),
@@ -382,10 +381,27 @@ pub(super) fn serve_requests(shared: &SharedState, command: RequestsCommand) {
     }
 }
 
+/// The answer of a command of the person that runs. The command is counted
+/// until it is sent, or dropped.
+pub(super) struct Answer<T> {
+    /// Where the answer goes.
+    reply: Reply<T>,
+    /// The count of the command.
+    running: Running,
+}
+
+impl<T> Answer<T> {
+    /// Sends `value`. An answer nobody waits for is dropped. What the task does
+    /// after it is work of the app, not of the person.
+    pub(super) fn send(self, value: T) {
+        let _ = self.reply.send(value);
+        drop(self.running);
+    }
+}
+
 /// Runs `work`, a command of the person, in a task of its own, tracked for the
-/// quit, and sends its answer to `reply`. An answer nobody waits for is dropped.
-/// The command is counted from now to its end, so no quiet read of the inbox
-/// holds it up.
+/// quit, and sends its answer to `reply`. The command is counted from now to its
+/// end, so no quiet read of the inbox holds it up.
 pub(super) fn spawn<A, T, F>(
     shared: &SharedState<A>,
     reply: Reply<T>,
@@ -395,12 +411,26 @@ pub(super) fn spawn<A, T, F>(
     T: 'static,
     F: Future<Output = T> + 'static,
 {
-    let running = shared.borrow().commands.begin();
-    let work = work(std::rc::Rc::clone(shared));
-    let task = spawn_local(async move {
-        let _running = running;
-        let _ = reply.send(work.await);
+    spawn_answering(shared, reply, |state, answer| {
+        let work = work(state);
+        async move { answer.send(work.await) }
     });
+}
+
+/// As [`spawn`], for a command that goes on after its answer: `work` sends the
+/// answer itself. The task is tracked to its end, so a lock and the quit stop
+/// what follows the answer too.
+pub(super) fn spawn_answering<A, T, F>(
+    shared: &SharedState<A>,
+    reply: Reply<T>,
+    work: impl FnOnce(SharedState<A>, Answer<T>) -> F,
+) where
+    A: Account,
+    F: Future<Output = ()> + 'static,
+{
+    let running = shared.borrow().commands.begin();
+    let work = work(std::rc::Rc::clone(shared), Answer { reply, running });
+    let task = spawn_local(work);
     shared.borrow_mut().track(task);
 }
 
@@ -435,7 +465,7 @@ async fn lock(shared: &SharedState, reply: Reply<()>) {
     let _ = reply.send(());
 }
 
-/// Stops every task, then the re-check, then closes the account.
+/// Stops every task, then closes the account. The re-check ends with it.
 pub(super) async fn shut_down<A: Account>(shared: &SharedState<A>) {
     let tasks = std::mem::take(&mut shared.borrow_mut().tasks);
     for task in &tasks {
@@ -448,7 +478,6 @@ pub(super) async fn shut_down<A: Account>(shared: &SharedState<A>) {
     }
     let session = shared.borrow_mut().session.take();
     if let Some(session) = session {
-        let _ = session.handle.stop_own_list_recheck().await;
         // The close fails only when the owner thread ended by a panic; the
         // account is closed either way.
         let _ = session.handle.close().await;

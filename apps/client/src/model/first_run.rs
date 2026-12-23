@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! First run: the state machine of the flow that creates an account.
+//! First run: the state machine of the flow that creates an account, or finds
+//! the one of a recovery seed.
 //!
 //! [`FirstRun`] is the whole state. It changes in one place,
 //! [`FirstRun::apply`], which takes an [`Event`] and answers with an
@@ -43,14 +44,17 @@ use crate::port::first_run::{
     DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, NodeId, ReachedNode,
     UnlockPolicy, UsernameText,
 };
+use crate::port::notices::{OwnAnswer, OwnChangeId};
 
 pub mod check;
 pub mod finishing;
 pub mod names;
 pub mod node;
 pub mod node_copy;
+pub mod notices;
 pub mod protect;
 pub mod ready;
+pub mod restore;
 pub mod seed;
 pub mod session;
 pub mod strings;
@@ -65,10 +69,12 @@ pub use finishing::{Finishing, FinishingEvent};
 pub use names::{Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress};
 pub use node::{NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep};
 pub use node_copy::NodeCopyEvent;
+pub use notices::{Notices, NoticesEvent};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
+pub use restore::{Restore, RestoreEvent, SeedForm};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
-pub use session::{FormGeneration, LockNote, SeedHistory, Session};
+pub use session::{FormGeneration, LockNote, SeedHistory, Session, Setup};
 pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
 pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
 
@@ -93,7 +99,7 @@ pub struct FirstRun {
 pub enum Stage {
     /// The welcome.
     Welcome(Welcome),
-    /// "I already have an account": two ways that are not built yet.
+    /// "I already have an account": the two ways to bring it here.
     ExistingAccount,
     /// Choose a node.
     Node(NodeStep),
@@ -115,10 +121,12 @@ pub enum Stage {
     Ready(Ready),
     /// The account that is already in the folder: its password.
     Unlock(Unlock),
+    /// Restore from your recovery seed: the typed seed and its account.
+    Restore(Restore),
 }
 
 /// Something that happened: one group per stage. A stage takes only the events
-/// of its own group.
+/// of its own group. The notices lie over every stage and have a group too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// For [`Stage::Welcome`].
@@ -145,9 +153,13 @@ pub enum Event {
     Ready(ReadyEvent),
     /// For [`Stage::Unlock`].
     Unlock(UnlockEvent),
+    /// For [`Stage::Restore`].
+    Restore(RestoreEvent),
     /// For the stages that show a whole node ID: [`Stage::Node`] and the retry
     /// of [`Stage::Finishing`].
     NodeCopy(NodeCopyEvent),
+    /// For the notices about the own devices, at any stage.
+    Notices(NoticesEvent),
 }
 
 impl Event {
@@ -158,6 +170,7 @@ impl Event {
             Self::Protect(event) => event.submits_the_form(),
             Self::Check(event) => event.submits_the_form(),
             Self::Unlock(event) => event.submits_the_form(),
+            Self::Restore(event) => event.submits_the_form(),
             Self::Welcome(_)
             | Self::Existing(_)
             | Self::Node(_)
@@ -167,13 +180,15 @@ impl Event {
             | Self::Finishing(_)
             | Self::Names(_)
             | Self::Ready(_)
-            | Self::NodeCopy(_) => false,
+            | Self::NodeCopy(_)
+            | Self::Notices(_) => false,
         }
     }
 }
 
 /// What the driver must do after an event was taken. An effect carries no
-/// secret: a password or a typed group travels beside it, in the driver.
+/// secret: a password, a typed group or a typed seed travels beside it, in the
+/// driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Nothing.
@@ -217,12 +232,19 @@ pub enum Effect {
     /// Hand the account the unlock opened to the app, open on this node.
     OpenUnlocked(NodeAddress),
     /// Read again whether this device belongs to the account the unlock
-    /// opened.
+    /// opened, and the changes of its devices.
     ReadStateAgain,
     /// Hand the account of a removed device to the app, for reading only.
     OpenToRead,
     /// Close the account the unlock opened.
     CloseUnlocked,
+    /// Hand the typed recovery seed to the backend, which reads it and asks no
+    /// node.
+    ReadSeed,
+    /// Ask this node for the account of the seed the backend holds.
+    FindAccount(NodeAddress, LowerTierChoice),
+    /// Drop the seed the backend holds for the restore.
+    DiscardRestoreSeed,
     /// Copy the ID to the pasteboard. The answer comes back with `op`.
     CopyNodeId {
         /// The press.
@@ -230,6 +252,10 @@ pub enum Effect {
         /// The ID on screen.
         id: NodeId,
     },
+    /// Read the state of this device and the changes that wait for an answer.
+    ReadChanges,
+    /// Store the answer for this change of the own devices.
+    AnswerChange(OwnChangeId, OwnAnswer),
 }
 
 /// What [`FirstRun::apply`] did with an event.
@@ -369,7 +395,8 @@ impl FirstRun {
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
-            | Stage::Ready(_) => false,
+            | Stage::Ready(_)
+            | Stage::Restore(_) => false,
         }
     }
 
@@ -389,7 +416,8 @@ impl FirstRun {
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
-            | Stage::Ready(_) => false,
+            | Stage::Ready(_)
+            | Stage::Restore(_) => false,
         }
     }
 
@@ -453,7 +481,9 @@ impl FirstRun {
             Event::Names(event) => names::route(stage, session, event),
             Event::Ready(event) => ready::route(stage, session, event),
             Event::Unlock(event) => unlock::route(stage, session, event),
+            Event::Restore(event) => restore::route(stage, session, event),
             Event::NodeCopy(event) => node_copy::route(self, event),
+            Event::Notices(event) => notices::route(stage, session, event),
         }
     }
 }

@@ -62,8 +62,8 @@ impl FieldState {
 /// - `lines`: the number of lines the field shows; with more than one it is a
 ///   multi-line control that keeps line breaks in its start value and in what
 ///   it sends.
-/// - `autofocus`: the input takes the focus when it appears (a dialog whose
-///   one question is this field).
+/// - `autofocus`: the page script gives the input the focus when it appears (a
+///   dialog whose one question is this field).
 #[component]
 pub fn Field(
     name: &'static str,

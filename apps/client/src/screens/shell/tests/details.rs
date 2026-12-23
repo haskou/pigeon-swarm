@@ -11,7 +11,9 @@ use crate::components::icon::IconName;
 use crate::model::shell::strings;
 use crate::model::shell::{AddFlow, AddPhase, Check, Details, Main, Number, Op, Shell, Way};
 use crate::port::chat::{ContactLine, ContactName, NumberFault, Trust, TypedNumber};
-use crate::port::doubles::chat::{ChatCall, added, contact, held_only, hex, key, me, number};
+use crate::port::doubles::chat::{
+    ChatCall, account_number, added, contact, held_only, hex, key, me, number,
+};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::{catalogue, marked_parts};
@@ -242,60 +244,33 @@ fn keys_and_devices_is_a_marked_row_that_does_nothing() {
 }
 
 #[test]
-fn the_details_of_a_contact_held_by_username_mark_the_confirm_and_the_profile() {
-    let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-    shell.contacts.rows[0] = held_only(1, "Ada");
-    let mut run = Run::at(shell);
-    let html = run.html();
-    let marked = marked_parts(&html);
-    assert!(
-        marked.contains(&say(strings::chat::HELD_CONFIRM.what)),
-        "{html}"
-    );
-    assert!(
-        marked.contains(&say(strings::chat::HELD_PROFILE.what)),
-        "{html}"
-    );
-    assert!(html.contains("Confirm <bdi>Ada</bdi>"), "{html}");
-    assert!(html.contains(&say(trust::HELD_PROFILE_LABEL)), "{html}");
-    // The confirm does nothing: the page, the model and the port stay as they were.
-    let (model, calls) = (run.model(), run.chat.calls());
-    assert!(run.press(ShellControl::HeldConfirm));
-    assert_eq!(run.html(), html);
-    assert_eq!(run.model(), model);
-    assert_eq!(run.chat.calls(), calls);
-    // The protection stays a real control: Verify is not a marker.
+fn the_details_of_a_contact_held_by_username_are_the_ones_of_any_other_contact() {
+    let shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
+    let mut by_name = shell.clone();
+    by_name.contacts.rows[0] = held_only(1, "Ada");
+    let html = Run::at(by_name).html();
     assert!(html.contains("Verify <bdi>Ada</bdi>"), "{html}");
-    let plain = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle)).html();
-    let marked = marked_parts(&plain);
-    assert!(
-        !marked.contains(&say(strings::chat::HELD_CONFIRM.what)),
-        "{plain}"
-    );
-    assert!(
-        !marked.contains(&say(strings::chat::HELD_PROFILE.what)),
-        "{plain}"
-    );
-    assert!(!plain.contains("Confirm <bdi>"), "{plain}");
+    assert!(!html.contains("Confirm <bdi>"), "{html}");
+    assert_eq!(marked_parts(&html), marked_parts(&Run::at(shell).html()));
 }
 
 #[test]
-fn the_details_show_the_whole_id_of_an_unnamed_contact_and_the_list_the_short_form() {
+fn the_details_show_the_whole_id_of_an_unnamed_contact_and_the_list_its_number() {
     let hex = hex(1).digits().to_owned();
     let row = ContactLine {
-        name: ContactName::unnamed(&hex),
+        name: ContactName::unnamed(&account_number(1)),
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-    let short = "<bdi>01010101…01010101</bdi>";
+    let number = "<bdi>0101 0101 0101 0101</bdi>";
     let list = Run::at(shell.clone()).html();
-    assert!(list.contains(short) && !list.contains(&hex), "{list}");
+    assert!(list.contains(number) && !list.contains(&hex), "{list}");
     shell.main = Main::Contact(Details::of(key(1)));
     let html = Run::at(shell).html();
     assert_eq!(html.matches(&format!("<bdi>{hex}</bdi>")).count(), 1);
-    // The rows of the details name the contact by the short form.
+    // The rows of the details name the contact by the number.
     assert!(
-        html.contains("Verify <bdi>01010101…01010101</bdi>"),
+        html.contains("Verify <bdi>0101 0101 0101 0101</bdi>"),
         "{html}"
     );
 }
@@ -305,7 +280,7 @@ fn the_details_show_the_whole_id_of_an_unnamed_contact_that_has_an_alias() {
     let hex = hex(1).digits().to_owned();
     let row = ContactLine {
         name: ContactName::chosen("Mum".to_owned()),
-        chosen: Some(ContactName::unnamed(&hex)),
+        chosen: Some(ContactName::unnamed(&account_number(1))),
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);

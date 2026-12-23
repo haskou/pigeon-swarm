@@ -84,6 +84,11 @@ pub const fn add_fault(fault: AddFault) -> Notice {
         }
         AddFault::OwnAccount => Notice::warn(add::ADD_OWN_TITLE, add::ADD_OWN_TEXT),
         AddFault::Gone => Notice::warn(add::ADD_GONE_TITLE, add::ADD_GONE_TEXT),
+        // Whoever made the card chose the address, so the words never tell the
+        // reader to enter or change one.
+        AddFault::AddressNotPublic => {
+            Notice::warn(add::ADD_UNCLASSIFIED_TITLE, add::ADD_ADDRESS_TEXT)
+        }
         AddFault::Unreachable => TRANSPORT,
         AddFault::Refused => Notice::warn(add::ADD_REFUSED_TITLE, notice::TRY_LATER_TEXT),
         AddFault::DeviceRemoved => Notice::danger(

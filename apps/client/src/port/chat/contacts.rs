@@ -39,6 +39,12 @@ pub trait ContactsPort {
     fn search(&self, typed: &SearchText) -> PortFuture<Result<Vec<Found>, FindFault>>;
 
     /// Adds the account `account` of the last search as a contact.
+    ///
+    /// The answer of this add and of [`ContactsPort::add_card`] comes as soon as
+    /// the contact is stored. The runtime then confirms its senders and asks for
+    /// its profile, and says with
+    /// [`ChatEvent::ContactsChanged`](super::ChatEvent::ContactsChanged) that
+    /// the list is to be read again.
     fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
 
     /// Reads the pasted text as a contact card. Stores nothing; the runtime
@@ -80,18 +86,10 @@ pub trait ContactsPort {
     fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>>;
 
     /// The profile held for the contact `account`, verified again, or `None`
-    /// when none is held. Reads the store only.
+    /// when none is held. The nodes of the contact are asked for a newer one
+    /// first, once since the account was opened or since the contact was added
+    /// or accepted; every later call reads the store only.
     fn contact_profile(
-        &self,
-        account: AccountKey,
-    ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>>;
-
-    /// Asks the nodes of the card of the contact `account` for its profile,
-    /// holds it when the account library verified it, and gives the profile
-    /// held then. Only a contact whose card this session holds has nodes to
-    /// ask: for any other the answer is the held profile, as
-    /// [`ContactsPort::contact_profile`] gives it.
-    fn refresh_contact_profile(
         &self,
         account: AccountKey,
     ) -> PortFuture<Result<Option<ProfileView>, ProfileFault>>;

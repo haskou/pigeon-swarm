@@ -32,7 +32,7 @@ pub(super) const BACKOFF_START: Duration = Duration::from_secs(1);
 pub(super) const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// The pause after the queue of the owner thread was full.
-pub(super) const BUSY_PAUSE: Duration = Duration::from_millis(200);
+pub(in crate::backend) const BUSY_PAUSE: Duration = Duration::from_millis(200);
 
 /// How often the runtime asks the account library whether the own username is to
 /// be renewed. The library decides when it is due.
@@ -41,6 +41,28 @@ pub(super) const RENEWAL_CHECK: Duration = Duration::from_hours(24);
 /// The longest a contact with something left to send waits for its next try:
 /// the longest delay of the outbox of the library (ADR 0021 section 2.6.2).
 pub(super) const LONGEST_WAIT: Duration = Duration::from_mins(16);
+
+/// The first wait of a contact whose confirm failed. Each try names the account
+/// to the nodes of the contact, so the waits grow ([`next_confirm_wait`]).
+pub(super) const CONFIRM_WAIT_START: Duration = Duration::from_secs(30);
+
+/// How many times as long as a confirm that failed took all new tries rest.
+/// The library runs one call at a time, and silent nodes of a contact can hold a
+/// confirm for minutes: with this rest the new tries take a fifth of the time
+/// at most, and the rest is free for the person.
+const CONFIRM_REST: u32 = 4;
+
+/// The rest after a confirm that took `took` and failed: [`CONFIRM_REST`] times
+/// as long, at most [`LONGEST_WAIT`].
+pub(super) fn rest_after(took: Duration) -> Duration {
+    took.saturating_mul(CONFIRM_REST).min(LONGEST_WAIT)
+}
+
+/// The wait of a contact after a confirm that failed at the end of the wait
+/// `wait`: twice as long, at most [`LONGEST_WAIT`].
+pub(super) fn next_confirm_wait(wait: Duration) -> Duration {
+    wait.saturating_mul(2).min(LONGEST_WAIT)
+}
 
 /// The pause after `pause`: twice as long, at most [`BACKOFF_MAX`].
 pub(super) fn next_backoff(pause: Duration) -> Duration {
@@ -55,8 +77,8 @@ mod tests {
     use pigeon_sdk::messenger::MIN_RECEIVE_POLL_INTERVAL;
 
     use super::{
-        BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW,
-        next_backoff,
+        BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, CONFIRM_WAIT_START, FALLBACK_POLL_INTERVAL,
+        LONGEST_WAIT, RECEIVE_WINDOW, next_backoff, next_confirm_wait, rest_after,
     };
 
     #[test]
@@ -82,6 +104,27 @@ mod tests {
         }
         assert_eq!(pause, BACKOFF_MAX);
         assert_eq!(next_backoff(Duration::MAX), BACKOFF_MAX);
+    }
+
+    #[test]
+    fn the_rest_after_a_failed_confirm_is_four_times_as_long_up_to_its_cap() {
+        let seconds = Duration::from_secs;
+        assert_eq!(rest_after(Duration::ZERO), Duration::ZERO);
+        assert_eq!(rest_after(seconds(210)), seconds(840));
+        assert_eq!(rest_after(seconds(240)), LONGEST_WAIT);
+        assert_eq!(rest_after(seconds(241)), LONGEST_WAIT);
+        assert_eq!(rest_after(Duration::MAX), LONGEST_WAIT);
+    }
+
+    #[test]
+    fn the_wait_after_a_failed_confirm_doubles_from_thirty_seconds_to_sixteen_minutes() {
+        let mut waits = vec![CONFIRM_WAIT_START];
+        for _ in 0..6 {
+            waits.push(next_confirm_wait(waits[waits.len() - 1]));
+        }
+        let seconds: Vec<u64> = waits.iter().map(Duration::as_secs).collect();
+        assert_eq!(seconds, [30, 60, 120, 240, 480, 960, 960]);
+        assert_eq!(next_confirm_wait(Duration::MAX), LONGEST_WAIT);
     }
 
     #[test]

@@ -17,6 +17,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
+use super::parts::LockWhile;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -348,7 +349,9 @@ pub fn UseNewDialog(question: UseNew, copy: Option<NodeCopy>) -> Element {
             backdrop: Backdrop::SeeThrough,
             dismiss: keep,
             on_escape: move |()| desk.press(ShellControl::NodeKeep),
+            step: u8::from(busy),
             actions: rsx! {
+                LockWhile { waiting: busy }
                 ActionButton {
                     form: keep,
                     kind: ButtonKind::Neutral,

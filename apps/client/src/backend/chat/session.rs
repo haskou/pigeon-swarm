@@ -9,8 +9,10 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use pigeon_sdk::handle::ConversationListCursor;
+use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::profile::username::AccountHandle;
 use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle};
 use tokio::sync::Mutex;
@@ -25,9 +27,11 @@ use super::commands::Commands;
 use super::delivery::Follow;
 use super::mapping::no_inbox_fault;
 use super::retry::Due;
+use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
 use crate::port::chat::{
     AccountKey, ChatEvent, ContactName, ContactsCursor, Route, SendFault, StartFault,
 };
+use crate::port::first_run::AccountNumber;
 
 /// The state of the runtime, shared by its tasks on its one thread.
 ///
@@ -152,9 +156,9 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) list_cursors: ListCursors<ContactListCursor>,
     /// The start of the next page of the chats.
     pub(super) chat_cursors: ListCursors<ConversationListCursor>,
-    /// The username each contact was added by, as the contact list gave it
-    /// (`None` for a contact with none): only that list has it, and one read
-    /// of it checks the signatures of every contact. In memory only.
+    /// The username each contact was added by, as the library gave it (`None`
+    /// for a contact with none), so a read of the chats does not ask for each
+    /// one again. In memory only.
     pub(super) usernames: HashMap<AccountKey, Option<ContactName>>,
     /// Held by each read of the inbox. A step that must not be overtaken by a
     /// read (an add and the confirm that follows it, a send and the page read
@@ -164,10 +168,12 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_search: Vec<AccountHandle>,
     /// The card the person pasted last, read and not added yet.
     pub(super) last_card: Option<ContactCard>,
-    /// The cards the contacts issued themselves, for the contacts added from
-    /// a pasted card in this session. In memory only: never stored, never
-    /// shown. A contact added by username has none.
-    pub(super) cards: HashMap<AccountKey, ContactCard>,
+    /// The contacts added from a pasted card in this session, for the words of
+    /// their chat only ([`Route`]). No card and no node is kept.
+    pub(super) by_card: HashSet<AccountKey>,
+    /// The contacts whose profile was asked for since the account was opened, or
+    /// since they were added or accepted.
+    pub(super) fetched: HashSet<AccountKey>,
     /// Held by each send: one send at a time, so the messages are stored in
     /// the order they were sent.
     pub(super) send_lock: Rc<Mutex<()>>,
@@ -216,13 +222,34 @@ impl<H: Account> ChatSession<H> {
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
-            cards: HashMap::new(),
+            by_card: HashSet::new(),
+            fetched: HashSet::new(),
             send_lock: Rc::new(Mutex::new(())),
             due: Due::default(),
             follow: Follow::default(),
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
         }
+    }
+
+    /// The person added the contact `key`, by a card when `by_card`: what was
+    /// asked of its nodes before counts no more.
+    pub(super) fn added(&mut self, key: AccountKey, account: AccountId, by_card: bool) {
+        self.accounts.hold(key, account);
+        self.accounts.wait_no_more(&key);
+        // An add can store another username: the stored one is read again.
+        self.usernames.remove(&key);
+        self.fetched.remove(&key);
+        if by_card {
+            self.by_card.insert(key);
+        }
+    }
+
+    /// The person accepted the request of `key`: it is a contact now.
+    pub(super) fn accepted(&mut self, key: AccountKey, account: AccountId) {
+        self.requests.remove(&key);
+        self.accounts.hold(key, account);
+        self.fetched.remove(&key);
     }
 
     /// The inbox that an accept and a send go out of, or why no inbox opened.
@@ -288,8 +315,16 @@ pub(super) struct Held<A> {
     order: Vec<AccountKey>,
     /// The value of each key.
     values: HashMap<AccountKey, A>,
-    /// The keys whose confirm failed: the tick tries again.
-    unconfirmed: HashSet<AccountKey>,
+    /// The keys whose confirm failed, each with its wait: the tick tries again.
+    unconfirmed: HashMap<AccountKey, ConfirmWait>,
+}
+
+/// How long a contact whose confirm failed waits for the next try.
+struct ConfirmWait {
+    /// The wait since the last failure.
+    wait: Duration,
+    /// Its end.
+    until: Instant,
 }
 
 impl<A> Default for Held<A> {
@@ -297,7 +332,7 @@ impl<A> Default for Held<A> {
         Self {
             order: Vec::new(),
             values: HashMap::new(),
-            unconfirmed: HashSet::new(),
+            unconfirmed: HashMap::new(),
         }
     }
 }
@@ -327,29 +362,49 @@ impl<A: Copy> Held<A> {
         }
     }
 
-    /// Records what the confirm of `key` came to: a failed one waits for the
-    /// tick, a contact with no target waits for nothing, and another account
-    /// is let go of.
+    /// Records what the confirm of `key` came to: a failed one waits, longer
+    /// after each failure, a contact with no target waits for nothing, and
+    /// another account is let go of.
     pub(super) fn record(&mut self, key: AccountKey, outcome: Confirm) {
         match outcome {
-            Confirm::Done | Confirm::NoTarget => {
-                self.unconfirmed.remove(&key);
-            }
+            Confirm::Done | Confirm::NoTarget => self.wait_no_more(&key),
             Confirm::Failed => {
                 if self.values.contains_key(&key) {
-                    self.unconfirmed.insert(key);
+                    let last = self.unconfirmed.get(&key).map(|last| last.wait);
+                    let wait = last.map_or(CONFIRM_WAIT_START, next_confirm_wait);
+                    let until = Instant::now() + wait;
+                    self.unconfirmed.insert(key, ConfirmWait { wait, until });
                 }
             }
             Confirm::OtherAccount => self.remove(&key),
         }
     }
 
-    /// Every key whose confirm failed, with its value, in the order they came.
-    pub(super) fn waiting(&self) -> Vec<(AccountKey, A)> {
-        self.listed()
-            .into_iter()
-            .filter(|(key, _)| self.unconfirmed.contains(key))
-            .collect()
+    /// Ends the wait of `key` for a new confirm: none is tried.
+    fn wait_no_more(&mut self, key: &AccountKey) {
+        self.unconfirmed.remove(key);
+    }
+
+    /// The key whose confirm is tried next: of the ones whose wait is over at
+    /// `now`, in the order they came, the first after `last`, or the first.
+    pub(super) fn next_to_confirm(
+        &self,
+        last: Option<AccountKey>,
+        now: Instant,
+    ) -> Option<AccountKey> {
+        let is_over = |key: &&AccountKey| {
+            let waits = self.unconfirmed.get(key);
+            waits.is_some_and(|waits| waits.until <= now)
+        };
+        let after = last
+            .and_then(|last| self.order.iter().position(|key| *key == last))
+            .map_or(0, |place| place + 1);
+        self.order
+            .iter()
+            .skip(after)
+            .find(is_over)
+            .or_else(|| self.order.iter().find(is_over))
+            .copied()
     }
 
     /// Every key with its value, in the order they came.
@@ -366,15 +421,19 @@ pub(super) fn key_of(account: &AccountId) -> AccountKey {
     AccountKey::new(*account.as_bytes())
 }
 
-/// Whether the contact `key` has a card it issued itself in this session
-/// (the nodes of the card are written to), or is held without one (written
-/// to through the introduction queue).
+/// The account number of `account`, as the account library writes it.
+pub(super) fn number_of(account: &AccountId) -> AccountNumber {
+    AccountNumber::new(CheckCode::of(account).to_display_text())
+}
+
+/// Whether the person added the contact `key` from a pasted card in this
+/// session. A message goes the same way either way.
 pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
     let held = shared
         .borrow()
         .session
         .as_ref()
-        .is_some_and(|session| session.cards.contains_key(&key));
+        .is_some_and(|session| session.by_card.contains(&key));
     if held {
         Route::PeerCard
     } else {

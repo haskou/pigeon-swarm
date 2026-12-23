@@ -224,7 +224,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    | The navigation callback | page to process | Rule 3 |
    | The download callbacks of `wry` | page to system | Rule 3 |
    | The pasteboard write of the Copy button: `pigeon_platform::clipboard::write_public_text` | process to system | Public values only: the port takes `PublicCopy`, which holds a node ID and nothing else (rule 28) |
-   | The read, comparison and clear of the pasteboard for a seed that was just accepted: `pigeon_platform::pasted_secret::clear_if_still_held`, and nothing else | system to process, process to system | Rule 28. Nothing that was read leaves that function. Built, and not called yet: the client has no restore of an account from its seed |
+   | The read, comparison and clear of the pasteboard for a seed that was just accepted: `pigeon_platform::pasted_secret::clear_if_still_held`, and nothing else | system to process, process to system | Rule 28. Nothing that was read leaves that function. Called on Linux only, by the restore of an account; on every other system the client reads and clears nothing |
    | The drag-and-drop callback, the file panel and the media-capture answer of `wry` | system to process, page to system | Rule 8 |
    | A custom event handler (`Config::with_custom_event_handler`, `DesktopService::create_wry_event_handler`, `use_wry_event_handler`): every event of `tao`, with the addresses the system asks the app to open | system to process | The client installs none (rule 37) |
 
@@ -347,11 +347,28 @@ handle, the title and description of a link preview, and a pasted contact card.
     at the place of the name before any name exists, and the screen draws the name there as its own element
     ([ADR 0037](../adr/0037-client-translation-layer.md)).
 
+    A name in the form of an account number is not shown as a name: four groups in a row, the first three of four
+    letters or digits and the last of four or more, with a digit among the first four characters of a group. The last
+    group may be longer, because a long name is cut where it is drawn. An ordinary space parts two groups. Every other
+    blank (a thin space, the blank of Braille, a Hangul filler) is judged at each place both as a space and as nothing,
+    because fonts draw it wide, thin or not at all. A name that only resembles a number, with other groups, with marks
+    on its letters or with letters in place of every digit, still is shown. A few honest names have the form too, for
+    example "Club 2026 Real Madrid", and are not shown. The rule is for every name that another person signed, in the list, a chat and a request
+    (`signed_name` in `apps/client/src/port/chat.rs`), and for the username of a contact in the list and a chat: the
+    username stands in the place of a signed name, else the true account number, and a request has no name. A username
+    stays as it is in the results of a search and in the contact just added, where the true account number stands beside
+    it. The alias that the user gives and the user's own name are not judged.
+
     **Why:** markup from a peer would run script in the page that holds the channels of rule 5, or make the webview
-    fetch and decode the peer's bytes.
+    fetch and decode the peer's bytes. An unnamed contact is shown by its account number, so a person could sign the
+    number of another one as a name and be taken for that person.
 
     **Held by:** a guard rule that fails on `dangerous_inner_html` in `apps/client`; the planted-payload test of
-    rule 13.
+    rule 13; for the names, `a_signed_name_in_the_form_of_an_account_number_is_no_name`,
+    `a_row_never_shows_a_signed_account_number_as_the_name`,
+    `a_contact_never_shows_a_username_in_the_form_of_an_account_number`,
+    `the_answer_of_an_add_and_a_chat_never_show_a_signed_account_number_as_the_name` and
+    `a_request_never_shows_a_signed_account_number_as_the_name`.
 
 11. **No script is built from text that is not a constant.** The argument of `document::eval`, and the content of a
     script, style or link element in the document head, is a string literal of the client's source. No part of it
@@ -406,6 +423,13 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     Undo restores nothing of a cleared value. Measured on WKWebView (harness of the copy, 2026-12-06): the form is a
     new element after every submit, as in the client; Undo sent to the webview after the submit leaves the new field
     empty (control: Undo right after typing removes the typed text, so the action reaches the page).
+    A typed recovery seed has the same path. The backend lends its text to the seed parser of the SDK. A refused text is
+    wiped at once and nothing of it is kept but the reason: a place, the numbers of groups, or a kind. The text of an
+    accepted seed is moved, not copied, to the clear of rule 28 where the client makes that call, and is wiped at once
+    where it does not. The parsed seed stays in the thread of the backend, and the UI gets only the account number. It
+    is dropped when the account is found, when another seed is typed, when the person goes back to the field, when the
+    set-up is cancelled, when the first run starts again, as it does after every lock, and when the app quits. The one
+    node the person accepted is asked after that, in a call of its own; another try and another node use the parsed seed.
     Between the focus of a secret field and its submit, no request to `__events` carries a character of the field, a
     key or composed text. The submit carries the value once.
     The page script of the runtime (`serialize.ts` of `dioxus-interpreter-js`) serializes field content with these
@@ -452,7 +476,11 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     can reach the request dump of rule 33.
 
     **Held by:** a wiring test of the submit handler (the value arrives once, the field is empty afterwards, a retry
-    asks again); a webview run that types a planted secret made of characters that appear nowhere else in the run.
+    asks again); for the typed seed `a_planted_seed_is_in_no_model_value_and_no_rendered_state_after_submit`,
+    `the_seed_travels_once_and_a_call_without_it_does_nothing`, `going_back_drops_the_seed`,
+    `a_cancel_drops_the_seed_of_the_restore`, `a_flow_that_starts_again_after_a_lock_finds_no_seed` and
+    `a_refused_seed_says_where_and_holds_nothing`; a webview run that types
+    a planted secret made of characters that appear nowhere else in the run.
     It lists every request to `__events` between focus and submit and compares the list with the closed list of open
     decision 7. No request before the submit holds a single planted character in a header or in the body, and
     exactly one request, the submit, holds the value. Then it submits and uses Undo: the field stays empty.
@@ -464,7 +492,8 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     action. Before and after "Show" it carries `autocomplete` off, `autocapitalize` none, `autocorrect` off,
     `spellcheck` false, `writingsuggestions` false and the opt-outs of password managers
     ([client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims), SEC-34). The field that
-    takes the whole seed is one field with these attributes (SEC-51).
+    takes the whole seed is one field with these attributes (SEC-51). It has no pattern and no length: the seed parser of
+    the library is the one reader of a seed.
 
     **Why:** spell checking, suggestions, keyboard learning and autofill copy the typed text to other parts of the
     system.
@@ -843,7 +872,7 @@ know. When message requests are stored, or cannot be counted, a line says that t
 shown. An own message shows where it is, as the profile has it. One that still waits shows as not delivered, because
 this device never sends it; one that still waits for some places only shows that it may not have arrived in every
 place, with no word about sending it again. No message offers a second send. An app that is open when the removal
-arrives keeps its window until the next unlock.
+arrives locks; rule 34b says which calls the lock waits for.
 
 **Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot
 be read hides a removal.
@@ -958,19 +987,27 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     it with the ID the owner of the node gave. On Linux this process serves the copied text, so without a clipboard
     manager it is gone when the app ends.
     Paste into a secret field is allowed (SEC-08). The rule for a pasted seed: once the seed of the restore field is
-    accepted, the client tries to remove it from the pasteboard with
+    accepted, and before any node is asked, the client tries to remove it from the pasteboard with
     `pigeon_platform::pasted_secret::clear_if_still_held`: one read, a comparison with the text of the field in which
     white space does not count, and a clear only if they are equal; on Linux also for the PRIMARY selection. A text that
     is not accepted stays where it is: it may not be a seed, and clearing it would delete data of the user. The function
     reports nothing, so no text of the client says that the pasteboard was cleared. Section 5 lists what this cannot
     reach.
-    Not built: the restore field, so nothing calls the clear, and the client clears no pasteboard today. Built for it:
-    the function, measured on macOS ([checks](desktop-client-webview-checks.md)) and on X11 (a private X server where
-    another program owned both selections), and the adapter `apps/client/src/backend/pasted_seed.rs`, the only code of
-    the client that names the function. The adapter takes the seed as a `SecretText` by value and lends it to one call on
-    a thread of its own, which nothing waits for. The text is wiped when the call returns; a seed that comes while a call
-    runs is wiped at once and clears nothing. The clear and the Copy button share no lock of the client or of
-    `pigeon-platform`, so a program that keeps the read waiting does not hold up a copy.
+    The client makes this call on Linux only. On every other system it reads no pasteboard and clears none, so a pasted
+    seed stays there until something else is copied. On macOS the system can ask the person before a program reads the
+    pasteboard, and the client must not cause a question that the person did not start. Not built yet: the call on macOS,
+    which needs `pigeon-platform` to ask the system first and to read only when the system always allows it. One value of
+    `pigeon-platform` says whether the call is made, and the line under the seed field comes from the same value
+    (`PastedCopy::of`). So where the call is made the page says that the app tries, and only after it accepts the seed;
+    where it is not, that the app does not clear the clipboard on this system. The line stands there before a submit and
+    beside every refusal, and asks the person to copy something else.
+    The call is made once for each accepted submit, also for a seed that was typed by hand: the client hears no paste.
+    The function is measured on macOS ([checks](desktop-client-webview-checks.md)) and on X11 (a private X server where
+    another program owned both selections). The adapter `apps/client/src/backend/pasted_seed.rs` is the only code of the
+    client that names it. The adapter takes the seed as a `SecretText` by value and lends it to one call on a thread of
+    its own, which nothing waits for. The text is wiped when the call returns; a seed that comes while a call runs is
+    wiped at once and clears nothing. The clear and the Copy button share no lock of the client or of `pigeon-platform`,
+    so a program that keeps the read waiting does not hold up a copy.
 
     **Why:** the pasteboard is readable by every program of the user, and on macOS it can be synchronised to other
     devices and kept by a pasteboard manager.
@@ -979,7 +1016,12 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     selectable); for the Copy button, `the_copy_control_is_drawn_only_beside_a_node_id`,
     `the_port_takes_a_node_id_and_no_text` and `the_last_press_is_the_last_write`; for the clear of an accepted seed,
     `another_text_is_never_cleared` (`pigeon-platform`), `the_call_returns_while_the_clipboard_hangs`,
-    `a_second_call_is_dropped_while_one_runs` and `the_seed_is_wiped_before_another_can_be_taken`;
+    `a_second_call_is_dropped_while_one_runs`, `the_seed_is_wiped_before_another_can_be_taken`,
+    `an_accepted_seed_goes_to_the_clipboard_port_after_the_parse_and_before_the_lookup`,
+    `a_refused_seed_never_reaches_the_clipboard_port` and `another_try_at_a_node_makes_no_second_clipboard_call`; for the
+    line about it, `the_screen_says_that_the_app_tries_exactly_where_a_seed_reaches_the_port`,
+    `the_clipboard_line_is_there_before_a_submit_and_beside_each_refusal` and
+    `no_text_of_the_restore_says_that_the_clipboard_was_cleared`;
     `copy_is_stopped_on_a_secret_field`, `cut_is_stopped_on_a_secret_field` and
     `copy_and_cut_are_stopped_on_the_whole_seed_screen`; no test holds that a handler gives no secret to
     `write_public_text`: the port type and the review do; a webview run for each secret field:
@@ -1017,30 +1059,110 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
 
 ### 2.9 Closing the window and quitting
 
-30. **Quit stops the receive loop and closes the profile.** On quit the client stops the receive loop and the
-    re-check and awaits `Handle::close`, which ends the owner thread, zeroizes the root key and releases the
+30. **Quit stops the receive loop and closes the profile.** On quit the client stops the receive loop and awaits
+    `Handle::close`, with no other call of the library before it: such a call would wait behind the command that runs.
+    The close ends the re-check (rule 34) and the owner thread, zeroizes the root key and releases the
     profile lock ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread),
     "Shutdown and drop order"). `tao` ends the process itself after the event loop is destroyed, so this runs before
     the loop ends and not after `launch` returns, which it never does.
 
-    **Why:** a profile that stays open after the user quit keeps its key in memory and its lock held.
+    A lock closes the profile in the same way, and the account leaves the screen first. At the press the window drops
+    every contact, message, draft, card and name, and shows only that the app is locking (and the notice of a
+    development build), with nothing to press; an answer or a message that comes later is not shown and not kept by
+    the window. The keys leave memory when the account is closed, not at the press: the close can still wait for a
+    running request to a node. Until it is done this page never says that the app is locked. The unlock screen then
+    says when a message that was put back in the box or refused was dropped, and when it is not known whether a message
+    was sent. A text that was only typed in the box goes with the page, and nothing says so. The gate of a device whose
+    state cannot be read (rule 23b) asks for the password again at the press: no request to a node runs there.
 
-    **Held by:** a wiring test that drives the quit path with a test double of the handle (no receive after quit;
-    `close` awaited). Built: the copy drops every page when the event loop is destroyed (`handle_loop_destroyed`,
-    held by `the_end_of_the_event_loop_drops_every_page`); dropping the page drops the backend
+    **What a lock and a quit still wait for.** The account library runs one call at a time, and the close comes after
+    the call that runs. A read of the inbox, a search and a fetch of a profile are dropped at once. Every other call
+    that asks a node runs to its end, among them an add, the confirm of a contact, a send, a retry of a message that
+    waits, an accept and a change of the own profile or username. Each connection and each request may take 30 seconds.
+    An add asks the nodes of a card at the same time: up to 90 seconds. The confirm asks up to three of them one after
+    another: up to 210 seconds. A send, a retry or an accept can take 280 seconds, and more for each device of the
+    contact when a node is slow, so it has no fixed limit. During that time the keys are in memory. Whoever runs a node
+    of a contact can make that time long.
+
+    An add and an accept answer as soon as the contact is stored. The confirm (of an add) and the fetch of the profile
+    come after the answer (`apps/client/src/backend/chat/adding.rs`, `requests.rs`), and the list of contacts is read
+    again when they ended. Until then every other step that needs the library, such as opening a chat, reading the list
+    or a second add, waits for the call that runs: up to 210 seconds for the confirm and up to 180 seconds for the
+    fetch, when the nodes of the contact are silent.
+
+    **Which nodes of a contact are asked, and when.** The library keeps the nodes of a contact's card that answered at
+    the add, and makes the target of each call from the stored contact
+    ([ADR 0021 section 2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules)). The
+    client keeps no target and no node of a contact, makes one target for each call, and never shows or logs a node of a
+    contact. The only card it holds is the one that was read last, for the add that follows. Opening the account and
+    drawing the list of contacts ask no node of a contact: each call to one tells its owner that this person is there
+    now. Only what still waits to be sent, a text or the reply of an accept, is sent again by itself after the open, to
+    the nodes of its contact. The profile of a contact is fetched when it is added or accepted, or when its details are
+    shown first, and once at most in each opening of the account; an add or an accept of the contact allows one more.
+    The profile of a person whose request was accepted is asked at the own node, because no card named another one: a
+    person whose profile is not there is listed by the account number. When a card changes the nodes of a contact that
+    the person had already, the answer of the add says so, and says of nobody that the card proves who they are.
+
+    A confirm that failed is tried again by itself until the app is locked or closed, one contact at a time. Each
+    contact waits 30 seconds after its first failure and twice as long after each later one, 16 minutes at most. After a
+    failed try the client also waits four times as long as the try took, 16 minutes at most, so silent nodes hold the
+    library for a fifth of the time at most. Deleting the contact ends its tries. Nothing marks the contact meanwhile: its
+    messages come with no name, never under a wrong one. After the next unlock it is a contact of an earlier run, which
+    a send confirms. When a confirm proves another account, the client lets go of the account it held in memory for the
+    contact.
+
+    A lock takes no call back. A contact that was being added, or a request that was being accepted, can be there after
+    the unlock.
+
+    **Why:** a profile that stays open after the user quit keeps its key in memory and its lock held. A chat that stays
+    on the screen while the account closes is read by whoever is beside the device.
+
+    **Held by:** a wiring test that drives the quit path with a test double of the handle (no receive after quit; no
+    call before `close`, which is awaited:
+    `a_lock_or_a_quit_stops_the_loop_and_the_tick_and_calls_nothing_before_the_close`). For the lock,
+    `the_press_leaves_nothing_of_the_account_in_the_shell`,
+    `a_late_answer_or_event_changes_nothing_while_the_account_closes`,
+    `while_the_account_closes_the_page_shows_nothing_of_the_chat_and_nothing_to_press`,
+    `while_the_account_closes_neither_page_shows_a_chat_or_a_control`,
+    `a_lock_that_ends_after_its_page_was_drawn_leads_from_the_shell_to_the_unlock` and
+    `a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_unlock`. For the order of an add,
+    `an_add_answers_when_the_contact_is_stored_and_waits_for_no_confirm`,
+    `what_the_confirm_finds_after_the_answer_is_recorded_and_told_once`,
+    `an_add_the_library_refused_asks_for_nothing_more_and_tells_nothing`,
+    `a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same` and
+    `a_later_confirm_that_proves_another_account_is_told_too`. For the new tries of a confirm,
+    `a_confirm_that_failed_after_a_long_time_rests_four_times_as_long`,
+    `a_confirm_that_fails_at_once_waits_twice_as_long_each_time_up_to_sixteen_minutes`,
+    `a_new_add_of_a_contact_starts_its_waits_again` and `the_contacts_that_wait_are_tried_in_turn_one_on_a_tick`. For
+    the calls to the nodes of a contact, `contacts_that_are_only_held_are_never_confirmed_by_themselves`, `the_profile_of_a_contact_is_asked_for_once_in_an_open`,
+    `an_account_that_is_no_contact_and_an_account_with_no_node_ask_for_no_profile`,
+    `only_new_nodes_of_a_contact_held_before_are_a_change_to_tell`,
+    `the_added_card_tells_that_it_changed_the_nodes_of_a_contact_and_a_first_add_does_not` and the source rule
+    `no_card_is_made_of_a_contact_and_every_contact_is_written_to_at_its_target`. Built: the copy drops every
+    page when the event loop is destroyed (`handle_loop_destroyed`, held by
+    `the_end_of_the_event_loop_drops_every_page`); dropping the page drops the backend
     (`dropping_the_page_releases_the_backend`), which closes its command channel and then joins the worker thread
     (`dropping_the_worker_handle_waits_until_the_thread_has_ended`,
     `the_worker_is_joined_after_its_channel_is_closed`). Measured: a root-context value reports its drop after
     `terminate:`.
 
-31. **Closing the window: not specified.** What closing the one window does on macOS (quit, or stay running
-    with no window) is not decided (open decision 12). Until it is, the default of the runtime applies: closing the
-    last window ends the event loop, which is a quit under rule 30. The client never keeps a profile unlocked and
-    receiving with no window unless that decision says so.
+31. **Closing the window quits the app, on every system.** The client has one window (rule 1). Closing it drops the
+    page and ends the event loop, which is a quit under rule 30: both backends close the account they hold, and then the
+    process ends. The close has no branch for one system (`handle_close_requested` in `src/app.rs` of the copy). The
+    client keeps the defaults of the copy and calls none of the functions that change them
+    (`Config::with_exits_when_last_window_closes`, `Config::with_close_behaviour`,
+    `DesktopService::set_close_behavior`), so the app never goes on with no window. The window of a refused start ends
+    the process in the same way; no account is open there. The process ends when both backends have finished. A request
+    to a node that is running is waited for, and until it ends the keys are still in memory.
 
-    **Why:** an app that receives with no visible window is unlocked while the user believes it is closed.
+    **Why:** an app that goes on with no window is unlocked while the user believes it is closed: it receives, and its
+    keys are in memory. A closed app holds no key in memory: its account is closed and its process has ended.
 
-    **Held by:** a wiring test that closing the window takes the quit path.
+    **Held by:** `closing_the_window_drops_the_chat_backend_and_calls_nothing_after`
+    (`apps/client/src/screens/shell/tests/quit.rs`), which drops the page as the close does;
+    `quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time` (`apps/client/tests/sdk_backend.rs`),
+    which drops the real backends as the close does, finds the profile lock free and sees the process end; and the tests
+    of rule 30. No test closes a real window, and no test and no ban holds the two defaults of the copy: review does.
 
 ### 2.10 Logs
 
@@ -1101,10 +1223,10 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
 ### 2.11 Revocation timing
 
 34. **The own-list re-check runs for the whole unlocked life.** Right after unlock the client calls
-    `Handle::start_own_list_recheck` once, with every network it uses and with `RecheckSettings`, and stops it only
-    at lock and at quit. The first check of each network runs at that start, and a message, an acceptance or a resend
-    waits for it, 10 seconds at most from its start. After it the default interval is uniform between 15 and 45
-    minutes for each network, and the floor is 5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
+    `Handle::start_own_list_recheck` once, with every network it uses and with `RecheckSettings`, and never stops it:
+    the close at a lock or at a quit ends it (rule 30). The first check of each network runs at that start, and a
+    message, an acceptance or a resend waits for it, 10 seconds at most from its start. After it the
+    default interval is uniform between 15 and 45 minutes for each network, and the floor is 5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
     `crates/sdk/src/own_recheck.rs`). Nothing runs while the profile is locked, nor on a
     removed device (rule 23b).
 
@@ -1112,8 +1234,8 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     only at the next unlock
     ([threat model section 2.6](threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed)).
 
-    **Held by:** a wiring test with a test clock (started once after unlock, alive across a long receive, stopped at
-    lock); and `a_revocation_while_the_app_is_open_reaches_the_runtime`
+    **Held by:** a wiring test with a test clock (started once after unlock, alive across a long receive, no
+    call to stop it before the close); and `a_revocation_while_the_app_is_open_reaches_the_runtime`
     (`apps/client/src/backend/chat/tests/removal_while_open.rs`), which opens a real handle on the in-memory network of
     the SDK (`pigeon_sdk::test_support::OwnDeviceScene`, signed lists, a clock the test moves), starts the chat runtime
     as `start` does, moves the clock of the re-check past its longest interval and waits for the runtime to report
@@ -1129,6 +1251,66 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     and `tools/dev/product-artifact-check.sh` finds no symbol of the module in `pigeon-node` and `pigeon-cli`. `just
     product` does not build `pigeon-client`, so the artifact check gives no proof about the client binary: the dev-only
     edge is the hold.
+
+34b. **An own-device notice comes before everything, and a removal ends the session.** The first call after an unlock
+    reads the state of this device and the pending notices from the profile, before a node is asked for or reached. An
+    account that no node confirmed yet has no session, so its notices are read once it opens. A pending notice covers
+    the whole window, and it leaves only by a stored answer or by "Decide later", which stores nothing: a line at the
+    top of the window then says how many changes wait, with no control that closes it, and the notice is first again at
+    the next unlock. Behind an open notice the app takes messages as usual, because an answer changes nothing in the
+    account. A list that cannot be read stops the start, with a button that reads it again; only a device that was
+    removed opens for reading without it, and says that there may be other changes. A change that comes while the app is
+    open shows the same line, and the region of the window says once that a change waits (rule 11), and it is taken from
+    the wake of `Handle::own_device_notice_wake`, which is held before the first list is read. An account that the setup
+    or a repeated first send opened shows a change as that line too, and not over the window; no call between that open
+    and the start of the app asks a node for the own list, so no removal comes there. A read or an answer that meets a
+    full command queue is asked again.
+
+    When a read finds that this device was removed, every notice leaves the window, no answer is taken any more, and the
+    client locks, over a dialog, a settings page or a send that runs. Until the account is closed no message says that
+    the app sends it again. Later unlocks start no re-check, inbox, rotation or retry (rule 23b), and no try to
+    open again (rule 35c).
+
+    Every lock takes the notices off the window with the account, at once (rule 30): no line, notice or button stays
+    over the page of the lock, and the next unlock shows what still waits. When a removal is found while the account
+    closes, the lock that runs goes on and no second one starts. The page of the lock does not say that this device was
+    removed; the unlock screen says it.
+
+    The answers take a press 0.7 seconds after they were drawn, and each new drawing (the next change, a changed list, an
+    answer that was not saved) starts that wait again on new buttons. A press that began before, and the second press
+    of a double click, answer nothing. Enter does nothing on the heading, which takes the focus; Escape does nothing on a
+    notice. An answer needs its own button.
+
+    The library serves one call at a time. An answer ends a quiet read of the inbox, as every step of the person does
+    (rule 35b), and the notice says that the answer is being saved until it is. The read that finds a change or a removal
+    is no step of the person and waits for the end of a quiet read, which takes two seconds at most. An answer, and the
+    read that finds a change or a removal, also wait for the calls asked before them. A call to a silent node can take
+    longer, and the account closes only when those calls have ended.
+
+    **Why:** a node that is down must not hide a removal, a removed device may be in other hands, and an answer is
+    final, so it must belong to the change the person read.
+
+    **Residual:** a system whose double-click time is set above 0.7 seconds can let the second press through. A lock by a
+    removal drops what is only typed: a text in a message field is lost, and the unlock does not say so. A message whose
+    send the lock cut leaves the window with its chat. The unlock screen says that it may not have been sent (rule 30),
+    and the stored chats show the state of the profile, "Not delivered", with the words that the contact may not have
+    it.
+
+    **Held by:** the tests of `apps/client/src/model/first_run/tests/notices.rs`,
+    `apps/client/src/backend/notices/tests.rs` (a real profile, on the in-memory network of the SDK) and
+    `apps/client/src/screens/notices/tests.rs`; `the_notices_are_read_before_the_node_step_and_before_any_dial` and
+    `a_node_that_never_answers_does_not_hide_a_pending_notice` of
+    `apps/client/src/backend/sdk_first_run/tests/own_changes.rs`;
+    `an_unlocked_account_goes_the_way_its_read_leaves_open` of the account worker;
+    `only_what_the_person_asks_for_ends_a_quiet_read_of_the_inbox` and
+    `a_removal_is_told_before_the_calls_that_are_asked_after_its_read` of the notices beside it;
+    `a_removal_while_open_locks_at_once_over_a_dialog_and_a_running_send`,
+    `a_removal_locks_whatever_the_open_of_the_account_came_to` and
+    `a_removal_during_a_lock_the_person_asked_for_locks_once_and_is_said` of the shell model;
+    `no_change_that_waits_or_comes_is_on_the_page_of_the_lock`,
+    `a_removal_that_the_chats_report_takes_an_open_notice_off_the_window` and
+    `a_new_read_that_ends_during_the_lock_of_a_removed_device_shows_nothing` of the window; and, for the texts in both
+    languages, `no_text_of_a_notice_makes_a_forbidden_claim`.
 
 35. **`run_due_rotations` runs at the open and on every tick.** The client calls `Handle::run_due_rotations` for
     each network when the profile opens and then every `ROTATION_TICK`, 10 seconds, while it is unlocked
@@ -1294,16 +1476,16 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
     - `NSSupportsAutomaticTermination` and `NSSupportsSuddenTermination`: macOS could end the process before the profile
       is closed (rule 30).
 
-    What the app shows outside its window is not specified (open decision 22). Until it is decided the window title
-    is one message of the client that takes no value, so it holds no name and no message text, and the client posts
-    no system notification.
+    The window title is one message of the client that takes no value, so it holds no name and no message text. The
+    client posts no system notification (section 5.2, entry 22).
 
     **Why:** a declared scheme, document type or service lets another program or a web page start the app with data
     of its choice; a title or a notification is read by other programs and shown on a locked screen.
 
     **Held by:** a release-binary test on the packaged app: its `Info.plist` has the fields of the list and no other, so
     no `CFBundleURLTypes`, `CFBundleDocumentTypes`, `UTExportedTypeDeclarations`, `UTImportedTypeDeclarations`,
-    `NSServices` or `NSUserActivityTypes` key (`docs/dev.md`, "Bundle and signature"); the guard rule of rule 5 (no custom event
+    `NSServices` or `NSUserActivityTypes` key (`docs/dev.md`, "Bundle and signature"); a test that reads the file for
+    the two keys of rule 30 (built: `macos_never_ends_the_app_without_its_ordered_close`); the guard rule of rule 5 (no custom event
     handler); a test that the window title is a message that takes no value (built:
     `the_window_title_takes_no_value`) and a wiring test on the launch configuration (built:
     `the_launch_configuration_opens_that_window`).
@@ -1325,10 +1507,32 @@ Every screen of the client meets all of these:
 9. Nothing secret or internal is on screen or in a log: no key material, record bytes, seed, password or lower
    error text.
 10. A dialog holds the screen. While it is open, everything behind it is inert (the `inert` attribute on the layer
-    behind), the focus enters the dialog on its safe action, Tab stays in it, Escape takes the safe answer through
-    the key listener of the dialog (`components/dialog.rs`), and the focus goes back to the control that opened it
-    (that control is drawn again with `autofocus`). The shell model refuses a message, a retry and a change of chat while
-    a dialog is open, so the rule does not rest on the page alone (SEC-31).
+    behind), the focus enters the dialog on its safe action, or on the one field it asks for, Tab reaches nothing behind
+    it, Escape takes the safe answer through the key listener of the dialog (`components/dialog.rs`), and the focus goes
+    back to the control that opened it, which is drawn again as a new element. Tab after the last control leaves the
+    page for one press, as it does in a browser: no control of the client has the focus then, a key does nothing, Escape
+    neither, and the next Tab is in the dialog again. The screen that asks for a group of the seed has no button that
+    opens its question: there the element that hears Escape takes the focus back, and what was typed stays in the field.
+    When a press in a dialog, or the answer to it, turns a control of the dialog off or takes it away, the title of the
+    dialog takes the focus as a new element, so Escape is still heard; Enter and Space do nothing on the title. A screen
+    reader reads the title then, beside the line of the status region if the dialog has one (rule 11). The titles of the
+    alias dialog and of the question that deletes a contact hold the name of the contact: it is read again when the
+    person presses and when the answer to that press comes, and nothing that a contact, a stranger or a node sends
+    starts it. A button asks for the focus only while it is on: a button that opened a dialog and is off when the dialog
+    closes gets the focus when it is on again. When the confirmed action takes that button away, no control has the
+    focus and the next Tab enters the page. A dialog that opens on an answer of the node, with no press at that moment,
+    has the focus on the control that only closes it, so an Enter meant for something else sends and deletes nothing.
+    The page script moves the focus (`src/ts/native.ts` and `src/js/native.js` in `vendor/dioxus-interpreter-js`): after
+    each batch of changes it gives the focus once to an element that newly has `autofocus` and is not inert. The rule
+    does not rest on the engine, because WebKitGTK obeys `autofocus` once in the life of a page. The step sends nothing
+    to the process and reads no value of a field. It does not take the focus from a field in use, except when a dialog
+    opens over it. A control that destroys something never has `autofocus`. Seen on WebKitGTK 2.54.4 and 2.50.6; not yet
+    seen on WKWebView. The shell model refuses a message, a retry and a change of chat while a dialog is open, so the
+    rule does not rest on the page alone (SEC-31). A dialog that waits for a call it cannot take back, such as an add or
+    the accept of a request, cannot be closed. It then has "Lock Pigeon Swarm" as the first control of its foot, for the
+    user menu behind it is inert
+    (`a_dialog_that_cannot_be_closed_has_a_way_to_lock_and_no_other_dialog_has`). The press closes the dialog, and what
+    was typed goes (rule 30).
 11. The conversation has one status region (`role="status"`, without `aria-live`), beside the list of messages and
     never around it. It takes no focus and holds no control. It holds nothing, or one of three messages of the client
     that take no value: two after a press on "Show more of it", one after a received message is drawn in the open
@@ -1338,14 +1542,17 @@ Every screen of the client meets all of these:
     announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit. Not built yet: the
     message for a received message, and its rate.
 
-    The add dialog, the dialog of an alias and the page of the own username have the region in place of the
-    conversation (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing
-    there is heard. The shell never has more than one region in the page, except for the boxes of a whole node ID
-    below. This one holds nothing, or, while the call that the person started there runs, the words for it: that the
-    contact is being added, that the alias is being saved, or that the change of the username is being sent. These are
-    constant messages of the client. They take no value, so no name, alias or username is read aloud, and they never
-    say that the call worked. Nothing that a contact, a stranger or a node sends starts them. They are written once for
-    each call and go with its answer; a page that is opened again while its call still runs may say them again.
+    The add dialog, the dialog of an alias and the page of the own username have the region in place of the conversation
+    (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing there is heard.
+    The shell never has more than one region in the page, except for the boxes of a whole node ID below. The region of
+    the window, also below, lies outside the shell. The region of these dialogs and of that page holds nothing, or,
+    while the call that the person started there runs, the words for it: that the contact is being added, that the alias
+    is being saved, or that the change of the username is being sent. The card of a restore in the first run has the
+    region too, from the seed field on: it says that the node is asked, and never the account number or the answer.
+    These are constant messages of the client. They take no value, so the region reads no
+    name, alias or username aloud, and they never say that the call worked. Nothing that a contact, a stranger or a node
+    sends starts them. They are written once for each call and go with its answer; a page that is opened again while its
+    call still runs may say them again.
 
     The panel of a message request has the region in the same way, unless the add dialog lies over it. It holds
     nothing, or, after the account library answered that the number the person just typed matches, one constant
@@ -1359,8 +1566,46 @@ Every screen of the client meets all of these:
     (`apps/client/src/components/code_box.rs`). It holds nothing, or, after a press on the Copy button of that box, one
     of two constant messages: that the ID was copied, or that it was not and how to copy it with the keyboard. The box
     takes the answer and no text, so no ID, no name and nothing that a node sends is read aloud by it. At most one box
-    holds a message, the one that was pressed last, and the next press ends it. A page with such a box has no region of
-    another kind. The node step of the first run has the same box. No other text is spoken.
+    holds a message, the one that was pressed last, and the next press ends it. Apart from the region of the window, a
+    page with such a box has no region of another kind. The node step of the first run has the same box.
+
+    The window has one region of its own, before every page and outside it (`apps/client/src/screens/notices.rs`), so it
+    can be in the page beside one of the regions above. It is empty, or holds one or both of two constant messages: that
+    a change to the devices of the account waits for an answer, and that these changes, or the state of this device,
+    cannot be read. No number, no name and no fingerprint is read aloud there, and it holds no control: the bars with
+    the number and the buttons stand after it and are no region. It is the only region that something from outside can
+    start, without a press. A change comes from a list of the own devices that the library verified, so only somebody
+    who can sign for the account can make one; a node can only choose when the list arrives. What bounds it is the
+    person and not a clock: however many changes come, the first message is read once, and not again before the person
+    opened a notice, which also says how many more wait. The second is read once, and not again before a press on "View
+    now" or "Try again". When one of the two comes while the other stands, a screen reader may read both, so the other
+    can be heard once more with it. A fault that came and went behind a notice is not read aloud, and it does not
+    silence the next one. The region is empty while a notice covers the window and while the account closes. Not
+    measured: whether every screen reader reads it while a dialog of the shell is open. The bar stays in any case, and
+    the notice comes first at the next unlock (rule 34b).
+
+    The notice of a change has the region in the same way as a dialog (`apps/client/src/components/doing.rs`). It holds
+    nothing, or, after a press on an answer, a constant message: that the answer is being saved, or that the notices are
+    read again because that change no longer waits. The page behind the notice is inert, so no region there is heard.
+
+    The unlock screen has one region, for the words of its state (`apps/client/src/screens/first_run/unlock.rs`), and
+    after a lock for the note of rule 30. They are constant messages of the client; the one value among them is the
+    memory that the unlock needs and that this device has. The page of the lock has no region: its title takes the focus
+    and is read with its sentence. No region speaks another text. What a screen reader reads where the focus lands is in
+    rule 10.
+
+    **Held by:** `every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list` (every page of the shell, in
+    the window where a change just came), `only_the_unlock_the_restore_and_the_box_of_a_node_have_a_status_region`,
+    `only_the_question_to_the_node_is_read_aloud` (the restore),
+    `only_a_chat_has_a_status_region_and_it_is_the_one_of_the_conversation` (the screens of a removed device),
+    `the_window_reads_only_constant_words_aloud_and_the_bars_none` and
+    `the_words_of_a_change_are_a_new_element_and_a_second_change_touches_only_the_bar`; and, of the model of the
+    notices, `many_changes_are_said_once_until_the_person_opens_a_notice`,
+    `a_change_with_another_part_is_a_new_one_and_a_list_with_none_says_nothing`,
+    `a_change_that_comes_behind_a_notice_is_said_after_it_unless_it_was_drawn`,
+    `a_state_that_is_lost_and_found_again_is_said_once_until_the_person_asks`,
+    `a_fault_behind_a_notice_is_said_after_it_only_while_it_stands`,
+    `a_notice_that_the_person_opens_lets_the_next_fault_be_said` and `a_removed_device_and_a_lock_say_nothing`.
 12. A message request is shown apart from the chats and never as a known person (SEC-54). The name is text the
     sender chose: isolated, cut at 32 characters (`cut_name` in `src/text/names.rs`), never in a dialog title or a
     sentence, in no button but the row of the list, where it is an isolated element of its own, and always beside
@@ -1397,11 +1642,18 @@ Every screen of the client meets all of these:
     `lock_drops_the_requests_and_an_answer_after_it_is_refused` and
     `with_no_inbox_an_accept_and_a_send_say_why_it_did_not_open_and_call_no_library`.
 
-## 4. Idle auto-lock: not specified
+## 4. No idle auto-lock
 
-No rule exists for locking the profile after a time without input. It is not specified whether the client locks by
-itself, after how long, or what it does to a message in progress (open decision 13). Until it is decided the client
-locks only when the user asks and when it quits.
+The client locks by itself only when this device was removed from the account (rule 34b), never after a time without
+input. An app that is left alone stays unlocked, and whoever uses the computer then can read and write as the user.
+Before leaving the computer, a person can:
+
+- **lock by hand**, with "Lock Pigeon Swarm" in the user menu, in the menu of the settings and in a dialog that cannot
+  be closed: the client closes the account and shows the unlock screen
+  (`locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to_the_shell`);
+- **quit**, by closing the window (rule 31).
+
+Whether the client gets an idle lock is open (open decision 13).
 
 ## 5. Residuals and open decisions
 
@@ -1424,8 +1676,8 @@ What these rules do not protect against:
 - **Memory of rendered and typed secrets.** The copy wipes what it holds: the event body `wry` hands over, the
   parsed form data and each clone of it, and the edit batches are zeroizing buffers (`src/webview.rs`,
   `src/file_upload.rs`, `src/edits.rs`), and form text crosses as hex so the parser makes no scratch copy. The
-  channel of the interpreter zeroes its whole capacity after each batch (`vendor/dioxus-interpreter-js`). Every
-  other block of this process is zeroed when it is freed: the client's global allocator `WipeOnFree` covers
+  channel of the interpreter zeroes its whole capacity after each batch (`vendor/dioxus-interpreter-js`). Every other
+  block that Rust code of this process frees is zeroed first: the client's global allocator `WipeOnFree` covers
   every Rust allocation (the text nodes of the `VirtualDom`, the copy of each edit batch `wry` drops, the blocks
   `wry` frees while it reads a body stream, growth copies), and on macOS the process starts with `MallocScribble`
   so the system allocator overwrites the freed Foundation objects of the protocol handler (`NSURLRequest`,
@@ -1438,15 +1690,14 @@ What these rules do not protect against:
   effect of the switch. A heap scan of the running client was not done. What stays, and why it cannot be closed by this
   process: buffers that are live while a seed is shown or a secret is typed (they hold what the window must
   show or send); Foundation objects while WebKit holds them (immutable, owned by WebKit; writing through them is
-  undefined behaviour); and the memory of the webview helper processes, which this process cannot reach. The
-  Linux equivalent of `MallocScribble` is not built (no WebKitGTK build to verify it; see open decision 1).
+  undefined behaviour); and the memory of the webview helper processes, which this process cannot reach. On Linux
+  nothing like `MallocScribble` is built, so the blocks that WebKitGTK and GLib free in this process keep their bytes:
+  the body of a submit, with a typed secret as hex, and a copy of each batch of edits.
   Message text on screen is in the same buffers. The live ones can reach swap or a hibernation image
-  ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). This is the
-  same kind of residue as risk R3 of
-  [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), and wider: R3
-  covers the typed password text only. The shown seed is the honest limit of
-  [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed);
-  message text is in neither. The wider residue is not accepted in an ADR yet (open decision 18).
+  ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). This residue is
+  risk R3 of [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), which
+  says what bounds it and what does not. The shown seed is also the honest limit of
+  [ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed).
 - **Screenshots where capture protection is not available.** Built and measured on macOS (rule 36). On Linux no
   mechanism exists (SEC-35). What the release package still has to show on macOS is in
   [ADR 0020 section 4.1](../adr/0020-distribution.md#41-macos) (proposed). A camera pointed at the screen is never
@@ -1463,20 +1714,17 @@ What these rules do not protect against:
   (macOS 27.3).
 - **Window restoration data and app-switcher snapshots on macOS.** Window not restorable and AppKit persistent
   state ignored, built and measured (rule 26). App-switcher snapshots: not measured.
-- **The pasteboard.** Until the restore field is built, nothing clears a pasted seed (rule 28). The clear after an
+- **The pasteboard.** On macOS nothing clears a pasted seed, and the page says so (rule 28). On Linux the clear after an
   accepted seed is best effort. It does not reach: a copy in a pasteboard history (a history manager is a program of
   the user, threat model section 2.3; some may put the last entry back after a clear, not measured); a copy that
   Universal Clipboard already sent to another device; what another program read before; the file or note the seed was
   copied from; a seed that was pasted but not submitted, was refused, or was edited after the paste; a Wayland
   session, where without XWayland nothing happens and with it the compositor decides (not measured); Windows, where
-  the function does nothing; a macOS that denies the client the read. The client does not look at the macOS setting
-  before it reads. So a macOS that asks before a program reads the pasteboard can show its question because of the
-  clear, when the person pasted nothing at that moment; without an answer nothing is cleared. macOS 27.3 let the read
-  through without a question; the settings "ask" and "deny" are not measured. While that question is open, or while an
-  X11 owner holds its answer back, the call does not return, and the accepted seed stays in the memory of this process
-  until it returns or the process ends. Measured on X11 with an owner that never answers: about 24 seconds for each
-  selection. An owner that keeps sending has no bound (not measured). What the user copies between the start of the
-  read and the clear can be lost, and on X11 a slow owner of the selection makes that time seconds long. This includes
+  the function does nothing. While an X11 owner holds its answer back, the call does not return, and the accepted seed
+  stays in the memory of this process until it returns or the process ends. Measured on X11 with an owner that never
+  answers: about 24 seconds for each selection. An owner that keeps sending has no bound (not measured). What the user
+  copies between the start of the read and the clear can be lost, and on X11 a slow owner of the selection makes that
+  time seconds long. This includes
   a node ID of the Copy button: the page says "Copied" and there is nothing to paste. No secret is exposed. Copy and
   Cut of a revealed secret field put nothing on the pasteboard (rule 28, measured); a drag is refused and a drop
   consumed (rule 28, built), not measured with real input.
@@ -1496,7 +1744,8 @@ What these rules do not protect against:
 
 ### 5.2 Open decisions
 
-Each entry is "not specified" today. The entry says what is needed to decide it.
+An entry that says "needs" is still open, and says what is needed to decide it. An entry that only says "decided" needs
+no decision; what it calls "not measured" is still to be measured. The numbers stay, because other texts cite them.
 
 1. **The exact content security policy.** Needs the same measurement on WebKitGTK (only WKWebView on macOS arm64
    was measured), a review of the default policy of the copy, and the point at which `blob:` joins `img-src`.
@@ -1543,10 +1792,12 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
     profiles share the store.
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** Decided: after the seed is accepted, the
     pasteboard is cleared only if it still holds that seed (rule 28), so another text of the user is not removed, except
-    one that is copied while the clear runs (section 5). The function and its adapter are built; the call comes with the
-    restore field, which is not built. The Edit menu part is measured and built (rule 29).
-12. **Closing the last window on macOS.** Needs a product decision: quit, or stay running.
-13. **Idle auto-lock.** Needs a product decision: whether, after how long, and what happens to work in progress.
+    one that is copied while the clear runs (section 5). Built on Linux; on macOS the call waits until the platform crate
+    asks the system first (rule 28). The Edit menu part is measured and built (rule 29).
+12. **Closing the last window.** Decided and built: it quits the app on every system, so a closed app holds no key in
+    memory (rule 31).
+13. **Idle auto-lock.** The client has none. A person can lock by hand or quit (section 4). Needs a product decision:
+    whether to add one, after how long, and what happens to work in progress.
 14. **Log lines of the runtime.** The request dump is gone and the system log was measured (rule 33). Needs the
     list of capped targets for the client and whether the client reads `RUST_LOG` at all, with the subscriber.
 15. **The request filter of ADR 0017 section 2.6.** That section asks desktop builds for a filter that cancels
@@ -1556,10 +1807,10 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 16. **Webview checks on macOS.** Decided: the list and the results are in
     [desktop-client-webview-checks.md](desktop-client-webview-checks.md).
 17. **Downloads.** Decided and built (rule 3); measured on WKWebView. WebKitGTK is not measured.
-18. **The memory residue of the UI is not accepted in an ADR.** R3 of ADR 0002 section 2.10 covers the typed
-    password text, and ADR 0001 section 2.5.1 states the limit for the shown seed. Neither covers a typed seed in
-    the buffers of the UI runtime and of the webview helper processes, or message text. Needs an ADR amendment that
-    states the wider residue and accepts it or asks for more.
+18. **The memory residue of the UI.** Decided: it is risk R3 of
+    [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), for typed
+    secrets, the shown seed and message text, in the client process and in the helper processes of the webview. What was
+    measured is in section 5.1.
 19. **Window restoration on macOS.** Decided and built in the copy, measured on a bundled build (rule 26). The
     packaged app repeats the check (entry 21).
 20. **User defaults and library environment variables.** macOS measured and pinned (rule 36). The WebKitGTK and
@@ -1573,7 +1824,8 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
     has opened that bundle from the Finder yet. Needs its start from the Finder, the capture of the window (rule 36) on
     that bundle and the release-binary tests of rules 25 and 26 on it, by hand on a Mac;
     the release bundle (ADR 0020 section 4.1, proposed) repeats them.
-22. **What the app shows outside its window.** Today the window title is one message of the client that
-    takes no value (held by `the_window_title_takes_no_value` and `the_launch_configuration_opens_that_window`) and
-    the client posts no notification. Needs a product decision on
-    system notifications: whether the client posts any, and what text they may hold.
+22. **What the app shows outside its window.** Decided: the window title is one message of the client that
+    takes no value (held by `the_window_title_takes_no_value` and `the_launch_configuration_opens_that_window`), and
+    the client posts no system notification: no code of `apps/client` or of the copy calls one. No test holds that. A
+    change that adds a notification first decides on this page what text it may hold, because other programs can read it
+    and a locked screen can show it.

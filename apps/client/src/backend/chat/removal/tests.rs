@@ -73,10 +73,6 @@ impl Account for Idle {
         Ok(())
     }
 
-    async fn stop_own_list_recheck(&self) -> Result<(), HandleError> {
-        Ok(())
-    }
-
     async fn run_due_rotations(
         &self,
         _network: &NetworkId,
@@ -141,10 +137,12 @@ fn card_of(byte: u8) -> ContactCard {
     card_of_text(text).expect("a card of one node")
 }
 
-/// A session that holds `contact` in every map a deletion lets go of.
-fn hold(session: &mut ChatSession<Idle>, contact: u8) {
+/// Makes `session` hold `contact` in every map a deletion lets go of.
+pub(in crate::backend::chat) fn hold(session: &mut ChatSession<Idle>, contact: u8) {
     let key = key(contact);
-    session.cards.insert(key, card_of(contact));
+    session.accounts.hold(key, account(contact));
+    session.by_card.insert(key);
+    session.fetched.insert(key);
     session.due.mark(account(contact));
     let waits = Seen::State {
         state: Delivery::Waiting,
@@ -161,7 +159,10 @@ fn a_deleted_contact_leaves_no_trace_in_memory_and_the_others_stay() {
     hold(&mut session, 2);
     session.last_card = Some(card_of(1));
     forget(&mut session, key(1));
-    assert_eq!(session.cards.keys().collect::<Vec<_>>(), [&key(2)]);
+    assert_eq!(session.accounts.listed(), [(key(2), account(2))]);
+    for held in [&session.by_card, &session.fetched] {
+        assert_eq!(held.iter().collect::<Vec<_>>(), [&key(2)]);
+    }
     assert_eq!(session.follow.all(), [(key(2), row(2))]);
     assert!(session.last_card.is_none());
     // The library makes its account ids, so these are other keys.
@@ -192,8 +193,8 @@ fn a_confirm_that_waited_behind_a_deletion_asks_nothing() {
         let outcome = runtime.block_on(async {
             // The deletion has its turn, and the confirm waits behind it.
             let held = gate.lock().await;
-            let confirm = confirm_in_turn(&shared, key(1), async |card| {
-                assert_eq!(card.account_bytes(), &[1; 32]);
+            let confirm = confirm_in_turn(&shared, key(1), async |contact| {
+                assert_eq!(contact.account, account(1));
                 asked.set(true);
                 Confirm::Done
             });

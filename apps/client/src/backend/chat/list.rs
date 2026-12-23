@@ -10,15 +10,14 @@
 //!   [`ListFault::Changed`], and the caller reads from the first page again.
 //! - A refresh asks for at least as many rows as the person has scrolled to, so
 //!   a conversation of a contact on a later page stays in its row.
-//! - The username a contact was added by comes from the stored list alone, for
-//!   its row and for the answer of an add ([`stored_username`]), so both show it
-//!   after a restart too.
+//! - The username a contact was added by is the stored one, in its row and in
+//!   the answer of an add ([`stored_username`]), so both show it after a
+//!   restart too.
 //! - A contact the library lists with changed keys gets its trust read, since
 //!   the list does not say whether it was verified, and that decides whether
-//!   sending is paused. A contact with no card of its own is held only: this
-//!   session holds the card of the contacts it added from a pasted card and
-//!   writes to those at their card; any other contact is written to through
-//!   the introduction queue (see `route_of`).
+//!   sending is paused.
+//! - The list asks no node. A contact with no name and no username is listed by
+//!   its account number, the one its request showed.
 //! - The walk over the pages serves the list of message requests too.
 
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
@@ -28,15 +27,15 @@ use pigeon_sdk::{
 
 use super::calls::{names_of, stored};
 use super::mapping::{list_fault, listed_trust, trust};
-use super::session::{SharedState, key_of, route_of};
+use super::session::{SharedState, key_of, number_of, route_of};
 use crate::port::chat::{
-    AccountHex, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault, Trust, shown_name,
+    AccountHex, AccountKey, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault,
+    Trust, shown_name,
 };
 
 /// The most times a read starts again from the first page when the list changes
 /// under it. After that a first read of the rows reports the list as
-/// unreadable, a read of one username says that it changed, and the retries
-/// read their list at the next tick.
+/// unreadable, and the retries read their list at the next tick.
 pub(super) const RESTARTS: usize = 3;
 
 /// Rows read, the count of unreadable entries of the list, and where the next
@@ -146,43 +145,62 @@ async fn page_of(
     })
 }
 
-/// Where a contact is in the list, as one page of it says.
-enum Place<C> {
-    /// On the page, with the username it was added by, if any.
-    Here(Option<ContactName>),
-    /// Not on the page; the next one starts at the cursor.
-    Later(C),
-    /// Not in the list.
-    Nowhere,
-}
-
-/// The username the contact `account` was added by, as the library stores it.
-/// The library gives it in the list alone, so this reads pages until the one
-/// that holds the contact.
-pub(super) async fn stored_username(
+/// Whether the account `key` may be a contact: one the session holds, else one
+/// of the stored list ([`may_hold`]). No node is asked.
+pub(super) async fn is_contact(
+    shared: &SharedState,
     handle: &Handle,
-    account: &AccountId,
-) -> Result<Option<ContactName>, ListFault> {
+    key: AccountKey,
+) -> Result<bool, ListFault> {
+    let held = shared
+        .borrow()
+        .session
+        .as_ref()
+        .is_some_and(|session| session.accounts.get(&key).is_some());
+    if held {
+        return Ok(true);
+    }
     let size = page_size(MAX_CONTACT_LIST_PAGE_SIZE);
-    username_in(async |cursor| {
+    let all = walk_from_start(usize::MAX, async |cursor| {
         let page = handle
             .contact_list(cursor, size)
             .await
             .map_err(|error| list_fault(&error))?;
-        let row = page.rows().iter().find(|row| row.account_id() == *account);
-        Ok(match (row, page.next_cursor()) {
-            (Some(row), _) => Place::Here(username_of(row)),
-            (None, Some(next)) => Place::Later(next),
-            (None, None) => Place::Nowhere,
+        let (unreadable, next) = (page.unreadable(), page.next_cursor());
+        let rows = page.into_rows();
+        Ok(Pages {
+            rows: rows.iter().map(|row| key_of(&row.account_id())).collect(),
+            unreadable,
+            next,
         })
     })
-    .await
+    .await?;
+    Ok(may_hold(&all, key))
+}
+
+/// Whether the whole list `all` may hold `key`: an entry that cannot be read
+/// may be any account.
+fn may_hold<C>(all: &Pages<C, AccountKey>, key: AccountKey) -> bool {
+    all.unreadable > 0 || all.rows.contains(&key)
+}
+
+/// The username the contact `account` was added by, as the library stores it:
+/// one read of that contact, however long the list is.
+pub(super) async fn stored_username(
+    handle: &Handle,
+    account: &AccountId,
+) -> Result<Option<ContactName>, ListFault> {
+    let username = handle
+        .contact_username(account)
+        .await
+        .map_err(|error| list_fault(&error))?;
+    Ok(username.map(|username| ContactName::chosen(username.as_str().to_owned())))
 }
 
 /// The username the contact `account` was added by: the one the session keeps
-/// from an earlier read of the list, else the stored one, which it keeps then.
-/// A list that cannot be read gives none and keeps nothing, so the next row of
-/// the contact asks again.
+/// from an earlier read, else the stored one, which it keeps then.
+/// A read that fails gives none and keeps nothing, so the next row of the
+/// contact asks again.
 pub(super) async fn known_username(
     shared: &SharedState,
     handle: &Handle,
@@ -202,27 +220,6 @@ pub(super) async fn known_username(
         session.usernames.insert(key, read.clone());
     }
     read
-}
-
-/// The username on the page that holds the contact, started again from the
-/// first page when the list changes under the read.
-async fn username_in<C>(
-    mut fetch: impl AsyncFnMut(Option<C>) -> Result<Place<C>, ListFault>,
-) -> Result<Option<ContactName>, ListFault> {
-    let mut cursor = None;
-    let mut restarts = 0;
-    loop {
-        match fetch(cursor).await {
-            Ok(Place::Here(username)) => return Ok(username),
-            Ok(Place::Later(next)) => cursor = Some(next),
-            Err(ListFault::Changed) if restarts < RESTARTS => {
-                restarts += 1;
-                cursor = None;
-            }
-            Ok(Place::Nowhere) => return Ok(None),
-            Err(fault) => return Err(fault),
-        }
-    }
 }
 
 /// The username the contact of `row` was added by.
@@ -264,7 +261,7 @@ async fn line_of(
     }
     let (name, chosen) = names_of(
         row.local_name(),
-        shown_name(signed, username.as_ref(), &hex),
+        shown_name(signed, username.as_ref(), &number_of(&account)),
     );
     Ok(ContactLine {
         account: key,

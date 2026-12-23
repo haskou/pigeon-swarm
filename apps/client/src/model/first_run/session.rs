@@ -2,6 +2,7 @@
 //! What the flow keeps across its steps. Public data and choices of the
 //! person only: no password, no seed, no typed group.
 
+use super::notices::Notices;
 use crate::port::first_run::{AccountNumber, LowerTierChoice, NodeAddress, Tier};
 use crate::port::username::TypedName;
 
@@ -18,16 +19,33 @@ pub enum SeedHistory {
     Interrupted,
 }
 
-/// What the unlock screen says about the lock that led to it.
+/// What the steps of this run of the flow lead to. The node step and the
+/// protect step serve both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    /// A new account.
+    NewAccount,
+    /// The account of a recovery seed the person has.
+    Restore,
+}
+
+/// What the unlock screen says about the lock that led to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LockNote {
     /// A message the person had not sent was dropped with the lock.
     pub draft_dropped: bool,
+    /// A send had no answer at the press of the lock, or one that does not say
+    /// whether its message went out.
+    pub send_unanswered: bool,
+    /// This device was removed from the account.
+    pub removed: bool,
 }
 
 /// The facts of one run of the flow that outlive a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
+    /// What the steps lead to.
+    pub(super) setup: Setup,
     /// The node of the account in this run of the flow: the one the person
     /// chose, or the one an opened account keeps. A lock forgets it.
     pub(super) node: Option<NodeAddress>,
@@ -51,6 +69,8 @@ pub struct Session {
     /// The app was locked and the flow starts again on the unlock gate. Gone
     /// once an unlock opens the account.
     pub(super) locked: Option<LockNote>,
+    /// The notices about the own devices. They end with the open account.
+    pub(super) notices: Notices,
 }
 
 impl Session {
@@ -58,6 +78,7 @@ impl Session {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            setup: Setup::NewAccount,
             node: None,
             lower_tier: LowerTierChoice::FollowSelection,
             seed_history: SeedHistory::First,
@@ -67,6 +88,7 @@ impl Session {
             account_number: None,
             typed_username: None,
             locked: None,
+            notices: Notices::none(),
         }
     }
 
@@ -88,6 +110,20 @@ impl Session {
     pub(super) fn unlocked(&self) -> Self {
         Self {
             locked: None,
+            ..self.clone()
+        }
+    }
+
+    /// What the steps of this run lead to.
+    #[must_use]
+    pub const fn setup(&self) -> Setup {
+        self.setup
+    }
+
+    /// This session on the way to `setup`.
+    pub(super) fn leading_to(&self, setup: Setup) -> Self {
+        Self {
+            setup,
             ..self.clone()
         }
     }
@@ -149,11 +185,18 @@ impl Session {
         }
     }
 
+    /// The notices about the own devices.
+    #[must_use]
+    pub const fn notices(&self) -> &Notices {
+        &self.notices
+    }
+
     /// The session after the setup was stopped: the backend dropped the
     /// password and the seed, so the choices that belong to them start again.
     /// The node stays, and so does what happened to the seed.
     pub(super) fn after_stop(&self, seed_history: SeedHistory) -> Self {
         Self {
+            setup: Setup::NewAccount,
             node: self.node.clone(),
             lower_tier: LowerTierChoice::FollowSelection,
             seed_history,
@@ -163,6 +206,7 @@ impl Session {
             account_number: None,
             typed_username: None,
             locked: None,
+            notices: Notices::none(),
         }
     }
 
@@ -196,6 +240,13 @@ impl Session {
     #[must_use]
     pub(crate) fn node_set(mut self, node: NodeAddress) -> Self {
         self.node = Some(node);
+        self
+    }
+
+    /// This session on the way to `setup`.
+    #[must_use]
+    pub(crate) const fn setup_set(mut self, setup: Setup) -> Self {
+        self.setup = setup;
         self
     }
 

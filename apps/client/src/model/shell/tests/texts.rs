@@ -185,7 +185,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 18);
+    assert_eq!(named.len(), 15);
 }
 
 #[test]
@@ -231,6 +231,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
         AddFault::RecordsDidNotCheck,
         AddFault::OwnAccount,
         AddFault::Gone,
+        AddFault::AddressNotPublic,
         AddFault::Unreachable,
         AddFault::Refused,
         AddFault::DeviceRemoved,
@@ -242,9 +243,10 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for fault in adds {
+        let (title, text) = notice_said(add::add_fault(fault));
         assert!(
-            seen.insert(say(add::add_fault(fault).title)),
-            "{fault:?} shares its title"
+            seen.insert(format!("{title} {text}")),
+            "{fault:?} shares its words"
         );
     }
     let cards = [
@@ -267,7 +269,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
 /// each message that takes one, with the names of its values. A `name` is a
 /// username or a name that the person typed or another person chose, and it is
 /// drawn isolated; a `count` is a number. No refusal takes a value.
-const ADD_FLOW_VALUES: [(&str, &[&str]); 23] = [
+const ADD_FLOW_VALUES: [(&str, &[&str]); 22] = [
     (add_keys::ADD_NAMED.id(), &["name"]),
     (add_keys::NOT_UNIQUE.id(), &["name"]),
     (add_keys::RESULT_LINE.id(), &["count", "name"]),
@@ -279,7 +281,6 @@ const ADD_FLOW_VALUES: [(&str, &[&str]); 23] = [
     (trust_keys::KEYS_CHANGED_NOT_VERIFIED_TEXT.id(), &["name"]),
     (trust_keys::HOLD_BAR_TEXT.id(), &["name"]),
     (trust_keys::COMPARE_ROW_VERIFY.id(), &["name"]),
-    (trust_keys::HELD_CONFIRM_ROW.id(), &["name"]),
     (trust_keys::BLOCK.id(), &["name"]),
     (trust_keys::DELETE.id(), &["name"]),
     (trust_keys::COMPARE_TITLE.id(), &["name"]),
@@ -616,7 +617,7 @@ fn the_texts_of_the_chat_design_are_kept_word_for_word() {
 
 #[test]
 fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
-    use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_NOTE, HELD_PROFILE};
+    use crate::model::shell::strings::chat::HELD_NOTE;
     assert_eq!(HELD_NOTE.tone, Tone::Info);
     let (title, text) = person_said(HELD_NOTE);
     assert_eq!(title, "NAME has not written back yet");
@@ -632,22 +633,6 @@ fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
     assert_eq!(
         empty,
         "Say hello. NAME gets your first message as a request."
-    );
-    assert_eq!(
-        say(HELD_CONFIRM.what),
-        "Confirming a contact added by username"
-    );
-    assert_eq!(
-        say(HELD_PROFILE.what),
-        "The profile of a contact added by username"
-    );
-    assert_eq!(
-        said(Line::Named(crate::text::shell::trust::HELD_CONFIRM_ROW)),
-        "Confirm NAME"
-    );
-    assert_eq!(
-        say(crate::text::shell::trust::HELD_PROFILE_LABEL),
-        "Profile"
     );
     // No line of a held contact says it accepted, or that a message arrived.
     for words in [title, text, empty] {

@@ -40,14 +40,17 @@ fn dialog(backdrop: Backdrop) -> String {
 #[test]
 fn a_see_through_dialog_has_the_plain_layer() {
     let html = dialog(Backdrop::SeeThrough);
-    assert!(html.starts_with("<div class=\"dialog-layer\">"), "{html}");
+    assert!(
+        html.starts_with("<div class=\"dialog-layer\" tabindex=\"-1\">"),
+        "{html}"
+    );
 }
 
 #[test]
 fn an_opaque_dialog_has_the_opaque_layer() {
     let html = dialog(Backdrop::Opaque);
     assert!(
-        html.starts_with("<div class=\"dialog-layer opaque\">"),
+        html.starts_with("<div class=\"dialog-layer opaque\" tabindex=\"-1\">"),
         "{html}"
     );
 }
@@ -240,6 +243,16 @@ fn flow() -> Element {
             onsubmit: move |_| focus.pressed(Some("other")),
         }
         ActionForm { id: "close", onsubmit: move |_| open.set(false) }
+        // A control inside the dialog, and an answer that opens the next
+        // dialog with no press.
+        ActionForm {
+            id: "confirm",
+            onsubmit: move |_| {
+                focus.pressed(Some("confirm"));
+                open.set(false);
+            },
+        }
+        ActionForm { id: "answer", onsubmit: move |_| open.set(true) }
         div { "inert": inert(open()),
             Opener { form: "open", kind: ButtonKind::Primary, label: msg("Open") }
             Opener { form: "other", kind: ButtonKind::Ghost, label: msg("Other") }
@@ -308,7 +321,7 @@ fn the_control_that_opened_a_dialog_takes_the_focus_back_when_it_closes() {
         html[..open].ends_with("autofocus=true>"),
         "the opener is not the one that takes the focus: {html}"
     );
-    // The page inserts it again: `autofocus` acts on an insertion only.
+    // The page inserts it again: the focus goes to a new element only.
     assert!(
         edits
             .iter()
@@ -348,6 +361,60 @@ fn a_second_dialog_returns_the_focus_to_its_own_opener() {
         html[..html.find("Open</button>").expect("the opener")].ends_with("autofocus=true>"),
         "{html}"
     );
+}
+
+#[test]
+fn a_dialog_that_follows_a_dialog_gives_the_focus_to_the_control_behind_both() {
+    let mut page = Page::open(flow);
+    for form in ["open", "confirm", "answer", "close"] {
+        page.submit(form, &[]);
+        settle(&mut page);
+    }
+    let html = page.html();
+    assert_eq!(html.matches("autofocus=true").count(), 1, "{html}");
+    assert!(
+        html[..html.find("Open</button>").expect("the opener")].ends_with("autofocus=true>"),
+        "{html}"
+    );
+}
+
+/// The title asks for the focus, as a new element of the page.
+const TITLE_ASKS: &str =
+    "<h2 class=\"dialog-title\" id=\"dialog-title\" tabindex=\"-1\" autofocus=true>";
+
+#[test]
+fn the_title_takes_the_focus_when_the_dialog_goes_to_another_step_and_not_before() {
+    let mut page = Page::open(|| {
+        let mut step = use_signal(|| 0);
+        rsx! {
+            ActionForm { id: "next", onsubmit: move |_| step += 1 }
+            ActionForm { id: "first", onsubmit: move |_| step.set(0) }
+            Dialog {
+                title: msg("Question"),
+                backdrop: Backdrop::SeeThrough,
+                dismiss: "close",
+                on_escape: |()| {},
+                step: step(),
+                actions: rsx! {},
+                p { "body" }
+            }
+        }
+    });
+    assert!(!page.html().contains("autofocus"), "{}", page.html());
+    // The way back to the first step asks as well: its control went away.
+    for form in ["next", "next", "first"] {
+        page.submit(form, &[]);
+        assert!(page.html().contains(TITLE_ASKS), "{form}: {}", page.html());
+        assert!(
+            page.last_changes()
+                .iter()
+                .any(|edit| matches!(edit, Mutation::LoadTemplate { .. })),
+            "{form}: the title is not a new element"
+        );
+        // Another draw of the same step inserts nothing.
+        let again = page.redraw();
+        assert!(again.is_empty(), "{form}: {again:?}");
+    }
 }
 
 #[test]

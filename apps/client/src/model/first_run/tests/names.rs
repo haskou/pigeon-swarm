@@ -153,9 +153,7 @@ fn the_username_typed_for_the_account_is_kept_once_its_step_ended_and_a_lock_for
         let shown = format!("{:?}", flow.session());
         assert!(!shown.contains("rivera"), "{shown}");
     }
-    let locked = FirstRun::after_lock(LockNote {
-        draft_dropped: false,
-    });
+    let locked = FirstRun::after_lock(LockNote::default());
     assert_eq!(locked.session().typed_username(), None);
 }
 

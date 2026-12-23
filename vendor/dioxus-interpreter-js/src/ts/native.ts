@@ -26,6 +26,8 @@ export class NativeInterpreter extends JSChannel_ {
   headless: boolean;
   kickStylesheets: boolean;
   queuedBytes: ArrayBuffer[] = [];
+  // Pigeon Swarm: the elements that asked for the focus at the last batch, see `giveFocus`.
+  askedFocus: Set<Element> = new Set();
 
   // eventually we want to remove liveview and build it into the server-side-events of fullstack
   // however, for now we need to support it since WebSockets in fullstack doesn't exist yet
@@ -455,13 +457,49 @@ export class NativeInterpreter extends JSChannel_ {
       // @ts-ignore
       this.run_from_bytes(bytes);
       this.markEditsFinished();
+      this.giveFocus();
     } else {
       this.enqueueBytes(bytes);
       requestAnimationFrame(() => {
         this.flushQueuedBytes();
         this.markEditsFinished();
+        this.giveFocus();
       });
     }
+  }
+
+  // Pigeon Swarm: gives the focus once to an element that newly has
+  // `autofocus`: a new one, or one that got the attribute back. An engine may
+  // obey that attribute once in the life of a page (WebKitGTK does), and this
+  // page lives as long as the window. It runs after the batch
+  // was reported, so nothing here can stop the next one. It sends nothing,
+  // hears nothing and reads no value of a field.
+  giveFocus(): void {
+    const asking = Array.from(document.querySelectorAll("[autofocus]"));
+    const seen = this.askedFocus;
+    // Only the elements of the last batch are kept: a redraw or a move never
+    // asks twice, and a removed element is not held.
+    this.askedFocus = new Set(asking);
+    const dialogOf = (element: Element) => element.closest('[role="dialog"]');
+    // An element behind a dialog does not ask, not later either.
+    const fresh = asking.filter((element) => !seen.has(element) && !element.closest("[inert]"));
+    const next = fresh.find(dialogOf) ?? fresh[0];
+    if (!(next instanceof HTMLElement)) {
+      return;
+    }
+    // A field in use keeps the focus, so no typed character goes on in another
+    // control, except when a dialog opens over it.
+    const active = document.activeElement;
+    if (
+      (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+      !active.closest("[inert]") &&
+      dialogOf(active) === dialogOf(next)
+    ) {
+      return;
+    }
+    // The view stays: a new piece of a long message opens under the text that
+    // is being read.
+    next.focus({ preventScroll: true });
   }
 
   waitForRequest(editsPath: string, required_server_key: string) {

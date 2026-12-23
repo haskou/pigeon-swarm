@@ -219,9 +219,9 @@ impl Shell {
     }
 
     /// This shell and `effect`, or the read of the chats when it is due and
-    /// nothing else is asked for. A shell that is being locked reads nothing.
+    /// nothing else is asked for.
     pub(super) fn with_due_read(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        let idle = effect == ShellEffect::None && !self.locking;
+        let idle = effect == ShellEffect::None;
         if !idle || !self.chats.due || self.chats.loading {
             return (self, effect);
         }

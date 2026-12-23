@@ -34,7 +34,8 @@ pub struct Removed {
     pub chat: Option<Conversation>,
     /// Whether message requests are stored on this device.
     pub requests: StoredRequests,
-    /// The account is being locked: every press is refused until the answer.
+    /// The account is being locked: nothing of it is held, and only the answer
+    /// of the lock is taken.
     pub locking: bool,
 }
 
@@ -243,27 +244,20 @@ impl Removed {
 
     /// The next state for `event`, or why the event is refused.
     fn step(&self, event: RemovedEvent) -> Step {
+        if self.locking {
+            return Self::closing(&event);
+        }
         match event {
-            RemovedEvent::ReadPressed => {
-                self.unlocked()?;
-                Ok(self.read())
-            }
-            RemovedEvent::BackPressed => {
-                self.unlocked()?;
-                Ok((
-                    Self {
-                        page: Page::Notice,
-                        ..self.clone()
-                    },
-                    RemovedEffect::None,
-                ))
-            }
-            RemovedEvent::ChatPressed(account) => {
-                self.unlocked()?;
-                self.open(account)
-            }
+            RemovedEvent::ReadPressed => Ok(self.read()),
+            RemovedEvent::BackPressed => Ok((
+                Self {
+                    page: Page::Notice,
+                    ..self.clone()
+                },
+                RemovedEffect::None,
+            )),
+            RemovedEvent::ChatPressed(account) => self.open(account),
             RemovedEvent::OlderPressed => {
-                self.unlocked()?;
                 let chat = self.chat.as_ref().ok_or(Refusal::Unexpected)?;
                 let (next, older) = chat.asking_older()?;
                 let effect = RemovedEffect::LoadPage {
@@ -273,7 +267,6 @@ impl Removed {
                 Ok((self.with_chat(next), effect))
             }
             RemovedEvent::MoreTextPressed(message) => {
-                self.unlocked()?;
                 let mut chat = self.chat.clone().ok_or(Refusal::Unexpected)?;
                 let MessageKey::Stored(row) = message else {
                     return Err(Refusal::Unexpected);
@@ -283,7 +276,6 @@ impl Removed {
                 Ok((self.with_chat(chat), RemovedEffect::None))
             }
             RemovedEvent::MorePressed => {
-                self.unlocked()?;
                 let cursor = self.contacts.more.ok_or(Refusal::Unexpected)?;
                 if self.contacts.loading {
                     return Err(Refusal::Busy);
@@ -293,16 +285,13 @@ impl Removed {
                     RemovedEffect::LoadMore(cursor),
                 ))
             }
-            RemovedEvent::LockPressed => {
-                self.unlocked()?;
-                Ok((
-                    Self {
-                        locking: true,
-                        ..self.clone()
-                    },
-                    RemovedEffect::Lock,
-                ))
-            }
+            RemovedEvent::LockPressed => Ok((
+                Self {
+                    locking: true,
+                    ..Self::new()
+                },
+                RemovedEffect::Lock,
+            )),
             RemovedEvent::Opened {
                 me,
                 requests,
@@ -333,19 +322,25 @@ impl Removed {
                 let (next, _) = chat.answered(older, answer)?;
                 Ok((self.with_chat(next), RemovedEffect::None))
             }
-            RemovedEvent::Locked if self.locking => {
-                Ok((Self::new(), RemovedEffect::ReturnToUnlock))
-            }
             RemovedEvent::Locked => Err(Refusal::Unexpected),
         }
     }
 
-    /// Whether the person may act: not while the account is being locked.
-    const fn unlocked(&self) -> Result<(), Refusal> {
-        if self.locking {
-            Err(Refusal::Busy)
-        } else {
-            Ok(())
+    /// An event while the account closes: only the answer of the lock is taken.
+    const fn closing(event: &RemovedEvent) -> Step {
+        match event {
+            RemovedEvent::Locked => Ok((Self::new(), RemovedEffect::ReturnToUnlock)),
+            RemovedEvent::ReadPressed
+            | RemovedEvent::BackPressed
+            | RemovedEvent::ChatPressed(_)
+            | RemovedEvent::OlderPressed
+            | RemovedEvent::MoreTextPressed(_)
+            | RemovedEvent::MorePressed
+            | RemovedEvent::LockPressed => Err(Refusal::Busy),
+            RemovedEvent::Opened { .. }
+            | RemovedEvent::ContactsLoaded(_)
+            | RemovedEvent::MoreLoaded(_)
+            | RemovedEvent::PageLoaded { .. } => Err(Refusal::Unexpected),
         }
     }
 

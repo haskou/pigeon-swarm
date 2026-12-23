@@ -49,6 +49,7 @@ use crate::text::history::{erase, keep, settings as page};
 use crate::text::profile::page as profile_key;
 use crate::text::shell::language as choice;
 use crate::text::shell::nodes as node_key;
+use crate::text::shell::side;
 use crate::text::username::page as username_key;
 
 /// The space used from which the meter turns orange: the person is told in
@@ -122,10 +123,18 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         div { class: "settings",
             aside { class: "settings-menu", "inert": inert(behind_dialog),
                 Menu { current: settings.page }
-                Button {
-                    kind: ButtonKind::Ghost,
-                    label: words.plain(page::BACK),
-                    form: ShellControl::SettingsBack.form(),
+                div { class: "settings-foot",
+                    Button {
+                        kind: ButtonKind::Ghost,
+                        label: words.plain(page::BACK),
+                        form: ShellControl::SettingsBack.form(),
+                    }
+                    Button {
+                        kind: ButtonKind::Ghost,
+                        label: words.plain(side::USER_MENU_LOCK),
+                        form: ShellControl::Lock.form(),
+                        icon: IconName::Lock,
+                    }
                 }
                 Fixed { control: ShellControl::SettingsBack }
             }

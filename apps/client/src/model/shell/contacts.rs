@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Refusal, Shell, ShellEffect, Step, chats, requests};
+use super::{Refusal, Shell, ShellEffect, Step, add, chats, requests};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// How many senders the shell remembers having asked the list about: the
@@ -122,7 +122,8 @@ pub(super) fn loaded(
     }
     let next = match answer {
         Ok(page) => {
-            let read = shell.clone().with_lines(&page.rows);
+            let mut read = shell.clone().with_lines(&page.rows);
+            add::renamed(&mut read, &page.rows);
             Shell {
                 contacts: Contacts::replaced(page, &shell.contacts.asked),
                 ..read

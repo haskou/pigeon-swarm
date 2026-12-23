@@ -5,7 +5,7 @@
 
 use crate::test_probes::english;
 use crate::text::Language;
-use crate::text::first_run::{existing, seed};
+use crate::text::first_run::{existing, restore, seed};
 
 /// The numbers of characters of the two written forms.
 const LENGTHS: [&str; 2] = ["64", "80"];
@@ -66,7 +66,11 @@ fn the_texts_about_a_written_seed_say_sixteen_groups_and_that_both_forms_work() 
     assert_eq!(FORMS.map(|(language, ..)| language), *Language::ALL);
     for (language, groups, with, without) in FORMS {
         let texts = english().in_language(language);
-        for key in [existing::RESTORE_TEXT, seed::GATE_POINT_PAPER] {
+        for key in [
+            existing::RESTORE_TEXT,
+            restore::BODY,
+            seed::GATE_POINT_PAPER,
+        ] {
             let text = texts.plain(key).to_string();
             assert!(text.contains(groups), "{text}");
             assert!(has_word(&text, with) && has_word(&text, without), "{text}");

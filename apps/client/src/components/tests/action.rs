@@ -67,7 +67,6 @@ fn an_action_button_passes_every_state_to_the_button() {
                 label: msg("Checking"),
                 busy: true,
                 wide: true,
-                autofocus: true,
                 marker: "some-marker",
             }
         }
@@ -76,13 +75,24 @@ fn an_action_button_passes_every_state_to_the_button() {
         "class=\"button primary wide\"",
         "form=\"seed-continue\"",
         "disabled=true",
-        "autofocus=true",
         "aria-disabled=\"true\"",
         "aria-describedby=\"some-marker\"",
         ">Checking</button>",
     ] {
         assert!(html.contains(part), "{part} missing in {html}");
     }
+    // A button that is off does not ask for the focus.
+    let html = render(|| {
+        rsx! {
+            ActionButton {
+                form: "seed-continue",
+                kind: ButtonKind::Primary,
+                label: msg("Continue"),
+                autofocus: true,
+            }
+        }
+    });
+    assert!(html.contains("autofocus=true"), "{html}");
 }
 
 #[test]

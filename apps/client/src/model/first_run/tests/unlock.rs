@@ -4,8 +4,8 @@
 use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Problem, Refusal, SeedHistory, Session,
-    Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
+    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Outcome, Problem, Refusal, SeedHistory,
+    Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -44,6 +44,7 @@ pub(super) fn unlocked_with(tier: Tier, node: AccountNode) -> Unlocked {
     Unlocked {
         account_number: account_number(NUMBER),
         tier,
+        changes: Vec::new(),
         node,
     }
 }
@@ -160,7 +161,10 @@ fn a_good_password_on_an_account_with_no_node_anywhere_asks_for_one_in_an_empty_
 
 /// The flow after a lock, at the unlock gate the launch check leads to.
 pub(super) fn after_a_lock(draft_dropped: bool) -> FirstRun {
-    let mut flow = FirstRun::after_lock(LockNote { draft_dropped });
+    let mut flow = FirstRun::after_lock(LockNote {
+        draft_dropped,
+        ..LockNote::default()
+    });
     assert_eq!(
         moved(&mut flow, Event::Welcome(WelcomeEvent::Launched)),
         Effect::CheckStart
@@ -175,7 +179,10 @@ fn the_gate_after_a_lock_keeps_the_note_until_the_account_opens() {
     for draft_dropped in [false, true] {
         let mut flow = after_a_lock(draft_dropped);
         assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
-        let note = Some(LockNote { draft_dropped });
+        let note = Some(LockNote {
+            draft_dropped,
+            ..LockNote::default()
+        });
         assert_eq!(flow.session().lock_note(), note);
         moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
         moved(
@@ -395,6 +402,12 @@ fn each_fault_leads_to_its_own_state() {
             UnlockState::KeyStoreTemporary,
         ),
         (
+            UnlockFault::AnotherKeyStore,
+            UnlockState::AnotherKeyStore {
+                old_store_gone: false,
+            },
+        ),
+        (
             UnlockFault::KeyStoreAdapterFault,
             UnlockState::KeyStoreAdapterFault,
         ),
@@ -425,8 +438,8 @@ fn an_answer_nobody_waits_for_is_refused() {
                 event,
                 Event::Unlock(
                     UnlockEvent::Answered(_)
-                        | UnlockEvent::FoundRemoved(_)
-                        | UnlockEvent::StateNotRead(_)
+                        | UnlockEvent::FoundRemoved(..)
+                        | UnlockEvent::NotRead(_, _)
                 )
             );
             let opened = matches!(event, Event::Unlock(UnlockEvent::AppOpened(_)));
@@ -440,7 +453,7 @@ fn an_answer_nobody_waits_for_is_refused() {
                         | UnlockState::UnlockingAnyway
                         | UnlockState::Improving
                         | UnlockState::ImprovingAnyway
-                        | UnlockState::ReadingState
+                        | UnlockState::ReadingAgain(_)
                 ))
                 || (opened && matches!(state, UnlockState::Opening | UnlockState::OpeningToRead));
             if !waits {
@@ -464,6 +477,12 @@ fn retry_and_try_again_lead_back_to_an_empty_form_and_send_nothing() {
         },
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
+        UnlockState::AnotherKeyStore {
+            old_store_gone: false,
+        },
+        UnlockState::AnotherKeyStore {
+            old_store_gone: true,
+        },
         UnlockState::KeyOfAnotherBuild,
     ];
     for state in retrying {
@@ -477,8 +496,8 @@ fn retry_and_try_again_lead_back_to_an_empty_form_and_send_nothing() {
         assert_eq!(flow.forms(), before);
     }
     for state in unlock_states() {
-        // The state of this device is read again, with no form.
-        if retrying.contains(&state) || state == UnlockState::StateNotRead {
+        // What could not be read is read again, with no form.
+        if retrying.contains(&state) || matches!(state, UnlockState::NotRead(_)) {
             continue;
         }
         let mut flow = flow(gate(state));
@@ -758,11 +777,12 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
                 | UnlockState::UnlockingAnyway
                 | UnlockState::Improving
                 | UnlockState::ImprovingAnyway
+                | UnlockState::AskingOldStoreGone
                 | UnlockState::Opening
                 | UnlockState::HandOverFailed
                 | UnlockState::Opened
-                | UnlockState::StateNotRead
-                | UnlockState::ReadingState
+                | UnlockState::NotRead(_)
+                | UnlockState::ReadingAgain(_)
                 | UnlockState::OpeningToRead
                 | UnlockState::OpenedToRead
         );
@@ -851,4 +871,88 @@ fn no_unlock_state_counts_attempts() {
         seen.push(flow.stage().clone());
     }
     assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+/// The gate after an unlock that another key store answered.
+fn another_store() -> FirstRun {
+    let mut flow = flow(gate(UnlockState::Unlocking));
+    let answer = UnlockEvent::Answered(Err(UnlockFault::AnotherKeyStore));
+    assert_eq!(moved(&mut flow, Event::Unlock(answer)), Effect::None);
+    flow
+}
+
+/// The state of another key store, with what the person said of the old one.
+const fn answered(old_store_gone: bool) -> UnlockState {
+    UnlockState::AnotherKeyStore { old_store_gone }
+}
+
+#[test]
+fn only_the_confirm_says_that_the_old_store_is_gone_and_no_answer_has_an_effect() {
+    for (event, gone) in [
+        (UnlockEvent::OldStoreGoneCancelled, false),
+        (UnlockEvent::OldStoreGoneConfirmed, true),
+    ] {
+        let mut flow = another_store();
+        assert_eq!(state_of(&flow), answered(false));
+        // `Effect::None`: no file, no record and no item of a store is touched.
+        for (event, state) in [
+            (
+                UnlockEvent::OldStoreGonePressed,
+                UnlockState::AskingOldStoreGone,
+            ),
+            (event, answered(gone)),
+        ] {
+            assert_eq!(moved(&mut flow, Event::Unlock(event)), Effect::None);
+            assert_eq!(state_of(&flow), state);
+        }
+        // Retry stays, and leads to an empty form.
+        let retry = moved(&mut flow, Event::Unlock(UnlockEvent::RetryPressed));
+        assert_eq!(retry, Effect::None);
+        assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
+    }
+}
+
+#[test]
+fn a_new_refusal_forgets_that_the_old_store_is_gone() {
+    let mut flow = another_store();
+    for event in [
+        UnlockEvent::OldStoreGonePressed,
+        UnlockEvent::OldStoreGoneConfirmed,
+        UnlockEvent::RetryPressed,
+        UnlockEvent::Submitted,
+        UnlockEvent::Answered(Err(UnlockFault::AnotherKeyStore)),
+    ] {
+        moved(&mut flow, Event::Unlock(event));
+    }
+    assert_eq!(state_of(&flow), answered(false));
+}
+
+#[test]
+fn the_question_opens_from_the_first_screen_only_and_is_answered_only_while_it_is_open() {
+    for state in unlock_states() {
+        for (event, taken) in [
+            (UnlockEvent::OldStoreGonePressed, state == answered(false)),
+            (
+                UnlockEvent::OldStoreGoneCancelled,
+                state == UnlockState::AskingOldStoreGone,
+            ),
+            (
+                UnlockEvent::OldStoreGoneConfirmed,
+                state == UnlockState::AskingOldStoreGone,
+            ),
+        ] {
+            let mut flow = flow(gate(state));
+            let outcome = flow.apply(Event::Unlock(event.clone()));
+            let moved = matches!(outcome, Outcome::Moved(_));
+            assert_eq!(moved, taken, "{state:?} {event:?}");
+        }
+    }
+    // Behind the open question neither way on is taken.
+    for event in [UnlockEvent::RetryPressed, UnlockEvent::RestorePressed] {
+        let mut flow = flow(gate(UnlockState::AskingOldStoreGone));
+        assert_eq!(
+            refused(&mut flow, Event::Unlock(event)),
+            Refusal::Unexpected
+        );
+    }
 }

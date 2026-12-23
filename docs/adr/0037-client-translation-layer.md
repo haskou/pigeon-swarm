@@ -119,10 +119,12 @@ an isolate and an override would end the isolate that the page puts around the n
 sentence about trust or about a change of keys, for example). The zero-width joiners stay: they belong to the
 spelling of some names. `MessageBody` is unchanged: each line of a message is its own paragraph.
 
-A name with no character a reader sees (white space, control characters, direction controls, the zero-width
-characters U+200B to U+200D, U+2060 and U+FEFF) is no name: `first_visible` finds the first character that is seen,
-and the backend shows the username the person was found by, else the hex of the account, in place of a signed name
-that has none; the avatar shows `#`. The three functions are in `text/names.rs`, plain Rust that the backend, the
+A name with no character a reader sees is no name. Which characters draw nothing is the one rule of the account
+library, `pigeon_sdk::draws_nothing` (ADR 0028 section 2.9, `contact_list`), so the contact list, an added contact
+and the own name judge a blank name alike; it is the only item of the library that `text/names.rs` names
+(`apps/client/tests/source_rules.rs`). `first_visible` finds the first character that is seen, and the backend shows
+the username the person was found by, else the hex of the account, in place of a signed name that has none; the
+avatar shows `#`. The functions are in `text/names.rs`, plain Rust that the backend, the
 catalogue check and the components all use. Every value that comes from another person or from a node, the address
 of a node on the last screen of the first run included, is drawn through `Untrusted`.
 

@@ -15,6 +15,11 @@ shell-home-publish-username = Publish my username
 shell-home-not-published-title = No username published from this device
 shell-home-not-published-text = This device has no published username. People can still add you with your contact card.
 
+## The page while the account closes
+
+shell-locking-title = Locking Pigeon Swarm
+shell-locking-text = Your account is closing on this device. The unlock screen opens when that is done.
+
 ## The side column and the user bar
 
 shell-side-direct-messages = Direct messages
@@ -52,7 +57,7 @@ shell-notice-open-unreachable-text = The app shows what is stored on this device
 shell-notice-open-refused-title = Your node did not open your inbox
 shell-notice-try-again-text = Try again.
 shell-notice-open-device-removed-title = This device was removed from your account
-shell-notice-open-device-removed-text = Close Pigeon Swarm. This device cannot use the account any more.
+shell-notice-open-device-removed-text = Pigeon Swarm is locking your account. Unlock it to see the notice.
 shell-notice-closed-title = Your account is closed
 shell-notice-start-again-text = Start Pigeon Swarm again.
 shell-notice-closed-dot-title = Your account is closed.
@@ -70,8 +75,6 @@ shell-not-built-unreadable-reset = Resetting an unreadable contact
 shell-not-built-scan = Scanning a code
 shell-not-built-keys-devices = Keys and devices of a contact
 shell-not-built-block = Blocking a contact
-shell-not-built-held-confirm = Confirming a contact added by username
-shell-not-built-held-profile = The profile of a contact added by username
 shell-not-built-delivered = Delivered: a receipt from the contact
 
 ## The add flow and the own contact card
@@ -104,6 +107,7 @@ shell-add-paste-whole = Paste the whole card, with nothing before or after it.
 shell-add-card-for = This card is for
 shell-add-add-card = Add this contact
 shell-add-adding = Adding the contact…
+shell-add-nodes-changed = Messages to this person now go through the nodes of the card you just added.
 shell-add-paste-not-a-card = This is not a contact card. Copy the whole card your friend sent you and paste it again.
 shell-add-paste-too-large = That is too long to be a contact card. Copy only the card, with nothing before or after it, and try again.
 shell-add-paste-truncated = The card is cut short. Part of it is missing. Ask for the card again and copy all of it.
@@ -127,9 +131,11 @@ shell-add-request-text = This person has a message request that this device cann
 shell-add-history-title = The contact was not added: the message history is full.
 shell-add-history-text = The message history of this device is full, and this person has messages waiting. Free some space, then add them again.
 shell-add-unclassified-title = The contact was not added.
+shell-add-address-text = The node in this card is at an address that is not public, so Pigeon Swarm did not connect to it. Ask this person for a card with a public address.
 shell-add-your-card = Your contact card
 shell-add-card-loading = Getting your card…
-shell-add-copy-hint = Click the card to select it, then press ⌘C. Send it to the person you want to talk to.
+shell-add-copy-hint = Click the card to select it, then press Ctrl+C. Send it to the person you want to talk to.
+shell-add-copy-hint-mac = Click the card to select it, then press Command+C. Send it to the person you want to talk to.
 shell-add-copied = Copied. Send it to the person you want to talk to.
 shell-add-qr-label = Your contact card as a QR code
 shell-add-qr-unavailable = Your card is too long for a QR code. Send the text instead.
@@ -190,8 +196,8 @@ shell-chat-send-not-sent-title = Not sent.
 shell-chat-send-not-sent-text = No node took your message. Try again.
 shell-chat-send-not-saved-title = The message could not be saved on this device.
 shell-chat-send-not-saved-text = Check the conversation before you send it again.
-shell-chat-send-unreachable-text = Your node cannot be reached. Try again.
-shell-chat-send-refused-text = Your node refused the message. Try again later.
+shell-chat-send-unreachable-text = A node that this message needs cannot be reached. Try again.
+shell-chat-send-refused-text = A node did not give the answer that this message needs. Try again later.
 shell-chat-send-outbox-full-title = Too many messages are waiting to send.
 shell-chat-send-outbox-full-text = Wait until some are sent, then try again.
 shell-chat-send-unconfirmed-title = Too many earlier messages have no confirmation yet.
@@ -232,8 +238,6 @@ shell-trust-compare-row-safety-number = Safety number
 shell-trust-compare-row-compared-line = You compared it
 shell-trust-compare-row-again = Compare the number again
 shell-trust-keys-devices = Keys and devices
-shell-trust-held-confirm-row = Confirm { $name }
-shell-trust-held-profile-label = Profile
 shell-trust-block = Block { $name }
 shell-trust-block-line = Stops them writing to you
 shell-trust-delete = Delete { $name }
@@ -464,4 +468,3 @@ shell-devices-not-read-title = Your devices could not be read
 shell-devices-store-text = Pigeon Swarm could not read the data kept on this device. Try again. If this keeps happening, check that this device has free space.
 shell-not-built-link-device = Linking a new device
 shell-not-built-remove-device = Removing a device
-shell-not-built-device-linked-notice = The notice that a new device was linked to your account

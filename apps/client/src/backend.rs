@@ -14,8 +14,9 @@
 //! ([`crate::startup::install_panic_hook`]), before this module starts its
 //! threads.
 //!
-//! Not built here: the log subscriber behind a cap. None is installed, so the
-//! client writes no log line.
+//! The log subscriber is installed by `main` too, before this module starts its
+//! threads: [`crate::logging::subscriber`], on standard error only, with every
+//! target behind a cap.
 //!
 //! The quit path closes an open account: the runtime copy drops the page when
 //! the window closes, and dropping either backend waits for its thread, which
@@ -27,12 +28,11 @@
 //! account lives in one worker or runtime thread, and `main` passes both
 //! backends on by value.
 
-// Not built yet: install the capped log subscriber.
-
 pub mod chat;
 mod connector;
 pub mod language;
 mod mapping;
+mod notices;
 mod opening;
 mod own_thread;
 pub mod pasted_seed;

@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 
 use super::card_column::CardColumn;
 use super::handlers::{FieldForm, ShellControl, found_form};
-use super::parts::LineView;
+use super::parts::{LineView, LockWhile};
 use super::who_is_this::{AddedView, Preview, offers_compare};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -27,7 +27,7 @@ use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::Line;
 use crate::model::shell::strings::add::{FindPlaced, find_fault, fingerprint, paste_fault};
-use crate::model::shell::{AddFlow, AddPhase, OwnCard, Way};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Way};
 use crate::port::chat::{Found, SearchText};
 use crate::screens::first_run::NoticeBox;
 use crate::text::arguments::CountedNamed;
@@ -43,6 +43,8 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
     let words = texts();
     let actions = actions(&flow.phase);
     let adding = flow.phase.is_adding();
+    // "Try again" of the own card takes itself away: a failed card counts too.
+    let step = step_of(&flow.phase) * 2 + u8::from(matches!(card, OwnCard::Failed(_)));
     rsx! {
         Dialog {
             title: words.plain(text::TITLE),
@@ -50,6 +52,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
             dismiss: ShellControl::CloseAdd.form().unwrap_or_default(),
             on_escape: move |()| desk.press(ShellControl::CloseAdd),
             focus_close: true,
+            step,
             actions,
             div { class: "add-columns",
                 div { class: "add-main",
@@ -91,6 +94,31 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
         Fixed { control: ShellControl::WayCard }
         Fixed { control: ShellControl::Back }
         Fixed { control: ShellControl::AddConfirm }
+    }
+}
+
+/// The step of the dialog in `phase`: another number when a control of the last
+/// one is off or gone.
+const fn step_of(phase: &AddPhase) -> u8 {
+    match phase {
+        AddPhase::Idle
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::PasteRefused(_) => 0,
+        AddPhase::Searching(..) | AddPhase::Reading(_) => 1,
+        AddPhase::Results { .. } => 2,
+        AddPhase::Chosen { step, .. } | AddPhase::CardRead { step, .. } => match step {
+            AddStep::Preview => 3,
+            AddStep::Adding(_) => 4,
+            AddStep::Refused(_) => 5,
+        },
+        AddPhase::Added { check, .. } => match check {
+            Check::Idle => 6,
+            Check::Typing => 7,
+            Check::Checking(_) => 8,
+            Check::Refused(_) => 9,
+            Check::Done => 10,
+        },
     }
 }
 
@@ -142,10 +170,12 @@ fn back() -> &'static str {
     ShellControl::Back.form().unwrap_or_default()
 }
 
-/// Back, and the add labelled `label`, `busy` while it runs.
+/// Back, and the add labelled `label`, `busy` while it runs. The flow cannot be
+/// closed then, so the way to lock is there too.
 fn add_actions(label: Message, busy: bool) -> Element {
     let back_label = texts().plain(common::BACK);
     rsx! {
+        LockWhile { waiting: busy }
         ActionButton { form: back(), kind: ButtonKind::Ghost, label: back_label }
         ActionButton {
             form: ShellControl::AddConfirm.form().unwrap_or_default(),

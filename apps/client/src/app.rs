@@ -27,10 +27,12 @@ use std::sync::Arc;
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
-use crate::model::first_run::{FirstRun, LockNote};
+use crate::model::first_run::{Event, FirstRun, LockNote, NoticesEvent};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::node_copy::PasteboardHandle;
+use crate::screens::notices::NoticesHost;
 use crate::screens::removed::RemovedScreen;
+use crate::screens::shell::card_column::CopyKeys;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
@@ -136,13 +138,14 @@ pub fn config(texts: &Texts) -> Config {
 /// with it both backends, so every open account is closed first.
 ///
 /// The backends are two values of the root context, the system source of the
-/// local UTC offset the third, the catalogue the fourth, then the start language,
-/// the place the choice of language is kept and the pasteboard for public
-/// values. The first-run flow takes the first-run backend from there, the shell
-/// the chat backend and the offset source, and both take the pasteboard; nothing
-/// else of the page reaches them. Closing the window drops the page, and with it
-/// both backends: the chat backend stops its runtime and closes the account it
-/// holds before its drop returns.
+/// local UTC offset the third, the keys that copy on this system the fourth, the
+/// catalogue the fifth, then the start language, the place the choice of
+/// language is kept and the pasteboard for public values. The first-run flow
+/// takes the first-run backend from there, the shell and the screen of a removed
+/// device the chat backend and the offset source, and the first-run flow and the
+/// shell the pasteboard; nothing else of the page reaches them. Closing the
+/// window drops the page, and with it both backends: the chat backend stops its
+/// runtime and closes the account it holds before its drop returns.
 pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
     let Backends {
         first_run,
@@ -156,6 +159,7 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
         .with_root_context(BackendHandle(Rc::new(first_run)))
         .with_root_context(ChatHandle(Rc::new(chat)))
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
+        .with_root_context(CopyKeys::of_system(std::env::consts::OS))
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)))
@@ -220,7 +224,8 @@ pub fn StyleSheets() -> Element {
 /// language of the [`StartLanguage`] of the root context (English without
 /// one). It needs a [`CatalogueHandle`]
 /// in the root context; the first-run flow needs a [`BackendHandle`], the
-/// shell a [`ChatHandle`] and an [`OffsetHandle`].
+/// shell a [`ChatHandle`], an [`OffsetHandle`] and [`CopyKeys`], the screen of a
+/// removed device the first two of these.
 /// At the launch the root looks at the profile folder once
 /// ([`first_run::launch`]).
 #[component]
@@ -241,20 +246,30 @@ pub fn Root() -> Element {
 /// The first-run flow over `model` until the open account went over to the
 /// app; then the shell, which keeps the banner of the protection of this
 /// device. The account of a device that was removed gets the screens that only
-/// read, never the shell.
+/// read, never the shell. The notices about the own devices lie over all three.
 #[component]
 pub fn AppBody(model: Signal<FirstRun>) -> Element {
-    let (finished, only_read, tier, number, typed_username) = {
+    let (finished, only_read, tier, number, typed_username, removed, unreadable) = {
         let state = model.read();
+        let notices = state.session().notices();
         (
             state.is_finished(),
             state.is_opened_to_read(),
             state.session().tier(),
             state.session().account_number().cloned(),
             state.session().typed_username().cloned(),
+            notices.removed(),
+            notices.unread().map(|_| notices.reading()),
         )
     };
     let backend = use_context::<BackendHandle>().0;
+    // The account begins to close: the notices about the own devices leave the
+    // window together with the account.
+    let on_lock = use_callback(move |()| {
+        model
+            .write()
+            .apply(Event::Notices(NoticesEvent::LockStarted));
+    });
     // The account is locked: the flow starts again and looks at the profile
     // folder as at the launch, so it opens on the unlock gate. The unlock reads
     // the node of the account, so nothing of the locked window goes over.
@@ -262,12 +277,16 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         model.set(FirstRun::after_lock(note));
         first_run::launch(model, Rc::clone(&backend));
     });
-    if finished {
-        rsx! { ShellScreen { tier, number, typed_username, on_locked } }
-    } else if only_read {
-        rsx! { RemovedScreen { tier, on_locked } }
-    } else {
-        rsx! { FirstRunFlow { model } }
+    rsx! {
+        NoticesHost { model,
+            if finished {
+                ShellScreen { tier, number, typed_username, removed, on_lock, on_locked }
+            } else if only_read {
+                RemovedScreen { tier, unreadable, on_lock, on_locked }
+            } else {
+                FirstRunFlow { model }
+            }
+        }
     }
 }
 

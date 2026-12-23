@@ -3,6 +3,7 @@
 
 use dioxus::prelude::*;
 
+use crate::components::action::ActionForm;
 use crate::components::button::{Button, ButtonKind};
 use crate::test_probes::{Page, msg, render};
 
@@ -45,6 +46,24 @@ fn a_busy_button_is_disabled_and_keeps_its_label() {
     });
     assert!(html.contains("disabled=true"), "{html}");
     assert!(html.contains(">Checking the node</button>"), "{html}");
+}
+
+#[test]
+fn a_button_asks_for_the_focus_only_once_it_can_take_it() {
+    let mut page = Page::open(|| {
+        let mut busy = use_signal(|| true);
+        rsx! {
+            ActionForm { id: "answer", onsubmit: move |_| busy.set(false) }
+            Button { kind: ButtonKind::Primary, label: msg("Save"), busy: busy(), autofocus: true }
+        }
+    });
+    let html = page.html();
+    assert!(html.contains("disabled=true"), "{html}");
+    assert!(!html.contains("autofocus"), "{html}");
+    page.submit("answer", &[]);
+    let html = page.html();
+    assert!(!html.contains("disabled"), "{html}");
+    assert!(html.contains("autofocus=true>Save</button>"), "{html}");
 }
 
 #[test]

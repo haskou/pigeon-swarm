@@ -12,21 +12,25 @@
 //!   lists every variant. No text is built from the message of an error.
 //! - A text names a class of cause and an action. It holds no path, no code
 //!   and no lower error text.
-//! - Exactly six texts take a value. One takes the place of the step, two take
+//! - Exactly eight texts take a value. One takes the place of the step, two take
 //!   the number of the seed group to type back ([`check::numbered`]): the
 //!   number says where to look and is not secret. One takes the place of the
 //!   character of a new password that cannot be used
 //!   ([`protect::character`]): it says where to look, and the character is
-//!   never named. The last two take two amounts of memory the account library
-//!   counted ([`unlock::memory`], for the unlock and for the creation). Every
+//!   never named. Two do the same for a typed recovery seed: the place of the
+//!   character that cannot be in a seed, and how many groups have a check letter
+//!   that does not fit ([`restore::problem`]). The last two take two amounts of
+//!   memory the account library counted ([`unlock::memory`], for the unlock and for the creation). Every
 //!   other text is constant.
 //! - "Nothing was changed" is written only where that is true.
 
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, Findability, GroupAsked, IdOrigin, NamesFault, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, Unsendable,
+    CharacterPlace, CreateFault, FindFault, Findability, GroupAsked, IdOrigin, NamesFault,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem, SessionFault,
+    Tier, Unsendable,
 };
-use crate::text::arguments::{Amount, Figured, Memory, Numbered, Position};
+use crate::port::pasted_seed::PastedCopy;
+use crate::text::arguments::{Amount, Counted, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
 use crate::text::{Key, NoArgs};
 
@@ -97,6 +101,12 @@ pub struct NotBuilt {
 /// "Link with another device".
 pub const LINK_DEVICE: NotBuilt = NotBuilt {
     what: keys::not_built::LINK_DEVICE,
+};
+
+/// The full guide for a recovery seed that may be exposed: the notices show a
+/// short form of it.
+pub const FULL_SEED_GUIDE: NotBuilt = NotBuilt {
+    what: crate::text::notices::not_built::FULL_GUIDE,
 };
 
 /// "Restore with your recovery seed".
@@ -269,6 +279,11 @@ pub mod unlock {
     /// The notice of a key store that cannot answer now.
     pub const TEMPORARY: Notice =
         Notice::warn(keys::unlock::TEMPORARY_TITLE, keys::unlock::TEMPORARY_TEXT);
+    /// The notice of a key store that is not the one of the set-up.
+    pub const ANOTHER_STORE: Notice = Notice::warn(
+        keys::unlock::ANOTHER_STORE_TITLE,
+        keys::unlock::ANOTHER_STORE_TEXT,
+    );
     /// The notice of a lost device key. The design draws it with no title.
     pub const LOST: Notice = Notice::danger(
         keys::unlock::LOST_NOTICE_TITLE,
@@ -823,6 +838,101 @@ pub mod ready {
             OpenAppFault::NotOpen | OpenAppFault::Unclassified => {
                 Notice::danger(keys::ready::OPEN_FAULT_TITLE, keys::ready::OPEN_FAULT_TEXT)
             }
+        }
+    }
+}
+
+/// Restore from your recovery seed. The design draws the seed that is too short
+/// and the one with a character that cannot be there; the other texts of this
+/// part are not in it.
+pub mod restore {
+    use super::{
+        Counted, Figured, FindFault, Key, NoArgs, Notice, PastedCopy, SeedProblem, keys, protect,
+    };
+
+    /// The sentence under the field for a seed that was not taken.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Problem {
+        /// A constant sentence.
+        Plain(Key<NoArgs>),
+        /// The sentence that names a place,
+        /// [`keys::restore::CHARACTER_HELP`].
+        Character(Figured),
+        /// The sentence over the list of groups,
+        /// [`keys::restore::GROUPS_HELP`].
+        Groups(Counted),
+    }
+
+    /// What the form says for `problem`.
+    #[must_use]
+    pub fn problem(problem: &SeedProblem) -> Problem {
+        match problem {
+            SeedProblem::TooShort => Problem::Plain(keys::restore::TOO_SHORT_HELP),
+            SeedProblem::Character(place) => Problem::Character(protect::character(*place)),
+            SeedProblem::TooLong => Problem::Plain(keys::restore::TOO_LONG_HELP),
+            SeedProblem::BetweenForms => Problem::Plain(keys::restore::BETWEEN_HELP),
+            SeedProblem::Groups(groups) => Problem::Groups(Counted {
+                count: number(groups.numbers().len()),
+            }),
+            SeedProblem::Unclassified => Problem::Plain(keys::restore::UNCLASSIFIED_HELP),
+        }
+    }
+
+    /// A count or the number of a group, as a message takes it.
+    #[must_use]
+    pub fn number(value: usize) -> u64 {
+        u64::try_from(value).unwrap_or(u64::MAX)
+    }
+
+    /// The line about a pasted seed: the app tries to clear the copy, or does
+    /// not.
+    #[must_use]
+    pub const fn clipboard(copy: PastedCopy) -> Key<NoArgs> {
+        match copy {
+            PastedCopy::Tried => keys::restore::CLIPBOARD_HELP,
+            PastedCopy::Left => keys::restore::CLIPBOARD_HELP_MANUAL,
+        }
+    }
+
+    /// Why the node gave no answer about the account.
+    #[must_use]
+    pub const fn fault(fault: FindFault) -> Notice {
+        match fault {
+            FindFault::Unreachable => Notice::danger(
+                keys::node::ERROR_UNREACHABLE_TITLE,
+                keys::node::ERROR_UNREACHABLE_TEXT,
+            ),
+            FindFault::AddressRefused => Notice::danger(
+                keys::node::ERROR_NO_ADDRESS_TITLE,
+                keys::node::ERROR_NO_ADDRESS_TEXT,
+            ),
+            FindFault::Refused => Notice::danger(
+                keys::restore::NODE_REFUSED_TITLE,
+                keys::restore::NODE_REFUSED_TEXT,
+            ),
+            FindFault::DeviceListMissing => Notice::warn(
+                keys::restore::LIST_MISSING_TITLE,
+                keys::restore::LIST_MISSING_TEXT,
+            ),
+            FindFault::RecordsRefused => {
+                Notice::danger(keys::restore::RECORDS_TITLE, keys::restore::RECORDS_TEXT)
+            }
+            FindFault::Unclassified => Notice::warn(
+                keys::restore::UNCLASSIFIED_TITLE,
+                keys::restore::UNCLASSIFIED_TEXT,
+            ),
+        }
+    }
+
+    /// `true` where another node is the way on: the same node would give the
+    /// same answer, or gave records that do not verify.
+    #[must_use]
+    pub const fn another_node_first(fault: FindFault) -> bool {
+        match fault {
+            FindFault::AddressRefused
+            | FindFault::DeviceListMissing
+            | FindFault::RecordsRefused => true,
+            FindFault::Unreachable | FindFault::Refused | FindFault::Unclassified => false,
         }
     }
 }

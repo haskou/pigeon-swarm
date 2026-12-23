@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! "I already have an account": the two ways to bring an account to this
-//! device. Neither is built yet; each row says so and does nothing.
+//! device. The link is not built yet: its row says so and does nothing.
 
 use dioxus::prelude::*;
 
@@ -18,37 +18,42 @@ use crate::text::first_run::existing as key;
 
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "existing-link-marker";
-/// The id of the marker of "Restore with your recovery seed".
-const RESTORE_MARKER: &str = "existing-restore-marker";
 
-/// One way in: a row that is the submit button of the form of `control`. The
-/// way is not built, so the row is announced as unavailable and described by
-/// the marker under it.
+/// One way in: a row that is the submit button of the form of `control`. A way
+/// that is not built has its `marker`: the part and the id of the marker under
+/// the row. The row is then announced as unavailable and described by it.
 #[component]
 pub(crate) fn ChoiceRow(
     control: Control,
     icon: IconName,
     title: Message,
     text: Message,
-    part: NotBuilt,
-    marker: &'static str,
+    #[props(default)] marker: Option<(NotBuilt, &'static str)>,
 ) -> Element {
-    rsx! {
-        div { class: "unbuilt",
-            button {
-                r#type: "submit",
-                class: "choice-row",
-                form: control.form(),
-                "aria-disabled": "true",
-                "aria-describedby": marker,
-                Icon { name: icon, size: IconSize::Px22 }
-                span { class: "choice-words",
-                    span { class: "choice-title", "{title}" }
-                    span { class: "choice-text", "{text}" }
-                }
-                Icon { name: IconName::Chevron, size: IconSize::Px16 }
+    let anchor = marker.map(|(_, anchor)| anchor);
+    let row = rsx! {
+        button {
+            r#type: "submit",
+            class: "choice-row",
+            form: control.form(),
+            "aria-disabled": anchor.map(|_| "true"),
+            "aria-describedby": anchor,
+            Icon { name: icon, size: IconSize::Px22 }
+            span { class: "choice-words",
+                span { class: "choice-title", "{title}" }
+                span { class: "choice-text", "{text}" }
             }
-            Unbuilt { part, anchor: marker }
+            Icon { name: IconName::Chevron, size: IconSize::Px16 }
+        }
+    };
+    rsx! {
+        if let Some((part, anchor)) = marker {
+            div { class: "unbuilt",
+                {row}
+                Unbuilt { part, anchor }
+            }
+        } else {
+            {row}
         }
         Act { control }
     }
@@ -68,17 +73,13 @@ pub fn ExistingView() -> Element {
                 icon: IconName::Device,
                 title: words.plain(key::LINK_TITLE),
                 text: words.plain(key::LINK_TEXT),
-                part: strings::LINK_DEVICE,
-                marker: LINK_MARKER,
+                marker: (strings::LINK_DEVICE, LINK_MARKER),
             }
-            // Not built yet: restore the account from its recovery seed.
             ChoiceRow {
                 control: Control::ExistingRestore,
                 icon: IconName::Key,
                 title: words.plain(key::RESTORE_TITLE),
                 text: words.plain(key::RESTORE_TEXT),
-                part: strings::RESTORE_FROM_SEED,
-                marker: RESTORE_MARKER,
             }
             Footer {
                 start: rsx! {

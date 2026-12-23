@@ -16,7 +16,7 @@ use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::{BackendHandle, FirstRunFlow};
 use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::node_copy::tests::{COPIED, NOT_COPIED, assert_only_beside, rows};
-use crate::test_probes::Page;
+use crate::test_probes::{Page, Region, regions_of};
 use crate::text::Language;
 
 /// The flow at `stage` in `language`, over the pasteboard `copies`.
@@ -130,4 +130,35 @@ fn a_window_without_a_pasteboard_says_that_nothing_was_copied() {
     let mut run = Run::at(node_reached(NODE), Session::new());
     assert!(run.press(Control::NodeIdCopy));
     assert_eq!(line(&run.page), NOT_COPIED[0]);
+}
+
+#[test]
+fn only_the_unlock_the_restore_and_the_box_of_a_node_have_a_status_region() {
+    let (mut gates, mut cards, mut boxes) = (0, 0, 0);
+    for (name, stage, session) in every_state() {
+        let restore = matches!(stage, Stage::Restore(_));
+        let html = Run::at(stage, session).html();
+        let regions = regions_of(&html);
+        assert!(regions.window.is_empty(), "{name}: {html}");
+        let kinds: Vec<Region> = regions.others.iter().map(|(kind, _)| *kind).collect();
+        if html.contains(" id=\"unlock-status\"") {
+            gates += 1;
+            assert_eq!(kinds, [Region::Unlock], "{name}: {html}");
+            assert!(regions.copy_lines.is_empty(), "{name}: {html}");
+        } else if restore {
+            cards += 1;
+            assert_eq!(kinds, [Region::Doing], "{name}: {html}");
+            assert!(regions.copy_lines.is_empty(), "{name}: {html}");
+        } else {
+            assert!(kinds.is_empty(), "{name}: {html}");
+            // One line under each box with a Copy button, and it is empty.
+            let lines = vec![""; html.matches("class=\"code-row\"").count()];
+            assert_eq!(regions.copy_lines, lines, "{name}: {html}");
+            boxes += lines.len();
+        }
+    }
+    assert!(
+        gates > 0 && cards > 0 && boxes > 0,
+        "{gates} {cards} {boxes}"
+    );
 }

@@ -4,11 +4,15 @@
 
 use super::{moved, refused, report, user};
 use crate::model::shell::{
-    Composer, Origin, OwnCard, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
-    ShellEvent, UserEvent,
+    AddFlow, AddPhase, AddStep, Composer, EndPlace, Kept, Op, Origin, OwnCard, Page, Pending,
+    PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
-use crate::port::chat::{CardText, ChatEvent, HistoryFault, MessageText, SearchText, SendFault};
-use crate::port::doubles::chat::{contact, key};
+use crate::port::chat::{
+    CardText, ChatEvent, ChatPage, ContactPage, Findable, HistoryFault, LinkState, ListFault,
+    MessageText, RowKey, SearchText, SendFault, StartFault,
+};
+use crate::port::doubles::chat::{account_number, at, contact, found, key, request, row};
+use crate::port::username::TypedName;
 
 /// A shell that holds what an unlocked account shows: the person, a contact,
 /// the own card, a message nobody could name, and a draft of a message.
@@ -47,6 +51,78 @@ fn the_press_asks_the_port_to_lock_and_marks_the_shell_as_locking() {
 }
 
 #[test]
+fn the_press_leaves_nothing_of_the_account_in_the_shell() {
+    let mut shell = unlocked().with_account_number(Some(account_number(1)));
+    assert!(shell.me.is_some() && !shell.contacts.rows.is_empty());
+    assert!(matches!(shell.card, OwnCard::Shown { .. }));
+    assert!(!shell.unnamed.is_empty() && !shell.composers.is_empty());
+    moved(&mut shell, user(UserEvent::LockPressed));
+    assert_eq!(
+        Shell {
+            locking: false,
+            ..shell
+        },
+        Shell::new()
+    );
+}
+
+#[test]
+fn a_late_answer_or_event_changes_nothing_while_the_account_closes() {
+    let mut shell = unlocked();
+    moved(&mut shell, user(UserEvent::LockPressed));
+    let locking = shell.clone();
+    let text = || MessageText::new("a late message".to_owned());
+    for event in [
+        ShellEvent::Port(PortAnswer::StoredRead(Box::new(Kept {
+            me: Some(report().me),
+            contacts: Ok(ContactPage::default()),
+            chats: Ok(ChatPage::default()),
+            requests: Err(ListFault::Closed),
+        }))),
+        ShellEvent::Port(PortAnswer::NodeIdCopied {
+            op: Op::new(0),
+            answer: Ok(()),
+        }),
+        ShellEvent::Runtime(ChatEvent::Opened(Ok(()))),
+        ShellEvent::End {
+            place: EndPlace {
+                with: key(1),
+                opening: 0,
+                at: at(0),
+                press: 0,
+                release: 0,
+            },
+            in_view: true,
+        },
+        ShellEvent::Port(PortAnswer::Started(Ok(report()))),
+        ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
+            rows: vec![contact(1, "Ada")],
+            ..ContactPage::default()
+        }))),
+        ShellEvent::Port(PortAnswer::CardLoaded(Ok(CardText::new("02ab".to_owned())))),
+        ShellEvent::Port(PortAnswer::Sent {
+            to: key(1),
+            text: text(),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(0),
+            answer: Err(SendFault::Closed),
+        }),
+        ShellEvent::Runtime(ChatEvent::Unnamed { text: text() }),
+        ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
+        ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
+            from: key(1),
+            text: text(),
+        }),
+        ShellEvent::Runtime(ChatEvent::RequestsChanged),
+        ShellEvent::Runtime(ChatEvent::ContactsChanged),
+        ShellEvent::Runtime(ChatEvent::Link(LinkState::Connected)),
+    ] {
+        assert_eq!(refused(&mut shell, event), Refusal::Unexpected);
+        assert_eq!(shell, locking);
+    }
+}
+
+#[test]
 fn every_press_is_refused_while_the_account_closes() {
     let mut shell = unlocked();
     moved(&mut shell, user(UserEvent::LockPressed));
@@ -75,10 +151,55 @@ fn the_answer_of_the_lock_leaves_the_shell_of_a_first_draw_and_goes_back_to_unlo
     assert_eq!(
         moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
         ShellEffect::ReturnToUnlock {
-            draft_dropped: false
+            draft_dropped: false,
+            send_unanswered: false,
+            removed: false,
         }
     );
     assert_eq!(shell, Shell::new());
+}
+
+/// What the unlock screen is told when `shell` is locked, after a late answer
+/// that says that a send was refused.
+fn told_after_a_lock(mut shell: Shell) -> ShellEffect {
+    moved(&mut shell, user(UserEvent::LockPressed));
+    let late = PortAnswer::Sent {
+        to: key(1),
+        text: MessageText::new("hello".to_owned()),
+        origin: Origin::Typed,
+        ticket: SendTicket::new(1),
+        answer: Err(SendFault::Closed),
+    };
+    refused(&mut shell, ShellEvent::Port(late));
+    moved(&mut shell, ShellEvent::Port(PortAnswer::Locked))
+}
+
+/// An unlocked shell with one own message to Ada for each of `sends`: why it
+/// was not sent, or `None` while its answer has not come.
+fn with_sends(sends: &[Option<SendFault>]) -> Shell {
+    let mut shell = unlocked();
+    let pending = sends.iter().map(|&failed| pending(failed, None));
+    shell.pending.insert(key(1), pending.collect());
+    shell
+}
+
+/// An own message to Ada, or "Try again" of the stored message `source`: why it
+/// was not sent, or `None` while its answer has not come.
+fn pending(failed: Option<SendFault>, source: Option<RowKey>) -> Pending {
+    let origin = if source.is_some() {
+        Origin::Retry
+    } else {
+        Origin::Typed
+    };
+    Pending {
+        ticket: SendTicket::new(1),
+        origin,
+        text: MessageText::new("hello".to_owned()),
+        after: None,
+        known: false,
+        source,
+        failed,
+    }
 }
 
 /// A shell with a text put back in the composer of Ada after a full history.
@@ -96,36 +217,80 @@ fn with_a_refilled_composer() -> Shell {
 
 #[test]
 fn a_text_put_back_in_a_composer_is_a_draft_that_the_lock_drops() {
-    let mut shell = with_a_refilled_composer();
-    assert!(shell.holds_a_draft());
-    moved(&mut shell, user(UserEvent::LockPressed));
     assert_eq!(
-        moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
+        told_after_a_lock(with_a_refilled_composer()),
         ShellEffect::ReturnToUnlock {
-            draft_dropped: true
+            draft_dropped: true,
+            send_unanswered: false,
+            removed: false,
         }
     );
 }
 
 #[test]
-fn an_own_message_that_was_not_sent_is_a_draft_and_one_in_flight_is_not() {
+fn a_message_that_was_refused_before_the_press_is_a_draft_that_the_lock_drops() {
+    assert_eq!(
+        told_after_a_lock(with_sends(&[Some(SendFault::OutboxFull)])),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: true,
+            send_unanswered: false,
+            removed: false,
+        }
+    );
+}
+
+#[test]
+fn a_send_without_an_answer_at_the_press_is_no_draft_whatever_comes_later() {
+    assert_eq!(
+        told_after_a_lock(with_sends(&[None])),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: false,
+            send_unanswered: true,
+            removed: false,
+        }
+    );
+}
+
+#[test]
+fn an_answer_that_does_not_say_whether_the_message_went_out_is_no_draft() {
+    for fault in [SendFault::Closed, SendFault::NotSaved] {
+        assert_eq!(
+            told_after_a_lock(with_sends(&[Some(fault)])),
+            ShellEffect::ReturnToUnlock {
+                draft_dropped: false,
+                send_unanswered: true,
+                removed: false,
+            },
+            "{fault:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_try_again_of_a_stored_message_drops_nothing() {
     let mut shell = unlocked();
-    assert!(!shell.holds_a_draft());
-    let pending = |failed| Pending {
-        ticket: SendTicket::new(1),
-        origin: Origin::Typed,
-        text: MessageText::new("hello".to_owned()),
-        after: None,
-        known: false,
-        source: None,
-        failed,
-    };
-    shell.pending.insert(key(1), vec![pending(None)]);
-    assert!(!shell.holds_a_draft());
-    shell
-        .pending
-        .insert(key(1), vec![pending(Some(SendFault::OutboxFull))]);
-    assert!(shell.holds_a_draft());
+    let again = pending(Some(SendFault::OutboxFull), Some(row(3)));
+    shell.pending.insert(key(1), vec![again]);
+    assert_eq!(
+        told_after_a_lock(shell),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: false,
+            send_unanswered: false,
+            removed: false,
+        }
+    );
+}
+
+#[test]
+fn a_refused_message_and_a_send_without_an_answer_are_both_told() {
+    assert_eq!(
+        told_after_a_lock(with_sends(&[Some(SendFault::OutboxFull), None])),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: true,
+            send_unanswered: true,
+            removed: false,
+        }
+    );
 }
 
 #[test]
@@ -155,5 +320,220 @@ fn an_answer_of_the_old_account_after_the_lock_is_refused() {
             refused(&mut shell, ShellEvent::Port(answer)),
             Refusal::Unexpected
         );
+    }
+}
+
+/// The three ways the shell is told that this device was removed: by the inbox
+/// loop, by the open the app tries by itself and by the start.
+fn removals() -> [ShellEvent; 3] {
+    let found = StartFault::DeviceRemoved;
+    [
+        ShellEvent::Runtime(ChatEvent::Link(LinkState::DeviceRemoved)),
+        ShellEvent::Runtime(ChatEvent::Opened(Err(found))),
+        ShellEvent::Port(PortAnswer::Started(Err(found))),
+    ]
+}
+
+/// The shell of an account whose node did not answer the start.
+fn node_away() -> Shell {
+    let mut shell = Shell::new();
+    let unreachable = PortAnswer::Started(Err(StartFault::Unreachable));
+    moved(&mut shell, ShellEvent::Port(unreachable));
+    shell
+}
+
+/// `shell` holds nothing of the account: it only closes it, and keeps what the
+/// unlock screen says.
+#[track_caller]
+fn assert_only_closing(shell: &Shell) {
+    let kept = Shell {
+        locking: true,
+        dropped: shell.dropped,
+        removed: shell.removed,
+        ..Shell::new()
+    };
+    assert_eq!(*shell, kept);
+}
+
+#[test]
+fn a_removal_while_open_locks_at_once_over_a_dialog_and_a_running_send() {
+    let mut shell = with_sends(&[None]);
+    assert!(shell.dialog_open());
+    assert!(shell.app_retries(&contact(1, "Ada")));
+    let [removal, ..] = removals();
+    assert_eq!(moved(&mut shell, removal.clone()), ShellEffect::Lock);
+    assert!(shell.removed);
+    assert_only_closing(&shell);
+    // Nothing says any more that the app sends a waiting message again.
+    assert!(!shell.app_retries(&contact(1, "Ada")));
+    // Nothing the person presses comes before the lock, a second report locks
+    // nothing twice, and the answer of the send the close cut is not taken.
+    let locking = shell.clone();
+    let more = UserEvent::SendSubmitted {
+        to: key(1),
+        text: MessageText::new("one more".to_owned()),
+    };
+    assert_eq!(refused(&mut shell, user(more)), Refusal::Busy);
+    let cut = PortAnswer::Sent {
+        to: key(1),
+        text: MessageText::new("hello".to_owned()),
+        origin: Origin::Typed,
+        ticket: SendTicket::new(1),
+        answer: Err(SendFault::Closed),
+    };
+    for late in [removal, ShellEvent::Port(cut)] {
+        assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
+    }
+    assert_eq!(shell, locking);
+    assert_eq!(
+        moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: false,
+            send_unanswered: true,
+            removed: true,
+        }
+    );
+    assert_eq!(shell, Shell::new());
+}
+
+#[test]
+fn a_removal_locks_whatever_the_open_of_the_account_came_to() {
+    // With the node away the app sends waiting messages again by itself, until
+    // the removal.
+    assert!(node_away().app_retries(&contact(1, "Ada")));
+    let [by_the_inbox, by_the_open, by_the_start] = removals();
+    for (start, found) in [
+        (Shell::new(), by_the_inbox.clone()),
+        (node_away(), by_the_inbox),
+        (Shell::new(), by_the_open.clone()),
+        (node_away(), by_the_open),
+        (Shell::new(), by_the_start),
+    ] {
+        let mut shell = start;
+        assert_eq!(moved(&mut shell, found.clone()), ShellEffect::Lock);
+        assert!(shell.removed);
+        assert_only_closing(&shell);
+        assert!(!shell.app_retries(&contact(1, "Ada")));
+        // What the runtime still says of the link and of its tries changes
+        // nothing, and a removal found again locks nothing twice.
+        let link = ShellEvent::Runtime(ChatEvent::Link(LinkState::Connected));
+        let opened = ShellEvent::Runtime(ChatEvent::Opened(Ok(())));
+        for late in removals().into_iter().chain([link, opened]) {
+            assert_eq!(refused(&mut shell, late), Refusal::Unexpected, "{found:?}");
+        }
+        assert_eq!(
+            moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
+            ShellEffect::ReturnToUnlock {
+                draft_dropped: false,
+                send_unanswered: false,
+                removed: true,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_removal_during_a_lock_the_person_asked_for_locks_once_and_is_said() {
+    for removal in removals() {
+        let mut shell = with_a_refilled_composer();
+        assert_eq!(
+            moved(&mut shell, user(UserEvent::LockPressed)),
+            ShellEffect::Lock
+        );
+        let pressed = shell.clone();
+        assert_eq!(moved(&mut shell, removal), ShellEffect::None);
+        let told = Shell {
+            removed: true,
+            ..pressed
+        };
+        assert_eq!(shell, told);
+        for again in removals() {
+            assert_eq!(refused(&mut shell, again), Refusal::Unexpected);
+        }
+        assert_eq!(shell, told);
+        assert_eq!(
+            moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
+            ShellEffect::ReturnToUnlock {
+                draft_dropped: true,
+                send_unanswered: false,
+                removed: true,
+            }
+        );
+        assert_eq!(shell, Shell::new());
+    }
+}
+
+/// The shell while the account that a search for "ana" found is being added.
+fn adding() -> Shell {
+    let mut shell = unlocked();
+    shell.add = Some(AddFlow {
+        way: Way::Username,
+        phase: AddPhase::Chosen {
+            typed: SearchText::new("ana".to_owned()),
+            found: vec![found(6, "ana")],
+            chosen: found(6, "ana"),
+            step: AddStep::Adding(Op::new(1)),
+        },
+    });
+    shell
+}
+
+/// The shell while a request is being accepted.
+fn accepting() -> Shell {
+    let mut shell = unlocked();
+    shell.add = None;
+    shell.request_ask = Some(RequestAsk::Accepting {
+        line: request(11, Some("Eve"), 0),
+        op: Op::new(1),
+    });
+    shell
+}
+
+#[test]
+fn the_press_locks_over_an_add_or_an_accept_that_cannot_be_closed() {
+    for (start, close) in [
+        (adding(), UserEvent::CloseAddPressed),
+        (accepting(), UserEvent::RequestCancelled),
+    ] {
+        let mut shell = start;
+        assert_eq!(refused(&mut shell, user(close)), Refusal::Busy);
+        assert!(shell.dialog_open());
+        assert_eq!(
+            moved(&mut shell, user(UserEvent::LockPressed)),
+            ShellEffect::Lock
+        );
+        assert_only_closing(&shell);
+    }
+}
+
+#[test]
+fn the_press_locks_over_the_settings_and_drops_what_was_typed_there() {
+    let mut shell = unlocked();
+    shell.add = None;
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    let privacy = shell.clone();
+    let account = UserEvent::SettingsPagePressed(Page::Account);
+    moved(&mut shell, user(account));
+    let effect = moved(&mut shell, user(UserEvent::UsernamePressed));
+    let ShellEffect::LoadUsername { op } = effect else {
+        panic!("no read of the username in {effect:?}");
+    };
+    let answer = Ok(None);
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::UsernameLoaded { op, answer }),
+    );
+    let form = UserEvent::UsernameSubmitted {
+        typed: TypedName::new("kim".to_owned()),
+        findable: Some(Findable::ByName),
+    };
+    moved(&mut shell, user(form));
+    for mut shell in [privacy, shell] {
+        assert!(shell.settings.is_some());
+        assert_eq!(
+            moved(&mut shell, user(UserEvent::LockPressed)),
+            ShellEffect::Lock
+        );
+        assert_only_closing(&shell);
     }
 }

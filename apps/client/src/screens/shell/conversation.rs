@@ -421,7 +421,7 @@ pub fn shown_of(
 
 /// The local UTC offset of `offsets` at the instant `time_ms` milliseconds
 /// after 1 January 1970 UTC.
-pub(super) fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
+pub(in crate::screens) fn offset_at(offsets: &dyn LocalOffset, time_ms: u64) -> UtcOffset {
     offset_after(offsets, SystemTime::UNIX_EPOCH, time_ms)
 }
 

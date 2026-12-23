@@ -5,7 +5,7 @@
 //! by the verify command and by the mark of a refused conflicting record, and the node is the
 //! connector double, which the list must never reach.
 
-use pigeon_crypto::{error::RecordError, mothers};
+use pigeon_crypto::{error::RecordError, handle::name::HandleName, mothers};
 use pigeon_proto::directory::RecordKind;
 use pigeon_store::contacts::SignedRecord;
 
@@ -58,6 +58,23 @@ pub(super) fn added(profile: &Profile, seed: &[u8; 64]) -> Peer {
 pub(super) fn added_as(profile: &Profile, seed: &[u8; 64], name: &str) -> Peer {
     let peer = added(profile, seed);
     hold_profile(profile, &peer, peer.profile(1, name, ""));
+    peer
+}
+
+/// As [`added`], by the username `username` that the node showed for the account.
+fn added_by_username(profile: &Profile, seed: &[u8; 64], username: &str) -> Peer {
+    let peer = Peer::new(seed);
+    let (doc, list) = (
+        peer.identity_doc(),
+        peer.device_list(1, &peer.first_devices()),
+    );
+    profile
+        .add_contact_from_entry_answers(
+            &peer.account_id(),
+            &[(doc.as_slice(), list.as_slice())],
+            &HandleName::from_canonical(username.as_bytes()).unwrap(),
+        )
+        .unwrap();
     peer
 }
 
@@ -643,6 +660,35 @@ async fn a_closed_handle_answers_closed_and_lists_nothing() {
         let listed = handle.contact_list(None, size(10)).await;
 
         assert!(matches!(listed, Err(HandleError::Closed)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_username_of_a_contact_is_read_from_its_own_record_and_never_through_the_list() {
+    within(async {
+        let mut zed = None;
+        let home = home_with(|profile| {
+            added_as(profile, mothers::provisioning_b(), "Ada");
+            added_as(profile, SEED_F, "Bea");
+            let peer = added_by_username(profile, mothers::provisioning_c(), "zed.z");
+            // The list leaves this contact out, so no walk over it can find the username.
+            profile.damage_correspondent_record_for_tests(&peer.account_id());
+            zed = Some(of(&peer));
+            for seed in [mothers::provisioning_d(), mothers::provisioning_e()] {
+                let damaged = added(profile, seed);
+                profile.damage_contact_record_for_tests(&damaged.account_id());
+            }
+        });
+        let (handle, _script) = running(&home).await;
+        let pages = walk(&handle, 1).await;
+        let listed: Vec<String> = pages.iter().flat_map(names).collect();
+        assert_eq!(listed, ["Ada", "Bea"]);
+        assert_eq!(pages[0].unreadable(), 3);
+
+        let username = handle.contact_username(&zed.unwrap()).await.unwrap();
+
+        assert_eq!(username.unwrap().as_str(), "zed.z");
     })
     .await;
 }

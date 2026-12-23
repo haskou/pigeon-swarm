@@ -254,12 +254,24 @@ fn lock_refuses_every_press_until_the_account_is_closed_and_keeps_nothing() {
         moved(&mut app, RemovedEvent::LockPressed),
         RemovedEffect::Lock
     );
+    let locking = Removed {
+        locking: true,
+        ..Removed::new()
+    };
+    assert_eq!(app, locking);
+    // A read that ends now brings nothing back.
+    assert_eq!(
+        refused(&mut app, RemovedEvent::ContactsLoaded(Ok(two(None)))),
+        Refusal::Unexpected
+    );
+    assert_eq!(app, locking);
     for event in [
         RemovedEvent::ReadPressed,
         RemovedEvent::BackPressed,
         RemovedEvent::ChatPressed(key(2)),
         RemovedEvent::OlderPressed,
         RemovedEvent::MorePressed,
+        RemovedEvent::MoreTextPressed(MessageKey::Stored(row(0))),
         RemovedEvent::LockPressed,
     ] {
         assert_eq!(refused(&mut app, event), Refusal::Busy);

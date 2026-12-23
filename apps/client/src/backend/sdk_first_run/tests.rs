@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the real backend implements, and the text of its start errors. Its
 //! behaviour on a profile folder is tested from outside the crate, in
-//! `tests/sdk_backend.rs`.
+//! `tests/sdk_backend.rs`; what an unlock says of the changes of the own
+//! devices is tested in `own_changes`.
 
 use std::error::Error;
 use std::fmt::{Debug, Display};
 
 use super::{BackendStartError, PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use crate::test_probes::implements;
+
+mod own_changes;
 
 #[test]
 fn the_probe_sees_a_trait_that_is_implemented() {

@@ -106,6 +106,7 @@ pub(super) fn route_gate(stage: &Stage, session: &Session, event: SeedGateEvent)
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }
@@ -190,6 +191,7 @@ pub(super) fn route_shown(stage: &Stage, session: &Session, event: SeedShownEven
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }

@@ -19,7 +19,6 @@ use std::rc::Rc;
 
 use pigeon_sdk::error::{DeleteRequestError, SdkError, TrustError};
 use pigeon_sdk::handle::MAX_MESSAGE_REQUEST_PAGE_SIZE;
-use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::{
     AccountId, ContactTrustState, Handle, HandleError, MessageRequestCursor,
     MessageRequestPageSize, MessageRequestRow, NetworkId, NodeRoles, ReceiverId,
@@ -27,17 +26,16 @@ use pigeon_sdk::{
 use tokio::sync::Mutex;
 
 use super::super::connector;
-use super::calls::{roles_of, stored};
+use super::calls::{fetch_once, fetch_profile, roles_of, stored};
 use super::list::{Pages, walk_from_start};
 use super::mapping::{list_fault, send_fault, trust_read};
-use super::session::{SharedState, key_of};
+use super::session::{SharedState, key_of, number_of};
 use super::talk::{one_send, target_for};
+use super::thread::Answer;
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, ContactName, ListFault, RequestDeleteFault, RequestKey,
-    RequestLine, RequestList, RequestTrust, SendFault,
+    AcceptFault, Accepted, AccountKey, ChatEvent, ContactName, ListFault, RequestDeleteFault,
+    RequestKey, RequestLine, RequestList, RequestTrust, SendFault, signed_name,
 };
-use crate::port::first_run::AccountNumber;
-use crate::text::names::first_visible;
 
 /// A request read from the library: its account and the row the client shows.
 type Read = (AccountId, RequestLine);
@@ -106,7 +104,7 @@ fn read_of(row: &MessageRequestRow) -> Read {
     let account = row.account_id();
     let line = RequestLine {
         account: key_of(&account),
-        number: AccountNumber::new(CheckCode::of(&account).to_display_text()),
+        number: number_of(&account),
         name: name_of(row.display_name()),
         first_seen_ms: milliseconds(row.first_seen()),
         trust: listed_trust(row.trust()),
@@ -114,10 +112,9 @@ fn read_of(row: &MessageRequestRow) -> Read {
     (account, line)
 }
 
-/// The name of a request, or `None` for one that draws nothing.
+/// The name of a request, or `None` for one that is not shown ([`signed_name`]).
 fn name_of(name: Option<&str>) -> Option<ContactName> {
-    name.filter(|text| first_visible(text).is_some())
-        .map(|text| ContactName::chosen(text.to_owned()))
+    name.and_then(signed_name)
 }
 
 /// The instant `seconds` after 1970 in milliseconds.
@@ -173,11 +170,30 @@ fn request_of(shared: &SharedState, key: AccountKey) -> Result<Request, Missing>
     })
 }
 
-/// The port call `accept_request`.
+/// The port call `accept_request`. The answer waits for the accept only. Then
+/// the profile of the new contact is fetched, for the name it chose, and the UI
+/// is told to read the list again: until then the list shows its account
+/// number, as the request did.
 pub(super) async fn accept(
     shared: &SharedState,
     asked: RequestKey,
-) -> Result<Accepted, AcceptFault> {
+    answer: Answer<Result<Accepted, AcceptFault>>,
+) {
+    let done = accept_one(shared, asked).await;
+    let handle = stored(shared).filter(|_| done.is_ok());
+    answer.send(done);
+    if let Some(handle) = handle {
+        let ran = fetch_once(shared, asked.account, async |contact| {
+            fetch_profile(&handle, contact).await;
+        });
+        if ran.await {
+            shared.borrow().emit(ChatEvent::ContactsChanged);
+        }
+    }
+}
+
+/// The accept of the request `asked`, in its turn.
+async fn accept_one(shared: &SharedState, asked: RequestKey) -> Result<Accepted, AcceptFault> {
     let key = asked.account;
     let request = request_of(shared, key).map_err(|missing| match missing {
         Missing::Session => AcceptFault::Closed,
@@ -193,8 +209,7 @@ pub(super) async fn accept(
         // look for it there.
         session.due.heard(None);
         if done.is_ok() {
-            session.requests.remove(&key);
-            session.accounts.hold(key, request.account);
+            session.accepted(key, request.account);
         }
     }
     done
@@ -219,7 +234,7 @@ async fn accept_held(
     let (handle, account) = (&request.handle, &request.account);
     accept_checked(
         async || {
-            target_for(handle, account, None, roles)
+            target_for(handle, account, &roles)
                 .await
                 .map_err(|error| folded(send_fault(&error)))
         },

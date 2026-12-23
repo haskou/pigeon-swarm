@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use super::{Run, check, every_state, protect, with_node};
-use crate::model::first_run::{Session, Stage, Welcome};
+use super::{Run, check, every_state, protect, restore_form, with_node};
+use crate::model::first_run::{Restore, Session, Stage, Welcome};
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, Findability, GroupCheck, LowerTierChoice, NamesFault, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    AfterPublish, CreateFault, FindFault, Findability, GroupCheck, Lookup, LowerTierChoice,
+    NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem,
+    SessionFault, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 
@@ -25,7 +26,7 @@ fn assert_allowed(run: &Run, at: &str) {
 }
 
 /// The fields a walk fills: every form finds its own among them.
-const FIELDS: [(&str, &str); 8] = [
+const FIELDS: [(&str, &str); 9] = [
     (
         "node-address",
         "/dns4/node.test/tcp/4001/p2p/12D3KooWTestNode",
@@ -37,6 +38,7 @@ const FIELDS: [(&str, &str); 8] = [
     ("display-name", "Ada"),
     ("username", "ada"),
     ("findable", "by-name"),
+    ("recovery-seed", "a planted text in place of a seed"),
 ];
 
 #[test]
@@ -59,6 +61,7 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
         Control::WelcomeExisting,
         Control::ExistingLink,
         Control::ExistingRestore,
+        Control::NodeBack,
         Control::ExistingBack,
         Control::WelcomeCreate,
         Control::NodeConnect,
@@ -109,6 +112,44 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
             Call::PublishUsername("ada".to_owned(), Findability::ByName),
             Call::OpenApp,
         ]
+    );
+}
+
+#[test]
+fn the_walk_of_the_restore_listens_only_for_the_closed_list() {
+    let mut run = Run::with(Stage::ExistingAccount, Session::new(), {
+        let mut script = Script::all_good();
+        script.read_seed = Err(SeedProblem::TooShort);
+        script.find = Err(FindFault::Unreachable);
+        script
+    });
+    for control in [
+        Control::ExistingRestore,
+        Control::NodeConnect,
+        Control::NodeUse,
+        Control::ProtectContinue,
+        Control::RestoreContinue,
+    ] {
+        press(&mut run, control);
+    }
+    run.backend
+        .rewrite(|script| script.read_seed = Ok(account_number("1111 2222 3333 4444")));
+    press(&mut run, Control::RestoreContinue);
+    press(&mut run, Control::RestoreTryAgain);
+    run.backend
+        .rewrite(|script| script.find = Ok(Lookup::NoAccount));
+    press(&mut run, Control::RestoreTryAgain);
+    run.backend
+        .rewrite(|script| script.find = Ok(Lookup::Found));
+    press(&mut run, Control::RestoreAnotherNode);
+    press(&mut run, Control::NodeConnect);
+    press(&mut run, Control::NodeUse);
+    press(&mut run, Control::RestoreConfirm);
+    press(&mut run, Control::RestoreBack);
+    assert!(
+        matches!(run.stage(), Stage::Restore(Restore::Form(_))),
+        "{:?}",
+        run.stage()
     );
 }
 
@@ -274,7 +315,12 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::OpenUnlocked(_)
             | Call::ReadStateAgain
             | Call::OpenToRead
-            | Call::CloseUnlocked => None,
+            | Call::CloseUnlocked
+            | Call::OwnChanges
+            | Call::AnswerChange(..)
+            | Call::ReadSeed(_)
+            | Call::FindAccount(..)
+            | Call::DiscardRestoreSeed => None,
         });
     assert_eq!(
         last_creation,
@@ -300,7 +346,11 @@ fn a_screen_with_a_secret_field_hears_nothing_while_the_person_types() {
     // The check screen has the Escape scope: its key listener hears Escape and
     // nothing else (the page script drops every other key), so a character
     // typed in the field reaches no handler.
-    for (stage, toggles, keydown) in [(protect(None), 2, 0), (check(), 1, 1)] {
+    for (stage, toggles, keydown) in [
+        (protect(None), 2, 0),
+        (check(), 1, 1),
+        (restore_form(None), 1, 0),
+    ] {
         let run = Run::at(stage, with_node());
         let kinds = run.page.listener_kinds().into_iter().collect::<Vec<_>>();
         if keydown == 0 {

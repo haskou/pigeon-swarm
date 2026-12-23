@@ -187,6 +187,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: FinishingEvent) -> 
         | Stage::Mismatch(_)
         | Stage::Names(_)
         | Stage::Ready(_)
+        | Stage::Restore(_)
         | Stage::Unlock(_) => Err(Refusal::WrongStage),
     }
 }

@@ -12,16 +12,18 @@
 //! account chose it, not that it is true. The list is read from the profile file alone and asks no
 //! node.
 //!
-//! Three rules live here and nowhere else: which name a row shows ([`ContactRow::name`], and
-//! apart from it the name the user gave the contact, [`ContactRow::local_name`]), the one trust
-//! state a row shows ([`ContactTrustState::of`]) and the order of the rows
-//! ([`Handle::contact_list`]). Which cursors still hold is the rule of the `revision` module.
+//! Four rules live here and nowhere else: which characters draw nothing ([`draws_nothing`]), which
+//! name a row shows ([`ContactRow::name`], and apart from it the name the user gave the contact,
+//! [`ContactRow::local_name`]), the one trust state a row shows ([`ContactTrustState::of`]) and
+//! the order of the rows ([`Handle::contact_list`]). Which cursors still hold is the rule of the
+//! `revision` module.
 
 mod revision;
 
 use std::{cmp::Ordering, future::Future};
 
 use pigeon_core::contacts::trust::TrustRead;
+use pigeon_crypto::handle::name::HandleName;
 
 pub(super) use self::revision::{Revision, Revisions};
 use super::{ContactListPageSize, Handle, HandleError, command::Command, wire::Slot};
@@ -96,15 +98,21 @@ enum ShownName {
 }
 
 /// Whether `character` draws nothing, by a fixed set: the white space of Unicode
-/// ([`char::is_whitespace`]), its 4174 default ignorable code points (the property
-/// `Default_Ignorable_Code_Point` of `DerivedCoreProperties.txt`, Unicode 18.0: the zero width
-/// and format characters, the marks of direction, the variation selectors, the Hangul fillers,
-/// the tags) and U+2800, the blank pattern of Braille, which fonts draw as an empty cell.
+/// ([`char::is_whitespace`]), its control characters ([`char::is_control`]), its 4174 default
+/// ignorable code points (the property `Default_Ignorable_Code_Point` of
+/// `DerivedCoreProperties.txt`, Unicode 18.0: the zero width and format characters, the marks of
+/// direction, the variation selectors, the Hangul fillers, the tags) and U+2800, the blank pattern
+/// of Braille, which fonts draw as an empty cell.
 ///
-/// The set is written out here because `std` has no table of that property and the crate takes no
-/// dependency for it. A font may still draw another character as nothing.
-fn draws_nothing(character: char) -> bool {
+/// A display name whose every character draws nothing is no name: the contact list and the message
+/// requests give none for it. A local name is given as it is stored ([`ContactRow::local_name`]),
+/// so a front end judges it, and any other name it shows, with this function. A font may still
+/// draw another character as nothing.
+#[must_use]
+pub fn draws_nothing(character: char) -> bool {
+    // `std` has no table of the property, and the crate takes no dependency for it.
     character.is_whitespace()
+        || character.is_control()
         || matches!(
             character,
             '\u{ad}'
@@ -175,11 +183,9 @@ impl ContactRow {
     /// the name at least draws something. Otherwise it is the fallback: the account id as 64
     /// lower-case hexadecimal digits. [`ContactRow::has_display_name`] tells the two apart.
     ///
-    /// A name draws nothing when each of its characters is white space
-    /// ([`char::is_whitespace`]), a default ignorable code point of Unicode (the zero width and
-    /// format characters, the marks of direction, the variation selectors, the Hangul fillers)
-    /// or U+2800, the blank pattern of Braille. The set is fixed and promises nothing about a
-    /// font, so a front end must not rely on a chosen name being visible.
+    /// A name draws nothing when each of its characters does ([`draws_nothing`]). The set is fixed
+    /// and promises nothing about a font, so a front end must not rely on a chosen name being
+    /// visible.
     ///
     /// A display name is untrusted text of at most 128 bytes with no control character; it may
     /// hold any other character, marks of direction included.
@@ -285,9 +291,10 @@ impl ContactListPage {
 
     /// How many stored records the list could not read, each of a contact that has no row: the
     /// count of the whole list when this page was made, not of this page. It counts a contact
-    /// record of an accepted correspondent that does not name its account (the contact of a
-    /// stranger is never read), and an acceptance record or a trust record that is not in the
-    /// form the store writes. A malformed trust state is never shown as not
+    /// record of an accepted correspondent (the contact of a stranger is never read) that does not
+    /// name its account or does not read back, such as one whose stored username is not canonical
+    /// or one held beside the tombstone of its contact, and an acceptance record or a trust record
+    /// that is not in the form the store writes. A malformed trust state is never shown as not
     /// verified, so such a contact has no row.
     ///
     /// A record that can be read and no longer verifies is not counted: see
@@ -403,6 +410,26 @@ impl Handle {
         self.call(|reply| Command::ContactList {
             cursor: Slot::new(cursor),
             size: Slot::new(size),
+            reply,
+        })
+    }
+
+    /// The username the contact `account` was added by, or `None` for a contact added any other
+    /// way and for an account the profile holds no contact of. It is the name
+    /// [`ContactRow::username`] gives, a label that is never looked up again.
+    ///
+    /// It reads the one contact record of `account`: no page of the list, no other contact, no
+    /// signature check and no node, so its cost does not grow with the number of contacts.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] with the store error for a contact record that does
+    /// not read back (it is never read as "no username") and for a store failure.
+    pub fn contact_username(
+        &self,
+        account: &AccountId,
+    ) -> impl Future<Output = Result<Option<HandleName>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::ContactUsername {
+            account: Slot::new(*account),
             reply,
         })
     }

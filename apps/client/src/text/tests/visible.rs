@@ -25,6 +25,9 @@ fn a_name_with_nothing_to_see_has_none() {
         "\u{feff}",
         "\u{3000}",
         "\u{0007}",
+        "\u{2800}",
+        "\u{00ad}",
+        "\u{3164}\u{fe0f}",
         "\u{061c}\u{200e}\u{200f}",
     ] {
         assert_eq!(first_visible(blank), None, "{blank:?}");

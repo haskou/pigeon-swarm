@@ -2,21 +2,25 @@
 //! What the app is doing for the person now, or the one answer it reads aloud,
 //! in words on the screen.
 //!
-//! It is the status region of a dialog or of a page with no chat (point 11 of
-//! section 3 of the security rules of the desktop client): it is in the page
-//! before the work starts, so the words are spoken once when they come. It
-//! takes one of the works below and nothing else, so no caller can put a name,
-//! a text of a person or a control in it: a new text that is read aloud is a
-//! new entry here. While the work runs the words stand still: nothing moves
-//! and no timer runs.
+//! It is the status region of a dialog, of the notice of a change or of a page
+//! with no chat (point 11 of section 3 of the security rules of the desktop
+//! client): it is in the page before the work starts, so the words are spoken
+//! once when they come. It takes one of the works below and nothing else, so no
+//! caller can put a name, a text of a person or a control in it: a new text
+//! that is read aloud is a new entry here. While the work runs the words stand
+//! still: nothing moves and no timer runs.
 
 use dioxus::prelude::*;
 
+use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
+use crate::text::first_run::restore;
+use crate::text::notices::{answer, unreadable};
 use crate::text::requests::request;
 use crate::text::shell::{add, alias};
 use crate::text::username::ends;
+use crate::text::{Key, NoArgs};
 
 /// A call that the person started and that says what it does while it runs, or
 /// the answer to one.
@@ -30,6 +34,12 @@ pub enum Work {
     SendingUsername,
     /// The account library said that the number the person typed matches.
     NumbersMatched,
+    /// The answer to a change of the own devices is being saved.
+    SavingAnswer,
+    /// The notices are read again: that change no longer waits.
+    ReadingNotices,
+    /// The node is asked for the account of a recovery seed.
+    LookingForAccount,
 }
 
 /// The region: the words of `now`, or nothing.
@@ -55,8 +65,24 @@ pub fn Doing(now: Option<Work>) -> Element {
                 Some(Work::NumbersMatched) => rsx! {
                     p { "{words.plain(request::MATCHED_TITLE)}" }
                 },
+                Some(Work::SavingAnswer) => with_a_clock(answer::SAVING),
+                Some(Work::ReadingNotices) => with_a_clock(unreadable::READING),
+                Some(Work::LookingForAccount) => rsx! {
+                    p { "{words.plain(restore::LOOKING_BODY)}" }
+                },
                 None => rsx! {},
             }
+        }
+    }
+}
+
+/// The words of a wait over the answers of a notice, with the clock.
+fn with_a_clock(said: Key<NoArgs>) -> Element {
+    let words = texts();
+    rsx! {
+        p { class: "notice-running",
+            Icon { name: IconName::Clock, size: IconSize::Px17 }
+            span { "{words.plain(said)}" }
         }
     }
 }

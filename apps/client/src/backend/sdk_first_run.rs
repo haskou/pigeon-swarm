@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
@@ -37,16 +38,20 @@ use tokio::sync::oneshot;
 use super::chat::ChatInbox;
 use super::connector::Connector;
 use super::mapping;
+use super::notices::OwnNotices;
+use super::pasted_seed;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
-use super::worker::{Command, Reach, Worker};
+use super::worker::{Command, Outlets, Reach, Worker};
 use crate::model::settings::Settings;
 use crate::port::first_run::{
-    AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault,
-    PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedFault,
-    SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
-    UsernameText,
+    AccountNumber, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupAsked,
+    GroupCheck, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
+    NodeRefusal, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
+    ReachedNode, SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier,
+    UnlockAnswer, UnlockFault, UnlockPolicy, UsernameText,
 };
+use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
+use crate::port::pasted_seed::PastedCopy;
 use crate::secret::SecretText;
 
 /// The name of the database file inside the profile folder. The profile of an
@@ -140,6 +145,10 @@ pub struct SdkFirstRunBackend {
     /// Where the notice of the raise of the last unlock arrives, until
     /// [`FirstRunBackend::raise_started`] takes it.
     raise: RefCell<Option<UnboundedReceiver<()>>>,
+    /// The notices of the open account, which the worker fills.
+    notices: OwnNotices,
+    /// What the worker does with a pasted copy of an accepted seed.
+    pasted_copy: PastedCopy,
     /// The account worker thread.
     worker: Joined,
 }
@@ -174,7 +183,10 @@ impl SdkFirstRunBackend {
         Self::start_all(
             profile_dir,
             library,
-            chat,
+            Outlets {
+                chat,
+                pasted_seed: pasted_seed::for_this_system(),
+            },
             ProfileEnvironment::for_open,
             Reach::of_the_product(),
         )
@@ -200,7 +212,7 @@ impl SdkFirstRunBackend {
         Self::start_all(
             profile_dir,
             defaults_for_no_file()?,
-            None,
+            Outlets::none(),
             environment_maker,
             Reach::of_the_product(),
         )
@@ -224,7 +236,7 @@ impl SdkFirstRunBackend {
         Self::start_all(
             profile_dir,
             defaults_for_no_file()?,
-            None,
+            Outlets::none(),
             environment_maker,
             Reach {
                 connector: Connector::new(),
@@ -237,27 +249,30 @@ impl SdkFirstRunBackend {
     fn start_all<D: DirectoryConnector + 'static>(
         profile_dir: PathBuf,
         library: LibrarySettings,
-        chat: Option<ChatInbox>,
+        outlets: Outlets,
         environment_maker: fn() -> ProfileEnvironment,
         reach: Reach<D>,
     ) -> Result<Self, BackendStartError> {
+        let pasted_copy = PastedCopy::of(outlets.pasted_seed.as_deref());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(BackendStartError::Runtime)?;
-        let database = profile_dir.join(PROFILE_DATABASE_FILE);
         let (commands, queue) = mpsc::channel();
+        let running = outlets.chat.as_ref().map(ChatInbox::running);
+        let notices = OwnNotices::counted_in(running.unwrap_or_default());
+        let shared = notices.clone();
         let worker = std::thread::Builder::new()
             .name(WORKER_THREAD_NAME.to_owned())
             .spawn(move || {
                 Worker::new(
                     runtime,
                     profile_dir,
-                    database,
-                    chat,
+                    outlets,
                     library.unlock_budget,
                     environment_maker,
                     reach,
+                    shared,
                 )
                 .run(&queue);
             })
@@ -266,6 +281,8 @@ impl SdkFirstRunBackend {
             commands,
             pending: RefCell::new(None),
             raise: RefCell::new(None),
+            notices,
+            pasted_copy,
             worker: Joined(Some(worker)),
         })
     }
@@ -280,10 +297,13 @@ impl SdkFirstRunBackend {
             commands,
             pending,
             raise,
+            notices,
+            pasted_copy: _,
             worker,
         } = self;
         drop(pending);
         drop(raise);
+        drop(notices);
         drop(commands);
         // Waits until the worker has ended.
         drop(worker);
@@ -357,6 +377,33 @@ impl NodeBackend for SdkFirstRunBackend {
             |reply| Command::SaveNode { node, reply },
             Err(NodeRefusal::NotSaved),
         )
+    }
+}
+
+/// These calls run on the thread of the UI, through the open session: the
+/// worker may be in a call that waits for a node, and a notice waits for none.
+impl NoticesBackend for SdkFirstRunBackend {
+    fn own_changes(&self) -> PortFuture<OwnChanges> {
+        let notices = self.notices.clone();
+        Box::pin(async move { notices.read().await })
+    }
+
+    fn next_changes(&self) -> PortFuture<Option<OwnChanges>> {
+        let notices = self.notices.clone();
+        Box::pin(async move { notices.next().await })
+    }
+
+    fn answer_change(
+        &self,
+        change: OwnChangeId,
+        answer: OwnAnswer,
+    ) -> PortFuture<Result<(), AnswerFault>> {
+        let notices = self.notices.clone();
+        Box::pin(async move { notices.answer(change, answer).await })
+    }
+
+    fn pause(&self, time: Duration) -> PortFuture<()> {
+        Box::pin(async move { tokio::time::sleep(time).await })
     }
 }
 
@@ -522,6 +569,37 @@ impl FirstRunBackend for SdkFirstRunBackend {
 
     fn close_unlocked(&self) -> PortFuture<()> {
         self.ask(Command::CloseUnlocked, ())
+    }
+
+    fn pasted_copy(&self) -> PastedCopy {
+        self.pasted_copy
+    }
+
+    fn read_seed(&self, typed: SecretText) -> PortFuture<Result<AccountNumber, SeedProblem>> {
+        self.ask(
+            |reply| Command::ReadSeed { typed, reply },
+            Err(SeedProblem::Unclassified),
+        )
+    }
+
+    fn find_account(
+        &self,
+        node: &NodeAddress,
+        choice: LowerTierChoice,
+    ) -> PortFuture<Result<Lookup, FindFault>> {
+        let node = node.text().to_owned();
+        self.ask(
+            |reply| Command::FindAccount {
+                node,
+                choice,
+                reply,
+            },
+            Err(FindFault::Unclassified),
+        )
+    }
+
+    fn discard_restore_seed(&self) -> PortFuture<()> {
+        self.ask(Command::DiscardRestoreSeed, ())
     }
 }
 

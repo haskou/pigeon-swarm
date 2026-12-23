@@ -22,6 +22,7 @@ use crate::screens::shell::handlers::{FieldForm, ShellControl, row_form};
 use crate::screens::shell::profile::BIO;
 use crate::test_probes::{assert_name_shows_text, assert_slot_shows_text};
 use crate::text::profile::page as key_of;
+use crate::text::shell::side;
 
 /// The Account page with `page` as its own profile.
 fn at(page: ProfilePage) -> Shell {
@@ -190,6 +191,15 @@ fn a_person_with_no_profile_yet_sees_the_unnamed_header_and_can_edit() {
     let html = html_of(None);
     assert!(html.contains(">You<"), "{html}");
     assert!(html.contains(">Edit profile<"), "{html}");
+}
+
+#[test]
+fn an_own_name_that_draws_nothing_shows_the_text_for_no_name() {
+    let html = html_of(Some(profile("\u{2800}", "Coffee")));
+    let no_name = format!(">{}<", say(side::NO_OWN_NAME));
+    assert!(html.contains(&no_name), "{html}");
+    assert!(html.contains("Coffee"), "{html}");
+    assert!(!html.contains('\u{2800}'), "{html}");
 }
 
 #[test]
@@ -577,11 +587,7 @@ fn opening_a_contact_reads_its_profile_and_draws_the_bio() {
     );
     assert!(run.page.submit(&row_form(0), &[]));
     assert!(run.press(ShellControl::ChatDetails));
-    assert!(
-        run.chat
-            .calls()
-            .contains(&ChatCall::RefreshContactProfile(key(1)))
-    );
+    assert!(run.chat.calls().contains(&ChatCall::ContactProfile(key(1))));
     assert!(run.html().contains("Climbing"), "{}", run.html());
 }
 

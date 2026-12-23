@@ -12,7 +12,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
-use super::parts::PersonNote;
+use super::parts::{LockWhile, PersonNote};
 use super::{Desk, Fixed, parts::LineView};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
@@ -61,7 +61,9 @@ fn Ask(name: UserText, fault: Option<DeleteFault>, busy: bool) -> Element {
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::DeleteCancel),
+            step: u8::from(busy),
             actions: rsx! {
+                LockWhile { waiting: busy }
                 ActionButton {
                     form: cancel,
                     kind: ButtonKind::Neutral,

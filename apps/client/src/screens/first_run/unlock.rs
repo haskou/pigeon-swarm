@@ -24,7 +24,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
-use super::{Act, Flow, NoticeBox, Unbuilt, device_state, forms};
+use super::{Act, Flow, NoticeBox, Unbuilt, another_store, device_state, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
@@ -49,7 +49,7 @@ pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
 /// The id of the status region.
 pub const STATUS_ID: &str = "unlock-status";
 /// The id of the marker of "Restore from seed".
-const RESTORE_MARKER: &str = "marker-unlock-restore";
+pub(super) const RESTORE_MARKER: &str = "marker-unlock-restore";
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "marker-unlock-link";
 /// The id of the marker of "Close Pigeon Swarm".
@@ -65,18 +65,18 @@ pub fn UnlockView(
     #[props(default)] locked: Option<LockNote>,
 ) -> Element {
     let state = unlock.state;
-    if matches!(state, UnlockState::StateNotRead | UnlockState::ReadingState) {
+    if let UnlockState::NotRead(unread) | UnlockState::ReadingAgain(unread) = state {
         // Drawn anew when the read ends, so "Try again" takes the focus again.
         return rsx! {
-            for reading in [state == UnlockState::ReadingState] {
-                device_state::StateNotRead { key: "{reading}", reading }
+            for reading in [matches!(state, UnlockState::ReadingAgain(_))] {
+                device_state::DevicesNotRead { key: "{reading}", unread, reading }
             }
         };
     }
     let replaced = !unlock.takes_a_password()
         && !matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway);
     rsx! {
-        GateCard { width: GateWidth::Narrow,
+        GateCard { width: GateWidth::Narrow, inert: unlock.asks_about_the_old_store(),
             {head(unlock)}
             div {
                 id: STATUS_ID,
@@ -94,6 +94,10 @@ pub fn UnlockView(
         Act { control: Control::UnlockRestore }
         Act { control: Control::UnlockLink }
         Act { control: Control::UnlockClose }
+        Act { control: Control::UnlockOldStoreGone }
+        if unlock.asks_about_the_old_store() {
+            another_store::OldStoreGoneDialog {}
+        }
     }
 }
 
@@ -108,7 +112,9 @@ fn head(unlock: Unlock) -> Element {
         };
     }
     let level = unlock.tier.map(|tier| level(&words, tier));
-    let system_login = unlock.tier == Some(Tier::SystemLogin);
+    // The design draws no notice of the level over the one of another store.
+    let system_login =
+        unlock.tier == Some(Tier::SystemLogin) && !another_store_answered(unlock.state);
     rsx! {
         div { class: "hero", Logo {} }
         GateTitle { text: words.plain(key::TITLE), align: Align::Centre }
@@ -121,6 +127,14 @@ fn head(unlock: Unlock) -> Element {
             NoticeBox { notice: strings::SYSTEM_LOGIN_NOTICE }
         }
     }
+}
+
+/// `true` for the states of a key store that is not the one of the set-up.
+const fn another_store_answered(state: UnlockState) -> bool {
+    matches!(
+        state,
+        UnlockState::AnotherKeyStore { .. } | UnlockState::AskingOldStoreGone
+    )
 }
 
 /// The chip of the level `tier`, with the words of "This device is protected
@@ -148,21 +162,45 @@ pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<Ico
 }
 
 /// What the gate says after a lock: that the account is closed on this device,
-/// and that a message that was being typed was not kept.
+/// or that this device was removed from it; then that a message that was being
+/// typed was not kept, and that a message without an answer may not have been
+/// sent.
 fn locked_note(note: LockNote) -> Element {
     let words = texts();
+    let (kind, icon, title, text) = if note.removed {
+        (
+            NoteKind::Warn,
+            IconName::Alert,
+            key::REMOVED_TITLE,
+            key::REMOVED_TEXT,
+        )
+    } else {
+        (
+            NoteKind::Info,
+            IconName::Lock,
+            key::LOCKED_TITLE,
+            key::LOCKED_TEXT,
+        )
+    };
+    let draft = note.draft_dropped.then_some(key::LOCKED_DRAFT);
+    let send = note.send_unanswered.then_some(key::LOCKED_SEND);
+    let more = draft.into_iter().chain(send);
     rsx! {
         Note {
-            kind: NoteKind::Info,
-            icon: IconName::Lock,
-            title: words.plain(key::LOCKED_TITLE),
-            text: words.plain(key::LOCKED_TEXT),
-            more: note.draft_dropped.then(|| words.plain(key::LOCKED_DRAFT)),
+            kind,
+            icon,
+            title: words.plain(title),
+            text: words.plain(text),
+            more: more.map(|line| words.plain(line)).collect::<Vec<_>>(),
         }
     }
 }
 
-/// The words of the status region in each state. `locked` is set after a lock.
+/// The words of the status region in each state. `locked` is set after a lock:
+/// its note stands over the password form, so it is read before a password is
+/// typed. A fault that replaces the form has the region alone, because its
+/// notice is about the attempt just made and says what to do now; the note is
+/// kept, and "Retry" shows it again with the form.
 fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
     let words = texts();
     match state {
@@ -211,6 +249,9 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         UnlockState::KeyStoreTemporary => rsx! {
             NoticeBox { notice: notices::TEMPORARY }
         },
+        UnlockState::AnotherKeyStore { .. } | UnlockState::AskingOldStoreGone => rsx! {
+            NoticeBox { notice: notices::ANOTHER_STORE }
+        },
         UnlockState::KeyStoreAdapterFault => rsx! {
             NoticeBox { notice: notices::ADAPTER_FAULT }
         },
@@ -230,13 +271,13 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         UnlockState::Unclassified => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
         },
-        // The state of this device has a card of its own.
+        // What cannot be read has a card of its own.
         UnlockState::TargetRefused
         | UnlockState::HandOverFailed
         | UnlockState::Opened
         | UnlockState::OpenedToRead
-        | UnlockState::StateNotRead
-        | UnlockState::ReadingState => rsx! {},
+        | UnlockState::NotRead(_)
+        | UnlockState::ReadingAgain(_) => rsx! {},
     }
 }
 
@@ -297,6 +338,9 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         | UnlockState::KeyStoreAdapterFault
         | UnlockState::KeyOfAnotherBuild
         | UnlockState::KeyLost => fault_controls(state),
+        UnlockState::AnotherKeyStore { old_store_gone } => another_store::controls(old_store_gone),
+        // The screen behind the question stays as it was.
+        UnlockState::AskingOldStoreGone => another_store::controls(false),
         // Not built yet: open an account on this operating system.
         UnlockState::TargetRefused => rsx! {
             Unbuilt { part: notices::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
@@ -311,12 +355,13 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         | UnlockState::Opened
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead
-        | UnlockState::StateNotRead
-        | UnlockState::ReadingState => rsx! {},
+        | UnlockState::NotRead(_)
+        | UnlockState::ReadingAgain(_) => rsx! {},
     };
     rsx! {
         {body}
-        if offers_restore(state) {
+        // Another key store has its own two actions and no word on a password.
+        if offers_restore(state) && !another_store_answered(state) {
             div { class: "choices",
                 GateText { text: words.plain(key::FORGOT), align: Align::Centre }
                 // Not built yet: restore the account from its recovery seed.
@@ -426,6 +471,8 @@ fn fault_controls(state: UnlockState) -> Element {
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving
         | UnlockState::ImprovingAnyway
+        | UnlockState::AnotherKeyStore { .. }
+        | UnlockState::AskingOldStoreGone
         | UnlockState::Damaged
         | UnlockState::Opening
         | UnlockState::OpenElsewhere
@@ -435,8 +482,8 @@ fn fault_controls(state: UnlockState) -> Element {
         | UnlockState::Opened
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead
-        | UnlockState::StateNotRead
-        | UnlockState::ReadingState => rsx! {},
+        | UnlockState::NotRead(_)
+        | UnlockState::ReadingAgain(_) => rsx! {},
     }
 }
 

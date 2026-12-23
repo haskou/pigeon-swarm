@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::alias::over_ada;
 use super::conversation::{ada, chatting, pending, read};
-use super::stream::{OTHER_LIVE_PARTS, region, regions, without_copy_lines};
+use super::stream::{region, regions};
 use super::{Run, requests, say, username};
 use crate::model::shell::{
     AddPhase, AddStep, Alias, Conversation, Op, Origin, PortAnswer, SendTicket, Shell, ShellEvent,
@@ -19,10 +19,13 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{card_found, contact, found, key, own_line, row, slice, told};
 use crate::port::username::{HeldNow, UsernameFault, Written};
 use crate::screens::shell::handlers::ShellControl;
-use crate::test_probes::{PAYLOADS, catalogue, escaped};
+use crate::test_probes::{
+    PAYLOADS, Region, assert_only_texts, catalogue, escaped, regions_of, texts_in,
+};
 use crate::text::first_run::node;
+use crate::text::notices::bar;
 use crate::text::requests::request;
-use crate::text::shell::{add, alias as alias_text, chat};
+use crate::text::shell::{add, alias as alias_text, chat, locking};
 use crate::text::username::ends;
 use crate::text::{Key, Language, NoArgs, Texts};
 
@@ -239,9 +242,10 @@ fn the_words_of_an_add_go_with_its_answer_and_the_chat_has_its_region_again() {
     assert_eq!(region(&run.html()), "");
 }
 
-/// The texts that the shell may read aloud in `language`, as the region holds
+/// The texts that the shell may read aloud in `language`, as its region holds
 /// them: the closed list of point 11 of section 3 of the security rules. The two
-/// answers of a Copy button are apart: they stand under their box.
+/// answers of a Copy button are apart: they stand under their box. So are the
+/// texts of the window and of a notice: the tests of the notices have them.
 fn spoken_texts(language: Language) -> Vec<Vec<String>> {
     [
         &[chat::CUT_SPOKEN_MORE][..],
@@ -256,19 +260,26 @@ fn spoken_texts(language: Language) -> Vec<Vec<String>> {
     .collect()
 }
 
-/// The texts between the tags of `region`.
-fn texts_in(region: &str) -> Vec<String> {
-    region
-        .split('<')
-        .filter_map(|part| part.split_once('>'))
-        .map(|(_, text)| text.to_owned())
-        .filter(|text| !text.is_empty())
-        .collect()
+/// Checks that `html`, the page of the lock in `language`, has one element that
+/// takes the focus: its title, which is described by the sentence.
+#[track_caller]
+fn assert_the_title_takes_the_focus(html: &str, language: Language) {
+    assert_eq!(html.matches("autofocus=true").count(), 1, "{html}");
+    let title = words(locking::TITLE, language);
+    let heading = format!(
+        "<h1 class=\"gate-title centered\" tabindex=\"-1\" autofocus=true \
+         aria-describedby=\"locking-text\">{title}</h1>"
+    );
+    assert_eq!(html.matches(&heading).count(), 1, "{html}");
+    let text = words(locking::TEXT, language);
+    let sentence =
+        format!("<div id=\"locking-text\"><p class=\"gate-text centered\">{text}</p></div>");
+    assert_eq!(html.matches(&sentence).count(), 1, "{html}");
 }
 
 #[test]
 fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
-    let mut states = super::language::every_state();
+    let mut states = super::language::every_page();
     for (stages, _) in dialogs() {
         states.extend((*stages).map(|shell| ("a dialog".to_owned(), shell)));
     }
@@ -276,19 +287,24 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
     states.extend(requests::matched_states());
     states.extend(super::node_copy::answered());
     for language in [Language::ENGLISH, Language::SPANISH] {
+        let news = format!("<p>{}</p>", words(bar::SPOKEN, language));
         let list = spoken_texts(language);
         let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));
         let (mut said, mut answered) = (BTreeSet::new(), BTreeSet::new());
         for (name, shell) in &states {
-            let html = Run::speaking(shell.clone(), language).html();
-            for live in OTHER_LIVE_PARTS {
-                assert!(!html.contains(live), "{name}: {live} in {html}");
-            }
+            // As the window draws it, with a change that just came.
+            let html = Run::under_news(shell.clone(), language).html();
+            let parts = regions_of(&html);
+            assert_eq!(parts.window, [news.as_str()], "{name}: {html}");
             // The box of a node ID has its own region. One of them speaks at a
-            // time, and there is none of the others in that page.
-            let (html, lines) = without_copy_lines(&html);
-            let all = regions(&html);
+            // time, and beside it there is only the one of the window.
+            let (lines, all) = (parts.copy_lines, parts.others);
             assert!(all.len() <= usize::from(lines.is_empty()), "{name}: {html}");
+            assert!(all.iter().all(|(kind, _)| *kind != Region::Unlock));
+            if shell.locking {
+                assert!(all.is_empty() && lines.is_empty(), "{name}: {html}");
+                assert_the_title_takes_the_focus(&html, language);
+            }
             let spoken: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
             assert!(spoken.len() <= 1, "{name}: {spoken:?}");
             for line in spoken {
@@ -306,7 +322,9 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
             if html.contains("class=\"request-panel\"") {
                 assert_eq!(all.len(), 1, "{name}: {html}");
             }
-            let Some(region) = all.first() else { continue };
+            let Some((_, region)) = all.first() else {
+                continue;
+            };
             let texts = texts_in(region);
             // A match under the add dialog is not said.
             let matched = [words(request::MATCHED_TITLE, language)];
@@ -317,20 +335,7 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
                 assert!(region.starts_with('<'), "{name}: {region}");
                 assert!(list.contains(&texts), "{name}: {region}");
             }
-            for refused in [
-                "<bdi",
-                "<button",
-                "<input",
-                "<a ",
-                "<form",
-                "tabindex",
-                " id=",
-                "aria-label",
-                "aria-description",
-                " title=",
-            ] {
-                assert!(!region.contains(refused), "{name}: {refused} in {region}");
-            }
+            assert_only_texts(region);
             said.insert(texts);
         }
         // Each text of the list was heard in a state, and so was the silence.

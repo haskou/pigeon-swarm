@@ -350,7 +350,7 @@ fn trust_rows() -> Vec<Row> {
 }
 
 /// The commands on one stored contact: the delete is one store transaction, which must not stop
-/// half way, and the name the user gave it is one store call.
+/// half way; the name the user gave it and the username it was added by are one store call each.
 fn contact_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
@@ -373,6 +373,14 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
         (
             "ContactLocalName",
             Command::ContactLocalName {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ContactUsername",
+            Command::ContactUsername {
                 account: Slot::new(*account),
                 reply: Reply::channel().0,
             },
@@ -772,7 +780,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 70, "one row per command");
+    assert_eq!(table.len(), 71, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

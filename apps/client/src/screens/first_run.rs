@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! First run: the screens that create an account.
+//! First run: the screens that create an account, or find the one of a
+//! recovery seed.
 //!
 //! The flow is one component in one page, with no route and no history entry,
 //! so nothing leaves it silently. [`FirstRunFlow`] is its root: it owns the
@@ -44,6 +45,7 @@ use crate::model::first_run::{
 use crate::port::first_run::{FirstRunBackend, Tier};
 use crate::screens::node_copy::pasteboard;
 
+pub mod another_store;
 pub mod cancel_dialog;
 pub mod check;
 pub mod device_state;
@@ -56,6 +58,7 @@ pub mod names;
 pub mod node;
 pub mod protect;
 pub mod ready;
+pub mod restore;
 pub mod seed_gate;
 pub mod seed_shown;
 pub mod seed_slot;
@@ -194,7 +197,7 @@ pub fn FirstRunScreen() -> Element {
 /// Starts what a handler left to do. What answers at once is done before this
 /// returns, so a typed group is checked inside the handler of its form. The
 /// rest runs as a task of the scope that calls this: the root of the flow.
-fn start(mut model: Signal<FirstRun>, backend: &Rc<dyn FirstRunBackend>, job: Job) {
+pub(crate) fn start(mut model: Signal<FirstRun>, backend: &Rc<dyn FirstRunBackend>, job: Job) {
     let (effect, carried) = driver::run_sync(
         &mut |event: Event| model.write().apply(event),
         backend.as_ref(),
@@ -232,6 +235,7 @@ const fn dialog_open(stage: &Stage) -> bool {
         | Stage::SeedShown(SeedShown::CancelAsked { .. })
         | Stage::Mismatch(MismatchStep::CancelAsked) => true,
         Stage::CheckNotes(notes) => notes.asked,
+        Stage::Unlock(unlock) => unlock.asks_about_the_old_store(),
         Stage::Protect(Protect::Editing(form)) => form.dialog,
         Stage::Finishing(Finishing::CreateFailed { dialog, .. }) => *dialog,
         Stage::Protect(Protect::Reading | Protect::Checking)
@@ -255,7 +259,7 @@ const fn dialog_open(stage: &Stage) -> bool {
         | Stage::Node(_)
         | Stage::Names(_)
         | Stage::Ready(_)
-        | Stage::Unlock(_) => false,
+        | Stage::Restore(_) => false,
     }
 }
 
@@ -273,7 +277,7 @@ const fn banner(tier: Option<Tier>) -> Option<Notice> {
 /// this build has no name for, gets the banner of a key protected by the
 /// password alone, never less. Only a key file that names the system login or
 /// the hardware goes without it.
-const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
+pub(crate) const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
         Some(Tier::Hardware | Tier::SystemLogin) => None,
         Some(Tier::PasswordOnly | Tier::Unrecognised) | None => Some(strings::PASSWORD_ONLY_BANNER),
@@ -299,7 +303,22 @@ const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
         | Stage::Mismatch(_)
         | Stage::Finishing(_)
         | Stage::Names(_)
-        | Stage::Ready(_) => banner(session.tier()),
+        | Stage::Ready(_)
+        | Stage::Restore(_) => banner(session.tier()),
+    }
+}
+
+/// The top row of the window: the banner `banner`, when there is one, and the
+/// notice of a development build.
+pub(crate) fn top_row(banner: Option<Notice>) -> Element {
+    let words = texts();
+    rsx! {
+        div { class: "top-row",
+            if let Some(notice) = banner {
+                TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
+            }
+            DevBuildNotice {}
+        }
     }
 }
 
@@ -348,7 +367,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     let flow = Flow { submit, toggle };
     use_context_provider(|| flow);
 
-    let words = texts();
+    let pasted_copy = backend.pasted_copy();
     let (stage, session, generation, copy) = {
         let state = model.read();
         (
@@ -367,12 +386,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     };
     rsx! {
         div { id: FLOW_ROOT, class: "flow", oncopy: guard, oncut: guard,
-            div { class: "top-row",
-                if let Some(notice) = window_banner(&stage, &session) {
-                    TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
-                }
-                DevBuildNotice {}
-            }
+            {top_row(window_banner(&stage, &session))}
             // The dialogs of the step views are placed in the stage, the
             // nearest positioned box: the window has no position of its own.
             div { class: "stage",
@@ -382,7 +396,12 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::ExistingAccount => rsx! { existing::ExistingView {} },
                         Stage::Node(state) => rsx! { node::NodeView { state, copy } },
                         Stage::Protect(state) => rsx! {
-                            protect::ProtectView { state, generation, offered: session.offered_tier() }
+                            protect::ProtectView {
+                                state,
+                                generation,
+                                offered: session.offered_tier(),
+                                setup: session.setup(),
+                            }
                         },
                         Stage::SeedGate(state) => rsx! {
                             seed_gate::SeedGateView { state, history: session.seed_history() }
@@ -396,6 +415,9 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
                         Stage::Unlock(unlock) => rsx! {
                             unlock::UnlockView { unlock, generation, locked: session.lock_note() }
+                        },
+                        Stage::Restore(state) => rsx! {
+                            restore::RestoreView { state, generation, copy: pasted_copy }
                         },
                     }
                 }

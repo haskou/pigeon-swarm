@@ -227,7 +227,6 @@ pub fn Side(
                     colour: me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                 }
                 Fixed { control: ShellControl::UserSettings }
-                Fixed { control: ShellControl::Lock }
             }
         }
     }

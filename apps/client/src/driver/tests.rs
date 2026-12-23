@@ -9,8 +9,8 @@ use std::rc::Rc;
 use super::{Carried, copy_node_id, reveal, run, run_sync};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeCopyEvent,
-    NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, SeedGateEvent,
-    SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, RestoreEvent,
+    SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::doubles::pasteboard::PasteboardDouble;
@@ -19,10 +19,10 @@ use crate::port::doubles::{
     reached_node,
 };
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck,
-    LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SendAgainFault, Tier, Unfinished, UnlockAnswer, UnlockPolicy,
-    Unlocked, Unsendable, UsernameText,
+    AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupCheck,
+    Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault, ProtectRefusal,
+    PublishFailure, PublishFault, SeedFault, SendAgainFault, Tier, Unfinished, UnlockAnswer,
+    UnlockPolicy, Unlocked, Unsendable, UsernameText,
 };
 use crate::port::public_copy::PublicCopy;
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
@@ -254,6 +254,68 @@ fn confirm_group_without_an_answer_calls_nothing() {
         assert_eq!(backend.calls(), []);
         assert_eq!(events, []);
     }
+}
+
+#[test]
+fn the_seed_travels_once_and_a_call_without_it_does_nothing() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(
+        &backend,
+        Effect::ReadSeed,
+        Carried::Seed(secret("planted-seed-text")),
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::ReadSeed("planted-seed-text".to_owned())]
+    );
+    assert_eq!(
+        events,
+        [Event::Restore(RestoreEvent::SeedRead(Ok(account_number(
+            "0000 0000 0000 0000"
+        ))))]
+    );
+    for carried in [
+        Carried::Nothing,
+        Carried::Password(secret("a password")),
+        Carried::Answer(secret("abcd")),
+    ] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        assert_eq!(events_of(&backend, Effect::ReadSeed, carried), []);
+        assert_eq!(backend.calls(), []);
+    }
+}
+
+#[test]
+fn find_account_asks_the_port_with_the_node_and_the_choice() {
+    for answer in [
+        Ok(Lookup::Found),
+        Ok(Lookup::NoAccount),
+        Err(FindFault::Unreachable),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            find: answer,
+            ..Script::all_good()
+        }));
+        let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+        let events = events_of(
+            &backend,
+            Effect::FindAccount(node_address(NODE), choice),
+            Carried::Nothing,
+        );
+        assert_eq!(
+            backend.calls(),
+            [Call::FindAccount(NODE.to_owned(), choice)]
+        );
+        assert_eq!(events, [Event::Restore(RestoreEvent::Looked(answer))]);
+    }
+}
+
+#[test]
+fn discard_restore_seed_tells_the_port_and_has_no_event() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::DiscardRestoreSeed, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::DiscardRestoreSeed]);
+    assert_eq!(events, []);
 }
 
 #[test]

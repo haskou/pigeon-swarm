@@ -141,6 +141,8 @@ fn the_spanish_shell_file_has_the_user_menu_texts_and_no_stray_one() {
         shell::side::USER_SETTINGS,
         shell::side::USER_MENU_LABEL,
         shell::side::USER_MENU_LOCK,
+        shell::locking::TITLE,
+        shell::locking::TEXT,
     ] {
         assert!(
             !missing.contains(&key.id()),
@@ -151,7 +153,7 @@ fn the_spanish_shell_file_has_the_user_menu_texts_and_no_stray_one() {
 }
 
 #[test]
-fn the_spanish_first_run_file_has_the_texts_of_the_screen_after_a_lock() {
+fn the_spanish_first_run_file_has_the_texts_of_a_lock_and_of_another_key_store() {
     let keys: Vec<KeyInfo> = first_run::GROUPS
         .iter()
         .flat_map(|group| group.iter())
@@ -162,6 +164,16 @@ fn the_spanish_first_run_file_has_the_texts_of_the_screen_after_a_lock() {
         first_run::unlock::LOCKED_TITLE,
         first_run::unlock::LOCKED_TEXT,
         first_run::unlock::LOCKED_DRAFT,
+        first_run::unlock::LOCKED_SEND,
+        first_run::unlock::ANOTHER_STORE_TITLE,
+        first_run::unlock::ANOTHER_STORE_TEXT,
+        first_run::unlock::ANOTHER_STORE_RETRY_LINE,
+        first_run::unlock::ANOTHER_STORE_GONE_ACTION,
+        first_run::unlock::ANOTHER_STORE_GONE_TITLE,
+        first_run::unlock::ANOTHER_STORE_GONE_TEXT,
+        first_run::unlock::ANOTHER_STORE_GONE_CONFIRM,
+        first_run::unlock::ANOTHER_STORE_GONE_CANCEL,
+        first_run::unlock::ANOTHER_STORE_GONE_LINE,
     ] {
         assert!(
             !missing.contains(&key.id()),

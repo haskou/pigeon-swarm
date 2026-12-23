@@ -13,13 +13,13 @@
 //! two. Nothing is logged, answered or kept. The wipe does not run when the
 //! process ends first.
 //!
-//! Not built yet: the restore of an account from its recovery seed, which will
-//! hand its seed over here. Until then no code of the app makes a
-//! [`PastedSeedClear`], so no pasted seed is cleared.
+//! The account worker hands a seed over right after it was accepted
+//! (`backend/worker.rs`). [`for_this_system`] is the one place that decides
+//! whether the app does so at all.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pigeon_platform::pasted_secret::clear_if_still_held;
+use pigeon_platform::pasted_secret::{PastedClear, clear_if_still_held};
 use zeroize::Zeroizing;
 
 use super::own_thread::{Spawn, own_thread};
@@ -56,8 +56,19 @@ impl Shared {
     }
 }
 
-/// The system pasteboard for a pasted seed. The app makes none yet (see the
-/// module note); it will make one for the process.
+/// The pasteboard the restore hands an accepted seed to on this system, or `None`
+/// where the app leaves a pasted copy alone. The call and the words of the seed
+/// field both come from this one value
+/// ([`PastedCopy::of`](crate::port::pasted_seed::PastedCopy::of)).
+#[must_use]
+pub fn for_this_system() -> Option<Box<dyn PastedSeed>> {
+    match PastedClear::CURRENT {
+        PastedClear::Tried => Some(Box::new(PastedSeedClear::system())),
+        PastedClear::NotTried => None,
+    }
+}
+
+/// The system pasteboard for a pasted seed.
 pub struct PastedSeedClear {
     shared: Arc<Shared>,
 }

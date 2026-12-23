@@ -21,12 +21,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use pigeon_sdk::{AccountId, ContactCard, HandleError, InboxOutcome};
+use pigeon_sdk::{AccountId, HandleError, InboxOutcome};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::Instant;
 
 use super::super::connector;
 use super::account::Account;
+use super::calls::Contact;
 use super::inbox;
 use super::list::RESTARTS;
 use super::mapping::{InboxError, inbox_error};
@@ -63,16 +64,6 @@ pub(super) trait Outbox: Account {
 
 /// The contacts of one page and where the next one starts, if there is one.
 pub(super) type Page<C> = (Vec<AccountId>, Option<C>);
-
-/// Whom a resend goes to.
-pub(super) struct Contact {
-    /// The account of the contact.
-    pub(super) account: AccountId,
-    /// The card the contact issued itself, if the person pasted one.
-    pub(super) card: Option<ContactCard>,
-    /// The node of this account.
-    pub(super) node: String,
-}
 
 /// What a resend came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,7 +421,6 @@ async fn resend_to<A: Outbox>(
         let picked = session.due.pick(key)?;
         let contact = Contact {
             account: picked.account,
-            card: session.cards.get(&key).cloned(),
             node,
         };
         (picked, contact)

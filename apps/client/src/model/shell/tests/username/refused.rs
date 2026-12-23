@@ -145,16 +145,32 @@ fn another_name_gives_the_form_back_with_an_empty_name() {
 }
 
 #[test]
-fn close_gives_the_form_back_with_what_was_typed() {
-    let mut shell = first_refused(NodeFault::AccountCap, None);
-    moved(&mut shell, user(UserEvent::UsernameDismissed));
-    assert_eq!(
-        shell.username.edit,
-        NameEdit::Typing {
-            form: Some(form("sam", Findable::ByName)),
-            problem: None,
-        }
-    );
+fn close_gives_the_form_back_with_what_was_typed_and_sends_nothing() {
+    let mut refusals: Vec<(Shell, &str)> = [
+        NodeFault::NewerHeld,
+        NodeFault::NotAccepted,
+        NodeFault::AccountCap,
+        NodeFault::NodeLimit,
+        NodeFault::NetworkFull,
+        NodeFault::KeyFull,
+    ]
+    .map(|fault| (first_refused(fault, None), "sam"))
+    .into();
+    refusals.extend([true, false].map(|allowed| (halfway(allowed, "sam"), "ana")));
+    for (mut shell, typed) in refusals {
+        let why = shell.username.edit.clone();
+        assert!(matches!(why, NameEdit::Refused { .. }), "{why:?}");
+        let effect = moved(&mut shell, user(UserEvent::UsernameDismissed));
+        assert_eq!(effect, ShellEffect::None, "{why:?}");
+        assert_eq!(
+            shell.username.edit,
+            NameEdit::Typing {
+                form: Some(form(typed, Findable::ByName)),
+                problem: None,
+            },
+            "{why:?}"
+        );
+    }
 }
 
 #[test]

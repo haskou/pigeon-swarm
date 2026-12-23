@@ -26,6 +26,7 @@ mod payloads;
 mod profile;
 mod quit;
 mod render;
+mod requests;
 mod username;
 mod variants;
 mod wiring;

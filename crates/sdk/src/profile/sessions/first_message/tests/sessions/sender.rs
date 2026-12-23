@@ -64,9 +64,10 @@ fn sender_of(outcome: &InboxOutcome) -> Option<(AccountId, DeviceId)> {
         InboxOutcome::Message(_, sender) => {
             Some((*sender.account_id_crypto(), sender.device_id().to_crypto()))
         }
-        InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Control | InboxOutcome::Linking(_) => {
-            None
-        }
+        InboxOutcome::UnconfirmedMessage(_)
+        | InboxOutcome::MessageRequest { .. }
+        | InboxOutcome::Control
+        | InboxOutcome::Linking(_) => None,
     }
 }
 

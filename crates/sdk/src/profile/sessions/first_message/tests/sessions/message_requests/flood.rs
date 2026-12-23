@@ -3,7 +3,7 @@
 //! everything the profile kept for them; an accepted contact is never a victim; a victim that
 //! cannot be evicted is skipped.
 
-use pigeon_store::{contacts::load_tombstone, correspondents};
+use pigeon_store::contacts::load_tombstone;
 
 use super::*;
 
@@ -20,7 +20,7 @@ fn flood(bob: &Bob, count: usize) -> Vec<Sender> {
 }
 
 fn accept(bob: &Receiver, from: &Sender) {
-    correspondents::add_for_a_test(&bob.profile.database, &from.account_id()).unwrap();
+    bob.profile.accept_request_for_a_test(&from.account_id());
 }
 
 #[test]

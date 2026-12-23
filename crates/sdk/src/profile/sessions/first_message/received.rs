@@ -47,6 +47,10 @@ pub(crate) enum Received {
     /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
     /// section 2.10, R7 receive side).
     Unconfirmed(Zeroizing<Vec<u8>>),
+    /// The message made a message request of this account or brought a text to an open one. The
+    /// text is with the request, or was over its bound (`store/request_text.rs`), and does not
+    /// come out here.
+    Request(AccountId),
     /// A control message (grant-only): nothing to show.
     Control,
 }
@@ -58,6 +62,7 @@ impl std::fmt::Debug for Received {
         formatter.write_str(match self {
             Self::Message(..) => "Message(..)",
             Self::Unconfirmed(_) => "Unconfirmed(..)",
+            Self::Request(_) => "Request(..)",
             Self::Control => "Control",
         })
     }
@@ -69,6 +74,7 @@ impl Received {
     pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
             Self::Message(text, ..) | Self::Unconfirmed(text) => text,
+            Self::Request(_) => panic!("the text is with its request, read it there"),
             Self::Control => panic!("a message was expected, a control message arrived"),
         }
     }
@@ -80,7 +86,28 @@ impl Received {
     ) -> Option<&pigeon_crypto::identity_records::device_list::RemoteDevice> {
         match self {
             Self::Message(_, sender, _) => Some(sender.as_ref()),
-            Self::Unconfirmed(_) | Self::Control => None,
+            Self::Unconfirmed(_) | Self::Request(_) | Self::Control => None,
+        }
+    }
+}
+
+/// Where an opened message of a contact belongs, which decides what is handed out of it.
+pub(in crate::profile) enum Home {
+    /// The message request of its account: its commit made the request or handled its text.
+    Request,
+    /// The conversation with its account; the sender is confirmed when a list served in this open
+    /// names it.
+    Conversation(Option<ConfirmedSender<SpentListFetch>>),
+}
+
+impl Home {
+    /// The home of a message whose commit says `request`, sent by the device of `standing`: a list
+    /// of this open never takes a text out of its request.
+    pub(super) fn of(request: bool, standing: Option<ConfirmedSender<SpentListFetch>>) -> Self {
+        if request {
+            Self::Request
+        } else {
+            Self::Conversation(standing)
         }
     }
 }
@@ -145,16 +172,14 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
 
 impl Profile {
     /// Takes the grant out of `opened`, gives it to the gate (rows G1, G2) and
-    /// returns what is left to hand out: the sender only with `standing`
-    /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
-    /// the replies minted for the device the open bound: the answer token for
-    /// an intro-queue message (`from`), none for a control message whose grant
-    /// this device already held at its version ([`IntroAnswer::minted`]), and the
-    /// acknowledgement due for a text.
-    /// A message with a confirmed sender is also written to the history of its
-    /// conversation, here and nowhere else: the one place every contact message
-    /// passes after the ratchet step was stored, and no message of the own
-    /// account does.
+    /// returns what is left to hand out: the sender only with the standing of `home`
+    /// (`ListsFetched::confirm`), no text of a message request, the grant when the gate held it for
+    /// R3, and the replies minted for the device the open bound: the answer token for an
+    /// intro-queue message (`from`), none for a control message whose grant this device already
+    /// held at its version ([`IntroAnswer::minted`]), and the acknowledgement due for a text. A
+    /// message with a confirmed sender is also written to the history of its conversation, here and
+    /// nowhere else: the one place every contact message passes after the ratchet step was stored,
+    /// and no message of the own account does.
     ///
     /// The id of a text is added to the seen message ids of its sender with its
     /// history row (`sessions/owed_acks.rs`), before the grant is stored or
@@ -172,7 +197,7 @@ impl Profile {
         mut opened: OpenOutcome,
         source: &GrantSource<'_>,
         from: BlobSource,
-        standing: Option<ConfirmedSender<SpentListFetch>>,
+        home: Home,
     ) -> Result<(Received, Replies), ShownBefore> {
         let grant = opened.take_write_grant();
         // Read before the gate stores the grant: whether it brought anything new.
@@ -186,8 +211,11 @@ impl Profile {
         let entry = id
             .zip(sent_ms)
             .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms));
-        let (received, state) = match self.recorded(Received::of(opened, standing), entry.as_ref())
-        {
+        let received = match home {
+            Home::Request => Received::Request(*source.sender.account_id()),
+            Home::Conversation(standing) => Received::of(opened, standing),
+        };
+        let (received, state) = match self.recorded(received, entry.as_ref()) {
             Ok(recorded) => recorded,
             Err(found) => {
                 return Err(ShownBefore {
@@ -227,7 +255,9 @@ impl Profile {
     /// confirmed sender: the text is handed out whatever the write did, and a failed
     /// write rides beside it. The id of its text is added with the row, so a text whose row
     /// did not commit has no id and is not acknowledged; a text of a sender that is not
-    /// confirmed has no row and adds its id alone. The entry that held the id is the error.
+    /// confirmed has no row and adds its id alone. The commit of a message request wrote what there
+    /// is to write, and nobody is acknowledged before the user accepts. The entry that held the
+    /// id is the error.
     fn recorded(
         &self,
         received: Received,
@@ -249,7 +279,7 @@ impl Profile {
                     Ok((Received::Unconfirmed(text), state))
                 }
             },
-            Received::Control => Ok((Received::Control, IdState::Unnamed)),
+            stored @ (Received::Request(_) | Received::Control) => Ok((stored, IdState::Unnamed)),
         }
     }
 }

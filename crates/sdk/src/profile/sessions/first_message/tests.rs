@@ -476,7 +476,7 @@ fn a_first_message_opens_with_the_prekeys_the_profile_holds() {
     let first = bob.first_message_from(&alice, 0, b"hello bob");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"hello bob");
 }
@@ -492,7 +492,7 @@ fn a_device_with_id_two_receives_a_first_message_from_a_contact() {
     let first = bob.first_message_from(&alice, 0, b"hello device two");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"hello device two");
 }
@@ -506,7 +506,7 @@ fn a_device_with_id_two_spends_its_one_time_prekey_from_the_record_it_holds() {
 
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(
@@ -523,7 +523,7 @@ fn a_device_with_id_two_sends_a_first_message_that_a_contact_receives() {
     let first = bob.first_message_from(&alice, 0, b"from device two");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"from device two");
     let contact = bob.contact_of(&alice).unwrap();
@@ -542,7 +542,7 @@ fn a_device_with_id_two_receives_from_a_contact_that_is_also_device_two() {
     let first = bob.first_message_from(&alice, 0, b"two to two");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"two to two");
 }
@@ -557,7 +557,7 @@ fn the_spent_one_time_prekey_leaves_the_stored_record_and_the_others_stay() {
 
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(
@@ -573,11 +573,11 @@ fn a_spent_prekey_cannot_be_spent_again_after_a_restart() {
     let first = bob.first_message_from(&alice, 0, b"once");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     let restarted = bob.restarted();
-    let replay = restarted.inbox(clock()).open(&bob.device.account, &first);
+    let replay = restarted.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(matches!(
         replay,
@@ -593,13 +593,13 @@ fn a_second_sender_naming_the_spent_prekey_is_refused_in_the_run_and_after_a_res
     let from_alice = bob.first_message_from(&alice, 0, b"from alice");
     let from_carol = bob.first_message_from(&carol, 0, b"from carol");
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &from_alice).unwrap();
+    inbox.read(&bob.device.account, &from_alice).unwrap();
 
-    let same_run = inbox.open(&bob.device.account, &from_carol);
+    let same_run = inbox.read(&bob.device.account, &from_carol);
     let restarted = bob.restarted();
     let after_restart = restarted
         .inbox(clock())
-        .open(&bob.device.account, &from_carol);
+        .read(&bob.device.account, &from_carol);
 
     assert!(matches!(
         same_run,
@@ -628,7 +628,7 @@ fn a_prekey_another_handle_spends_before_the_commit_hands_out_no_plaintext() {
     let from_alice = bob.first_message_from(&alice, 0, b"from alice");
     let from_carol = bob.first_message_from(&carol, 0, b"from carol");
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &from_dave).unwrap();
+    inbox.read(&bob.device.account, &from_dave).unwrap();
     let other = bob.restarted();
     let other_account = other.account(&bob.seed).unwrap();
     let mut fired = false;
@@ -636,12 +636,12 @@ fn a_prekey_another_handle_spends_before_the_commit_hands_out_no_plaintext() {
         if !std::mem::replace(&mut fired, true) {
             other
                 .inbox(clock())
-                .open(&other_account, &from_alice)
+                .read(&other_account, &from_alice)
                 .unwrap();
         }
     });
 
-    let result = inbox.open(&bob.device.account, &from_carol);
+    let result = inbox.read(&bob.device.account, &from_carol);
 
     assert!(matches!(result, Err(ReceiveError::PrekeyAlreadySpent)));
     let published = bob.published_ids();
@@ -658,11 +658,11 @@ fn message_two_with_a_rewritten_wrapper_id_burns_no_other_prekey() {
     let second = alice.seal(&mut conversation, b"second");
     let rewritten = with_rewritten_prekey_id(&second, published[1]);
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &first).unwrap();
+    inbox.read(&bob.device.account, &first).unwrap();
     let held_after_first = sorted(bob.held_ids());
 
     // Message two is session-starting too: it binds again, as a held contact's.
-    let plaintext = inbox.open(&bob.device.account, &rewritten).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &rewritten).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"second");
     assert_eq!(sorted(bob.held_ids()), held_after_first);
@@ -678,7 +678,7 @@ fn a_fresh_first_message_with_a_rewritten_id_is_refused_and_burns_nothing() {
     let rewritten = with_rewritten_prekey_id(&first, published[1]);
     let mut inbox = bob.profile.inbox(clock());
 
-    let refused = inbox.open(&bob.device.account, &rewritten);
+    let refused = inbox.read(&bob.device.account, &rewritten);
 
     assert!(matches!(
         refused,
@@ -686,7 +686,7 @@ fn a_fresh_first_message_with_a_rewritten_id_is_refused_and_burns_nothing() {
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(published));
     assert!(bob.contact_of(&alice).is_none());
-    let opened = inbox.open(&bob.device.account, &first).unwrap();
+    let opened = inbox.read(&bob.device.account, &first).unwrap();
     assert_eq!(opened.as_slice(), b"first");
 }
 
@@ -702,17 +702,17 @@ fn a_blob_that_does_not_open_changes_no_record_and_keeps_other_sessions() {
     let last = garbled.len() - 1;
     garbled[last] ^= 0x01;
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &first).unwrap();
+    inbox.read(&bob.device.account, &first).unwrap();
     let held_after_first = sorted(bob.held_ids());
 
-    let refused = inbox.open(&bob.device.account, &garbled);
+    let refused = inbox.read(&bob.device.account, &garbled);
 
     assert!(matches!(refused, Err(ReceiveError::Core(_))));
     assert_eq!(sorted(bob.held_ids()), held_after_first);
     assert!(held_after_first.contains(&published[1]));
     assert!(bob.contact_of(&mallory).is_none());
     // Alice's session survived the garbage.
-    let opened = inbox.open(&bob.device.account, &second).unwrap();
+    let opened = inbox.read(&bob.device.account, &second).unwrap();
     assert_eq!(opened.as_slice(), b"second");
 }
 
@@ -743,7 +743,7 @@ fn a_profile_without_private_prekeys_refuses_a_first_message() {
     );
     let mut inbox = profile.inbox(clock());
 
-    let result = inbox.open(&account, &first);
+    let result = inbox.read(&account, &first);
 
     assert!(matches!(result, Err(ReceiveError::NoHeldPrekeys)));
 }
@@ -790,7 +790,7 @@ fn a_lost_swap_retries_from_the_record_that_won_and_loses_no_key() {
         }
     });
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"first");
     // The spent first one and the one the other handle removed are gone; the
@@ -809,7 +809,7 @@ fn a_swap_that_keeps_losing_hands_out_no_plaintext_and_keeps_the_prekey() {
     let mut inbox = bob.profile.inbox(clock());
     let _hook = set_before_swap(move || other_handle_removes_the_last_id(&other));
 
-    let result = inbox.open(&bob.device.account, &first);
+    let result = inbox.read(&bob.device.account, &first);
 
     assert!(matches!(result, Err(ReceiveError::Contended)));
     let held = bob.held_ids();
@@ -835,12 +835,12 @@ fn a_swap_lost_to_a_handle_that_spent_the_same_id_for_the_same_blob_hands_out_no
     let _hook = set_before_swap(move || {
         if !fired {
             fired = true;
-            let opened = winner.inbox(clock()).open(&winner_account, &winning_blob);
+            let opened = winner.inbox(clock()).read(&winner_account, &winning_blob);
             assert_eq!(opened.unwrap().as_slice(), b"first");
         }
     });
 
-    let result = inbox.open(&bob.device.account, &first);
+    let result = inbox.read(&bob.device.account, &first);
 
     // The retry starts from the record the winner wrote, in which the id is
     // gone, so the blob does not open: an error of the core, not a plaintext.
@@ -860,7 +860,7 @@ fn a_first_message_stores_its_sender_as_a_contact_from_the_records_it_carries() 
 
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     let contact = bob.contact_of(&alice).expect("stored with the message");
@@ -903,7 +903,7 @@ fn the_contact_and_the_spent_prekey_are_stored_together_before_the_plaintext_is_
     let plaintext = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(plaintext.as_slice(), b"hello");
@@ -921,10 +921,10 @@ fn a_prekey_message_from_a_held_contact_goes_through_the_binding_again() {
     let first = alice.seal(&mut conversation, b"first");
     let second = alice.seal(&mut conversation, b"second");
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &first).unwrap();
+    inbox.read(&bob.device.account, &first).unwrap();
     assert!(bob.contact_of(&alice).is_some());
 
-    let plaintext = inbox.open(&bob.device.account, &second).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &second).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"second");
 }
@@ -938,11 +938,11 @@ fn a_prekey_message_from_a_held_contact_with_a_binding_of_another_key_is_refused
     let impostor = sender("alice");
     let first = bob.first_message_from(&alice, 0, b"first");
     let mut inbox = bob.profile.inbox(clock());
-    inbox.open(&bob.device.account, &first).unwrap();
+    inbox.read(&bob.device.account, &first).unwrap();
     let held_ids = bob.held_ids();
     let from_impostor = bob.first_message_from(&impostor, 1, b"from the other key");
 
-    let refused = inbox.open(&bob.device.account, &from_impostor);
+    let refused = inbox.read(&bob.device.account, &from_impostor);
 
     // The impostor's records are a fork of the held ones (both signed for
     // version 1, other bytes): the message is refused before it binds. The
@@ -1001,7 +1001,7 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_
     let first = bob.first_message_from(&old_alice, 0, b"from the revoked holder");
     let mut inbox = bob.profile.inbox(clock());
 
-    let refused = inbox.open(&bob.device.account, &first);
+    let refused = inbox.read(&bob.device.account, &first);
 
     assert!(matches!(
         refused,
@@ -1047,7 +1047,7 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
     let first = bob.first_message_from(&alice, 0, b"from a stale view");
     let mut inbox = bob.profile.inbox(clock());
 
-    let plaintext = inbox.open(&bob.device.account, &first).unwrap();
+    let plaintext = inbox.read(&bob.device.account, &first).unwrap();
 
     assert_eq!(plaintext.as_slice(), b"from a stale view");
     // The held version 2 stayed; the stale list taught nothing.
@@ -1086,7 +1086,7 @@ fn a_sender_with_no_active_device_in_the_list_in_effect_is_refused() {
     let first = bob.first_message_from(&alice, 0, b"from a revoked device");
     let mut inbox = bob.profile.inbox(clock());
 
-    let refused = inbox.open(&bob.device.account, &first);
+    let refused = inbox.read(&bob.device.account, &first);
 
     assert!(matches!(refused, Err(ReceiveError::NoActiveHolder)));
     assert_eq!(sorted(bob.held_ids()), sorted(published));
@@ -1114,7 +1114,7 @@ fn another_handle_writing_the_contact_in_between_makes_the_open_decide_again() {
     let plaintext = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     // The second round read the contact the other handle wrote, found the same
@@ -1142,7 +1142,7 @@ fn a_blob_that_parses_as_neither_kind_of_message_is_refused_before_any_contact_i
     .encode();
     let mut inbox = bob.profile.inbox(clock());
 
-    let result = inbox.open(&bob.device.account, &envelope);
+    let result = inbox.read(&bob.device.account, &envelope);
 
     // A tag-2 message does not parse as a session message: the core refuses it
     // before any contact is looked up.
@@ -1157,7 +1157,7 @@ fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_messag
     let first = bob.first_message_from(&alice, 0, b"first");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
     let held_before = bob.contact_of(&alice).unwrap();
     // The account signed another list for the version Bob holds, in which the
@@ -1177,7 +1177,7 @@ fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_messag
     let refused = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &second);
+        .read(&bob.device.account, &second);
 
     assert!(matches!(
         refused,

@@ -54,11 +54,15 @@ pub enum IconName {
     Send,
     /// Three dots: a menu.
     More,
+    /// An open tray: the message requests.
+    Inbox,
+    /// A head and shoulders: a person with no name.
+    User,
 }
 
 impl IconName {
     /// Every icon, for a test that walks them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Alert,
         Self::Back,
         Self::Build,
@@ -80,6 +84,8 @@ impl IconName {
         Self::Retry,
         Self::Send,
         Self::More,
+        Self::Inbox,
+        Self::User,
     ];
 
     /// The path data of the icon.
@@ -125,6 +131,12 @@ impl IconName {
             }
             Self::Send => "M22 2 l-7 20-4-9-9-4 20-7zM22 2 11 13",
             Self::More => "M5 12h.01M12 12h.01M19 12h.01",
+            Self::Inbox => {
+                "M22 12h-6l-2 3h-4l-2-3H2 M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100z"
+            }
+            Self::User => {
+                "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z"
+            }
         }
     }
 }

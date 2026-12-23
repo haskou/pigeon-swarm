@@ -12,6 +12,7 @@ use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::size_class::SizeClass as SdkSizeClass;
+use pigeon_core::outbox::inbox_read::OwnMailboxes;
 use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -33,6 +34,7 @@ use crate::{
 use pigeon_crypto::error::DirectoryError;
 
 mod accept_gate;
+mod accepted_not_sent;
 mod base_key_lists;
 mod confirmation;
 mod contact_deletion;
@@ -62,8 +64,10 @@ mod pending;
 mod pending_accepted;
 mod pending_order;
 mod pending_scene;
+mod refused_ticket;
 mod request_ack;
 mod request_delete;
+mod request_texts;
 mod reseal;
 mod retention;
 mod revoked_receive;
@@ -320,8 +324,8 @@ fn public() -> NetworkId {
 }
 
 /// `party` opens `blob` with a fresh inbox: nothing is held in memory.
-fn open(party: &Party, blob: &[u8]) -> Result<Received, ReceiveError> {
-    party.profile.inbox(clock()).open(&party.account, blob)
+fn open(party: &Party, blob: &[u8]) -> Result<Read, ReceiveError> {
+    party.profile.inbox(clock()).read(&party.account, blob)
 }
 
 fn bundle_fetches(directory: &DirectoryClient<MemoryDirectory>) -> usize {
@@ -451,12 +455,12 @@ async fn an_established_message_opens_on_the_cached_inbox_without_reading_the_he
     assert!(starts_session(&warming));
     let mut inbox = bob.profile.inbox(clock());
     assert_eq!(
-        inbox.open(&bob.account, &warming).unwrap().as_slice(),
+        inbox.read(&bob.account, &warming).unwrap().as_slice(),
         b"builds the inbox"
     );
     bob.profile.database.delete("prekeys.private.v1").unwrap();
 
-    let opened = inbox.open(&bob.account, &established);
+    let opened = inbox.read(&bob.account, &established);
 
     assert_eq!(opened.unwrap().as_slice(), b"second");
 }
@@ -628,7 +632,7 @@ fn a_first_message_stores_its_session_with_the_contact_and_the_spent_prekey() {
 
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     let restarted = bob.restarted();
@@ -660,7 +664,7 @@ fn a_first_message_that_loses_the_prekey_swap_stores_no_session_and_no_contact()
     // round of the transaction loses it.
     let _hook = set_before_swap(move || other_handle_removes_the_last_id(&other));
 
-    let refused = inbox.open(&bob.device.account, &first);
+    let refused = inbox.read(&bob.device.account, &first);
 
     assert!(
         matches!(refused, Err(ReceiveError::Contended)),
@@ -696,7 +700,7 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
     let third = alice.seal(&mut conversation, b"third");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
     let other = bob.restarted();
     let (account, third_for_other) = (other.account(&bob.seed).unwrap(), third.clone());
@@ -708,7 +712,7 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
             // record and the commit of the second one.
             other
                 .inbox(clock())
-                .open(&account, &third_for_other)
+                .read(&account, &third_for_other)
                 .unwrap();
         }
     });
@@ -716,15 +720,15 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
     let opened = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &second)
+        .read(&bob.device.account, &second)
         .unwrap();
 
     assert_eq!(opened.as_slice(), b"second");
     let mut later = bob.profile.inbox(clock());
     // Both are consumed in the stored record: neither opens again. A commit that
     // had overwritten the other handle's step would let the third open twice.
-    assert!(later.open(&bob.device.account, &third).is_err());
-    assert!(later.open(&bob.device.account, &second).is_err());
+    assert!(later.read(&bob.device.account, &third).is_err());
+    assert!(later.read(&bob.device.account, &second).is_err());
 }
 
 /// `party` opens `blob` through the public reader of its mailbox, the linking

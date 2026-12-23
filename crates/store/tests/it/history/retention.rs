@@ -439,7 +439,7 @@ fn a_delete_after_a_prune_removes_every_row_the_counter_and_the_total_and_restar
 }
 
 #[test]
-fn the_counter_is_in_the_65_byte_form_and_the_total_in_the_17_byte_form_after_a_prune() {
+fn the_counter_is_in_the_81_byte_form_and_the_total_in_the_17_byte_form_after_a_prune() {
     let profile = Profile::new();
     let database = &profile.database;
     send(database, &account_a(), 150);
@@ -451,8 +451,8 @@ fn the_counter_is_in_the_65_byte_form_and_the_total_in_the_17_byte_form_after_a_
     let counter = value_of(&format!("history.v1.n.{hex}"));
     let total = value_of("history.v1.total");
 
-    assert_eq!(counter.len(), 65);
-    assert_eq!(counter[0], 0x02);
+    assert_eq!(counter.len(), 81);
+    assert_eq!(counter[0], 0x03);
     assert_eq!(counter[1..9], 50_u64.to_be_bytes(), "low");
     assert_eq!(counter[9..17], 150_u64.to_be_bytes(), "next");
     assert_eq!(
@@ -460,7 +460,9 @@ fn the_counter_is_in_the_65_byte_form_and_the_total_in_the_17_byte_form_after_a_
         149_u64.to_be_bytes(),
         "the time of the newest row, which the prune does not move"
     );
-    assert_eq!(counter[33..], *account_a().as_bytes(), "the account");
+    assert_eq!(counter[33..41], 50_u64.to_be_bytes(), "nothing read: low");
+    assert_eq!(counter[41..49], 0_u64.to_be_bytes(), "own messages only");
+    assert_eq!(counter[49..], *account_a().as_bytes(), "the account");
     assert_eq!(total.len(), 17);
     assert_eq!(total[0], 0x01);
     assert_eq!(total[1..9], 100_u64.to_be_bytes(), "the rows kept");

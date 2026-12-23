@@ -118,6 +118,7 @@ pub(super) type PartyInbox<'a> =
 
 /// The device of a party: its messenger over the recording connector, its receiver and its card.
 pub(super) struct Device<'a> {
+    pub(super) profile: &'a Profile,
     pub(super) messenger: Messenger<'a, Recording>,
     pub(super) inbox: PartyInbox<'a>,
     pub(super) card: ContactCard,
@@ -134,6 +135,7 @@ impl<'a> Device<'a> {
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {
+            profile: &party.profile,
             messenger,
             inbox,
             card,
@@ -160,6 +162,8 @@ impl<'a> Device<'a> {
             .accept(&mut self.inbox, to, &network())
             .await
             .unwrap()
+            .into_reply()
+            .unwrap()
     }
 
     /// The drain of the copies queued or awaiting for `to`, with the card that reaches it now.
@@ -175,7 +179,7 @@ impl<'a> Device<'a> {
     }
 
     pub(super) async fn next_message(&mut self) -> Vec<u8> {
-        support::text_of(&mut self.inbox).await
+        support::text_of(self.profile, &mut self.inbox).await
     }
 
     /// Waits until a control message was read.

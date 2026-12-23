@@ -24,6 +24,7 @@ use std::{
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
+    outbox::inbox_read::OwnMailboxes,
     payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
@@ -1060,7 +1061,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
     let copy = scene
         .bob
         .profile
-        .queue_head(&address)
+        .queue_head(&address, &OwnMailboxes::unread())
         .unwrap()
         .expect("the acknowledgement is queued for Alice's device");
     assert_eq!(

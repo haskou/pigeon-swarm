@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::Session;
+use super::{Session, message_request_ops::acceptance_error};
 use crate::{
     InboxOutcome, MessagingTarget, NetworkId, Receiver,
     error::{SdkError, TransportError},
@@ -18,7 +18,7 @@ use crate::{
         wire::Slot,
     },
     linking::ReplyEvent,
-    messenger::{Handout, SendReport},
+    messenger::{AcceptReport, Handout, SendReport},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
 
@@ -54,7 +54,7 @@ where
                 messenger.send(inbox, &target, &network, text.as_bytes()),
             )
             .await;
-        reply.conclude(driven);
+        reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
 
     pub(super) async fn accept(
@@ -63,7 +63,7 @@ where
         receiver: Slot<ReceiverId>,
         target: Slot<MessagingTarget>,
         network: Slot<NetworkId>,
-        mut reply: Reply<SendReport>,
+        mut reply: Reply<AcceptReport>,
     ) {
         let (messenger, target, network) =
             (self.messenger, target.into_inner(), network.into_inner());
@@ -75,7 +75,7 @@ where
             .interrupts
             .drive(mode, &mut reply, messenger.accept(inbox, &target, &network))
             .await;
-        reply.conclude(driven);
+        reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
 
     pub(super) async fn poll(

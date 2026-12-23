@@ -170,7 +170,7 @@ pub(super) fn pending(
     // Sent after every message the open chat shows.
     let after = match &shell.main {
         Main::Conversation(chat) => chat.lines.keys().next_back().copied(),
-        Main::Home | Main::Contact(_) => None,
+        Main::Home | Main::Contact(_) | Main::Requests(_) => None,
     };
     shell.pending.entry(key(1)).or_default().push(Pending {
         after,

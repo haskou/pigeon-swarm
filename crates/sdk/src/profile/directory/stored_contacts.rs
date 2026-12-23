@@ -28,6 +28,8 @@ use crate::{
 pub(in crate::profile) mod accept;
 mod kept_nodes;
 
+use self::accept::Accepted;
+
 /// The writes of a caller that go in the transaction of the contact they belong to, given that
 /// contact as the transaction leaves it.
 type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>, &StoredContact) -> Result<(), StoreError>;
@@ -304,6 +306,7 @@ impl Profile {
         answers: &[(&[u8], &[u8])],
     ) -> Result<StoredContact, SdkError> {
         self.add_contact_answered(account_id, answers, None, &|_, _| Ok(()))
+            .map(|accepted| accepted.contact)
     }
 
     /// As [`Profile::add_contact_from_answers`] for the account of an entry a username lookup
@@ -316,24 +319,26 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         username: &HandleName,
-    ) -> Result<StoredContact, SdkError> {
+    ) -> Result<Accepted, SdkError> {
         self.add_contact_answered(account_id, answers, Some(username), &|writes, _| {
             stored_kept_nodes::delete_in(writes, account_id)
         })
     }
 
-    /// The body of every add: the contact with what the answers taught of it, then its
-    /// correspondent record, its label and the writes of `also` in one transaction.
+    /// The body of every add: the contact with what the answers taught of it, whose active devices
+    /// then count as fetched in this open, then its correspondent record, the texts of its message
+    /// request, its label and the writes of `also` in one transaction.
     fn add_contact_answered(
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         username: Option<&HandleName>,
         also: TransactionWrites<'_>,
-    ) -> Result<StoredContact, SdkError> {
+    ) -> Result<Accepted, SdkError> {
         let basis = self
             .accept_answers_into_basis(Source::Served, account_id, answers)
             .map_err(|refused| self.refusal_of_records(account_id, refused))?;
+        self.record_fetched_devices(basis.contact());
         self.accept_on(basis, username, also)
     }
 

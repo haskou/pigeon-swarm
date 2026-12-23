@@ -15,13 +15,13 @@ use pigeon_crypto::mothers::{self, Account};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
-use super::counter::Counter;
+use super::counter::{Counter, Tallies};
 use super::*;
 use crate::database::Transaction;
 use crate::test_fixture::real_keys;
 
 /// The proof type of the sender token in these tests: one address.
-struct Proof(SessionRecordAddress);
+pub(super) struct Proof(SessionRecordAddress);
 
 impl From<Proof> for SessionRecordAddress {
     fn from(proof: Proof) -> Self {
@@ -57,7 +57,7 @@ fn device_of(account: &Account) -> RemoteDevice {
 
 /// The token of a message that `account` sent and a list served in this open
 /// confirmed.
-fn confirmed(account: &Account) -> ConfirmedSender<Proof> {
+pub(super) fn confirmed(account: &Account) -> ConfirmedSender<Proof> {
     let device = device_of(account);
     let lists = ListsFetched::default();
     lists.record(Proof(SessionRecordAddress::of(&device).unwrap()));
@@ -126,10 +126,18 @@ fn tally(rows: u64, value_bytes: u64) -> Vec<u8> {
     total::encode(Usage::new(rows, value_bytes)).to_vec()
 }
 
-/// The value of the counter of `account` for the rows `low..next` and `value_bytes` value bytes,
-/// the newest of them written at the time the `send` helper uses.
+/// The value of the counter of `account` for the sent rows `low..next` and `value_bytes` value
+/// bytes, none of them read, the newest written at the time the `send` helper uses.
 fn counter_of(account: &AccountId, low: u64, next: u64, value_bytes: u64) -> Vec<u8> {
-    Counter::checked(low, next, value_bytes, 1_000, *account.as_bytes())
+    let tallies = Tallies {
+        low,
+        next,
+        value_bytes,
+        last_ms: 1_000,
+        read: low,
+        unread: 0,
+    };
+    Counter::checked(tallies, *account.as_bytes())
         .unwrap()
         .encode()
         .to_vec()
@@ -714,7 +722,12 @@ fn a_malformed_total_refuses_a_write_a_pre_check_and_a_usage_and_writes_nothing(
 
         assert_eq!(send(database, &account, "hello"), Err(malformed()));
         assert_eq!(
-            room(database, &defaults(), account.as_bytes(), 5),
+            room(
+                database,
+                &defaults(),
+                account.as_bytes(),
+                Usage::new(1, sent_bytes(5))
+            ),
             Err(malformed())
         );
         assert_eq!(usage(database, &account), Err(malformed()));
@@ -795,7 +808,12 @@ fn the_pre_check_and_the_usage_read_and_write_nothing_even_when_the_total_is_mis
     let before = snapshot(database);
 
     assert_eq!(
-        room(database, &defaults(), account.as_bytes(), 5),
+        room(
+            database,
+            &defaults(),
+            account.as_bytes(),
+            Usage::new(1, sent_bytes(5))
+        ),
         Ok(Room::Fits)
     );
     assert_eq!(
@@ -823,11 +841,21 @@ fn the_pre_check_gives_the_verdict_of_the_write_for_the_text_it_is_asked_about()
     let bounds = small_bounds();
 
     assert_eq!(
-        room(database, &bounds, account.as_bytes(), 5),
+        room(
+            database,
+            &bounds,
+            account.as_bytes(),
+            Usage::new(1, sent_bytes(5))
+        ),
         Ok(Room::Fits)
     );
     assert_eq!(
-        room(database, &bounds, account.as_bytes(), 6),
+        room(
+            database,
+            &bounds,
+            account.as_bytes(),
+            Usage::new(1, sent_bytes(6))
+        ),
         Ok(Room::Full(Scope::Conversation))
     );
 }
@@ -848,4 +876,5 @@ fn the_page_types_name_no_debug_display_or_clone() {
 
 mod conversations;
 mod open_cost;
+mod read_place;
 mod rows;

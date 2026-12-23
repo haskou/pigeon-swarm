@@ -1,31 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The head records of the message requests (ADR 0014 section 2.6.2, ADR 0021 section 2.7): a
+//! The records of the message requests (ADR 0014 section 2.6.2, ADR 0021 section 2.7): a
 //! contact written by a first message of an account with no correspondent record. The family is
 //! reserved (`RESERVED_PREFIX`): the generic writers and deleters refuse it. Layout and canonical
 //! form: `codec.rs` and `names.rs`.
 //!
 //! An account holds a correspondent record or a head, never both: adding a correspondent removes
-//! its head (`correspondents.rs`) and keeps its list of seen base keys, which belongs to the
-//! account and not to the request (`seen_base_keys.rs`). The absence rule: a contact with neither a
-//! correspondent record nor a head is not counted and gets its head at its next first-message
-//! commit, with that commit's clock; no migration. The count of requests is the number of head
-//! names, one name range, at most the cap of `pigeon_core::message_requests`.
+//! its head (`correspondents.rs`), refuses while a text of the request is left, and keeps its list
+//! of seen base keys, which belongs to the account and not to the request (`seen_base_keys.rs`).
+//! The absence rule: a contact with neither a correspondent record nor a head is not counted and
+//! gets its head at its next first-message commit, with that commit's clock; no migration. The
+//! count of requests is the number of head names, one name range, at most the cap of
+//! `pigeon_core::message_requests`.
 //!
 //! The rules that decide (the room, the victim, the limits) are `pigeon_core::message_requests`;
 //! the removal of an evicted request is `evict.rs`, which takes the token of that module. The
 //! seen base keys of a request go only with an eviction, the rows its list names; a delete of the
 //! contact removes the list and keeps them (`contact_removal.rs`). The setting that refuses the
-//! first messages of strangers is a record of the family too, and no head: `setting.rs`.
+//! first messages of strangers is a record of the family too, and no head: `setting.rs`. The texts
+//! of a request are in `texts.rs`, and their move into the chat history when the user accepts the
+//! request in `accept.rs`.
 
+mod accept;
 mod codec;
 mod evict;
 mod listing;
 mod names;
 mod remove;
 mod setting;
+mod texts;
 
 use pigeon_core::message_requests::{AccountBytes, HeadRead};
 
+pub use self::accept::{move_texts_in, room};
 pub use self::codec::{HEAD_LEN, RequestHead};
 pub use self::evict::evict_in;
 pub use self::listing::{ListedRequest, RequestListing, listing_in, open_accounts_in};
@@ -36,6 +42,8 @@ pub use self::setting::{
     receive_refuses_strangers, receive_refuses_strangers_in, refuses_strangers,
     set_refuses_strangers_in,
 };
+pub use self::texts::{ArrivedText, RequestText, RequestTexts, keep_text_in, texts};
+pub(crate) use self::texts::{has_texts_in, remove_texts_in};
 use crate::database::{RawRecords, Transaction};
 use crate::error::{MessageRequestError, StoreError};
 
@@ -58,6 +66,20 @@ pub fn head_in(
         .get(&names::head(account))?
         .map(|stored| RequestHead::decode(&stored))
         .transpose()
+}
+
+/// Whether `account` has a request, asked by the name of its head, which is not read: a request
+/// with a damaged head is one too.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn has_head_in(
+    transaction: &Transaction<'_>,
+    account: &AccountBytes,
+) -> Result<bool, StoreError> {
+    let name = names::head(account);
+    Ok(transaction.names_with_prefix(&name)?.contains(&name))
 }
 
 /// Writes the head of the request of `account`: first seen at `first_seen` (unix seconds, the

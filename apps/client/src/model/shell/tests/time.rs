@@ -4,7 +4,7 @@
 
 use pigeon_platform::utc_offset::UtcOffset;
 
-use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
+use crate::model::shell::time::{Received, RowDay, clock, day_line, day_number, received, row_day};
 use crate::test_probes::english;
 use crate::text::arguments::Date;
 use crate::text::shell::time as keys;
@@ -256,5 +256,36 @@ fn the_widest_offsets_move_the_clock_by_whole_hours() {
     assert_eq!(
         said_clock(NOV_12_2026 + 12 * 60 * MINUTE, zone(-12 * 60)),
         "00:00"
+    );
+}
+
+#[test]
+fn a_request_was_received_today_yesterday_or_on_its_day() {
+    let noon = NOV_12_2026 + 12 * 60 * MINUTE;
+    let seen = |at| received(at, UTC, Some(day_number(noon, UTC)));
+    assert_eq!(seen(NOV_12_2026), Received::Today(clock(NOV_12_2026, UTC)));
+    let last_night = NOV_12_2026 - MINUTE;
+    assert_eq!(
+        seen(last_night),
+        Received::Yesterday(clock(last_night, UTC))
+    );
+    for other in [NOV_12_2026 - 25 * 60 * MINUTE, noon + 24 * 60 * MINUTE] {
+        assert_eq!(seen(other), Received::On(day_line(other, UTC)));
+    }
+}
+
+#[test]
+fn the_day_of_a_request_is_the_day_of_the_zone_it_is_read_in() {
+    // 23:30 UTC on the 11th is the 12th two hours east.
+    let seen = NOV_12_2026 - 30 * MINUTE;
+    let now = NOV_12_2026 + 60 * MINUTE;
+    let east = zone(120);
+    assert_eq!(
+        received(seen, east, Some(day_number(now, east))),
+        Received::Today(clock(seen, east))
+    );
+    assert_eq!(
+        received(seen, UTC, Some(day_number(now, UTC))),
+        Received::Yesterday(clock(seen, UTC))
     );
 }

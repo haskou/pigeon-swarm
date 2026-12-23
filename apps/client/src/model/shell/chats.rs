@@ -236,7 +236,7 @@ impl Shell {
         let open = match &self.main {
             Main::Contact(details) => Some(details.account),
             Main::Conversation(chat) => Some(chat.with),
-            Main::Home => None,
+            Main::Home | Main::Requests(_) => None,
         };
         if let Some(account) = open.filter(|account| !self.holds(*account)) {
             let whole = self.contacts.more.is_none() && self.chats.more.is_none();

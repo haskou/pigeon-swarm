@@ -395,7 +395,7 @@ fn contact_list_rows() -> Vec<Row> {
     )]
 }
 
-/// The commands of the message requests: a read, two deletes and the setting that refuses
+/// The commands of the message requests: two reads, two deletes and the setting that refuses
 /// strangers, each one store call or transaction on the owner thread with no await and no node, so
 /// nothing could cut them.
 fn message_request_rows(account: &AccountId) -> Vec<Row> {
@@ -405,6 +405,14 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
             Command::MessageRequests {
                 cursor: Slot::new(None),
                 size: Slot::new(MessageRequestPageSize::new(1).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "MessageRequestTexts",
+            Command::MessageRequestTexts {
+                account: Slot::new(*account),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -442,7 +450,7 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
     ]
 }
 
-/// The commands of the local history: two reads and one delete, each a short store call.
+/// The commands of the local history: reads, a mark and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
@@ -461,6 +469,15 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
                 cursor: Slot::new(None),
                 size: Slot::new(ConversationListPageSize::default()),
                 preview: Slot::new(PreviewLength::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "MarkConversationRead",
+            Command::MarkConversationRead {
+                account: Slot::new(*account),
+                place: Slot::new(super::read_place::a_place()),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -755,7 +772,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 68, "one row per command");
+    assert_eq!(table.len(), 70, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

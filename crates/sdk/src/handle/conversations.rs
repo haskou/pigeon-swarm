@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The list of conversations through the owned handle: one row for each contact with a history,
-//! newest first, each with the time and a preview of its newest message and, when that message is
-//! the user's own, where it is delivered (ADR 0028 sections 2.9 and 2.10, "Conversation list").
+//! newest first, each with the local name and the trust state of the contact, the number of unread
+//! messages, the time and a preview of the newest message and, when that message is the user's
+//! own, where it is delivered (ADR 0028 sections 2.9 and 2.10, "Conversation list").
 //!
 //! A page holds the contact graph of the user and a part of the text of each conversation, so it
 //! is classed secret: no `Debug`, `Display`, `Clone` or `Serialize`, and the preview is wiped on
@@ -21,7 +22,7 @@ use zeroize::Zeroizing;
 use super::{
     ConversationListPageSize, Handle, HandleError, HistoryDirection, PreviewLength,
     command::Command,
-    contact_list::{Revision, Revisions},
+    contact_list::{ContactTrustState, Revision, Revisions},
     wire::Slot,
 };
 use crate::{error::SdkError, identifiers::AccountId, messenger::RowDelivery};
@@ -53,6 +54,9 @@ impl ConversationListCursor {
 /// of the user and holds a part of a message.
 pub struct ConversationRow {
     account_id: AccountId,
+    local_name: Option<String>,
+    trust: Option<ContactTrustState>,
+    unread: u64,
     time_ms: u64,
     direction: HistoryDirection,
     preview: Zeroizing<Vec<u8>>,
@@ -65,6 +69,30 @@ impl ConversationRow {
     #[must_use]
     pub const fn account_id(&self) -> AccountId {
         self.account_id
+    }
+
+    /// The name the user gave the contact, as [`Handle::contact_local_name`] reads it; `None`
+    /// when the user gave none and when the stored name does not read back.
+    #[must_use]
+    pub fn local_name(&self) -> Option<&str> {
+        self.local_name.as_deref()
+    }
+
+    /// The trust state of the contact, read from its trust record when the page was made: no key
+    /// and no signature is checked. `None` when the record does not read back: show no claim then,
+    /// neither that the contact is verified nor that it is not.
+    #[must_use]
+    pub const fn trust(&self) -> Option<ContactTrustState> {
+        self.trust
+    }
+
+    /// The number of messages of the contact after the place up to which the user read the
+    /// conversation ([`Handle::mark_conversation_read`]). It has no upper limit, and the messages
+    /// the user sent are not in it. Neither is a text that was handed out but not stored because
+    /// the history was full.
+    #[must_use]
+    pub const fn unread(&self) -> u64 {
+        self.unread
     }
 
     /// The local time the newest message was written at, in milliseconds since 1970: the time the
@@ -167,11 +195,17 @@ impl ConversationRow {
     /// here, wiped, and only the preview leaves.
     fn of(stored: StoredRow, preview: PreviewLength) -> Self {
         let (account_id, time_ms) = (AccountId::from_crypto(*stored.account()), stored.last_ms());
+        let local_name = stored.local_name().map(|name| name.as_str().to_owned());
+        let trust = stored.trust().map(ContactTrustState::of_read);
+        let unread = stored.unread();
         let (newest, delivery) = stored.into_newest_and_delivery();
         let text = newest.text();
         let kept = cut_preview(text, preview);
         Self {
             account_id,
+            local_name,
+            trust,
+            unread,
             time_ms,
             direction: HistoryDirection::of(newest.direction()),
             cut: kept.len() < text.len(),
@@ -241,9 +275,10 @@ impl Handle {
     /// the first row when there is none. A history with no conversation is an empty page with no
     /// cursor.
     ///
-    /// **A row** is the contact, the time and the direction of its newest message, the start of
-    /// its text (at most `preview` bytes, cut at a character boundary) and, when that message is
-    /// the user's own, where its copies are ([`ConversationRow::delivery`], the answer of
+    /// **A row** is the contact with its local name and its trust state, the number of unread
+    /// messages, the time and the direction of its newest message, the start of its text (at most
+    /// `preview` bytes, cut at a character boundary) and, when that message is the user's own,
+    /// where its copies are ([`ConversationRow::delivery`], the answer of
     /// [`Handle::delivery_of_rows`] for that one message; no older message is read). The accounts
     /// of the open message requests are not in the list: they have a list of their own
     /// ([`Handle::message_requests`]) and join this one when accepted. A conversation has a row
@@ -259,10 +294,11 @@ impl Handle {
     /// refused with [`HandleError::ConversationListChanged`] and gives no row: read from the first
     /// page again. It asks no node. Cost: one range read of the counters and one of the heads of
     /// the open requests, then, for each row of the page (at most 16), the correspondent record,
-    /// the contact and the newest message and, for an own newest message, its pointer; one walk of
-    /// the names of the outbox serves the whole page and reads no value of a queued copy. The
-    /// measured cost, with the open and a send, and what it leaves out (contacts with long key
-    /// lists) are in ADR 0028 section 2.10, "Cost of the conversation list".
+    /// the contact, its local name, its trust record and the newest message and, for an own newest
+    /// message, its pointer. The number of unread messages is in the counter. One walk of the
+    /// names of the outbox serves the whole page and reads no value of a queued copy. The measured
+    /// cost, with the open and a send, and what it leaves out (contacts with long key lists) are in
+    /// ADR 0028 section 2.10, "Cost of the conversation list".
     ///
     /// # Errors
     /// The future gives [`HandleError::ConversationListChanged`] for a stale cursor,

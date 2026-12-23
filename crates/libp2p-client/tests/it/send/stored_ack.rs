@@ -44,7 +44,9 @@ async fn read_confirmed(
         {
             InboxOutcome::Control => {}
             InboxOutcome::Message(text, sender) => return (text.to_vec(), sender.history_error()),
-            InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Linking(_) => {
+            InboxOutcome::UnconfirmedMessage(_)
+            | InboxOutcome::MessageRequest { .. }
+            | InboxOutcome::Linking(_) => {
                 panic!("a message of a confirmed sender was expected")
             }
         }

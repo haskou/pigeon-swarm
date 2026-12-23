@@ -55,10 +55,11 @@ fn the_value_is_built_in_a_buffer_of_exactly_its_size() {
 fn a_value_reads_back_to_its_direction_time_id_and_text() {
     for direction in [Direction::Sent, Direction::Received] {
         let value = encode(direction, u64::MAX, &id(4), "text \u{1f426}".as_bytes()).unwrap();
-        let message = decode(value).unwrap();
+        let message = decode(7, value).unwrap();
         assert_eq!(message.direction(), direction);
         assert_eq!(message.time_ms(), u64::MAX);
         assert_eq!(message.id(), id(4));
+        assert_eq!(message.place(), MessagePlace::new(7, id(4)));
         assert_eq!(message.text(), "text \u{1f426}".as_bytes());
     }
 }
@@ -68,7 +69,7 @@ fn the_largest_text_is_written_and_read_and_one_more_byte_is_refused() {
     let text = vec![b'x'; MAX_TEXT_BYTES];
     let value = encode(Direction::Sent, 1, &id(1), &text).unwrap();
     assert_eq!(value.len(), HEADER_LEN + MAX_TEXT_BYTES);
-    assert_eq!(decode(value).unwrap().text(), text.as_slice());
+    assert_eq!(decode(0, value).unwrap().text(), text.as_slice());
 
     let over = vec![b'x'; MAX_TEXT_BYTES + 1];
     assert_eq!(
@@ -78,7 +79,7 @@ fn the_largest_text_is_written_and_read_and_one_more_byte_is_refused() {
     let mut stored_over = vec![0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 1];
     stored_over.extend_from_slice(&[1; 16]);
     stored_over.extend_from_slice(&over);
-    assert_eq!(decode(stored(&stored_over)).err(), Some(malformed()));
+    assert_eq!(decode(0, stored(&stored_over)).err(), Some(malformed()));
 }
 
 #[test]
@@ -124,7 +125,7 @@ fn the_reader_refuses_every_value_the_writer_would_not_write() {
         ("not utf8", with(header(0x03, 0x01), &[0xc3, 0x28])),
     ];
     for (name, value) in refused {
-        assert_eq!(decode(value).err(), Some(malformed()), "{name}");
+        assert_eq!(decode(0, value).err(), Some(malformed()), "{name}");
     }
 }
 
@@ -135,5 +136,5 @@ fn a_row_of_the_older_layout_with_a_valid_text_is_never_read_as_the_new_one() {
     let mut old = vec![0x01, 0x01];
     old.extend_from_slice(&7_u64.to_be_bytes());
     old.extend_from_slice(&[b'a'; 40]);
-    assert_eq!(decode(stored(&old)).err(), Some(malformed()));
+    assert_eq!(decode(0, stored(&old)).err(), Some(malformed()));
 }

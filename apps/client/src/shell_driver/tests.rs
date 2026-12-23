@@ -602,3 +602,57 @@ fn a_node_is_reached_with_the_one_the_account_keeps_beside_it() {
     );
     assert_eq!(chat.calls(), []);
 }
+
+#[test]
+fn each_call_on_the_requests_goes_to_the_port_once_and_comes_back_with_its_operation() {
+    use crate::port::chat::{AcceptFault, RequestDeleteFault};
+    use crate::port::doubles::chat::{request, request_list};
+    let line = request(11, Some("Marta"), 5);
+    let (op, with, request) = (Op::new(6), key(11), line.key());
+    let list = request_list(vec![line]);
+    for (effect, call, answer) in [
+        (
+            ShellEffect::LoadRequests { op },
+            ChatCall::Requests,
+            PortAnswer::RequestsLoaded {
+                op,
+                answer: Ok(list.clone()),
+            },
+        ),
+        (
+            ShellEffect::AcceptRequest { op, request },
+            ChatCall::AcceptRequest(request),
+            PortAnswer::RequestAccepted {
+                op,
+                with,
+                answer: Err(AcceptFault::Busy),
+            },
+        ),
+        (
+            ShellEffect::DeleteRequest { op, request },
+            ChatCall::DeleteRequest(request),
+            PortAnswer::RequestDeleted {
+                op,
+                with,
+                answer: Err(RequestDeleteFault::Store),
+            },
+        ),
+        (
+            ShellEffect::DeleteAllRequests { op },
+            ChatCall::DeleteAllRequests,
+            PortAnswer::AllRequestsDeleted { op, answer: Ok(2) },
+        ),
+    ] {
+        let double = Rc::new(ChatDouble::opened());
+        double.rewrite(|script| {
+            script.requests = Ok(list.clone());
+            script.accept = Err(AcceptFault::Busy);
+            script.delete_request = Err(RequestDeleteFault::Store);
+            script.delete_requests = Ok(2);
+        });
+        let seen = RefCell::new(Vec::new());
+        block_on(run(scripted(&seen, vec![]), port(&double), nodes(), effect));
+        assert_eq!(double.calls(), [call]);
+        assert_eq!(seen.into_inner(), [ShellEvent::Port(answer)]);
+    }
+}

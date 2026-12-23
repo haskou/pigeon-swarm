@@ -39,6 +39,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::message;
 use crate::support::networks::network;
 use crate::support::{
     self,
@@ -338,6 +339,8 @@ impl<'profile> Device<'profile> {
             .accept(&mut self.inbox, to, &network())
             .await
             .unwrap()
+            .into_reply()
+            .unwrap()
     }
 
     /// One poll of the receiver, not waiting.
@@ -355,10 +358,7 @@ impl<'profile> Device<'profile> {
                 .unwrap();
             match outcome {
                 InboxOutcome::Control => {}
-                InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
-                    return text.to_vec();
-                }
-                InboxOutcome::Linking(_) => panic!("the linking took a message"),
+                other => return message(self.party.profile(), other).to_vec(),
             }
         }
     }

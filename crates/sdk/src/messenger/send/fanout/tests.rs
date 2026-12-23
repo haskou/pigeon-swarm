@@ -59,9 +59,9 @@ async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
         .unwrap()
 }
 
-/// Whether the first device of `correspondent` opens `blob` as a control
-/// message: the message of the fan-out has no text.
-async fn opens_as_control(correspondent: &Correspondent, blob: &[u8]) -> bool {
+/// Whether the first device of `correspondent` opens `blob` as a message with no text: a
+/// message request that holds none, as the correspondent never accepted the account.
+async fn opens_with_no_text(correspondent: &Correspondent, blob: &[u8]) -> bool {
     let handle = correspondent.profile.device_account().unwrap();
     let outcome = correspondent
         .profile
@@ -69,5 +69,12 @@ async fn opens_as_control(correspondent: &Correspondent, blob: &[u8]) -> bool {
         .open_or_link(&handle, blob)
         .await
         .unwrap();
-    matches!(outcome, InboxOutcome::Control)
+    let InboxOutcome::MessageRequest { account } = outcome else {
+        return false;
+    };
+    let kept = correspondent
+        .profile
+        .message_request_texts(&account)
+        .unwrap();
+    kept.texts().is_empty() && !kept.text_not_kept()
 }

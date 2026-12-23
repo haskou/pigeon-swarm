@@ -25,7 +25,7 @@ fn every_icon_has_path_data_of_its_own() {
         assert!(seen.insert(path), "{name:?} repeats a path");
     }
     assert_eq!(seen.len(), IconName::ALL.len());
-    assert_eq!(seen.len(), 21);
+    assert_eq!(seen.len(), 23);
 }
 
 #[test]
@@ -57,6 +57,14 @@ fn the_icons_of_the_shell_are_the_paths_of_the_design() {
     assert_eq!(
         IconName::Globe.path(),
         "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+    );
+    assert_eq!(
+        IconName::Inbox.path(),
+        "M22 12h-6l-2 3h-4l-2-3H2 M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100z"
+    );
+    assert_eq!(
+        IconName::User.path(),
+        "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z"
     );
     assert_eq!(
         IconName::Link.path(),

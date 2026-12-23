@@ -122,7 +122,19 @@ pub fn admit(
     profile: Usage,
     value_len: u64,
 ) -> Room {
-    let charge = row_charge(value_len);
+    admit_rows(settings, conversation, profile, Usage::new(1, value_len))
+}
+
+/// Whether the rows `added` fit together, as [`admit`] asks it for one: the texts of a message
+/// request that go into the history at once, with the reply that follows them.
+#[must_use]
+pub fn admit_rows(
+    settings: &HistorySettings,
+    conversation: Usage,
+    profile: Usage,
+    added: Usage,
+) -> Room {
+    let charge = added.charged();
     if conversation.charged().saturating_add(charge) > settings.conversation_bytes() {
         Room::Full(Scope::Conversation)
     } else if profile.charged().saturating_add(charge) > settings.profile_bytes() {

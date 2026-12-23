@@ -31,6 +31,9 @@
 //! - The quit stops the loop by aborting its task. A read that is cut, by the
 //!   quit or by a command, parks its message in the library, and the next read
 //!   gives it first; nothing is lost.
+//! - A message this device cannot name, and one with no text, may be a new
+//!   message request: the UI is told to read the list again, by an event that
+//!   names no account.
 //! - A message of the own account, named for a linked device, gives no event:
 //!   it is no contact.
 //! - No line is logged, and no text of an error is read.
@@ -364,8 +367,18 @@ pub(super) async fn deliver<A: Account>(
         InboxOutcome::UnconfirmedMessage(text) => {
             (None, text_of(&text).map(|text| ChatEvent::Unnamed { text }))
         }
-        // A grant-only message, or a blob of a linking: nothing to show.
-        InboxOutcome::Control | InboxOutcome::Linking(_) => {
+        // The library keeps the text with the request. Nothing is announced:
+        // the list is read again.
+        InboxOutcome::MessageRequest { .. } => (None, Some(ChatEvent::RequestsChanged)),
+        // A grant-only message has nothing to show; its sender may be one the
+        // person has not accepted yet.
+        InboxOutcome::Control => {
+            heard(shared, None);
+            shared.borrow().emit(ChatEvent::RequestsChanged);
+            return;
+        }
+        // A blob of a linking: nothing to show.
+        InboxOutcome::Linking(_) => {
             heard(shared, None);
             return;
         }

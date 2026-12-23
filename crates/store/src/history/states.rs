@@ -139,7 +139,7 @@ fn copies_of_row(reader: &impl RawRecords, id: &RowId) -> CopiesOfRow {
     Ok(copies_the_row_holds(
         &pointer,
         id,
-        (&place, &record::decode(value)?),
+        (&place, &record::decode(place.1, value)?),
     ))
 }
 

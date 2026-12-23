@@ -620,10 +620,18 @@ async fn a_message_request_sender_makes_no_receive_fetch() {
 
     let outcomes = read(&alice, vec![later], &lists).await;
 
+    let bob_id = crate::identifiers::AccountId::from_crypto(bob.account_id());
     assert!(
-        is_unnamed(&outcomes[0], b"a later message"),
+        matches!(&outcomes[0], InboxOutcome::MessageRequest { account } if *account == bob_id),
         "Bob is no accepted correspondent"
     );
+    let kept = alice.profile.message_request_texts(&bob_id).unwrap();
+    let texts: Vec<_> = kept
+        .texts()
+        .iter()
+        .map(crate::messenger::MessageRequestText::text)
+        .collect();
+    assert_eq!(texts, [&b"a first message"[..], b"a later message"]);
     assert_eq!(lists.asked(), 0);
 }
 
@@ -706,7 +714,7 @@ async fn the_deferred_open_leaves_ratchet_history_and_seen_ids_unchanged() {
     let seen = seen_names(&alice);
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let deferred = asking.open(&alice.account, &message);
+    let deferred = asking.read(&alice.account, &message);
 
     assert!(
         matches!(deferred, Err(ReceiveError::ContactListDue)),
@@ -741,7 +749,7 @@ async fn the_deferred_open_leaves_ratchet_history_and_seen_ids_unchanged() {
         .learn_contact_list(&mut bob.served, &bob_id)
         .await
         .unwrap();
-    let opened = asking.open(&alice.account, &message).unwrap();
+    let opened = asking.read(&alice.account, &message).unwrap();
     assert_eq!(opened.confirmed_sender(), Some(&bob.remote()));
     assert_ne!(
         alice.row_for(&bob).unwrap(),
@@ -759,7 +767,7 @@ async fn a_copy_of_a_text_shown_before_is_refused_as_shown_and_waits_for_no_list
     alice.restart();
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
     assert!(matches!(
-        asking.open(&alice.account, &copy),
+        asking.read(&alice.account, &copy),
         Err(ReceiveError::ContactListDue)
     ));
     assert!(
@@ -767,13 +775,13 @@ async fn a_copy_of_a_text_shown_before_is_refused_as_shown_and_waits_for_no_list
             .profile
             .try_first_receive_list_fetch(&bob.account_id())
     );
-    let shown = asking.open(&alice.account, &copy).unwrap();
+    let shown = asking.read(&alice.account, &copy).unwrap();
     assert!(is_unconfirmed_with(&shown, b"twice"));
     drop(asking);
     alice.restart();
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let second = asking.open(&alice.account, &again);
+    let second = asking.read(&alice.account, &again);
 
     assert!(
         matches!(second, Err(ReceiveError::AlreadyShown)),
@@ -796,7 +804,7 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
     let before = stored(&alice);
     let mut asking = alice.profile.inbox(clock()).asking_for_contact_lists();
 
-    let deferred = asking.open(&alice.account, &first);
+    let deferred = asking.read(&alice.account, &first);
 
     assert!(
         matches!(deferred, Err(ReceiveError::ContactListDue)),
@@ -812,7 +820,7 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
             .profile
             .try_first_receive_list_fetch(&bob.account_id())
     );
-    let opened = asking.open(&alice.account, &first).unwrap();
+    let opened = asking.read(&alice.account, &first).unwrap();
     assert!(
         is_unconfirmed_with(&opened, b"first"),
         "no list was fetched, so no sender"

@@ -8,7 +8,7 @@ use std::io;
 use pigeon_sdk::handle::{
     FullHandleError, HandleNameError, PublicationState, TypedSafetyNumberError,
 };
-use pigeon_sdk::profile::username::UsernameError;
+use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
     ContactCardError, ContactTrust, ContactTrustState, HandleError,
     error::{SdkError, TransportError, TrustError},
@@ -119,6 +119,7 @@ fn a_list_that_changed_under_a_read_has_its_own_fault() {
     for error in [
         HandleError::ContactListChanged,
         HandleError::ConversationListChanged,
+        HandleError::MessageRequestsChanged,
     ] {
         assert_eq!(list_fault(&error), ListFault::Changed);
     }
@@ -274,6 +275,34 @@ fn records_that_do_not_check_the_own_account_and_a_removed_device_have_their_add
     ];
     for (error, fault) in rows {
         assert_eq!(add_fault(&HandleError::Sdk(error)), fault);
+    }
+}
+
+#[test]
+fn an_add_refused_for_the_request_or_the_full_history_has_a_fault_of_its_own() {
+    let history = |error| HandleError::Sdk(SdkError::HistoryWrite(error));
+    let rows = [
+        (
+            HandleError::MessageRequestDamaged,
+            AddFault::RequestUnreadable,
+        ),
+        (
+            history(HistoryWriteError::ConversationFull),
+            AddFault::HistoryFull,
+        ),
+        (
+            history(HistoryWriteError::ProfileFull),
+            AddFault::HistoryFull,
+        ),
+        // A write that failed for another reason is no full history.
+        (history(HistoryWriteError::Damaged), AddFault::Unclassified),
+        (
+            history(HistoryWriteError::Unavailable),
+            AddFault::Unclassified,
+        ),
+    ];
+    for (error, fault) in rows {
+        assert_eq!(add_fault(&error), fault, "{error:?}");
     }
 }
 

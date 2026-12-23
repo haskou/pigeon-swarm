@@ -9,7 +9,7 @@ use pigeon_proto::directory::RecordKind;
 use super::{
     SEED_B, SEED_C, SEED_D, Scene, in_16_kib_bucket,
     mesh::Answer,
-    opens_as_control, run,
+    opens_with_no_text, run,
     scene::{NAMED_NODE, one_node_roles, two_node_roles},
 };
 use crate::error::SdkError;
@@ -58,14 +58,14 @@ async fn every_carried_correspondent_device_gets_exactly_one_grant_only_intro_an
 }
 
 #[tokio::test]
-async fn the_correspondent_device_opens_the_message_as_a_control_message() {
+async fn the_correspondent_device_opens_the_message_as_a_request_with_no_text() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     run(&scene).await;
     let correspondent = &scene.correspondents[0];
 
     let blob = scene.mesh.intro_blob_for(correspondent.bytes(), 1).unwrap();
 
-    assert!(opens_as_control(correspondent, &blob).await);
+    assert!(opens_with_no_text(correspondent, &blob).await);
 }
 
 #[tokio::test]

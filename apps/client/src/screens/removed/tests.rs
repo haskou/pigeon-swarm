@@ -182,7 +182,7 @@ const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
 /// Every state of the screens, by name.
 fn every_state() -> Vec<(&'static str, Run)> {
     let requests = ChatScript {
-        requests: StoredRequests::Perhaps,
+        stored_requests: StoredRequests::Perhaps,
         ..with_chats()
     };
     let more = ChatScript {
@@ -415,7 +415,7 @@ fn stored_requests_are_named_only_when_there_may_be_some() {
         (StoredRequests::Perhaps, true),
     ] {
         let html = Run::reading(ChatScript {
-            requests,
+            stored_requests: requests,
             ..with_chats()
         })
         .html();

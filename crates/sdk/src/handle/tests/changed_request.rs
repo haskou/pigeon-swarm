@@ -5,7 +5,8 @@
 //! and then each of the three goes on. The profile, its records and the mark are the real ones.
 //! The directory double serves the records of the account and no key bundle, so an accept or a send
 //! that goes on ends at the bundle; the delivery is tested against the real node
-//! (`tests/it/send/identity_change.rs` of `pigeon-libp2p-client`).
+//! (`tests/it/send/identity_change.rs` of `pigeon-libp2p-client`). A request whose texts do not
+//! read back is refused by the same three, and its deletion is the way out.
 
 use pigeon_crypto::mothers;
 use pigeon_proto::directory::RecordKind;
@@ -80,6 +81,84 @@ fn wrong(digits: &str) -> TypedSafetyNumber {
     let (head, last) = digits.split_at(digits.len() - 1);
     let last = if last == "0" { '1' } else { '0' };
     TypedSafetyNumber::new(&format!("{head}{last}")).unwrap()
+}
+
+#[tokio::test]
+async fn a_damaged_request_is_refused_by_name_and_stays_until_it_is_deleted() {
+    for action in [Action::Accept, Action::FirstSend, Action::Add] {
+        Box::pin(within(async move {
+            let mut asked = None;
+            let home = home_with(|profile| {
+                let bob = requested(profile, mothers::provisioning_b(), FIRST_SEEN);
+                assert!(profile.keep_request_text_for_a_test(
+                    &bob.account_id(),
+                    (1, b"hello"),
+                    true
+                ));
+                profile.damage_request_text_for_a_test(&bob.account_id());
+                let held = profile.contact_crypto(&bob.account_id()).unwrap().unwrap();
+                asked = Some((
+                    bob,
+                    held.identity_doc_bytes().to_vec(),
+                    held.device_list_bytes().to_vec(),
+                ));
+            });
+            let (bob, doc, list) = asked.unwrap();
+            let (handle, script) = running(&home).await;
+            script.serve_names();
+            let account = *bob.account_id().as_bytes();
+            script.names.serve(account, RecordKind::IdentityDoc, doc);
+            script.names.serve(account, RecordKind::DeviceList, list);
+            let receiver = within(handle.publish_inbox(&network(b"public"), &split_roles()))
+                .await
+                .unwrap();
+
+            let refused = action.run(&handle, receiver, &bob).await;
+
+            assert!(
+                matches!(refused, Err(HandleError::MessageRequestDamaged)),
+                "{action:?}: {refused:?}"
+            );
+            assert_eq!(requests_and_contacts(&handle).await, (1, 0), "{action:?}");
+            within(handle.delete_message_request(&of(&bob)))
+                .await
+                .unwrap();
+            assert_eq!(requests_and_contacts(&handle).await, (0, 0), "{action:?}");
+        }))
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_with_a_damaged_head_can_be_deleted_and_leaves_every_other_request_alone() {
+    within(async {
+        let mut asked = None;
+        let home = home_with(|profile| {
+            let damaged = requested(profile, mothers::provisioning_b(), FIRST_SEEN);
+            let other = requested(profile, mothers::provisioning_c(), FIRST_SEEN);
+            for peer in [&damaged, &other] {
+                let account = peer.account_id();
+                assert!(profile.keep_request_text_for_a_test(&account, (1, b"hello"), true));
+            }
+            profile.damage_request_head_for_a_test(&damaged.account_id());
+            asked = Some((of(&damaged), of(&other)));
+        });
+        let (damaged, other) = asked.unwrap();
+        let (handle, _script) = running(&home).await;
+
+        assert_eq!(requests_and_contacts(&handle).await, (1, 0));
+        let texts = handle.message_request_texts(&other).await.unwrap();
+        assert_eq!(texts.texts().len(), 1);
+        let shown = handle.message_request_texts(&damaged).await;
+        assert!(matches!(shown, Err(HandleError::MessageRequestDamaged)));
+
+        handle.delete_message_request(&damaged).await.unwrap();
+
+        let gone = handle.message_request_texts(&damaged).await;
+        assert!(matches!(gone, Err(HandleError::NoMessageRequest)));
+        assert_eq!(requests_and_contacts(&handle).await, (1, 0));
+    })
+    .await;
 }
 
 #[tokio::test]

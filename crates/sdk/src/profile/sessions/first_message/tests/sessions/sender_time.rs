@@ -24,7 +24,7 @@ pub(super) fn open_and_read_times(
     party
         .profile
         .inbox(clock())
-        .open_handing(&party.account, sealed, source)
+        .read_handing(&party.account, sealed, source)
         .unwrap();
     seen.borrow().clone()
 }

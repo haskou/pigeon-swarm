@@ -194,17 +194,17 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
         "the served list is adopted as served"
     );
     let received = open(&trio.one, &first).unwrap();
-    assert!(matches!(received, Received::Control));
+    assert!(matches!(*received, Received::Control));
     // The state is established in both directions.
     let reply = sibling_send(&trio.one, &mut trio.three).await.unwrap();
     assert!(matches!(
-        open(&trio.three, &reply).unwrap(),
+        *open(&trio.three, &reply).unwrap(),
         Received::Control
     ));
     let established = sibling_send(&trio.three, &mut trio.one).await.unwrap();
     assert!(!starts_session(&established), "an established message");
     assert!(matches!(
-        open(&trio.one, &established).unwrap(),
+        *open(&trio.one, &established).unwrap(),
         Received::Control
     ));
 }

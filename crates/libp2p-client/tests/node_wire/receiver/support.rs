@@ -152,6 +152,8 @@ where
             .accept(&mut self.inbox, to, &network())
             .await
             .unwrap()
+            .into_reply()
+            .unwrap()
     }
 
     /// The next message, skipping control messages, and the confirm that tells
@@ -166,7 +168,7 @@ where
             {
                 InboxOutcome::Control => {}
                 other => {
-                    let text = message(other).to_vec();
+                    let text = message(&self.contact.profile, other).to_vec();
                     self.inbox.confirm_delivered().await.unwrap();
                     return text;
                 }
@@ -192,7 +194,7 @@ where
     /// One poll, which must return an outcome that is a message.
     pub async fn polled_message(&mut self) -> Vec<u8> {
         let outcome = self.inbox.poll().await.unwrap().expect("a message");
-        message(outcome).to_vec()
+        message(&self.contact.profile, outcome).to_vec()
     }
 }
 

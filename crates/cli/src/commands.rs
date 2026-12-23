@@ -44,6 +44,7 @@ pub use linking::{approve_link, link_device};
 mod messaging;
 mod node_id;
 mod recheck;
+mod request_texts;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, resend, send};
 pub use node_id::node_id;
@@ -632,6 +633,7 @@ mod tests {
             &args,
             profile,
             &mut output,
+            &mut Vec::new(),
         ));
         (outcome, String::from_utf8(output).unwrap())
     }

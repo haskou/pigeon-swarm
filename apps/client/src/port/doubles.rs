@@ -20,6 +20,18 @@ use crate::port::first_run::{
 };
 use crate::secret::SecretText;
 
+/// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
+/// names only those variants, so the list cannot fall behind the enum.
+macro_rules! every_variant {
+    ($seen:vis $list:ident: $ty:ty = [$($variant:path),+ $(,)?]) => {
+        $seen const $list: &[$ty] = &[$($variant),+];
+        const _: fn($ty) = |value| match value {
+            $($variant => {}),+
+        };
+    };
+}
+pub(crate) use every_variant;
+
 pub(crate) mod chat;
 
 /// The group asked back at place `number`, from 1 to 16.

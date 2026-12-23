@@ -73,11 +73,11 @@ async fn the_new_device_wrote_first() -> Linked {
 
 /// `bob` opens `blob` with a fresh inbox, the way the receiver does, and gets
 /// the grant it held back.
-fn opens_holding(bob: &Party, sealed: &[u8]) -> (Received, Option<HeldGrant>) {
+fn opens_holding(bob: &Party, sealed: &[u8]) -> (Read, Option<HeldGrant>) {
     let (received, held) = bob
         .profile
         .inbox(clock())
-        .open_from(&bob.account, sealed, BlobSource::Mailbox)
+        .read_from(&bob.account, sealed, BlobSource::Mailbox)
         .unwrap();
     let held = held.map(|held| match held {
         Held::Correspondent(held) => held,

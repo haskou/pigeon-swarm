@@ -11,7 +11,9 @@
 //!   sealed again for the intro node of the card, the new copy replacing the `Put` copy under the
 //!   same message id.
 
-use pigeon_core::outbox::{attempt::Attempt as CopyAttempt, state::DropReason, state::Trigger};
+use pigeon_core::outbox::{
+    attempt::Attempt as CopyAttempt, inbox_read::OwnMailboxes, state::DropReason, state::Trigger,
+};
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
@@ -67,12 +69,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         inbox: &Receiver<'profile, C::Own, C::Outbound>,
         device: &RemoteDevice,
         network: &NetworkId,
+        mailboxes: &OwnMailboxes,
     ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
         // One address holds at most `per_device` copies, so more ends than that mean a head that
         // did not leave the queue: stop instead of ending it for ever.
         for _ in 0..self.profile.outbox_settings().per_device() {
-            let Some(copy) = self.profile.queue_head(&address)? else {
+            let Some(copy) = self.profile.queue_head(&address, mailboxes)? else {
                 break;
             };
             if !matches!(copy.attempt(), CopyAttempt::Control)

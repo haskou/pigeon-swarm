@@ -125,7 +125,7 @@ fn gone(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let shows_it = match &next.main {
         Main::Contact(details) => details.account == with,
         Main::Conversation(chat) => chat.with == with,
-        Main::Home => false,
+        Main::Home | Main::Requests(_) => false,
     };
     if shows_it {
         next.main = Main::Home;

@@ -53,13 +53,15 @@ impl Add {
                 let nodes: Vec<String> = answers.iter().map(|_| NODE.to_owned()).take(1).collect();
                 profile
                     .add_contact_from_card_answers(&account, answers, &nodes)
-                    .map(|(contact, _)| contact)
+                    .map(|(accepted, _)| accepted.contact)
             }
-            Self::Entry => profile.add_contact_from_entry_answers(
-                &account,
-                answers,
-                &HandleName::normalize("alice.a").unwrap(),
-            ),
+            Self::Entry => profile
+                .add_contact_from_entry_answers(
+                    &account,
+                    answers,
+                    &HandleName::normalize("alice.a").unwrap(),
+                )
+                .map(|accepted| accepted.contact),
             Self::Plain => profile.add_contact_from_answers(&account, answers),
         }
     }
@@ -137,7 +139,7 @@ fn an_add_with_one_honest_and_one_conflicting_answer_leaves_the_contact_and_its_
                     &answers,
                     &[NODE.to_owned(), OTHER_NODE.to_owned()],
                 )
-                .map(|(contact, _)| contact),
+                .map(|(accepted, _)| accepted.contact),
             Add::Entry | Add::Plain => add.of(&profile, &alice, &answers),
         };
 
@@ -406,4 +408,146 @@ fn an_accepted_entry_labels_the_contact_that_a_card_added_and_deletes_its_kept_n
             .unwrap()
             .is_stored()
     );
+}
+
+// The texts of a message request, which an add accepts with the account.
+
+/// `person` wrote first: the profile holds the contact, the open request and `texts`, each with
+/// whether the held list names the device that sent it.
+fn requested(profile: &Profile, person: &Person, texts: &[(&str, bool)]) -> (Vec<u8>, Vec<u8>) {
+    let (doc, list) = signed_records(person, 1, 1);
+    let account = person.account_id();
+    profile
+        .accept_contact_crypto(&account, &doc, &list)
+        .unwrap();
+    profile
+        .write_request_head_for_a_test(&account, 100)
+        .unwrap();
+    for (time_ms, (text, listed)) in (1..).zip(texts) {
+        assert!(profile.keep_request_text_for_a_test(
+            &account,
+            (time_ms, text.as_bytes()),
+            *listed
+        ));
+    }
+    (doc, list)
+}
+
+/// The chat with `person`, oldest first, and the texts that wait in the open request.
+fn chat_and_waiting(profile: &Profile, person: &Person) -> (Vec<String>, usize) {
+    let page = profile
+        .history_page(&person.account_id(), None, 100)
+        .unwrap();
+    let chat = page
+        .messages()
+        .iter()
+        .rev()
+        .map(|message| String::from_utf8(message.text().to_vec()).unwrap())
+        .collect();
+    let account = crate::identifiers::AccountId::from_crypto(person.account_id());
+    let waiting = profile.message_request_texts(&account);
+    (chat, waiting.map_or(0, |texts| texts.texts().len()))
+}
+
+#[test]
+fn every_add_moves_the_texts_of_the_request_and_deletes_the_one_of_an_unlisted_device() {
+    for add in ADDS {
+        let (_disk, profile) = Disk::new();
+        let alice = alice();
+        let texts = [("one", true), ("a thief", false), ("two", true)];
+        let (doc, list) = requested(&profile, &alice, &texts);
+        assert_eq!(chat_and_waiting(&profile, &alice), (Vec::new(), 3));
+
+        add.of(&profile, &alice, &[(&doc, &list)]).unwrap();
+
+        let moved = vec!["one".to_owned(), "two".to_owned()];
+        assert_eq!(chat_and_waiting(&profile, &alice), (moved, 0), "{add:?}");
+        assert!(accepted(&profile, &alice), "{add:?}");
+    }
+}
+
+#[test]
+fn an_add_answers_how_many_texts_it_deleted_only_when_it_ended_a_request() {
+    let (_disk, profile) = Disk::new();
+    let alice = alice();
+    let (doc, list) = requested(&profile, &alice, &[("a thief", false)]);
+    let label = HandleName::normalize("alice.a").unwrap();
+    let ended = || {
+        profile
+            .add_contact_from_entry_answers(&alice.account_id(), &[(&doc, &list)], &label)
+            .unwrap()
+            .ended_request
+    };
+
+    assert_eq!([ended(), ended()], [Some(1), None]);
+}
+
+#[test]
+fn an_add_of_an_account_marked_changed_moves_no_text() {
+    for add in ADDS {
+        let (_disk, profile) = Disk::new();
+        let alice = alice();
+        let (doc, list) = requested(&profile, &alice, &[("one", true)]);
+        marks(&profile, &alice, &list);
+
+        let added = add.of(&profile, &alice, &[(&doc, &list)]);
+
+        assert_eq!(added.err(), Some(SdkError::ChangedIdentityNotAccepted));
+        assert_eq!(chat_and_waiting(&profile, &alice), (Vec::new(), 1));
+    }
+}
+
+/// The last write of the transaction fails after the texts were moved: nothing of it stays.
+#[test]
+fn a_failure_after_the_move_rolls_the_texts_back_into_the_request() {
+    let (_disk, profile) = Disk::new();
+    let alice = alice();
+    let (_, list) = requested(&profile, &alice, &[("one", true), ("two", true)]);
+    let contact = held(&profile, &alice);
+    assert_eq!(contact.device_list_bytes(), list.as_slice());
+    profile.note_lists_fetched_for_a_test(&contact);
+    let basis = || profile.read_contact(&alice.account_id()).unwrap().unwrap();
+
+    let failed = profile.accept_on(basis(), None, &|_, _| Err(StoreError::BackendFault(None)));
+
+    assert_eq!(
+        failed.err(),
+        Some(SdkError::Store(StoreCause(StoreError::BackendFault(None))))
+    );
+    assert_eq!(chat_and_waiting(&profile, &alice), (Vec::new(), 2));
+    assert!(!accepted(&profile, &alice));
+    // The control: the same acceptance with no failure moves them.
+    profile.accept_on(basis(), None, &|_, _| Ok(())).unwrap();
+    assert_eq!(chat_and_waiting(&profile, &alice).0.len(), 2);
+}
+
+#[test]
+fn a_request_with_a_damaged_head_and_sound_texts_is_accepted_with_its_texts() {
+    for add in ADDS {
+        let (_disk, profile) = Disk::new();
+        let alice = alice();
+        let (doc, list) = requested(&profile, &alice, &[("one", true), ("a thief", false)]);
+        profile.damage_request_head_for_a_test(&alice.account_id());
+
+        let added = add.of(&profile, &alice, &[(&doc, &list)]);
+
+        assert!(added.is_ok(), "{add:?}: {:?}", added.err());
+        let moved = vec!["one".to_owned()];
+        assert_eq!(chat_and_waiting(&profile, &alice), (moved, 0), "{add:?}");
+        assert!(accepted(&profile, &alice), "{add:?}");
+    }
+}
+
+#[test]
+fn an_acceptance_that_ends_a_request_with_a_damaged_head_counts_its_deleted_texts() {
+    let (_disk, profile) = Disk::new();
+    let alice = alice();
+    requested(&profile, &alice, &[("a thief", false)]);
+    profile.damage_request_head_for_a_test(&alice.account_id());
+    profile.note_lists_fetched_for_a_test(&held(&profile, &alice));
+    let basis = profile.read_contact(&alice.account_id()).unwrap().unwrap();
+
+    let ended = profile.accept_on(basis, None, &|_, _| Ok(())).unwrap();
+
+    assert_eq!(ended.ended_request, Some(1));
 }

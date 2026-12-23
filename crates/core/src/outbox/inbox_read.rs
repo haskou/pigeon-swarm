@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The inbox comes first (ADR 0021 section 2.6.2): a copy a node took is sealed again, or ended
 //! because nothing acknowledged it, only after every own mailbox was read to empty, for its
-//! acknowledgement may wait there. The same holds for the age limit of a copy that was sealed again
-//! and still waits to go out ([`queued_age`]): a node took its first copy. This module is the one
-//! place of that rule, pure: the caller reads the mailbox and passes in what the reads showed.
+//! acknowledgement may wait there. The same holds for a copy that was sealed again and still waits
+//! to go out, before it is sent and at its age limit ([`queued_age`]): a node took its first copy.
+//! This module is the one place of that rule, pure: the caller reads the mailbox and passes in what
+//! the reads showed.
 //!
 //! The mailbox of the network that is drained is read at the moment of the verdict
 //! ([`OwnMailboxes::looked`]). Every other own mailbox needs an empty read that began at or after
@@ -78,20 +79,22 @@ pub fn waits_for_inbox(
     }
 }
 
-/// What the age limit does to a queued copy.
+/// What the age limit and the reads of the own mailboxes let a queued copy do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueuedAge {
     /// The copy is under its age limit and may be sent.
     Within,
     /// The copy is past its age limit and ends as failed.
     Ends,
-    /// The copy is past its age limit and is not sent any more, but it keeps its state: a node took
-    /// its first copy, whose acknowledgement may wait in an own mailbox.
+    /// The copy keeps its state and is not sent: a node took its first copy, whose acknowledgement
+    /// may wait in an own mailbox.
     WaitsForInbox,
 }
 
-/// What the age limit does at `now` to a queued copy of `kind` whose text dates from
-/// `enqueued_at` (unix seconds), with what is known of the own mailboxes.
+/// What a queued copy of `kind` whose text dates from `enqueued_at` (unix seconds) may do at `now`,
+/// with what is known of the own mailboxes. A copy of the re-sealed round needs every one of them
+/// read to empty, to be sent as well as to end: below its age limit since the time the first copy
+/// of the text could be due, at the limit since the limit.
 #[must_use]
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn queued_age(
@@ -101,15 +104,17 @@ pub fn queued_age(
     now: u64,
     mailboxes: &OwnMailboxes,
 ) -> QueuedAge {
-    if !settings.is_expired(enqueued_at, now) {
-        return QueuedAge::Within;
-    }
+    let (allowed, due_after) = if settings.is_expired(enqueued_at, now) {
+        (QueuedAge::Ends, settings.max_age())
+    } else {
+        (QueuedAge::Within, settings.reseal_wait())
+    };
     match kind {
-        CopyKind::Control | CopyKind::Message(Round::First) => QueuedAge::Ends,
+        CopyKind::Control | CopyKind::Message(Round::First) => allowed,
         CopyKind::Message(Round::Reseal) => {
-            let due_at = enqueued_at.saturating_add(settings.max_age().as_secs());
+            let due_at = enqueued_at.saturating_add(due_after.as_secs());
             if read_to_empty(settings, due_at, now, mailboxes) {
-                QueuedAge::Ends
+                allowed
             } else {
                 QueuedAge::WaitsForInbox
             }

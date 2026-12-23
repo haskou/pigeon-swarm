@@ -422,7 +422,7 @@ fn count(text: &str, wanted: char) -> usize {
 /// attribute; it holds none of the planted markup; and it holds the payload in
 /// escaped form, so the text is shown and not dropped.
 pub(crate) fn assert_slot_shows_text(draw: impl Fn(&str) -> String) {
-    assert_payloads_shown(draw, |payload| payload);
+    assert_payloads_shown(draw, str::to_owned);
 }
 
 /// Like [`assert_slot_shows_text`] for a slot that holds a name: a name is
@@ -432,15 +432,21 @@ pub(crate) fn assert_slot_shows_text(draw: impl Fn(&str) -> String) {
 pub(crate) fn assert_name_shows_text(draw: impl Fn(&str) -> String) {
     assert_payloads_shown(draw, |payload| {
         if payload == PAYLOADS[PAYLOADS.len() - 1] {
-            "plain detnalp text"
+            "plain detnalp text".to_owned()
         } else {
-            payload
+            payload.to_owned()
         }
     });
 }
 
-/// The check of both: `shown` is the text the slot must show for a payload.
-fn assert_payloads_shown(draw: impl Fn(&str) -> String, shown: impl Fn(&str) -> &str) {
+/// Like [`assert_name_shows_text`] for the name of a stranger, which is drawn
+/// cut to its limit.
+pub(crate) fn assert_stranger_name_shows_text(draw: impl Fn(&str) -> String) {
+    assert_payloads_shown(draw, crate::text::names::cut_name);
+}
+
+/// The check of all three: `shown` is the text the slot must show for a payload.
+fn assert_payloads_shown(draw: impl Fn(&str) -> String, shown: impl Fn(&str) -> String) {
     let plain = draw("plain");
     for payload in PAYLOADS {
         let html = draw(payload);
@@ -458,7 +464,7 @@ fn assert_payloads_shown(draw: impl Fn(&str) -> String, shown: impl Fn(&str) -> 
             );
         }
         assert!(
-            html.contains(&escaped(shown(payload))),
+            html.contains(&escaped(&shown(payload))),
             "the payload {payload:?} is not shown as text in {html}"
         );
     }

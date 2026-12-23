@@ -91,7 +91,6 @@ pub mod not_built {
         SETTINGS_PAGES = "shell-not-built-settings-pages";
         PREVIEWS = "shell-not-built-previews";
         UNREADABLE_RESET = "shell-not-built-unreadable-reset";
-        REQUESTS = "shell-not-built-requests";
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
         BLOCK = "shell-not-built-block";
@@ -153,6 +152,10 @@ pub mod add {
         ADD_DEVICE_REMOVED_TITLE = "shell-add-device-removed-title";
         ADD_STORE_TITLE = "shell-add-store-title";
         ADD_STORE_TEXT = "shell-add-store-text";
+        ADD_REQUEST_TITLE = "shell-add-request-title";
+        ADD_REQUEST_TEXT = "shell-add-request-text";
+        ADD_HISTORY_TITLE = "shell-add-history-title";
+        ADD_HISTORY_TEXT = "shell-add-history-text";
         ADD_UNCLASSIFIED_TITLE = "shell-add-unclassified-title";
         YOUR_CARD = "shell-add-your-card";
         CARD_LOADING = "shell-add-card-loading";

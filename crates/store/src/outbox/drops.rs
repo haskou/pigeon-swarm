@@ -211,9 +211,10 @@ pub fn drop_every_copy_in(
 pub struct ExpiredCopies {
     /// The copies that ended as `Failed(Expired)`.
     pub ended: usize,
-    /// The copies past the limit that keep their state until the own mailboxes were read to empty.
+    /// The copies of the re-sealed round, under the limit or past it, that keep their state and are
+    /// not sent until the own mailboxes were read to empty.
     pub waiting_for_inbox: usize,
-    /// The copies under the limit: the ones a node may be asked to take.
+    /// The copies under the limit that wait for no read: the ones a node may be asked to take.
     pub sendable: usize,
 }
 
@@ -228,10 +229,11 @@ impl ExpiredCopies {
 
 /// Ends as `Failed(Expired)` every queued copy of every device of `account`
 /// that is past the age limit at `now`, in the caller's transaction, whatever
-/// the address holds today. A copy of the re-sealed round ends only when `mailboxes` proves that
-/// no acknowledgement of its first copy waits ([`queued_age`]); else it stays and is counted. It
-/// reads at most one account's share of the queue (`per_account` rows) and needs no node. A name or
-/// value that is not canonical is not counted and is left for the reader of its address to delete.
+/// the address holds today. A copy of the re-sealed round ends, and counts as one to send, only
+/// when `mailboxes` proves that no acknowledgement of its first copy waits ([`queued_age`]); else
+/// it stays and is counted. It reads at most one account's share of the queue (`per_account` rows)
+/// and needs no node. A name or value that is not canonical is not counted and is left for the
+/// reader of its address to delete.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.

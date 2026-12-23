@@ -57,6 +57,7 @@ pub struct AddedContact {
     safety_number: SafetyNumber,
     trust: ContactTrust,
     kept_nodes: KeptNodesChange,
+    request_texts_deleted: usize,
 }
 
 impl AddedContact {
@@ -86,6 +87,14 @@ impl AddedContact {
     #[must_use]
     pub const fn kept_nodes(&self) -> KeptNodesChange {
         self.kept_nodes
+    }
+
+    /// How many texts of the message request of this account the add deleted
+    /// ([`SendReport::request_texts_deleted`](crate::messenger::SendReport::request_texts_deleted)).
+    /// The other texts of the request are in the chat history.
+    #[must_use]
+    pub const fn request_texts_deleted(&self) -> usize {
+        self.request_texts_deleted
     }
 }
 
@@ -122,6 +131,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// and that is no accepted correspondent yet, also when another handle stored the mark while
     /// the nodes were asked: the contact and its mark stay, and nothing else is stored;
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
+    /// [`SdkError::HistoryWrite`] when the chat history has no room for the texts of the message
+    /// request of the account (no node is asked, and the request is as it was);
     /// [`SdkError::Store`] when the profile cannot write or its trust record of
     /// the contact is malformed; [`SdkError::Crypto`]
     /// when the number cannot be derived.
@@ -160,6 +171,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ) -> Result<AddedContact, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
         self.profile.refuse_stored_change(claimed)?;
+        self.profile.check_history_room(claimed, None)?;
         let nodes = CardNodes::of(addresses)?;
         let (account_id, answers) = self.answers_of_intro_nodes(claimed, &nodes).await?;
         let served: Vec<(&[u8], &[u8])> = answers
@@ -171,21 +183,22 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 )
             })
             .collect();
-        let (contact, kept_nodes) = if let Some(username) = username {
-            let contact =
+        let (accepted, kept_nodes) = if let Some(username) = username {
+            let accepted =
                 self.profile
                     .add_contact_from_entry_answers(&account_id, &served, username)?;
-            (contact, KeptNodesChange::None)
+            (accepted, KeptNodesChange::None)
         } else {
             let answered: Vec<String> = answers
                 .iter()
                 .map(|answer| answer.address.clone())
                 .collect();
-            let (contact, written) =
+            let (accepted, written) =
                 self.profile
                     .add_contact_from_card_answers(&account_id, &served, &answered)?;
-            (contact, written.into())
+            (accepted, written.into())
         };
+        let contact = accepted.contact;
         // A call of the safety number of this crate (the other is the verify of
         // `Profile::verify_contact`): after the commit, from the stored (verified)
         // keys of the contact and the own keys of the seed.
@@ -197,6 +210,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             safety_number,
             trust,
             kept_nodes,
+            request_texts_deleted: accepted.ended_request.unwrap_or_default(),
         })
     }
 

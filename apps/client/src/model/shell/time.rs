@@ -2,7 +2,8 @@
 //! The time of a message, from the milliseconds the account library stored
 //! with it: the clock in the head of a message and the day line over the
 //! first message of a day, as the values of a message ([`Clock`], [`Day`]),
-//! and how a row of the list of chats says the day ([`RowDay`]).
+//! how a row of the list of chats says the day ([`RowDay`]), and when a
+//! message request came ([`Received`]).
 //! Both in the local time of the device: the caller passes the UTC offset of
 //! the message instant (read through the platform port, daylight saving
 //! included), and the model reads no clock and no time zone. The names of the
@@ -99,6 +100,30 @@ pub fn row_day(time_ms: u64, offset: UtcOffset, today: Option<u64>) -> RowDay {
             RowDay::Date(MonthDay { day, month })
         }
         Some(_) | None => RowDay::DateWithYear(Date { day, month, year }),
+    }
+}
+
+/// When a message request was first seen, as the words beside it say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Received {
+    /// The day it is now.
+    Today(Clock),
+    /// The day before.
+    Yesterday(Clock),
+    /// Any other day, also one that is ahead after the clock was set back.
+    On(Day),
+}
+
+/// When `seen_ms` was in the zone `offset`, when `today` is the local day of
+/// now: today and yesterday as [`row_day`] counts them.
+#[must_use]
+pub fn received(seen_ms: u64, offset: UtcOffset, today: Option<u64>) -> Received {
+    match row_day(seen_ms, offset, today) {
+        RowDay::Today => Received::Today(clock(seen_ms, offset)),
+        RowDay::Yesterday => Received::Yesterday(clock(seen_ms, offset)),
+        RowDay::Weekday(_) | RowDay::Date(_) | RowDay::DateWithYear(_) => {
+            Received::On(day_line(seen_ms, offset))
+        }
     }
 }
 

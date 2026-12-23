@@ -30,6 +30,7 @@ mod asked_together;
 mod changed;
 mod kept_nodes;
 mod readd;
+mod request_texts;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();

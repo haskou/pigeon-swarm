@@ -257,8 +257,7 @@ async fn a_verified_contact_whose_identity_changed_keeps_its_copies_queued_and_g
 #[tokio::test]
 async fn an_intro_copy_its_custodian_refuses_for_good_ends_as_failed_and_is_not_sent_again() {
     let (alice, bob, node) = scene(true).await;
-    node.mesh
-        .answer_intros([Err(IntroSendError::TicketRefused)]);
+    node.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -790,7 +789,10 @@ async fn a_message_behind_a_put_copy_with_no_grant_is_queued_for_the_intro_node(
         .unwrap();
     let head = alice
         .profile
-        .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+        .queue_head(
+            &SessionRecordAddress::of(&bob.remote()).unwrap(),
+            &OwnMailboxes::unread(),
+        )
         .unwrap()
         .unwrap();
     assert!(
@@ -1006,7 +1008,7 @@ async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_
 async fn an_intro_copy_the_custodian_refuses_behind_a_queued_copy_is_reported_as_unreachable() {
     let (alice, bob, node) = scene(true).await;
     node.mesh
-        .answer_intros([Ok(()), Err(IntroSendError::TicketRefused)]);
+        .answer_intros([Ok(()), Err(IntroSendError::PutRefused)]);
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
     let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();

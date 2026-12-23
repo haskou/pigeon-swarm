@@ -19,14 +19,6 @@ use crate::{
 
 pub(super) const AGE_LIMIT: Duration = Duration::from_hours(7 * 24);
 
-/// Takes the directory that serves the records of `alice`: what Bob's device seals for her with.
-pub(super) fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
-    std::mem::replace(
-        &mut alice.served,
-        DirectoryClient::new(MemoryDirectory::default()),
-    )
-}
-
 /// The acknowledgement of the copy of `run`, sealed by Bob's device after it read the text.
 pub(super) async fn acknowledgement(
     run: &Scene<'_>,
@@ -36,7 +28,7 @@ pub(super) async fn acknowledgement(
     let intro = run.mesh.stored_intros().remove(0);
     bob.profile
         .inbox(clock())
-        .open_handing(&bob.account, &intro.blob, BlobSource::IntroQueue)
+        .read_handing(&bob.account, &intro.blob, BlobSource::IntroQueue)
         .unwrap();
     let public = public();
     bob.profile

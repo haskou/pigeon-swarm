@@ -24,6 +24,7 @@ mod pending;
 mod profile;
 mod qr;
 mod removal;
+mod requests;
 mod texts;
 mod time;
 mod username;
@@ -46,7 +47,8 @@ fn report() -> StartReport {
     }
 }
 
-/// The operation numbered `number`.
+/// The operation numbered `number`. The open of the account takes number 0, to
+/// read the message requests.
 fn op(number: u64) -> Op {
     Op::new(number)
 }

@@ -198,7 +198,7 @@ async fn a_move_the_store_refuses_leaves_the_text_kept_and_the_session_unmoved()
     assert!(
         alice
             .profile
-            .queue_head(&address_of(&bob))
+            .queue_head(&address_of(&bob), &OwnMailboxes::unread())
             .unwrap()
             .is_none()
     );
@@ -234,7 +234,11 @@ async fn texts_kept_behind_a_queued_copy_go_after_it_and_in_the_order_they_were_
     assert_eq!(run.pending_names().len(), 0);
     let (address, device) = (address_of(&bob), bob.remote());
     let mut order = Vec::new();
-    while let Some(head) = alice.profile.queue_head(&address).unwrap() {
+    while let Some(head) = alice
+        .profile
+        .queue_head(&address, &OwnMailboxes::unread())
+        .unwrap()
+    {
         order.push(*head.id());
         assert!(order.len() <= 3, "an ended copy leaves the queue");
         alice

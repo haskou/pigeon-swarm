@@ -10,6 +10,7 @@ use dioxus::prelude::*;
 
 use super::compare::Compare;
 use super::parts::{Fingerprint, LineView, SafetyBlock, TrustChip};
+use super::requests::BesideLine;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::IconName;
@@ -18,10 +19,12 @@ use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::Line;
 use crate::model::shell::strings::add::add_fault;
+use crate::model::shell::strings::requests::counted;
 use crate::model::shell::{AddStep, Check};
 use crate::port::chat::{Added, Trust};
 use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
+use crate::text::requests::accept;
 use crate::text::shell::trust as key;
 
 /// An account before the add: its name when a search found it, its
@@ -55,7 +58,8 @@ pub fn Preview(name: Option<UserText>, hex: String, colour: UserColour, step: Ad
     }
 }
 
-/// The contact just added, with the safety number and the comparison.
+/// The contact just added, with the safety number and the comparison, and how
+/// many messages of its request the add deleted, when it deleted any.
 #[component]
 pub fn AddedView(added: Added, check: Check) -> Element {
     let name = UserText::new(added.contact.name.text().to_owned());
@@ -79,6 +83,11 @@ pub fn AddedView(added: Added, check: Check) -> Element {
                 TrustChip { trust }
             }
             Fingerprint { hex: added.contact.hex.digits().to_owned() }
+            if added.removed > 0 {
+                BesideLine {
+                    line: texts().words(accept::ACCEPTED_REMOVED, &counted(added.removed)),
+                }
+            }
             p { class: "who-number-title",
                 LineView { line: Line::Named(key::NUMBER_WITH), name: name.clone() }
             }

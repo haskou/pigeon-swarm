@@ -405,7 +405,11 @@ fn receiver_of<'p>(
 fn is_message(polled: Option<&InboxOutcome>) -> bool {
     matches!(
         polled,
-        Some(InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_))
+        Some(
+            InboxOutcome::Message(..)
+                | InboxOutcome::UnconfirmedMessage(_)
+                | InboxOutcome::MessageRequest { .. }
+        )
     )
 }
 

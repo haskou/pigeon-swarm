@@ -35,9 +35,7 @@ async fn queued_after_adding_again(delete: bool) -> usize {
         }
     }
     super::revoked_support::learn(&bob, &alice, &alice.device_list).unwrap();
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     let queued = settle(&bob, &mut alice, None).await;
     assert_eq!(queued_for(&bob, &alice), usize::from(queued > 0));
@@ -103,9 +101,7 @@ async fn a_new_seal_of_a_deleted_text_gets_one_acknowledgement_once_the_sender_i
         .delete_message_request(&alice.account_id())
         .unwrap();
     super::revoked_support::learn(&bob, &alice, &alice.device_list).unwrap();
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     assert_eq!(settle(&bob, &mut alice, None).await, 0, "adding sends none");
     // Alice lost her session with Bob, so her next seal of the text starts a new one.
@@ -177,9 +173,7 @@ async fn bob_holding_two_requests_and_a_contact() -> (Party, Party, Party, Party
         .write_request_head_for_a_test(&carol.account_id(), 100)
         .unwrap();
     learn(&bob, &dave, &dave.device_list).unwrap();
-    bob.profile
-        .add_correspondent_crypto(&dave.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&dave.account_id());
     for peer in [&alice, &carol, &dave] {
         fetched_and_answered(&bob, peer);
     }
@@ -260,9 +254,7 @@ async fn a_shown_text_sealed_again_on_a_new_session_after_the_delete_of_a_contac
     // starts a new session the base key is new, so the open succeeds and only the rule of the
     // first message of an account with no request stops the shown text.
     let (alice, mut bob) = established().await;
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     bob.profile.delete_contact(&alice.account_id()).unwrap();
     alice.profile.delete_contact(&bob.account_id()).unwrap();
     let again = send_id(&alice, &mut bob, b"first", id(1)).await;

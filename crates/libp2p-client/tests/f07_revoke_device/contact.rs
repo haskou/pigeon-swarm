@@ -161,7 +161,11 @@ impl World {
             .expect("the node holds the late message");
         let mut inbox = self.contact.profile.inbox(Arc::new(SystemClock));
         match inbox.open_or_link(&self.contact.handle, blob).await {
-            Ok(InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)) => Opened::Accepted,
+            Ok(
+                InboxOutcome::Message(..)
+                | InboxOutcome::UnconfirmedMessage(_)
+                | InboxOutcome::MessageRequest { .. },
+            ) => Opened::Accepted,
             Ok(InboxOutcome::Control) => Opened::Other("a control message".into()),
             Ok(InboxOutcome::Linking(_)) => Opened::Other("a linking event".into()),
             Err(error) => attacks::opened_error(&error),

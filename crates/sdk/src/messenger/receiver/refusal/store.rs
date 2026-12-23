@@ -50,7 +50,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // and a blob kept for it would pin the read window.
             | SessionError::BaseKeyListMalformed,
         )
-        // The same for the head of the request of that one sender.
+        // The same for the head and the texts of the request of that one sender.
         | StoreError::MessageRequest(MessageRequestError::RequestMalformed) => Refusal::Permanent,
         StoreError::Session(
             SessionError::SessionRecordChanged
@@ -154,7 +154,8 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // Unreachable on a receive: a history write never fails the open (a text at a bound
             // is handed out and its blob confirmed). Classed local for the exhaustive match.
             | HistoryError::HistoryFull(Scope::Conversation | Scope::Profile)
-            | HistoryError::PageSizeOutOfRange,
+            | HistoryError::PageSizeOutOfRange
+            | HistoryError::MessageUnknown,
         )
         | StoreError::Outbox(
             OutboxError::OutboxFull(_)
@@ -175,13 +176,14 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         )
         // The compare-and-swap of an eviction and the victims it skips are local state that the
         // commit handles itself, never a blob byte; so is the refusal of a delete the user asks
-        // for, which no open meets, and the damaged setting, which an open reads as on. They are
-        // classed for the exhaustive match.
+        // for or of an acceptance that left a text, which no open meets, and the damaged setting,
+        // which an open reads as on. They are classed for the exhaustive match.
         | StoreError::MessageRequest(
             MessageRequestError::RequestChanged
             | MessageRequestError::RequestAccepted
             | MessageRequestError::RequestUnreadable
             | MessageRequestError::NotARequest
+            | MessageRequestError::RequestTextsLeft
             | MessageRequestError::StrangerSettingMalformed,
         )
         | StoreError::Protection(_)

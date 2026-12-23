@@ -23,7 +23,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 
 use crate::database::{Database, RawRecords, Transaction};
-use crate::error::{ContactError, StoreError};
+use crate::error::{ContactError, MessageRequestError, StoreError};
 use crate::{contacts, message_requests};
 
 /// The prefix of a correspondent record name; the account id in lower-case
@@ -58,7 +58,8 @@ pub fn add_for_a_test(database: &Database, account_id: &AccountId) -> Result<(),
 ///
 /// [`ContactError::CorrespondentMalformed`] when the stored record of the account
 /// is not the one this module writes (it is not overwritten);
-/// [`StoreError::BackendFault`].
+/// [`MessageRequestError::RequestTextsLeft`] while the message request of the account holds a
+/// text, which the caller moves or deletes first; [`StoreError::BackendFault`].
 pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
     add_with_requests_removed(transaction, account_id.as_bytes())
 }
@@ -199,11 +200,16 @@ pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Resul
 
 /// Adds the account and removes its request head, in `transaction`: an account holds a
 /// correspondent record or the head of a request, never both. Its list of seen base keys and the
-/// rows stay.
+/// rows stay. A text of the request that is still there refuses it with
+/// [`MessageRequestError::RequestTextsLeft`], so no path accepts an account and forgets what it
+/// wrote: the acceptance moves the texts first (`message_requests/accept.rs`).
 fn add_with_requests_removed(
     transaction: &Transaction<'_>,
     account_id: &[u8; ACCOUNT_ID_LEN],
 ) -> Result<(), StoreError> {
+    if message_requests::has_texts_in(transaction, account_id)? {
+        return Err(MessageRequestError::RequestTextsLeft.into());
+    }
     add_named(transaction, &record_name_of(account_id))?;
     message_requests::remove_head_in(transaction, account_id)
 }

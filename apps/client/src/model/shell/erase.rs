@@ -42,7 +42,7 @@ impl Shell {
         match &self.main {
             Main::Conversation(chat) => Some(chat.with),
             Main::Contact(details) => Some(details.account),
-            Main::Home => None,
+            Main::Home | Main::Requests(_) => None,
         }
     }
 
@@ -52,6 +52,7 @@ impl Shell {
         self.add.is_none()
             && self.erase.is_none()
             && self.removal.is_none()
+            && self.request_ask.is_none()
             && self.alias.is_none()
             && self.settings.is_none()
     }

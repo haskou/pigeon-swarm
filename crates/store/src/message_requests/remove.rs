@@ -3,11 +3,13 @@
 //! for share, and the delete of one request or of all of them (ADR 0021 section 2.7, ADR 0028
 //! section 2.6).
 //!
-//! A request is removed by [`remove_request_in`]: it reads what the removal needs, every read
-//! before the first write, so a request that does not read back is refused with nothing removed,
+//! A request is removed by [`remove_checked_in`]: it reads the contact and the history counter of
+//! the account before the first write, so a request without them is refused with nothing removed,
 //! then removes every family of the account through `contact_removal.rs`. A delete the user asks
 //! for goes through the same body as an eviction and has no second removal path: the tombstone
 //! comes back only where the head says the request removed one, and the seen message ids stay.
+//! The difference is a head or a list of seen base keys that does not read back: an eviction never
+//! takes such a request, and the user can still delete it ([`remove_chosen_in`]).
 //! The delete of all requests runs in the caller's transaction, so the removal of every request
 //! and the skip of the ones that cannot be removed are one commit.
 
@@ -19,7 +21,8 @@ use super::{RequestHead, names};
 use crate::contact_removal::{Removal, remove_account_in};
 use crate::database::{RawRecords, Transaction};
 use crate::error::{ContactError, HistoryError, MessageRequestError, SessionError, StoreError};
-use crate::{contacts, correspondents, history, seen_base_keys};
+use crate::seen_base_keys::{self, KeyList};
+use crate::{contacts, correspondents, history};
 
 const fn refused(error: MessageRequestError) -> StoreError {
     StoreError::MessageRequest(error)
@@ -50,15 +53,18 @@ impl DeletedRequests {
 
 /// Removes the request of `account` that the user chose, inside `transaction`, at the time `now`
 /// (unix seconds): every family of the account as an eviction removes it, and a tombstone only
-/// where the head says the request removed one.
+/// where the head says the request removed one. A request whose head does not read back is removed
+/// as a contact is, with a tombstone; one whose list of seen base keys does not read back is
+/// removed too, and the rows the list named stay until their prekey pair is wiped.
 ///
 /// # Errors
 ///
 /// [`MessageRequestError::NotARequest`] when the account has no head;
 /// [`MessageRequestError::RequestAccepted`] when it has a correspondent record;
-/// [`MessageRequestError::RequestUnreadable`] when its head, list, contact or history counter
-/// does not read back. Nothing is removed in any of these. [`StoreError::BackendFault`] and the
-/// authentication errors of a row.
+/// [`MessageRequestError::RequestUnreadable`] when its contact or its own history counter does not
+/// read back; [`HistoryError::HistoryMalformed`] when the counter of any other conversation does
+/// not, which every removal reads. Nothing is removed in any of these.
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub fn delete_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -68,7 +74,10 @@ pub fn delete_in(
     remove_chosen_in(transaction, settings, account, now).map(drop)
 }
 
-/// [`delete_in`], giving the account the removed request named.
+/// [`delete_in`], giving the account the removed request named. A damaged head no longer says
+/// whether the request had removed a tombstone, so the removal is the delete of a contact: its
+/// tombstone keeps the floors of the account. A damaged list names no row to remove, and a seen
+/// base key that stays only refuses a replay.
 fn remove_chosen_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -78,16 +87,27 @@ fn remove_chosen_in(
     let head = transaction
         .get(&names::head(account))?
         .ok_or_else(|| refused(MessageRequestError::NotARequest))?;
-    remove_request_in(transaction, settings, account, &head, now)
+    ensure_not_accepted(transaction, account)?;
+    let Ok(head) = RequestHead::decode(&head) else {
+        return remove_checked_in(transaction, settings, account, now, &Removal::delete());
+    };
+    let keys = match seen_base_keys::list_in(transaction, account) {
+        Err(StoreError::Session(SessionError::BaseKeyListMalformed)) => KeyList::default(),
+        read => read?,
+    };
+    let removal = Removal::eviction(head.tombstone_removed(), keys.entries());
+    remove_checked_in(transaction, settings, account, now, &removal)
 }
 
 /// Removes every request the profile holds, inside `transaction`, as [`delete_in`] removes one.
-/// A request that is accepted is skipped; one that does not read back is skipped and counted. The
-/// profile holds at most `pigeon_core::message_requests::REQUEST_CAP` heads, so the walk is
-/// bounded by it.
+/// A request that is accepted is skipped; one that [`delete_in`] refuses as unreadable is skipped
+/// and counted. The profile holds at most `pigeon_core::message_requests::REQUEST_CAP` heads, so
+/// the walk is bounded by it.
 ///
 /// # Errors
 ///
+/// [`HistoryError::HistoryMalformed`] when a request is removed while the history counter of
+/// another conversation, a skipped request included, does not read back;
 /// [`StoreError::BackendFault`] and the authentication errors of a row: the caller's transaction
 /// then rolls back, so no request is removed.
 pub fn delete_all_in(
@@ -116,15 +136,16 @@ pub fn delete_all_in(
     Ok(report)
 }
 
-/// Removes the request whose head holds `head_bytes` and gives its account: the reads first (the
-/// account is not accepted, the head, the list of seen base keys, the contact and the history
-/// counter read back), then the one body of the removal, with the tombstone the head names and
-/// the seen-base-key rows the list names.
+/// Removes the request to evict, whose head holds `head_bytes`, and gives its account: the reads
+/// first (the account is not accepted, the head, the list of seen base keys, the contact and the
+/// history counter read back), then the one body of the removal, with the tombstone the head names
+/// and the seen-base-key rows the list names.
 ///
 /// # Errors
 ///
 /// [`MessageRequestError::RequestAccepted`] and [`MessageRequestError::RequestUnreadable`], with
-/// nothing removed; [`StoreError::BackendFault`] and the authentication errors of a row.
+/// nothing removed; [`HistoryError::HistoryMalformed`] for the counter of another conversation;
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub(super) fn remove_request_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -135,15 +156,26 @@ pub(super) fn remove_request_in(
     ensure_not_accepted(transaction, victim)?;
     let head = unreadable(RequestHead::decode(head_bytes))?;
     let keys = unreadable(seen_base_keys::list_in(transaction, victim))?;
-    let account = unreadable_contact(transaction, victim)?;
+    let removal = Removal::eviction(head.tombstone_removed(), keys.entries());
+    remove_checked_in(transaction, settings, victim, now, &removal)
+}
+
+/// The one body of the two removals of a request that is not accepted: the contact and the history
+/// counter of `account` read back, then every family of it goes as `removal` says.
+///
+/// # Errors
+///
+/// As [`delete_in`] for an account that has a head.
+fn remove_checked_in(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    account: &AccountBytes,
+    now: u64,
+    removal: &Removal<'_>,
+) -> Result<AccountId, StoreError> {
+    let account = unreadable_contact(transaction, account)?;
     unreadable(history::conversation_reads_back_in(transaction, &account))?;
-    remove_account_in(
-        transaction,
-        settings,
-        &account,
-        now,
-        &Removal::eviction(head.tombstone_removed(), keys.entries()),
-    )?;
+    remove_account_in(transaction, settings, &account, now, removal)?;
     Ok(account)
 }
 

@@ -46,7 +46,7 @@ async fn a_send_to_an_active_sibling_seals_a_blob_the_sibling_opens() {
         .unwrap();
 
     assert!(matches!(
-        open(&siblings.two, &blob).unwrap(),
+        *open(&siblings.two, &blob).unwrap(),
         Received::Control
     ));
     assert_eq!(siblings.one.session_row_count(), 1);
@@ -64,7 +64,10 @@ async fn a_sibling_still_gets_through_while_the_profile_refuses_strangers() {
 
     let opened = open(&siblings.two, &blob);
 
-    assert!(matches!(opened, Ok(Received::Control)), "{opened:?}");
+    assert!(
+        matches!(opened.as_deref(), Ok(Received::Control)),
+        "{opened:?}"
+    );
     assert_no_own_contact_or_trust(&siblings.two);
 }
 
@@ -129,7 +132,7 @@ async fn a_second_send_to_a_sibling_reuses_the_stored_session_and_takes_no_secon
         "one bundle, one prekey"
     );
     assert!(matches!(
-        open(&siblings.two, &second).unwrap(),
+        *open(&siblings.two, &second).unwrap(),
         Received::Control
     ));
 }

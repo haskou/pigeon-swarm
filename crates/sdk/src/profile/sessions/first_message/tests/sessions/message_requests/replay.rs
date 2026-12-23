@@ -34,7 +34,7 @@ fn a_replayed_last_resort_first_message_of_an_evicted_request_builds_no_request_
     let mut inbox = bob.profile.inbox(clock());
     bob.clock.advance(Duration::from_secs(10));
 
-    let replayed = inbox.open(&bob.device.account, &message);
+    let replayed = inbox.read(&bob.device.account, &message);
 
     assert!(
         matches!(replayed, Err(ReceiveError::AlreadyShown)),
@@ -86,8 +86,7 @@ fn the_replay_of_an_accepted_contacts_first_message_is_still_refused() {
     let first = stranger(0);
     let message = bob.first_message_from(&first, 0, b"may I write to you?");
     assert!(open_at(&bob, &message, 10).is_ok());
-    pigeon_store::correspondents::add_for_a_test(&bob.profile.database, &first.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&first.account_id());
     let before = every_row(&bob);
 
     let replayed = open_at(&bob, &message, 30);

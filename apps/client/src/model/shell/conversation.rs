@@ -263,10 +263,10 @@ impl Shell {
     }
 
     /// `true` while a dialog is open over the shell: the add flow, the
-    /// deletion of a history or of a contact, the alias of a contact, or a
-    /// dialog of the settings ([`super::KeepPage::dialog_open`]): the
-    /// confirmation of the retention, the question about a new node or a dialog
-    /// of the own username.
+    /// deletion of a history or of a contact, the accept or the deletion of a
+    /// message request, the alias of a contact, or a dialog of the settings
+    /// ([`super::KeepPage::dialog_open`]): the confirmation of the retention,
+    /// the question about a new node or a dialog of the own username.
     #[must_use]
     pub const fn dialog_open(&self) -> bool {
         let in_settings = match &self.settings {
@@ -276,6 +276,7 @@ impl Shell {
         self.add.is_some()
             || self.erase.is_some()
             || self.removal.is_some()
+            || self.request_ask.is_some()
             || self.alias.is_some()
             || in_settings
     }
@@ -293,7 +294,7 @@ impl Shell {
     pub(super) const fn chat(&self) -> Option<&Conversation> {
         match &self.main {
             Main::Conversation(chat) => Some(chat),
-            Main::Home | Main::Contact(_) => None,
+            Main::Home | Main::Contact(_) | Main::Requests(_) => None,
         }
     }
 
@@ -349,7 +350,9 @@ pub(super) fn send_message(shell: &Shell) -> Step {
         Main::Contact(details) if shell.holds(details.account) => {
             Ok(shell.opening(details.account))
         }
-        Main::Contact(_) | Main::Home | Main::Conversation(_) => Err(Refusal::Unexpected),
+        Main::Contact(_) | Main::Home | Main::Conversation(_) | Main::Requests(_) => {
+            Err(Refusal::Unexpected)
+        }
     }
 }
 

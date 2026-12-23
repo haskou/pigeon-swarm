@@ -68,10 +68,10 @@ fn honest<'grant>(from: &Party, grant: &'grant WriteGrant) -> OutgoingOwnGrant<'
 
 /// `to` opens `blob` with a fresh inbox the way the receiver does: the text and
 /// what the open held.
-fn opens_holding(to: &Party, blob: &[u8]) -> (Received, Option<Held>) {
+fn opens_holding(to: &Party, blob: &[u8]) -> (Read, Option<Held>) {
     to.profile
         .inbox(clock())
-        .open_from(&to.account, blob, BlobSource::Mailbox)
+        .read_from(&to.account, blob, BlobSource::Mailbox)
         .unwrap()
 }
 
@@ -105,7 +105,7 @@ async fn two_holds_the_grant_of_one() -> Opened {
         .await
         .unwrap();
     let (received, held) = opens_holding(&siblings.two, &blob);
-    assert!(matches!(received, Received::Control));
+    assert!(matches!(*received, Received::Control));
     Opened {
         held: held_own(held),
         siblings,
@@ -144,7 +144,7 @@ async fn a_message_of_the_sibling_on_an_established_record_holds_its_grant_too()
 
     let (received, held) = opens_holding(&siblings.two, &blob);
 
-    assert!(matches!(received, Received::Control));
+    assert!(matches!(*received, Received::Control));
     two_keeps(&siblings.two, held_own(held));
     assert_eq!(kept(&siblings.two, &siblings.one), Some(1));
 }
@@ -164,7 +164,7 @@ async fn assert_dropped(mut siblings: Siblings, batch: &[OutgoingOwnGrant<'_>]) 
 
     let (received, held) = opens_holding(&siblings.two, &blob);
 
-    assert!(matches!(received, Received::Control), "the message stands");
+    assert!(matches!(*received, Received::Control), "the message stands");
     assert!(held.is_none(), "no grant is held");
     assert_eq!(kept(&siblings.two, &siblings.one), None);
     assert_eq!(held_grant_count(&siblings.two), 0);
@@ -422,7 +422,7 @@ async fn a_sibling_that_had_not_learned_the_revocation_learns_it_from_the_grant_
 
     let (received, held) = opens_holding(one, &blob);
 
-    assert!(matches!(received, Received::Control));
+    assert!(matches!(*received, Received::Control));
     assert!(
         !holds_grant(one, &one.account_id(), &third),
         "C's grant went"

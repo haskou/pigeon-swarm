@@ -61,7 +61,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub use self::contact_list::{ContactListCursor, ContactListPage, ContactRow, ContactTrustState};
 pub use self::conversations::{ConversationListCursor, ConversationPage, ConversationRow};
 pub use self::error::HandleError;
-pub use self::history::{HistoryCursor, HistoryDirection, HistoryMessage, HistoryPage};
+pub use self::history::{
+    HistoryCursor, HistoryDirection, HistoryMessage, HistoryPage, MessagePlace,
+};
 pub use self::limits::{
     ContactListPageSize, ContactListPageSizeError, ConversationListPageSize,
     ConversationListPageSizeError, DEFAULT_CONTACT_LIST_PAGE_SIZE,
@@ -105,7 +107,7 @@ use crate::{
     error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
-    messenger::{AddedContact, RotationRunReport, SendReport},
+    messenger::{AcceptReport, AddedContact, RotationRunReport, SendReport},
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, ProfileError},
@@ -393,7 +395,9 @@ impl Handle {
         })
     }
 
-    /// Accepts the message request of the account of `target`: [`Messenger::accept`].
+    /// Accepts the message request of the account of `target`: [`Messenger::accept`]. An error
+    /// means that nobody was accepted, except [`HandleError::Closed`], which says nothing about
+    /// it; a reply that could not be made is in the answer ([`AcceptReport::reply`]).
     ///
     /// [`Messenger::accept`]: crate::Messenger::accept
     pub fn accept<T: AsMessagingTarget + ?Sized>(
@@ -401,7 +405,7 @@ impl Handle {
         receiver: ReceiverId,
         target: &T,
         network: &NetworkId,
-    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<T> {
+    ) -> impl Future<Output = Result<AcceptReport, HandleError>> + Send + use<T> {
         self.call(|reply| Command::Accept {
             receiver: Slot::new(receiver),
             target: Slot::new(target.messaging_target()),

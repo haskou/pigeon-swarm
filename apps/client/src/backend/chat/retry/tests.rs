@@ -16,6 +16,7 @@ use crate::backend::chat::account::recording::{Call, INBOX, Recording, account};
 use crate::backend::chat::inbox::deliver;
 use crate::backend::chat::removal::forget;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
+use crate::backend::chat::talk::one_send;
 use crate::backend::chat::tick::PERIOD;
 use crate::backend::chat::timing::LONGEST_WAIT;
 use crate::backend::settings::LibrarySettings;
@@ -481,6 +482,31 @@ fn a_resend_that_waited_behind_a_deletion_asks_nothing() {
             };
             tokio::join!(rig.ticks(1), deletion);
             assert_eq!(rig.double.resent(), tried);
+        }
+    });
+}
+
+#[test]
+fn no_retry_runs_while_a_request_is_accepted_or_deleted() {
+    run(async {
+        let retries = |rig: &Rig| rig.double.count(&Call::Poll) + rig.double.resent().len();
+        // The control: beside a step that does not hold the gate, one runs.
+        for (gated, during) in [(true, 0), (false, 2)] {
+            let rig = Rig::new(&[contact()]);
+            let (lock, gate) = {
+                let state = rig.shared.borrow();
+                let session = state.session.as_ref().expect("an open account");
+                (Rc::clone(&session.send_lock), Rc::clone(&session.loop_gate))
+            };
+            let gate = if gated { gate } else { Rc::default() };
+            // An accept and a deletion make their calls in such a step.
+            let step = one_send(&lock, &gate, async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                retries(&rig)
+            });
+            let (seen, ()) = tokio::join!(step, rig.ticks(1));
+            assert_eq!(seen, during, "gated: {gated}");
+            assert_eq!(retries(&rig), 2, "gated: {gated}");
         }
     });
 }

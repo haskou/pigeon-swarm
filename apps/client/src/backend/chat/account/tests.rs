@@ -208,6 +208,36 @@ fn the_loop_reads_the_inbox_in_windows_and_confirms_what_it_took() {
                 text: MessageText::new("hi".to_owned())
             })
         );
+        assert!(rig.events.try_recv().is_err());
+    });
+}
+
+#[test]
+fn a_message_of_a_request_is_taken_from_the_node_and_tells_only_that_the_list_changed() {
+    run(async {
+        let kept = InboxOutcome::MessageRequest {
+            account: super::recording::account(7),
+        };
+        let mut rig = Rig::new(Recording::answering(vec![Ok(kept)]));
+        assert!(rig.spawn(NO_TICK));
+        until("the second read", || rig.count(&read()) == 2).await;
+        assert_eq!(
+            rig.double.calls(),
+            [read(), Call::ConfirmDelivered(INBOX), read()]
+        );
+        assert_eq!(rig.events.try_recv().ok(), Some(ChatEvent::RequestsChanged));
+        assert!(rig.events.try_recv().is_err());
+    });
+}
+
+#[test]
+fn a_message_with_no_text_tells_the_ui_only_that_the_requests_may_have_changed() {
+    run(async {
+        let mut rig = Rig::new(Recording::answering(vec![Ok(InboxOutcome::Control)]));
+        assert!(rig.spawn(NO_TICK));
+        until("the second read", || rig.count(&read()) == 2).await;
+        assert_eq!(rig.events.try_recv().ok(), Some(ChatEvent::RequestsChanged));
+        assert!(rig.events.try_recv().is_err());
     });
 }
 

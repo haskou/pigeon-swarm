@@ -25,6 +25,7 @@ use super::{
     Failure, Opened, ProfileInbox, ReceiveError,
     commit::BoundAttached,
     established::{Arrival, Established},
+    received::Home,
     store::Committed,
 };
 use crate::profile::{
@@ -59,6 +60,7 @@ impl ProfileInbox<'_> {
             outcome: opened,
             standing,
             verdict,
+            request,
         } = self.open_established_checking(
             inbox,
             account,
@@ -81,7 +83,7 @@ impl ProfileInbox<'_> {
         }
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
         self.profile
-            .received_holding(opened, &bound, source, standing)
+            .received_holding(opened, &bound, source, Home::of(request, standing))
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 
@@ -117,9 +119,13 @@ impl ProfileInbox<'_> {
         if bound.message_id().is_some() && self.list_due(&sender)? {
             return Err(Failure::ListDue(*sender.account_id()));
         }
-        let Committed { outcome, verdict } = self.commit_keeping_what_was_learned(
+        let Committed {
+            outcome,
+            verdict,
+            request,
+        } = self.commit_keeping_what_was_learned(
             inbox,
-            sender.account_id(),
+            &sender,
             read.as_ref(),
             &acceptance,
             records.as_ref(),
@@ -145,7 +151,7 @@ impl ProfileInbox<'_> {
             &acceptance.acceptance.contact,
         );
         self.profile
-            .received_holding(outcome, &bound, source, standing)
+            .received_holding(outcome, &bound, source, Home::of(request, standing))
             .map_err(|shown| Failure::AlreadyShown(shown.ack))
     }
 }

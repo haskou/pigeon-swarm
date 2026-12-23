@@ -2,7 +2,7 @@
 //! The commands that run on the messenger of the owner thread and name no receiver: each calls the
 //! one method of [`Messenger`](crate::Messenger) it stands for, and nothing else.
 
-use super::Session;
+use super::{Session, message_request_ops::acceptance_error};
 use crate::{
     ContactCard, ContactProfileFetch, MessagingTarget, NetworkId, NodeRoles, OwnProfile,
     PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, StoredNode,
@@ -78,7 +78,7 @@ where
             .interrupts
             .drive(mode, &mut reply, messenger.add_contact(&card))
             .await;
-        reply.conclude(driven);
+        reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
 
     pub(super) async fn confirm_senders(

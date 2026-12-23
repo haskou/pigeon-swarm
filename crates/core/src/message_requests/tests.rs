@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use crate::history::charge::ROW_OVERHEAD;
 
 fn account(first_byte: u8) -> AccountBytes {
     let mut account = [0; ACCOUNT_ID_LEN];
@@ -258,4 +259,41 @@ fn everybody_is_admitted_while_the_setting_is_off() {
     for (who, sender, _) in SENDERS {
         assert_eq!(admit_sender(false, sender), Ok(()), "{who}");
     }
+}
+
+#[test]
+fn the_texts_of_a_request_are_charged_65_536_bytes_at_most_and_all_requests_4_mebibytes() {
+    assert_eq!(REQUEST_TEXT_BYTES, 65_536);
+    assert_eq!(REQUEST_TEXT_BYTES * REQUEST_CAP as u64, 4 * 1024 * 1024);
+}
+
+#[test]
+fn a_text_that_brings_a_request_to_its_bound_fits_and_one_byte_more_does_not() {
+    let nothing = Usage::default();
+    let whole = REQUEST_TEXT_BYTES - ROW_OVERHEAD;
+    let held = Usage::new(2, 3_000);
+    let left = whole - held.charged();
+
+    for (held, value_len, fits) in [
+        (nothing, 1, true),
+        (nothing, whole - 1, true),
+        (nothing, whole, true),
+        (nothing, whole + 1, false),
+        (held, left, true),
+        (held, left + 1, false),
+        (Usage::new(1, whole), 1, false),
+    ] {
+        assert_eq!(
+            request_text_fits(held, value_len),
+            fits,
+            "{held:?} and a text of {value_len} bytes"
+        );
+    }
+}
+
+#[test]
+fn a_sum_that_overflows_is_a_request_at_its_bound() {
+    let huge = Usage::new(u64::MAX, u64::MAX);
+    assert!(!request_text_fits(huge, 1));
+    assert!(!request_text_fits(Usage::default(), u64::MAX));
 }

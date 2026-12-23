@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the chat port about the trust in a contact: its safety number,
-//! and the comparison of a typed number.
+//! The calls of the chat port about the trust in a contact, or in the sender of
+//! a message request: its safety number, and the comparison of a typed number.
 //!
 //! The comparison is the account library's: the client hands it the text as
 //! typed and never compares digits itself. A contact whose keys changed is
@@ -15,13 +15,15 @@ use super::mapping::{number_fault, trust_read, typed_number_fault};
 use super::session::SharedState;
 use crate::port::chat::{AccountKey, NumberFault, SafetyNumber, Trust, TypedNumber};
 
-/// The handle and the account of the contact `key`.
+/// The handle and the account of `key`: a contact, or the sender of a message
+/// request, whose number is compared before the accept.
 fn contact(shared: &SharedState, key: AccountKey) -> Result<(Handle, AccountId), NumberFault> {
     let state = shared.borrow();
     let session = state.session.as_ref().ok_or(NumberFault::Closed)?;
     let account = session
         .accounts
         .get(&key)
+        .or_else(|| session.requests.get(&key))
         .copied()
         .ok_or(NumberFault::NotAContact)?;
     Ok((session.handle.clone(), account))

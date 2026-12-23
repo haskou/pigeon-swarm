@@ -9,7 +9,7 @@
 
 use pigeon_core::base_key_list::AccountBaseKeyCap;
 use pigeon_crypto::{error::CryptoError, hex, session::record::SessionRecordAddress};
-use pigeon_store::{correspondents, sessions};
+use pigeon_store::sessions;
 
 use super::own_support::{first_message_to, siblings};
 use super::*;
@@ -22,10 +22,10 @@ const LOWERED: usize = 4;
 const SEEN_PREFIX: &str = "seen-base-key.v1.";
 
 /// `bob` opens `message` with a fresh inbox.
-fn receive(bob: &Receiver, message: &[u8]) -> Result<Received, ReceiveError> {
+fn receive(bob: &Receiver, message: &[u8]) -> Result<Read, ReceiveError> {
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, message)
+        .read(&bob.device.account, message)
 }
 
 /// `message` opens at `bob` and shows `text`.
@@ -41,7 +41,7 @@ fn fresh(bob: &Receiver, from: &Sender, text: &[u8]) -> Vec<u8> {
 }
 
 fn accept(profile: &Profile, account: &AccountId) {
-    correspondents::add_for_a_test(&profile.database, account).unwrap();
+    profile.accept_request_for_a_test(account);
 }
 
 /// How many entries the list of `account` in `profile` holds, `None` when it has none.
@@ -78,7 +78,7 @@ fn every_row(profile: &Profile) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn is_refused_as_a_replay(opened: &Result<Received, ReceiveError>) -> bool {
+pub(super) fn is_refused_as_a_replay(opened: &Result<Read, ReceiveError>) -> bool {
     matches!(
         opened,
         Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
@@ -398,7 +398,7 @@ fn two_handles_at_three_entries_leave_exactly_four_and_the_other_message_is_refu
             return;
         };
         let account = other.account(&seed).unwrap();
-        let opened = other.inbox(clock()).open(&account, &message);
+        let opened = other.inbox(clock()).read(&account, &message);
         assert_eq!(opened.unwrap().as_slice(), b"through the other handle");
     });
 

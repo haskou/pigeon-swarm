@@ -25,6 +25,7 @@ use super::{
     copies::MessageId,
     report::ResendReport,
     reseal::ResealPass,
+    routes::starts_session,
     withheld::Settled,
 };
 use crate::{
@@ -44,10 +45,11 @@ enum Attempt {
     /// A node took the copy.
     Taken,
     /// Nothing refused it for good: no node answered, no grant is held, no node of the mailbox
-    /// is proven (a `Put` copy and a target the recipient did not issue), or the node it is bound
-    /// to is not a node of this card. It stays queued.
+    /// is proven (a `Put` copy and a target the recipient did not issue), the node it is bound to
+    /// is not a node of this card, or that node gave no ticket or had no room. It stays queued.
     Retry,
-    /// The node it is bound to refused it for good.
+    /// The node it is bound to refused it for good, or gave a copy that starts no session no
+    /// ticket or no room while a grant is held.
     Refused,
     /// A `Put` copy sealed for another network than this resend names: it stays queued, and
     /// no wait is set, for nothing failed.
@@ -74,12 +76,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// that waits, so a caller that retries decides on what is left, never on them.
     ///
     /// The inbox comes first: when the wait of a copy that a node took is over, or a copy that was
-    /// sealed again is still queued at its age limit, the own mailbox of `inbox` is fetched once,
-    /// and nothing in it is opened, handed out or confirmed. Until the own mailboxes were read to
-    /// empty the copy keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts
-    /// it: read the inbox of every network of the
-    /// profile until it gives nothing, then resend again at once. If that resend still counts
-    /// copies, or the inbox cannot be read, wait as after a failed send before the next try.
+    /// sealed again is still queued, the own mailbox of `inbox` is fetched once, and nothing in it
+    /// is opened, handed out or confirmed. Until the own mailboxes were read to empty the copy
+    /// keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts it: read the
+    /// inbox of every network of the profile until it gives nothing, then resend again at once. If
+    /// that resend still counts copies, or the inbox cannot be read, wait as after a failed send
+    /// before the next try.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
@@ -227,6 +229,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             directory: &mut directory,
             nodes: &nodes,
             network,
+            mailboxes: &mailboxes,
         };
         for device in &after {
             if !due(device)? {
@@ -243,7 +246,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 continue;
             }
             let flushed = self
-                .flush_address(inbox, &nodes, device, network, &claimed)
+                .flush_address(inbox, &nodes, device, network, &claimed, &mailboxes)
                 .await?;
             report.sent += flushed.sent;
             report.failed += flushed.failed;
@@ -296,10 +299,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// Sends the copies of `device` in the order they were queued, until the queue is empty or one
-    /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is not
-    /// counted (a resend ends the copies past the limit before it comes here); one that waits for
-    /// the inbox at that limit is passed over and stays queued; the send gate runs before every
-    /// send.
+    /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is
+    /// not counted (a resend ends the copies past the limit before it comes here); one that waits
+    /// for the inbox, by what is known of the `mailboxes`, is passed over and stays queued; the
+    /// send gate runs before every send.
     pub(super) async fn flush_address(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -307,6 +310,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         network: &NetworkId,
         peer: &AccountId,
+        mailboxes: &OwnMailboxes,
     ) -> Result<AddressFlush, SdkError> {
         let address = SessionRecordAddress::of(device)?;
         let settings = self.profile.outbox_settings();
@@ -315,12 +319,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // looking at a head whose end did not leave the queue: it stops instead of sending it
         // for ever.
         for _ in 0..settings.per_device() {
-            let Some(copy) = self.profile.queue_head(&address)? else {
+            let Some(copy) = self.profile.queue_head(&address, mailboxes)? else {
                 self.outbox.cleared(address.as_str());
                 return Ok(flush);
             };
             let now = self.profile.outbox_now()?;
-            match self.profile.age_at_send(&copy, now) {
+            match self.profile.age_at_send(&copy, now, mailboxes) {
                 QueuedAge::Within => {}
                 QueuedAge::WaitsForInbox => continue,
                 QueuedAge::Ends => {
@@ -399,7 +403,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(())
     }
 
-    /// One attempt to send the stored `copy` of `device` by the route it was sealed for.
+    /// One attempt to send the stored `copy` of `device` by the route it was sealed for. An intro
+    /// copy that starts a session goes first into the mailbox of a grant that is held, with the
+    /// same bytes (ADR 0021 section 2.6.2, rule 10).
     async fn send_copy(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -413,7 +419,37 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Ok(Attempt::OtherNetwork)
             }
             Route::Mailbox { .. } => self.put_copy(inbox, device, network, copy).await,
-            Route::Intro { custodian } => self.intro_copy(nodes, device, custodian, copy).await,
+            Route::Intro { custodian } => {
+                let grant = self.usable_grant(inbox, device, network)?;
+                let mut without_ticket = Attempt::Retry;
+                if let Some(grant) = grant {
+                    if starts_session(copy) {
+                        match self
+                            .put_with_recovery(inbox, device, network, &grant, copy.blob())
+                            .await?
+                        {
+                            PutOutcome::Denied => {
+                                // The recovery read the own mailbox: an acknowledgement in it
+                                // ended the copy, and no node gets it any more.
+                                let address = SessionRecordAddress::of(device)?;
+                                let state = self.profile.queue_state(&address, copy.id())?;
+                                if !matches!(state, Some(CoreState::Queued(_))) {
+                                    return Ok(Attempt::Retry);
+                                }
+                            }
+                            settled @ (PutOutcome::Taken | PutOutcome::Failed(_)) => {
+                                return attempt_of(&settled);
+                            }
+                        }
+                    } else {
+                        // The mailbox refuses its padding, and it would hold the texts that
+                        // the grant serves.
+                        without_ticket = Attempt::Refused;
+                    }
+                }
+                self.intro_copy(nodes, device, custodian, copy, without_ticket)
+                    .await
+            }
         }
     }
 
@@ -437,21 +473,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let outcome = self
             .put_with_recovery(inbox, device, network, &grant, copy.blob())
             .await?;
-        match outcome {
-            PutOutcome::Taken => Ok(Attempt::Taken),
-            PutOutcome::Failed(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
-            PutOutcome::Denied | PutOutcome::Failed(_) => Ok(Attempt::Retry),
-        }
+        attempt_of(&outcome)
     }
 
     /// An intro copy: to the node of the card it is bound to and to no other (it was sealed with
     /// the bundle of that node). A card that does not name that node leaves it queued.
+    /// `without_ticket` is the attempt when the node gives no ticket or has no room.
     async fn intro_copy(
         &self,
         nodes: &CardNodes<'_>,
         device: &RemoteDevice,
         custodian: &[u8],
         copy: &QueuedCopy,
+        without_ticket: Attempt,
     ) -> Result<Attempt, SdkError> {
         let Some(address) = nodes.custodian_address(custodian) else {
             return Ok(Attempt::Retry);
@@ -464,6 +498,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(match IntroQueueAnswer::from(sent) {
             IntroQueueAnswer::Taken => Attempt::Taken,
             IntroQueueAnswer::Unanswered(_) => Attempt::Retry,
+            IntroQueueAnswer::NotNow => without_ticket,
             IntroQueueAnswer::Refused => Attempt::Refused,
         })
     }
@@ -504,6 +539,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .into_iter()
             .map(|state| state.map(|state| state.map(super::DeliveryState::from_core)))
             .collect())
+    }
+}
+
+/// The attempt a `Put` with the recovery of a `DENIED` came to: a grant the node refused and any
+/// failure leave the copy queued.
+///
+/// # Errors
+/// [`SdkError::OwnDeviceRemoved`] for a removed device.
+fn attempt_of(outcome: &PutOutcome) -> Result<Attempt, SdkError> {
+    match outcome {
+        PutOutcome::Taken => Ok(Attempt::Taken),
+        PutOutcome::Failed(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
+        PutOutcome::Denied | PutOutcome::Failed(_) => Ok(Attempt::Retry),
     }
 }
 

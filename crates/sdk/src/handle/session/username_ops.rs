@@ -14,7 +14,7 @@
 use pigeon_core::handle_publication::{PublicationState, Published as WantedUsername};
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
-use super::Session;
+use super::{Session, message_request_ops::acceptance_error};
 use crate::{
     NetworkId, NodeRoles,
     directory::DirectoryClient,
@@ -390,6 +390,6 @@ where
                 messenger.add_contact_from_entry(&entry, &roles),
             )
             .await;
-        reply.conclude(driven);
+        reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
 }

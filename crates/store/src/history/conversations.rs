@@ -8,14 +8,17 @@
 //! conversation with the time of its newest row, which the counter holds; the accounts of the open
 //! message requests, a list of their own, are left out; the rest is ordered by the newest time
 //! first and by account bytes among equal times. Only the conversations of the page are read
-//! further: one stored contact and one row each, the newest, at most [`CONVERSATION_PAGE_ROWS`] of
-//! them. A counter whose name is not the one computed from its account, or that the writer would
-//! not write, fails the whole list closed. A conversation is listed only for an accepted
-//! correspondent: an account with no correspondent record, or with one that does not read back, is
-//! no row, so a damaged request record never puts a stranger among the conversations. The delivery
-//! of every newest row the user sent is read in the same call, from the pointer of the row and one
-//! walk of the outbox, and the newest row itself is not read a second time.
+//! further, at most [`CONVERSATION_PAGE_ROWS`] of them: the stored contact, its local name, its
+//! trust record and one row each, the newest. The number of unread messages is in the counter, so
+//! no message is read for it. A counter whose name is not the one computed from its account, or
+//! that the writer would not write, fails the whole list closed. A conversation is listed only for
+//! an accepted correspondent: an account with no correspondent record, or with one that does not
+//! read back, is no row, so a damaged request record never puts a stranger among the
+//! conversations. The delivery of every newest row the user sent is read in the same call, from the
+//! pointer of the row and one walk of the outbox, and the newest row itself is not read a second
+//! time.
 
+use pigeon_core::contacts::trust::TrustRead;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
 use super::counter::{Counter, decode_named};
@@ -24,13 +27,18 @@ use super::states::{CopiesOfRow, RowDelivery, copies_of_held_row, deliveries_of}
 use super::{Direction, StoredMessage, record};
 use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::{ContactError, HistoryError, StoreError};
+use crate::local_names::{self, LocalName};
 use crate::{contacts, correspondents, message_requests};
 
-/// One conversation of a page: its account, the time of its newest row, that row and, when the
-/// user sent it, where its copies are. No `Debug`: it holds message text.
+/// One conversation of a page: its account with the local name and the trust record of the
+/// contact, the time of its newest row, its unread messages, that row and, when the user sent it,
+/// where its copies are. No `Debug`: it holds message text.
 pub struct ConversationRow {
     account: AccountId,
+    local_name: Option<LocalName>,
+    trust: Option<TrustRead>,
     last_ms: u64,
+    unread: u64,
     newest: StoredMessage,
     delivery: Option<Result<RowDelivery, StoreError>>,
 }
@@ -40,6 +48,26 @@ impl ConversationRow {
     #[must_use]
     pub const fn account(&self) -> &AccountId {
         &self.account
+    }
+
+    /// The local name of the contact; `None` when the user gave none and when its record does not
+    /// read back.
+    #[must_use]
+    pub const fn local_name(&self) -> Option<&LocalName> {
+        self.local_name.as_ref()
+    }
+
+    /// What the store holds about the trust in the contact; `None` when its record does not read
+    /// back, which says neither that the contact is verified nor that it is not.
+    #[must_use]
+    pub const fn trust(&self) -> Option<&TrustRead> {
+        self.trust.as_ref()
+    }
+
+    /// The received messages after the place up to which the user read the conversation.
+    #[must_use]
+    pub const fn unread(&self) -> u64 {
+        self.unread
     }
 
     /// The local time of the newest row in milliseconds, the key the list is ordered by.
@@ -109,6 +137,7 @@ struct Head {
     last_ms: u64,
     account: [u8; ACCOUNT_ID_LEN],
     newest_index: u64,
+    unread: u64,
 }
 
 /// The order of the list: the newest time first, the account bytes among equal times.
@@ -194,12 +223,14 @@ fn head_of(counter: &Counter) -> Head {
         last_ms: counter.last_ms(),
         account: *counter.account(),
         newest_index: counter.next() - 1,
+        unread: counter.unread(),
     }
 }
 
-/// The row of the conversation of `head`: its contact and its newest message; `None` when the
-/// account is no accepted correspondent (or its record does not read back) or no readable contact
-/// is stored for it. The delivery is read by the caller, once for the whole page.
+/// The row of the conversation of `head`: its contact, with the local name and the trust record,
+/// and its newest message; `None` when the account is no accepted correspondent (or its record
+/// does not read back) or no readable contact is stored for it. The delivery is read by the
+/// caller, once for the whole page.
 fn row_of(
     transaction: &Transaction<'_>,
     head: &Head,
@@ -219,10 +250,21 @@ fn row_of(
     let stored = transaction
         .get(&names::message_name_of(&head.account, head.newest_index))?
         .ok_or(HistoryError::HistoryDamaged)?;
+    let local_name = match local_names::load_in(transaction, &account) {
+        Err(StoreError::Contact(ContactError::LocalNameMalformed)) => None,
+        read => read?,
+    };
+    let trust = match correspondents::trust::load_in(transaction, &account) {
+        Err(StoreError::Contact(ContactError::TrustMalformed)) => None,
+        read => Some(read?),
+    };
     Ok(Some(ConversationRow {
         account,
+        local_name,
+        trust,
         last_ms: head.last_ms,
-        newest: record::decode(stored)?,
+        unread: head.unread,
+        newest: record::decode(head.newest_index, stored)?,
         delivery: None,
     }))
 }

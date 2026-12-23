@@ -21,6 +21,8 @@ mod revision;
 
 use std::{cmp::Ordering, future::Future};
 
+use pigeon_core::contacts::trust::TrustRead;
+
 pub(super) use self::revision::{Revision, Revisions};
 use super::{ContactListPageSize, Handle, HandleError, command::Command, wire::Slot};
 use crate::{
@@ -65,9 +67,19 @@ impl ContactTrustState {
     /// [`ContactTrust::verified`]. A screen of one contact and the list use this one rule.
     #[must_use]
     pub const fn of(trust: ContactTrust) -> Self {
-        if trust.changed() {
+        Self::of_marks(trust.changed(), trust.verified())
+    }
+
+    /// The state of the trust record `read`, by the rule of [`ContactTrustState::of`].
+    pub(super) fn of_read(read: &TrustRead) -> Self {
+        Self::of_marks(read.changed(), read.verified())
+    }
+
+    /// The one rule of the state: a changed identity wins over a verified one.
+    const fn of_marks(changed: bool, verified: bool) -> Self {
+        if changed {
             Self::KeysChanged
-        } else if trust.verified() {
+        } else if verified {
             Self::Verified
         } else {
             Self::NotVerified

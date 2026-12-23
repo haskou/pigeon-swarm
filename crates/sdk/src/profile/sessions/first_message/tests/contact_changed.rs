@@ -12,7 +12,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
     let first = bob.first_message_from(&alice, 0, b"first");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
     // The records of the second message are the ones Bob holds: the contact
     // does not change, but the transaction still checks it by compare-and-swap.
@@ -42,7 +42,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
     let refused = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &second);
+        .read(&bob.device.account, &second);
 
     // The first round was decided on the read before the revocation; its
     // transaction found the contact changed, and the second round refused.

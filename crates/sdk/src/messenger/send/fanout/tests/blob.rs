@@ -33,7 +33,7 @@ use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use super::{
     SEED_B, Scene,
     mesh::{Ask, Mesh, MeshDirectory, MeshOutbound},
-    opens_as_control, run,
+    run,
     scene::{NAMED_NODE, OWN_NODE, clock, two_node_roles},
 };
 use crate::{
@@ -263,7 +263,15 @@ async fn the_public_reader_has_no_directory_and_keeps_no_grant_of_a_bound_record
     let fanned = Fanned::with(true).await;
     let correspondent = &fanned.scene.correspondents[0];
 
-    assert!(opens_as_control(correspondent, &fanned.blob).await);
+    // The correspondent accepted the account, so a message with no text is no request.
+    let handle = correspondent.profile.device_account().unwrap();
+    let outcome = correspondent
+        .profile
+        .inbox(clock())
+        .open_or_link(&handle, &fanned.blob)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, InboxOutcome::Control));
 
     assert!(!fanned.correspondent_holds_the_grant());
     assert_eq!(
@@ -314,7 +322,10 @@ async fn a_stranger_causes_no_fetch_at_the_receiver() {
 
     let polled = receiver.poll().await.unwrap();
 
-    assert!(matches!(polled, Some(InboxOutcome::Control)), "delivered");
+    assert!(
+        matches!(polled, Some(InboxOutcome::MessageRequest { .. })),
+        "delivered"
+    );
     assert!(!fanned.correspondent_holds_the_grant());
     assert_eq!(
         fanned.list_asks_about_the_new_device(),

@@ -81,13 +81,21 @@ struct Scene<'a> {
     id: MessageId,
 }
 
-fn start() -> ManualClock {
+/// Takes the directory that serves the records of `alice`: what Bob's device seals for her with.
+pub(super) fn records_of(alice: &mut Party) -> DirectoryClient<MemoryDirectory> {
+    std::mem::replace(
+        &mut alice.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    )
+}
+
+pub(super) fn start() -> ManualClock {
     ManualClock::at(UNIX_EPOCH + Duration::from_hours(500_000))
 }
 
 /// Alice and Bob on profiles whose wall clock is `clock` (a copy sealed at the scene's time is
 /// not ahead of Bob's clock), and the node that serves Bob's records.
-async fn parties(clock: &ManualClock) -> (Party, Party, OneNode) {
+pub(super) async fn parties(clock: &ManualClock) -> (Party, Party, OneNode) {
     let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
     let alice = party_in("alice", 3, 1, &environment).await;
     let mut bob = party_in("bob", 3, 1, &environment).await;
@@ -392,7 +400,7 @@ async fn a_new_seal_the_custodian_refuses_for_good_ends_the_copy_as_unreachable(
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
     run.mesh
-        .answer_intros(std::iter::repeat_with(|| Err(IntroSendError::TicketRefused)).take(8));
+        .answer_intros(std::iter::repeat_with(|| Err(IntroSendError::PutRefused)).take(8));
 
     let report = run.resend().await;
 
@@ -426,27 +434,65 @@ async fn a_new_seal_the_first_node_did_not_take_goes_to_the_next_node_of_the_car
 }
 
 #[tokio::test]
-async fn a_new_seal_the_first_node_refuses_for_good_is_not_offered_to_the_next_node() {
+async fn a_new_seal_that_gets_no_ticket_waits_in_its_second_round() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
-    run.mesh.answer_intros([Err(IntroSendError::TicketRefused)]);
+    run.mesh.answer_intros([
+        Err(IntroSendError::TicketRefused),
+        Err(IntroSendError::QueueFull),
+        Err(IntroSendError::TicketRefused),
+    ]);
     let card = ContactCard::new_crypto(
         &bob.account_id(),
         &[node_address(2), node_address(3), node_address(4)],
     )
     .unwrap();
-    let attempts = run.mesh.intro_attempts();
 
     let report = run.resend_for(&card).await;
 
-    assert_eq!(counts(&report), (0, 0, 1, 0));
-    assert_eq!(run.core(), Some(failed(FailureReason::Unreachable)));
+    assert_eq!(counts(&report), (0, 1, 0, 0));
     assert_eq!(
-        run.mesh.intro_attempts(),
-        attempts + 1,
-        "the second node was asked nothing"
+        run.mesh.intro_addresses().split_off(1),
+        [node_address(3), node_address(4), node_address(4)],
+        "each intro node was asked, then the flush of the address tried the queued copy once"
+    );
+    assert_eq!(
+        run.core(),
+        Some(CoreState::Queued(CopyKind::Message(Round::Reseal)))
+    );
+    run.pass(Duration::from_hours(1));
+    assert_eq!(counts(&run.resend_for(&card).await), (1, 0, 0, 0));
+    assert_eq!(
+        run.mesh.intro_addresses().split_off(4),
+        [node_address(4)],
+        "it stayed bound to the last node it was sealed for"
+    );
+    assert_eq!(run.core(), AWAITING_RESEALED);
+}
+
+#[tokio::test]
+async fn a_new_seal_the_first_node_refuses_for_good_is_offered_to_the_next_node() {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
+    run.pass(WAIT);
+    run.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
+    let card = ContactCard::new_crypto(
+        &bob.account_id(),
+        &[node_address(2), node_address(3), node_address(4)],
+    )
+    .unwrap();
+
+    let report = run.resend_for(&card).await;
+
+    assert_eq!(counts(&report), (1, 0, 0, 0));
+    assert_eq!(run.core(), AWAITING_RESEALED);
+    assert_eq!(
+        run.mesh.intro_addresses().split_off(1),
+        [node_address(3), node_address(4)],
+        "each intro node was asked once"
     );
 }
 
@@ -1198,7 +1244,10 @@ async fn the_copy_of_the_next_route_that_fails_to_commit_leaves_the_copy_before_
     );
     let queued = alice
         .profile
-        .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+        .queue_head(
+            &SessionRecordAddress::of(&bob.remote()).unwrap(),
+            &OwnMailboxes::unread(),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(

@@ -153,7 +153,7 @@ pub(super) fn number_loaded(
     answer: Result<SafetyNumber, NumberFault>,
 ) -> Step {
     let Main::Contact(details) = &shell.main else {
-        return Err(Refusal::Unexpected);
+        return super::requests::number_loaded(shell, op, account, answer);
     };
     if details.account != account || details.number != Number::Loading(op) {
         return Err(Refusal::Unexpected);

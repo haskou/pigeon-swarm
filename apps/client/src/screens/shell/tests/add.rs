@@ -23,9 +23,11 @@ use crate::port::first_run::Tier;
 use crate::screens::shell::card_column::CARD_TEXT;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
 use crate::test_probes::{
-    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, escaped, has_rule_for,
-    marked_parts, without_comments,
+    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, english, escaped,
+    has_rule_for, marked_parts, without_comments,
 };
+use crate::text::arguments::Counted;
+use crate::text::requests::accept;
 use crate::text::shell::{add as text, trust};
 
 /// A warn chip with the alert icon of the design and `label`.
@@ -397,6 +399,8 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
         AddFault::Refused,
         AddFault::DeviceRemoved,
         AddFault::Store,
+        AddFault::RequestUnreadable,
+        AddFault::HistoryFull,
         AddFault::Closed,
         AddFault::Unclassified,
     ] {
@@ -411,6 +415,32 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
             "{fault:?}: {html}"
         );
         assert!(html.contains(">Add this contact</button>"), "{fault:?}");
+    }
+}
+
+#[test]
+fn the_added_card_tells_the_messages_that_the_add_deleted() {
+    let told = |count| {
+        let words = english().words(accept::ACCEPTED_REMOVED, &Counted { count });
+        escaped(&words.to_string())
+    };
+    for removed in [0, 1, 2] {
+        let phase = AddPhase::Added {
+            added: Added {
+                removed,
+                ..added(6, "Ana")
+            },
+            check: Check::Idle,
+        };
+        let html = Run::at(flow(Way::Username, phase)).html();
+        let shown = [1, 2].map(|count| html.contains(&told(count)));
+        assert_eq!(shown, [removed == 1, removed == 2], "{removed}: {html}");
+        // It is a note of the card, beside the contact it is about.
+        assert_eq!(
+            html.contains("class=\"note info\""),
+            removed > 0,
+            "{removed}: {html}"
+        );
     }
 }
 

@@ -8,10 +8,13 @@ use pigeon_core::history::retention::SkipReason;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
-use pigeon_crypto::mothers;
+use pigeon_crypto::mothers::{self, Account};
 
 use super::*;
 use crate::database::Database;
+use crate::history::counter::Tallies;
+use crate::history::tests::confirmed;
+use crate::history::{Cursor, mark_read_in, page, record_received};
 use crate::test_fixture::real_keys;
 
 /// The time of the prune: no test here has an outbox row.
@@ -225,10 +228,18 @@ fn a_chunk_moves_low_and_the_sums_and_leaves_next_and_the_rows_above() {
     assert_eq!(chunk(database), Ok(PruneStep::Pruned { rows: 30 }));
 
     let held = counter::read(&fixture.database, account().as_bytes()).unwrap();
+    let expected = Tallies {
+        low: 30,
+        next: 130,
+        value_bytes: value_bytes - first_30,
+        last_ms: 129,
+        read: 30,
+        unread: 0,
+    };
     assert_eq!(
         held,
-        Counter::checked(30, 130, value_bytes - first_30, 129, *account().as_bytes()).unwrap(),
-        "low and the sum move, the time of row 129 and the account stay"
+        Counter::checked(expected, *account().as_bytes()).unwrap(),
+        "low, the sum and the place below low move, the time of row 129 and the account stay"
     );
     assert_eq!(
         stored(database, names::TOTAL_NAME),
@@ -238,6 +249,60 @@ fn a_chunk_moves_low_and_the_sums_and_leaves_next_and_the_rows_above() {
         chunk(database),
         Ok(PruneStep::Skipped(SkipReason::WithinSetting))
     );
+}
+
+/// Writes 130 rows, of which every third is a sent one, marks the conversation as read up to the
+/// row at `last_read`, and prunes the 30 lowest: the place and the unread count left.
+fn pruned_after_a_mark(last_read: u64) -> (u64, u64) {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let token = confirmed(&Account::of(mothers::provisioning_a()));
+    let settings = HistorySettings::default();
+    database
+        .transaction(|transaction| {
+            for index in 0..130 {
+                if index % 3 == 0 {
+                    let sent = crate::history::SentRow::to_one_device();
+                    crate::history::record_sent(
+                        transaction,
+                        &settings,
+                        &account(),
+                        index,
+                        b"mine",
+                        &sent,
+                    )?;
+                } else {
+                    let id = RowId::fresh();
+                    record_received(transaction, &settings, &token, index, id, b"theirs")?;
+                }
+            }
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+    let last = page(database, &account(), Some(Cursor::new(last_read + 1)), 1).unwrap();
+    let place = last.messages()[0].place();
+    database
+        .transaction(|transaction| mark_read_in(transaction, &account(), place))
+        .unwrap();
+    store_setting(database, Some(setting(100)));
+
+    assert_eq!(chunk(database), Ok(PruneStep::Pruned { rows: 30 }));
+
+    let held = counter::read(database, account().as_bytes()).unwrap();
+    (held.read(), held.unread())
+}
+
+#[test]
+fn a_prune_below_the_place_keeps_the_count() {
+    // Of the rows 39 to 129, 31 are sent: 60 received ones are left.
+    assert_eq!(pruned_after_a_mark(38), (39, 60));
+    assert_eq!(pruned_after_a_mark(29), (30, 66), "up to the place");
+}
+
+#[test]
+fn a_prune_past_the_place_moves_it_to_low_and_drops_the_deleted_messages_from_the_count() {
+    // Of the rows 30 to 129, 34 are sent.
+    assert_eq!(pruned_after_a_mark(8), (30, 66));
 }
 
 #[test]

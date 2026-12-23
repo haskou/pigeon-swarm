@@ -110,7 +110,10 @@ impl People {
         let card = owner.contact_card(&contact_roles).await.unwrap();
         contact.add_contact(&card).await.unwrap();
         write_to(&owner, &mut own_inbox, &self.contact, opened_at, b"hello").await;
-        assert_eq!(text_of(&mut contact_inbox).await, b"hello");
+        assert_eq!(
+            text_of(&self.contact.profile, &mut contact_inbox).await,
+            b"hello"
+        );
         control_of(&mut own_inbox).await;
         assert_eq!(version_and_key(&self.owner).0, 1);
         assert_eq!(held_node(&self.owner), node_bytes(direct));
@@ -143,7 +146,7 @@ async fn an_account_that_moves_to_a_relay_address_of_its_node_keeps_its_version_
         assert_eq!(version_and_key(&people.owner), first, "{address}");
         let sent = write_to(&contact, &mut contact_inbox, &people.owner, &direct, text).await;
         assert_eq!(sent, Delivery::Put, "{address}");
-        assert_eq!(text_of(&mut own_inbox).await, text);
+        assert_eq!(text_of(&people.owner.profile, &mut own_inbox).await, text);
     }
 }
 
@@ -182,5 +185,8 @@ async fn a_contact_that_held_the_dead_relay_address_is_told_and_its_text_arrives
 
     assert_eq!(version_and_key(&people.owner), first);
     assert_eq!(sent, Delivery::Put);
-    assert_eq!(text_of(&mut own_inbox).await, b"still here");
+    assert_eq!(
+        text_of(&people.owner.profile, &mut own_inbox).await,
+        b"still here"
+    );
 }

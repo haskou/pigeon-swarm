@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The open of the account, its retry and the state of the link.
 
-use super::{moved, refused, report};
+use super::{moved, op, refused, report};
 use crate::model::shell::link::can_retry;
 use crate::model::shell::{
     Link, Main, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -51,7 +51,8 @@ fn the_shell_opens_the_account_when_it_is_first_drawn() {
 fn an_open_account_shows_its_person_and_its_contacts() {
     let mut shell = Shell::new();
     let effect = moved(&mut shell, started(Ok(report())));
-    assert_eq!(effect, ShellEffect::None);
+    // The message requests are read next.
+    assert_eq!(effect, ShellEffect::LoadRequests { op: op(0) });
     assert_eq!(shell.link, Link::Open(LinkState::Connected));
     assert_eq!(shell.me, Some(report().me));
     assert_eq!(shell.contacts.rows, report().contacts.rows);

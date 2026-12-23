@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands that read, measure, retain or delete the local chat history: each is one call of
-//! the profile in the owner thread, with no await, so it is never cut short half way.
+//! The commands that read, mark, measure, retain or delete the local chat history: each is one call
+//! of the profile in the owner thread, with no await, so it is never cut short half way.
 
 use pigeon_core::history::retention::RetentionSetting;
 
@@ -8,8 +8,8 @@ use super::Session;
 use crate::{
     handle::{
         ConversationListCursor, ConversationListPageSize, ConversationPage, HistoryCursor,
-        HistoryPage, HistoryPageSize, PreviewLength, command::Reply, history::read_error,
-        wire::Slot,
+        HistoryPage, HistoryPageSize, MessagePlace, PreviewLength, command::Reply,
+        history::read_error, wire::Slot,
     },
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
@@ -62,6 +62,22 @@ where
                 ConversationPage::of(list, (cursor, size, preview), &mut self.conversations)
             });
         reply.send(page);
+    }
+
+    /// Marks the conversation with `account` as read up to the message at `place`: the store alone,
+    /// no port of the session is asked.
+    pub(super) fn mark_conversation_read(
+        &mut self,
+        account: Slot<AccountId>,
+        place: Slot<MessagePlace>,
+        reply: Reply<()>,
+    ) {
+        let (account, place) = (account.into_inner(), place.into_inner());
+        reply.send(
+            self.profile
+                .mark_history_read(account.as_crypto(), place.to_store())
+                .map_err(read_error),
+        );
     }
 
     /// Reads what the conversation with `account` and the whole history hold against their

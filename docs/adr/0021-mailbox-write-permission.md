@@ -619,12 +619,17 @@ through one function (`crates/sdk/src/profile/directory/stored_contacts/accept.r
 | the correspondent record is damaged | any | the error of the damaged record |
 | no | damaged | the error of the damaged record |
 
-1. A mark that the profile already holds is refused before any node is asked.
+1. A mark that the profile already holds is refused before any node is asked. So is the acceptance of a request whose
+   texts the chat history has no room for (`SdkError::HistoryWrite`; for a first send, the texts and the text of the send):
+   the request stays as it was. A request with no text is accepted with a full history.
 2. Otherwise the records are fetched, and what the contact rules kept of them, the contact and its mark, is committed first.
    An account that is marked now is refused, also when the served records themselves were refused, and before an account
    with no active device is reported.
 3. The transaction that writes the correspondent record reads the mark again, over the contact as it was committed in step 2.
-   A contact that changed in between accepts nobody (`ContactError::ContactChanged`); the user tries again.
+   A contact that changed in between accepts nobody (`ContactError::ContactChanged`); the user tries again. The same
+   transaction moves the texts of the request into the chat history (section 2.7.1, "The texts of a request"), and it is the
+   last one that decides: nothing after it takes the acceptance back, and the answer of the call says so (section 2.6.2,
+   "What a send reports").
 
 After a refusal only the contact and its mark may have changed: there is no correspondent record, no grant, no history row,
 no queued or kept copy and no acknowledgement, and a waiting request still waits. The way out is the reconfirmation of the
@@ -1714,7 +1719,7 @@ both as sent.
 | Pending | Queued | the seal of the device commits (`Sealed`): in the transaction that stores its session row, the p row is deleted and the q row of the copy is written under the same message id, history index and enqueue time (attempt `0x01`). The move changes no count: the awaiting caps are read from the names of their ranges ("How the caps and the delivery states are read" above), and the byte cap is checked as one value replaced by another |
 | Pending | Failed(Expired) | the age limit (7 days by default) counted from the enqueue time, checked before the send gate and before any node is asked, so a gate that never opens cannot keep a row for ever; an enqueue time beyond now plus the max delay ends it the same way |
 | Pending | Dropped(ContactGone, DeviceNotActive, HistoryGone, Revoked, AccountSealed) | the account has no stored contact (also in the transaction that deletes the contact); the device id has no active holder at the address of the row; the history row of the text is gone (a conversation delete, also in its own transaction); the key is revoked or the own device was removed ("Pending" below); the account is sealed |
-| Queued | Queued | a retryable outcome (transport error, no node answered, `QUOTA_EXCEEDED`, a full mailbox, `DENIED` after the recovery of 2.6.1 still failing; on a `Put` copy every error but `DeviceNotActive`); only the in-memory backoff of the address moves |
+| Queued | Queued | a retryable outcome (transport error, no node answered, an intro node that gave no ticket or had no room (rule 9), `QUOTA_EXCEEDED`, a full mailbox, `DENIED` after the recovery of 2.6.1 still failing; on a `Put` copy every error but `DeviceNotActive`); only the in-memory backoff of the address moves |
 | Queued (control copy) | Sent | a node took it: one transaction deletes the q row and writes the t record |
 | Queued (text copy) | Sent, awaiting its acknowledgement | a node took it: one transaction deletes the q row and writes the s record with the sent time |
 | Sent, awaiting its acknowledgement | Acknowledged | an acknowledgement of its id opened on a session of exactly its address: one transaction deletes the s record and writes the t record `0x05 0x00` |
@@ -1726,7 +1731,7 @@ both as sent.
 | Queued (re-sealed round) | Acknowledged | an acknowledgement of its id opened on a session of exactly its address: a node took the first copy of the text, so the receiver can acknowledge it while the new seal waits. One transaction deletes the q row and writes the t record `0x05 0x00`, and no later resend sends the new seal (a `Put` already under way may still go out once; the receiver shows the text once). A queued control copy and a queued first copy refuse it: no node took them |
 | Queued (control copy, first round) | Failed(Expired) | the age limit, or an enqueue time beyond now plus the max delay; checked for every copy of the account at the start of every resend, before any node is asked, under every address |
 | Queued (re-sealed round) | Failed(Expired) | the same limit, and the own mailbox was read to empty ("The inbox comes first" below); no node but the own mailbox node is asked. Until then the copy stays queued and is not sent |
-| Queued | Failed(Unreachable) | an intro copy whose bound custodian refused for good (custody ended, ticket spent); never re-sealed for another custodian |
+| Queued | Failed(Unreachable) | an intro copy whose bound custodian refused the blob for its size or at the put, or a copy that starts no session and got no ticket or no room while a grant of its address is held (rule 10); a send offers the copy to the next intro node of the card first and ends it only when the last node it was sealed for refused it; the drain seals it for no other custodian |
 | Queued | Queued (next route) | the route of the send moved on (a `Put` copy the node refused with `DENIED` after the recovery, replaced by the intro copy; an intro copy replaced by the copy of the next intro node): the copy of the next route keeps the message id, the attempt, the history index and the enqueue time and replaces the old q row in the transaction that stores its session row, so the message keeps one live copy and no state ends. When that transaction fails, the old copy stays live |
 | Queued | Dropped(Revoked) | the revocation of the key is learned, in the transaction that deletes its session rows (2.6.1; own devices in the own-list path) |
 | Queued | Dropped(DeviceNotActive) | the active holder of the device id is not this address, or the id has no holder |
@@ -1745,9 +1750,10 @@ crash after the node took a copy and before the Sent commit sends it once more; 
 1. Copies of one address go lowest sequence first, and a later copy is not sent while an earlier one of the address is queued,
    because a `SignalMessage` that reaches the receiver before the `PreKeySignalMessage` is a permanent drop. A new send behind any
    queued copy of the address queues too (behind a `Put` copy of another network, it is an intro copy), and reports the real reason of the state it meets.
-   A copy that waits for the inbox at its age limit is passed over: it is never sent, so nothing waits behind it, as nothing waits
-   behind a copy that ended there. Each look for the head of a queue reads the values of the copies it passes over, at most the
-   queued bytes of the address (32 MiB in all).
+   A copy that waits for the inbox is passed over: it is not sent until the mailbox was read to empty, so nothing waits behind it,
+   as nothing waits behind a copy that ended. A send reads no mailbox, so it passes every queued copy of the re-sealed round over.
+   Each look for the head of a queue reads the values of the copies it passes over, at most the queued bytes of the address (32 MiB
+   in all).
 2. The backoff is per address and in memory. At every open every address with queued copies is due, so a reopen after a kill sends
    the copy once.
 3. A drain send is a send: rule R4 of ADR 0011 applies. The first send per address after each open runs the R3 fetch, so a
@@ -1763,6 +1769,27 @@ crash after the node took a copy and before the Sent commit sends it once more; 
    every attempt: a copy whose address holds no grant (any longer) leaves it queued and sends nothing.
 7. Retries go through the serial transport; no parallel burst.
 8. The pending rows are settled before the queued copies of their address are sent ("Pending" below).
+9. No ticket and no room end nothing. An intro node that gives no ticket, or has no room in the queue, leaves the copy queued, at
+   the first send as in the drain. The node gives one `DENIED` for a spent limiter, a device it does not serve, an unknown account
+   and a revoked key, so the sender cannot know that the refusal is for good: it shows the copy as waiting, as for a node that does
+   not answer, and never says why. A send asks each intro node of the target once, in the order of the card; each further node gets a
+   new seal under the same id, and the copy stays bound to the last node it was sealed for. A node that refuses the blob for good
+   does not stop this either: the next node is asked, and the copy ends only when the last node it was sealed for refused it. The
+   run that makes a new seal ("Re-seal" below) then tries that node once more, with the queue of the address. A refused
+   `ReserveIntro` takes no ticket from any bucket (section 2.7.1); a full queue has spent one. The wait of rule 2 is the only
+   pause: the longest one, 16 min, is shorter than the 30 min in which an empty bucket of a requester and a device fills again, so
+   no ticket is lost by waiting. The age limit ends the copy.
+10. A grant goes first. A queued route-`0x02` copy that starts a session is offered as a `Put` with the grant held for its address,
+    in the network of the drain, before an intro node is asked, with the same bytes: a message that starts a session has one size and
+    is read the same from the mailbox and from the intro queue. So a contact that answers gets the waiting texts at once, in order,
+    and a full intro queue does not hold a conversation that a grant serves. A text sent behind such a copy is sealed for the `Put`.
+    A grant that is withheld (section 2.16.1, item 1) counts as none. A `DENIED` that stays after the recovery sends the copy to its
+    intro node; any other failure leaves it queued. A copy that starts no session never goes this way, because its padding is the one
+    of the intro queue and the receiver refuses it from the mailbox; without a ticket or room, while a grant is held, it ends as
+    `Failed(Unreachable)` and the user can send the text again.
+
+Pins of rules 9 and 10: `crates/sdk/src/profile/sessions/first_message/tests/sessions/refused_ticket.rs`, and on a real node
+`eight_first_texts_all_arrive_in_order_once_the_contact_answers` (`crates/libp2p-client/tests/it/send/refused_ticket.rs`).
 
 **Drops.** A revocation drops every q row of the key under every device id (a range on `outbox.q.v1.<key prefix>`), inside the
 transaction that stores the list and deletes the session rows, and in the start-up sweep there. A drop by account is
@@ -1776,7 +1803,7 @@ the same names (a revoked key, a sealed account, a holder that changed, a contac
 ends every text copy of the account, queued or awaiting, as `HistoryGone` in its own transaction, so a history index that restarts
 at 0 is never read for a copy of the old conversation; a control copy holds no text and stays. Expiry is the same range logic over the account
 range (`expire_account_in`), run before the contact is looked up, so the copies to a contact whose nodes are gone still end. It
-runs once more after the look at the own mailbox when a copy of the re-sealed round is past the limit.
+runs once more after the look at the own mailbox when a copy of the re-sealed round is queued.
 The drop ranges above cover the p rows of their names too (`outbox.p.v1.`), and the deletion of a conversation ends them as
 `HistoryGone`. A p row is not in the range of `expire_account_in`, which reads q only: it ages out by the verdict of the
 Pending pass ("Pending" below). A device that learns that its own account removed it drops every pending row, queued copy and awaiting record of the
@@ -1836,6 +1863,9 @@ class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 
   is acknowledged by nothing more than its settling.
 - A message request (an intro message of a sender that is not an accepted correspondent) is acknowledged by nothing before the
   user accepts it: an automatic acknowledgement would tell an unknown sender that the address is live and when it was online.
+  The id of its text is stored in the owed form in the transaction that stores the text with its request, the one of the ratchet
+  step, so an acknowledgement at the acceptance always stands for a stored text. A text over the bound of its request is not
+  stored and has no entry: that copy is never acknowledged.
 - An acknowledgement read in a message of a contact's device ends only the copy of its id that awaits it, or that was sealed again
   and is still queued, under the session address of that device. An acknowledgement that is unknown, repeated, of another address,
   of a queued copy that no node took, of a finished copy, or that arrives after the copy failed changes nothing, and it is never shown or written to the history. A message of the own account
@@ -1992,7 +2022,8 @@ original the receiver already opened, or a message request read and not yet acce
 - **Owed acknowledgements.** Every text that is stored, or has no row, is first owed ("Check order"): its id is stored in the
   owed form `o` and nothing is dropped. A text whose history row did not commit is owed nothing: it has no entry. A text of an accepted correspondent is acknowledged by the receive itself when the acknowledgement can be queued at once;
   one that cannot (no grant of that device's mailbox held, the share of the queue full, no usable stored session, a seal or
-  store error), and every text of an account that was not accepted when it was read (a message request), stays owed. The entry
+  store error), and every text of an account that was not accepted when it was read (a message request, whose text is stored with
+  the request), stays owed. The entry
   settles in the transaction that queues its acknowledgement
   (`o` becomes `s` with the same first-seen time, sender time included), so the mark leaves exactly when the copy is queued.
   Settling runs (a) in `Messenger::deliver` after the correspondent is added (an idempotent add), so on every send and accept to that
@@ -2078,11 +2109,15 @@ a profile with mailboxes in two networks. The proof lives in memory. There is no
 room refuses a new text and removes nothing, and a copy that can no longer be sealed again does not hold the history retention (ADR
 0028 section 2.10). A copy that no node took in any round is not held back.
 
-A copy of the re-sealed round that is still queued at its age limit follows the same rule, because a node took the first copy of the
-text: it ends as `Failed(Expired)` only with that proof, and for the mailbox of another network the empty read must have begun at or
-after the age limit. Without the proof it keeps its state, the report counts it in `waiting_for_inbox`, and it is never sent. The
-other copies of the contact go out past it, and when every queued copy of the contact waits this way, no node of the contact is
-asked. It keeps its place under the queued caps and holds no row of the history retention. Pins: `only_a_copy_of_the_re_sealed_round_waits_for_the_inbox_at_its_age_limit`
+A copy of the re-sealed round that is still queued follows the same rule, because a node took the first copy of the text: it is
+sent, and it ends as `Failed(Expired)` at its age limit, only with that proof. So a custodian that refuses it for good ends it only
+after the own mailboxes were read to empty; an acknowledgement that lands between that read and the refusal, a window of one drain,
+comes too late, as for an awaiting copy. For the mailbox of another network the empty read must have begun after the first copy
+could be due (the time of the text plus the re-seal wait), and at the age limit at or after that limit. Without the proof it keeps
+its state, the report counts it in `waiting_for_inbox`, and it is not sent. The other copies of the contact go out past it, and
+when every queued copy of the contact waits this way, no node of the contact is asked. It keeps its place under the queued caps,
+and from its age limit on it holds no row of the history retention. Pins:
+`only_a_copy_of_the_re_sealed_round_waits_for_the_inbox_before_and_at_its_age_limit`
 (`crates/core/src/outbox/inbox_read/tests.rs`) and
 `crates/sdk/src/profile/sessions/first_message/tests/sessions/reseal/queued_again.rs`.
 
@@ -2097,7 +2132,7 @@ example while the device slept. The time it began is not compared for the draine
 device and is used after it counts as fresh, a window of one request. It hands out no message, so a caller that never reads the inbox (the `resend` of the command line)
 loses none: it tells the user to read the inbox first. A read that answers with new blobs takes away the proof that an earlier empty
 read of the same mailbox gave. An acknowledgement goes by `Put` only, so the intro queue is not asked and its failure holds nothing.
-A drain with no due copy reads no mailbox. Pins: `crates/core/src/outbox/inbox_read/tests.rs` for the rule,
+A drain with no due copy and no queued copy of the re-sealed round reads no mailbox. Pins: `crates/core/src/outbox/inbox_read/tests.rs` for the rule,
 `crates/sdk/src/messenger/receiver/tests/look.rs` for the look,
 `crates/sdk/src/profile/sessions/first_message/tests/sessions/reseal/inbox_first.rs` for the drain, and on a real node
 `a_sender_closed_past_the_age_limit_reads_its_acknowledgement_and_the_message_is_acknowledged`
@@ -2118,7 +2153,13 @@ revoked, or the list fetched at the start of the send revoked the last one) is `
 list is kept, so the revocation is learned, and before any row is written: no history row, no copy, no kept text, no session. An
 error of the history write of the first copy is `SdkError::HistoryWrite` with nothing committed. A send in which every device failed
 before a copy was committed (a cap of the outbox, no grant or bundle usable, a transport failure with the send gate closed) is the
-error of its first failed device in device-id order; it holds no row and no copy. A refusal of a later copy after the first one is
+error of its first failed device in device-id order; it holds no row and no copy. The outcome of a device says what its copy
+came to, never only what a node answered: a copy that is still queued is `Delivery::Queued`; `Delivery::Unreachable` is a copy that
+ended because a node refused it for good, or because it starts no session and found no ticket or no room while a grant of its
+address is held (rule 10); and `Delivery::Failed` with its cause is a device for which no copy was ever committed, also when the
+node refused the fetch of its bundle, or whose committed copy ended in the same send for another reason: its age limit
+(`SdkError::CopyExpired`) or its device, which is no longer active. So a text whose bundle the node does not hold is kept ("Pending" below) or is the error of the
+send, and never a report with nothing in the profile. A refusal of a later copy after the first one is
 committed leaves the report: the devices committed before it keep their route, the device whose copy was refused and every
 device after it are `Delivery::Failed(SdkError::HistoryWrite(_))`, none of them is routed or queued. The conversation delete that
 replaced the row ended the committed copies as `HistoryGone` (a copy a node took stays taken); the failed devices have no row, so
@@ -2126,7 +2167,13 @@ nothing resends or duplicates anything. The report is never empty, so `SendRepor
 report. The name says what the report knows: a node took the copy of every device. Only an acknowledged state
 (`DeliveryState::Acknowledged`) means that the device has the message. The accepted-correspondent record of the contact is written
 before the first copy is sealed, because the grant decision reads it, and it is the act of writing to the account, written once; it
-stays on every error after it (the message-request head it removed is not restored). A front end reads the answer so: an error is
+stays on every error after it (the message-request head it removed is not restored). When that record ended an open message
+request, a send that committed no copy says both facts in one error, `SdkError::RequestAcceptedNotSent`: the account is accepted,
+the text of the send is nowhere, with the reason and the number of texts of the request that were deleted. An accept
+(`Messenger::accept`) answers with an `AcceptReport` once the account is accepted: the number of deleted texts, and the reply or the
+reason why it was not made. The reply was not made when no node took a copy of it and none is queued, whatever each device
+reports; a reply with a queued copy is never told as not made. So an error of an accept means that nobody was accepted. A front
+end reads the answer of a send so: an error is
 a send that may be tried again, a report is a message that is in the profile and is never sent again by hand.
 
 **What is left** (`crates/core/src/outbox/left.rs` for the rule, `crates/store/src/outbox/account_left.rs` for the rows,
@@ -2225,7 +2272,7 @@ keep gets no copy of the text.
    contact record is found missing at the resend.
 3. **A text of a sender that no list confirmed in this open is acknowledged without being stored.** A text of an accepted
    correspondent that is opened before a list of its sender was served in the same open (the first read after a start, or a
-   node that withholds the device list), and a text of a message request, which the acknowledgement at acceptance answers, has
+   node that withholds the device list) has
    no history row: the open names no sender, so the text is shown with no sender name and never written under a claimed account
    (ADR 0002 section 2.10, R7). Its id is recorded and its acknowledgement is queued, so the sender reads the copy as
    acknowledged although this device holds no row. **Class:** delivery-state integrity, no secrecy or impersonation effect.
@@ -2233,8 +2280,7 @@ keep gets no copy of the text.
    acknowledgement for each text and one more for a re-sealed copy; no row, so a caller that is closed before it shows the text
    loses it. **Closed in** milestone MMAC, before Gate MMAC, which depends on it, by the change that makes every
    acknowledgement wait for storage: the receive path confirms the sender with one list fetch for each account in each open
-   before the handout, a text that stays unconfirmed records no id and is not acknowledged, and a request copy is acknowledged
-   once its text is stored. Pin, inverted by that change:
+   before the handout, and a text that stays unconfirmed records no id and is not acknowledged. Pin, inverted by that change:
    `a_text_of_a_sender_no_list_confirmed_in_this_open_is_handed_out_with_no_row_and_acknowledged`
    (`crates/sdk/src/profile/sessions/first_message/tests/sessions/stored_ack.rs`). Accepted on 2026-12-18.
 4. **What an empty mailbox does not prove, and what keeps it from being empty** ("The inbox comes first" above). **Class:**
@@ -2245,9 +2291,9 @@ keep gets no copy of the text.
    | --- | --- | --- | --- | --- |
    | The node of the own mailbox hides an acknowledgement | A text that the contact read is sealed again once and ends as not acknowledged | One new seal for each text, which the receiver shows once; the node can already withhold every message | Milestone M2.5b: before a text ends for lack of an acknowledgement, the mailbox is also read at a second node of the swarm | `after_an_empty_read_the_copy_ends_as_before` |
    | The own mailbox moved to another node | An acknowledgement put at the old node is never read, with the same effect ("Residual: a node move", section 2.16.1) | Only after a change of the mailbox node, and only for contacts that hold the old grant | Milestone M2.5: the replication of registrations and of message blobs between the nodes of a swarm | `a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_reaches_the_new_node` (`.../sessions/synthesized_target.rs`) |
-   | A contact that holds a grant, or the node, keeps the own mailbox from running empty | The due copies to every contact keep their state, not only the ones to that contact; with the awaiting room or the queued room full new texts are refused | The awaiting caps, 4 096 copies for each account and 16 384 in all, and the queued caps for the copies sealed again that wait at their age limit; deleting a contact or its conversation frees its copies | For a contact, milestone M2.7: blocking a contact rotates the write key, and the blocked contact writes no more. A node can always refuse a read | `a_full_page_is_no_empty_read`, `a_full_awaiting_room_refuses_a_new_text_and_keeps_every_copy` |
+   | A contact that holds a grant, or the node, keeps the own mailbox from running empty | The due copies to every contact keep their state, not only the ones to that contact; with the awaiting room or the queued room full new texts are refused | The awaiting caps, 4 096 copies for each account and 16 384 in all, and the queued caps for the copies sealed again that are queued; deleting a contact or its conversation frees its copies | For a contact, milestone M2.7: blocking a contact rotates the write key, and the blocked contact writes no more. A node can always refuse a read | `a_full_page_is_no_empty_read`, `a_full_awaiting_room_refuses_a_new_text_and_keeps_every_copy` |
    | Mailboxes in several networks, one of them out of reach or not read | Every due copy keeps its state, also one of another network | The same caps | Milestone M2.2: each outbox row names the network of its send, so a copy needs the empty read of its own network only | `the_mailbox_of_a_second_network_must_be_read_too` |
-   | A node refuses the new seal of a text for good | The text ends as not delivered although the first copy may have been read | One text for each such refusal; no text reads as delivered without its acknowledgement | Milestone MMAC: a refused new seal waits for the empty read too | `a_new_seal_the_custodian_refuses_for_good_ends_the_copy_as_unreachable` (`.../tests/sessions/reseal.rs`) |
+   | A card node that is asked last refuses a first text for good while an earlier one is busy or silent | The text ends as not delivered; it is shown and can be sent again | One text for each refusal | Milestone MMAC: a refusal ends a copy only when every node of the card refused it | `the_answer_of_the_last_node_a_text_was_sealed_for_decides` (`.../tests/sessions/refused_ticket.rs`) |
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
 `outbox/reseal.rs` (the verdict of the re-seal and the checks it shares with the pending verdict), `outbox/pending.rs` (the verdict on a kept text), `crates/core/src/time.rs` (seconds and milliseconds),
@@ -2358,7 +2404,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
 - **No acknowledgement of a message request before it is accepted.** A text that arrives in the intro queue from a sender that is
   not an accepted correspondent is acknowledged by nothing while the user has not accepted the request (section 2.6.2,
   "Acknowledgement"): an automatic acknowledgement would tell an unknown sender that the address is live and when its device was
-  online. A declined, unanswered or blocked request gets nothing back. The text is stored owed, and at the acceptance, once the
+  online. A declined, unanswered or blocked request gets nothing back. The text is stored with its request and its id is owed, and at the acceptance, once the
   grant of the sender arrives through the intro answer, the settle sends one acknowledgement for each id (section 2.6.2, "Owed
   acknowledgements"; built, pinned by the tests of `request_ack.rs` in `crates/sdk/src/profile/sessions/first_message/tests/sessions/`
   and `crates/libp2p-client/tests/it/send/`).
@@ -2407,7 +2453,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   message from a known correspondent's fallback by its size.
 - **After the first message** the recipient decrypts, verifies the records and shows a message request. The profile holds at
   most `REQUEST_CAP` requests (a contact written by a first message of an account that is no correspondent): at the cap
-  the commit of a new request evicts the one first seen longest ago, with everything kept for the request, and never refuses
+  the commit of a new request evicts the one first seen longest ago, with everything kept for the request, its texts included, and never refuses
   the new one, so a flood of strangers costs unread requests and never locks a new stranger out. The user can delete one
   request or all of them: the same removal body as the eviction, a local change with no network request that is not
   synchronised to the linked devices of the account. A text already shown builds no request again when it arrives again
@@ -2699,6 +2745,32 @@ what it does not want (by the clear sender header in v1, after decryption once s
 enforce a block on the intro path without learning the sender, which sealed sender will hide; this residual is stated in
 section 4. A message from a device of the recipient's own account is never a message request: in v1 it is an
 own-device grant batch, which the device accepts or drops by the rules of §3.8.11.
+
+**The texts of a request.** What a stranger wrote is stored with the request, in the encrypted profile, until the user accepts or
+deletes the request (`crates/store/src/message_requests/texts.rs`; the rows are in ADR 0028 section 2.10, "The texts of a message
+request"). The receive hands out no text: `InboxOutcome::MessageRequest` names the account, and `message_request_texts` reads the
+texts of one request in one answer, oldest first.
+
+- **Stored.** The text, its owed id and the ratchet step are one transaction. A crash before it leaves nothing and the blob opens
+  again; a crash after it leaves the text in the request, and the blob is refused as a replay and confirmed.
+- **Bound.** The texts of one request are charged at most `REQUEST_TEXT_BYTES` (65 536 bytes: the stored value and 1 024 bytes for each),
+  so at most 61 texts, and 4 MiB in the 64 requests. A text that does not fit is not kept and the older ones stay: the session
+  step commits, the head says that a text was not kept, the blob is confirmed, and the id is not recorded, so the one new seal of
+  the sender is judged again and is stored when the user accepted by then.
+- **What may be shown beside a text.** The account, that the sender is not confirmed, the trust state, a held profile as the
+  sender's own claim, the local time of the receive and that a text was not kept. The text is bound to a device of a list that the
+  account signed; that the device is still listed today is not proved before the acceptance.
+- **Accepted.** An answer to the request, a first send and both adds move the texts into the chat history once and in order, in the
+  transaction that writes the correspondent record; the reply of the user comes after them. Only a text of a device that the list
+  served for that acceptance names as active, under the key the text came with, is moved. The text of any other device is deleted,
+  is never acknowledged, and is counted in the answer: a removed device may be in the hands of a thief, whose text must not enter
+  the chat as the contact's. The store refuses to write a correspondent record while a text of the request is left, so no path
+  accepts an account and forgets its texts.
+- **Removed.** The delete of one request or of all, an eviction and the delete of a contact remove the texts by name, in the one
+  removal body, so a damaged text never blocks the delete. A request with a damaged head is deleted as a contact is, with a
+  tombstone, and a damaged list of base keys does not stop the user's delete (ADR 0011 section 2.6.7). An acceptance asks for the head by name only, so sound texts are not lost with it.
+- **Each device of its own.** The texts are not in the provisioning of a linking and are not synchronised: a request accepted or
+  deleted on one device stays on the others.
 
 **Refusing strangers.** A setting of the profile, off by default, refuses the first messages of strangers. A stranger is an
 account with no correspondent record and no contact row on this device that is not the own account
@@ -3514,15 +3586,18 @@ not hold (section 2.3), starts the recovery: one read of the own mailbox through
 (linking state first, cursor kept, the intake of section 2.5 stores a grant the contact wrote there after it rotated),
 then one more `Put` if the grant held for the device changed, then the intro queue. That recovery is one function
 (`answers.rs`, `Messenger::put_with_recovery`) that the route and the resend of a `Put` copy call; the fan-out, the
-rotation and the intro answer never `Put` (section 2.16.1, item 6). The answer of an intro queue is read in one place too (`IntroQueueAnswer`): `BlobSizeRefused`, `TicketRefused`,
-`PutRefused` and `QueueFull` are a refusal for good, a transport failure refuses nothing. Any other refusal or
+rotation and the intro answer never `Put` (section 2.16.1, item 6). The answer of an intro queue is read in one place too (`IntroQueueAnswer`): `BlobSizeRefused` and
+`PutRefused` are a refusal for good, `TicketRefused` and `QueueFull` say "not now", a transport failure refuses nothing.
+What "not now" means is the caller's: a send and its resend keep the copy queued; the rotation and the fan-out queue no
+copy and pass the device over or leave it pending, as after a refusal. Any other refusal or
 failure is a typed, retryable `Delivery::Failed` and takes no ticket (the pacing is the outbox's). A device without a
 grant gets an intro blob padded to the 16 KiB bucket at least (section 2.7.1, "Padding of intro blobs"), left in
 its intro queue through the intro nodes one at a time in card order, at most one `send_intro` per node and device in
 one send, stopping at the first node that accepts it; the session is started with the bundle that the node it is then
-sent to serves, fetched just before the blob. When a node refused it and none took it the device is
-`DeviceUnreachable`; when no node answered it is a retryable `Failed`; the other devices are still sent. A removed
-device sends nothing.
+sent to serves, fetched just before the blob. When no node took it and its copy is still queued, the
+device is `Queued`; when a node refused the copy for good and it ended, the device is `DeviceUnreachable`; when no copy
+was ever committed, because no node answered or served a bundle, it is a retryable `Failed`; the other devices are still sent. A removed device sends
+nothing.
 
 The list fetch of step 1 happens on every send, so it is also the fetch that the first send to a device after a
 profile open owes (ADR 0011 section 2.6.3, R4): the profile is told which devices it covered and the seal of each device
@@ -4096,8 +4171,8 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **Intro custody follows the pool**: if the custodian node is gone, unread intro blobs are lost with it, as its
   one-time prekeys are. **Bound:** only the unread blobs of that one custodian are lost; a ticket of an ended custody
   is refused and spent. **Built for the sender side:** an intro copy is sealed with the bundle of the one custodian it
-  is sent to (2.7.1), so the outbox queues it with that custodian and sends it only there; a custodian that refuses it
-  for good ends the copy as failed, and the message goes out again as a new copy sealed for the next custodian. The
+  is sent to (2.7.1), so the outbox queues it with that custodian and sends it only there; when a custodian refuses the blob,
+  the send seals the message for the next one under the same id, and the copy ends as failed when the last one refused it. The
   sender keeps its copy until the custodian took it. An intro blob the custodian took and then lost with its custody is
   recovered by the re-seal (2.6.2): when no acknowledgement answers within the wait, the text is sealed again once for the
   intro queue of a node of the contact's current card. The re-seal seals on the stored session after the list of the contact was
@@ -4134,11 +4209,11 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `Put`; the sender then reads its own mailbox once for a newer grant and retries once, and otherwise falls back to the
   intro queue; a refusal that is not `DENIED` is a retryable failure and takes no ticket. A sender keeps its own
   mailbox off the nodes of the card it writes to when another node is reachable (section 2.13.1). Swarm placement of the
-  mailbox (the swarm placement work) replaces these rules. **Effect:** availability only. A device that no card node serves is reported
-  as `DeviceUnreachable` for that device, never dropped in silence, and the other devices of the account are still
-  sent; no message, key or account is exposed by the rules. **Bound:** at most 4 card nodes (card v2); at most 1
+  mailbox (the swarm placement work) replaces these rules. **Effect:** availability only. A text for a device that no card node
+  takes a first message for waits in the outbox, is reported as `Queued` and ends as `Failed(Expired)` at the age limit
+  (section 2.6.2, rule 9), and the other devices of the account are still sent; no message, key or account is exposed by the rules. **Bound:** at most 4 card nodes (card v2); at most 1
   `send_intro` per intro node per device per send; at most 1 own-mailbox read and 1 `Put` retry per device for each
-  `DENIED`. **Pinned by:** `a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are_sent`
+  `DENIED`. **Pinned by:** `a_text_for_a_device_no_card_node_serves_waits_and_the_others_are_sent`
   (`crates/libp2p-client/tests/it/linked_correspondents.rs`),
   `a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_back_to_intro`,
   `a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_put` and

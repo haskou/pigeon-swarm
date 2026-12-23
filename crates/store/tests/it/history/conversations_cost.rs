@@ -4,21 +4,28 @@
 //! and the contact and newest message of each of the 16 rows of the page. Two shapes of a
 //! profile: 10 000 conversations of one row, and 16 conversations of 100 rows, and a third with
 //! the first shape and a newest text of one byte, which leaves the cost of the order and the
-//! contacts alone. The 16 newest conversations are the ones of real contacts (a signed document
-//! each) and their newest message is of the longest text; the other conversations belong to
-//! accounts with no contact, which the page leaves out. Printed and never asserted (a wall clock
-//! is not a test oracle): run by hand in the release profile with `--ignored --nocapture
-//! --test-threads=1`. What the tests assert is what the fill built and what the page returned.
+//! contacts alone. Each contact of the page has the longest local name and the largest trust
+//! record, whose two reads for each row are also timed alone. The 16 newest conversations are the
+//! ones of real contacts (a signed document each) and their newest message is of the longest text;
+//! the other conversations belong to accounts with no contact, which the page leaves out. Printed
+//! and never asserted (a wall clock is not a test oracle): run by hand in the release profile with
+//! `--ignored --nocapture --test-threads=1`. What the tests assert is what the fill built and what
+//! the page returned.
 
 use std::time::{Duration, Instant};
 
+use pigeon_core::contacts::trust::{TrustRead, TrustState};
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity_pq::PQ_PUBLIC_KEY_LEN;
 use pigeon_crypto::mothers;
+use pigeon_proto::identity_records::MAX_DISPLAY_NAME_BYTES;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
+use pigeon_store::correspondents::trust;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS, SentRow};
+use pigeon_store::local_names::{self, LocalName};
 
 use super::support::{account_number, store_real_contact};
 use crate::shared::Profile;
@@ -81,6 +88,42 @@ fn read_first_page(profile: &Profile) -> (Vec<Duration>, history::ConversationLi
     (times, newest_read.unwrap())
 }
 
+/// Gives the contact `account` the longest local name and the largest trust record: verified, a
+/// changed key and an acknowledged one.
+fn name_and_verify(database: &Database, account: &AccountId) {
+    let name = LocalName::new(&"n".repeat(MAX_DISPLAY_NAME_BYTES)).unwrap();
+    let (conflict, acknowledged) = ([1; PQ_PUBLIC_KEY_LEN], [2; PQ_PUBLIC_KEY_LEN]);
+    let state = TrustState::new(true, Some(&conflict), Some(&acknowledged)).unwrap();
+    database
+        .transaction(|transaction| local_names::set_in(transaction, account, &name))
+        .unwrap();
+    let digits = pigeon_crypto::hex::encode(account.as_bytes());
+    database
+        .put(&format!("trust.v1.{digits}"), &trust::encode_state(&state))
+        .unwrap();
+}
+
+/// The median time of the two reads that the name and the trust of the `accounts` of a page take.
+fn time_names_and_trust(database: &Database, accounts: &[AccountId]) -> Duration {
+    let mut times: Vec<Duration> = (0..READS)
+        .map(|_| {
+            let started = Instant::now();
+            database
+                .transaction(|transaction| {
+                    for account in accounts {
+                        assert!(local_names::load_in(transaction, account)?.is_some());
+                        assert!(trust::load_in(transaction, account)?.is_stored());
+                    }
+                    Ok::<(), StoreError>(())
+                })
+                .unwrap();
+            started.elapsed()
+        })
+        .collect();
+    times.sort();
+    times[READS / 2]
+}
+
 /// Fills `strangers` conversations of `rows_each` rows with no contact, then the `PAGE` real
 /// ones, each with the newest message `newest`, and prints the cost of the first page.
 fn measure(label: &str, strangers: u32, rows_each: u64, newest: &str) {
@@ -105,10 +148,15 @@ fn measure(label: &str, strangers: u32, rows_each: u64, newest: &str) {
         rows_each,
         BASE_MS + 10_000,
     );
+    let contacts: Vec<AccountId> = page_accounts.iter().map(|(account, _)| *account).collect();
+    for account in &contacts {
+        name_and_verify(&profile.database, account);
+    }
     let filled = started.elapsed();
     let bytes = std::fs::metadata(&profile.path).unwrap().len();
 
     let (times, list) = read_first_page(&profile);
+    let extra = time_names_and_trust(&profile.database, &contacts);
 
     assert_eq!(list.order().len(), PAGE + strangers as usize);
     assert_eq!(
@@ -119,11 +167,13 @@ fn measure(label: &str, strangers: u32, rows_each: u64, newest: &str) {
     assert!(
         list.rows()
             .iter()
-            .all(|row| row.newest().text().len() == newest.len())
+            .all(|row| row.newest().text().len() == newest.len()
+                && row.local_name().is_some()
+                && row.trust().is_some_and(TrustRead::changed))
     );
     println!(
         "{label}: first page of {PAGE} rows of {} conversations, median {:?} of {READS} (all \
-         {times:?}); filled in {filled:?}, file of {bytes} bytes",
+         {times:?}), of it the local names and the trust records {extra:?}; filled in {filled:?}, file of {bytes} bytes",
         list.order().len(),
         times[READS / 2]
     );

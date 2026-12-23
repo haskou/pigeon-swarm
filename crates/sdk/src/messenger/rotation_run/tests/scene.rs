@@ -328,13 +328,12 @@ impl Scene {
     }
 
     /// `correspondent` is an accepted correspondent of the own device, whose
-    /// contact holds its first list.
+    /// contact holds its first list, as an earlier open left it: no list counts as
+    /// fetched in this open.
     pub(super) fn befriend(&self, correspondent: &Correspondent) {
+        self.acquaint(correspondent);
         self.profile
-            .add_contact_from_answers(
-                &correspondent.id(),
-                &[(&correspondent.identity_doc, &correspondent.device_list)],
-            )
+            .add_correspondent_crypto(&correspondent.id())
             .unwrap();
     }
 

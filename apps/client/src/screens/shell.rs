@@ -61,6 +61,9 @@ pub mod nodes;
 pub mod notices;
 pub mod parts;
 pub mod profile;
+pub mod request_modal;
+pub mod request_panel;
+pub mod requests;
 pub mod settings;
 pub mod side;
 pub mod username;
@@ -288,7 +291,7 @@ pub fn ShellView(
     let open_row = match &state.main {
         Main::Contact(details) => Some(details.account),
         Main::Conversation(chat) => Some(chat.with),
-        Main::Home => None,
+        Main::Home | Main::Requests(_) => None,
     };
     let details_row = open_row.and_then(|account| state.row(account).cloned());
     let covered = state.add.is_some();
@@ -297,9 +300,9 @@ pub fn ShellView(
         .settings
         .as_ref()
         .is_some_and(|settings| settings.page == Page::Nodes);
-    let chatting = matches!(
+    let flush = matches!(
         (&state.main, &details_row),
-        (Main::Conversation(_), Some(_))
+        (Main::Conversation(_), Some(_)) | (Main::Requests(_), _)
     );
     let words = texts();
     rsx! {
@@ -343,9 +346,16 @@ pub fn ShellView(
                     link: state.link,
                     open: open_row,
                     today,
+                    entry: rsx! {
+                        requests::Entry {
+                            requests: state.requests.clone(),
+                            open: matches!(state.main, Main::Requests(_)),
+                        }
+                    },
                 }
-                // A conversation runs from edge to edge of the main pane.
-                main { class: if chatting { "shell-main flush" } else { "shell-main" },
+                // A conversation and the message requests run from edge to edge of
+                // the main pane.
+                main { class: if flush { "shell-main flush" } else { "shell-main" },
                     notices::OpenNotice { link: state.link }
                     notices::UnnamedNotice { messages: state.unnamed.clone() }
                     match (state.main.clone(), details_row) {
@@ -371,6 +381,9 @@ pub fn ShellView(
                                 row,
                             }
                         },
+                        (Main::Requests(pane), _) => rsx! {
+                            requests::RequestsView { pane, requests: state.requests.clone(), covered, today }
+                        },
                         (Main::Home | Main::Contact(_) | Main::Conversation(_), _) => rsx! {
                             home::Home { me: state.me.clone(), empty }
                         },
@@ -386,6 +399,9 @@ pub fn ShellView(
                 }
                 if let Some(alias) = state.alias.clone() {
                     alias_modal::AliasModal { alias, rows: held.clone() }
+                }
+                if let Some(ask) = state.request_ask.clone() {
+                    request_modal::RequestModal { ask, count: state.requests.rows().len() }
                 }
                 if let Some(removal) = state.removal.clone() {
                     delete_modal::DeleteModal { removal, rows: held.clone() }

@@ -1392,6 +1392,12 @@ input {
   font: var(--type-body-strong);
 }
 
+.avatar-52 {
+  width: 52px;
+  height: 52px;
+  font: var(--type-heading);
+}
+
 .avatar-84 {
   width: 84px;
   height: 84px;
@@ -2797,4 +2803,252 @@ input {
   border-radius: var(--radius-md);
   background: var(--bg-field);
   color: var(--text-2);
+}
+
+/* ---- message requests: the entry, the list, the panel -------------------- */
+
+/* The entry sits over the chats of the side column, with a line under it. */
+.requests-entry {
+  flex: none;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.requests-entry .chat-row:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.requests-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--text-2);
+}
+
+.requests-entry-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.requests-entry-title {
+  font: var(--type-body);
+}
+
+.requests-entry-count {
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+/* The page and the panel each scroll on their own. */
+.requests {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.requests-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 28px 32px;
+  overflow-y: auto;
+}
+
+/* A flex column would squeeze its parts before it scrolls. */
+.requests-page > *,
+.request-panel > * {
+  flex-shrink: 0;
+}
+
+.requests-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.requests-title {
+  margin: 0;
+  font: var(--type-title);
+  color: var(--text-1);
+}
+
+.requests-intro {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--text-2);
+}
+
+.requests-loading,
+.requests-unreadable {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.requests-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.request-row:hover {
+  background: var(--bg-hover);
+}
+
+.request-row.open {
+  background: var(--bg-active);
+}
+
+.request-row > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.request-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The name a sender chose: one line, cut at its end. */
+.request-name {
+  overflow: hidden;
+  font: var(--type-body-strong);
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.request-who .request-name {
+  font: var(--type-name);
+}
+
+.request-name.none,
+.request-who .request-name.none {
+  font: var(--type-body);
+  color: var(--text-3);
+}
+
+.request-account {
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+.request-number {
+  font: var(--type-code-small);
+  font-variant-numeric: slashed-zero;
+}
+
+.request-meta {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.request-time {
+  font: var(--type-time);
+  color: var(--text-3);
+}
+
+.requests-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 440px;
+  max-width: 100%;
+  margin: auto;
+  text-align: center;
+}
+
+.requests-empty-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-2);
+}
+
+.request-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 14px;
+  width: 440px;
+  max-width: 50%;
+  padding: 24px 20px;
+  overflow-y: auto;
+  background: var(--bg-panel);
+}
+
+.request-who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.request-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.request-matched {
+  margin: 0;
+  font: var(--type-support-strong);
+  color: var(--text-1);
+}
+
+.request-hint,
+.request-note {
+  margin: 0;
+  font: var(--type-support);
+  color: var(--text-2);
+}
+
+.request-note {
+  color: var(--text-3);
+}
+
+.request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }

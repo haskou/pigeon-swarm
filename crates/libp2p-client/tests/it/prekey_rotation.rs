@@ -19,6 +19,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support::bundle_wire::BundleDirectory;
+use crate::support::message;
 use crate::support::username::roles_of;
 use pigeon_sdk::AccountId;
 use std::{path::Path, sync::Arc, time::Duration};
@@ -143,6 +144,7 @@ fn open(path: &Path, wall_clock: Option<&ManualClock>) -> Profile {
 
 /// A device in a test: its messenger and the card that reaches it.
 struct Device<'profile> {
+    profile: &'profile Profile,
     net: Recording,
     roles: NodeRoles,
     messenger: Messenger<'profile, Recording>,
@@ -156,6 +158,7 @@ impl<'profile> Device<'profile> {
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
         let card = messenger.contact_card(&roles).await.unwrap();
         Self {
+            profile: &party.profile,
             net,
             roles,
             messenger,
@@ -191,11 +194,11 @@ async fn bob_opens(bob: &Device<'_>) -> Vec<Vec<u8>> {
     let mut texts = Vec::new();
     loop {
         match receiver.poll().await {
-            Ok(Some(InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text))) => {
-                texts.push(text.to_vec());
+            Ok(Some(InboxOutcome::Control | InboxOutcome::Linking(_))) => {
                 receiver.confirm_delivered().await.unwrap();
             }
-            Ok(Some(InboxOutcome::Control | InboxOutcome::Linking(_))) => {
+            Ok(Some(outcome)) => {
+                texts.push(message(bob.profile, outcome).to_vec());
                 receiver.confirm_delivered().await.unwrap();
             }
             Ok(None) | Err(_) => return texts,
@@ -212,10 +215,8 @@ async fn bob_reads_one(bob: &Device<'_>) -> Vec<u8> {
             .await
             .unwrap()
         {
-            InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
-                return text.to_vec();
-            }
             InboxOutcome::Control | InboxOutcome::Linking(_) => {}
+            outcome => return message(bob.profile, outcome).to_vec(),
         }
     }
 }

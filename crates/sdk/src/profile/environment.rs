@@ -131,8 +131,9 @@ impl Environment {
     }
 
     /// The environment of a confirmation by password on an open profile
-    /// ([`super::Profile::authorize`]): no raise is tried and no wrap is
-    /// rewritten, and the advisory memory check is skipped (the key was derived).
+    /// ([`super::Profile::authorize`]): no raise is tried and the unlock
+    /// rewrites no wrap; a password change writes its new wrap itself. The advisory memory
+    /// check is skipped (the key was derived).
     pub(crate) fn without_raise() -> Self {
         Self::with_shared_clock(Box::new(UnreadMemory), SuspendCountingClock::process())
     }

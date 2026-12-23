@@ -1286,15 +1286,34 @@ each accepted contact whose message the run opens, fetched once per contact in
 the run on the node that holds your bundle and intro queue (class N, the second
 `--node`). Each run of `receive` opens the profile again and keeps nothing from
 an earlier run, so a sender is confirmed only by a list
-fetched in this run: a message request from a stranger, a contact whose list
-cannot be fetched and a device that the fetched list does not name stay
-unconfirmed.
+fetched in this run: a contact whose list cannot be fetched and a device that the
+fetched list does not name stay unconfirmed, and so does a message request,
+whatever this run fetched.
 
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of
 the sender was fetched in this run` on standard error. After a restore the
 sending device can be one the contact revoked, so treat such a message as coming
 from an unknown sender. With `--expect-sender` it fails instead.
+
+A message of an account you did not accept is kept with its message request, in
+the encrypted profile, until you accept or delete the request. `receive` then
+writes every message that waits with that request to standard output, oldest
+first, with a line feed between two of them, after two lines on standard error:
+the line above and `message request: account <hex>`. So a message that an earlier
+run was stopped before it printed is still there at the next message of the same
+account. Printing them accepts nothing, and the sender is not told that they were
+delivered. With `--expect-sender` the command fails instead and writes none of
+them, also when the request is of the account of the card: each message names its
+account, but the device that sent it may have been revoked since. They stay with
+the request. Add the contact first with [`add-contact`](#add-contact), which
+checks every waiting message against the device list, and `receive
+--expect-sender` confirms its later messages. `--expect-stdin` compares the newest
+one, and fails for a request that did not keep a message, because the missing one
+may be the one that arrived. A
+request holds at most 61 messages and 64 KiB; a message that no longer fits is
+not kept, its sender is never told that it was delivered, and `receive` says so
+on standard error.
 
 A stranger's first message is kept as a message request. The profile keeps at
 most 64 requests: at that number the request first seen longest ago is evicted
@@ -1362,8 +1381,9 @@ recipient names its mailbox node first (the only node `send` writes a `Put` to,
 because the recipient issued the card; ADR 0021 section 2.16)
 and its intro nodes after it (where `send` asks for the directory, the bundle and
 the intro queue). The log of `send` (standard error) says, for each device, the
-route it took: `route="put"`, `route="intro"`, `route="unreachable"` or
-`route="failed"`.
+route it took: `route="put"`, `route="intro"`, `route="queued"` (no node took the
+copy yet: it stays in the profile and `resend` sends it again),
+`route="unreachable"` or `route="failed"`.
 
 When the identity of the recipient is marked changed (see
 [`reconfirm`](#reconfirm)), `send` refuses a contact you verified: nothing is
@@ -1386,6 +1406,13 @@ the text is shown as queued, and a later `resend` or `send` to the same card
 seals it once a node answers. For any other account, for example the writer of a
 message request, nothing is kept: `send` exits with code 1 and the reason of the
 failed fetch.
+
+When the account of the card is the writer of a message request, `send` accepts
+the request and its messages go to the local history. A message from a device that
+the account has since removed is deleted, and `send` says how many were with one
+line on standard error, `note: messages in the message request of this contact
+were deleted, because they came from a device the contact has since removed:
+<number>`, also when it then fails to send the text.
 
 When the list of devices that a node serves for the recipient has no active
 device (every device was revoked), `send` exits with code 1 and the reason `the
@@ -1457,10 +1484,12 @@ numbers from the rows alone.
 
 A copy that a node took and no device acknowledged in time is sealed again once,
 or ends as failed, only after your own mailbox was read to empty, because the
-acknowledgement may wait there. `resend` looks into that mailbox but opens
-nothing in it, so no message is lost. While something in it is unread, or the
-mailbox node does not answer, the copy stays as it is: `waiting_for_inbox` in
-the log counts these copies, and standard error has the line
+acknowledgement may wait there. A copy that was sealed again and that no node
+took yet is also sent only after such a read. `resend` looks into that mailbox
+but opens nothing in it, so no message is lost. While something in it is unread,
+or the mailbox node does not answer, the copy stays as it is:
+`waiting_for_inbox` in the log counts these copies, and standard error has the
+line
 
 ```text
 note: the acknowledgement of a sent message may wait in the inbox; run `receive` until it finds no message, then `resend` again
@@ -1505,7 +1534,10 @@ reason says to compare its safety number and [`reconfirm`](#reconfirm) it, and i
 is not accepted; when the mark is already in the profile, no node is asked. After
 `reconfirm`, `add-contact` goes on. Adding a contact you already hold (for
 example one whose first message arrived) keeps its records and its pinned
-post-quantum key; adding it again changes nothing.
+post-quantum key; adding it again changes nothing. The messages that waited in its
+message request go to the local history; when one was deleted because it came from
+a device the account has since removed, one line on standard error says how many,
+as for [`send`](#send).
 
 On success standard output has two lines:
 

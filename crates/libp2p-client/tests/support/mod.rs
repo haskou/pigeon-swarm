@@ -172,18 +172,43 @@ impl LinkingHolder {
     }
 }
 
-/// The plaintext of an outcome that must be a message, its sender confirmed or
+/// The plaintext of an outcome of `profile` that must be a message, its sender confirmed or
 /// not: a receiver confirms a sender only after a list fetch of its own open
-/// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make.
-pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
+/// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make. For a message
+/// request it is the newest text the profile stores with the request.
+pub fn message(profile: &Profile, outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
     match outcome {
         InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
             plaintext
+        }
+        InboxOutcome::MessageRequest { account } => {
+            newest_text(profile.message_request_texts(&account).unwrap())
         }
         InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
         InboxOutcome::Linking(_) => {
             panic!("the linking handler took a blob, no linking is pending")
         }
+    }
+}
+
+/// The newest of the `texts` of a message request, every text of which was kept.
+pub fn newest_text(texts: pigeon_sdk::MessageRequestTexts) -> zeroize::Zeroizing<Vec<u8>> {
+    assert!(!texts.text_not_kept(), "every text of the request was kept");
+    let newest = texts.into_texts().pop();
+    newest.expect("the request holds a text").into_text()
+}
+
+/// [`message`] for the profile that `handle` serves.
+pub async fn message_through(
+    handle: &pigeon_sdk::Handle,
+    outcome: InboxOutcome,
+) -> zeroize::Zeroizing<Vec<u8>> {
+    match outcome {
+        InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => text,
+        InboxOutcome::MessageRequest { account } => {
+            newest_text(handle.message_request_texts(&account).await.unwrap())
+        }
+        InboxOutcome::Control | InboxOutcome::Linking(_) => panic!("a message was expected"),
     }
 }
 
@@ -260,19 +285,19 @@ pub async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
         .unwrap()
 }
 
-/// Waits until `inbox` yields a text message and returns its plaintext.
-pub async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
+/// Waits until `inbox`, the receiver of `profile`, yields a text message and returns its plaintext.
+pub async fn text_of<N: OwnMailboxNode, I: IntroNode>(
+    profile: &Profile,
+    inbox: &mut Receiver<'_, N, I>,
+) -> Vec<u8> {
     loop {
         match inbox
             .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
             .await
             .unwrap()
         {
-            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
-                return plaintext.to_vec();
-            }
             InboxOutcome::Control => {}
-            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+            other => return message(profile, other).to_vec(),
         }
     }
 }
@@ -285,7 +310,9 @@ pub async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_
         .unwrap()
     {
         InboxOutcome::Control => {}
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
+        InboxOutcome::Message(..)
+        | InboxOutcome::UnconfirmedMessage(_)
+        | InboxOutcome::MessageRequest { .. } => {
             panic!("a grant-only message was expected, a text arrived")
         }
         InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),

@@ -146,6 +146,35 @@ async fn contact_answer(
     }
 }
 
+/// The answer of the calls on the message requests, or the effect itself when
+/// it is none of them.
+async fn requests_answer(
+    backend: &dyn ChatBackend,
+    effect: ShellEffect,
+) -> Result<PortAnswer, ShellEffect> {
+    match effect {
+        ShellEffect::LoadRequests { op } => Ok(PortAnswer::RequestsLoaded {
+            op,
+            answer: backend.requests().await,
+        }),
+        ShellEffect::AcceptRequest { op, request } => Ok(PortAnswer::RequestAccepted {
+            op,
+            with: request.account,
+            answer: backend.accept_request(request).await,
+        }),
+        ShellEffect::DeleteRequest { op, request } => Ok(PortAnswer::RequestDeleted {
+            op,
+            with: request.account,
+            answer: backend.delete_request(request).await,
+        }),
+        ShellEffect::DeleteAllRequests { op } => Ok(PortAnswer::AllRequestsDeleted {
+            op,
+            answer: backend.delete_all_requests().await,
+        }),
+        other => Err(other),
+    }
+}
+
 /// The answer of a read of the contacts or of the chats, or the effect itself
 /// when it is none of them.
 async fn list_answer(
@@ -192,6 +221,15 @@ async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         Ok(answer) => return Some(answer),
         Err(effect) => effect,
     };
+    match requests_answer(backend, effect).await {
+        Ok(answer) => Some(answer),
+        Err(effect) => talk_answer(backend, effect).await,
+    }
+}
+
+/// The answer of the other calls of the chat port: the account, the contacts
+/// and the conversations.
+async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<PortAnswer> {
     let answer = match effect {
         ShellEffect::Start => PortAnswer::Started(backend.start().await),
         ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
@@ -267,6 +305,11 @@ async fn chat_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::LoadUsername { .. }
         | ShellEffect::WriteUsername { .. }
         | ShellEffect::LoadContactProfile { .. }
+        // Answered by `requests_answer`.
+        | ShellEffect::LoadRequests { .. }
+        | ShellEffect::AcceptRequest { .. }
+        | ShellEffect::DeleteRequest { .. }
+        | ShellEffect::DeleteAllRequests { .. }
         | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }
         | ShellEffect::ReadNode { .. }

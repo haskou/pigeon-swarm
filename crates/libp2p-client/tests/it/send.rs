@@ -17,7 +17,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Messenger, NodeRoles, Receiver,
     error::SdkError,
-    messenger::{Delivery, DeviceUnreachable, MIN_RECEIVE_POLL_INTERVAL, SendReport},
+    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, SendReport},
     port::{DirectoryConnector, NodeConnector},
 };
 
@@ -33,7 +33,9 @@ mod inbox_first;
 mod kept_nodes;
 pub(crate) mod nodes;
 mod pending;
+mod refused_ticket;
 mod request_ack;
+mod request_texts;
 mod reseal;
 mod seen_message;
 mod stored_ack;
@@ -88,11 +90,14 @@ where
             .accept(&mut self.inbox, to, &network())
             .await
             .unwrap()
+            .into_reply()
+            .unwrap()
     }
 
     /// The next message, skipping control messages.
     pub(crate) async fn next_message(&mut self) -> Vec<u8> {
-        message(self.next_outcome().await).to_vec()
+        let outcome = self.next_outcome().await;
+        message(&self.contact.profile, outcome).to_vec()
     }
 
     /// The next outcome that is not a control message.
@@ -266,7 +271,7 @@ async fn a_first_send_adds_the_recipient_to_accepted_correspondents_before_the_g
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_record() {
+async fn an_acceptance_with_no_intro_ticket_waits_and_the_next_one_delivers_the_grant_once() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
@@ -279,33 +284,32 @@ async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_recor
     alice_device.send(&bob_device.card, b"first").await;
     assert_eq!(bob_device.next_message().await, b"first");
 
-    // The node takes no intro ticket: the grant-only message is not delivered.
+    // The node gives no intro ticket: the grant-only message waits in the outbox.
     recording.refuse_every_intro();
-    let undelivered = bob_device.accept(&alice_device.card).await;
+    let accepted = bob_device
+        .messenger
+        .accept(&mut bob_device.inbox, &alice_device.card, &network())
+        .await
+        .unwrap();
 
     assert_eq!(
-        undelivered.devices(),
-        &[(
-            alice.device,
-            Delivery::Unreachable(DeviceUnreachable {
-                device: alice.device
-            })
-        )],
-        "a typed outcome for the device, not a silent drop"
+        accepted.reply().unwrap().devices(),
+        &[(alice.device, Delivery::Queued)],
+        "the reply waits: it is not told as not made"
     );
-    assert!(!undelivered.taken_for_every_device());
     assert_eq!(
         alice_device.grants_held(),
         0,
         "no grant was delivered, so none was stored"
     );
 
-    // Nothing the undelivered message wrote stands in the way: the same call
-    // delivers the grant once the node takes tickets again, and Alice stores it
-    // once.
+    // The waiting message goes ahead of the new one: the same call delivers
+    // both once the node takes tickets again, and Alice stores the grant once.
     recording.pass_intros();
     let delivered = bob_device.accept(&alice_device.card).await;
     assert_eq!(delivered.devices(), &[(alice.device, Delivery::Intro)]);
+    alice_device.next_control().await;
+    assert_eq!(alice_device.grants_held(), 1);
     alice_device.next_control().await;
     assert_eq!(alice_device.grants_held(), 1);
 }
@@ -343,7 +347,7 @@ async fn a_receiver_of_another_profile_is_refused_before_anything_is_sent() {
 // `Messenger::confirm_senders` alone.
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
+async fn a_confirmed_sender_that_was_not_accepted_has_its_text_with_its_request() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
@@ -362,12 +366,12 @@ async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
     let outcome = bob_device.next_outcome().await;
 
     assert_eq!(confirmed, alice.account_id, "the account the node proved");
-    let InboxOutcome::Message(text, sender) = outcome else {
-        panic!("the open fetched Alice's list: the message names its sender");
+    let InboxOutcome::MessageRequest { account } = outcome else {
+        panic!("a list that names the device accepts nobody: the message is a request");
     };
+    assert_eq!(account, alice.account_id);
+    let text = message(&bob.profile, InboxOutcome::MessageRequest { account });
     assert_eq!(text.as_slice(), b"hello bob");
-    assert_eq!(sender.account_id(), alice.account_id);
-    assert_eq!(sender.device_id(), alice.device);
     assert!(
         !bob.profile.is_correspondent(&alice.account_id).unwrap(),
         "confirming a sender accepts no correspondent"
@@ -379,7 +383,34 @@ async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_receiver_names_no_sender_whose_list_its_open_did_not_fetch() {
+async fn a_receiver_names_the_sender_it_accepted_once_its_open_fetched_the_senders_list() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (alice, bob) = (
+        Contact::published_at(&address).await,
+        Contact::published_at(&address).await,
+    );
+    let roles = roles_of(&address);
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
+    bob_device
+        .messenger
+        .add_contact(&alice_device.card)
+        .await
+        .unwrap();
+    alice_device.send(&bob_device.card, b"hello bob").await;
+
+    let outcome = bob_device.next_outcome().await;
+
+    let InboxOutcome::Message(text, sender) = outcome else {
+        panic!("the open fetched the list of an accepted contact: the message names its sender");
+    };
+    assert_eq!(text.as_slice(), b"hello bob");
+    assert_eq!(sender.account_id(), alice.account_id);
+    assert_eq!(sender.device_id(), alice.device);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_of_an_account_that_was_not_accepted_comes_out_as_a_request_with_its_text() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
@@ -392,8 +423,10 @@ async fn a_receiver_names_no_sender_whose_list_its_open_did_not_fetch() {
 
     let outcome = bob_device.next_outcome().await;
 
-    let InboxOutcome::UnconfirmedMessage(text) = outcome else {
-        panic!("no list of Alice was fetched in Bob's open: the message names no sender");
+    let InboxOutcome::MessageRequest { account } = outcome else {
+        panic!("Bob never accepted Alice: her message is a request and names no device");
     };
+    assert_eq!(account, alice.account_id);
+    let text = message(&bob.profile, InboxOutcome::MessageRequest { account });
     assert_eq!(text.as_slice(), b"hello bob");
 }

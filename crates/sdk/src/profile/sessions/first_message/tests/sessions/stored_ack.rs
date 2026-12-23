@@ -31,7 +31,7 @@ async fn open_while_the_history_refuses(fault: fn() -> StoreError, reason: Histo
 
     assert_eq!(received.as_slice(), b"hello", "the text is not lost");
     assert!(
-        matches!(&received, Received::Message(_, _, Some(error)) if *error == reason),
+        matches!(&*received, Received::Message(_, _, Some(error)) if *error == reason),
         "{received:?}"
     );
     assert!(replies.ack.is_none(), "no acknowledgement for a lost text");
@@ -93,7 +93,7 @@ async fn the_second_copy_of_a_lost_text_is_stored_and_acknowledged_once_there_is
     let mut inbox = bob.profile.inbox(clock());
     let (lost, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     assert!(matches!(
-        lost,
+        *lost,
         Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
     ));
     assert!(replies.ack.is_none());
@@ -104,7 +104,7 @@ async fn the_second_copy_of_a_lost_text_is_stored_and_acknowledged_once_there_is
     let (stored, replies) = open_in(&bob, &mut inbox, &second).unwrap();
 
     assert!(
-        matches!(stored, Received::Message(_, _, None)),
+        matches!(*stored, Received::Message(_, _, None)),
         "{stored:?}"
     );
     assert_eq!(texts(&bob, &alice), [b"hello".to_vec()], "stored once");
@@ -130,7 +130,7 @@ async fn the_second_copy_of_a_lost_text_while_the_history_stays_full_is_shown_ag
 
         assert_eq!(shown.as_slice(), b"hello", "shown for each copy");
         assert!(matches!(
-            shown,
+            *shown,
             Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
         ));
         assert!(replies.ack.is_none(), "the sender is never told it arrived");
@@ -173,7 +173,7 @@ async fn a_crash_between_the_ratchet_step_and_the_history_row_acknowledges_nothi
     let mut inbox = bob.profile.inbox(clock());
     let (recovered, replies) = open_in(&bob, &mut inbox, &second).unwrap();
 
-    assert!(matches!(recovered, Received::Message(_, _, None)));
+    assert!(matches!(*recovered, Received::Message(_, _, None)));
     assert_eq!(
         texts(&bob, &alice),
         [b"hello".to_vec(), b"first".to_vec()],
@@ -197,7 +197,10 @@ async fn a_text_of_a_sender_no_list_confirmed_in_this_open_is_handed_out_with_no
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
-    assert!(matches!(received, Received::Unconfirmed(_)), "{received:?}");
+    assert!(
+        matches!(*received, Received::Unconfirmed(_)),
+        "{received:?}"
+    );
     assert_eq!(received.as_slice(), b"hello", "handed out once");
     assert_eq!(texts(&bob, &alice), [b"first".to_vec()], "no history row");
     assert!(replies.ack.is_some(), "and still acknowledged");

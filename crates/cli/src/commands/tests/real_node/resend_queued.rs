@@ -154,8 +154,12 @@ fn the_command_itself_reads_the_card_it_is_given_and_fails_on_one_that_is_missin
     );
 }
 
-/// The next message of `inbox`, past the control messages.
-async fn next_message<N, I>(inbox: &mut pigeon_sdk::Receiver<'_, N, I>) -> Vec<u8>
+/// The next message of `inbox`, past the control messages: the newest text of the request in
+/// `profile` for a message of an account that is not accepted.
+async fn next_message<N, I>(
+    profile: &Profile,
+    inbox: &mut pigeon_sdk::Receiver<'_, N, I>,
+) -> Vec<u8>
 where
     N: pigeon_sdk::port::OwnMailboxNode,
     I: pigeon_sdk::port::IntroNode,
@@ -168,6 +172,15 @@ where
         {
             InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
                 return text.to_vec();
+            }
+            InboxOutcome::MessageRequest { account } => {
+                let texts = profile
+                    .message_request_texts(&account)
+                    .unwrap()
+                    .into_texts();
+                if let Some(newest) = texts.last() {
+                    return newest.text().to_vec();
+                }
             }
             InboxOutcome::Control => {}
             InboxOutcome::Linking(_) => panic!("no linking was started"),
@@ -188,10 +201,12 @@ fn recipient_accepts(recipient: &OneDevice, sender: &OneDevice) {
         )
         .unwrap();
         let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
-        assert_eq!(next_message(&mut inbox).await, b"first");
+        assert_eq!(next_message(&profile, &mut inbox).await, b"first");
         let accepted = messenger
             .accept(&mut inbox, &card_of(sender), &network())
             .await
+            .unwrap()
+            .into_reply()
             .unwrap();
         assert!(accepted.taken_for_every_device());
     });
@@ -246,7 +261,7 @@ fn recipient_reads(recipient: &OneDevice, count: usize) -> Vec<Vec<u8>> {
         let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
         let mut read = Vec::new();
         while read.len() < count {
-            read.push(next_message(&mut inbox).await);
+            read.push(next_message(&profile, &mut inbox).await);
         }
         read
     })

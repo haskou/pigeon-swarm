@@ -4,7 +4,7 @@
 
 use super::charge::{
     MAX_SEND_DEVICES, POINTER_ENTRY_BYTES, POINTER_FIXED_BYTES, ROW_OVERHEAD, Room, Scope, Usage,
-    admit, pointer_charge, row_charge, sent_row_bytes,
+    admit, admit_rows, pointer_charge, row_charge, sent_row_bytes,
 };
 use super::settings::{
     HistorySettings, HistorySettingsError, HistoryValue, HistoryValues, MAX_CONVERSATION_BYTES,
@@ -169,6 +169,32 @@ fn a_row_that_brings_the_profile_to_its_bound_minus_one_or_to_it_fits_and_one_mo
     ] {
         assert_eq!(admit(&settings, empty, charged(before), row), expected);
     }
+}
+
+#[test]
+fn rows_that_go_in_together_are_charged_each_one_and_fit_up_to_the_bound() {
+    let settings = HistorySettings::default();
+    let added = Usage::new(3, 9_000);
+    let charge = 9_000 + 3 * ROW_OVERHEAD;
+    let empty = Usage::default();
+    let (conversation, profile) = (settings.conversation_bytes(), settings.profile_bytes());
+
+    assert_eq!(
+        admit_rows(&settings, charged(conversation - charge), empty, added),
+        Room::Fits
+    );
+    assert_eq!(
+        admit_rows(&settings, charged(conversation - charge + 1), empty, added),
+        Room::Full(Scope::Conversation)
+    );
+    assert_eq!(
+        admit_rows(&settings, empty, charged(profile - charge), added),
+        Room::Fits
+    );
+    assert_eq!(
+        admit_rows(&settings, empty, charged(profile - charge + 1), added),
+        Room::Full(Scope::Profile)
+    );
 }
 
 #[test]

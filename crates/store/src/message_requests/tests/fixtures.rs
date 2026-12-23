@@ -24,7 +24,7 @@ use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
 use crate::contacts::{ContactRecord, SignedRecord};
 use crate::database::{Database, RawRecords};
 use crate::kept_nodes::{self, KeptNodes};
-use crate::message_requests::{self, RequestHead};
+use crate::message_requests::{self, ArrivedText, RequestHead, keep_text_in};
 use crate::outbox::{QueuedCopy, Route, enqueue_in};
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
 use crate::seen_messages::{self, Insert, OwedAck, Seen};
@@ -35,7 +35,7 @@ use crate::{contacts, correspondents, grant_fanout, history, public_profiles, se
 pub(super) const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-pub(super) const FAMILIES: [&str; 16] = [
+pub(super) const FAMILIES: [&str; 17] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
@@ -51,6 +51,7 @@ pub(super) const FAMILIES: [&str; 16] = [
     "outbox.t.v1.",
     "session.v1.",
     "message-request.v1.a.",
+    "message-request.v1.t.",
     "seen-base-key.list.v1.",
 ];
 
@@ -252,6 +253,20 @@ pub(super) fn rows_of(database: &Database, stranger: &Stranger) -> Vec<(String, 
             (name, value)
         })
         .collect()
+}
+
+/// Keeps one text with the request of `stranger`.
+pub(super) fn plant_text(database: &Database, stranger: &Stranger) {
+    let text = ArrivedText {
+        time_ms: NOW * 1_000,
+        device_key_hash: &[7; 32],
+        device_id: DeviceId::new(1).unwrap(),
+        text: b"may I write to you?",
+    };
+    let kept = database
+        .transaction(|transaction| keep_text_in(transaction, &stranger.bytes(), &text))
+        .unwrap();
+    assert!(kept);
 }
 
 /// The bytes of the session rows of `stranger`.

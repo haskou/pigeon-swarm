@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The inbox comes first (ADR 0021 section 2.6.2): before a drain ends or seals again a copy that
-//! waits for its acknowledgement, or ends at its age limit a queued copy that was sealed again, it
+//! waits for its acknowledgement, or sends or ends a queued copy that was sealed again, it
 //! looks whether the acknowledgement may wait in the own mailbox. The look is made at that moment
 //! and never remembered from an earlier poll: an acknowledgement can land after any poll, for
 //! example while the device slept.
@@ -18,8 +18,8 @@ use crate::{
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// What is known of the own mailboxes for the copies of `peer`: the own mailbox of `inbox` is
-    /// fetched once when a copy of an active holder is due or a queued copy waits for the inbox at
-    /// its age limit (`queued_waits`), and no node is asked otherwise.
+    /// fetched once when a copy of an active holder is due or a queued copy waits for the inbox
+    /// (`queued_waits`), and no node is asked otherwise.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the profile cannot read its records. A node that does not answer
@@ -37,9 +37,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// Ends the copies of `peer` that were sealed again and are past their age limit, by what the
-    /// look showed (`mailboxes`), and counts in `report` the ones that ended and the ones that
-    /// still wait. `aged` is what the age limit did before the look; returns what it did last.
+    /// Decides the queued copies of `peer` that were sealed again by what the look showed
+    /// (`mailboxes`): ends the ones past their age limit, and counts in `report` the ones that
+    /// ended and the ones that still wait. `aged` is what was known before the look; returns what
+    /// is known after it, with the copies that may be sent now.
     pub(super) fn end_aged_after_look(
         &self,
         peer: &AccountId,

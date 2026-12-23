@@ -17,6 +17,7 @@ use std::{collections::HashSet, slice};
 
 use pigeon_core::outbox::{
     MessageId as CoreMessageId,
+    inbox_read::OwnMailboxes,
     pending::{Gate, HistoryRow, PendingFacts, PendingVerdict, verdict},
     state::{Admission, DeliveryState as CoreState, DropReason, Trigger},
 };
@@ -259,6 +260,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             directory,
             nodes,
             network: target.network,
+            mailboxes: &OwnMailboxes::unread(),
         };
         self.move_pending(inbox, &mut pass, device, &due, &mut report)
             .await?;
@@ -353,6 +355,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             directory,
             nodes,
             network,
+            mailboxes,
         } = pass;
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
@@ -385,7 +388,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     };
                     let mut trail = CopyTrail::default();
                     let moved = self
-                        .route_device(inbox, directory, nodes, &target, &mut trail)
+                        .route_device(inbox, directory, nodes, &target, mailboxes, &mut trail)
                         .await;
                     self.count_moved(&address, copy, &moved, report)?
                 }

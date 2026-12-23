@@ -439,10 +439,9 @@ pub(super) fn card_read(shell: &Shell, op: Op, answer: Result<CardFound, PasteFa
     ))
 }
 
-/// The answer of `add_found` or `add_card`. An add the flow no longer waits
-/// for (it was closed, or another operation waits) still landed: the list is
-/// read again, or queued to be read again when a read runs, so the new
-/// contact always shows.
+/// The answer of `add_found` or `add_card`. An add the flow does not wait for
+/// (another operation waits) still landed: the list is read again, or queued
+/// to be read again when a read runs, so the new contact always shows.
 pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> Step {
     let waiting = shell.add.as_ref().filter(|flow| {
         matches!(
@@ -458,14 +457,17 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
     });
     let Some(flow) = waiting else {
         return match answer {
-            Ok(_) => Ok(shell.clone().reloading()),
+            Ok(added) => Ok(shell
+                .clone()
+                .without_request(added.contact.account)
+                .reloading()),
             Err(_) => Err(Refusal::Unexpected),
         };
     };
     match answer {
         Ok(added) => {
             let next = with_flow(
-                shell,
+                &shell.clone().without_request(added.contact.account),
                 AddFlow {
                     phase: AddPhase::Added {
                         added,
@@ -516,11 +518,25 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
     }
 }
 
-/// The close button or the backdrop. A call that runs still ends; its
-/// answer finds no flow, or a flow that waits for another operation, and
-/// only the list is read again.
+/// The close button, the backdrop or Escape. An add that runs cannot be
+/// closed, as an accept of a request cannot: its answer says how many messages
+/// the add deleted, and only this flow shows it. A search or a read of a card
+/// still ends; its answer finds no flow, or one that waits for another
+/// operation, and is refused.
 pub(super) fn close(shell: &Shell) -> Step {
-    open_flow(shell)?;
+    let flow = open_flow(shell)?;
+    if matches!(
+        flow.phase,
+        AddPhase::Chosen {
+            step: AddStep::Adding(_),
+            ..
+        } | AddPhase::CardRead {
+            step: AddStep::Adding(_),
+            ..
+        }
+    ) {
+        return Err(Refusal::Busy);
+    }
     Ok((
         Shell {
             add: None,

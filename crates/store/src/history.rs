@@ -7,20 +7,20 @@
 //! id of its row; `history.v1.i.<id hex>` is the pointer of a sent row, which lists the copies of
 //! its send so the delivery of a message is read by that id (`pointer.rs`, `states.rs`); the
 //! counter `history.v1.n.<account hex>` holds the lowest live index, the index the next message
-//! takes, the value bytes of the rows, the time of the newest row and the account, and
-//! `history.v1.total` the rows and value bytes of the profile (`counter.rs`, `total.rs`); the
-//! conversations are listed newest first from the counters (`conversations.rs`). A missing
-//! counter is a conversation with no message yet and is created by the first write (ADR 0028
-//! section 2.5.9); a counter that is missing while row 0 exists makes the write fail, never
-//! overwrite. Only this module reads or writes an index: a caller passes an account, a text and
-//! a time. The rows are contiguous `low..next`, so a read
-//! that finds another set of names is [`HistoryError::HistoryDamaged`]. A delete removes whatever
-//! exists and so is the way out of such a conversation.
+//! takes, the value bytes of the rows, the time of the newest row, the place up to which the user
+//! read, the received rows after it and the account (`counter.rs`, `read_place.rs`), and
+//! `history.v1.total` the rows and value bytes of the profile (`total.rs`); the conversations are
+//! listed newest first from the counters (`conversations.rs`). The first write creates the
+//! counter; one that is missing while row 0 exists makes the write fail, never overwrite. Only
+//! this module reads or writes an index: a caller hands back what it was given. The rows are
+//! contiguous `low..next`, so a read that finds another set of names is
+//! [`HistoryError::HistoryDamaged`]; a delete removes whatever exists and so is the way out of
+//! such a conversation.
 //!
 //! The history is bounded in charged bytes (`pigeon_core::history`): the one write path checks
 //! the verdict of the core rule inside its transaction, before any write, so a row that would
-//! pass a bound is [`HistoryError::HistoryFull`] and nothing changes; [`room`] is the same
-//! check without a write. A bound never deletes to make room; the only automatic deleter is the
+//! pass a bound is [`HistoryError::HistoryFull`] and nothing changes; `room` is the same check
+//! without a write. A bound never deletes to make room; the only automatic deleter is the
 //! retention prune the user turns on (`retention.rs`), which moves `low` and never `next`.
 //! The generic writers and deleters refuse the prefix `history.`
 //! (`RESERVED_PREFIX`).
@@ -30,13 +30,14 @@ mod conversations;
 mod counter;
 mod names;
 mod pointer;
+mod read_place;
 mod record;
 mod retention;
 mod states;
 mod total;
 mod window;
 
-use pigeon_core::history::charge::{Room, Usage, admit, sent_row_bytes};
+use pigeon_core::history::charge::{Room, Usage, admit, admit_rows, sent_row_bytes};
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::MessageId;
@@ -48,12 +49,14 @@ use zeroize::Zeroizing;
 pub use self::conversations::{
     CONVERSATION_PAGE_ROWS, ConversationList, ConversationRow, conversations_in,
 };
+pub use self::read_place::{MessagePlace, mark_read_in};
 pub use self::record::value_len;
 pub use self::retention::{PruneStep, prune_chunk_in, retention, set_retention};
 pub use self::states::{CopyOfRow, RowCopy, RowDelivery, states_of_rows};
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
+use crate::message_requests::RequestText;
 use crate::outbox;
 
 /// The prefix of every history record name; the account in lower-case hex and
@@ -114,7 +117,7 @@ impl Cursor {
 pub struct StoredMessage {
     direction: Direction,
     time_ms: u64,
-    id: RowId,
+    place: MessagePlace,
     text: Zeroizing<Vec<u8>>,
 }
 
@@ -134,7 +137,14 @@ impl StoredMessage {
     /// The lasting id of the row, the same after a reopen and never reused.
     #[must_use]
     pub const fn id(&self) -> RowId {
-        self.id
+        self.place.id()
+    }
+
+    /// The place of the message in its conversation, which marks the conversation as read up to
+    /// it ([`mark_read_in`]).
+    #[must_use]
+    pub const fn place(&self) -> MessagePlace {
+        self.place
     }
 
     /// The text: 1 to `MAX_TEXT_BYTES` bytes of strict UTF-8.
@@ -290,30 +300,40 @@ pub fn record_received<P>(
     .map(drop)
 }
 
-/// Whether a text of `text_len` bytes would fit the conversation with the account of `account`
-/// bytes (the bytes a contact card claims, which a send proves before it writes) and the profile
-/// now, read-only: the verdict [`record_sent`] reaches in its transaction for a send to one
-/// device, asked before anything is resolved, fetched or sealed. A send to more devices is
-/// charged more, so the write that follows asks again inside its transaction.
+/// Stores a text of a message request that the user accepts now, under a new row id and with the
+/// time it was opened at, as a message received from `account`: only the move of the texts of a
+/// request calls it (`message_requests/accept.rs`).
+///
+/// # Errors
+///
+/// As [`record_sent`].
+pub(crate) fn append_request_text_in(
+    transaction: &Transaction<'_>,
+    settings: &HistorySettings,
+    account: &AccountId,
+    text: &RequestText,
+) -> Result<(), StoreError> {
+    let row = (Direction::Received, text.time_ms(), RowId::fresh());
+    append(transaction, settings, account, row, text.text(), None).map(drop)
+}
+
+/// Whether the rows `added` would fit the conversation with the account of `account` bytes and the
+/// profile now, read-only: the verdict each append reaches in its transaction
+/// (`message_requests::room` builds the rows of a send and of an acceptance).
 ///
 /// # Errors
 ///
 /// [`HistoryError::HistoryMalformed`] for a counter or total the writer would not write;
 /// [`StoreError::BackendFault`] and the authentication errors of a row read.
-pub fn room(
+pub(crate) fn room(
     database: &Database,
     settings: &HistorySettings,
     account: &[u8; ACCOUNT_ID_LEN],
-    text_len: usize,
+    added: Usage,
 ) -> Result<Room, StoreError> {
     let conversation = counter::read(database, account)?.usage();
     let profile = total::read(database, conversation)?;
-    Ok(admit(
-        settings,
-        conversation,
-        profile,
-        sent_row_bytes(record::value_len(text_len), 1),
-    ))
+    Ok(admit_rows(settings, conversation, profile, added))
 }
 
 /// What the history holds, as the bounds count it: the rows and value bytes of one conversation
@@ -330,7 +350,8 @@ pub struct HistoryUsage {
 ///
 /// # Errors
 ///
-/// As [`room`].
+/// [`HistoryError::HistoryMalformed`] for a counter or total the writer would not write;
+/// [`StoreError::BackendFault`] and the authentication errors of a row read.
 pub fn usage(database: &Database, account: &AccountId) -> Result<HistoryUsage, StoreError> {
     let conversation = counter::read(database, account.as_bytes())?.usage();
     let profile = total::read(database, conversation)?;
@@ -354,16 +375,19 @@ pub fn sent_message(
     account: &AccountId,
     index: u64,
 ) -> Result<Option<StoredMessage>, StoreError> {
-    sent_of(database.get(&names::message_name(account, index))?)
+    sent_of(index, database.get(&names::message_name(account, index))?)
 }
 
-/// The sent message a stored value holds: `None` for no value, a received message or a value that
-/// is not a message.
-fn sent_of(value: Option<Zeroizing<Vec<u8>>>) -> Result<Option<StoredMessage>, StoreError> {
+/// The sent message the stored value of row `index` holds: `None` for no value, a received message
+/// or a value that is not a message.
+fn sent_of(
+    index: u64,
+    value: Option<Zeroizing<Vec<u8>>>,
+) -> Result<Option<StoredMessage>, StoreError> {
     let Some(value) = value else {
         return Ok(None);
     };
-    match record::decode(value) {
+    match record::decode(index, value) {
         Ok(message) if message.direction() == Direction::Sent => Ok(Some(message)),
         Ok(_) | Err(StoreError::History(HistoryError::HistoryMalformed)) => Ok(None),
         Err(other) => Err(other),
@@ -396,7 +420,9 @@ fn append(
         return Err(HistoryError::HistoryFull(scope).into());
     }
     let overflow = || StoreError::from(HistoryError::HistoryCounterOverflow);
-    let conversation_after = held.with_row(counted, time_ms).ok_or_else(overflow)?;
+    let conversation_after = held
+        .with_row(direction, counted, time_ms)
+        .ok_or_else(overflow)?;
     let profile_after = profile.with_row(counted).ok_or_else(overflow)?;
     let index = held.next();
     let pointer = sent
@@ -437,10 +463,11 @@ pub fn page(
 ) -> Result<Page, StoreError> {
     let held = counter::read(database, account.as_bytes())?;
     let window = Window::of_page(held.low(), held.next(), cursor, rows)?;
-    let messages = read_window(database, account, &window)?
-        .into_iter()
+    let rows = read_window(database, account, &window)?;
+    let messages = (window.first..window.end)
         .rev()
-        .map(|(_, value)| record::decode(value))
+        .zip(rows.into_iter().rev())
+        .map(|(index, (_, value))| record::decode(index, value))
         .collect::<Result<_, _>>()?;
     Ok(Page {
         messages,
@@ -513,7 +540,7 @@ pub fn delete_conversation(
 ) -> Result<(), StoreError> {
     let held = counter::read(transaction, account.as_bytes())?;
     outbox::drop_history_gone_in(transaction, settings, account, now)?;
-    let chunks = window::delete_chunks(held.low(), held.next());
+    let chunks = window::chunks(held.low(), held.next());
     for chunk in chunks.chain([window::stray_chunk(held.next())]) {
         if chunk.width() == 0 {
             continue;

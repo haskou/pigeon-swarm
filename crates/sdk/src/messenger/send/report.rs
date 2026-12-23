@@ -12,10 +12,13 @@ use super::copies::MessageId;
 use super::copies::{HistoryRowId, QueuedCopyRef};
 use crate::{error::SdkError, identifiers::DeviceId};
 
-/// No card node of the card took the message for this device: its intro queue
-/// could not be written at any of them. It carries no cause: a node answers one
-/// way for a full queue, a device it does not serve and a spent ticket limiter
-/// (ADR 0021 section 2.7; ADR 0022 section 2.4, item 5).
+/// No card node of the card took the message for this device, and a node refused it for good:
+/// its size, or the put. A full queue, a spent ticket limiter and a device the node does not
+/// serve are not that on a send: the message waits in the outbox and is
+/// [`Delivery::Queued`], because a node answers one way for them (ADR 0021 sections 2.6.2,
+/// rule 9, and 2.7; ADR 0022 section 2.4, item 5). Two exceptions: a message that starts no
+/// session, while a grant of the device is held (rule 10), and a grant-only message of the
+/// rotation, which is never queued. It carries no cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no card node took the message for the device")]
 #[expect(
@@ -39,20 +42,23 @@ pub enum Delivery {
     /// Left in the intro queue of the device.
     Intro,
     /// Stored in the outbox, and not taken by a node yet. Either it is sealed and its `Put`
-    /// failed on the wire, no intro node answered, or an earlier copy of the device is queued
-    /// ahead of it; or it is pending until its keys arrive: the list or the bundle of the contact
-    /// could not be fetched, so the text waits under local protection and is sealed later
-    /// ([`DeliveryState::Pending`](crate::DeliveryState::Pending)). The outbox sends it again
-    /// ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also after a restart, and
-    /// [`SendReport::copies`] names it.
+    /// failed on the wire, no intro node answered, gave a ticket or had room, or an earlier copy
+    /// of the device is queued ahead of it; or it is pending until its keys arrive: the list or
+    /// the bundle of the contact could not be fetched, so the text waits under local protection
+    /// and is sealed later ([`DeliveryState::Pending`](crate::DeliveryState::Pending)). The outbox
+    /// sends it again ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also after a
+    /// restart, and [`SendReport::copies`] names it.
     Queued,
-    /// No card node took the intro blob, and at least one refused it.
+    /// The copy ended without a node taking it: the intro node it was last sealed for refused it
+    /// for good, or gave no ticket or had no room while a grant that cannot take this copy is held.
     Unreachable(DeviceUnreachable),
     /// The message for this device could not be sealed or stored (a cap of the outbox is
     /// reached, no grant or bundle can be used, the device is not an active holder), or the
     /// history row of the send was replaced by a delete of the conversation after an earlier
     /// copy committed it: this device and every one after it are marked so and none is routed.
-    /// Nothing was queued for it.
+    /// Nothing was queued for it then. A copy that was queued behind an earlier one and ended in
+    /// this send, at its age limit or because its device is no longer active, is one too. Nothing
+    /// is left to send in either case.
     Failed(SdkError),
 }
 
@@ -70,7 +76,8 @@ impl Delivery {
 ///
 /// A send that returns a report committed at least one copy (ADR 0021 section 2.6.2, "What a
 /// send reports"): a send that committed nothing is an error, and a report is never empty. A
-/// device whose copy was not committed is [`Delivery::Failed`]; a device that is
+/// device whose copy was not committed is [`Delivery::Failed`], and so is one whose committed copy
+/// ended at its age limit or because the device is no longer active; a device that is
 /// [`Delivery::Unreachable`] had its copy committed and the copy then ended without a node
 /// taking it. [`SendReport::copies`] names the copies that were committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +86,7 @@ pub struct SendReport {
     copies: Vec<QueuedCopyRef>,
     row: Option<HistoryRowId>,
     identity_changed: bool,
+    request_texts_deleted: usize,
 }
 
 impl SendReport {
@@ -98,7 +106,24 @@ impl SendReport {
             copies,
             row,
             identity_changed,
+            request_texts_deleted: 0,
         }
+    }
+
+    /// This report, of a send that accepted a message request and deleted `count` of its texts.
+    pub(super) const fn with_request_texts_deleted(mut self, count: usize) -> Self {
+        self.request_texts_deleted = count;
+        self
+    }
+
+    /// How many texts of the message request of this account were deleted when it was accepted,
+    /// because the device that sent them is no longer in the device list of the account. They are
+    /// not in the chat history and their sender is acknowledged nothing. Zero for most sends. A
+    /// send that accepted the request and committed no copy tells the count in its error
+    /// ([`SdkError::RequestAcceptedNotSent`]).
+    #[must_use]
+    pub const fn request_texts_deleted(&self) -> usize {
+        self.request_texts_deleted
     }
 
     /// The warning of spec section 3.2, "Verification": the recipient's
@@ -177,7 +202,8 @@ impl ResendReport {
     }
 
     /// The copies of the devices this run tried that are still queued: a node
-    /// did not answer, a grant is missing, or an earlier copy of the device is.
+    /// did not answer, gave no ticket or had no room, a grant is missing, or an earlier copy of
+    /// the device is.
     #[must_use]
     pub const fn still_queued(&self) -> usize {
         self.still_queued
@@ -186,7 +212,8 @@ impl ResendReport {
     /// The copies that ended as `Failed` in this run: past their age limit at
     /// its start (every address of the account, before any node is asked; one
     /// sealed again only once the own mailboxes were read to empty),
-    /// refused for good by the node they were bound to, or sent and never
+    /// refused for good by the node they were bound to (or left with no ticket or
+    /// no room there while a grant that cannot take them is held), or sent and never
     /// acknowledged (the re-sealed round, or a re-seal that found no queued
     /// room). A copy that crossed its age limit while the run was sending ends
     /// too and shows in `outbox_state`, but is not counted here.
@@ -218,11 +245,11 @@ impl ResendReport {
     }
 
     /// The copies a node took whose wait is over and that this run neither ended nor sealed again,
-    /// and the copies sealed again that are still queued past their age limit and that it did not
-    /// end, because their acknowledgement may still wait in an own mailbox: it was not read to
-    /// empty (new blobs, a full answer, a node that did not answer, or another network whose
-    /// mailbox was not read lately). They keep their state, and none is sent. Above zero, read the
-    /// inbox of every network of the profile until it gives nothing, then resend again at once. If
+    /// and the copies sealed again that are still queued and that it neither sent nor ended,
+    /// because their acknowledgement may still wait in an own mailbox: it was not read to empty
+    /// (new blobs, a full answer, a node that did not answer, or another network whose mailbox was
+    /// not read lately). They keep their state, and none is sent. Above zero, read the inbox of
+    /// every network of the profile until it gives nothing, then resend again at once. If
     /// that resend still counts copies, or the inbox cannot be read, wait as after a failed send
     /// before the next try: [`ResendReport::next_attempt`] is not after now for such a copy, and a
     /// node can keep a mailbox from ever running empty.

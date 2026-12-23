@@ -334,25 +334,32 @@ impl Profile {
 
     /// The copy of `device` that goes next: the queued one with the lowest
     /// sequence, or `None`. Rows that are not canonical copies are deleted. A copy that waits for
-    /// the inbox at its age limit is passed over: it is never sent, so it holds no copy behind it.
+    /// the inbox, by what is known of the `mailboxes`, is passed over: it is not sent, so it holds
+    /// no copy behind it.
     pub(crate) fn queue_head(
         &self,
         address: &SessionRecordAddress,
+        mailboxes: &OwnMailboxes,
     ) -> Result<Option<QueuedCopy>, SdkError> {
         let now = self.outbox_now()?;
-        let held = |copy: &QueuedCopy| self.age_at_send(copy, now) == QueuedAge::WaitsForInbox;
+        let held =
+            |copy: &QueuedCopy| self.age_at_send(copy, now, mailboxes) == QueuedAge::WaitsForInbox;
         Ok(outbox::head_of_line(&self.database, address, held)?.copy)
     }
 
-    /// What the age limit does at `now` to `copy` when it is about to be sent, with no read of an
-    /// own mailbox to go by: such a read ends copies in [`Profile::expire_queued_for_account`].
-    pub(crate) fn age_at_send(&self, copy: &QueuedCopy, now: u64) -> QueuedAge {
+    /// What `copy`, about to be sent, may do at `now`, by what is known of the `mailboxes`.
+    pub(crate) fn age_at_send(
+        &self,
+        copy: &QueuedCopy,
+        now: u64,
+        mailboxes: &OwnMailboxes,
+    ) -> QueuedAge {
         queued_age(
             &self.outbox_settings(),
             copy.attempt().kind(),
             copy.enqueued_at(),
             now,
-            &OwnMailboxes::unread(),
+            mailboxes,
         )
     }
 

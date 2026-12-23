@@ -108,15 +108,25 @@ impl Account {
 
     /// The owned handle of this account on the clock of this machine.
     pub async fn spawn_handle(&self) -> Handle {
+        self.spawn_handle_timed_by(Arc::new(SystemClock)).await
+    }
+
+    /// The owned handle of this account whose messenger reads the time from `clock`: the delays of
+    /// the outbox pass when a test moves it.
+    pub async fn spawn_handle_timed_by(
+        &self,
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+    ) -> Handle {
         let path = self.path.clone();
-        spawn(move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())).await
+        let open = move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment());
+        spawn(clock, open).await
     }
 
     /// The owned handle of this account whose profile reads `clock` as the wall clock: a username
     /// is dated by it, and a rename is allowed 24 hours after it.
     pub async fn spawn_handle_on(&self, clock: &Arc<ManualClock>) -> Handle {
         let (path, clock) = (self.path.clone(), Arc::clone(clock));
-        spawn(move || {
+        spawn(Arc::new(SystemClock), move || {
             let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
             Profile::open_existing_in(&path, PASSWORD, &environment)
         })
@@ -124,18 +134,13 @@ impl Account {
     }
 }
 
-async fn spawn<F>(open: F) -> Handle
+async fn spawn<F>(clock: Arc<dyn pigeon_crypto::clock::Clock>, open: F) -> Handle
 where
     F: FnOnce() -> Result<Profile, pigeon_sdk::ProfileError> + Send + 'static,
 {
-    Handle::spawn(
-        HandleLimits::default(),
-        Arc::new(SystemClock),
-        super::connector(),
-        open,
-    )
-    .await
-    .unwrap()
+    Handle::spawn(HandleLimits::default(), clock, super::connector(), open)
+        .await
+        .unwrap()
 }
 
 /// One account served by its handle, with its inbox published at the node.
@@ -208,8 +213,9 @@ impl Person {
                 .receive(self.receiver, WAIT, MIN_RECEIVE_POLL_INTERVAL)
                 .await
                 .unwrap();
-            if !matches!(outcome, pigeon_sdk::InboxOutcome::Control) {
-                return super::message(outcome).to_vec();
+            match outcome {
+                pigeon_sdk::InboxOutcome::Control => {}
+                other => return super::message_through(&self.handle, other).await.to_vec(),
             }
         }
     }

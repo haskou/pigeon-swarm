@@ -1168,9 +1168,9 @@ the record. The name does not start with `contact.v1.`, so no listing or lookup 
 and the prefix `contact.tombstone.v1.` is closed to the generic writers and deleters of
 `Database` and `Transaction`: only `contacts` writes it. An account holds the contact record or the
 tombstone, never both; a profile that holds both is damaged. Only the delete of a contact
-writes a tombstone, so no network input can create one: the one other writer is
-the eviction of a message request whose first message had removed a tombstone, which writes it back
-(below). Big endian:
+writes a tombstone, so no network input can create one. The two other writers are
+the removal of a message request whose first message had removed a tombstone, which writes it back, and
+the user's delete of a request whose damaged head no longer says so (below). Big endian:
 
 ```text
 format (1)                        = 0x01
@@ -1227,8 +1227,10 @@ keys, used prekey ids and seen message ids.
 **The eviction of a message request** (`message_requests/evict.rs`) uses the same body
 (`remove_account_in`) as the delete, for an account that never became a correspondent. The
 head of a request (`message-request.v1.a.<account>`: format `0x01`, the unix seconds it was first
-seen, a flag) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
-2.6.2) are removed by both; the list goes by name, without being read. The setting that refuses strangers
+seen, a byte of flags: bit 0 when the contact write of the request removed a tombstone, bit 1 when a text of the
+request was not kept, and no other bit), the texts of the request (`message-request.v1.t.<account>.<index>`, ADR 0028
+section 2.10) and the list of base keys of the account (`seen-base-key.list.v1.<account>`, ADR 0014 section
+2.6.2) are removed by both; the texts and the list go by name, without being read. The setting that refuses strangers
 (`message-request.v1.refuse-strangers`, ADR 0021 section 2.7.1) shares the reserved prefix and names no account, so no
 removal touches it and it never counts as a request. The
 differences: the eviction takes a token that `pigeon_core::message_requests::admit` decided (the
@@ -1238,19 +1240,29 @@ does not read back counts as one) and a victim whose head, list, contact or hist
 read back, removing nothing; it removes the seen-base-key rows the list names, which a delete keeps;
 and it writes a tombstone only where the head flag says the contact write of that request removed
 one (`contacts::replace_in` returns it), so an account that was never deleted gets no tombstone and
-a deleted one gets back exactly the one its return replaced. The delete and the eviction remove the head and the list; the add of a
-correspondent removes the head and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
+a deleted one gets back exactly the one its return replaced. The delete and the eviction remove the head, the texts and the list; the add of a
+correspondent removes the head, refuses (`RequestTextsLeft`) while a text of the request is left, and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
 eviction remove the account. An account holds the correspondent record or the head, never both.
 
 **The delete of a message request** (`message_requests/remove.rs`, `delete_in` and `delete_all_in`) is the eviction
 without the token: the user names the request, or asks for all of them, and the same function removes it
-(`remove_request_in`, then `remove_account_in`), so there is one removal body for the delete of a contact, the eviction and
+(`remove_checked_in`, then `remove_account_in`), so there is one removal body for the delete of a contact, the eviction and
 the delete of a request. It refuses an account that has a correspondent record (a record that does not read back counts as
 one), so no call of it ever deletes an accepted contact, and it refuses an account without a head (`NotARequest`). It removes
 everything the eviction removes, including the seen-base-key rows the list names, and it writes a tombstone only where the
-head flag says the contact write of that request removed one. `delete_all_in` runs the one-request body for each head in one
-transaction: a request that does not read back is skipped and counted in the answer (`unreadable`), an accepted account is
-skipped, and any other failure rolls back the whole call. Every removal of an account (the delete of a contact, the eviction and
+head flag says the contact write of that request removed one. A head that does not read back no longer says so. The user can
+still delete that request, and the delete is then the one of a contact (`delete_contact_in`): it writes the tombstone, so the
+floors of an account that may have been deleted before are never lost, and it keeps the seen-base-key rows, which go with their
+prekey pair. A list of base keys that does not read back does not stop the user either: the head still decides the tombstone, and
+the rows the list named (at most 64) stay until their prekey pair is wiped, so a replay is still refused. An eviction never takes
+a request with a damaged head or list, and no network input can damage a head, so no stranger makes a profile
+write that tombstone. A request whose contact does not read back is refused (`RequestUnreadable`): the contact holds the floors
+that a tombstone needs. `delete_all_in` runs the one-request body for each head in one
+transaction: a request that the delete of one refuses as unreadable is skipped and counted in the answer (`unreadable`), an
+accepted account is skipped, and any other failure rolls back the whole call. A malformed history counter is such a failure, a
+fault of the whole profile and not of one request: every removal reads the counter of every conversation to rebuild the total
+(ADR 0028 section 2.10), so while one is malformed the delete of any other request, and the delete of all when it has another
+request to remove, fails with `HistoryMalformed` and removes nothing. The request that owns the counter is refused as unreadable. Every removal of an account (the delete of a contact, the eviction and
 the delete of a request) ends, in the same transaction, with the settling of the acknowledgements owed to that account
 (`seen_messages::settle_account_in`, one scan and a swap of each owed entry without a second look-up, so an id held in both forms
 is repaired to its shown form and never fails the removal; at an eviction inside a receive this is at most the owed entries of one

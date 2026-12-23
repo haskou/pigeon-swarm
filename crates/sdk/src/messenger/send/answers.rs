@@ -30,8 +30,11 @@ pub(super) enum IntroQueueAnswer {
     Taken,
     /// The connection or the answer failed: nothing was refused.
     Unanswered(TransportError),
-    /// The node answered and refused the blob for good: the ticket, the blob, its size or a full
-    /// queue.
+    /// The node gave no ticket or has no room now. It answers the same for a spent limiter, a
+    /// device it does not serve and an unknown account, so nothing is known to be refused for
+    /// good; what it means is the caller's (ADR 0021 section 2.6.2, rule 9).
+    NotNow,
+    /// The node answered and refused the blob for good: its size, or the put itself.
     Refused,
 }
 
@@ -40,12 +43,8 @@ impl From<Result<(), IntroSendError>> for IntroQueueAnswer {
         match sent {
             Ok(()) => Self::Taken,
             Err(IntroSendError::Transport(error)) => Self::Unanswered(error),
-            Err(
-                IntroSendError::BlobSizeRefused
-                | IntroSendError::TicketRefused
-                | IntroSendError::PutRefused
-                | IntroSendError::QueueFull,
-            ) => Self::Refused,
+            Err(IntroSendError::TicketRefused | IntroSendError::QueueFull) => Self::NotNow,
+            Err(IntroSendError::BlobSizeRefused | IntroSendError::PutRefused) => Self::Refused,
         }
     }
 }

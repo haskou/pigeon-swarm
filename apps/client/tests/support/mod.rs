@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
 use pigeon_client::backend::{self, Backends};
-use pigeon_client::port::chat::{AccountKey, ChatEvent, ContactsPort, PastedCard, SessionPort};
+use pigeon_client::port::chat::{
+    AccountKey, ChatEvent, ContactsPort, PastedCard, RequestLine, RequestsPort, SessionPort,
+};
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
     ProfileStart, ProtectRefusal, UsernameText,
@@ -244,6 +246,34 @@ pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat
     }
 }
 
+/// Waits up to `wait` until `backends` lists `count` message requests, and
+/// gives them. The list is read each time the runtime says that it may have
+/// changed; every other event is passed over.
+pub fn wait_for_requests(backends: &Backends, count: usize, wait: Duration) -> Vec<RequestLine> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match block_on(backends.chat.requests()) {
+            Ok(list) if list.rows.len() == count => {
+                assert_eq!(list.unreadable, 0);
+                return list.rows;
+            }
+            Ok(_) => {}
+            Err(fault) => panic!("the requests were not read: {fault:?}"),
+        }
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "not {count} requests in {wait:?}");
+            let mut next = backends.chat.next_event();
+            match block_on_for(next.as_mut(), left) {
+                Some(Some(ChatEvent::RequestsChanged)) => break,
+                Some(Some(_)) => {}
+                Some(None) => panic!("the runtime ended while a request was awaited"),
+                None => panic!("not {count} requests in {wait:?}"),
+            }
+        }
+    }
+}
+
 /// Waits up to `wait` for the event that says a message of `from` was
 /// stored; every other event is passed over, except a message the runtime
 /// could not name or store, which fails the test with what it was. An account
@@ -262,7 +292,8 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
                 | ChatEvent::OwnNode { .. }
                 | ChatEvent::UsernameChanged
                 | ChatEvent::Delivery { .. }
-                | ChatEvent::Received { .. },
+                | ChatEvent::Received { .. }
+                | ChatEvent::RequestsChanged,
             )) => {}
             Some(Some(
                 other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),

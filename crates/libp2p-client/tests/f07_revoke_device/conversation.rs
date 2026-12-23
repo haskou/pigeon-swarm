@@ -99,8 +99,8 @@ impl World {
         );
 
         // 2. Both read it and accept the contact.
-        assert_eq!(text_of(&mut first_inbox).await, TEXT_ONE);
-        assert_eq!(text_of(&mut second_inbox).await, TEXT_ONE);
+        assert_eq!(text_of(&first.profile, &mut first_inbox).await, TEXT_ONE);
+        assert_eq!(text_of(&second.profile, &mut second_inbox).await, TEXT_ONE);
         first_m
             .accept(&mut first_inbox, &contact_card, &network())
             .await

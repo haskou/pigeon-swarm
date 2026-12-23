@@ -2,7 +2,10 @@
 //! The delete of a message request by the user, of one and of all (ADR 0021 section 2.7, ADR 0028
 //! section 2.6): one store transaction removes what the profile kept for the request through the
 //! body that an eviction uses, and writes a tombstone only where the request had removed one. An
-//! accepted account is never deleted, and a request that does not read back is refused or skipped.
+//! accepted account is never deleted. A request with a damaged head is deleted as a contact is, and
+//! one with a damaged list of seen base keys is deleted without the rows the list named; one whose
+//! contact does not read back is refused or skipped. A malformed history counter is a fault of the
+//! whole profile: every delete that removes another account fails with the error of the store.
 //!
 //! The rows are `pigeon_store::message_requests`; this module joins them to the profile: the
 //! transaction helper, the outbox settings and the wall clock. After the commit, and only then, the
@@ -20,6 +23,8 @@ use super::Profile;
 #[cfg(test)]
 use super::contact_deletion::fault_hook;
 use crate::error::{DeleteRequestError, SdkError};
+use crate::identifiers::AccountId as SdkAccountId;
+use crate::messenger::MessageRequestTexts;
 
 /// The refusal of a delete as the caller sees it: the three typed refusals, and anything else as the
 /// error of the database.
@@ -39,6 +44,22 @@ fn delete_error(error: StoreError) -> DeleteRequestError {
 }
 
 impl Profile {
+    /// The texts of the message request of `account` that wait for the user, oldest first, and
+    /// whether one was not kept: everything the profile holds of them, at most 61 texts and 64 KiB.
+    /// Nothing is marked as read, and nothing is sent.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `NotARequest` for an account that has no message request, with
+    /// `RequestMalformed` for a request whose texts do not read back (deleting the request is the
+    /// way out), and for a failure of the database.
+    pub fn message_request_texts(
+        &self,
+        account: &SdkAccountId,
+    ) -> Result<MessageRequestTexts, SdkError> {
+        let texts = message_requests::texts(&self.database, account.as_crypto().as_bytes())?;
+        Ok(MessageRequestTexts::of(texts))
+    }
+
     /// The open message requests, each with its account and the time it was first seen, read in
     /// one transaction: an accepted account is no request and a head that does not read back is
     /// counted (`pigeon_store::message_requests::listing_in`).
@@ -50,13 +71,15 @@ impl Profile {
     }
 
     /// Deletes the message request of `account` with everything the profile kept for it, in one
-    /// transaction; a tombstone is written only where the request had removed one.
+    /// transaction; a tombstone is written only where the request had removed one, or where its
+    /// damaged head no longer says so.
     ///
     /// # Errors
     /// [`DeleteRequestError::NotARequest`] for an account with no request head,
     /// [`DeleteRequestError::Accepted`] for an accepted correspondent,
-    /// [`DeleteRequestError::Unreadable`] for a request with a record that does not read back, and
-    /// [`DeleteRequestError::Sdk`] for a failure of the database. No row is changed then.
+    /// [`DeleteRequestError::Unreadable`] for a request whose contact or history counter does not
+    /// read back, and [`DeleteRequestError::Sdk`] for a failure of the database or a malformed
+    /// history counter of another conversation. No row is changed then.
     pub(crate) fn delete_message_request(
         &self,
         account: &AccountId,
@@ -74,11 +97,12 @@ impl Profile {
     }
 
     /// Deletes every message request the profile holds, in one transaction. An accepted account
-    /// is skipped, and a request with a record that does not read back is skipped and counted in
-    /// the result.
+    /// is skipped, and a request that the delete of one refuses as unreadable is skipped and
+    /// counted in the result.
     ///
     /// # Errors
-    /// [`SdkError::Store`] for a failure of the database. No request is deleted then.
+    /// [`SdkError::Store`] for a failure of the database, and for a malformed history counter of
+    /// any conversation when another request is to be removed. No request is deleted then.
     pub(crate) fn delete_all_message_requests(&self) -> Result<DeletedRequests, SdkError> {
         let drop = self.queue_drop();
         let deleted = self.transact_with::<_, StoreError>(|transaction| {
@@ -124,6 +148,40 @@ impl Profile {
         })
     }
 
+    /// Keeps `text` with the open request of `account` as the receive does: from its first device
+    /// as the held contact lists it, or, when not `listed`, under a key that the contact does not
+    /// name. Whether the text was kept.
+    pub(crate) fn keep_request_text_for_a_test(
+        &self,
+        account: &AccountId,
+        (time_ms, text): (u64, &[u8]),
+        listed: bool,
+    ) -> bool {
+        let device_id = pigeon_crypto::device::DeviceId::new(1).unwrap();
+        let contact = self.contact_crypto(account).unwrap().unwrap();
+        let mut key_hash = contact
+            .holder_of(device_id)
+            .unwrap()
+            .key()
+            .device_address_hash();
+        if !listed {
+            key_hash[0] ^= 1;
+        }
+        self.transact_with::<_, StoreError>(|transaction| {
+            message_requests::keep_text_in(
+                transaction,
+                account.as_bytes(),
+                &message_requests::ArrivedText {
+                    time_ms,
+                    device_key_hash: &key_hash,
+                    device_id,
+                    text,
+                },
+            )
+        })
+        .unwrap()
+    }
+
     /// Overwrites the contact record of `account` with bytes that are not a contact, so the
     /// request of the account does not read back.
     pub(crate) fn damage_request_contact_for_a_test(&self, account: &AccountId) {
@@ -132,6 +190,25 @@ impl Profile {
             crate::text_display::lowercase_hex(account.as_bytes())
         );
         pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
+    }
+
+    /// Overwrites the head of the request of `account` with bytes that are not a head.
+    pub(crate) fn damage_request_head_for_a_test(&self, account: &AccountId) {
+        let name = format!(
+            "message-request.v1.a.{}",
+            crate::text_display::lowercase_hex(account.as_bytes())
+        );
+        pigeon_store::sessions::plant_row_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
+    }
+
+    /// Overwrites the first text of the request of `account` with bytes that are not a text.
+    pub(crate) fn damage_request_text_for_a_test(&self, account: &AccountId) {
+        let name = format!(
+            "message-request.v1.t.{}.{:016x}",
+            crate::text_display::lowercase_hex(account.as_bytes()),
+            0
+        );
+        pigeon_store::sessions::plant_row_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
     }
 
     /// The names of the rows of the profile file that hold `digits`, whatever their family.

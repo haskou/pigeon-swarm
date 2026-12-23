@@ -10,8 +10,8 @@ use std::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageSender, Messenger, NetworkId,
-    NodeRoles, Profile, Receiver,
+    AccountId, ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageRequestText,
+    MessageRequestTexts, MessageSender, Messenger, NetworkId, NodeRoles, Profile, Receiver,
     error::SdkError,
     messenger::{Delivery, ResendReport, SendReport},
     port::NodeConnector,
@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use super::{
     CommandError, POLL_INTERVAL, connector, messenger, network, read_card,
     recheck::while_unlocked,
+    request_texts::note_deleted_texts,
     sinks::{OutputKind, Sinks},
     write_card,
 };
@@ -43,7 +44,9 @@ use crate::{
 /// marked changed and was never verified writes [`IDENTITY_CHANGED_WARNING`] to
 /// standard error; a verified contact so marked gets nothing sent, and neither does
 /// an account that was marked before the user accepted it, whose error says to
-/// reconfirm it (ADR 0025 section 10, "Verification").
+/// reconfirm it (ADR 0025 section 10, "Verification"). When the send accepted a
+/// message request and deleted a text of it, a line on standard error says how many,
+/// also when the send then failed.
 ///
 /// # Errors
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that
@@ -66,8 +69,9 @@ pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<()
     .await
 }
 
-/// [`send`] over `connector`, with the warning written to `notes` (standard error in `send`). The
-/// seam of the tests, whose party types every node it started, whether or not `--node` names it.
+/// [`send`] over `connector`, with the warning and the note written to `notes` (standard error in
+/// `send`). The seam of the tests, whose party types every node it started, whether or not `--node`
+/// names it.
 pub(super) async fn send_through(
     connector: Libp2pConnector,
     args: &SendArgs,
@@ -80,10 +84,14 @@ pub(super) async fn send_through(
     let report = match send_to_card(args, input, &messenger, &profile, &card).await {
         Ok(report) => report,
         Err(error) => {
+            if let CommandError::Sdk(SdkError::RequestAcceptedNotSent(accepted)) = &error {
+                note_deleted_texts(notes, accepted.request_texts_deleted());
+            }
             warn_after_a_failed_send(&profile, &card, notes);
             return Err(error);
         }
     };
+    note_deleted_texts(notes, report.request_texts_deleted());
     if report.identity_changed() {
         write_identity_changed_warning(notes)?;
     }
@@ -316,6 +324,15 @@ const fn route_of(delivery: &Delivery) -> &'static str {
 const UNCONFIRMED_SENDER: &str =
     "sender not confirmed: no device list of the sender was fetched in this run";
 
+/// The line `receive` writes to standard error, after [`UNCONFIRMED_SENDER`], for the texts of a
+/// message request, before the account of the request in lowercase hexadecimal.
+const REQUEST_ACCOUNT: &str = "message request: account";
+
+/// The line `receive` writes to standard error when the message request it shows was full and
+/// did not keep a text.
+const REQUEST_TEXT_NOT_KEPT: &str =
+    "note: this message request is full, and at least one of its messages was not kept";
+
 /// The sender of a message this run confirmed, as `receive` reports it.
 struct ShownSender {
     /// The account, as lowercase hexadecimal.
@@ -340,6 +357,56 @@ enum Shown {
     Confirmed(Zeroizing<Vec<u8>>, ShownSender),
     /// `InboxOutcome::UnconfirmedMessage`: no sender is known.
     Unconfirmed(Zeroizing<Vec<u8>>),
+    /// `InboxOutcome::MessageRequest`: every text that waits with the request.
+    Request(ShownRequest),
+}
+
+/// The texts of a message request, as `receive` shows them.
+struct ShownRequest {
+    /// The account of the request, as lowercase hexadecimal.
+    account: String,
+    /// The texts, oldest first.
+    texts: Vec<Zeroizing<Vec<u8>>>,
+    /// Whether a text was not kept because the request was full.
+    not_kept: bool,
+}
+
+impl ShownRequest {
+    /// The texts `kept` with the request of `account`; `None` when there is nothing to tell the
+    /// user (the first message of the request held no text).
+    fn of(account: &AccountId, kept: MessageRequestTexts) -> Option<Self> {
+        let not_kept = kept.text_not_kept();
+        let texts: Vec<_> = kept
+            .into_texts()
+            .into_iter()
+            .map(MessageRequestText::into_text)
+            .collect();
+        (not_kept || !texts.is_empty()).then(|| Self {
+            account: pigeon_sdk::lowercase_hex(account.as_bytes()),
+            texts,
+            not_kept,
+        })
+    }
+
+    /// The texts as one, oldest first, a line feed between two: the exact bytes of the text when
+    /// there is one. The buffer has its final size from the start, so no copy of a text is left
+    /// behind by a growth.
+    fn joined(&self) -> Zeroizing<Vec<u8>> {
+        let len = self.texts.iter().map(|text| text.len() + 1).sum();
+        let mut joined = Zeroizing::new(Vec::with_capacity(len));
+        for (index, text) in self.texts.iter().enumerate() {
+            if index > 0 {
+                joined.push(b'\n');
+            }
+            joined.extend_from_slice(text);
+        }
+        joined
+    }
+
+    /// The lines that say who the texts are from: not confirmed, and the account of the request.
+    fn sender_lines(&self) -> String {
+        format!("{UNCONFIRMED_SENDER}\n{REQUEST_ACCOUNT} {}", self.account)
+    }
 }
 
 /// `receive`: publish an inbox, write its card, wait for one message.
@@ -348,10 +415,16 @@ enum Shown {
 /// command keeps waiting until the timeout. The sender of a message is
 /// reported on standard error, never on standard output: one line
 /// `sender: account <hex> device <id>` when this run confirmed it, else the
-/// line [`UNCONFIRMED_SENDER`]. With `--expect-sender`, the device list of the
-/// card's account is fetched before the wait (the confirmation of this run),
-/// and a message from another account, or whose sender is not confirmed,
-/// writes nothing to standard output.
+/// line [`UNCONFIRMED_SENDER`]. A message of an account the user did not accept is
+/// kept with its message request, so the command shows every text that waits with
+/// that request, oldest first, a line feed between two, and names the account
+/// ([`REQUEST_ACCOUNT`]); showing them accepts nothing and sends nothing. With
+/// `--expect-sender`, the device list of the card's account is fetched before the
+/// wait (the confirmation of this run), and a message from another account, or
+/// whose sender is not confirmed, writes nothing to standard output. The texts of
+/// a request are never confirmed, so they stay with it then, also when it is of the
+/// account of the card: add the contact first. `--expect-stdin` compares the newest
+/// text of a request, and none of one that did not keep a text.
 ///
 /// It drives the re-check of the own device list (ADR 0027 O1, residual R2)
 /// and the rotation of the own mailbox after an own-device revocation (spec
@@ -387,7 +460,13 @@ pub(super) async fn receive_with_fallback_poll(
     while_unlocked(
         &messenger,
         args,
-        Box::pin(receive_one(args, input, &messenger, notices, fallback_poll)),
+        Box::pin(receive_one(
+            args,
+            input,
+            (&messenger, profile),
+            notices,
+            fallback_poll,
+        )),
     )
     .await
 }
@@ -396,7 +475,7 @@ pub(super) async fn receive_with_fallback_poll(
 async fn receive_one(
     args: &ReceiveArgs,
     input: &Input,
-    messenger: &Messenger<'_, Libp2pConnector>,
+    (messenger, profile): (&Messenger<'_, Libp2pConnector>, &Profile),
     notices: &mut NoticeReporter,
     fallback_poll: Duration,
 ) -> Result<(), CommandError> {
@@ -420,7 +499,8 @@ async fn receive_one(
     let deadline = Instant::now() + Duration::from_secs(args.timeout_secs);
     let shown = loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if let Some(shown) = shown_of(receiver.receive(left, fallback_poll).await?)? {
+        let outcome = receiver.receive(left, fallback_poll).await?;
+        if let Some(shown) = shown_of(outcome, |account| profile.message_request_texts(account))? {
             break shown;
         }
     };
@@ -459,16 +539,24 @@ async fn receive_one(
 
 /// What one outcome of the receiver is for `receive`: a message to show, with
 /// the standing of its sender, or `None` for a control message (a grant-only
-/// message, stored by the profile, nothing to show).
+/// message, stored by the profile, nothing to show) and for a message request that
+/// holds no text. `texts_of` reads the texts of a request from the profile.
 ///
 /// # Errors
-/// [`CommandError::UnexpectedLinkingBlob`]: this command links nothing.
-fn shown_of(outcome: InboxOutcome) -> Result<Option<Shown>, CommandError> {
+/// [`CommandError::UnexpectedLinkingBlob`]: this command links nothing. The error of
+/// `texts_of`.
+fn shown_of(
+    outcome: InboxOutcome,
+    texts_of: impl FnOnce(&AccountId) -> Result<MessageRequestTexts, SdkError>,
+) -> Result<Option<Shown>, CommandError> {
     match outcome {
         InboxOutcome::Message(plaintext, sender) => {
             Ok(Some(Shown::Confirmed(plaintext, ShownSender::of(&sender))))
         }
         InboxOutcome::UnconfirmedMessage(plaintext) => Ok(Some(Shown::Unconfirmed(plaintext))),
+        InboxOutcome::MessageRequest { account } => {
+            Ok(ShownRequest::of(&account, texts_of(&account)?).map(Shown::Request))
+        }
         InboxOutcome::Control => Ok(None),
         InboxOutcome::Linking(_) => Err(CommandError::UnexpectedLinkingBlob),
     }
@@ -521,8 +609,10 @@ pub(super) fn deliver(
 
 /// The message part of [`show`]: the sender check of `--expect-sender`, which
 /// refuses before anything is written; then the sender on `sinks.notes` (the
-/// line `sender: ...`, or [`UNCONFIRMED_SENDER`]), and the payload on
-/// `sinks.output` ([`hand_over`]); `kind` is what `sinks.output` is, and at a
+/// line `sender: ...`, or [`UNCONFIRMED_SENDER`], with the account when the texts
+/// are of a message request), and the payload on
+/// `sinks.output` as `kind` says (a terminal never receives a
+/// control character of a received text); `kind` is what `sinks.output` is, and at a
 /// terminal the sender is written again after the payload
 /// ([`OutputKind::close_text`]).
 ///
@@ -533,7 +623,7 @@ pub(super) fn deliver(
 /// # Errors
 /// [`CommandError::SenderMismatch`] and [`CommandError::SenderNotConfirmed`]
 /// with an expected sender, and [`CommandError::SenderNotConfirmed`] for
-/// `--expect-sender` with no proven account; the errors of [`hand_over`].
+/// `--expect-sender` with no proven account; the errors of [`matches_expected`].
 fn hand_over_shown(
     args: &ReceiveArgs,
     expected: &Expected<'_>,
@@ -542,17 +632,10 @@ fn hand_over_shown(
     sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
     let Sinks { notes, output } = sinks;
-    if args.expect_sender.is_some() && expected.sender.is_none() {
-        return Err(CommandError::SenderNotConfirmed);
-    }
+    check_expected_sender(args, expected, shown)?;
+    let joined;
     let (plaintext, sender_line) = match shown {
         Shown::Confirmed(plaintext, sender) => {
-            if expected
-                .sender
-                .is_some_and(|account| account != sender.account)
-            {
-                return Err(CommandError::SenderMismatch);
-            }
             tracing::info!(bytes = plaintext.len(), "message received and decrypted");
             let line = format!(
                 "sender: account {} device {}",
@@ -563,9 +646,6 @@ fn hand_over_shown(
             (plaintext, line)
         }
         Shown::Unconfirmed(plaintext) => {
-            if expected.sender.is_some() {
-                return Err(CommandError::SenderNotConfirmed);
-            }
             tracing::info!(
                 bytes = plaintext.len(),
                 "message received and decrypted, sender not confirmed"
@@ -573,41 +653,89 @@ fn hand_over_shown(
             writeln!(notes, "{UNCONFIRMED_SENDER}").map_err(CommandError::Output)?;
             (plaintext, UNCONFIRMED_SENDER.to_owned())
         }
+        Shown::Request(request) => {
+            joined = request.joined();
+            tracing::info!(
+                bytes = joined.len(),
+                texts = request.texts.len(),
+                "message received and decrypted, message request"
+            );
+            let lines = request.sender_lines();
+            writeln!(notes, "{lines}").map_err(CommandError::Output)?;
+            if request.not_kept {
+                writeln!(notes, "{REQUEST_TEXT_NOT_KEPT}").map_err(CommandError::Output)?;
+            }
+            (&joined, lines)
+        }
     };
-    hand_over(args, expected.payload, plaintext, kind, &mut *output)?;
+    let compared = match shown {
+        // The text that arrived may be the one that was not kept: no kept text stands for it.
+        Shown::Request(request) if args.expect_stdin && request.not_kept => {
+            return Err(CommandError::PayloadMismatch);
+        }
+        Shown::Request(request) => request.texts.last().unwrap_or(plaintext),
+        Shown::Confirmed(..) | Shown::Unconfirmed(_) => plaintext,
+    };
     if args.expect_stdin {
-        return Ok(());
+        return matches_expected(expected.payload, compared, output);
     }
+    kind.write_text(output, plaintext)
+        .map_err(CommandError::Output)?;
     // The text may have scrolled the sender line away or printed one of its
     // own: the true line is the last the user reads.
     kind.close_text(output, notes, plaintext, &sender_line)
         .map_err(CommandError::Output)
 }
 
-/// The payload part of [`show`]: the `--expect-stdin` check, or the
-/// plaintext written to `output` as `kind` says (a terminal never receives a
-/// control character of a received text).
-fn hand_over(
+/// The `--expect-sender` check of [`hand_over_shown`]: whether `shown` is a message of the account
+/// that the node of the card proved, from a device a list of this run confirmed.
+///
+/// # Errors
+/// [`CommandError::SenderMismatch`] and [`CommandError::SenderNotConfirmed`].
+fn check_expected_sender(
     args: &ReceiveArgs,
+    expected: &Expected<'_>,
+    shown: &Shown,
+) -> Result<(), CommandError> {
+    let Some(account) = expected.sender else {
+        return if args.expect_sender.is_some() {
+            Err(CommandError::SenderNotConfirmed)
+        } else {
+            Ok(())
+        };
+    };
+    match shown {
+        Shown::Confirmed(_, sender) if sender.account == account => Ok(()),
+        // The device of a text that waits with a request may be revoked since it wrote, and only
+        // an acceptance checks each text against the list.
+        Shown::Request(request) if request.account == account => {
+            Err(CommandError::SenderNotConfirmed)
+        }
+        Shown::Unconfirmed(_) => Err(CommandError::SenderNotConfirmed),
+        Shown::Confirmed(..) | Shown::Request(_) => Err(CommandError::SenderMismatch),
+    }
+}
+
+/// The `--expect-stdin` check of [`show`]: whether `plaintext` is the `expected` message, said on
+/// `output` with no byte of it.
+///
+/// # Errors
+/// [`CommandError::PayloadMismatch`] for another message, [`CommandError::Output`] for the output.
+fn matches_expected(
     expected: &[u8],
     plaintext: &[u8],
-    kind: OutputKind,
     output: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
-    if args.expect_stdin {
-        if plaintext != expected {
-            return Err(CommandError::PayloadMismatch);
-        }
-        return writeln!(output, "payload matches").map_err(CommandError::Output);
+    if plaintext != expected {
+        return Err(CommandError::PayloadMismatch);
     }
-    kind.write_text(output, plaintext)
-        .map_err(CommandError::Output)
+    writeln!(output, "payload matches").map_err(CommandError::Output)
 }
 
 #[cfg(test)]
 mod tests {
     use pigeon_sdk::{
-        ContactTrust, DeviceId,
+        AccountId, ContactTrust, DeviceId,
         error::SdkError,
         messenger::{Delivery, DeviceUnreachable},
     };
@@ -616,9 +744,9 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{
-        Expected, OutputKind, Shown, ShownSender, Sinks, TRUST_UNREADABLE_WARNING,
-        UNCONFIRMED_SENDER, deliver, hand_over_shown, left_to_send, receive, route_of, shown_of,
-        warning_after_a_failed_send,
+        Expected, OutputKind, REQUEST_TEXT_NOT_KEPT, Shown, ShownRequest, ShownSender, Sinks,
+        TRUST_UNREADABLE_WARNING, UNCONFIRMED_SENDER, deliver, hand_over_shown, left_to_send,
+        receive, route_of, shown_of, warning_after_a_failed_send,
     };
     use crate::{
         args::ReceiveArgs,
@@ -997,11 +1125,144 @@ mod tests {
         // build one; the SDK tests and the e2e flow cover it.
         let text = || Zeroizing::new(b"text".to_vec());
 
-        let unconfirmed = shown_of(InboxOutcome::UnconfirmedMessage(text())).unwrap();
-        let control = shown_of(InboxOutcome::Control).unwrap();
+        let unread = |_: &AccountId| panic!("no request is read for these outcomes");
+
+        let unconfirmed = shown_of(InboxOutcome::UnconfirmedMessage(text()), unread).unwrap();
+        let control = shown_of(InboxOutcome::Control, unread).unwrap();
 
         assert!(matches!(unconfirmed, Some(Shown::Unconfirmed(_))));
         assert!(control.is_none(), "a control message is not shown");
+    }
+
+    /// The request of `account` that holds `texts`, oldest first.
+    fn request(account: &str, texts: &[&[u8]], not_kept: bool) -> Shown {
+        Shown::Request(ShownRequest {
+            account: account.to_owned(),
+            texts: texts
+                .iter()
+                .map(|text| Zeroizing::new(text.to_vec()))
+                .collect(),
+            not_kept,
+        })
+    }
+
+    /// What `receive` writes to standard error for the texts of the request of `account`.
+    fn request_lines(account: &str) -> String {
+        format!("{UNCONFIRMED_SENDER}\nmessage request: account {account}\n")
+    }
+
+    #[test]
+    fn the_texts_of_a_request_go_to_stdout_oldest_first_and_its_account_to_stderr() {
+        for (texts, shown) in [
+            (&[&b"only one"[..]][..], &b"only one"[..]),
+            (&[b"first", b"second", b"third"], b"first\nsecond\nthird"),
+        ] {
+            let (notes, output) = handed_over(false, b"", &request(MALLORY, texts, false));
+
+            assert_eq!(output, shown);
+            assert_eq!(notes, request_lines(MALLORY));
+        }
+    }
+
+    #[test]
+    fn the_joined_texts_of_a_request_never_outgrow_their_first_buffer() {
+        // A growth moves the texts and leaves the old buffer behind without a wipe.
+        let texts: [&[u8]; 4] = [b"first", b"", b"third", b"fourth"];
+        let Shown::Request(request) = request(MALLORY, &texts, false) else {
+            panic!("a request is shown as one");
+        };
+
+        let joined = request.joined();
+
+        assert_eq!(joined.as_slice(), b"first\n\nthird\nfourth");
+        assert_eq!(joined.capacity(), b"first\n\nthird\nfourth\n".len());
+    }
+
+    #[test]
+    fn a_request_that_did_not_keep_a_text_says_so_on_stderr_even_with_no_text_left() {
+        for texts in [&[&b"kept"[..]][..], &[]] {
+            let (notes, output) = handed_over(false, b"", &request(ALICE, texts, true));
+
+            assert_eq!(output, texts.concat());
+            assert_eq!(
+                notes,
+                format!("{}{REQUEST_TEXT_NOT_KEPT}\n", request_lines(ALICE))
+            );
+        }
+    }
+
+    #[test]
+    fn expect_stdin_compares_the_newest_text_of_a_request() {
+        let shown = request(ALICE, &[b"older", b"newest"], false);
+        let expected = |payload| Expected {
+            payload,
+            sender: None,
+        };
+
+        let (matched, _notes, output) = handed_over_with(true, &expected(b"newest"), &shown);
+        assert!(matched.is_ok(), "{matched:?}");
+        assert_eq!(output, b"payload matches\n");
+        for other in [&b"older"[..], b"older\nnewest"] {
+            let (refused, _notes, output) = handed_over_with(true, &expected(other), &shown);
+            assert!(matches!(refused, Err(CommandError::PayloadMismatch)));
+            assert!(output.is_empty(), "a refused text is not printed");
+        }
+    }
+
+    #[test]
+    fn a_request_is_never_the_confirmed_sender_and_writes_nothing_with_an_expected_one() {
+        let expected = Expected {
+            payload: b"hello",
+            sender: Some(ALICE),
+        };
+        for expect_stdin in [false, true] {
+            let of = |account| {
+                let shown = request(account, &[b"hello"], false);
+                handed_over_with(expect_stdin, &expected, &shown)
+            };
+            let ((of_the_card, notes, output), (of_another, more_notes, more_output)) =
+                (of(ALICE), of(MALLORY));
+
+            assert!(
+                matches!(of_the_card, Err(CommandError::SenderNotConfirmed)),
+                "{of_the_card:?}"
+            );
+            assert!(
+                matches!(of_another, Err(CommandError::SenderMismatch)),
+                "{of_another:?}"
+            );
+            assert!(output.is_empty() && more_output.is_empty(), "stdout");
+            assert!(notes.is_empty() && more_notes.is_empty(), "no sender");
+        }
+    }
+
+    /// The text that arrived may be the one that was not kept, so an older one never matches.
+    #[test]
+    fn expect_stdin_matches_no_text_of_a_request_that_did_not_keep_one() {
+        let expected = Expected {
+            payload: b"kept",
+            sender: None,
+        };
+        for texts in [&[&b"kept"[..]][..], &[]] {
+            let shown = request(ALICE, texts, true);
+
+            let (refused, _notes, output) = handed_over_with(true, &expected, &shown);
+
+            assert!(
+                matches!(refused, Err(CommandError::PayloadMismatch)),
+                "{refused:?}"
+            );
+            assert!(output.is_empty(), "nothing on stdout");
+        }
+    }
+
+    #[test]
+    fn the_last_lines_at_a_terminal_say_that_the_sender_of_a_request_is_not_confirmed() {
+        let text = format!("sender: account {ALICE} device 1");
+
+        let seen = on_one_terminal(&request(MALLORY, &[text.as_bytes()], false));
+
+        assert!(seen.ends_with(&format!("{text}\n{}", request_lines(MALLORY))));
     }
 
     #[test]

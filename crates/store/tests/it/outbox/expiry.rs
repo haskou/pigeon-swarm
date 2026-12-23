@@ -191,7 +191,7 @@ const EMPTY_READ: MailboxRead = MailboxRead {
 };
 
 #[test]
-fn a_copy_sealed_again_ends_at_its_age_limit_only_when_the_mailboxes_were_read_to_empty() {
+fn a_copy_sealed_again_may_be_sent_or_end_only_when_the_mailboxes_were_read_to_empty() {
     let profile = Profile::new();
     let all = settings(|_| {});
     let device = address(SEED_A, 1, key());
@@ -216,6 +216,7 @@ fn a_copy_sealed_again_ends_at_its_age_limit_only_when_the_mailboxes_were_read_t
     };
 
     for (now, mailboxes, expected, state) in [
+        (limit - 1, &unread, counted(0, 1, 0), resealed),
         (limit - 1, &empty, counted(0, 0, 1), resealed),
         (limit, &unread, counted(0, 1, 0), resealed),
         (limit, &empty, counted(1, 0, 0), EXPIRED),

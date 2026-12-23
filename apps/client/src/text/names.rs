@@ -3,11 +3,13 @@
 //!
 //! The profile rules let direction controls and invisible characters through.
 //! Four functions say what the client does with them: [`plain_name`] makes the
-//! text it draws, [`plain_path`] makes a path ready for it,
-//! [`first_visible`] finds the first character a reader sees,
-//! and [`is_direction_control`] names the characters that turn the text
-//! around. A name with no visible character is no name: the backend shows the
-//! username or the hex of the account instead, and the avatar shows `#`.
+//! Five functions say what the client does with them: [`plain_name`] makes the
+//! text it draws, [`cut_name`] keeps the name of a stranger short,
+//! [`plain_path`] makes a path ready for it, [`first_visible`] finds the first
+//! character a reader sees, and [`is_direction_control`] names the characters
+//! that turn the text around. A name with no visible character is no name: the
+//! backend shows the username or the hex of the account instead, and the avatar
+//! shows `#`.
 
 use std::path::Path;
 
@@ -51,6 +53,23 @@ pub fn plain_path(path: &Path) -> String {
             }
         })
         .collect()
+}
+
+/// The most characters the name of a stranger is drawn with.
+pub const STRANGER_NAME_CHARACTERS: usize = 32;
+
+/// `text` as the name of a stranger is drawn: [`plain_name`], and at most
+/// [`STRANGER_NAME_CHARACTERS`] characters. A longer one ends in "…", with no
+/// space and no punctuation before it.
+#[must_use]
+pub fn cut_name(text: &str) -> String {
+    let plain = plain_name(text);
+    if plain.chars().count() <= STRANGER_NAME_CHARACTERS {
+        return plain;
+    }
+    let kept: String = plain.chars().take(STRANGER_NAME_CHARACTERS - 1).collect();
+    let end = kept.trim_end_matches([' ', '.', ',', ';', ':', '!', '?', '…']);
+    format!("{end}…")
 }
 
 /// The first character of `name` that a reader sees: not white space, not a

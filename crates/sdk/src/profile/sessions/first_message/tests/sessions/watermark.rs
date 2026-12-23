@@ -12,8 +12,8 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_store::seen_messages::{floor_row_name, settle_in, shown_row_name, watermark_row_name};
 
 use super::seen_messages::{
-    bob_accepted_alice, bob_wrote_first, entry, established, id, open_in, send_id, send_id_at,
-    texts,
+    bob_accepted_alice, bob_wrote_first, entry, established, id, open_in, request_texts, send_id,
+    send_id_at, texts,
 };
 use super::*;
 use crate::profile::history::fault_hook;
@@ -56,7 +56,7 @@ fn kept_rows(owner: &Party) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The error of an open that was refused.
-fn refusal(result: Result<Received, ReceiveError>) -> ReceiveError {
+fn refusal(result: Result<Read, ReceiveError>) -> ReceiveError {
     result.expect_err("the open was refused")
 }
 
@@ -138,7 +138,7 @@ async fn a_refused_copy_commits_the_session_step_and_writes_no_history_contact_g
         "{error:?}"
     );
     assert_eq!(kept_rows(&bob), before, "nothing was written");
-    assert_eq!(texts(&bob, &alice), [b"first".to_vec()]);
+    assert_eq!(request_texts(&bob, &alice), [b"first".to_vec()]);
     // The step is stored: the next copy of the session opens, and the refused blob is a replay.
     assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next");
     assert!(open(&bob, &refused).is_err());
@@ -379,7 +379,10 @@ async fn a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused() {
         matches!(error, ReceiveError::AtOrBelowWatermark),
         "{error:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"newer".to_vec(), b"first".to_vec()]);
+    assert_eq!(
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"newer".to_vec()]
+    );
 }
 
 #[tokio::test]

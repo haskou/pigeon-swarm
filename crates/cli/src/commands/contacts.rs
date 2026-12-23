@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{Profile, SafetyNumber, node_address::TypedNodes};
 
-use super::{CommandError, messenger, read_card};
+use super::{CommandError, messenger, read_card, request_texts::note_deleted_texts};
 use crate::{
     args::{AddContactArgs, TrustArgs},
     input::read_number_line,
@@ -20,7 +20,9 @@ use crate::{
 /// Nothing is written to `output` for a card that stores nothing, and no error
 /// carries a byte of the card. A new contact is unverified until the user
 /// compares the number with the contact and verifies it (flow F09); a contact
-/// the profile already holds keeps its state, which is what is printed.
+/// the profile already holds keeps its state, which is what is printed. When the
+/// add accepted a message request and deleted a text of it, a line on standard
+/// error says how many.
 ///
 /// # Errors
 /// [`CommandError`] for a card that cannot be read or decoded, a card whose
@@ -33,21 +35,24 @@ pub async fn add_contact(
 ) -> Result<(), CommandError> {
     // The person types no node here: every address of the card was written by someone else.
     let connector = Libp2pConnector::new(TypedNodes::default(), args.dial.third_party);
-    add_contact_through(connector, args, profile, output).await
+    let notes = &mut std::io::stderr();
+    add_contact_through(connector, args, profile, output, notes).await
 }
 
 /// [`add_contact`] over `connector`: the seam of the tests, whose party types every node it
-/// started, as [`super::messaging::send_through`].
+/// started, as [`super::messaging::send_through`]. `notes` is standard error in `add_contact`.
 pub(super) async fn add_contact_through(
     connector: Libp2pConnector,
     args: &AddContactArgs,
     profile: Profile,
     output: &mut impl Write,
+    notes: &mut impl Write,
 ) -> Result<(), CommandError> {
     let messenger = messenger(&profile, connector)?;
     let card = read_card(&args.card)?;
     let added = messenger.add_contact(&card).await?;
     tracing::info!("contact added");
+    note_deleted_texts(notes, added.request_texts_deleted());
     let trust = added.trust();
     write_added_contact(
         output,

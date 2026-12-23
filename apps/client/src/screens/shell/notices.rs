@@ -16,7 +16,7 @@ use crate::components::untrusted::MessageBody;
 use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::nodes::BANNER;
-use crate::model::shell::strings::{REQUESTS, UNNAMED, start_fault};
+use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED, start_fault};
 use crate::port::chat::MessageText;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::UserText;
@@ -77,8 +77,9 @@ pub fn UnnamedNotice(messages: Vec<MessageText>) -> Element {
     rsx! {
         div { class: "shell-notice",
             NoticeBox { notice: UNNAMED }
-            // Not built yet: accept a first message.
-            Unbuilt { part: REQUESTS }
+            // Not built yet: the messages of a request, kept until it is
+            // accepted or deleted.
+            Unbuilt { part: REQUEST_TEXTS }
             for message in messages {
                 MessageBody { text: UserText::new(message.as_text().to_owned()) }
             }

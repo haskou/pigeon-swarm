@@ -62,7 +62,7 @@ fn bob(batch_size: usize) -> Bob {
 }
 
 /// `message` opened by `bob` when his clock shows `seconds` after the first second.
-fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Received, ReceiveError> {
+fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Read, ReceiveError> {
     let moved = seconds
         .checked_sub(bob.elapsed.get())
         .expect("the clock only moves forward");
@@ -70,7 +70,7 @@ fn open_at(bob: &Bob, message: &[u8], seconds: u64) -> Result<Received, ReceiveE
     bob.elapsed.set(seconds);
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, message)
+        .read(&bob.device.account, message)
 }
 
 /// The unix seconds `seconds` after the first second.

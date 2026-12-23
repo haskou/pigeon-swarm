@@ -35,9 +35,11 @@ impl Action {
     async fn run(self, run: &mut Kept<'_>) -> Result<SendReport, SdkError> {
         match self {
             Self::Accept => {
-                run.messenger
+                let accepted = run
+                    .messenger
                     .accept(&mut run.inbox, &run.card, &run.network)
-                    .await
+                    .await?;
+                Ok(accepted.into_reply().unwrap())
             }
             Self::FirstSend => run.send(b"to bob").await,
         }
@@ -67,7 +69,7 @@ fn trust_row(of: &Party) -> String {
 }
 
 /// Alice, to whom Bob wrote a first message that nobody answered, and Bob.
-async fn asked() -> (
+pub(super) async fn asked() -> (
     Party,
     Party,
     super::history::OneNode,

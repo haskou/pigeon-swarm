@@ -23,6 +23,7 @@ mod message_requests;
 mod own_profile;
 mod pacing;
 mod receiver;
+mod request_texts;
 mod rotation_run;
 mod send;
 #[cfg(test)]
@@ -43,14 +44,15 @@ use self::receiver::ReceiverParts;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
+pub use self::request_texts::{MessageRequestText, MessageRequestTexts};
 pub use self::rotation_run::{
     GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
     RotationRunReport, RoundOutcome, RoundReport,
 };
 pub use self::send::{
-    CopyOfRow, Delivery, DeliveryState, DeviceDelivery, DeviceUnreachable, DroppedReason,
-    FailedReason, FanoutReport, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef, ResendReport,
-    RowDelivery, SendReport, ToSendKinds,
+    AcceptReport, CopyOfRow, Delivery, DeliveryState, DeviceDelivery, DeviceUnreachable,
+    DroppedReason, FailedReason, FanoutReport, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef,
+    ReplyNotMade, ResendReport, RowDelivery, SendReport, ToSendKinds,
 };
 use crate::{
     contact_card::ContactCard,

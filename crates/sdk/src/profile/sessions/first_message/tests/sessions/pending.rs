@@ -381,7 +381,10 @@ async fn a_mark_stored_while_a_kept_text_is_sealed_stops_the_seal_and_clearing_i
     assert!(
         alice
             .profile
-            .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+            .queue_head(
+                &SessionRecordAddress::of(&bob.remote()).unwrap(),
+                &OwnMailboxes::unread()
+            )
             .unwrap()
             .is_none(),
         "no queued copy"

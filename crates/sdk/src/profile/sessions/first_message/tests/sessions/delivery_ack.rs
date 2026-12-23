@@ -79,11 +79,11 @@ async fn sent_text(
 }
 
 /// `party` opens `blob` from its mailbox: what it came to and the replies due.
-fn open_with_replies(party: &Party, blob: &[u8]) -> (Received, Replies) {
+fn open_with_replies(party: &Party, blob: &[u8]) -> (Read, Replies) {
     party
         .profile
         .inbox(clock())
-        .open_handing(&party.account, blob, BlobSource::Mailbox)
+        .read_handing(&party.account, blob, BlobSource::Mailbox)
         .unwrap()
 }
 
@@ -129,9 +129,7 @@ async fn acknowledged_scene() -> (Party, Party, AckDue, [pigeon_core::outbox::Me
         "a stranger's text hands no acknowledgement"
     );
 
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     let (second, second_id) = sent_text(&alice, &mut bob, b"again").await;
     let (_, replies) = open_with_replies(&bob, &second);
@@ -170,7 +168,11 @@ async fn an_accepted_correspondents_text_queues_one_acknowledgement_that_ends_th
 
     let address = address.expect("the acknowledgement is queued");
     assert!(address == SessionRecordAddress::of(&alice.remote()).unwrap());
-    let copy = bob.profile.queue_head(&address).unwrap().unwrap();
+    let copy = bob
+        .profile
+        .queue_head(&address, &OwnMailboxes::unread())
+        .unwrap()
+        .unwrap();
     assert_eq!(copy.attempt().kind(), CopyKind::Control);
     assert!(
         copy.route()
@@ -180,7 +182,7 @@ async fn an_accepted_correspondents_text_queues_one_acknowledgement_that_ends_th
     );
 
     let (received, replies) = open_with_replies(&alice, copy.blob());
-    assert!(matches!(received, Received::Control), "{received:?}");
+    assert!(matches!(*received, Received::Control), "{received:?}");
     assert!(
         replies.ack.is_none(),
         "an acknowledgement is not acknowledged"
@@ -208,12 +210,16 @@ async fn an_accepted_correspondents_text_queues_one_acknowledgement_that_ends_th
 async fn an_acknowledgement_whose_move_cannot_be_written_leaves_the_copy_awaiting() {
     let (mut alice, bob, due, [_, second_id]) = acknowledged_scene().await;
     let address = queue_ack(&bob, &mut alice.served, due).await.unwrap();
-    let copy = bob.profile.queue_head(&address).unwrap().unwrap();
+    let copy = bob
+        .profile
+        .queue_head(&address, &OwnMailboxes::unread())
+        .unwrap()
+        .unwrap();
     let _fault = ack_fault::set(|| Err(StoreError::StorageMissingOrPresent));
 
     let (received, _) = open_with_replies(&alice, copy.blob());
 
-    assert!(matches!(received, Received::Control), "{received:?}");
+    assert!(matches!(*received, Received::Control), "{received:?}");
     assert_eq!(
         alice.profile.copy_state(&second_id).unwrap(),
         Some(DeliveryState::AwaitingAck(Round::First)),
@@ -245,7 +251,12 @@ async fn a_message_request_that_is_not_accepted_gets_no_acknowledgement() {
             "it is stored owed, and nothing is sent for it"
         );
         assert!(bob.profile.owed_acks(None).is_empty());
-        assert!(bob.profile.queue_head(&alices).unwrap().is_none());
+        assert!(
+            bob.profile
+                .queue_head(&alices, &OwnMailboxes::unread())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             alice.profile.copy_state(&id).unwrap(),
             Some(DeliveryState::AwaitingAck(Round::First))
@@ -268,13 +279,14 @@ async fn adding_the_sender_as_a_correspondent_queues_nothing_and_the_next_settle
         Some(Seen::Owed(_))
     ));
 
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
 
     let alices = SessionRecordAddress::of(&alice.remote()).unwrap();
     assert!(
-        bob.profile.queue_head(&alices).unwrap().is_none(),
+        bob.profile
+            .queue_head(&alices, &OwnMailboxes::unread())
+            .unwrap()
+            .is_none(),
         "the add queues no acknowledgement"
     );
     assert_eq!(
@@ -288,7 +300,11 @@ async fn adding_the_sender_as_a_correspondent_queues_nothing_and_the_next_settle
     let address = queue_ack(&bob, &mut alice.served, due.remove(0))
         .await
         .expect("queued");
-    let copy = bob.profile.queue_head(&address).unwrap().unwrap();
+    let copy = bob
+        .profile
+        .queue_head(&address, &OwnMailboxes::unread())
+        .unwrap()
+        .unwrap();
     open_with_replies(&alice, copy.blob());
     assert_eq!(
         alice.profile.copy_state(&id).unwrap(),
@@ -305,9 +321,7 @@ async fn no_acknowledgement_is_queued_without_a_grant_of_the_senders_mailbox() {
     let mut alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let (sealed, _) = sent_text(&alice, &mut bob, b"hello bob").await;
     let (_, replies) = open_with_replies(&bob, &sealed);
     let due = replies
@@ -318,7 +332,12 @@ async fn no_acknowledgement_is_queued_without_a_grant_of_the_senders_mailbox() {
 
     assert!(address.is_none());
     let alices = SessionRecordAddress::of(&alice.remote()).unwrap();
-    assert!(bob.profile.queue_head(&alices).unwrap().is_none());
+    assert!(
+        bob.profile
+            .queue_head(&alices, &OwnMailboxes::unread())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -351,7 +370,7 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
 
     let (received, replies) = open_with_replies(&alice, &ack);
 
-    assert!(matches!(received, Received::Control), "{received:?}");
+    assert!(matches!(*received, Received::Control), "{received:?}");
     assert!(replies.ack.is_none());
     assert_eq!(
         alice.profile.copy_state(&second_id).unwrap(),
@@ -412,7 +431,12 @@ async fn acknowledgements_that_fill_their_share_of_the_queue_leave_the_users_own
     ));
     assert!(queue_ack(&bob, &mut alice.served, due).await.is_none());
     let alices = SessionRecordAddress::of(&alice.remote()).unwrap();
-    assert!(bob.profile.queue_head(&alices).unwrap().is_none());
+    assert!(
+        bob.profile
+            .queue_head(&alices, &OwnMailboxes::unread())
+            .unwrap()
+            .is_none()
+    );
 
     // The user's own text is still taken.
     let (_, id) = send_text(&bob, &mut alice, b"a reply").await;
@@ -452,7 +476,12 @@ async fn an_acknowledgement_past_its_share_is_refused_at_the_commit_and_nothing_
         ))
     ));
     let alices = SessionRecordAddress::of(&alice_device).unwrap();
-    assert!(bob.profile.queue_head(&alices).unwrap().is_none());
+    assert!(
+        bob.profile
+            .queue_head(&alices, &OwnMailboxes::unread())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -98,7 +98,7 @@ async fn a_message_of_a_confirmed_sender_is_stored_once_as_received_under_its_ac
 
     let received = open(&alice, &blob).unwrap();
 
-    assert!(matches!(received, Received::Message(_, _, None)));
+    assert!(matches!(*received, Received::Message(_, _, None)));
     assert_eq!(received.as_slice(), b"from carol");
     assert_eq!(
         conversation(&alice, &carol),
@@ -140,16 +140,20 @@ async fn two_messages_of_a_sender_are_two_rows_in_the_order_they_were_opened() {
 async fn a_message_with_no_confirmed_sender_is_stored_nowhere() {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
-    let first = send(&alice, &mut bob, b"hello bob").await.unwrap();
+    let first = send(&alice, &mut bob, b"may I?").await.unwrap();
+    open(&bob, &first).unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
+    let names = history_names(&bob);
+    let second = send(&alice, &mut bob, b"hello bob").await.unwrap();
 
-    let received = open(&bob, &first).unwrap();
+    let received = open(&bob, &second).unwrap();
 
     assert!(
-        matches!(received, Received::Unconfirmed(_)),
+        matches!(*received, Received::Unconfirmed(_)),
         "no list was fetched in this open"
     );
     assert_eq!(received.as_slice(), b"hello bob");
-    assert_eq!(history_names(&bob), Vec::<String>::new());
+    assert_eq!(history_names(&bob), names);
 }
 
 #[tokio::test]
@@ -171,7 +175,7 @@ async fn a_message_of_a_sibling_device_stores_no_row_and_names_no_history_error(
     let received = open(&siblings.two, &blob).unwrap();
 
     assert!(
-        matches!(received, Received::Control),
+        matches!(*received, Received::Control),
         "a sibling sends a grant batch, never a text; any text of an own device reaches the \
          outcome with no history error and no row"
     );
@@ -196,7 +200,7 @@ async fn a_failed_write_still_hands_out_the_text_with_the_error_and_the_next_mes
             "the text is not lost"
         );
         assert!(matches!(
-            received,
+            *received,
             Received::Message(_, _, Some(HistoryWriteError::Unavailable))
         ));
     }
@@ -209,7 +213,7 @@ async fn a_failed_write_still_hands_out_the_text_with_the_error_and_the_next_mes
     let next = send(&carol, &mut alice, b"kept").await.unwrap();
     let received = open(&alice, &next).unwrap();
 
-    assert!(matches!(received, Received::Message(_, _, None)));
+    assert!(matches!(*received, Received::Message(_, _, None)));
     assert_eq!(
         conversation(&alice, &carol),
         [("kept".to_owned(), Direction::Received)]
@@ -378,7 +382,12 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         "one row for the send, under the account the node proved"
     );
 
-    let accepted = messenger.accept(&mut inbox, &card, &network).await.unwrap();
+    let accepted = messenger
+        .accept(&mut inbox, &card, &network)
+        .await
+        .unwrap()
+        .into_reply()
+        .unwrap();
     assert!(
         accepted
             .devices()
@@ -701,12 +710,12 @@ async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_not_acknowledg
     let mut inbox = alice.profile.inbox(clock());
 
     let (received, replies) = inbox
-        .open_handing(&alice.account, &blob, BlobSource::Mailbox)
+        .read_handing(&alice.account, &blob, BlobSource::Mailbox)
         .unwrap();
 
     assert_eq!(received.as_slice(), b"from carol");
     assert!(matches!(
-        received,
+        *received,
         Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
     ));
     assert_eq!(conversation(&alice, &carol).len(), rows_before, "no row");
@@ -750,6 +759,8 @@ async fn a_full_history_does_not_stop_an_accept() {
             &network,
         )
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
 
     assert!(

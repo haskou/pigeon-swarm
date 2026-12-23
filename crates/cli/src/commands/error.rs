@@ -58,8 +58,9 @@ pub enum CommandError {
     #[error("sender mismatch: the message does not come from the account of the expected card")]
     SenderMismatch,
     /// With `--expect-sender`: no device list fetched in this run confirmed the
-    /// sender of the message, so it cannot be the expected one. Nothing of it
-    /// was written to standard output.
+    /// sender of the message, so it cannot be the expected one, or the message is
+    /// of an account the user did not accept, and stays with its message request.
+    /// Nothing of it was written to standard output.
     #[error("sender not confirmed: the message cannot be checked against the expected card")]
     SenderNotConfirmed,
     /// The linking handler took a blob of the mailbox although this command

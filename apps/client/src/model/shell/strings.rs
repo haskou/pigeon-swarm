@@ -11,6 +11,7 @@ use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
 use crate::text::profile::not_built as profile_not_built;
+use crate::text::requests::not_built as requests_not_built;
 use crate::text::shell::{home, link, not_built, notice};
 use crate::text::{Key, Named, NoArgs};
 
@@ -25,6 +26,7 @@ pub mod history;
 pub mod language;
 pub mod nodes;
 pub mod profile;
+pub mod requests;
 pub mod trust;
 pub mod username;
 
@@ -158,9 +160,10 @@ pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
     what: not_built::UNREADABLE_RESET,
 };
 
-/// Accepting a first message from a sender this device cannot name.
-pub const REQUESTS: NotBuilt = NotBuilt {
-    what: not_built::REQUESTS,
+/// The messages a request came with: the account library keeps none of them
+/// for the client yet, so the page cannot say whether there were any.
+pub const REQUEST_TEXTS: NotBuilt = NotBuilt {
+    what: requests_not_built::TEXTS,
 };
 
 /// "Scan a code".
@@ -233,7 +236,7 @@ pub const NOT_BUILT: [NotBuilt; 18] = [
     SETTINGS_PAGES,
     PREVIEWS,
     UNREADABLE_RESET,
-    REQUESTS,
+    REQUEST_TEXTS,
     NODES_FILE,
     NODES_ADMIN,
     NODES_CLOSED,

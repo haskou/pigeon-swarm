@@ -2,18 +2,19 @@
 //! The comparison of a safety number: the person types the number the
 //! contact reads to them, and the account library compares it.
 //!
-//! The comparison lives in two places: on the card of a contact just added
-//! ("Who is this, with the number"), and in the details of a contact. The
-//! add flow is drawn over the details, so a press goes to it first.
+//! The comparison lives in three places: on the card of a contact just added
+//! ("Who is this, with the number"), in the details of a contact, and on a
+//! message request whose keys changed. The add flow is drawn over the other
+//! two, so a press goes to it first.
 //!
 //! The trust a screen shows comes only from the answer of the port, which
 //! reads it back from the account library after the comparison: the model
 //! never sets a contact to verified on its own.
 
 use super::add::{AddFlow, AddPhase};
-use super::details::{Details, Number};
-use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
-use crate::port::chat::{AccountKey, NumberFault, Trust, TypedNumber};
+use super::details::Number;
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step, requests};
+use crate::port::chat::{AccountKey, NumberFault, RequestTrust, Trust, TypedNumber};
 
 /// Where the comparison is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,14 +31,16 @@ pub enum Check {
     Done,
 }
 
-/// Where a comparison is open: on the card of an added contact, or in the
-/// details of a contact.
+/// Where a comparison is open: on the card of an added contact, in the details
+/// of a contact, or on a message request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Site {
     /// The card of the contact just added.
     Added,
     /// The details in the main pane.
     Details,
+    /// The message request in the main pane.
+    Request,
 }
 
 /// A comparison that is open: where, for which contact, and how far.
@@ -48,8 +51,9 @@ struct Place<'a> {
     account: AccountKey,
     /// How far it is.
     check: Check,
-    /// The details, at the details.
-    details: Option<&'a Details>,
+    /// The number, where it is computed only when the person asks for it: not
+    /// on the card of an added contact, which holds it.
+    number: Option<&'a Number>,
 }
 
 /// The comparison on the card of the contact just added.
@@ -60,7 +64,7 @@ fn added_place(shell: &Shell) -> Option<Place<'_>> {
             site: Site::Added,
             account: added.contact.account,
             check: *check,
-            details: None,
+            number: None,
         }),
         AddPhase::Idle
         | AddPhase::Searching(..)
@@ -74,41 +78,54 @@ fn added_place(shell: &Shell) -> Option<Place<'_>> {
     }
 }
 
-/// The comparison in the details of the main pane.
-fn details_place(shell: &Shell) -> Option<Place<'_>> {
+/// The comparison on the message request of the main pane.
+fn request_place(shell: &Shell) -> Option<Place<'_>> {
+    shell.chosen_request().map(|chosen| Place {
+        site: Site::Request,
+        account: chosen.line.account,
+        check: chosen.check,
+        number: Some(&chosen.number),
+    })
+}
+
+/// The comparison in the main pane: in the details of a contact, or on a
+/// message request.
+fn main_place(shell: &Shell) -> Option<Place<'_>> {
     match &shell.main {
         Main::Contact(details) => Some(Place {
             site: Site::Details,
             account: details.account,
             check: details.check,
-            details: Some(details),
+            number: Some(&details.number),
         }),
+        Main::Requests(_) => request_place(shell),
         Main::Home | Main::Conversation(_) => None,
     }
 }
 
 /// The comparison a press goes to: the add flow when it shows an added
-/// contact, else the details. The add flow is drawn over the details, so a
-/// press goes to it first, and to nothing when it shows another phase.
+/// contact, else the main pane. The add flow is drawn over the main pane, so a
+/// press goes to it first, and to nothing when it shows another phase. A dialog
+/// of a message request covers the main pane too.
 fn place(shell: &Shell) -> Option<Place<'_>> {
     if shell.add.is_some() {
         added_place(shell)
     } else {
-        details_place(shell)
+        main_place(shell).filter(|_| shell.request_ask.is_none())
     }
 }
 
 /// The comparison that waits for the answer of the operation `op`, wherever
-/// it is: the add flow drawn over the details does not hide it.
+/// it is: a dialog drawn over the main pane does not hide it.
 fn waiting(shell: &Shell, op: Op) -> Option<Place<'_>> {
     added_place(shell)
         .into_iter()
-        .chain(details_place(shell))
+        .chain(main_place(shell))
         .find(|place| place.check == Check::Checking(op))
 }
 
-/// This shell with the comparison `check` at `site`, and, for the details,
-/// the number `number`.
+/// This shell with the comparison `check` at `site`, and, in the main pane, the
+/// number `number`.
 fn with_check(shell: &Shell, site: Site, check: Check, number: Option<Number>) -> Shell {
     let mut next = shell.clone();
     match site {
@@ -129,12 +146,26 @@ fn with_check(shell: &Shell, site: Site, check: Check, number: Option<Number>) -
                 }
             }
         }
+        Site::Request => next.change_chosen(|chosen| {
+            chosen.check = check;
+            if let Some(number) = number {
+                chosen.number = number;
+            }
+        }),
     }
     next
 }
 
-/// "Type …’s number" or "Verify …". The details compute the number first,
-/// unless they hold it. "Compare number" over a paused conversation opens
+/// Whether the request on the page asks for a comparison: its keys are marked
+/// as changed.
+fn asks_to_compare(shell: &Shell) -> bool {
+    shell
+        .chosen_request()
+        .is_some_and(|chosen| chosen.line.trust == RequestTrust::KeysChanged)
+}
+
+/// "Type …’s number" or "Verify …". The main pane computes the number first,
+/// unless it holds it. "Compare number" over a paused conversation opens
 /// the details of its contact with the comparison.
 pub(super) fn open(shell: &Shell) -> Step {
     if shell.add.is_none()
@@ -144,16 +175,19 @@ pub(super) fn open(shell: &Shell) -> Step {
         return open(&details);
     }
     let place = place(shell).ok_or(Refusal::Unexpected)?;
+    if place.site == Site::Request && !asks_to_compare(shell) {
+        return Err(Refusal::Unexpected);
+    }
     match place.check {
         Check::Checking(_) => return Err(Refusal::Busy),
         Check::Typing | Check::Refused(_) => return Err(Refusal::Unexpected),
         Check::Idle | Check::Done => {}
     }
     let typing = |shell: &Shell, number| with_check(shell, place.site, Check::Typing, number);
-    let Some(details) = place.details else {
+    let Some(number) = place.number else {
         return Ok((typing(shell, None), ShellEffect::None));
     };
-    match details.number {
+    match number {
         Number::Hidden | Number::Failed(_) => {
             let mut next = shell.clone();
             let op = next.take_op();
@@ -207,8 +241,8 @@ pub(super) fn cancel(shell: &Shell) -> Step {
     }
 }
 
-/// This shell with `trust` for the contact `account`: in the rows, and on the
-/// card of the added contact.
+/// This shell with `trust` for `account`: in the rows of the contacts and of
+/// the requests, and on the card of the added contact.
 fn with_trust(mut shell: Shell, account: AccountKey, trust: Trust) -> Shell {
     for row in shell.rows_of(account) {
         row.trust = trust;
@@ -221,7 +255,7 @@ fn with_trust(mut shell: Shell, account: AccountKey, trust: Trust) -> Shell {
     {
         added.contact.trust = trust;
     }
-    shell
+    requests::with_trust(shell, account, trust)
 }
 
 /// The answer of `verify` of the operation `op` for `account`: the trust read
@@ -238,7 +272,10 @@ pub(super) fn answered(
 ) -> Step {
     let Some(place) = waiting(shell, op).filter(|place| place.account == account) else {
         return match answer {
-            Ok(trust) => Ok(with_trust(shell.clone(), account, trust).reloading()),
+            Ok(trust) => Ok(requests::after_compare(
+                with_trust(shell.clone(), account, trust),
+                account,
+            )),
             Err(_) => Err(Refusal::Unexpected),
         };
     };
@@ -249,8 +286,9 @@ pub(super) fn answered(
                 account,
                 trust,
             );
-            Ok(next.reloading())
+            Ok(requests::after_compare(next, account))
         }
+        Err(fault) if place.site == Site::Request => Ok(requests::compare_refused(shell, fault)),
         Err(fault) => Ok((
             with_check(shell, place.site, Check::Refused(fault), None),
             ShellEffect::None,

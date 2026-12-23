@@ -94,7 +94,7 @@ fn a_first_message_whose_list_is_below_the_floor_of_the_tombstone_is_refused_and
     // Alice attaches the list version 1 of her first device: below the floor 2.
     let first = bob.first_message_from(&alice, 0, b"I am back");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(
         matches!(&refused, Err(ReceiveError::Records(SdkError::Store(StoreCause(error))))
@@ -119,7 +119,7 @@ fn a_first_message_at_the_floor_of_the_tombstone_is_stored_as_a_new_contact_and_
     let opened = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(opened.as_slice(), b"I am back");
@@ -158,7 +158,7 @@ fn a_first_message_bound_to_a_key_the_tombstone_holds_as_revoked_is_refused_and_
     let (published, tombstone) = (bob.published_ids(), tombstone_bytes(&bob, &alice));
     let first = bob.first_message_from(&alice, 0, b"from the revoked key");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(
         matches!(refused, Err(ReceiveError::NoActiveHolder)),

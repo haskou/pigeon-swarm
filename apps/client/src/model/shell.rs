@@ -2,14 +2,14 @@
 //! The app after the first run: the shell around every chat screen.
 //!
 //! [`Shell`] holds what the shell shows: the link to the node, the person who
-//! uses this device, the contacts and the chats of the side column, the main
-//! pane, the add flow over it, the own contact card, the messages from senders
-//! this device cannot name yet, the two ways to free space when the history is
-//! full: deleting the history of a chat, and the settings page that says how
-//! many messages each chat keeps, and the deletion of a contact.
-//! [`Shell::apply`] is the one way it changes. An event is a press of the
-//! person, an answer of the chat port, or an event of the chat runtime; what it
-//! asks the driver to do next is a [`ShellEffect`].
+//! uses this device, the contacts and the chats of the side column, the message
+//! requests, the main pane, the add flow over it, the own contact card, the
+//! messages from senders this device cannot name yet, the two ways to free space
+//! when the history is full: deleting the history of a chat, and the settings
+//! page that says how many messages each chat keeps, and the deletion of a
+//! contact. [`Shell::apply`] is the one way it changes. An event is a press of
+//! the person, an answer of the chat port, or an event of the chat runtime; what
+//! it asks the driver to do next is a [`ShellEffect`].
 //!
 //! A refused event changes nothing. A control the client does not build yet
 //! never reaches the model: the screen draws its marker and the control does
@@ -25,11 +25,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
-    ContactLine, ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found,
-    HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
-    NumberFault, PasteFault, PastedCard, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
-    StartFault, StartReport, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
+    ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault, FindFault,
+    Findable, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
+    MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList,
+    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, StartFault, StartReport, Told, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{AccountNumber, NodeEntry, NodeRefusal, ReachedNode, SavedNode};
@@ -61,6 +62,7 @@ pub mod pending;
 pub mod profile;
 pub mod qr;
 pub mod removal;
+pub mod requests;
 pub mod strings;
 pub mod time;
 pub mod username;
@@ -90,6 +92,7 @@ pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
+pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said};
 pub use username::{NameEdit, NameRead, UsernamePage, WayOn};
 pub use verify::Check;
 
@@ -111,6 +114,8 @@ pub struct Shell {
     pub contacts: Contacts,
     /// The chats of the side column.
     pub chats: Chats,
+    /// The message requests, apart from the contacts.
+    pub requests: Requests,
     /// What the main pane shows.
     pub main: Main,
     /// The add flow, when it is open over the main pane.
@@ -144,6 +149,9 @@ pub struct Shell {
     pub erase: Option<Erase>,
     /// The deletion of a contact, as a dialog over the shell.
     pub removal: Option<Removal>,
+    /// The accept or the deletion of a message request, as a dialog over the
+    /// shell.
+    pub request_ask: Option<RequestAsk>,
     /// The alias of a contact, as a dialog over the shell.
     pub alias: Option<Alias>,
     /// The removal of the alias of the contact of the details.
@@ -183,6 +191,8 @@ pub enum Main {
     Contact(Details),
     /// The conversation with one contact of the side column.
     Conversation(Conversation),
+    /// The message requests.
+    Requests(RequestsPane),
 }
 
 /// One event the shell takes.
@@ -273,6 +283,22 @@ pub enum UserEvent {
     DeleteCancelled,
     /// "Delete contact": the one press that deletes the contact.
     DeleteConfirmed,
+    /// "Message requests" in the side column: the page.
+    RequestsPressed,
+    /// "Try again" on the page of the requests, after they could not be read.
+    RequestsRetryPressed,
+    /// A row of the requests: that request.
+    RequestPressed(AccountKey),
+    /// "Accept" on the request: its confirmation.
+    RequestAcceptPressed,
+    /// "Delete" on the request: its confirmation.
+    RequestDeletePressed,
+    /// "Delete all" over the requests: its confirmation.
+    RequestDeleteAllPressed,
+    /// "Cancel", the cross, the backdrop or Escape of a dialog of the requests.
+    RequestCancelled,
+    /// The button that accepts or deletes what the dialog asks about.
+    RequestConfirmed,
     /// "Set alias" in the details of a contact: the dialog for that contact.
     AliasPressed,
     /// "Cancel", the cross or the backdrop of the alias of a contact.
@@ -469,6 +495,38 @@ pub enum PortAnswer {
         with: AccountKey,
         /// Done, or why nothing was removed.
         answer: Result<(), DeleteFault>,
+    },
+    /// The answer of `requests` of the operation `op`.
+    RequestsLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The list, or why not.
+        answer: Result<RequestList, ListFault>,
+    },
+    /// The answer of `accept_request` of the operation `op`.
+    RequestAccepted {
+        /// The operation that asked.
+        op: Op,
+        /// The account of the request.
+        with: AccountKey,
+        /// What it came to, or why nothing was accepted.
+        answer: Result<Accepted, AcceptFault>,
+    },
+    /// The answer of `delete_request` of the operation `op`.
+    RequestDeleted {
+        /// The operation that asked.
+        op: Op,
+        /// The account of the request.
+        with: AccountKey,
+        /// Done, or why nothing was removed.
+        answer: Result<(), RequestDeleteFault>,
+    },
+    /// The answer of `delete_all_requests` of the operation `op`.
+    AllRequestsDeleted {
+        /// The operation that asked.
+        op: Op,
+        /// How many stay, or why nothing was removed.
+        answer: Result<usize, RequestDeleteFault>,
     },
     /// The answer of `set_alias` of the operation `op` for the contact
     /// `with`.
@@ -703,6 +761,34 @@ pub enum ShellEffect {
         /// The contact.
         with: AccountKey,
     },
+    /// Read the message requests: the port call `requests`. The answer comes
+    /// back with `op`.
+    LoadRequests {
+        /// The operation.
+        op: Op,
+    },
+    /// Accept a request: the port call `accept_request`. The answer comes back
+    /// with `op`.
+    AcceptRequest {
+        /// The operation.
+        op: Op,
+        /// The request the person was asked about.
+        request: RequestKey,
+    },
+    /// Delete a request: the port call `delete_request`. The answer comes back
+    /// with `op`.
+    DeleteRequest {
+        /// The operation.
+        op: Op,
+        /// The request the person was asked about.
+        request: RequestKey,
+    },
+    /// Delete every request: the port call `delete_all_requests`. The answer
+    /// comes back with `op`.
+    DeleteAllRequests {
+        /// The operation.
+        op: Op,
+    },
     /// Alias a contact: the port call `set_alias`. The answer comes back
     /// with `op`.
     SetAlias {
@@ -861,6 +947,7 @@ impl Shell {
             me: None,
             contacts: Contacts::empty(),
             chats: Chats::empty(),
+            requests: Requests::unread(),
             main: Main::Home,
             add: None,
             card: OwnCard::Idle,
@@ -873,6 +960,7 @@ impl Shell {
             next_op: 0,
             erase: None,
             removal: None,
+            request_ask: None,
             alias: None,
             unalias: Unalias::Idle,
             deleted: None,
@@ -976,6 +1064,14 @@ impl Shell {
             UserEvent::DeletePressed => removal::ask(self),
             UserEvent::DeleteCancelled => removal::cancel(self),
             UserEvent::DeleteConfirmed => removal::confirm(self),
+            UserEvent::RequestsPressed => requests::open(self),
+            UserEvent::RequestsRetryPressed => requests::retry(self),
+            UserEvent::RequestPressed(account) => requests::choose(self, account),
+            UserEvent::RequestAcceptPressed => requests::ask_accept(self),
+            UserEvent::RequestDeletePressed => requests::ask_delete(self),
+            UserEvent::RequestDeleteAllPressed => requests::ask_delete_all(self),
+            UserEvent::RequestCancelled => requests::cancel(self),
+            UserEvent::RequestConfirmed => requests::confirm(self),
             UserEvent::AliasPressed => alias::ask(self),
             UserEvent::AliasCancelled => alias::cancel(self),
             UserEvent::RemoveAliasPressed => alias::unalias(self),
@@ -1052,6 +1148,16 @@ impl Shell {
             PortAnswer::ContactDeleted { op, with, answer } => {
                 removal::deleted(self, op, with, answer)
             }
+            PortAnswer::RequestsLoaded { op, answer } => requests::loaded(self, op, answer),
+            PortAnswer::RequestAccepted { op, with, answer } => {
+                requests::accepted(self, op, with, answer)
+            }
+            PortAnswer::RequestDeleted { op, with, answer } => {
+                requests::deleted(self, op, with, answer)
+            }
+            PortAnswer::AllRequestsDeleted { op, answer } => {
+                requests::all_deleted(self, op, answer)
+            }
             PortAnswer::AliasSet { op, with, answer } => alias::aliased(self, op, with, answer),
             PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
@@ -1089,6 +1195,7 @@ impl Shell {
                 answer,
             } => own_node::reported(self, node, name_and_port, answer),
             ChatEvent::UsernameChanged => Ok(username::changed(self)),
+            ChatEvent::RequestsChanged => requests::changed(self),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }
     }

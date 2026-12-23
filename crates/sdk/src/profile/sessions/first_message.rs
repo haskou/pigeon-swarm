@@ -39,12 +39,16 @@ mod error;
 mod established;
 mod list_due;
 mod own_account;
+#[cfg(test)]
+mod read_for_tests;
 mod received;
 mod store;
 mod strangers;
 
 pub use error::ReceiveError;
 use error::contention;
+#[cfg(test)]
+pub(crate) use read_for_tests::Read;
 pub(crate) use received::{ContactListLearner, Received, ReceiverDirectory};
 
 /// What an open hands out: the text or control message, and what the receiver
@@ -151,11 +155,12 @@ impl ProfileInbox<'_> {
     /// for a control message, once the records no longer hold anything the blob
     /// spent. The text names its sender only when a list served in this open
     /// confirmed the device, else it is [`Received::Unconfirmed`]: after a lock
-    /// the profile has fetched no list yet, so a message of a held contact is
+    /// the profile has fetched no list yet, so a message of an accepted contact is
     /// unconfirmed here until a send or an accept fetched the contact's list in
     /// this open, or the inbox is read by a receiver that fetches it
     /// ([`ProfileInbox::asking_for_contact_lists`], once per contact per open,
-    /// ADR 0002 section 2.10, R7 receive side). A grant goes
+    /// ADR 0002 section 2.10, R7 receive side). A text of a message request is kept
+    /// with it and is never handed out ([`Received::Request`]). A grant goes
     /// to the gate, never out. Crate-private (ADR 0025 section 2.8.4, rule A1).
     pub(crate) fn open(
         &mut self,

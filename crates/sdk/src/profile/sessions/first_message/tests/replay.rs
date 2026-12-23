@@ -49,7 +49,7 @@ fn seen_rows(profile: &Profile) -> usize {
 }
 
 /// Whether `opened` is the refusal of a replay, read at the open.
-fn is_refused_as_a_replay(opened: &Result<Received, ReceiveError>) -> bool {
+fn is_refused_as_a_replay(opened: &Result<Read, ReceiveError>) -> bool {
     matches!(
         opened,
         Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
@@ -64,7 +64,7 @@ fn bob_accepted_alices_first_message() -> (Receiver, Sender, Vec<u8>) {
     let bob = receiver(0);
     let alice = sender("alice");
     let first = bob.first_message_from(&alice, 0, b"only once");
-    let opened = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let opened = bob.profile.inbox(clock()).read(&bob.device.account, &first);
     assert_eq!(opened.unwrap().as_slice(), b"only once");
     (bob, alice, first)
 }
@@ -76,7 +76,7 @@ fn newer_states(bob: &Receiver, alice: &Sender, count: usize) {
     for _ in 0..count {
         let newer = bob.first_message_from(alice, 0, b"a newer state");
         assert_eq!(
-            inbox.open(&bob.device.account, &newer).unwrap().as_slice(),
+            inbox.read(&bob.device.account, &newer).unwrap().as_slice(),
             b"a newer state"
         );
     }
@@ -84,10 +84,10 @@ fn newer_states(bob: &Receiver, alice: &Sender, count: usize) {
 
 /// Opens `message` on a profile opened again from disk, and checks that the
 /// refusal stored nothing.
-fn replay_after_a_restart(bob: &Receiver, message: &[u8]) -> Result<Received, ReceiveError> {
+fn replay_after_a_restart(bob: &Receiver, message: &[u8]) -> Result<Read, ReceiveError> {
     let restarted = bob.restarted();
     let before = rows(&restarted);
-    let replayed = restarted.inbox(clock()).open(&bob.device.account, message);
+    let replayed = restarted.inbox(clock()).read(&bob.device.account, message);
     assert!(
         rows(&restarted) == before,
         "a refused replay changes no stored row"
@@ -107,7 +107,7 @@ fn a_first_message_that_spends_a_one_time_prekey_stores_its_base_key_too() {
     let alice = sender("alice");
     let first = bob.first_message_from(&alice, 0, b"with a one-time prekey");
 
-    let opened = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let opened = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert_eq!(opened.unwrap().as_slice(), b"with a one-time prekey");
     assert_eq!(bob.held_ids(), Vec::<u32>::new());
@@ -154,7 +154,7 @@ fn a_replay_past_the_archived_states_opens_again_once_its_seen_row_is_gone() {
     let replayed = bob
         .restarted()
         .inbox(clock())
-        .open(&bob.device.account, &first);
+        .read(&bob.device.account, &first);
 
     assert!(!is_refused_as_a_replay(&replayed), "{replayed:?}");
     assert!(
@@ -272,7 +272,7 @@ fn a_base_key_seen_between_open_and_commit_rolls_back_the_commit() {
             .unwrap();
     });
 
-    let opened = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let opened = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(is_refused_as_a_replay(&opened), "{opened:?}");
     let mut after = rows(&bob.profile);
@@ -302,8 +302,8 @@ fn an_honest_second_first_message_before_the_reply_still_opens() {
     assert!(Inbox::starts_session(&two).unwrap());
     let mut inbox = bob.profile.inbox(clock());
 
-    let first = inbox.open(&bob.device.account, &one).unwrap();
-    let second = inbox.open(&bob.device.account, &two).unwrap();
+    let first = inbox.read(&bob.device.account, &one).unwrap();
+    let second = inbox.read(&bob.device.account, &two).unwrap();
 
     assert_eq!(first.as_slice(), b"message one");
     assert_eq!(second.as_slice(), b"message two");

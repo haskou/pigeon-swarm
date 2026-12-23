@@ -16,6 +16,7 @@ use pigeon_core::record::{LayoutError, RecordReader};
 use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
+use super::read_place::MessagePlace;
 use super::{Direction, StoredMessage};
 use crate::error::{HistoryError, StoreError};
 
@@ -95,34 +96,53 @@ pub(super) fn encode(
     Ok(value)
 }
 
-/// The id of the row a stored `value` holds when it is a sent row of this layout, whatever its
-/// text: the delete of a conversation and the prune read it to find the pointer to remove, and
-/// never stop on a row they cannot read.
-pub(super) fn sent_id(value: &[u8]) -> Option<RowId> {
-    let mut reader = RecordReader::open(value, FORMAT).ok()?;
-    (Direction::from_byte(reader.u8().ok()?)? == Direction::Sent).then_some(())?;
-    reader.u64().ok()?;
-    Some(RowId::from_bytes(reader.array().ok()?))
+/// What a row says before its text.
+pub(super) struct Header {
+    pub(super) direction: Direction,
+    time_ms: u64,
+    pub(super) id: RowId,
 }
 
-/// The message of the stored `value`. The text stays in the buffer it was read
-/// into: the header is taken off its front.
+/// The header of the stored `value`, whatever its text: what a reader that needs no text reads.
+///
+/// # Errors
+/// [`HistoryError::HistoryMalformed`] for another format, an unknown direction or a short header.
+pub(super) fn header(value: &[u8]) -> Result<Header, StoreError> {
+    let mut reader = RecordReader::open(value, FORMAT).map_err(layout)?;
+    Ok(Header {
+        direction: Direction::from_byte(reader.u8().map_err(layout)?).ok_or_else(malformed)?,
+        time_ms: reader.u64().map_err(layout)?,
+        id: RowId::from_bytes(reader.array().map_err(layout)?),
+    })
+}
+
+/// The id of the row a stored `value` holds when it is a sent row of this layout, whatever its
+/// text: the delete of a conversation and the prune read it to find the pointer to remove. The
+/// delete never stops on a row that does not read; the prune counts such a row as a received one
+/// and refuses a count that does not fit.
+pub(super) fn sent_id(value: &[u8]) -> Option<RowId> {
+    let header = header(value).ok()?;
+    (header.direction == Direction::Sent).then_some(header.id)
+}
+
+/// The message of the stored `value`, the row at `index` of its conversation. The text stays in
+/// the buffer it was read into: the header is taken off its front.
 ///
 /// # Errors
 /// [`HistoryError::HistoryMalformed`] for any value the writer would not write:
 /// another format (the older ones included), an unknown direction, a short header, an empty, oversize or
 /// non-UTF-8 text.
-pub(super) fn decode(mut value: Zeroizing<Vec<u8>>) -> Result<StoredMessage, StoreError> {
-    let mut reader = RecordReader::open(&value, FORMAT).map_err(layout)?;
-    let direction = Direction::from_byte(reader.u8().map_err(layout)?).ok_or_else(malformed)?;
-    let time_ms = reader.u64().map_err(layout)?;
-    let id = RowId::from_bytes(reader.array().map_err(layout)?);
-    text_body_length(reader.rest()).map_err(|_| malformed())?;
+pub(super) fn decode(
+    index: u64,
+    mut value: Zeroizing<Vec<u8>>,
+) -> Result<StoredMessage, StoreError> {
+    let header = header(&value)?;
+    text_body_length(&value[HEADER_LEN..]).map_err(|_| malformed())?;
     value.drain(..HEADER_LEN);
     Ok(StoredMessage {
-        direction,
-        time_ms,
-        id,
+        direction: header.direction,
+        time_ms: header.time_ms,
+        place: MessagePlace::new(index, header.id),
         text: value,
     })
 }

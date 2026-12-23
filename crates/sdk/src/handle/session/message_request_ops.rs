@@ -5,7 +5,8 @@
 
 use super::Session;
 use crate::{
-    error::SdkError,
+    MessageRequestTexts,
+    error::{SdkError, StoreCause},
     handle::{
         DeletedMessageRequests, HandleError, MessageRequestCursor, MessageRequestPage,
         MessageRequestPageSize, command::Reply, wire::Slot,
@@ -23,6 +24,29 @@ fn setting_error(error: StoreError) -> HandleError {
             HandleError::StrangerSettingDamaged
         }
         other => HandleError::Sdk(SdkError::from(other)),
+    }
+}
+
+/// The error of a read of the texts of one request as the caller sees it: an account with no
+/// request and a request that does not read back have a name of their own.
+fn texts_error(error: SdkError) -> HandleError {
+    match error {
+        SdkError::Store(StoreCause(StoreError::MessageRequest(
+            MessageRequestError::NotARequest,
+        ))) => HandleError::NoMessageRequest,
+        other => acceptance_error(other),
+    }
+}
+
+/// The error of an operation that accepts an account (an accept, a send, an add) as the caller sees
+/// it: a request that does not read back has a name of its own, because deleting the request is the
+/// only way out. Every other error comes through unchanged.
+pub(super) fn acceptance_error(error: SdkError) -> HandleError {
+    match error {
+        SdkError::Store(StoreCause(StoreError::MessageRequest(
+            MessageRequestError::RequestMalformed,
+        ))) => HandleError::MessageRequestDamaged,
+        other => HandleError::Sdk(other),
     }
 }
 
@@ -47,6 +71,20 @@ where
                 MessageRequestPage::of(listing, cursor, size, &mut self.message_requests)
             });
         reply.send(page);
+    }
+
+    /// Reads the texts of the request of `account`.
+    pub(super) fn message_request_texts(
+        &mut self,
+        account: Slot<AccountId>,
+        reply: Reply<MessageRequestTexts>,
+    ) {
+        let account = account.into_inner();
+        reply.send(
+            self.profile
+                .message_request_texts(&account)
+                .map_err(texts_error),
+        );
     }
 
     /// Deletes the request of `account`, in one transaction.

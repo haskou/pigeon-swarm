@@ -13,7 +13,7 @@ impl StoredPort for ChatDouble {
 
     fn stored_requests(&self) -> PortFuture<StoredRequests> {
         self.record(ChatCall::StoredRequests);
-        let answer = self.script.borrow().requests;
+        let answer = self.script.borrow().stored_requests;
         Box::pin(std::future::ready(answer))
     }
 }

@@ -77,9 +77,7 @@ impl Profile {
             .fetch_device_list(*account.as_bytes())
             .await?
             .of_contact(&OwnAccount::of_profile(self))?;
-        let contact = self.add_contact_from_answers(account, &[(document, &list)])?;
-        self.record_fetched_devices(&contact);
-        Ok(contact)
+        self.add_contact_from_answers(account, &[(document, &list)])
     }
 
     /// The contact of `peer` with its `DeviceList` as it stands now (row W8):
@@ -113,8 +111,9 @@ impl Profile {
 
     /// Records the list `contact` was accepted from as fetched, for every device
     /// the contact lists as active: the one function that makes the proof for a
-    /// whole contact. Called only after the acceptance returned `Ok`.
-    fn record_fetched_devices(&self, contact: &StoredContact) {
+    /// whole contact. Called only after the acceptance of served answers returned `Ok`: here, and
+    /// by the add of a contact (`Profile::add_contact_from_answers`).
+    pub(in crate::profile) fn record_fetched_devices(&self, contact: &StoredContact) {
         for holder in contact.active_holders() {
             if let Ok(proof) = VerifiedListFetch::of(&holder) {
                 self.lists_fetched.record(proof.spend());

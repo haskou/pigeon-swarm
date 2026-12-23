@@ -22,8 +22,9 @@ use crate::{
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// A message for a device that has copies queued ahead of it: it is sealed and queued behind
-    /// them, by the route of the copy ahead (the mailbox when the copy ahead is a `Put` of this
-    /// network and the device holds a grant of it that is not withheld, else the intro queue),
+    /// them, by the route the copy ahead takes (the mailbox when the device holds a grant that is
+    /// not withheld and the copy ahead is a `Put` of this network or an intro copy that starts a
+    /// session, which goes there too; else the intro queue),
     /// and sent only after them, by the same resend as the copies it waits for. Reports where
     /// that left the new copy.
     pub(super) async fn queue_behind<N: DirectoryNode>(
@@ -38,12 +39,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Ahead {
             device,
             route: ahead,
+            starts_session,
+            mailboxes,
         } = ahead;
-        let by_put = matches!(ahead, Route::Mailbox { network } if network.as_slice() == target.network.as_bytes())
-            && self
-                .profile
-                .held_grant(device, target.network)?
-                .is_some_and(|grant| !Self::put_withheld(inbox, &grant));
+        let ahead_may_be_put = match ahead {
+            Route::Mailbox { network } => network.as_slice() == target.network.as_bytes(),
+            Route::Intro { .. } => starts_session,
+        };
+        let by_put =
+            ahead_may_be_put && self.usable_grant(inbox, device, target.network)?.is_some();
         let (queue, route_is_put) = if by_put {
             let queue = target.copy(CopyRoute::Mailbox {
                 network: target.network.as_bytes().to_vec(),
@@ -71,7 +75,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 IntroSeal::Ended(IntroSent::Unreached(error) | IntroSent::Failed(error)) => {
                     return Ok(Delivery::Failed(SdkError::Transport(error)));
                 }
-                IntroSeal::Ended(IntroSent::Taken | IntroSent::Refused) => {
+                IntroSeal::Ended(IntroSent::Taken | IntroSent::NotNow | IntroSent::Refused) => {
                     return Ok(Delivery::Failed(SdkError::NoNodeAddress));
                 }
             }
@@ -80,7 +84,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         trail.enqueued(queue.id);
         // The copies ahead go first, then this one, by the one resend.
         let peer = target.peer;
-        self.flush_address(inbox, nodes, device, target.network, peer)
+        self.flush_address(inbox, nodes, device, target.network, peer, mailboxes)
             .await?;
         let address = SessionRecordAddress::of(device)?;
         let state = self.profile.queue_state(&address, &queue.id)?;

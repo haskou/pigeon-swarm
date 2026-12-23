@@ -43,7 +43,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest,
-    messenger::{Delivery, DeviceUnreachable, MIN_RECEIVE_POLL_INTERVAL},
+    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
 };
 
 use crate::linking_support::{self, ExistingDevice};
@@ -179,7 +179,7 @@ async fn accept_only(existing: &Party, friend: &Party, stranger: &Party, address
             )
             .await
             .unwrap();
-        assert_eq!(text_of(&mut inbox).await, b"a request");
+        assert_eq!(text_of(&existing.profile, &mut inbox).await, b"a request");
         assert!(
             existing
                 .profile
@@ -191,6 +191,8 @@ async fn accept_only(existing: &Party, friend: &Party, stranger: &Party, address
     let accepted = messenger
         .accept(&mut inbox, &card_of(friend, address), &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     assert!(accepted.taken_for_every_device());
     assert!(
@@ -220,10 +222,15 @@ async fn befriend(existing: &Party, friend: &Party, address: &String) {
         )
         .await
         .unwrap();
-    assert_eq!(text_of(&mut existing_inbox).await, b"a request");
+    assert_eq!(
+        text_of(&existing.profile, &mut existing_inbox).await,
+        b"a request"
+    );
     accepting
         .accept(&mut existing_inbox, &card_of(friend, address), &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     control_of(&mut friend_inbox).await;
     control_of(&mut existing_inbox).await;
@@ -304,7 +311,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         .await
         .unwrap();
     assert_eq!(
-        text_of(&mut linked_inbox).await,
+        text_of(&linked, &mut linked_inbox).await,
         b"to every device of the account"
     );
     let linked_key = linked.device_public_key().unwrap();
@@ -312,6 +319,8 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     let granted = linked_messenger
         .accept(&mut linked_inbox, &card_of(&friend, &address), &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     assert!(granted.taken_for_every_device());
     // E's grant of the accept, and the linked device's.
@@ -372,10 +381,10 @@ async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
 }
 
 /// ADR 0021 section 2.7: a send to an account walks the card nodes for each
-/// device of the account. A device that no card node takes the ticket of is
-/// reported as unreachable, with no cause, and the other devices are sent.
+/// device of the account. The text for a device that no card node gives a ticket
+/// for waits in the outbox, with no cause, and the other devices are sent.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are_sent() {
+async fn a_text_for_a_device_no_card_node_serves_waits_and_the_others_are_sent() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let sender = Party::published_at(&address).await;
@@ -411,13 +420,7 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
 
     assert_eq!(
         report.devices(),
-        &[
-            (
-                first,
-                Delivery::Unreachable(DeviceUnreachable { device: first })
-            ),
-            (second, Delivery::Intro),
-        ]
+        &[(first, Delivery::Queued), (second, Delivery::Intro)]
     );
     assert!(!report.taken_for_every_device());
     // The other device got the message in its intro queue.
@@ -426,6 +429,7 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
     let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
     assert_eq!(
         message(
+            &linked,
             inbox
                 .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
                 .await
@@ -498,6 +502,7 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
     let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
     assert_eq!(
         message(
+            &friend.profile,
             inbox
                 .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
                 .await
@@ -697,7 +702,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
     assert_eq!(intros, 0, "no ticket is spent");
     // N reads C's answer (a control message) and then the message.
     assert_eq!(
-        text_of(&mut new_device_inbox).await,
+        text_of(&linked, &mut new_device_inbox).await,
         b"to the linked device"
     );
 }

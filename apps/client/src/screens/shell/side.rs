@@ -110,9 +110,10 @@ pub(super) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> 
     Some(day_number(now_ms, offset_at(offsets, now_ms)))
 }
 
-/// The side column. `open` is the contact the main pane shows. `today` is the
-/// local day of now ([`day_of`]), which the caller reads at each redraw: this
-/// component is drawn again only when what it is given changes.
+/// The side column. `open` is the contact the main pane shows; `entry` is the
+/// row of the message requests, over the chats. `today` is the local day of now
+/// ([`day_of`]), which the caller reads at each redraw: this component is drawn
+/// again only when what it is given changes.
 #[component]
 pub fn Side(
     column: Column,
@@ -120,6 +121,7 @@ pub fn Side(
     link: Link,
     open: Option<AccountKey>,
     today: Option<u64>,
+    entry: Element,
 ) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
@@ -138,6 +140,7 @@ pub fn Side(
         .collect();
     rsx! {
         aside { class: "side",
+            {entry}
             div { class: "side-head",
                 h2 { class: "side-title", "{words.plain(key::DIRECT_MESSAGES)}" }
                 // "New message" opens the add flow: a chat starts with a contact.

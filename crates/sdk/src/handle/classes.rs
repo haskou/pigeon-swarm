@@ -13,7 +13,7 @@ use super::{
     conversations::{ConversationListCursor, ConversationPage},
     delivery::{Handed, Ticket},
     error::HandleError,
-    history::{HistoryCursor, HistoryPage},
+    history::{HistoryCursor, HistoryPage, MessagePlace},
     limits::{
         ContactListPageSize, ConversationListPageSize, HistoryPageSize, MessageRequestPageSize,
         PreviewLength,
@@ -40,8 +40,8 @@ use crate::{
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AddedContact, DeliveryState, HistoryRowId, MessageId, ResendReport, RotationRunReport,
-        RowDelivery, SendReport,
+        AcceptReport, AddedContact, DeliveryState, HistoryRowId, MessageId, MessageRequestTexts,
+        ResendReport, RotationRunReport, RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -52,6 +52,7 @@ use crate::{
 };
 
 // Public: each has `Debug`, which `wire_public!` asserts.
+wire_public!(AcceptReport);
 wire_public!(AccountHandle);
 wire_public!(AccountId);
 wire_public!(AddedContact);
@@ -80,6 +81,7 @@ wire_public!(KnownNode);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);
+wire_public!(MessagePlace);
 wire_public!(MessageRequestCursor);
 wire_public!(MessageRequestPageSize);
 wire_public!(MessagingTarget);
@@ -132,6 +134,7 @@ wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
 wire_secret!(LocalContactName);
 wire_secret!(MessageRequestPage);
+wire_secret!(MessageRequestTexts);
 wire_secret!(NewPassword);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);

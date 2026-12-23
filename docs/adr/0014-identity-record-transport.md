@@ -923,7 +923,8 @@ reads the list once; the write reads the list once more (its compare-and-swap) a
 nothing.
 
 **Owner states.** Accepting a request (`correspondents::add_in`, `add_carried_in`)
-removes its head and keeps the list byte for byte. The delete of a contact removes the list
+removes its head and keeps the list byte for byte; it is refused (`RequestTextsLeft`) while the request still holds a
+text, so an acceptance moves or deletes every text first, in the same transaction (ADR 0021 section 2.7.1). The delete of a contact removes the list
 without reading it (a malformed list never blocks the delete) and keeps the rows: at most 254
 orphan rows per user delete until the wipe, grown only by the user's own deletes. The eviction of a
 request removes the list and the rows it names. The profile holds at most `REQUEST_CAP` requests;

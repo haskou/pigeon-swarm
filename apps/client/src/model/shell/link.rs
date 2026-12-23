@@ -60,20 +60,26 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
         Link::Opening => {}
         Link::Open(_) | Link::OpenFailed(_) => return Err(Refusal::Unexpected),
     }
-    let next = match answer {
-        Ok(report) => Shell {
-            link: Link::Open(LinkState::Connected),
-            me: Some(report.me),
-            contacts: Contacts::replaced(report.contacts, &[]),
-            chats: Chats::opened(report.chats),
-            ..shell.clone()
-        },
-        Err(fault) => Shell {
-            link: Link::OpenFailed(fault),
-            ..shell.clone()
-        },
-    };
-    Ok((next, ShellEffect::None))
+    match answer {
+        Ok(report) => {
+            let next = Shell {
+                link: Link::Open(LinkState::Connected),
+                me: Some(report.me),
+                contacts: Contacts::replaced(report.contacts, &[]),
+                chats: Chats::opened(report.chats),
+                ..shell.clone()
+            };
+            // The report holds no message requests: they are read now.
+            Ok(next.reading_requests())
+        }
+        Err(fault) => {
+            let next = Shell {
+                link: Link::OpenFailed(fault),
+                ..shell.clone()
+            };
+            Ok((next, ShellEffect::None))
+        }
+    }
 }
 
 /// The inbox loop reports the link. Only an open account has one.

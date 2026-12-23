@@ -22,10 +22,10 @@ fn refuse_strangers(bob: &Bob, refuse: bool) {
     bob.profile.set_refuses_strangers(refuse).unwrap();
 }
 
-fn open_from(bob: &Bob, message: &[u8], source: BlobSource) -> Result<Received, ReceiveError> {
+fn open_from(bob: &Bob, message: &[u8], source: BlobSource) -> Result<Read, ReceiveError> {
     bob.profile
         .inbox(clock())
-        .open_from(&bob.device.account, message, source)
+        .read_from(&bob.device.account, message, source)
         .map(|(received, _)| received)
 }
 
@@ -106,9 +106,7 @@ fn a_deleted_contact_a_deleted_request_and_an_evicted_one_are_strangers_again() 
     let bob = bob(0);
     let (contact, deleted, evicted) = (stranger(0), stranger(1), stranger(2));
     arrives(&bob, &contact, 0, 10);
-    bob.profile
-        .add_correspondent_crypto(&contact.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&contact.account_id());
     bob.profile.delete_contact(&contact.account_id()).unwrap();
     arrives(&bob, &deleted, 0, 20);
     bob.profile
@@ -184,7 +182,7 @@ struct OpenedWhile {
     bob: Bob,
     from: Sender,
     before: Vec<(String, Vec<u8>)>,
-    opened: Result<Received, ReceiveError>,
+    opened: Result<Read, ReceiveError>,
 }
 
 /// Opens the first message of a stranger while another handle calls `meanwhile` between the read

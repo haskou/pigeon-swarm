@@ -34,14 +34,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// The text of a message that a party opened.
-fn text_of(received: Received) -> Vec<u8> {
-    match received {
-        Received::Message(text, ..) | Received::Unconfirmed(text) => text.to_vec(),
-        Received::Control => panic!("a control message holds no text"),
-    }
-}
-
 #[tokio::test]
 async fn a_local_name_is_in_no_row_but_its_own_and_in_no_message_the_contact_opens_after_it() {
     let alice = party("alice", 3).await;
@@ -60,7 +52,7 @@ async fn a_local_name_is_in_no_row_but_its_own_and_in_no_message_the_contact_ope
         [local_names::record_name(&bob.account_id())],
         "the one row of the name: no outbox copy, no history row, no record"
     );
-    let received = text_of(open(&bob, &sealed.unwrap()).unwrap());
-    assert_eq!(received, b"a message after the name");
-    assert!(!contains(&received, LABEL.as_bytes()));
+    let received = open(&bob, &sealed.unwrap()).unwrap();
+    assert_eq!(received.as_slice(), b"a message after the name");
+    assert!(!contains(received.as_slice(), LABEL.as_bytes()));
 }

@@ -8,7 +8,7 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactPage, ContactsCursor, Delivery, Direction, ListFault,
-    MessageText, StartReport, Trust,
+    MessageText, RequestList, StartReport, Trust,
 };
 use crate::port::doubles::chat::{chat_row, contact, key, line, row, sent_at, slice, told};
 use crate::port::space::ClearFault;
@@ -41,7 +41,8 @@ fn three() -> ContactPage {
     }
 }
 
-/// The shell of an account that opened with Ada, Bruno and Chen and `chats`.
+/// The shell of an account that opened with Ada, Bruno and Chen, `chats` and no
+/// message request.
 fn opened(chats: Result<ChatPage, ListFault>) -> Shell {
     let mut shell = Shell::new();
     let report = StartReport {
@@ -51,8 +52,13 @@ fn opened(chats: Result<ChatPage, ListFault>) -> Shell {
     };
     assert_eq!(
         moved(&mut shell, port(PortAnswer::Started(Ok(report)))),
-        ShellEffect::None
+        ShellEffect::LoadRequests { op: op(0) }
     );
+    let requests = PortAnswer::RequestsLoaded {
+        op: op(0),
+        answer: Ok(RequestList::default()),
+    };
+    assert_eq!(moved(&mut shell, port(requests)), ShellEffect::None);
     shell
 }
 

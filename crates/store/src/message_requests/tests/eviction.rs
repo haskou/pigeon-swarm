@@ -10,7 +10,7 @@ use pigeon_core::outbox::settings::OutboxSettings;
 
 use super::fixtures::{
     FAMILIES, NOW, Stranger, accepted_with_its_head_kept, entries, entry, plant_other_families,
-    plant_request, plant_seen_row, rows_of, seen_row_is_stored, session_bytes_of,
+    plant_request, plant_seen_row, plant_text, rows_of, seen_row_is_stored, session_bytes_of,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
@@ -86,6 +86,7 @@ fn written_by_the_removal(name: &str) -> bool {
 fn an_eviction_removes_every_family_of_the_victim_and_the_seen_rows_its_list_names() {
     let (profile, victim) = one_request(10, false);
     let database = &profile.database;
+    plant_text(database, &victim);
     let unlisted = entry(9);
     plant_seen_row(database, &unlisted);
     assert!(session_bytes_of(database, &victim) > 0);

@@ -107,6 +107,10 @@ pub enum HandleError {
     /// deleted or is shorter than when the cursor was given. Read the first page again.
     #[error("the history cursor is above the end of the conversation")]
     HistoryCursorOutOfRange,
+    /// The conversation holds no message at the place that was named: the message was deleted, or
+    /// it is one of another conversation. Nothing changed. Read the page again.
+    #[error("the conversation holds no message at this place")]
+    HistoryMessageUnknown,
     /// The order of the contact list changed since the page that gave the cursor (a contact was
     /// added, a fetched name moved a row), or another handle gave the cursor: its position would
     /// skip a contact or give one twice. No row was given. Read the first page again.
@@ -130,6 +134,16 @@ pub enum HandleError {
     /// again.
     #[error("the message requests changed since the cursor was given")]
     MessageRequestsChanged,
+    /// The account has no message request: it was never seen, or its request was accepted, deleted
+    /// or evicted. No text was given.
+    #[error("the account has no message request")]
+    NoMessageRequest,
+    /// The texts of a message request are not the ones this device stored. No text was given, and
+    /// an accept, a send or an add that met it accepted nobody and sent nothing; the request can
+    /// only be deleted
+    /// ([`Handle::delete_message_request`](super::Handle::delete_message_request)).
+    #[error("the message request is damaged")]
+    MessageRequestDamaged,
     /// The delete of a message request was refused: it is no request, it was accepted, or a
     /// record of it does not read back. Nothing was removed.
     #[error(transparent)]

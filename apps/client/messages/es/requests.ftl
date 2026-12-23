@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Las palabras de las solicitudes de mensaje: la lista, una solicitud y sus
+# respuestas.
+
+## La entrada en la columna lateral
+
+requests-entry = Solicitudes de mensaje
+requests-entry-none = Ninguna
+requests-entry-count =
+    { $count ->
+        [one] 1 pendiente
+       *[other] { $count } pendientes
+    }
+
+## La lista
+
+requests-intro = Estas personas no están en tus contactos. No se ha confirmado quién escribe.
+requests-intro-compared = Estas personas no están en tus contactos.
+requests-no-notify = No recibes avisos de las solicitudes. Mira aquí cuando quieras.
+requests-loading = Cargando las solicitudes…
+requests-list-failed-title = No se pudieron leer las solicitudes
+requests-list-failed-text = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
+requests-not-readable =
+    { $count ->
+        [one] 1 solicitud no se puede leer en este dispositivo
+       *[other] { $count } solicitudes no se pueden leer en este dispositivo
+    }
+requests-empty-title = No hay solicitudes de mensaje
+requests-empty-text = Cuando alguien a quien no has añadido te escriba primero, puede aparecer aquí una solicitud. No recibes ningún aviso.
+requests-delete-all = Eliminar todas
+
+## Una solicitud
+
+requests-no-name = Sin nombre
+requests-name-note = Este nombre lo ha elegido quien escribe.
+requests-account-label = Cuenta
+requests-received-today = Recibida hoy,
+requests-received-yesterday = Recibida ayer,
+requests-received-on = Recibida el
+requests-not-confirmed = Sin confirmar
+requests-compared = Número comparado
+requests-matched-title = Los números coinciden.
+requests-matched-text = Comparaste el número y coincide. Esta cuenta es de la persona con la que lo comparaste.
+requests-keys-title = La clave de esta cuenta puede haber sido robada o estar rota
+requests-keys-text = Habla con quien escribe fuera de Pigeon Swarm, por ejemplo en una llamada de confianza, y compara el número antes de aceptar.
+requests-keys-wait = Podrás aceptar cuando los números coincidan.
+requests-accept = Aceptar
+requests-accept-hint = Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
+requests-delete = Eliminar
+requests-delete-hint = Al eliminarla se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
+requests-gone-title = Esta solicitud ya no está en la lista.
+requests-gone-text = La lista ha cambiado mientras la tenías abierta.
+
+## La comparación del número
+
+requests-compare-title = Compara el número con quien escribe
+requests-compare-intro = Quien escribe ve un número en su pantalla. Pídele que te lo lea o que te lo enseñe en una llamada de confianza, no en un mensaje. Escríbelo aquí.
+requests-compare-number = Tu número de seguridad con quien escribe
+requests-compare-mismatch-title = Ese no es el número de seguridad entre tú y quien escribe.
+requests-compare-mismatch-text = Revisa cada grupo con esa persona y escríbelo de nuevo. Si sigue sin coincidir, no aceptes esta solicitud.
+requests-compare-changed-title = Esta solicitud cambió mientras comprobabas.
+requests-compare-changed-text = Ábrela de nuevo y compara el número una vez más.
+requests-compare-nothing-text = La clave de esta cuenta no está marcada como cambiada.
+
+## Aceptar una solicitud
+
+requests-accept-title = ¿Aceptar esta solicitud?
+requests-accept-body = No se ha confirmado quién escribe. Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
+requests-accept-confirm = Aceptar y añadir
+requests-accepted-no-text = Se ha añadido a tus contactos.
+requests-accepted-no-reply = No se ha enviado la respuesta automática a esta persona. Puede ir con el próximo mensaje que le escribas.
+requests-accepted-removed =
+    { $count ->
+        [one] Se eliminó 1 mensaje de un dispositivo que esa persona ha quitado desde entonces.
+       *[other] Se eliminaron { $count } mensajes de un dispositivo que esa persona ha quitado desde entonces.
+    }
+requests-accept-failed-title = No se ha aceptado la solicitud.
+requests-accept-failed-refused = Tu nodo no lo ha permitido. Inténtalo de nuevo más tarde.
+requests-accept-failed-records = Los registros de esta cuenta no superaron la comprobación. Puedes intentarlo de nuevo más tarde. Si vuelve a pasar, no aceptes esta solicitud.
+requests-accept-failed-keys = La clave de esta cuenta puede haber sido robada o estar rota. Cancela y compara el número.
+requests-accept-failed-other = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
+
+## Eliminar una solicitud o todas
+
+requests-delete-title = ¿Eliminar esta solicitud?
+requests-delete-body = Se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
+requests-delete-all-title =
+    { $count ->
+        [one] ¿Eliminar la solicitud?
+       *[other] ¿Eliminar las { $count } solicitudes?
+    }
+requests-delete-all-body =
+    { $count ->
+        [one] Se borra la solicitud de la lista y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
+       *[other] Se borran todas las solicitudes de la lista y lo que este dispositivo guardó de ellas. No se lo decimos a nadie. Esas personas pueden volver a escribir y es posible que aparezcan solicitudes nuevas.
+    }
+requests-deleted = Solicitud eliminada.
+requests-deleted-all = Se han eliminado todas las solicitudes.
+requests-delete-rest-title =
+    { $count ->
+        [one] Queda 1 sin eliminar
+       *[other] Quedan { $count } sin eliminar
+    }
+requests-delete-rest-text =
+    { $count ->
+        [one] Este dispositivo no puede leerla, así que no se ha eliminado.
+       *[other] Este dispositivo no puede leerlas, así que no se han eliminado.
+    }
+requests-delete-failed-title = No se ha eliminado nada.
+requests-delete-failed-unreadable = Este dispositivo no puede leer esta solicitud.
+requests-delete-failed-other = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
+
+## La parte que aún no está hecha
+
+requests-not-built-texts = Los mensajes de una solicitud

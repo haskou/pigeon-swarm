@@ -12,7 +12,7 @@ use pigeon_crypto::mothers;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use pigeon_store::database::Database;
 use pigeon_store::error::{HistoryError, StoreError};
-use pigeon_store::history;
+use pigeon_store::{history, message_requests};
 
 use super::support::{account_a, account_b, read, texts};
 use crate::shared::Profile;
@@ -48,7 +48,8 @@ fn append(
     charge: u64,
 ) -> Result<u64, StoreError> {
     let text = "x".repeat(usize::try_from(charge - BEYOND_TEXT).unwrap());
-    let asked = history::room(database, settings, account.as_bytes(), text.len()).unwrap();
+    let asked =
+        message_requests::room(database, settings, account.as_bytes(), Some(text.len())).unwrap();
     let written = database.transaction(|transaction| {
         history::record_sent(
             transaction,

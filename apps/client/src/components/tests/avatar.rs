@@ -3,7 +3,8 @@
 
 use dioxus::prelude::*;
 
-use crate::components::avatar::{Avatar, AvatarSize, initial_of};
+use crate::components::avatar::{Avatar, AvatarSize, NamelessAvatar, initial_of};
+use crate::components::icon::IconName;
 use crate::components::user_colour::UserColour;
 use crate::test_probes::{render, user};
 
@@ -39,4 +40,16 @@ fn an_avatar_of_a_known_account_is_filled_with_the_darker_shade_of_its_colour() 
         html,
         "<span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#2c5389;\">A</span>"
     );
+}
+
+#[test]
+fn the_avatar_of_a_person_with_no_name_is_a_mark_on_the_same_fill() {
+    let colour = UserColour::of(&[1; 32]);
+    let html = render(move || rsx! { NamelessAvatar { size: AvatarSize::Px52, colour } });
+    assert!(
+        html.starts_with("<span class=\"avatar avatar-52\" aria-hidden=\"true\""),
+        "{html}"
+    );
+    assert!(html.contains("background-color:#2c5389;"), "{html}");
+    assert!(html.contains(IconName::User.path()), "{html}");
 }

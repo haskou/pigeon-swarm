@@ -35,7 +35,10 @@ fn failed(fault: StartFault) -> Shell {
 #[test]
 fn the_shell_opens_the_account_once_when_it_is_first_drawn() {
     let run = Run::new();
-    assert_eq!(run.chat.calls(), [ChatCall::Start, ChatCall::NextEvent]);
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::Start, ChatCall::Requests, ChatCall::NextEvent]
+    );
     assert_eq!(run.model().link, Link::Open(LinkState::Connected));
     assert_eq!(run.model().me, Some(me("Sam Rivera", "sam")));
 }
@@ -70,7 +73,10 @@ fn try_again_opens_the_account_once_more() {
     let mut run = Run::at(failed(StartFault::Unreachable));
     assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
     assert!(run.press(ShellControl::RetryStart));
-    assert_eq!(run.chat.calls(), [ChatCall::NextEvent, ChatCall::Start]);
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::Start, ChatCall::Requests]
+    );
     assert_eq!(run.model().link, Link::Open(LinkState::Connected));
     assert!(
         run.html().contains("<span>Connected</span>"),

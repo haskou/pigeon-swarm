@@ -5,13 +5,6 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::*;
 
-const REFUSALS: [IntroSendError; 4] = [
-    IntroSendError::BlobSizeRefused,
-    IntroSendError::TicketRefused,
-    IntroSendError::PutRefused,
-    IntroSendError::QueueFull,
-];
-
 #[test]
 fn an_accepted_blob_is_taken() {
     assert!(matches!(
@@ -21,8 +14,22 @@ fn an_accepted_blob_is_taken() {
 }
 
 #[test]
-fn each_refusal_of_the_node_is_a_refusal_for_good() {
-    for refusal in REFUSALS {
+fn no_ticket_and_no_room_say_not_now() {
+    for refusal in [IntroSendError::TicketRefused, IntroSendError::QueueFull] {
+        let shown = format!("{refusal:?}");
+        assert!(
+            matches!(
+                IntroQueueAnswer::from(Err(refusal)),
+                IntroQueueAnswer::NotNow
+            ),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_size_and_a_refused_put_are_refusals_for_good() {
+    for refusal in [IntroSendError::BlobSizeRefused, IntroSendError::PutRefused] {
         let shown = format!("{refusal:?}");
         assert!(
             matches!(

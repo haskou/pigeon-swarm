@@ -41,12 +41,13 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
 };
 
-/// What one resend pass seals with: its directory connection, the nodes of the card and the
-/// network of the send.
+/// What one resend pass seals with: its directory connection, the nodes of the card, the network of
+/// the send and what is known of the own mailboxes.
 pub(super) struct ResealPass<'p, N: DirectoryNode> {
     pub(super) directory: &'p mut DirectoryClient<N>,
     pub(super) nodes: &'p CardNodes<'p>,
     pub(super) network: &'p NetworkId,
+    pub(super) mailboxes: &'p OwnMailboxes,
 }
 
 /// A copy awaiting its acknowledgement that the local rules let seal again.
@@ -221,6 +222,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             directory,
             nodes,
             network,
+            mailboxes,
         } = pass;
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
@@ -261,7 +263,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             };
             let mut trail = CopyTrail::default();
             let sealed = self
-                .route_device(inbox, directory, nodes, &target, &mut trail)
+                .route_device(inbox, directory, nodes, &target, mailboxes, &mut trail)
                 .await;
             waits |=
                 self.count_resealed(device, peer, &copy.id, copy.written_at, &sealed, report)?;
@@ -294,8 +296,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             // The copy is queued under its own id: the flush of the address that follows tries it
             // and counts the address when it stays.
             Ok(Delivery::Queued) => false,
-            // No step reached a node before the commit (every intro node unreached, a seal step
-            // that failed): the copy stays awaiting. A copy the seal did queue is the flush's.
+            // Nothing was committed (no intro node was reached, one refused the fetch of the
+            // bundle, a seal step failed): the copy stays awaiting. A copy the seal did queue is
+            // the flush's.
             Ok(Delivery::Failed(_)) => {
                 let address = SessionRecordAddress::of(device)?;
                 self.profile.queue_state(&address, id)?

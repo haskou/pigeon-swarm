@@ -1253,6 +1253,36 @@ Every screen of the client meets all of these:
     the key listener of the dialog (`components/dialog.rs`), and the focus goes back to the control that opened it
     (that control is drawn again with `autofocus`). The shell model refuses a message, a retry and a change of chat while
     a dialog is open, so the rule does not rest on the page alone (SEC-31).
+11. A message request is shown apart from the chats and never as a known person (SEC-54). The name is text the
+    sender chose: isolated, cut at 32 characters (`cut_name` in `src/text/names.rs`), never in a dialog title or a
+    sentence, in no button but the row of the list, where it is an isolated element of its own, and always beside
+    the account number. The state reads "Not confirmed", or "Number compared" when the account library says that the number was compared, so it is the same after a restart; no text
+    says "verified" before the accept. A request gives no notification, and its messages are not shown yet: their
+    place holds the not-built-yet marker, and no text says that a request has no message.
+    An accept is refused while the keys of the sender are marked as changed: at the button and at the confirmation
+    (`may_accept` in `src/model/shell/requests.rs`), and in the backend, which reads the trust again right before
+    the accept, because the list may be old (`accept_checked` in `src/backend/chat/requests.rs`, the only file that
+    accepts: `apps/client/tests/source_rules.rs`). A refusal says what happened and what to do (SEC-30). Accepting
+    and deleting ask first, with the safe action focused (SEC-31). A question acts only on the request it was drawn
+    for: when a newer request of the same account took its place, the question closes (`settled` in
+    `src/model/shell/requests.rs`), and the backend compares when the request was first seen right before the accept
+    or the deletion (`replaced` in `src/backend/chat/requests.rs`). An answer that comes late, or after a lock, claims
+    nothing: the lists are read again from the store. A message that arrives during a read of the list never drops
+    the answer of that read, so messages from outside cannot keep the list away. "All requests deleted" is not said
+    while a request is left or cannot be read.
+    Deleting removes the request and its session on this device. The sender is not told. A message that the sender
+    goes on writing on the removed session is refused by the library: usually no new request appears and this device
+    shows nothing. A new request appears when the sender starts a new session (`Handle::delete_message_request`).
+    Deleting is not a block.
+    **Held by:** `a_request_marked_changed_after_the_list_was_read_is_not_accepted`,
+    `an_accept_with_changed_keys_is_refused_at_button_and_confirm`,
+    `no_text_calls_a_compared_sender_unconfirmed_and_none_says_verified_before_the_accept`,
+    `a_name_is_never_in_a_button_a_title_or_a_sentence`,
+    `an_open_question_closes_when_a_newer_request_of_the_account_took_its_place`,
+    `a_request_whose_place_a_newer_one_took_is_not_accepted_and_not_deleted`,
+    `a_read_overtaken_by_messages_again_and_again_still_shows_the_list_and_its_actions`,
+    `all_deleted_is_never_said_beside_a_request_that_cannot_be_read` and
+    `lock_drops_the_requests_and_an_answer_after_it_is_refused`.
 
 ## 4. Idle auto-lock: not specified
 

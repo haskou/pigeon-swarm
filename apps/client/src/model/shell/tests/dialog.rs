@@ -6,6 +6,7 @@
 use super::conversation::{chatting, listed};
 use super::keep::{page, save};
 use super::nodes::{another_node, question_over};
+use super::requests::each_question;
 use super::{moved, refused};
 use crate::model::shell::{
     Choice, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -71,7 +72,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
             findable: Some(Findable::NotPublished),
         }),
     );
-    vec![
+    let mut dialogs = vec![
         ("add", add),
         ("erase this chat", erase),
         ("erase pick", pick),
@@ -80,7 +81,9 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("retention", keep),
         ("use the new node", node),
         ("stop publishing the username", username),
-    ]
+    ];
+    dialogs.extend(each_question());
+    dialogs
 }
 
 #[test]

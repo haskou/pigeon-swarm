@@ -45,6 +45,7 @@
 //! nothing answers is sealed again once from its history row, then fails. No log line or error
 //! carries a message, blob, grant or address.
 
+mod accepted;
 mod answers;
 mod behind;
 mod copies;
@@ -67,6 +68,8 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
+use self::accepted::Delivered;
+pub use self::accepted::{AcceptReport, ReplyNotMade};
 pub use self::copies::{
     DeliveryState, DroppedReason, FailedReason, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef,
 };
@@ -214,15 +217,18 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::ChangedIdentityNotAccepted`] for an account so marked that is no accepted
     /// correspondent yet, verified or not: only the contact and its mark may have changed;
     /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
-    /// pass a bound of the local history, and for the first copy when its row cannot be written
-    /// (nothing is sent, sealed or deleted);
-    /// [`SdkError::NoActiveDevice`] when the list just fetched has no active device. An error
-    /// means that no copy, kept text or history row of the send was committed; the accepted
-    /// correspondent record of the contact, written before the first seal, stays. When every
-    /// device failed before a copy was committed, the error is that of the first failed device
+    /// pass a bound of the local history (the texts of the message request that this send accepts
+    /// count with it, and are moved into the history first), and for the first copy when its row
+    /// cannot be written (nothing is sent, sealed or deleted); [`SdkError::NoActiveDevice`] when
+    /// the list just fetched has no active device. An error means that no copy, kept text or
+    /// history row of the send was committed. The accepted correspondent record of the contact is
+    /// written before the first seal and stays: when it ended a message request, the error of a
+    /// failure after it is [`SdkError::RequestAcceptedNotSent`], with the reason and the count of
+    /// deleted texts, and any other error leaves the request as it was. When every device failed
+    /// before a copy was committed, the error is that of the first failed device
     /// ([`SdkError::OutboxFull`], a transport failure with the send gate closed, and so on). A
-    /// failure for one device while another committed a copy is in its [`Delivery`], not here,
-    /// and so is the refusal of the row by a later copy.
+    /// failure for one device while another committed a copy is in its [`Delivery`], not here, and
+    /// so is the refusal of the row by a later copy.
     pub async fn send<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -232,25 +238,39 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> Result<SendReport, SdkError> {
         let target = target.messaging_target();
         self.deliver(inbox, &target, network.as_proto(), Some(text))
-            .await
+            .await?
+            .into_send()
     }
 
     /// The user accepted the message request of the account `target` names (ADR
     /// 0021 section 2.5): makes it an accepted correspondent and sends a
     /// grant-only message of this device's mailbox in `network` to each of its
-    /// active devices, by the route [`Messenger::send`] takes. A device that is
-    /// not reached is [`Delivery::Unreachable`].
+    /// active devices, by the route [`Messenger::send`] takes. What became of
+    /// the copy of each device is its [`Delivery`]; one that waits in the outbox is no failure.
+    ///
+    /// The texts of the request go into the chat history in the transaction that accepts it, oldest
+    /// first; those of a device that the list just served no longer names are deleted, and the
+    /// answer counts them ([`AcceptReport::request_texts_deleted`]).
+    ///
+    /// Once the account is accepted the answer is an [`AcceptReport`], also when no reply could be
+    /// made: [`AcceptReport::reply`] says why. So an error means that nobody was accepted.
     ///
     /// # Errors
-    /// As [`Messenger::send`].
+    /// The refusals of [`Messenger::send`] that come before its acceptance, and the request is as
+    /// it was in each. [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull`
+    /// means that the history has no room for the texts of the request: no node was asked, and the
+    /// request is as it was. A request with no text is accepted with a full history.
+    /// [`SdkError::Store`] with `RequestMalformed` is a request whose texts do not read back: it
+    /// can only be deleted.
     pub async fn accept<T: AsMessagingTarget + ?Sized>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         target: &T,
         network: &SdkNetworkId,
-    ) -> Result<SendReport, SdkError> {
+    ) -> Result<AcceptReport, SdkError> {
         let target = target.messaging_target();
-        self.deliver(inbox, &target, network.as_proto(), None).await
+        let delivered = self.deliver(inbox, &target, network.as_proto(), None);
+        Ok(delivered.await?.into_accept())
     }
 
     /// The account `target` names, as the lower type: the body of
@@ -297,13 +317,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The send of `text`, or of the grant-only answer when it is `None`, to every active device.
+    ///
+    /// # Errors
+    /// Whatever refuses before the account is accepted: the request is as it was. After that
+    /// commit nothing is an error of this call ([`Delivered::sent`]).
     async fn deliver(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         target: &MessagingTarget,
         network: &NetworkId,
         text: Option<&[u8]>,
-    ) -> Result<SendReport, SdkError> {
+    ) -> Result<Delivered, SdkError> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
@@ -315,12 +339,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.refuse_when_removed_dropping()?;
         let card = target.card();
         self.profile.refuse_stored_change(card.account_bytes())?;
-        // A text that cannot be stored is refused before any node is asked or anything is sealed;
-        // the claim is the account the send proves (resolution refuses another one).
-        if let Some(text) = text {
-            self.profile
-                .check_history_room(card.account_bytes(), text.len())?;
-        }
+        // A text that cannot be stored is refused before any node is asked or anything is sealed,
+        // and so is a message request whose texts do not fit; the claim is the account the send
+        // proves (resolution refuses another one).
+        self.profile
+            .check_history_room(card.account_bytes(), text.map(<[u8]>::len))?;
         let content = match text {
             Some(text) => Content::Text {
                 text,
@@ -334,13 +357,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let (mut directory, peer, document) =
             match self.resolve_at_answering_node(card, &nodes).await {
                 Ok(resolved) => resolved,
-                Err(error) => return self.keep_after_step_one(card, network, &content, error),
+                Err(error) => {
+                    return self
+                        .keep_after_step_one(card, network, &content, error)
+                        .map(Delivered::kept);
+                }
             };
         let stored = match self.store_fetched(&mut directory, &peer, &document).await {
             Ok(stored) => stored,
             Err(refused) => {
                 let error = self.block_or(&peer, refused);
-                return self.keep_after_step_one(card, network, &content, error);
+                return self
+                    .keep_after_step_one(card, network, &content, error)
+                    .map(Delivered::kept);
             }
         };
         self.profile.check_acceptance(&peer)?;
@@ -361,28 +390,52 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if let Content::Text { row, .. } = &content {
             row.reaches(active.len());
         }
-        self.profile.accept_fetched(stored)?;
+        let accepted = self.profile.accept_fetched(stored)?;
         // The acceptance is committed: what its sender owes this account may go now. No grant of
         // the sender's device is held yet when a request is answered, so this mostly finds the
         // entries still owed; the grant that arrives with the answer settles them.
         inbox.settle_owed_acks(Some(&peer)).await;
+        let row = match &content {
+            Content::Text { row, .. } => Some(HistoryRowId::from_core(*row.id())),
+            Content::GrantOnly | Content::Reseal { .. } | Content::Kept { .. } => None,
+        };
+        let targets = active.into_iter().map(|device_id| Target {
+            peer: &peer,
+            device_id,
+            network,
+            content: content.clone(),
+        });
+        let sent = self
+            .deliver_to_each(inbox, &mut directory, &nodes, targets)
+            .await;
+        Ok(Delivered {
+            ended_request: accepted.ended_request,
+            sent: sent.map(|(devices, copies)| SendReport::new(devices, copies, row, gate.warns())),
+        })
+    }
+
+    /// Seals and routes one copy for each of `targets`, the active devices of one accepted
+    /// account: what happened to each, and the copies that were committed.
+    ///
+    /// # Errors
+    /// Why no copy was committed. The acceptance of the account stays.
+    async fn deliver_to_each(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
+        nodes: &CardNodes<'_>,
+        targets: impl Iterator<Item = Target<'_>>,
+    ) -> Result<(Vec<(DeviceId, Delivery)>, Vec<QueuedCopyRef>), SdkError> {
         let mut devices = Vec::new();
         let mut copies = Vec::new();
         let mut refused = None;
-        for device_id in active {
+        for target in targets {
+            let device_id = target.device_id;
             if let Some(error) = refused {
                 devices.push((device_id, Delivery::Failed(SdkError::HistoryWrite(error))));
                 continue;
             }
-            let target = Target {
-                peer: &peer,
-                device_id,
-                network,
-                content: content.clone(),
-            };
-            let routed = self
-                .route_in_order(inbox, &mut directory, &nodes, &target)
-                .await;
+            let routed = self.route_in_order(inbox, directory, nodes, &target).await;
             // The row is written with the first copy that commits, so a refusal of it leaves
             // nothing of the send and is the error of the send. A later copy is refused when a
             // delete of the conversation replaced the row the send holds: the copies already
@@ -404,20 +457,20 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             devices.push((device_id, routed.delivery));
         }
         // No copy was committed: the send is the error of the first device that failed, in the
-        // order of the device ids, and nothing of it is left in the profile.
-        if copies.is_empty()
-            && let Some(at) = devices
-                .iter()
-                .position(|(_, delivery)| matches!(delivery, Delivery::Failed(_)))
-            && let (_, Delivery::Failed(error)) = devices.swap_remove(at)
-        {
-            return Err(error);
+        // order of the device ids, and nothing of it is left in the profile. It is never a report.
+        if copies.is_empty() {
+            let first = devices
+                .into_iter()
+                .find_map(|(_, delivery)| match delivery {
+                    Delivery::Failed(error) => Some(error),
+                    Delivery::Put
+                    | Delivery::Intro
+                    | Delivery::Queued
+                    | Delivery::Unreachable(_) => None,
+                });
+            return Err(first.unwrap_or(SdkError::NoNodeAddress));
         }
-        let row = match &content {
-            Content::Text { row, .. } => Some(HistoryRowId::from_core(*row.id())),
-            Content::GrantOnly | Content::Reseal { .. } | Content::Kept { .. } => None,
-        };
-        Ok(SendReport::new(devices, copies, row, gate.warns()))
+        Ok((devices, copies))
     }
 
     /// The error of a send whose records `peer`'s node served were refused: the

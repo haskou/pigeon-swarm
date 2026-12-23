@@ -11,6 +11,10 @@
 //! caller's: the room of the list of base keys first, then the room for the request ([`admit`]),
 //! then the session bytes ([`check_session_bytes`]).
 //!
+//! The texts of a request are kept with it, at most [`REQUEST_TEXT_BYTES`] charged bytes of them
+//! ([`request_text_fits`]). At the bound the new text is the one that is not kept: the older ones
+//! may be owed an acknowledgement, and the first is what the user judges the request by.
+//!
 //! The user can refuse the first messages of strangers ([`admit_sender`], ADR 0021 section 2.7.1).
 //! Who a stranger is has one rule, [`is_stranger`].
 //!
@@ -20,6 +24,8 @@
 
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+
+use crate::history::charge::{Usage, row_charge};
 
 /// The most message requests a profile holds. Derivation (ADR 0028 section 2.10): a worst request
 /// stores 510 556 bytes and adds 2.0 ms to the open. At the default caps 128 requests gave open
@@ -31,6 +37,19 @@ pub const REQUEST_CAP: usize = 64;
 /// The most bytes of session rows one request holds: one largest blob, the most a stranger can
 /// deliver in one message (`MAX_BLOB_BYTES`), so a request never stores more than that.
 pub const SESSION_BYTES_BOUND: u64 = MAX_BLOB_BYTES as u64;
+
+/// The most the texts of one request are charged, in bytes: each text costs its stored value and
+/// the overhead of a row, as a row of the chat history does (`crate::history::charge`). With
+/// [`REQUEST_CAP`] requests the texts of strangers hold at most 4 MiB of the profile. The cost at
+/// the open is in ADR 0028 section 2.10.
+pub const REQUEST_TEXT_BYTES: u64 = 65_536;
+
+/// Whether one more text, stored as `value_len` bytes, fits a request whose texts are `held`. A
+/// total equal to the bound fits; a sum that overflows is over it.
+#[must_use]
+pub const fn request_text_fits(held: Usage, value_len: u64) -> bool {
+    held.charged().saturating_add(row_charge(value_len)) <= REQUEST_TEXT_BYTES
+}
 
 /// The account of a request as the store names it: the 32 bytes of an account id.
 pub type AccountBytes = [u8; ACCOUNT_ID_LEN];

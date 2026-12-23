@@ -37,13 +37,13 @@ pub(super) const fn start_fault(error: &HandleError) -> StartFault {
     }
 }
 
-/// Why the contacts or the chats were not read.
+/// Why the contacts, the chats or the message requests were not read.
 pub(super) const fn list_fault(error: &HandleError) -> ListFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => ListFault::Closed,
-        HandleError::ContactListChanged | HandleError::ConversationListChanged => {
-            ListFault::Changed
-        }
+        HandleError::ContactListChanged
+        | HandleError::ConversationListChanged
+        | HandleError::MessageRequestsChanged => ListFault::Changed,
         HandleError::Sdk(SdkError::Store(_)) => ListFault::Store,
         _ => ListFault::Unclassified,
     }
@@ -166,6 +166,10 @@ pub(super) const fn add_fault(error: &HandleError) -> AddFault {
         HandleError::Sdk(SdkError::OwnListAsContactList) => AddFault::OwnAccount,
         HandleError::Sdk(SdkError::OwnDeviceRemoved) => AddFault::DeviceRemoved,
         HandleError::Sdk(SdkError::Store(_)) => AddFault::Store,
+        HandleError::MessageRequestDamaged => AddFault::RequestUnreadable,
+        HandleError::Sdk(SdkError::HistoryWrite(
+            HistoryWriteError::ConversationFull | HistoryWriteError::ProfileFull,
+        )) => AddFault::HistoryFull,
         _ => AddFault::Unclassified,
     }
 }
@@ -236,33 +240,37 @@ pub(super) const fn send_fault(error: &HandleError) -> SendFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => SendFault::Closed,
         HandleError::Busy => SendFault::Busy,
-        HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
+        HandleError::Sdk(error) => unsent_fault(error),
+        _ => SendFault::Unclassified,
+    }
+}
+
+/// [`send_fault`] of an error of the library itself. A send that also made the
+/// account a contact says why its text did not go.
+const fn unsent_fault(error: &SdkError) -> SendFault {
+    match error {
+        SdkError::RequestAcceptedNotSent(kept) => unsent_fault(kept.reason()),
+        SdkError::Transport(transport) => match reach(transport) {
             Reach::Unreachable => SendFault::Unreachable,
             Reach::Refused => SendFault::Refused,
             Reach::AddressRefused => SendFault::Unclassified,
         },
-        HandleError::Sdk(SdkError::RegistrationRefused) => SendFault::Refused,
-        HandleError::Sdk(SdkError::OwnDeviceRemoved) => SendFault::DeviceRemoved,
-        HandleError::Sdk(SdkError::VerifiedIdentityChanged) => SendFault::Paused,
-        HandleError::Sdk(
-            SdkError::PeerRecord(_)
-            | SdkError::PeerEquivocation { .. }
-            | SdkError::PeerBundle(_)
-            | SdkError::IntroNodeLacksKeys,
-        ) => SendFault::RecordsDidNotCheck,
-        HandleError::Sdk(SdkError::OwnListAsContactList) => SendFault::OwnAccount,
-        HandleError::Sdk(SdkError::OutboxFull(cap)) => outbox_fault(*cap),
+        SdkError::RegistrationRefused => SendFault::Refused,
+        SdkError::OwnDeviceRemoved => SendFault::DeviceRemoved,
+        SdkError::VerifiedIdentityChanged => SendFault::Paused,
+        SdkError::PeerRecord(_)
+        | SdkError::PeerEquivocation { .. }
+        | SdkError::PeerBundle(_)
+        | SdkError::IntroNodeLacksKeys => SendFault::RecordsDidNotCheck,
+        SdkError::OwnListAsContactList => SendFault::OwnAccount,
+        SdkError::OutboxFull(cap) => outbox_fault(*cap),
         // A text over a bound of the history is refused before any node is
         // asked: nothing was sealed or sent.
-        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)) => {
-            SendFault::ConversationFull
-        }
-        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)) => {
-            SendFault::HistoryFull
-        }
+        SdkError::HistoryWrite(HistoryWriteError::ConversationFull) => SendFault::ConversationFull,
+        SdkError::HistoryWrite(HistoryWriteError::ProfileFull) => SendFault::HistoryFull,
         // Any other write failure may come after an earlier copy of the
         // same send was committed.
-        HandleError::Sdk(SdkError::HistoryWrite(_)) => SendFault::NotSaved,
+        SdkError::HistoryWrite(_) => SendFault::NotSaved,
         _ => SendFault::Unclassified,
     }
 }

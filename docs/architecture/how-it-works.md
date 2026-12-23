@@ -1187,13 +1187,18 @@ contact is reached by a target made of a held contact (ADR 0021 section 2.16.1, 
 took shows as sent until that acknowledgement arrives, then as acknowledged. An acknowledgement means that the receiving
 device stored the text in its history: a text the history refuses (conversation or profile full, damaged, unavailable) is handed out
 once, marked as not saved, and acknowledged by nobody; its second copy is stored and acknowledged once there is room, and while the
-history stays full a text may be shown twice. One case is not covered yet: a text of a sender that no list confirmed in the
+history stays full a text may be shown twice. One case is not covered yet: a text of an accepted contact whose device no list confirmed in the
 open that read it has no history row and is acknowledged all the same (ADR 0021, "What stays open", item 3). A copy that no
 acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
-again by hand. A message request is acknowledged by nothing before the user accepts it. A
+again by hand. A message request is acknowledged by nothing before the user accepts it. Its texts are stored with the
+request, in the encrypted profile, and the user reads them there (`message_request_texts`) before the decision: at most 64 KiB for each
+request, and the list says when a text did not fit and was not kept, which is then never acknowledged. When the user accepts, by an
+answer, a first message or an add, the texts move into the chat in their order; a text of a device that the account has
+removed is deleted and counted, not moved. An acceptance is refused, with the request as it was, when the chat history has no room for the
+texts. Once the account is accepted the answer says so, also when the reply to it could not be made. A
 profile keeps at most 64 message requests: when a stranger's first message arrives at that number,
 the request first seen longest ago is evicted with everything stored for it and the new one is
 kept, and an evicted account that writes again with a text this device has not shown is a new request. The user can
@@ -1482,8 +1487,9 @@ message ids keep it, for the eviction watermark). Two messages are stored: a
 text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
 contact committed (a node may not have taken the copy yet), and a
 text the contact sent, once per message and only after the sender is confirmed by a fetched device
-list. A message that fails any check, a message of an unconfirmed sender, a control message and a
-message of a sibling device are never stored. A history that cannot be written does not lose a
+list. A message that fails any check, a message of an accepted contact whose device no list confirmed, a control message and a
+message of a sibling device are never stored. The text of a message request is kept with its request and becomes part of the
+conversation when the user accepts it. A history that cannot be written does not lose a
 received message: the text is still handed out, with a typed error beside it. A send is refused,
 before anything is sent, when its text cannot be stored.
 
@@ -1492,8 +1498,8 @@ history (64 MiB by default, 4 to 64 MiB) and one for each conversation (32 MiB b
 at most half of the first). Each message counts its stored size plus 1 024 bytes, so many short
 messages count too; a sent message also counts the small record that joins it to its copies (1 024
 bytes plus 43 and 17 for each device it reached). At a bound nothing is deleted: a send is refused with an error that names the
-conversation or the whole history, and a received text is shown once and not saved; the user makes
-room by deleting a conversation. `history_usage` reports what a conversation and the whole history
+conversation or the whole history, and a received text is shown and not saved, and can be shown a
+second time when its sender sends it again; the user makes room by deleting a conversation. `history_usage` reports what a conversation and the whole history
 hold against the bounds. The CLI has `delete-history --to <card>` and `history-retention --keep <rows>
 | --off` for this, and a send it refuses names them ([the guide](../guide/cli.md#the-local-history)).
 
@@ -1510,6 +1516,14 @@ The ids of the messages already shown stay, so a deleted text cannot come back.
 Each message has a lasting id of 16 random bytes, made when it is stored and never sent: a page
 carries it with every message, and the delivery of an own message is read by it, also after a
 reopen. After a delete, a new message that takes the place of an old one never answers for it.
+
+The device keeps the place up to which the user read each conversation, and the list of conversations
+gives the number of messages of the contact after it. A front end moves the place with
+`mark_conversation_read`, naming a message of a page it showed; the place never moves back. Messages the
+user sent are not counted, and neither are the texts of an open message request. The place is stored in the
+encrypted profile and goes nowhere else: it is not a read receipt, and no message or request carries it.
+Each row of the list also carries the local name and the trust state of the contact; a trust record that
+does not read back gives no state at all.
 
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in

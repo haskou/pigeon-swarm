@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Refusal, Shell, ShellEffect, Step, chats};
+use super::{Refusal, Shell, ShellEffect, Step, chats, requests};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// How many senders the shell remembers having asked the list about: the
@@ -105,8 +105,9 @@ impl Contacts {
 
 /// The answer of `contacts` from the first page: the rows are replaced, or the
 /// fault is kept and the rows stay. What changed the contacts changed the names
-/// or the trust of the chats too, so they are read next. The answer of a read
-/// that something overtook is dropped, and the list is read again.
+/// or the trust of the chats too, so they are read next, after the message
+/// requests when those are read first. The answer of a read that something
+/// overtook is dropped, and the list is read again.
 pub(super) fn loaded(
     shell: &Shell,
     answer: Result<ContactPage, ListFault>,
@@ -132,7 +133,7 @@ pub(super) fn loaded(
             ..shell.clone()
         },
     };
-    (next.after_a_read(shell).chats_due(), ShellEffect::None)
+    requests::after_contacts(next.after_a_read(shell).chats_due())
 }
 
 /// "Show more contacts": the page after the rows is read, first of the chats

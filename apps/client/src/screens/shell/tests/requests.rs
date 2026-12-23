@@ -1,0 +1,908 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The message requests in a page: the entry, the list, the panel, the three
+//! questions, and the words about the sender in each state.
+
+use pigeon_platform::utc_offset::UtcOffset;
+
+use super::variants::{ACCEPT_FAULTS, LIST_FAULTS, NUMBER_FAULTS, REQUEST_DELETE_FAULTS};
+use super::{Run, held, notice_said, open_with_two, said_clock, say};
+use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::model::shell::strings::requests as strings;
+use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED};
+use crate::model::shell::{
+    Check, Main, Number, Op, Outcome, PortAnswer, RequestAsk, Said, Shell, ShellEvent, UserEvent,
+};
+use crate::port::chat::{
+    AcceptFault, Accepted, ChatEvent, ContactPage, ListFault, NumberFault, RequestDeleteFault,
+    RequestLine, RequestList, RequestTrust, Trust, TypedNumber,
+};
+use crate::port::doubles::chat::{
+    ChatCall, ChatScript, account_number, contact, key, number, request, request_list,
+};
+use crate::port::first_run::Tier;
+use crate::screens::shell::handlers::{FieldForm, ShellControl, request_form};
+use crate::test_probes::{
+    assert_only_user_colours, assert_stranger_name_shows_text, assert_takes_nothing_from_outside,
+    classes_of, english, escaped, has_rule_for, marked_parts, without_comments,
+};
+use crate::text::arguments::Counted;
+use crate::text::requests::{accept, compare, delete, entry, list, request as one};
+
+/// A name that is in no text of ours.
+const NAME: &str = "Zorro";
+
+/// 12 November 2026, 10:00 UTC, as the store counts it.
+const SEEN_MS: u64 = 1_794_477_600_000;
+
+/// The request of `byte` named [`NAME`], with the trust `trust`.
+fn named(byte: u8, trust: RequestTrust) -> RequestLine {
+    RequestLine {
+        trust,
+        ..request(byte, Some(NAME), SEEN_MS)
+    }
+}
+
+/// `shell` after `event`, which the model takes.
+fn after(mut shell: Shell, event: ShellEvent) -> Shell {
+    let outcome = shell.apply(event);
+    assert!(matches!(outcome, Outcome::Moved(_)), "refused: {outcome:?}");
+    shell
+}
+
+/// `shell` after the press of `event`.
+fn pressed(shell: Shell, event: UserEvent) -> Shell {
+    after(shell, ShellEvent::User(event))
+}
+
+/// The page over the list `list`.
+fn page_of(list: RequestList) -> Shell {
+    let mut shell = open_with_two();
+    shell.requests.list = Some(list);
+    pressed(shell, UserEvent::RequestsPressed)
+}
+
+/// The page over the requests `rows`.
+fn page(rows: Vec<RequestLine>) -> Shell {
+    page_of(request_list(rows))
+}
+
+/// The page with one request of the trust `trust`, chosen.
+fn chosen(trust: RequestTrust) -> Shell {
+    pressed(
+        page(vec![named(11, trust)]),
+        UserEvent::RequestPressed(key(11)),
+    )
+}
+
+/// The page with one chosen request of changed keys, whose comparison is at
+/// `check` over the number `number`.
+fn comparing(number: Number, check: Check) -> Shell {
+    let mut shell = chosen(RequestTrust::KeysChanged);
+    let Main::Requests(pane) = &mut shell.main else {
+        panic!("not on the requests");
+    };
+    let chosen = pane.chosen.as_mut().expect("a request is chosen");
+    chosen.number = number;
+    chosen.check = check;
+    shell
+}
+
+/// The page that says `said`.
+fn saying(said: Said) -> Shell {
+    let mut shell = page(vec![]);
+    let Main::Requests(pane) = &mut shell.main else {
+        panic!("not on the requests");
+    };
+    pane.said = Some(said);
+    shell
+}
+
+/// The page with one chosen request of the trust `trust` and the question
+/// `ask` over it.
+fn asked(trust: RequestTrust, ask: impl FnOnce(RequestLine) -> RequestAsk) -> Shell {
+    let mut shell = chosen(trust);
+    shell.request_ask = Some(ask(named(11, trust)));
+    shell
+}
+
+/// Each question, open over the page, with its name.
+pub(super) fn each_question() -> Vec<(&'static str, Shell)> {
+    let start = chosen(RequestTrust::NotCompared);
+    vec![
+        (
+            "accept a request",
+            pressed(start.clone(), UserEvent::RequestAcceptPressed),
+        ),
+        (
+            "delete a request",
+            pressed(start.clone(), UserEvent::RequestDeletePressed),
+        ),
+        (
+            "delete all requests",
+            pressed(start, UserEvent::RequestDeleteAllPressed),
+        ),
+    ]
+}
+
+/// Every state the page draws for a sender of the trust `trust`, before an
+/// accept, with a name for a failed assertion.
+fn states_of(trust: RequestTrust) -> Vec<(String, Shell)> {
+    let mut states = vec![
+        (format!("list {trust:?}"), page(vec![named(11, trust)])),
+        (format!("chosen {trust:?}"), chosen(trust)),
+    ];
+    let mut faults: Vec<Option<AcceptFault>> = vec![None];
+    faults.extend(ACCEPT_FAULTS.iter().copied().map(Some));
+    for fault in faults {
+        states.push((
+            format!("accept {trust:?} {fault:?}"),
+            asked(trust, |line| RequestAsk::Accept { line, fault }),
+        ));
+    }
+    states.push((
+        format!("accepting {trust:?}"),
+        asked(trust, |line| RequestAsk::Accepting {
+            line,
+            op: Op::new(9),
+        }),
+    ));
+    states.push((
+        format!("delete {trust:?}"),
+        asked(trust, |line| RequestAsk::Delete { line, fault: None }),
+    ));
+    states.push((
+        format!("deleting {trust:?}"),
+        asked(trust, |line| RequestAsk::Deleting {
+            line,
+            op: Op::new(9),
+        }),
+    ));
+    states
+}
+
+/// Every state of the page, the panel and the questions.
+fn every_state() -> Vec<(String, Shell)> {
+    let mut states = Vec::new();
+    for trust in [
+        RequestTrust::NotCompared,
+        RequestTrust::Compared,
+        RequestTrust::KeysChanged,
+    ] {
+        states.extend(states_of(trust));
+    }
+    states.push(("empty".to_owned(), page(vec![])));
+    states.push(("unreadable alone".to_owned(), page_of(unreadable(vec![]))));
+    states.push((
+        "unreadable and a row".to_owned(),
+        page_of(unreadable(vec![request(12, None, SEEN_MS)])),
+    ));
+    let mut first = open_with_two();
+    first.requests.loading = Some(Op::new(3));
+    states.push((
+        "first read".to_owned(),
+        pressed(first, UserEvent::RequestsPressed),
+    ));
+    for &fault in LIST_FAULTS {
+        let mut shell = page(vec![named(11, RequestTrust::NotCompared)]);
+        shell.requests.fault = Some(fault);
+        states.push((format!("list {fault:?}"), shell));
+    }
+    let mut checks = vec![Check::Typing, Check::Checking(Op::new(4))];
+    checks.extend(NUMBER_FAULTS.iter().copied().map(Check::Refused));
+    for check in checks {
+        for shown in [
+            Number::Loading(Op::new(5)),
+            Number::Shown(number()),
+            Number::Failed(NumberFault::Unclassified),
+        ] {
+            let name = format!("comparing {check:?} {shown:?}");
+            states.push((name, comparing(shown, check)));
+        }
+    }
+    for said in [
+        Said::Accepted(Accepted::default()),
+        Said::Accepted(Accepted {
+            no_reply: true,
+            removed: 1,
+        }),
+        Said::Accepted(Accepted {
+            no_reply: false,
+            removed: 2,
+        }),
+        Said::Deleted,
+        Said::DeletedAll,
+        Said::Rest(1),
+        Said::Rest(2),
+        Said::Gone,
+    ] {
+        states.push((format!("said {said:?}"), saying(said)));
+    }
+    for &fault in REQUEST_DELETE_FAULTS {
+        let fault = Some(fault);
+        states.push((
+            format!("delete {fault:?}"),
+            asked(RequestTrust::NotCompared, |line| RequestAsk::Delete {
+                line,
+                fault,
+            }),
+        ));
+        states.push((
+            format!("delete all {fault:?}"),
+            asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+                fault,
+            }),
+        ));
+    }
+    states.push((
+        "deleting all".to_owned(),
+        asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
+            count: 3,
+            op: Op::new(9),
+        }),
+    ));
+    states
+}
+
+/// The list `rows` with two requests this device cannot read.
+fn unreadable(rows: Vec<RequestLine>) -> RequestList {
+    RequestList {
+        rows,
+        unreadable: 2,
+    }
+}
+
+/// The opening tag of the text button that submits the form of `control`.
+#[track_caller]
+fn button_of(html: &str, control: ShellControl) -> String {
+    let form = format!("form=\"{}\"", control.form().expect("a fixed form"));
+    html.split("<button")
+        .skip(1)
+        .map(|tail| tail.split('>').next().unwrap_or_default())
+        .find(|tag| tag.contains(&form) && tag.contains("class=\"button "))
+        .unwrap_or_else(|| panic!("no button of {control:?} in {html}"))
+        .to_owned()
+}
+
+/// Whether the page has the form of `control`.
+fn offers(run: &Run, control: ShellControl) -> bool {
+    run.page.shows_id(control.form().expect("a fixed form"))
+}
+
+/// The entry of the side column in `html`.
+fn entry_of(html: &str) -> &str {
+    let start = html.find("requests-entry\"").expect("the entry");
+    let end = html[start..].find("</form>").expect("its form");
+    &html[start..start + end]
+}
+
+/// The runtime that answers the list with `rows`.
+fn script(rows: Vec<RequestLine>) -> ChatScript {
+    ChatScript {
+        requests: Ok(request_list(rows)),
+        ..held()
+    }
+}
+
+/// The shell at `start` over `script`.
+fn over(start: Shell, script: ChatScript) -> Run {
+    Run::with(start, script, Some(Tier::SystemLogin))
+}
+
+// ---- the entry ----------------------------------------------------------------
+
+#[test]
+fn the_entry_says_how_many_wait_and_never_none_before_that_is_known() {
+    let with = |rows: usize| {
+        let mut shell = open_with_two();
+        let rows = (0..rows).map(|_| request(12, None, 1)).collect();
+        shell.requests.list = Some(request_list(rows));
+        shell
+    };
+    for (count, line) in [(0, "None"), (1, "1 waiting"), (3, "3 waiting")] {
+        let html = Run::at(with(count)).html();
+        let entry = entry_of(&html);
+        assert!(entry.contains(&say(entry::TITLE)), "{entry}");
+        assert!(entry.contains(&format!(">{line}</span>")), "{entry}");
+    }
+    let mut failed = with(3);
+    failed.requests.fault = Some(ListFault::Store);
+    let mut unknown = with(0);
+    unknown.requests.list = Some(unreadable(vec![]));
+    let opening = open_with_two();
+    for shell in [failed, unknown, opening] {
+        let html = Run::at(shell).html();
+        assert!(!entry_of(&html).contains("requests-entry-count"), "{html}");
+    }
+}
+
+#[test]
+fn the_entry_is_off_until_the_requests_are_read_and_opens_the_page() {
+    let html = Run::at(open_with_two()).html();
+    assert!(entry_of(&html).contains("disabled"), "{html}");
+    let mut shell = open_with_two();
+    shell.requests.list = Some(request_list(vec![]));
+    let mut run = Run::at(shell);
+    assert!(!entry_of(&run.html()).contains("disabled"));
+    assert!(run.press(ShellControl::Requests));
+    assert!(matches!(run.model().main, Main::Requests(_)));
+    assert!(entry_of(&run.html()).contains("chat-row open"));
+}
+
+// ---- the list -----------------------------------------------------------------
+
+#[test]
+fn a_row_shows_the_name_the_account_number_the_time_and_the_state() {
+    let html = Run::at(page(vec![
+        named(11, RequestTrust::NotCompared),
+        request(12, None, SEEN_MS - 2 * 24 * 3_600_000),
+    ]))
+    .html();
+    assert!(html.contains(&format!("<bdi>{NAME}</bdi>")), "{html}");
+    for byte in [11, 12] {
+        assert!(html.contains(account_number(byte).text()), "{html}");
+    }
+    // By the clock of the window, as the rows of the chats: today, and two days before.
+    let today = format!(
+        "{} {}",
+        say(one::RECEIVED_TODAY),
+        said_clock(SEEN_MS, UtcOffset::UTC)
+    );
+    assert!(html.contains(&today), "{html}");
+    assert!(
+        html.contains("Received on Tuesday, 10 November 2026"),
+        "{html}"
+    );
+    assert_eq!(html.matches(&say(one::NOT_CONFIRMED)).count(), 2, "{html}");
+    assert_eq!(html.matches(&say(one::NO_NAME)).count(), 1, "{html}");
+    assert!(html.contains(&say(list::NO_NOTIFY)), "{html}");
+}
+
+#[test]
+fn a_request_is_not_a_chat_and_a_chat_is_not_a_request() {
+    let html = Run::at(page(vec![named(11, RequestTrust::NotCompared)])).html();
+    let (side, main) = html.split_once("<main").expect("the main pane");
+    assert!(!side.contains(NAME), "{side}");
+    assert!(side.contains("<bdi>Ada</bdi>"), "{side}");
+    assert!(!main.contains("<bdi>Ada</bdi>"), "{main}");
+}
+
+#[test]
+fn a_list_that_is_read_once_more_stays_with_its_actions() {
+    let mut shell = chosen(RequestTrust::NotCompared);
+    for _ in 0..2 {
+        let changed = ShellEvent::Runtime(ChatEvent::RequestsChanged);
+        assert!(matches!(shell.apply(changed), Outcome::Moved(_)));
+    }
+    assert!(shell.requests.loading.is_some());
+    let run = Run::at(shell);
+    assert!(!run.html().contains(&say(list::LOADING)));
+    for control in [
+        ShellControl::RequestAccept,
+        ShellControl::RequestDelete,
+        ShellControl::RequestDeleteAll,
+    ] {
+        assert!(offers(&run, control), "{control:?}");
+    }
+}
+
+#[test]
+fn delete_all_is_offered_only_over_a_row() {
+    let run = Run::at(page(vec![named(11, RequestTrust::NotCompared)]));
+    assert!(offers(&run, ShellControl::RequestDeleteAll));
+    for shell in [page(vec![]), page_of(unreadable(vec![]))] {
+        let run = Run::at(shell);
+        assert!(!offers(&run, ShellControl::RequestDeleteAll));
+        assert!(!run.html().contains(&say(list::DELETE_ALL)));
+    }
+}
+
+#[test]
+fn an_empty_list_says_so_and_never_while_a_request_cannot_be_read() {
+    let html = Run::at(page(vec![])).html();
+    assert!(html.contains(&say(list::EMPTY_TITLE)), "{html}");
+    let html = Run::at(page_of(unreadable(vec![]))).html();
+    assert!(!html.contains(&say(list::EMPTY_TITLE)), "{html}");
+    assert!(
+        html.contains("2 requests cannot be read on this device"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_list_that_could_not_be_read_says_so_and_try_again_reads_it() {
+    let mut shell = page(vec![]);
+    shell.requests.list = None;
+    shell.requests.fault = Some(ListFault::Store);
+    let mut run = over(shell, script(vec![named(11, RequestTrust::NotCompared)]));
+    let html = run.html();
+    assert!(html.contains(&say(list::FAILED_TITLE)), "{html}");
+    assert!(!html.contains(&say(list::EMPTY_TITLE)), "{html}");
+    assert!(run.press(ShellControl::RequestsRetry));
+    assert!(run.chat.calls().contains(&ChatCall::Requests));
+    let html = run.html();
+    assert!(!html.contains(&say(list::FAILED_TITLE)), "{html}");
+    assert!(html.contains(NAME), "{html}");
+}
+
+#[test]
+fn a_new_request_is_a_row_and_a_count_and_nothing_else_moves() {
+    let mut start = open_with_two();
+    start.requests.list = Some(request_list(vec![]));
+    let mut runtime = script(vec![named(11, RequestTrust::NotCompared)]);
+    runtime.events.push_back(ChatEvent::RequestsChanged);
+    let mut run = over(start, runtime);
+    run.page.redraw();
+    let html = run.html();
+    assert_eq!(run.model().main, Main::Home);
+    assert!(entry_of(&html).contains("1 waiting"), "{html}");
+    assert!(!html.contains(NAME), "{html}");
+    assert!(!html.contains("role=\"status\""), "{html}");
+}
+
+// ---- the panel, the comparison and the accept ----------------------------------
+
+#[test]
+fn a_row_opens_the_panel_with_the_number_read_group_by_group() {
+    let mut run = Run::at(page(vec![named(11, RequestTrust::NotCompared)]));
+    assert!(!run.html().contains("request-panel"));
+    assert!(run.page.submit(&request_form(0), &[]));
+    let html = run.html();
+    let (_, panel) = html.split_once("request-panel").expect("the panel");
+    assert!(panel.contains(&say(one::NAME_NOTE)), "{panel}");
+    assert!(panel.contains(account_number(11).text()), "{panel}");
+    assert!(panel.contains("tabindex=\"0\""), "{panel}");
+    assert!(panel.contains("lang=\"en\""), "{panel}");
+    assert!(panel.contains(&say(one::ACCEPT_HINT)), "{panel}");
+    // A request with no name says nothing about who chose it.
+    let nameless = pressed(
+        page(vec![request(12, None, SEEN_MS)]),
+        UserEvent::RequestPressed(key(12)),
+    );
+    let html = Run::at(nameless).html();
+    assert!(!html.contains(&say(one::NAME_NOTE)), "{html}");
+}
+
+#[test]
+fn accept_asks_first_then_accepts_that_request_and_says_what_it_did() {
+    let mut run = over(chosen(RequestTrust::NotCompared), script(vec![]));
+    run.chat.rewrite(|script| {
+        script.contacts = Ok(ContactPage {
+            rows: vec![contact(11, NAME)],
+            unreadable: 0,
+            more: None,
+        });
+    });
+    assert!(run.press(ShellControl::RequestAccept));
+    let html = run.html();
+    assert!(html.contains(&say(accept::TITLE)), "{html}");
+    assert!(html.contains(&say(accept::BODY)), "{html}");
+    assert!(!run.chat.calls().contains(&ChatCall::AcceptRequest(
+        named(11, RequestTrust::NotCompared).key()
+    )));
+    assert!(run.press(ShellControl::RequestConfirm));
+    let calls = run.chat.calls();
+    let accepts = [
+        ChatCall::AcceptRequest(named(11, RequestTrust::NotCompared).key()),
+        ChatCall::Requests,
+    ];
+    assert!(calls.windows(2).any(|pair| pair == accepts), "{calls:?}");
+    // The contacts are read next, and the chats last.
+    assert!(
+        matches!(calls[..], [.., ChatCall::Contacts(..), ChatCall::Chats(..)]),
+        "{calls:?}"
+    );
+    let html = run.html();
+    assert!(!html.contains("role=\"dialog\""), "{html}");
+    assert!(html.contains(&say(accept::ACCEPTED_NO_TEXT)), "{html}");
+    // The sender is a chat now, and no request.
+    assert!(run.model().holds(key(11)));
+    assert_eq!(run.model().requests.rows(), []);
+}
+
+#[test]
+fn an_accept_tells_the_reply_that_was_not_made_and_the_messages_it_deleted() {
+    let reply = say(accept::ACCEPTED_NO_REPLY);
+    let removed = |count| {
+        let told = english().words(accept::ACCEPTED_REMOVED, &Counted { count });
+        escaped(&told.to_string())
+    };
+    for (no_reply, count) in [(false, 0), (true, 0), (false, 1), (true, 2)] {
+        let done = Accepted {
+            no_reply,
+            removed: count,
+        };
+        let html = Run::at(saying(Said::Accepted(done))).html();
+        // The first line is always there: the person is in.
+        let first = html.find(&say(accept::ACCEPTED_NO_TEXT));
+        assert!(first.is_some(), "{done:?}: {html}");
+        let second = html.find(&reply);
+        assert_eq!(second.is_some(), no_reply, "{done:?}: {html}");
+        let third = [1, 2].map(|told| html.find(&removed(told)));
+        assert_eq!(third[0].is_some(), count == 1, "{done:?}: {html}");
+        assert_eq!(third[1].is_some(), count == 2, "{done:?}: {html}");
+        if let (Some(second), Some(third)) = (second, third[1]) {
+            assert!(first < Some(second) && second < third, "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_request_whose_messages_cannot_be_read_leaves_only_the_deletion() {
+    let runtime = ChatScript {
+        accept: Err(AcceptFault::Unreadable),
+        ..script(vec![named(11, RequestTrust::NotCompared)])
+    };
+    let mut run = over(chosen(RequestTrust::NotCompared), runtime);
+    assert!(run.press(ShellControl::RequestAccept));
+    assert!(run.press(ShellControl::RequestConfirm));
+    let html = run.html();
+    assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));
+    assert!(run.press(ShellControl::RequestCancel));
+    let html = run.html();
+    assert!(html.contains(&say(delete::FAILED_UNREADABLE)), "{html}");
+    assert!(button_of(&html, ShellControl::RequestAccept).contains("disabled"));
+    assert!(!button_of(&html, ShellControl::RequestDelete).contains("disabled"));
+}
+
+#[test]
+fn a_refused_accept_stays_in_the_question_with_its_reason() {
+    for &fault in ACCEPT_FAULTS {
+        let line = named(11, RequestTrust::NotCompared);
+        let runtime = ChatScript {
+            accept: Err(fault),
+            ..script(vec![line])
+        };
+        let mut run = over(chosen(RequestTrust::NotCompared), runtime);
+        assert!(run.press(ShellControl::RequestAccept));
+        assert!(run.press(ShellControl::RequestConfirm));
+        let html = run.html();
+        let (title, text) = notice_said(strings::accept_fault(fault));
+        assert!(html.contains(&escaped(&title)), "{fault:?}: {html}");
+        assert!(html.contains(&escaped(&text)), "{fault:?}: {html}");
+        assert_eq!(
+            html.contains("role=\"dialog\""),
+            fault != AcceptFault::Gone,
+            "{fault:?}"
+        );
+        assert!(!html.contains(&say(accept::ACCEPTED_NO_TEXT)), "{fault:?}");
+        assert_eq!(run.model().requests.rows().len(), 1, "{fault:?}");
+    }
+}
+
+#[test]
+fn changed_keys_turn_the_accept_off_and_offer_the_comparison_first() {
+    let html = Run::at(chosen(RequestTrust::KeysChanged)).html();
+    assert!(html.contains(&say(one::KEYS_TITLE)), "{html}");
+    assert!(html.contains(&say(one::KEYS_WAIT)), "{html}");
+    assert!(button_of(&html, ShellControl::RequestAccept).contains("disabled"));
+    assert!(!button_of(&html, ShellControl::RequestDelete).contains("disabled"));
+    assert!(button_of(&html, ShellControl::Compare).contains("primary"));
+    // The control: with no mark the accept is the main action, and there is no comparison.
+    let run = Run::at(chosen(RequestTrust::NotCompared));
+    let html = run.html();
+    let button = button_of(&html, ShellControl::RequestAccept);
+    assert!(!button.contains("disabled") && button.contains("primary"));
+    assert!(!offers(&run, ShellControl::Compare));
+    // Keys that change under the open question turn its button off too.
+    let changed = asked(RequestTrust::KeysChanged, |line| RequestAsk::Accept {
+        line,
+        fault: None,
+    });
+    let html = Run::at(changed).html();
+    assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));
+}
+
+#[test]
+fn a_number_that_matches_turns_the_accept_on_and_is_said_once() {
+    let runtime = ChatScript {
+        number: Ok(number()),
+        verify: Ok(Trust::Verified),
+        ..script(vec![named(11, RequestTrust::Compared)])
+    };
+    let mut run = over(chosen(RequestTrust::KeysChanged), runtime);
+    assert!(run.press(ShellControl::Compare));
+    let html = run.html();
+    assert!(html.contains(&say(compare::TITLE)), "{html}");
+    assert!(html.contains("safety-number"), "{html}");
+    let field = FieldForm::Number;
+    assert!(run.page.submit(field.form(), &[(field.field(), "12345")]));
+    let typed = TypedNumber::new("12345".to_owned());
+    assert!(run.chat.calls().contains(&ChatCall::Verify(key(11), typed)));
+    let html = run.html();
+    assert!(
+        html.contains(&format!("role=\"status\">{}</p>", say(one::MATCHED_TITLE))),
+        "{html}"
+    );
+    assert!(html.contains(&say(one::MATCHED_TEXT)), "{html}");
+    assert!(!button_of(&html, ShellControl::RequestAccept).contains("disabled"));
+    // After another start of the app the words are the ones of the stored trust.
+    let html = Run::at(chosen(RequestTrust::Compared)).html();
+    assert!(html.contains(&say(one::COMPARED)), "{html}");
+    assert!(html.contains(&say(one::MATCHED_TEXT)), "{html}");
+    assert!(!html.contains(&say(one::MATCHED_TITLE)), "{html}");
+}
+
+#[test]
+fn a_number_that_does_not_match_says_so_in_words_that_name_nobody() {
+    let html = Run::at(comparing(
+        Number::Shown(number()),
+        Check::Refused(NumberFault::Mismatch),
+    ))
+    .html();
+    assert!(html.contains(&say(compare::MISMATCH_TITLE)), "{html}");
+    let (_, form) = html.split_once("class=\"compare\"").expect("the form");
+    assert!(!form.contains(NAME), "{form}");
+}
+
+/// The words of the main pane and of the dialog over it, in lower case.
+fn words_about_the_sender(html: &str) -> String {
+    let (_, main) = html.split_once("<main").expect("the main pane");
+    main.to_lowercase()
+}
+
+#[test]
+fn no_text_calls_a_compared_sender_unconfirmed_and_none_says_verified_before_the_accept() {
+    let unconfirmed = |html: &str| {
+        let words = words_about_the_sender(html);
+        words.contains("not confirmed") || words.contains("unconfirmed")
+    };
+    for (name, shell) in states_of(RequestTrust::Compared) {
+        let html = Run::at(shell).html();
+        assert!(!unconfirmed(&html), "{name}: {html}");
+        assert!(html.contains(&say(one::COMPARED)), "{name}: {html}");
+    }
+    // The control: the same states of a number nobody compared do say it.
+    for (name, shell) in states_of(RequestTrust::NotCompared) {
+        assert!(unconfirmed(&Run::at(shell).html()), "{name}");
+    }
+    for (name, shell) in every_state() {
+        let words = words_about_the_sender(&Run::at(shell).html());
+        assert!(!words.contains("verified"), "{name}: {words}");
+    }
+}
+
+#[test]
+fn the_place_of_the_messages_is_a_marker_and_no_text_says_there_are_none() {
+    let marker = say(REQUEST_TEXTS.what);
+    for trust in [
+        RequestTrust::NotCompared,
+        RequestTrust::Compared,
+        RequestTrust::KeysChanged,
+    ] {
+        let html = Run::at(chosen(trust)).html();
+        assert!(marked_parts(&html).contains(&marker), "{trust:?}: {html}");
+    }
+    for (name, shell) in every_state() {
+        let words = words_about_the_sender(&Run::at(shell).html());
+        for claim in [
+            "no message<",
+            "has no message",
+            "without a message",
+            "no text",
+        ] {
+            assert!(!words.contains(claim), "{name} says {claim:?}: {words}");
+        }
+    }
+    // The notice of a message with no sender keeps its marker as well.
+    let mut shell = open_with_two();
+    shell.unnamed = vec![crate::port::chat::MessageText::new("hi".to_owned())];
+    let html = Run::at(shell).html();
+    assert!(html.contains(&say(UNNAMED.title)), "{html}");
+    assert!(marked_parts(&html).contains(&marker), "{html}");
+}
+
+// ---- the deletion ---------------------------------------------------------------
+
+#[test]
+fn delete_asks_first_then_deletes_that_request() {
+    let mut run = over(chosen(RequestTrust::NotCompared), script(vec![]));
+    assert!(run.press(ShellControl::RequestDelete));
+    let html = run.html();
+    assert!(html.contains(&escaped(&say(delete::BODY))), "{html}");
+    let call = ChatCall::DeleteRequest(named(11, RequestTrust::NotCompared).key());
+    assert!(!run.chat.calls().contains(&call));
+    assert!(run.press(ShellControl::RequestConfirm));
+    assert!(run.chat.calls().contains(&call));
+    let html = run.html();
+    assert!(html.contains(&say(delete::DELETED)), "{html}");
+    assert!(!html.contains(NAME), "{html}");
+}
+
+#[test]
+fn delete_all_names_the_count_and_says_what_it_left() {
+    let rows = || {
+        vec![
+            named(11, RequestTrust::NotCompared),
+            request(12, None, SEEN_MS),
+        ]
+    };
+    for (left, line) in [
+        (0, say(delete::DELETED_ALL)),
+        (1, "1 could not be deleted".to_owned()),
+    ] {
+        let runtime = ChatScript {
+            delete_requests: Ok(left),
+            requests: Ok(RequestList {
+                rows: vec![],
+                unreadable: left,
+            }),
+            ..held()
+        };
+        let mut run = over(page(rows()), runtime);
+        assert!(run.press(ShellControl::RequestDeleteAll));
+        assert!(run.html().contains("Delete all 2 requests?"));
+        assert!(run.press(ShellControl::RequestConfirm));
+        assert!(run.chat.calls().contains(&ChatCall::DeleteAllRequests));
+        let html = run.html();
+        assert!(html.contains(&line), "{html}");
+        assert_eq!(html.contains(&say(delete::DELETED_ALL)), left == 0);
+    }
+}
+
+#[test]
+fn all_deleted_is_not_drawn_beside_a_request_that_cannot_be_read() {
+    let runtime = ChatScript {
+        delete_requests: Ok(0),
+        requests: Ok(unreadable(vec![])),
+        ..held()
+    };
+    let mut run = over(chosen(RequestTrust::NotCompared), runtime);
+    assert!(run.press(ShellControl::RequestDeleteAll));
+    assert!(run.press(ShellControl::RequestConfirm));
+    let html = run.html();
+    assert!(html.contains("cannot be read on this device"), "{html}");
+    assert!(html.contains("could not be deleted"), "{html}");
+    assert!(!html.contains(&say(delete::DELETED_ALL)), "{html}");
+}
+
+#[test]
+fn a_refused_deletion_stays_in_the_question_with_its_reason() {
+    for &fault in REQUEST_DELETE_FAULTS {
+        let runtime = ChatScript {
+            delete_request: Err(fault),
+            ..script(vec![named(11, RequestTrust::NotCompared)])
+        };
+        let mut run = over(chosen(RequestTrust::NotCompared), runtime);
+        assert!(run.press(ShellControl::RequestDelete));
+        assert!(run.press(ShellControl::RequestConfirm));
+        let html = run.html();
+        let (title, _) = notice_said(strings::delete_fault(fault));
+        assert!(html.contains(&escaped(&title)), "{fault:?}: {html}");
+        assert_eq!(
+            html.contains("role=\"dialog\""),
+            !matches!(
+                fault,
+                RequestDeleteFault::NotARequest | RequestDeleteFault::Accepted
+            ),
+            "{fault:?}"
+        );
+        assert!(!html.contains(&say(delete::DELETED)), "{fault:?}");
+    }
+}
+
+#[test]
+fn cancel_comes_first_with_the_focus_and_a_call_that_runs_turns_the_button_off() {
+    for (name, shell) in each_question() {
+        let html = Run::at(shell).html();
+        let place = |control: ShellControl| {
+            let form = format!("form=\"{}\"", control.form().expect("a fixed form"));
+            html.rfind(&form).expect("its button")
+        };
+        assert!(
+            place(ShellControl::RequestCancel) < place(ShellControl::RequestConfirm),
+            "{name}"
+        );
+        assert!(button_of(&html, ShellControl::RequestCancel).contains("autofocus"));
+        let confirm = button_of(&html, ShellControl::RequestConfirm);
+        assert!(!confirm.contains("autofocus"), "{name}: {confirm}");
+        assert!(!confirm.contains("disabled"), "{name}: {confirm}");
+    }
+    let op = Op::new(9);
+    let trust = RequestTrust::NotCompared;
+    for shell in [
+        asked(trust, |line| RequestAsk::Accepting { line, op }),
+        asked(trust, |line| RequestAsk::Deleting { line, op }),
+        asked(trust, |_| RequestAsk::DeletingAll { count: 2, op }),
+    ] {
+        let html = Run::at(shell).html();
+        assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));
+    }
+}
+
+// ---- untrusted text and the page as a whole --------------------------------------
+
+#[test]
+fn the_name_of_a_sender_shows_a_payload_as_text_in_the_row_and_the_panel() {
+    assert_stranger_name_shows_text(|text| {
+        let line = request(11, Some(text), SEEN_MS);
+        Run::at(page(vec![line])).html()
+    });
+    for trust in [RequestTrust::NotCompared, RequestTrust::KeysChanged] {
+        assert_stranger_name_shows_text(|text| {
+            let line = RequestLine {
+                trust,
+                ..request(11, Some(text), SEEN_MS)
+            };
+            let shell = pressed(page(vec![line]), UserEvent::RequestPressed(key(11)));
+            Run::at(shell).html()
+        });
+    }
+}
+
+#[test]
+fn a_name_is_never_in_a_button_a_title_or_a_sentence() {
+    let slot = "<span class=\"request-name\"><bdi>";
+    for (name, shell) in every_state() {
+        let html = Run::at(shell).html();
+        for (place, _) in html.match_indices(NAME) {
+            assert!(html[..place].ends_with(slot), "{name}: {html}");
+        }
+    }
+}
+
+#[test]
+fn every_state_draws_ruled_classes_and_takes_nothing_from_outside() {
+    let sheet = ASSETS
+        .iter()
+        .find(|asset| asset.path == STYLESHEET_PATH)
+        .map(|asset| std::str::from_utf8(asset.bytes).expect("the sheet is text"))
+        .expect("the sheet is an asset");
+    let sheet = without_comments(sheet);
+    for (name, shell) in every_state() {
+        let run = Run::at(shell);
+        let html = run.html();
+        assert_takes_nothing_from_outside(&html);
+        assert_only_user_colours(&html);
+        for class in classes_of(&html) {
+            assert!(has_rule_for(&sheet, &class), "{name}: no rule for .{class}");
+        }
+        for kind in run.page.listener_kinds() {
+            assert!(
+                ["keydown", "submit", "toggle"].contains(&kind),
+                "{name} hears {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_form_is_on_the_page_twice() {
+    for (name, shell) in every_state() {
+        let html = Run::at(shell).html();
+        let mut seen = std::collections::BTreeSet::new();
+        for id in html
+            .split("<form id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+        {
+            assert!(seen.insert(id.to_owned()), "{name}: {id} twice");
+        }
+    }
+}
+
+#[test]
+fn the_add_flow_over_a_comparison_leaves_one_form_of_the_number() {
+    let shell = pressed(
+        comparing(Number::Shown(number()), Check::Typing),
+        UserEvent::AddPressed,
+    );
+    let html = Run::at(shell).html();
+    let form = format!("id=\"{}\"", FieldForm::Number.form());
+    assert_eq!(html.matches(&form).count(), 0, "{html}");
+}
+
+#[test]
+fn a_late_answer_after_the_page_was_left_draws_nothing() {
+    let mut shell = pressed(chosen(RequestTrust::NotCompared), UserEvent::HomePressed);
+    let answer = PortAnswer::RequestAccepted {
+        op: Op::new(99),
+        with: key(11),
+        answer: Err(AcceptFault::Refused),
+    };
+    assert!(matches!(
+        shell.apply(ShellEvent::Port(answer)),
+        Outcome::Refused(_)
+    ));
+    let html = Run::at(shell).html();
+    assert!(!html.contains(&say(accept::FAILED_TITLE)), "{html}");
+}

@@ -30,7 +30,7 @@ use crate::{
 /// [`Receiver`](crate::Receiver).
 #[expect(
     clippy::exhaustive_enums,
-    reason = "what one received blob was (message, unconfirmed message, control, linking): the four kinds, which a caller must each handle"
+    reason = "what one received blob was (message, unconfirmed message, message request, control, linking): the five kinds, which a caller must each handle"
 )]
 pub enum InboxOutcome {
     /// An ordinary message whose sender a `DeviceList` served in this open of
@@ -38,18 +38,30 @@ pub enum InboxOutcome {
     /// sender, the device whose session opened it. A write grant it carried is
     /// not in it (ADR 0021 section 2.5).
     Message(Zeroizing<Vec<u8>>, MessageSender),
-    /// An ordinary message whose sender no `DeviceList` served in this open of
-    /// the profile confirmed: its text, opened by the normal handler, and no
+    /// An ordinary message of an accepted correspondent whose device no `DeviceList` served in this
+    /// open of the profile confirmed: its text, opened by the normal handler, and no
     /// sender. Show it without any sender name: after a restore the device can
     /// be one the contact revoked (ADR 0002 section 2.10, R7 receive side). A
     /// [`Receiver`](crate::Receiver) that has a directory connection fetches the
     /// list of an accepted correspondent once per contact per open before it
     /// hands out the first message of that contact, so this outcome is a
-    /// message of a stranger, of a sender of a message request, of a contact
-    /// whose list could not be fetched or does not name the device, or of a
-    /// reader with no directory connection. A send to the contact, or its
-    /// acceptance, fetches the list too. A write grant it carried is not in it.
+    /// message of a contact whose list could not be fetched or does not name the device, or of a
+    /// reader with no directory connection. A send to the contact fetches the list too. A text of
+    /// a message request never comes out here. A write grant it carried is not in it.
     UnconfirmedMessage(Zeroizing<Vec<u8>>),
+    /// A message of an account that is no accepted correspondent: it made a message request, or
+    /// brought a text to an open one. The text is not in it. It is stored with the request, or was
+    /// not kept because the request is at its bound; [`Handle::message_request_texts`] and
+    /// [`Profile::message_request_texts`] read what is there and say so. The sender is
+    /// acknowledged nothing before the user accepts the request.
+    ///
+    /// [`Handle::message_request_texts`]: crate::Handle::message_request_texts
+    /// [`Profile::message_request_texts`]: crate::Profile::message_request_texts
+    MessageRequest {
+        /// The account of the request. Its device is authenticated by the session, and no list
+        /// served in this open is needed for it: show it as an unconfirmed sender.
+        account: SdkAccountId,
+    },
     /// A control message (a grant-only message, ADR 0021 section 2.5): there
     /// is nothing to show, store in a history or hand to a binding. The
     /// account-only [`Receiver`](crate::Receiver) never yields it.
@@ -68,8 +80,8 @@ pub enum InboxOutcome {
 /// device does not decrypt, and an envelope that names another device than the
 /// session is refused, so no message is returned for either. Made only from the
 /// confirmation of the profile (`pigeon_core::send::fetched_lists`, the receive side);
-/// a message with no confirmation is an [`InboxOutcome::UnconfirmedMessage`],
-/// which carries no sender at all.
+/// a message of an accepted account with no confirmation is an
+/// [`InboxOutcome::UnconfirmedMessage`], which carries no sender at all.
 ///
 /// Public data (an account id and a device id), but it names a contact: no
 /// `Clone`, `Debug`, `Serialize` or `Display`, so it is not copied out of the

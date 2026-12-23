@@ -233,14 +233,14 @@ impl ProfileInbox<'_> {
     pub(super) fn commit_keeping_what_was_learned(
         &self,
         inbox: &mut Inbox,
-        account_id: &AccountId,
+        sender: &RemoteDevice,
         read: Option<&ReadContact>,
         acceptance: &AttachedAcceptance,
         attached: Option<&AttachedRecords>,
         bound: BoundMessage,
     ) -> Result<Committed, Failure> {
         let scope = CommitScope::Contact {
-            account_id,
+            sender,
             read,
             contact: &acceptance.acceptance.contact,
         };
@@ -258,7 +258,7 @@ impl ProfileInbox<'_> {
                 return Err(shown);
             }
         };
-        match self.keep_after_refused_commit(account_id, read, acceptance, attached) {
+        match self.keep_after_refused_commit(sender.account_id(), read, acceptance, attached) {
             Err(kept) if !matches!(kept, ReceiveError::Contended) => Err(variant(kept)),
             _ => Err(variant(error)),
         }

@@ -91,6 +91,22 @@ pub enum ShellControl {
     DeleteCancel,
     /// "Delete contact": the deletion of the contact is confirmed.
     DeleteConfirm,
+    /// "Message requests" in the side column.
+    Requests,
+    /// "Try again" after the requests could not be read.
+    RequestsRetry,
+    /// The row of a message request.
+    OpenRequest(AccountKey),
+    /// "Accept" on a request: its confirmation.
+    RequestAccept,
+    /// "Delete" on a request: its confirmation.
+    RequestDelete,
+    /// "Delete all" over the requests: its confirmation.
+    RequestDeleteAll,
+    /// The cross, the backdrop and "Cancel" of a dialog of the requests.
+    RequestCancel,
+    /// The button that does what a dialog of the requests asks.
+    RequestConfirm,
     /// "Chat details" in the head of a conversation.
     ChatDetails,
     /// "Show older messages" over the messages of a conversation.
@@ -190,7 +206,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 69] = [
+    pub const FIXED: [Self; 76] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -218,6 +234,13 @@ impl ShellControl {
         Self::Delete,
         Self::DeleteCancel,
         Self::DeleteConfirm,
+        Self::Requests,
+        Self::RequestsRetry,
+        Self::RequestAccept,
+        Self::RequestDelete,
+        Self::RequestDeleteAll,
+        Self::RequestCancel,
+        Self::RequestConfirm,
         Self::ChatDetails,
         Self::Older,
         Self::MoreContacts,
@@ -294,6 +317,13 @@ impl ShellControl {
             Self::Delete => Some("shell-delete"),
             Self::DeleteCancel => Some("shell-delete-cancel"),
             Self::DeleteConfirm => Some("shell-delete-confirm"),
+            Self::Requests => Some("shell-requests"),
+            Self::RequestsRetry => Some("shell-requests-retry"),
+            Self::RequestAccept => Some("shell-request-accept"),
+            Self::RequestDelete => Some("shell-request-delete"),
+            Self::RequestDeleteAll => Some("shell-request-delete-all"),
+            Self::RequestCancel => Some("shell-request-cancel"),
+            Self::RequestConfirm => Some("shell-request-confirm"),
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
             Self::MoreContacts => Some("shell-more-contacts"),
@@ -337,6 +367,7 @@ impl ShellControl {
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
+            | Self::OpenRequest(_)
             | Self::Pick(_)
             | Self::CardCopied
             | Self::Retry(_)
@@ -447,6 +478,12 @@ pub fn row_form(place: usize) -> String {
     format!("shell-chat-row-{place}")
 }
 
+/// The id of the form of the message request at `place` in the list.
+#[must_use]
+pub fn request_form(place: usize) -> String {
+    format!("shell-request-row-{place}")
+}
+
 /// The id of the form of the chat at `place` in the list of the deletion.
 #[must_use]
 pub fn erase_chat_form(place: usize) -> String {
@@ -495,6 +532,14 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::Compare => UserEvent::ComparePressed,
         ShellControl::NotNow => UserEvent::CompareCancelled,
         ShellControl::SendMessage => UserEvent::SendMessagePressed,
+        ShellControl::Requests => UserEvent::RequestsPressed,
+        ShellControl::RequestsRetry => UserEvent::RequestsRetryPressed,
+        ShellControl::OpenRequest(account) => UserEvent::RequestPressed(account),
+        ShellControl::RequestAccept => UserEvent::RequestAcceptPressed,
+        ShellControl::RequestDelete => UserEvent::RequestDeletePressed,
+        ShellControl::RequestDeleteAll => UserEvent::RequestDeleteAllPressed,
+        ShellControl::RequestCancel => UserEvent::RequestCancelled,
+        ShellControl::RequestConfirm => UserEvent::RequestConfirmed,
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,

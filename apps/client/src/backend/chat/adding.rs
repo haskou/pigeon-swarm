@@ -243,7 +243,8 @@ async fn hold(
 
 /// The answer of an add: the row of the contact with the name the list shows
 /// for it (the name of the user first, else the name it signed or the username
-/// it was added by), the trust the library stores now, and the safety number.
+/// it was added by), the trust the library stores now, the safety number, and
+/// how many messages of a request of the person the add deleted.
 async fn finish(
     handle: &Handle,
     key: AccountKey,
@@ -281,6 +282,7 @@ async fn finish(
         },
         username,
         number,
+        removed: added.request_texts_deleted(),
     })
 }
 

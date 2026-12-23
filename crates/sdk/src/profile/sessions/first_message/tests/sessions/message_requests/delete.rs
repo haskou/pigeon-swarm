@@ -83,7 +83,7 @@ fn a_replay_of_the_deleted_text_builds_no_request_stores_nothing_and_acknowledge
     let mut inbox = bob.profile.inbox(clock());
     at_time(&bob, 30);
 
-    let replayed = inbox.open(&bob.device.account, &message);
+    let replayed = inbox.read(&bob.device.account, &message);
 
     assert!(
         matches!(replayed, Err(ReceiveError::AlreadyShown)),
@@ -161,9 +161,7 @@ fn a_replay_after_the_delete_of_a_contact_is_refused_at_the_open_and_keeps_its_t
     let from = stranger(0);
     let message = bob.first_message_from(&from, 0, b"may I write to you?");
     assert!(open_at(&bob, &message, 10).is_ok());
-    bob.profile
-        .add_correspondent_crypto(&from.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&from.account_id());
     at_time(&bob, 20);
     bob.profile.delete_contact(&from.account_id()).unwrap();
     let tombstone = format!("contact.tombstone.v1.{}", digits(&from));

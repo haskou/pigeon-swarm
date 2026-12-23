@@ -130,6 +130,8 @@ async fn accept_through_a_synthesized_target_puts_at_the_node_the_held_grant_nam
     let accepted = messenger
         .accept(&mut inbox, &target, &network)
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
 
     assert!(
@@ -247,7 +249,10 @@ async fn a_synthesized_target_whose_node_serves_another_account_seals_nothing() 
     assert!(
         alice
             .profile
-            .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
+            .queue_head(
+                &SessionRecordAddress::of(&bob.remote()).unwrap(),
+                &OwnMailboxes::unread()
+            )
             .unwrap()
             .is_none(),
         "no copy was queued"
@@ -811,7 +816,12 @@ async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant()
         .send(receiver, &target, &network, text(b"to bob"))
         .await
         .unwrap();
-    let accepted = handle.accept(receiver, &target, &network).await.unwrap();
+    let accepted = handle
+        .accept(receiver, &target, &network)
+        .await
+        .unwrap()
+        .into_reply()
+        .unwrap();
     let by_card = handle
         .send(receiver, &card_at(&bob, 3), &network, text(b"by card"))
         .await

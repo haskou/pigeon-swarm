@@ -149,7 +149,8 @@ pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use messaging_target::{AsMessagingTarget, KeptNodesChange, MessagingTarget, TargetProvenance};
 pub use messenger::{
     CopyOfRow, DeliveryState, DeviceDelivery, DroppedReason, FailedReason, HistoryRowId, MessageId,
-    Messenger, OutboxCap, QueuedCopyRef, Receiver, ResendReport, RowDelivery, ToSendKinds,
+    MessageRequestText, MessageRequestTexts, Messenger, OutboxCap, QueuedCopyRef, Receiver,
+    ResendReport, RowDelivery, ToSendKinds,
 };
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};

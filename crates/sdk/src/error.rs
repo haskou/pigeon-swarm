@@ -378,6 +378,12 @@ pub enum SdkError {
          with the person over a channel you trust, then reconfirm it and try again"
     )]
     ChangedIdentityNotAccepted,
+    /// A send accepted the message request of the account and then committed no copy of its text:
+    /// the account is an accepted correspondent and the texts of the request are in the chat
+    /// history, but the text of the send is nowhere. The value says why, and how many texts of the
+    /// request were deleted. The user sends again; there is no request to accept any more.
+    #[error("the message request was accepted, but the message was not sent")]
+    RequestAcceptedNotSent(#[source] Box<AcceptedNotSent>),
     /// The custody ledger of the one-time prekeys is damaged: the stored bytes
     /// do not decode, or do not encode back to themselves. It carries no key or
     /// id. The profile records are left as they were.
@@ -409,6 +415,31 @@ pub enum SdkError {
     /// added, or it was deleted already and only its tombstone is left. Nothing was changed.
     #[error("the profile holds no contact for this account")]
     UnknownContact,
+}
+
+/// Why a send that accepted a message request committed no copy of its text
+/// ([`SdkError::RequestAcceptedNotSent`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("no copy of the message was made")]
+pub struct AcceptedNotSent {
+    pub(crate) request_texts_deleted: usize,
+    #[source]
+    pub(crate) reason: SdkError,
+}
+
+impl AcceptedNotSent {
+    /// How many texts of the message request were deleted, as in
+    /// [`SendReport::request_texts_deleted`](crate::messenger::SendReport::request_texts_deleted).
+    #[must_use]
+    pub const fn request_texts_deleted(&self) -> usize {
+        self.request_texts_deleted
+    }
+
+    /// Why no copy was committed: the error of the first device that failed.
+    #[must_use]
+    pub const fn reason(&self) -> &SdkError {
+        &self.reason
+    }
 }
 
 from_lower!(SdkError {
@@ -478,8 +509,8 @@ pub enum DeleteRequestError {
     /// contact is deleted by its own call.
     #[error("the account of the message request was accepted")]
     Accepted,
-    /// A record of the request does not read back, so it cannot be removed whole: its contact, its
-    /// list of seen base keys, its head or its history counter.
+    /// A record of the request does not read back, so it cannot be removed whole: its contact or
+    /// its history counter.
     #[error("the message request does not read back")]
     Unreadable,
     /// The database failed.

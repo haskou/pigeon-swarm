@@ -10,22 +10,13 @@ use crate::port::chat::{
     NumberFault, PasteFault, Rest, SendFault, StartFault, Trust,
 };
 use crate::port::devices::DevicesFault;
+pub(super) use crate::port::doubles::chat::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
+use crate::port::doubles::every_variant;
 use crate::port::profile::ProfileFault;
 use crate::port::space::{ClearFault, KeepFault};
 use crate::port::username::{NodeFault, Standing};
 
-/// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
-/// names only those variants, so the list cannot fall behind the enum.
-macro_rules! every_variant {
-    ($list:ident: $ty:ty = [$($variant:path),+ $(,)?]) => {
-        pub(super) const $list: &[$ty] = &[$($variant),+];
-        const _: fn($ty) = |value| match value {
-            $($variant => {}),+
-        };
-    };
-}
-
-every_variant!(START_FAULTS: StartFault = [
+every_variant!(pub(super) START_FAULTS: StartFault = [
     StartFault::NotOpen,
     StartFault::Unreachable,
     StartFault::Refused,
@@ -34,28 +25,28 @@ every_variant!(START_FAULTS: StartFault = [
     StartFault::Unclassified,
 ]);
 
-every_variant!(LINK_STATES: LinkState = [
+every_variant!(pub(super) LINK_STATES: LinkState = [
     LinkState::Connected,
     LinkState::Unreachable,
     LinkState::DeviceRemoved,
     LinkState::Closed,
 ]);
 
-every_variant!(LIST_FAULTS: ListFault = [
+every_variant!(pub(super) LIST_FAULTS: ListFault = [
     ListFault::Changed,
     ListFault::Store,
     ListFault::Closed,
     ListFault::Unclassified,
 ]);
 
-every_variant!(HISTORY_FAULTS: HistoryFault = [
+every_variant!(pub(super) HISTORY_FAULTS: HistoryFault = [
     HistoryFault::Damaged,
     HistoryFault::Store,
     HistoryFault::Closed,
     HistoryFault::Unclassified,
 ]);
 
-every_variant!(SEND_FAULTS: SendFault = [
+every_variant!(pub(super) SEND_FAULTS: SendFault = [
     SendFault::Paused,
     SendFault::RecordsDidNotCheck,
     SendFault::OwnAccount,
@@ -75,7 +66,7 @@ every_variant!(SEND_FAULTS: SendFault = [
     SendFault::Unclassified,
 ]);
 
-every_variant!(NOT_DELIVERED_REASONS: NotDeliveredWhy = [
+every_variant!(pub(super) NOT_DELIVERED_REASONS: NotDeliveredWhy = [
     NotDeliveredWhy::Expired,
     NotDeliveredWhy::AccountSealed,
     NotDeliveredWhy::ContactGone,
@@ -83,7 +74,7 @@ every_variant!(NOT_DELIVERED_REASONS: NotDeliveredWhy = [
     NotDeliveredWhy::HistoryGone,
 ]);
 
-every_variant!(RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost]);
+every_variant!(pub(super) RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost]);
 
 /// Every state of an own message; the reasons of a message not delivered are
 /// in [`NOT_DELIVERED_REASONS`], and what is behind in [`RESTS`].
@@ -98,7 +89,7 @@ pub(super) const DELIVERY_STATES: &[Delivery] = &[
     Delivery::NotKnown,
 ];
 
-every_variant!(FIND_FAULTS: FindFault = [
+every_variant!(pub(super) FIND_FAULTS: FindFault = [
     FindFault::Format,
     FindFault::Suffix,
     FindFault::NotComplete,
@@ -108,7 +99,7 @@ every_variant!(FIND_FAULTS: FindFault = [
     FindFault::Unclassified,
 ]);
 
-every_variant!(PASTE_FAULTS: PasteFault = [
+every_variant!(pub(super) PASTE_FAULTS: PasteFault = [
     PasteFault::NotACard,
     PasteFault::TooLarge,
     PasteFault::Truncated,
@@ -119,7 +110,7 @@ every_variant!(PASTE_FAULTS: PasteFault = [
     PasteFault::Closed,
 ]);
 
-every_variant!(ADD_FAULTS: AddFault = [
+every_variant!(pub(super) ADD_FAULTS: AddFault = [
     AddFault::RecordsDidNotCheck,
     AddFault::OwnAccount,
     AddFault::Gone,
@@ -127,11 +118,13 @@ every_variant!(ADD_FAULTS: AddFault = [
     AddFault::Refused,
     AddFault::DeviceRemoved,
     AddFault::Store,
+    AddFault::RequestUnreadable,
+    AddFault::HistoryFull,
     AddFault::Closed,
     AddFault::Unclassified,
 ]);
 
-every_variant!(NUMBER_FAULTS: NumberFault = [
+every_variant!(pub(super) NUMBER_FAULTS: NumberFault = [
     NumberFault::Mismatch,
     NumberFault::NotAContact,
     NumberFault::Retry,
@@ -140,7 +133,7 @@ every_variant!(NUMBER_FAULTS: NumberFault = [
     NumberFault::Unclassified,
 ]);
 
-every_variant!(CARD_FAULTS: CardFault = [
+every_variant!(pub(super) CARD_FAULTS: CardFault = [
     CardFault::NotOpen,
     CardFault::Unreachable,
     CardFault::Refused,
@@ -148,7 +141,7 @@ every_variant!(CARD_FAULTS: CardFault = [
     CardFault::Unclassified,
 ]);
 
-every_variant!(CLEAR_FAULTS: ClearFault = [
+every_variant!(pub(super) CLEAR_FAULTS: ClearFault = [
     ClearFault::NotAContact,
     ClearFault::Damaged,
     ClearFault::Store,
@@ -156,19 +149,19 @@ every_variant!(CLEAR_FAULTS: ClearFault = [
     ClearFault::Unclassified,
 ]);
 
-every_variant!(KEEP_FAULTS: KeepFault = [
+every_variant!(pub(super) KEEP_FAULTS: KeepFault = [
     KeepFault::Store,
     KeepFault::Closed,
     KeepFault::Unclassified,
 ]);
 
-every_variant!(DEVICES_FAULTS: DevicesFault = [
+every_variant!(pub(super) DEVICES_FAULTS: DevicesFault = [
     DevicesFault::Store,
     DevicesFault::Closed,
     DevicesFault::Unclassified,
 ]);
 
-every_variant!(PROFILE_FAULTS: ProfileFault = [
+every_variant!(pub(super) PROFILE_FAULTS: ProfileFault = [
     ProfileFault::Refused,
     ProfileFault::Stale,
     ProfileFault::Unreachable,
@@ -180,7 +173,7 @@ every_variant!(PROFILE_FAULTS: ProfileFault = [
     ProfileFault::Unclassified,
 ]);
 
-every_variant!(NODE_FAULTS: NodeFault = [
+every_variant!(pub(super) NODE_FAULTS: NodeFault = [
     NodeFault::NewerHeld,
     NodeFault::TimeRefused,
     NodeFault::NotAdmitted,
@@ -192,16 +185,16 @@ every_variant!(NODE_FAULTS: NodeFault = [
     NodeFault::KeyFull,
 ]);
 
-every_variant!(STANDINGS: Standing = [
+every_variant!(pub(super) STANDINGS: Standing = [
     Standing::Confirmed,
     Standing::Waiting,
     Standing::Renewing,
     Standing::RenewalRefused,
 ]);
 
-every_variant!(FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
+every_variant!(pub(super) FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
 
-every_variant!(TRUSTS: Trust = [
+every_variant!(pub(super) TRUSTS: Trust = [
     Trust::Verified,
     Trust::NotVerified,
     Trust::KeysChangedVerified,
@@ -237,5 +230,7 @@ fn every_list_has_each_variant_once() {
     distinct(PROFILE_FAULTS);
     distinct(NODE_FAULTS);
     distinct(STANDINGS);
+    distinct(ACCEPT_FAULTS);
+    distinct(REQUEST_DELETE_FAULTS);
     distinct(TRUSTS);
 }

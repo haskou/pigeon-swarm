@@ -80,8 +80,8 @@ pub(super) fn open_in(
     owner: &Party,
     inbox: &mut ProfileInbox<'_>,
     sealed: &[u8],
-) -> Result<(Received, Replies), ReceiveError> {
-    inbox.open_handing(&owner.account, sealed, BlobSource::Mailbox)
+) -> Result<(Read, Replies), ReceiveError> {
+    inbox.read_handing(&owner.account, sealed, BlobSource::Mailbox)
 }
 
 /// Bob wrote to Alice, so a list of hers was fetched in his open and her messages name their
@@ -116,6 +116,16 @@ pub(super) fn texts(owner: &Party, peer: &Party) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The texts of the message request of `peer` that `owner` holds, oldest first.
+pub(super) fn request_texts(owner: &Party, peer: &Party) -> Vec<Vec<u8>> {
+    let account = crate::identifiers::AccountId::from_crypto(peer.account_id());
+    let kept = owner.profile.message_request_texts(&account).unwrap();
+    kept.texts()
+        .iter()
+        .map(|kept| kept.text().to_vec())
+        .collect()
+}
+
 pub(super) fn seen_names(owner: &Party) -> Vec<String> {
     owner
         .profile
@@ -139,7 +149,7 @@ async fn a_second_copy_of_a_session_starting_text_is_not_shown_and_its_session_s
         matches!(refused, Err(ReceiveError::AlreadyShown)),
         "{refused:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"hello".to_vec()]);
+    assert_eq!(request_texts(&bob, &alice), [b"hello".to_vec()]);
     // The step the second copy made is stored: a third message of the session opens.
     let third = send_id(&alice, &mut bob, b"third", id(8)).await;
     assert_eq!(open(&bob, &third).unwrap().as_slice(), b"third");
@@ -161,7 +171,10 @@ async fn a_second_copy_on_an_established_session_is_not_shown_and_its_ratchet_st
         matches!(refused, Err(ReceiveError::AlreadyShown)),
         "{refused:?}"
     );
-    assert_eq!(texts(&bob, &alice), [b"hello".to_vec(), b"first".to_vec()]);
+    assert_eq!(
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"hello".to_vec()]
+    );
     let third = send_id(&alice, &mut bob, b"third", id(8)).await;
     assert_eq!(open(&bob, &third).unwrap().as_slice(), b"third");
     // A copy is opened once: the sealed that was refused as a duplicate is a replay now.
@@ -173,10 +186,7 @@ async fn a_second_copy_on_an_established_session_is_not_shown_and_its_ratchet_st
 async fn a_hit_writes_no_history_row_no_grant_and_no_seen_record() {
     let (alice, mut bob) = established().await;
     with_mailbox(&alice, b"public");
-    alice
-        .profile
-        .add_correspondent_crypto(&bob.account_id())
-        .unwrap();
+    alice.profile.accept_request_for_a_test(&bob.account_id());
     let one = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &one).unwrap();
     let names = seen_names(&bob);
@@ -303,6 +313,7 @@ async fn the_first_seen_time_is_the_wall_clock_of_the_profile() {
 #[tokio::test]
 async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
     let (alice, mut bob) = established().await;
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let (one, two) = (
         send_id(&alice, &mut bob, b"hello", id(7)).await,
         send_id(&alice, &mut bob, b"hello", id(7)).await,
@@ -323,7 +334,7 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
             *second.borrow_mut() = Some(
                 other
                     .inbox(clock())
-                    .open_handing(&account, &two, BlobSource::Mailbox)
+                    .read_handing(&account, &two, BlobSource::Mailbox)
                     .map(|(received, ..)| received.as_slice().to_vec()),
             );
         })
@@ -380,16 +391,20 @@ pub(super) async fn queue_ack(
 /// How many acknowledgement copies `owner` holds queued for the device of `peer`.
 pub(super) fn queued_for(owner: &Party, peer: &Party) -> usize {
     let address = SessionRecordAddress::of(&peer.remote()).unwrap();
-    usize::from(owner.profile.queue_head(&address).unwrap().is_some())
+    usize::from(
+        owner
+            .profile
+            .queue_head(&address, &OwnMailboxes::unread())
+            .unwrap()
+            .is_some(),
+    )
 }
 
 /// Bob made Alice an accepted correspondent and holds her grant: her first text is acknowledged.
 pub(super) async fn bob_accepted_alice() -> (Party, Party) {
     let (alice, bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     (alice, bob)
 }
@@ -464,9 +479,7 @@ async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
     let (alice, mut bob) = established().await;
     // Accepted, no grant of her mailbox held: nothing can be queued.
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let mut alice = alice;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let mut inbox = bob.profile.inbox(clock());
@@ -532,9 +545,7 @@ async fn a_duplicate_of_a_shown_entry_of_an_accepted_correspondent_is_acknowledg
 async fn a_duplicate_of_an_owed_entry_sends_nothing() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let mut inbox = bob.profile.inbox(clock());
@@ -587,11 +598,8 @@ async fn a_message_request_read_and_not_accepted_is_shown_once_when_its_copy_is_
     assert!(matches!(second, Err(ReceiveError::AlreadyShown)));
     assert!(inbox.take_duplicate_ack().is_none());
     assert_eq!(
-        texts(&bob, &alice)
-            .iter()
-            .filter(|t| *t == b"may I?")
-            .count(),
-        1
+        request_texts(&bob, &alice),
+        [b"first".to_vec(), b"may I?".to_vec()]
     );
 }
 
@@ -632,9 +640,7 @@ async fn an_owed_entry_settles_once_a_grant_is_held_and_not_again_after_a_restar
     let (alice, mut bob) = established().await;
     let mut alice = alice;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     // The first text of the session, read before the acceptance, is owed too.
@@ -672,9 +678,7 @@ async fn an_owed_entry_settles_once_a_grant_is_held_and_not_again_after_a_restar
 async fn an_owed_entry_whose_device_no_longer_holds_its_key_is_settled_with_nothing_sent() {
     let (alice, bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     let name = pigeon_store::seen_messages::owed_row_name(&alice.account_id(), &id(7));
     // An owed entry for device 1 of Alice written for a key she does not hold.
@@ -708,9 +712,7 @@ async fn owed_acknowledgements_are_listed_in_the_order_of_their_names() {
     let (alice, mut bob) = established().await;
     let carol = party("carol", 3).await;
     for peer in [&alice, &carol] {
-        bob.profile
-            .add_correspondent_crypto(&peer.account_id())
-            .unwrap();
+        bob.profile.accept_request_for_a_test(&peer.account_id());
     }
     let _ = &mut bob;
     // Carol's contact is stored by the records she attaches to a first message.
@@ -745,6 +747,7 @@ async fn owed_acknowledgements_are_listed_in_the_order_of_their_names() {
 #[tokio::test]
 async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row() {
     let (alice, mut bob) = established().await;
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     assert_eq!(texts(&bob, &alice).len(), 2);
@@ -770,9 +773,7 @@ async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row(
 async fn deleting_a_contact_keeps_the_seen_id_of_it_and_settles_what_it_was_owed() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     open(&bob, &sealed).unwrap();
     let held = entry(&bob, &alice, &id(7));
@@ -802,9 +803,7 @@ async fn deleting_a_contact_keeps_the_seen_id_of_it_and_settles_what_it_was_owed
 async fn a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let name = pigeon_store::seen_messages::shown_row_name(&alice.account_id(), &id(7));
     let planted = std::rc::Rc::new(std::cell::Cell::new(false));

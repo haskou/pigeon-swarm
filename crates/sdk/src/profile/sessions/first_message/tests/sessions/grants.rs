@@ -54,7 +54,7 @@ pub(super) async fn accept_and_seal(
 ) -> Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)> {
     let handle = from.profile.device_account().unwrap();
     let peer_id = peer.account_id();
-    from.profile.add_correspondent_crypto(&peer_id).unwrap();
+    from.profile.accept_request_for_a_test(&peer_id);
     let held = from.profile.read_contact(&peer_id).unwrap().unwrap();
     let mut sealed = Vec::new();
     for (device, _key) in held.contact.device_list_crypto().devices().active() {
@@ -104,10 +104,7 @@ pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
 /// `peer` is an accepted correspondent.
 pub(super) fn may_grant(owner: &Party, peer: &Party) {
     with_mailbox(owner, b"public");
-    owner
-        .profile
-        .add_correspondent_crypto(&peer.account_id())
-        .unwrap();
+    owner.profile.accept_request_for_a_test(&peer.account_id());
 }
 
 /// `from` seals a grant-only message of its mailbox in `public` for `to`'s
@@ -390,9 +387,7 @@ async fn a_stranger_whose_first_message_was_never_answered_receives_no_grant() {
 
     // The control: once Alice is accepted, the next message carries Bob's
     // grant and Alice stores it.
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let next = send(&bob, &mut alice, b"accepted").await.unwrap();
     assert_eq!(open(&alice, &next).unwrap().as_slice(), b"accepted");
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
@@ -418,9 +413,7 @@ async fn a_received_stranger_first_message_adds_no_correspondent() {
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
     );
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     assert!(
         bob.profile
             .is_correspondent_crypto(&alice.account_id())
@@ -531,9 +524,7 @@ async fn a_session_that_is_not_send_ready_seals_no_grant() {
     // than the one he holds, so nothing may confirm it (rule R3).
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     with_mailbox(&bob, b"public");
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let newer = alices_list(&alice, FIRST_VERSION + 1, &alices_devices(&alice));
     learn(&bob, &alice, &newer).unwrap();
     let row_before = bob.row_for(&alice).unwrap();
@@ -578,9 +569,7 @@ async fn an_intro_fallback_from_a_stranger_gets_no_answer() {
 #[tokio::test]
 async fn a_grant_only_message_without_an_own_mailbox_in_the_network_is_refused() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
-    bob.profile
-        .add_correspondent_crypto(&alice.account_id())
-        .unwrap();
+    bob.profile.accept_request_for_a_test(&alice.account_id());
     let requests_before = requests_made(&alice.served);
 
     let refused = grant_only(&bob, &mut alice).await;
@@ -669,7 +658,10 @@ async fn a_grant_only_message_yields_no_user_message() {
 
     let control = grant_only(&bob, &mut alice).await.unwrap();
 
-    assert!(matches!(open(&alice, &control).unwrap(), Received::Control));
+    assert!(matches!(
+        *open(&alice, &control).unwrap(),
+        Received::Control
+    ));
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
 }
 

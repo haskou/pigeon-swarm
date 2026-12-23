@@ -4,12 +4,16 @@
 //! delete takes out of the list, and the counters that the writer would not write. Contacts are
 //! real: the account of a row is derived from the signed document of its contact record.
 
+use pigeon_core::contacts::trust::TrustState;
+
 use super::rows::gone_for_device_1;
 use super::*;
 use crate::contacts::replace as store_contact;
+use crate::correspondents::trust;
 use crate::error::ContactError;
 use crate::history::pointer::Pointer;
 use crate::history::states::{RowDelivery, states_of_rows};
+use crate::local_names::{self, LocalName};
 use crate::message_requests::RequestHead;
 use crate::message_requests::tests::fixtures::Stranger;
 use crate::outbox::PruneRun;
@@ -651,4 +655,147 @@ fn the_listing_reads_and_writes_nothing_of_the_history() {
     drop(list(database, 0, 16));
 
     assert_eq!(snapshot(database), before);
+}
+
+/// The account behind `person`, as the sender of a received message needs it.
+fn sender(person: &Stranger) -> Account {
+    Account::of(person.seed.as_slice().try_into().unwrap())
+}
+
+/// Marks the conversation with `account` as read up to the message `back` places before its
+/// newest one.
+fn mark_read(database: &Database, account: &AccountId, back: usize) {
+    let page = page(database, account, None, back + 1).unwrap();
+    let place = page.messages()[back].place();
+    database
+        .transaction(|transaction| mark_read_in(transaction, account, place))
+        .unwrap();
+}
+
+#[test]
+fn a_row_gives_the_received_messages_after_the_place_and_reads_none_of_them() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let (unread, read) = (Stranger::new(1), Stranger::new(2));
+    for (person, time) in [(&unread, 100), (&read, 50)] {
+        store(database, person);
+        for text in ["one", "two", "three"] {
+            receive_at(database, &sender(person), time, text);
+        }
+        send_at(database, &person.account, time, "mine");
+    }
+    mark_read(database, &unread.account, 3);
+    mark_read(database, &read.account, 0);
+    let older = names::message_name(&unread.account, 1);
+    plant(database, &older, b"a row that does not read back");
+
+    let listed = list(database, 0, 16);
+
+    let counts: Vec<u64> = listed.rows().iter().map(ConversationRow::unread).collect();
+    assert_eq!(accounts(&listed), [unread.account, read.account]);
+    assert_eq!(counts, [2, 0]);
+}
+
+#[test]
+fn a_mark_keeps_the_order_of_the_list() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let (newer, older) = (Stranger::new(1), Stranger::new(2));
+    for (person, time) in [(&newer, 20), (&older, 10)] {
+        store(database, person);
+        receive_at(database, &sender(person), time, "text");
+    }
+    let before = list(database, 0, 16);
+
+    mark_read(database, &older.account, 0);
+
+    let after = list(database, 0, 16);
+    assert_eq!(after.order(), before.order());
+    assert_eq!(accounts(&after), accounts(&before));
+}
+
+#[test]
+fn a_deleted_contact_added_again_starts_with_nothing_unread() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let person = Stranger::new(1);
+    store(database, &person);
+    for text in ["one", "two", "three"] {
+        receive_at(database, &sender(&person), 10, text);
+    }
+    mark_read(database, &person.account, 1);
+    let old = page(database, &person.account, None, 3).unwrap();
+    database
+        .transaction(|transaction| {
+            let outbox = OutboxSettings::default();
+            contact_removal::delete_contact_in(transaction, &outbox, &person.account, 5_000)
+        })
+        .unwrap();
+    store(database, &person);
+    assert!(list(database, 0, 16).rows().is_empty());
+
+    send_at(database, &person.account, 20, "hello again");
+    assert_eq!(list(database, 0, 16).rows()[0].unread(), 0);
+    receive_at(database, &sender(&person), 30, "hello");
+    assert_eq!(list(database, 0, 16).rows()[0].unread(), 1);
+    for place in old.messages().iter().map(StoredMessage::place) {
+        let marked =
+            database.transaction(|transaction| mark_read_in(transaction, &person.account, place));
+        assert_eq!(marked, Err(HistoryError::MessageUnknown.into()));
+    }
+    assert_eq!(list(database, 0, 16).rows()[0].unread(), 1);
+}
+
+#[test]
+fn a_row_carries_the_local_name_and_the_trust_record_of_its_contact() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let (named, plain) = (Stranger::new(1), Stranger::new(2));
+    for (person, time) in [(&named, 20), (&plain, 10)] {
+        store(database, person);
+        send_at(database, &person.account, time, "text");
+    }
+    let name = LocalName::new("Alex").unwrap();
+    database
+        .transaction(|transaction| local_names::set_in(transaction, &named.account, &name))
+        .unwrap();
+    let verified = trust::encode_state(&TrustState::new(true, None, None).unwrap());
+    plant(database, &trust_name(&named), &verified);
+
+    let listed = list(database, 0, 16);
+
+    let [first, second] = listed.rows() else {
+        panic!("two rows");
+    };
+    assert!(first.local_name() == Some(&name));
+    assert!(second.local_name().is_none());
+    assert!(first.trust().unwrap().verified());
+    assert!(!second.trust().unwrap().is_stored());
+}
+
+#[test]
+fn a_damaged_local_name_or_trust_record_is_none_and_keeps_the_row() {
+    let fixture = fixture();
+    let database = &fixture.database;
+    let person = Stranger::new(1);
+    store(database, &person);
+    send_at(database, &person.account, 10, "text");
+    plant(database, &trust_name(&person), b"no trust record");
+    plant(
+        database,
+        &local_names::record_name(&person.account),
+        b"no name",
+    );
+
+    let listed = list(database, 0, 16);
+
+    assert_eq!(accounts(&listed), [person.account]);
+    assert!(listed.rows()[0].trust().is_none(), "no claim either way");
+    assert!(listed.rows()[0].local_name().is_none());
+}
+
+/// The name of the trust record of `person`.
+fn trust_name(person: &Stranger) -> String {
+    let digits = pigeon_crypto::hex::encode(person.account.as_bytes());
+    format!("trust.v1.{digits}")
 }

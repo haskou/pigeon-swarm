@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The local chat history through the owned handle: one conversation read page by page, newest
-//! first, and deleted whole (ADR 0028 sections 2.9 and 2.10).
+//! first, marked as read up to a message, and deleted whole (ADR 0028 sections 2.9 and 2.10).
 //!
 //! The types here are the sdk's own: the store's cursor, message and direction never reach a
 //! caller. A page holds message text, so it is classed secret: no `Debug`, `Display`, `Clone` or
@@ -13,7 +13,7 @@ use std::future::Future;
 use pigeon_core::history::retention::RetentionSetting;
 use pigeon_store::{
     error::{HistoryError, StoreError},
-    history::{Cursor, Direction, Page, StoredMessage},
+    history::{Cursor, Direction, MessagePlace as StoredPlace, Page, StoredMessage},
 };
 use zeroize::Zeroizing;
 
@@ -48,6 +48,19 @@ impl HistoryCursor {
     }
 }
 
+/// The place of one message in its conversation, as [`HistoryMessage::place`] gives it: what
+/// [`Handle::mark_conversation_read`] takes. It has no constructor, so a caller can only hand back
+/// a place that a page gave it. It names no contact and no text. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessagePlace(StoredPlace);
+
+impl MessagePlace {
+    /// The place as the store holds it.
+    pub(super) const fn to_store(self) -> StoredPlace {
+        self.0
+    }
+}
+
 /// Which way a history message went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -75,7 +88,7 @@ impl HistoryDirection {
 /// since 1970 (display only; the sender time the wire carries is neither stored nor shown) and its
 /// text. No `Debug`, `Display`, `Clone` or `Serialize`: it holds message content.
 pub struct HistoryMessage {
-    id: HistoryRowId,
+    place: MessagePlace,
     direction: HistoryDirection,
     time_ms: u64,
     text: Zeroizing<Vec<u8>>,
@@ -89,7 +102,13 @@ impl HistoryMessage {
     /// never sent.
     #[must_use]
     pub const fn id(&self) -> HistoryRowId {
-        self.id
+        HistoryRowId::from_core(self.place.0.id())
+    }
+
+    /// The place of the message in its conversation, for [`Handle::mark_conversation_read`].
+    #[must_use]
+    pub const fn place(&self) -> MessagePlace {
+        self.place
     }
 
     /// Which way the message went.
@@ -121,7 +140,7 @@ impl HistoryMessage {
         let direction = HistoryDirection::of(stored.direction());
         let time_ms = stored.time_ms();
         Self {
-            id: HistoryRowId::from_core(stored.id()),
+            place: MessagePlace(stored.place()),
             direction,
             time_ms,
             text: stored.into_text(),
@@ -165,11 +184,12 @@ impl HistoryPage {
     }
 }
 
-/// The error of a history read: a stale cursor and a damaged conversation have a name of their own,
-/// every other failure is the store's, as [`SdkError`].
+/// The error of a history call: a stale cursor, a message that is not there and a damaged
+/// conversation have a name of their own, every other failure is the store's, as [`SdkError`].
 pub(super) fn read_error(error: StoreError) -> HandleError {
     match error {
         StoreError::History(HistoryError::CursorOutOfRange) => HandleError::HistoryCursorOutOfRange,
+        StoreError::History(HistoryError::MessageUnknown) => HandleError::HistoryMessageUnknown,
         other if HistoryWriteError::from(other) == HistoryWriteError::Damaged => {
             HandleError::HistoryDamaged
         }
@@ -197,6 +217,31 @@ impl Handle {
             account: Slot::new(*account),
             cursor: Slot::new(cursor),
             size: Slot::new(size),
+            reply,
+        })
+    }
+
+    /// Marks the conversation with `account` as read up to the message at `place`, that message
+    /// included: [`ConversationRow::unread`](super::ConversationRow::unread) then counts the
+    /// messages of the contact after it. The place never moves back, so a late call with an older
+    /// message changes nothing and succeeds.
+    ///
+    /// The place stays in the profile of this device. No message, acknowledgement or request
+    /// carries it, and it is not a read receipt: neither the contact nor a node learns of it.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryMessageUnknown`] when the conversation holds no such
+    /// message (it was deleted, or the place is of another conversation),
+    /// [`HandleError::HistoryDamaged`] when the rows or the counter it reads are not the ones the
+    /// store keeps, and [`HandleError::Sdk`] for a store failure. Nothing changes then.
+    pub fn mark_conversation_read(
+        &self,
+        account: &AccountId,
+        place: MessagePlace,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::MarkConversationRead {
+            account: Slot::new(*account),
+            place: Slot::new(place),
             reply,
         })
     }

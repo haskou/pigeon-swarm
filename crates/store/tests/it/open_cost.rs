@@ -31,7 +31,9 @@ use pigeon_core::base_key_list::{
 };
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
-use pigeon_core::message_requests::{AccountBytes, REQUEST_CAP, SESSION_BYTES_BOUND};
+use pigeon_core::message_requests::{
+    AccountBytes, REQUEST_CAP, REQUEST_TEXT_BYTES, SESSION_BYTES_BOUND,
+};
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::{OutboxSettings, OutboxValues};
 use pigeon_core::outbox::state::{Admission, Trigger};
@@ -65,7 +67,7 @@ use pigeon_store::contacts::{
 use pigeon_store::database::{Database, Transaction};
 use pigeon_store::error::{HistoryError, SessionError, StoreError};
 use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS};
-use pigeon_store::message_requests::{self, RequestHead, write_head_in};
+use pigeon_store::message_requests::{self, ArrivedText, RequestHead, keep_text_in, write_head_in};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
     states_of_copies,
@@ -1548,6 +1550,89 @@ fn measure_the_open_cost_of_a_message_request_and_of_an_accepted_account() {
          ({verdict} of {ACCEPTED_CEILING_MS} ms)"
     );
     print_predictions(per_request_ms);
+}
+
+/// The bytes a request text is charged beyond its own: the header of its value and the overhead of
+/// a row (ADR 0028 section 2.10).
+const TEXT_CHARGE_BYTES: u64 = 42 + 1024;
+
+/// The two shapes of the texts that fill one request to `REQUEST_TEXT_BYTES`: the most rows, each
+/// a text of one byte, and the most bytes, one text.
+fn full_request_texts() -> [(&'static str, Vec<Vec<u8>>); 2] {
+    let rows = usize::try_from(REQUEST_TEXT_BYTES / (TEXT_CHARGE_BYTES + 1)).unwrap();
+    let longest = usize::try_from(REQUEST_TEXT_BYTES - TEXT_CHARGE_BYTES).unwrap();
+    [
+        ("the shortest texts", vec![vec![b'x'; 1]; rows]),
+        ("one longest text", vec![vec![b'x'; longest]]),
+    ]
+}
+
+/// Adds `texts` to each of the first `requests` requests of [`fill_requests`]; the request has no
+/// room for one byte more of the same shape.
+fn fill_request_texts(database: &Database, requests: usize, keys: &SharedKeys, texts: &[Vec<u8>]) {
+    for number in 0..u32::try_from(requests).unwrap() {
+        let account = *Stranger::new(number, keys).id.as_bytes();
+        let kept = |text: &[u8]| {
+            database
+                .transaction(|transaction| {
+                    keep_text_in(
+                        transaction,
+                        &account,
+                        &ArrivedText {
+                            time_ms: NOW * 1_000,
+                            device_key_hash: &[7; 32],
+                            device_id: DeviceId::new(1).unwrap(),
+                            text,
+                        },
+                    )
+                })
+                .unwrap()
+        };
+        assert!(texts.iter().all(|text| kept(text)));
+        assert!(!kept(&texts[0]), "the request is full");
+    }
+}
+
+#[test]
+fn each_shape_of_the_request_texts_fills_a_request_to_its_bound() {
+    let keys = SharedKeys::new();
+    for ((shape, texts), (rows, value_bytes)) in full_request_texts()
+        .iter()
+        .zip([(61, 61 * 43), (1, 64_512)])
+    {
+        let profile = Profile::new();
+        fill_requests(&profile.database, 1, &keys);
+
+        fill_request_texts(&profile.database, 1, &keys, texts);
+
+        let names = profile
+            .database
+            .names_with_prefix("message-request.v1.t.")
+            .unwrap();
+        let (_, stored) = name_and_value_bytes(&profile.database, &names);
+        assert_eq!((names.len(), stored), (rows, value_bytes), "{shape}");
+    }
+}
+
+/// The open of the profile with `REQUEST_CAP` worst requests, without and with their texts at the
+/// bound, in both shapes. Each delta is added to the sums of ADR 0028 section 2.10.
+#[test]
+#[ignore = "measurement of the open time of the request texts, run by hand in the release profile"]
+fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
+    let keys = SharedKeys::new();
+    for (shape, texts) in full_request_texts() {
+        let mut profile = Profile::new();
+        fill_requests(&profile.database, REQUEST_CAP, &keys);
+        let without = timed_opens(&mut profile);
+        fill_request_texts(&profile.database, REQUEST_CAP, &keys, &texts);
+        let with = timed_opens(&mut profile);
+        let delta = millis(with[REOPENS / 2]) - millis(without[REOPENS / 2]);
+        println!(
+            "request texts, {shape} ({} for each of {REQUEST_CAP} requests): opens without \
+             {without:?}; with {with:?}; delta of the medians {delta:.3} ms",
+            texts.len()
+        );
+    }
 }
 
 /// The variable that adds the own-device notices at their maximum to the fill of the two

@@ -37,7 +37,7 @@ async fn a_refused_sibling_message_opens_after_the_learning_fetch_the_receiver_m
         .unwrap();
 
     assert!(matches!(
-        open(&trio.one, &first).unwrap(),
+        *open(&trio.one, &first).unwrap(),
         Received::Control
     ));
     assert!(trio.one.profile.lists_fetched.served());

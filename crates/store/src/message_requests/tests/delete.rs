@@ -12,7 +12,7 @@ use super::fixtures::{
 };
 use crate::contact_removal::delete_contact_in;
 use crate::database::{Database, RawRecords};
-use crate::error::{MessageRequestError, StoreError};
+use crate::error::{HistoryError, MessageRequestError, StoreError};
 use crate::message_requests::{DeletedRequests, delete_all_in, delete_in, names};
 use crate::seen_messages::Seen;
 use crate::test_fixture::Profile;
@@ -165,29 +165,180 @@ fn an_accepted_account_is_never_deleted_whether_its_head_was_left_or_its_record_
 }
 
 #[test]
-fn a_request_whose_head_or_contact_does_not_read_back_is_unreadable_and_kept_whole() {
-    let (profile, strangers) = requests(&[1, 2]);
+fn a_request_whose_contact_does_not_read_back_is_unreadable_and_kept_whole() {
+    let (profile, strangers) = requests(&[1]);
     let database = &profile.database;
+    let contact = format!("contact.v1.{}", strangers[0].digits());
     database
-        .transaction(|transaction| {
-            RawRecords::put(transaction, &names::head(&strangers[0].bytes()), &[0xFF; 3])?;
-            RawRecords::delete(
-                transaction,
-                &format!("contact.v1.{}", strangers[1].digits()),
-            )
-            .map(drop)
-        })
+        .transaction(|transaction| RawRecords::delete(transaction, &contact).map(drop))
         .unwrap();
     let before = everything(database);
 
-    for account in &strangers {
-        assert!(refused_with(
-            delete(database, account),
-            MessageRequestError::RequestUnreadable
-        ));
-    }
+    assert!(refused_with(
+        delete(database, &strangers[0]),
+        MessageRequestError::RequestUnreadable
+    ));
 
     assert_eq!(everything(database), before);
+}
+
+fn damage_head(database: &Database, account: &Stranger) {
+    database
+        .transaction(|transaction| {
+            RawRecords::put(transaction, &names::head(&account.bytes()), &[0xFF; 3])
+        })
+        .unwrap();
+}
+
+/// Nothing says any more whether the request had removed a tombstone, so the account keeps the
+/// protection that the delete of a contact leaves: a tombstone and its seen base keys.
+#[test]
+fn a_request_with_a_damaged_head_is_deleted_as_a_contact_is_and_touches_no_other_account() {
+    for all in [false, true] {
+        let (profile, strangers) = requests(&[1, 2]);
+        let database = &profile.database;
+        let (damaged, other) = (&strangers[0], &strangers[1]);
+        damage_head(database, damaged);
+        plant_owed(database, damaged, 1);
+        let base_keys = every_row_naming(database, "seen-base-key.v1.");
+        let other_before = every_row_naming(database, &other.digits());
+
+        if all {
+            let report = delete_all(database).unwrap();
+            assert_eq!((report.removed().len(), report.unreadable()), (2, 0));
+        } else {
+            delete(database, damaged).unwrap();
+            assert_eq!(every_row_naming(database, &other.digits()), other_before);
+            assert_eq!(every_row_naming(database, "seen-base-key.v1."), base_keys);
+        }
+
+        let tombstone = contacts::load_tombstone(database, &damaged.account).unwrap();
+        assert!(tombstone.is_some(), "all: {all}");
+        let left = every_row_naming(database, &damaged.digits());
+        assert!(
+            left.iter()
+                .all(|(name, _)| may_stay(name) || name.starts_with("contact.tombstone.v1.")),
+            "all: {all}: {left:?}"
+        );
+        let settled = seen_entry(database, damaged, 1);
+        assert!(matches!(settled, Some(Seen::Shown { .. })), "all: {all}");
+    }
+}
+
+fn damage_list(database: &Database, account: &Stranger) {
+    let list = crate::seen_base_keys::list_name(&account.bytes());
+    database
+        .transaction(|transaction| RawRecords::put(transaction, &list, &[0xFF; 3]))
+        .unwrap();
+}
+
+/// The list only names rows that go with the request, so without it they stay until their prekey
+/// pair is wiped; the head still decides the tombstone, and a head that is damaged too leaves one.
+#[test]
+fn a_request_with_a_damaged_list_of_base_keys_is_deleted_and_its_seen_base_keys_stay() {
+    for (flagged, head_damaged) in [(false, false), (true, false), (false, true)] {
+        for all in [false, true] {
+            let case = format!("flagged: {flagged}, head damaged: {head_damaged}, all: {all}");
+            let profile = Profile::new();
+            let database = &profile.database;
+            let (damaged, contact) = (Stranger::new(1), Stranger::new(2));
+            plant_request(database, &damaged, 10, flagged, &[entry(1), entry(2)]);
+            plant_other_families(&profile, &damaged, 0xA1);
+            contacts::replace(database, &contact.account, None, &contact.contact()).unwrap();
+            plant_other_families(&profile, &contact, 0xA2);
+            damage_list(database, &damaged);
+            if head_damaged {
+                damage_head(database, &damaged);
+            }
+            let base_keys = every_row_naming(database, "seen-base-key.v1.");
+            assert_eq!(base_keys.len(), 2);
+            let contact_before = every_row_naming(database, &contact.digits());
+
+            if all {
+                let report = delete_all(database).unwrap();
+                assert_eq!(report.removed(), [damaged.account], "{case}");
+                assert_eq!(report.unreadable(), 0, "{case}");
+            } else {
+                delete(database, &damaged).expect(&case);
+            }
+
+            let tombstone = contacts::load_tombstone(database, &damaged.account).unwrap();
+            assert_eq!(tombstone.is_some(), flagged || head_damaged, "{case}");
+            let left = every_row_naming(database, &damaged.digits());
+            assert!(
+                left.iter()
+                    .all(|(name, _)| may_stay(name) || name.starts_with("contact.tombstone.v1.")),
+                "{case}: {left:?}"
+            );
+            assert_eq!(
+                every_row_naming(database, "seen-base-key.v1."),
+                base_keys,
+                "{case}"
+            );
+            assert_eq!(
+                every_row_naming(database, &contact.digits()),
+                contact_before,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_accepted_account_with_a_damaged_head_or_list_is_never_deleted() {
+    for damage in [damage_head, damage_list] {
+        let (profile, strangers) = requests(&[1]);
+        let database = &profile.database;
+        accepted_with_its_head_kept(database, &strangers[0]);
+        damage(database, &strangers[0]);
+        let before = everything(database);
+
+        assert!(refused_with(
+            delete(database, &strangers[0]),
+            MessageRequestError::RequestAccepted
+        ));
+
+        assert_eq!(everything(database), before);
+    }
+}
+
+/// Every removal rebuilds the total of the profile from the counter of each conversation, so a
+/// malformed one, of a request or of a contact, stops the removal of every other account.
+#[test]
+fn a_malformed_history_counter_fails_the_delete_of_every_other_request_and_removes_nothing() {
+    for damaged in 0..3 {
+        let (profile, strangers) = requests(&[1, 2]);
+        let database = &profile.database;
+        let contact = Stranger::new(3);
+        contacts::replace(database, &contact.account, None, &contact.contact()).unwrap();
+        plant_other_families(&profile, &contact, 0xA2);
+        let owner = [&strangers[0], &strangers[1], &contact][damaged];
+        let counter = format!("history.v1.n.{}", owner.digits());
+        assert!(database.get(&counter).unwrap().is_some());
+        database
+            .transaction(|transaction| RawRecords::put(transaction, &counter, &[0xFF; 3]))
+            .unwrap();
+        let before = everything(database);
+        let malformed = |error: &StoreError| {
+            matches!(error, StoreError::History(HistoryError::HistoryMalformed))
+        };
+
+        let all = delete_all(database).unwrap_err();
+        assert!(malformed(&all), "counter of {damaged}: {all:?}");
+        assert_eq!(everything(database), before, "counter of {damaged}");
+        for (index, request) in strangers.iter().enumerate() {
+            let error = delete(database, request).unwrap_err();
+            if index == damaged {
+                assert!(
+                    refused_with(Err(error), MessageRequestError::RequestUnreadable),
+                    "its own counter is read before the first write"
+                );
+            } else {
+                assert!(malformed(&error), "counter of {damaged}: {error:?}");
+            }
+        }
+        assert_eq!(everything(database), before, "counter of {damaged}");
+    }
 }
 
 #[test]
@@ -218,14 +369,12 @@ fn delete_all_removes_every_request_in_one_transaction_and_a_second_call_finds_n
 
 #[test]
 fn delete_all_skips_an_accepted_account_and_counts_each_request_that_does_not_read_back() {
-    let (profile, strangers) = requests(&[1, 2, 3, 4]);
+    let (profile, strangers) = requests(&[1, 2, 3]);
     let database = &profile.database;
-    let (good, accepted, damaged_head, contact_missing) =
-        (&strangers[0], &strangers[1], &strangers[2], &strangers[3]);
+    let (good, accepted, contact_missing) = (&strangers[0], &strangers[1], &strangers[2]);
     accepted_with_its_head_kept(database, accepted);
     database
         .transaction(|transaction| {
-            RawRecords::put(transaction, &names::head(&damaged_head.bytes()), &[0xFF; 3])?;
             RawRecords::delete(
                 transaction,
                 &format!("contact.v1.{}", contact_missing.digits()),
@@ -234,15 +383,15 @@ fn delete_all_skips_an_accepted_account_and_counts_each_request_that_does_not_re
             RawRecords::put(transaction, "message-request.v1.a.NOT-AN-ACCOUNT", &[1; 10])
         })
         .unwrap();
-    let skipped_before: Vec<_> = [accepted, damaged_head, contact_missing]
+    let skipped_before: Vec<_> = [accepted, contact_missing]
         .map(|stranger| every_row_naming(database, &stranger.digits()))
         .into();
 
     let report = delete_all(database).unwrap();
 
     assert_eq!(report.removed(), [good.account]);
-    assert_eq!(report.unreadable(), 3, "damaged head, no contact, bad name");
-    let skipped_after: Vec<_> = [accepted, damaged_head, contact_missing]
+    assert_eq!(report.unreadable(), 2, "no contact, bad name");
+    let skipped_after: Vec<_> = [accepted, contact_missing]
         .map(|stranger| every_row_naming(database, &stranger.digits()))
         .into();
     assert_eq!(skipped_after, skipped_before, "a skipped request is whole");

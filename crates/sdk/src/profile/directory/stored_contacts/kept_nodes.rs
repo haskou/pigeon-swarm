@@ -25,6 +25,8 @@ use crate::{
     profile::Profile,
 };
 
+use super::Accepted;
+
 // The first node of a card with two or more holds the mailbox and is no intro node, and a kept
 // address has the cap of a card address.
 const _: () = assert!(MAX_KEPT_NODES == MAX_CARD_NODES - 1);
@@ -46,7 +48,7 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         answered: &[String],
-    ) -> Result<(StoredContact, KeptNodesWrite), SdkError> {
+    ) -> Result<(Accepted, KeptNodesWrite), SdkError> {
         let card = ContactCard::new_crypto(account_id, answered)?;
         // Read after the commit only: a transaction that rolls back is the error of the add.
         let written = Cell::new(KeptNodesWrite::Unchanged);
@@ -65,8 +67,8 @@ impl Profile {
             });
             Ok(())
         };
-        let contact = self.add_contact_answered(account_id, answers, None, &keep)?;
-        Ok((contact, written.get()))
+        let accepted = self.add_contact_answered(account_id, answers, None, &keep)?;
+        Ok((accepted, written.get()))
     }
 
     /// The nodes kept with the contact `account_id`, as a card of the account that names them, or

@@ -149,6 +149,8 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::VerifiedIdentityChanged
         // The acceptance of an account marked changed: a refusal of a user action.
         | SdkError::ChangedIdentityNotAccepted
+        // The answer of a send, after it accepted a request: no blob byte produces it.
+        | SdkError::RequestAcceptedNotSent(_)
         // A send to a list with no active device: a send-side refusal no blob byte produces.
         | SdkError::NoActiveDevice
         // The own custody ledger: local state no blob byte can damage.

@@ -161,24 +161,25 @@ fn delete_range(
         end: range.end(),
     };
     let width = range.width();
-    let (removed_bytes, sent_ids) = counted_bytes(transaction, account, &window)?;
-    let counter_after = conversation.without_rows_below(range.end(), removed_bytes)?;
+    let removed = removed_rows(transaction, account, &window, conversation.read())?;
+    let counter_after =
+        conversation.without_rows_below(range.end(), removed.bytes, removed.unread)?;
     let profile = total::read(transaction, conversation.usage())?;
     let profile_after = Usage::new(
         profile.rows().checked_sub(width).ok_or_else(malformed)?,
         profile
             .value_bytes()
-            .checked_sub(removed_bytes)
+            .checked_sub(removed.bytes)
             .ok_or_else(malformed)?,
     );
-    let removed = transaction.delete_name_range(
+    let deleted = transaction.delete_name_range(
         &names::message_name(account, window.first),
         &names::message_name(account, window.end),
     )?;
-    if removed as u64 != width {
+    if deleted as u64 != width {
         return Err(HistoryError::HistoryDamaged.into());
     }
-    for id in &sent_ids {
+    for id in &removed.sent_ids {
         pointer::remove(transaction, id)?;
     }
     counter::write(transaction, &counter_after)?;
@@ -186,27 +187,47 @@ fn delete_range(
     Ok(PruneStep::Pruned { rows: width })
 }
 
-/// What the rows of `window` added to the value bytes of their scopes, and the ids of the sent
-/// ones among them: each value, and for a sent row the pointer charged with it, at the size of
-/// the devices its pointer names. A sent row with no pointer is damage, so the prune never
-/// gives back bytes it cannot account for.
-fn counted_bytes(
+/// What the counters lose with the rows of a chunk.
+struct RemovedRows {
+    /// What the rows added to the value bytes of their scopes.
+    bytes: u64,
+    /// The rows that are not sent rows, from the first index not read yet on. A row that does not
+    /// read counts as a received one, and the prune refuses a count that does not fit.
+    unread: u64,
+    /// The ids of the sent rows, whose pointers go too.
+    sent_ids: Vec<RowId>,
+}
+
+/// What the counters lose with the rows of `window`, `read` being the first index not read yet:
+/// each value, and for a sent row the pointer charged with it, at the size of the devices its
+/// pointer names. A sent row with no pointer is damage, so the prune never gives back bytes it
+/// cannot account for.
+fn removed_rows(
     reader: &impl RawRecords,
     account: &AccountId,
     window: &Window,
-) -> Result<(u64, Vec<RowId>), StoreError> {
-    let mut sum = 0_u64;
+    read: u64,
+) -> Result<RemovedRows, StoreError> {
+    let mut bytes = 0_u64;
+    let mut unread = 0;
     let mut sent_ids = Vec::new();
-    for (_, value) in read_window(reader, account, window)? {
+    let rows = read_window(reader, account, window)?;
+    for (index, (_, value)) in (window.first..window.end).zip(rows) {
         let mut counted = value.len() as u64;
         if let Some(id) = record::sent_id(&value) {
             let held = pointer::read(reader, &id)?.ok_or(HistoryError::HistoryDamaged)?;
             counted = sent_row_bytes(counted, u64::from(held.devices()));
             sent_ids.push(id);
+        } else if index >= read {
+            unread += 1;
         }
-        sum = sum.checked_add(counted).ok_or_else(malformed)?;
+        bytes = bytes.checked_add(counted).ok_or_else(malformed)?;
     }
-    Ok((sum, sent_ids))
+    Ok(RemovedRows {
+        bytes,
+        unread,
+        sent_ids,
+    })
 }
 
 #[cfg(test)]

@@ -34,7 +34,8 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
     database::Transaction,
     error::{HistoryError, StoreError},
-    history::{self, Cursor, Page, StoredMessage},
+    history::{self, Cursor, MessagePlace, Page, StoredMessage},
+    message_requests,
 };
 
 pub(crate) use self::retention::RetentionSchedule;
@@ -199,24 +200,49 @@ impl Profile {
         history_outcome(stored.map(drop))
     }
 
-    /// Whether a text of `text_len` bytes sent to the account `claimed` would fit the bounds of
-    /// the history now: two point reads, before anything is resolved, fetched or sealed. The
-    /// write of the first copy asks again inside its transaction, so a text that passes here can
-    /// still be refused there.
+    /// Writes `text` as a message of the first device of the contact `account`, which counts as
+    /// confirmed by a fetched list, under the message id `id`: `false` when that id was held
+    /// already and no row was written. For a test with no sender to seal the message.
+    #[cfg(test)]
+    pub(crate) fn receive_text_for_a_test(
+        &self,
+        account: &AccountId,
+        id: pigeon_core::outbox::MessageId,
+        text: &[u8],
+    ) -> bool {
+        let contact = self.contact_crypto(account).unwrap().unwrap();
+        self.note_lists_fetched_for_a_test(&contact);
+        let device = pigeon_crypto::device::DeviceId::new(1).unwrap();
+        let holder = contact.holder_of(device).unwrap();
+        let sender = self.lists_fetched.confirm(&holder).unwrap();
+        let named = ShownId::new(&holder, id, self.history_time_ms());
+        let recorded = self.record_received_text(&sender, text, Some(&named));
+        assert_eq!(recorded.history, None);
+        !matches!(recorded.id, IdState::Present(_))
+    }
+
+    /// Whether the texts of the message request of the account `claimed` (none when it has no
+    /// request) and then a reply of `reply` bytes would fit the bounds of the history now, before
+    /// anything is resolved, fetched or sealed. An acceptance with no text and no reply fits a full
+    /// history. The transaction that moves the texts and the write of the first copy ask again, so
+    /// what passes here can still be refused there.
     ///
     /// # Errors
     /// [`SdkError::HistoryWrite`] with [`HistoryWriteError::ConversationFull`] or
-    /// [`HistoryWriteError::ProfileFull`] for a text that does not fit, and with
+    /// [`HistoryWriteError::ProfileFull`] for texts that do not fit, and with
     /// [`HistoryWriteError::Damaged`] or [`HistoryWriteError::Unavailable`] for a store that
-    /// cannot say.
+    /// cannot say; [`SdkError::Store`] with `RequestMalformed` for a request whose texts do not
+    /// read back.
     pub(crate) fn check_history_room(
         &self,
         claimed: &[u8; ACCOUNT_ID_LEN],
-        text_len: usize,
+        reply: Option<usize>,
     ) -> Result<(), SdkError> {
-        match history::room(&self.database, &self.history_settings(), claimed, text_len) {
+        let settings = self.history_settings();
+        match message_requests::room(&self.database, &settings, claimed, reply) {
             Ok(Room::Fits) => Ok(()),
             Ok(Room::Full(scope)) => Err(HistoryWriteError::from(scope).into()),
+            Err(error @ StoreError::MessageRequest(_)) => Err(error.into()),
             Err(error) => Err(HistoryWriteError::from(error).into()),
         }
     }
@@ -232,6 +258,22 @@ impl Profile {
         rows: usize,
     ) -> Result<Page, StoreError> {
         history::page(&self.database, account, cursor, rows)
+    }
+
+    /// Marks the conversation with `account` as read up to the message at `place`, in one
+    /// transaction. It reads and writes the store alone: no copy, no acknowledgement and no
+    /// request follows it.
+    ///
+    /// # Errors
+    /// The errors of [`history::mark_read_in`]; nothing changes then.
+    pub(crate) fn mark_history_read(
+        &self,
+        account: &AccountId,
+        place: MessagePlace,
+    ) -> Result<(), StoreError> {
+        self.transact_with::<_, StoreError>(|transaction| {
+            history::mark_read_in(transaction, account, place)
+        })
     }
 
     /// Writes the text of a message the user sent to `account`, in the caller's transaction:
@@ -358,15 +400,15 @@ pub(crate) mod fault_hook {
         hook_slot::run_once(&BEFORE_WRITE, |mut hook| hook());
     }
 
-    /// Makes every history write of this test thread meet `fault` inside its
-    /// transaction until the guard drops; an error it returns rolls the write
-    /// back.
+    /// Makes every history write of this test thread, and every write of a text of a message
+    /// request (after its row and its id), meet `fault` inside its transaction until the guard
+    /// drops; an error it returns rolls the write back.
     pub(crate) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
         hook_slot::arm(&BEFORE_ROW, Box::new(fault))
     }
 
     /// The failure the armed hook returns, if one is armed.
-    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+    pub(in crate::profile) fn fail_when_armed() -> Result<(), StoreError> {
         hook_slot::run(&BEFORE_ROW, |fault| fault()).unwrap_or(Ok(()))
     }
 }

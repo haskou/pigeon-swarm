@@ -393,6 +393,7 @@ mod linking_wait;
 mod prekey_warning;
 mod receive_notice;
 mod receive_recheck;
+mod request_texts;
 mod resend_first_publication;
 mod resend_queued;
 mod seam;

@@ -115,6 +115,10 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// The account of every contact the UI was shown or added, by its key:
     /// the UI hands back a key, never an account. In memory only.
     pub(super) accounts: Held<AccountId>,
+    /// The account of every message request of the list read last, by its
+    /// key. A key here opens no chat and sends nothing: it moves to
+    /// `accounts` when the request is accepted.
+    pub(super) requests: HashMap<AccountKey, AccountId>,
     /// The start of the next page of the contact list.
     pub(super) list_cursors: ListCursors<ContactListCursor>,
     /// The start of the next page of the chats.
@@ -173,6 +177,7 @@ impl<H: Account> ChatSession<H> {
             loop_running: false,
             loop_ended: false,
             accounts: Held::default(),
+            requests: HashMap::new(),
             list_cursors: ListCursors::default(),
             chat_cursors: ListCursors::default(),
             usernames: HashMap::new(),

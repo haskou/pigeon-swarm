@@ -8,14 +8,15 @@
 //! its tombstone on a delete), the sessions of every device, the notices of removed devices, the
 //! cached public profile, the correspondent record (none on an eviction), the trust record, the
 //! local name, the kept nodes, the write grants received, the fan-out record, every queued or
-//! waiting copy (ended as `Dropped(ContactGone)`), the local history, the head of a message request
-//! and the list of seen base keys of the account, removed by name without reading it so a damaged
-//! list never blocks the delete. The acknowledgements still owed for the account are settled: its owed seen ids
-//! become shown ones, so a later acceptance of the account acknowledges no text that was removed.
-//! What stays is replay protection that expires on its own: used prekey ids and seen message ids,
-//! and the seen-base-key rows. Those rows go only with the wipe of their prekey pair or with a
-//! removal of a message request, the rows the list names; a delete of a contact keeps them. The
-//! caller opens the transaction, so a failure in any family rolls back every other.
+//! waiting copy (ended as `Dropped(ContactGone)`), the local history, the head and the
+//! texts of a message request and the list of seen base keys of the account, removed by name
+//! without reading it so a damaged list never blocks the delete. The acknowledgements still owed
+//! for the account are settled: its owed seen ids become shown ones, so a later acceptance of the
+//! account acknowledges no text that was removed. What stays is replay protection that expires on
+//! its own: used prekey ids and seen message ids, and the seen-base-key rows. Those rows go only
+//! with the wipe of their prekey pair or with a removal of a message request, the rows the list
+//! names; a delete of a contact keeps them. The caller opens the transaction, so a failure in any
+//! family rolls back every other.
 
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::time::end_of_second_ms;
@@ -79,9 +80,9 @@ pub fn delete_contact_in(
 }
 
 /// The body of [`delete_contact_in`] and of the removal of a message request: every family of
-/// `account_id`, then its request head, its list of seen base keys, the seen-base-key rows
-/// `removal` names and the settle of its owed acknowledgements. The contact record is read first,
-/// so an account that is no contact changes nothing.
+/// `account_id`, then the head and the texts of its request, its list of seen base keys, the
+/// seen-base-key rows `removal` names and the settle of its owed acknowledgements. The contact
+/// record is read first, so an account that is no contact changes nothing.
 ///
 /// # Errors
 ///
@@ -110,6 +111,7 @@ pub(crate) fn remove_account_in(
     outbox::drop_for_deleted_contact_in(transaction, settings, account_id, now)?;
     history::delete_conversation(transaction, account_id, settings, now)?;
     message_requests::remove_head_in(transaction, account_id.as_bytes())?;
+    message_requests::remove_texts_in(transaction, account_id.as_bytes())?;
     seen_base_keys::delete_list_in(transaction, account_id.as_bytes())?;
     seen_base_keys::delete_listed_in(transaction, removal.listed_base_keys)?;
     seen_messages::settle_account_in(transaction, account_id, end_of_second_ms(now))?;

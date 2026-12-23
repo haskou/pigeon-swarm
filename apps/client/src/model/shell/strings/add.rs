@@ -91,6 +91,10 @@ pub const fn add_fault(fault: AddFault) -> Notice {
             notice::OPEN_DEVICE_REMOVED_TEXT,
         ),
         AddFault::Store => Notice::danger(add::ADD_STORE_TITLE, add::ADD_STORE_TEXT),
+        AddFault::RequestUnreadable => {
+            Notice::danger(add::ADD_REQUEST_TITLE, add::ADD_REQUEST_TEXT)
+        }
+        AddFault::HistoryFull => Notice::danger(add::ADD_HISTORY_TITLE, add::ADD_HISTORY_TEXT),
         AddFault::Closed => CLOSED,
         AddFault::Unclassified => Notice::warn(add::ADD_UNCLASSIFIED_TITLE, notice::TRY_AGAIN_TEXT),
     }

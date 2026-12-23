@@ -15,7 +15,6 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::outbox::{
-    inbox_read::{OwnMailboxes, QueuedAge, queued_age},
     settings::OutboxSettings,
     state::{CopyKind, Round},
 };
@@ -120,15 +119,8 @@ fn holds_a_copy_to_send(
         let Some((_, copy)) = copy else {
             return Ok(true);
         };
-        let kind = copy.attempt().kind();
-        let age = queued_age(
-            &run.settings,
-            kind,
-            copy.enqueued_at(),
-            run.now,
-            &OwnMailboxes::unread(),
-        );
-        if age != QueuedAge::WaitsForInbox {
+        // Below the limit the copy may only wait for a read of the inbox: it still needs its text.
+        if !run.settings.is_expired(copy.enqueued_at(), run.now) {
             return Ok(true);
         }
         run.past_sending.insert(name);

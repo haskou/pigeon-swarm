@@ -26,6 +26,7 @@ impl Language {
             include_str!("../../messages/en/username.ftl"),
             include_str!("../../messages/en/notices.ftl"),
             include_str!("../../messages/en/removed.ftl"),
+            include_str!("../../messages/en/requests.ftl"),
         ],
     );
 
@@ -42,6 +43,7 @@ impl Language {
             include_str!("../../messages/es/username.ftl"),
             include_str!("../../messages/es/notices.ftl"),
             include_str!("../../messages/es/removed.ftl"),
+            include_str!("../../messages/es/requests.ftl"),
         ],
     );
 

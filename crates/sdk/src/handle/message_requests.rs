@@ -6,10 +6,11 @@
 //!
 //! The types are the sdk's own. A page names strangers, so it is classed secret: no `Debug`,
 //! `Display`, `Clone` or `Serialize`, and no log line prints it. It holds no message text: what a
-//! request wrote is never part of a row. A name is untrusted text that the account chose, shown
-//! only from a held profile whose signatures verify; a request that has no such profile has no
-//! name, never a name the first message claimed. Which cursors still hold is the rule of
-//! `contact_list/revision.rs`, and the order of the rows is [`MessageRequestRow::order`].
+//! request wrote is read by a call of its own ([`Handle::message_request_texts`]). A name is
+//! untrusted text that the account chose, shown only from a held profile whose signatures verify; a
+//! request that has no such profile has no name, never a name the first message claimed. Which
+//! cursors still hold is the rule of `contact_list/revision.rs`, and the order of the rows is
+//! [`MessageRequestRow::order`].
 
 use std::{cmp::Ordering, future::Future};
 
@@ -21,7 +22,7 @@ use super::{
 };
 use crate::{
     identifiers::AccountId,
-    messenger::{ListedMessageRequest, MessageRequestListing},
+    messenger::{ListedMessageRequest, MessageRequestListing, MessageRequestTexts},
 };
 
 /// Where a page of the list of message requests starts: the number of rows before it, in the order
@@ -208,12 +209,13 @@ impl DeletedMessageRequests {
         self.deleted
     }
 
-    /// How many requests were skipped because their head, their contact record, their list of
-    /// base keys or their history counter does not read back; they are not deleted. The list
-    /// counts a damaged head, contact, correspondent or trust record as unreadable, and not the
-    /// other two: a request with a damaged list of base keys or history counter still shows there
-    /// as open. An account that has a
-    /// correspondent record, damaged or not, is no request: it is skipped and not counted here.
+    /// How many requests were skipped because their contact record does not read back, or their
+    /// history counter when the call had no other request to delete; they are not deleted. A
+    /// request with a damaged head or list of base keys is deleted. The list of requests counts a
+    /// damaged head, contact, correspondent or trust record as unreadable, and not the other two:
+    /// a request with a damaged list of base keys or history counter still shows there as open. An
+    /// account that has a correspondent record, damaged or not, is no request: it is skipped and
+    /// not counted here.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
@@ -259,12 +261,35 @@ impl Handle {
         })
     }
 
+    /// Every text of the message request of `account` that this device keeps, oldest first, with
+    /// the local time each was opened at, and whether a text was not kept because the request was
+    /// full. One answer of at most 61 texts and 64 KiB, so there are no pages. The sender is
+    /// **unconfirmed**: show the texts as coming from the account id, never from a verified name.
+    /// The texts are kept until the user accepts the request, which moves them into the chat
+    /// history, or until the request is deleted or evicted. Reading them sends nothing, marks
+    /// nothing as read and asks no node.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::NoMessageRequest`] for an account that has no request
+    /// (never seen, accepted, deleted or evicted), [`HandleError::MessageRequestDamaged`] for a
+    /// request whose records do not read back, whose delete is the way out, and
+    /// [`HandleError::Sdk`] when the database fails.
+    pub fn message_request_texts(
+        &self,
+        account: &AccountId,
+    ) -> impl Future<Output = Result<MessageRequestTexts, HandleError>> + Send + use<> {
+        self.call(|reply| Command::MessageRequestTexts {
+            account: Slot::new(*account),
+            reply,
+        })
+    }
+
     /// Deletes the message request of `account` with everything this device kept for it, in one
-    /// transaction: its contact record, its sessions, its cached public profile, every queued
-    /// copy for it, its history, its trust and grant records, and what it sent to this device
-    /// before the user decided. A tombstone is written back only where the request had removed
-    /// one. Nothing is sent: the sender is told nothing, no acknowledgement and no answer, so
-    /// it cannot tell a deleted request from an unread one.
+    /// transaction: its texts, its contact record, its sessions, its cached public profile, every
+    /// queued copy for it, its history, its trust and grant records, and what it sent to this
+    /// device before the user decided. A tombstone is written back only where the request had
+    /// removed one. Nothing is sent: the sender is told nothing, no acknowledgement and no answer,
+    /// so it cannot tell a deleted request from an unread one.
     ///
     /// What stays: the ids of the texts this device already showed, which expire on their own, so
     /// a copy of a text that was shown builds no request again. The acknowledgements still owed
@@ -281,8 +306,10 @@ impl Handle {
     /// The future gives [`HandleError::DeleteRequest`] with [`DeleteRequestError::NotARequest`]
     /// for an account that has no request, [`DeleteRequestError::Accepted`] for an accepted
     /// account (a contact is deleted by [`Handle::delete_contact`]),
-    /// [`DeleteRequestError::Unreadable`] for a request with a record that does not read back, and
-    /// [`DeleteRequestError::Sdk`] when the database fails. No row is changed in any of them.
+    /// [`DeleteRequestError::Unreadable`] for a request whose contact record or history counter
+    /// does not read back (a damaged head or list of base keys does not stop the delete), and
+    /// [`DeleteRequestError::Sdk`] when the database fails or the history counter of another
+    /// conversation does not read back. No row is changed in any of them.
     ///
     /// [`DeleteRequestError::NotARequest`]: crate::error::DeleteRequestError::NotARequest
     /// [`DeleteRequestError::Accepted`]: crate::error::DeleteRequestError::Accepted
@@ -300,12 +327,14 @@ impl Handle {
 
     /// Deletes every message request, each as [`Handle::delete_message_request`] deletes one, in
     /// one transaction: all of them go or none does. An accepted account is skipped, and a request
-    /// with a record that does not read back is skipped and counted
+    /// that the delete of one refuses as unreadable is skipped and counted
     /// ([`DeletedMessageRequests::unreadable`]). A request that arrives while the call runs is a
     /// new request after it, never part of it. Nothing is sent.
     ///
     /// # Errors
-    /// The future gives [`HandleError::Sdk`] when the database fails; no request is deleted then.
+    /// The future gives [`HandleError::Sdk`] when the database fails, and when a request is to be
+    /// deleted while the history counter of any other conversation does not read back; no request
+    /// is deleted then.
     pub fn delete_all_message_requests(
         &self,
     ) -> impl Future<Output = Result<DeletedMessageRequests, HandleError>> + Send + use<> {

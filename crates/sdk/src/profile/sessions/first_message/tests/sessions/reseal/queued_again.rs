@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A copy that a node took once, was sealed again and still waits to go out (ADR 0021 section
-//! 2.6.2): the acknowledgement of its first copy ends it, and at its age limit it ends only when
-//! the own mailbox was read to empty. Until then it is not sent, it holds no later text, and the
-//! report counts it. The acknowledgement is the real one, sealed by the device of the contact.
+//! 2.6.2): the acknowledgement of its first copy ends it, and it is sent, or ends at its age limit,
+//! only when the own mailbox was read to empty. Until then it is not sent, it holds no later text,
+//! and the report counts it. The acknowledgement is the real one, sealed by the device of the
+//! contact.
 
 use super::super::{
     outbox_paths::{DENIED, PostMode, keep_grant_of},
     pending_scene::remove_own_device,
 };
 use super::*;
-use inbox_first::{AGE_LIMIT, acknowledgement, records_of};
+use inbox_first::{AGE_LIMIT, acknowledgement};
 
 const QUEUED_AGAIN: Option<CoreState> = Some(CoreState::Queued(CopyKind::Message(Round::Reseal)));
 
@@ -74,10 +75,9 @@ async fn an_acknowledgement_read_after_a_denied_put_ends_the_second_copy_with_no
             run.resend().await;
             assert_eq!(run.core(), QUEUED_AGAIN);
             run.pass(Duration::from_hours(1));
-            run.post.hold(vec![ack]);
-        } else {
-            run.post.arrive_after_a_read(vec![ack]);
         }
+        // The look of the drain finds the mailbox empty, the read after the `DENIED` does not.
+        run.post.arrive_after_a_read(vec![ack]);
         run.mesh.answer_puts([Err(DENIED)]);
         let (intros, puts) = (run.intros(), run.mesh.all_put_attempts());
 
@@ -93,6 +93,31 @@ async fn an_acknowledgement_read_after_a_denied_put_ends_the_second_copy_with_no
         assert_eq!(run.mesh.all_put_attempts(), puts + 1);
         assert_eq!(run.intros(), intros, "no intro copy");
     }
+}
+
+#[tokio::test]
+async fn an_acknowledgement_read_after_a_denied_put_ends_a_second_copy_bound_to_an_intro_node() {
+    let time = start();
+    let (mut alice, bob, node) = parties(&time).await;
+    let mut records = records_of(&mut alice);
+    let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
+    let ack = acknowledgement(&run, &bob, &mut records).await;
+    run.seal_again_with_the_node_down().await;
+    keep_grant_of(&alice, &bob);
+    run.pass(Duration::from_hours(1));
+    // The look of the drain finds the mailbox empty, the read after the `DENIED` does not.
+    run.post.arrive_after_a_read(vec![ack]);
+    run.mesh.answer_puts([Err(DENIED)]);
+    run.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
+    let (intros, puts) = (run.mesh.intro_attempts(), run.mesh.all_put_attempts());
+
+    let report = run.resend().await;
+
+    assert_eq!(run.state(), Some(DeliveryState::Acknowledged));
+    assert_eq!(counts(&report), (0, 0, 0, 0));
+    assert!(report.nothing_left());
+    assert_eq!(run.mesh.all_put_attempts(), puts + 1);
+    assert_eq!(run.mesh.intro_attempts(), intros, "no intro node is asked");
 }
 
 #[tokio::test]
@@ -124,21 +149,78 @@ async fn a_copy_sealed_again_waits_for_the_inbox_at_its_age_limit_and_is_not_sen
 }
 
 #[tokio::test]
-async fn one_second_below_its_age_limit_a_copy_sealed_again_is_sent_without_a_look() {
+async fn a_queued_second_copy_is_sent_only_after_an_empty_read() {
+    // Soon after the second seal, and one second below the age limit of the text.
+    for passed in [
+        Duration::from_hours(1),
+        rest_of_the_age().checked_sub(SECOND).unwrap(),
+    ] {
+        let time = start();
+        let (alice, bob, node) = parties(&time).await;
+        let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
+        run.seal_again_with_the_node_down().await;
+        run.pass(passed);
+        run.post.set_mode(PostMode::Refuses);
+        let requests = run.requests();
+
+        let unread = run.resend().await;
+
+        assert_eq!(counts(&unread), (0, 0, 0, 0), "{passed:?}");
+        assert_eq!((unread.waiting_for_inbox(), unread.to_send()), (1, 1));
+        assert_eq!(run.core(), QUEUED_AGAIN);
+        assert_eq!(run.requests(), requests, "no node of the contact is asked");
+        run.post.set_mode(PostMode::Answers);
+        let reads = run.reads();
+
+        let report = run.resend().await;
+
+        assert_eq!(counts(&report), (1, 0, 0, 0), "{passed:?}");
+        assert_eq!(report.waiting_for_inbox(), 0);
+        assert_eq!(run.core(), AWAITING_RESEALED);
+        assert_eq!(run.reads(), reads + 1, "one look");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_second_copy_ends_only_after_the_mailbox_was_read_to_empty() {
+    let time = start();
+    let (mut alice, bob, node) = parties(&time).await;
+    let mut records = records_of(&mut alice);
+    let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
+    let ack = acknowledgement(&run, &bob, &mut records).await;
+    run.seal_again_with_the_node_down().await;
+    run.post.hold(vec![ack]);
+    run.pass(Duration::from_hours(1));
+    run.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
+    let requests = run.requests();
+
+    let report = run.resend().await;
+
+    assert_eq!(counts(&report), (0, 0, 0, 0));
+    assert_eq!((report.waiting_for_inbox(), report.to_send()), (1, 1));
+    assert_eq!(run.core(), QUEUED_AGAIN);
+    assert_eq!(run.requests(), requests, "no node of the contact is asked");
+    run.read_to_empty().await;
+    assert_eq!(run.state(), Some(DeliveryState::Acknowledged));
+}
+
+#[tokio::test]
+async fn with_an_empty_mailbox_a_refused_second_copy_ends_as_unreachable() {
     let time = start();
     let (alice, bob, node) = parties(&time).await;
     let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
     run.seal_again_with_the_node_down().await;
-    run.post.set_mode(PostMode::Refuses);
-    run.pass(rest_of_the_age().checked_sub(SECOND).unwrap());
-    let reads = run.reads();
+    run.pass(Duration::from_hours(1));
+    run.mesh.answer_intros([Err(IntroSendError::PutRefused)]);
+    let (attempts, reads) = (run.mesh.intro_attempts(), run.reads());
 
     let report = run.resend().await;
 
-    assert_eq!(counts(&report), (1, 0, 0, 0));
+    assert_eq!(counts(&report), (0, 0, 1, 0));
     assert_eq!(report.waiting_for_inbox(), 0);
-    assert_eq!(run.core(), AWAITING_RESEALED);
-    assert_eq!(run.reads(), reads);
+    assert_eq!(run.core(), Some(failed(FailureReason::Unreachable)));
+    assert_eq!(run.reads(), reads + 1, "one look");
+    assert_eq!(run.mesh.intro_attempts(), attempts + 1, "one try");
 }
 
 #[tokio::test]
@@ -164,32 +246,37 @@ async fn at_its_age_limit_a_copy_sealed_again_ends_as_expired_once_the_mailbox_i
 
 #[tokio::test]
 async fn a_new_text_goes_out_past_a_copy_that_waits_for_the_inbox() {
-    let time = start();
-    let (alice, bob, node) = parties(&time).await;
-    let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
-    run.seal_again_with_the_node_down().await;
-    run.pass(rest_of_the_age());
-    run.post.set_mode(PostMode::Refuses);
+    // Soon after the second seal, and at the age limit of the text.
+    for passed in [Duration::from_hours(1), rest_of_the_age()] {
+        let time = start();
+        let (alice, bob, node) = parties(&time).await;
+        let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
+        run.seal_again_with_the_node_down().await;
+        run.pass(passed);
+        run.post.set_mode(PostMode::Refuses);
+        let attempts = run.mesh.intro_attempts();
 
-    let sent = run
-        .messenger
-        .send(&mut run.inbox, &run.card, &run.network, b"later")
-        .await
-        .unwrap();
+        let sent = run
+            .messenger
+            .send(&mut run.inbox, &run.card, &run.network, b"later")
+            .await
+            .unwrap();
 
-    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
-    assert_eq!(run.core(), QUEUED_AGAIN, "the older copy was not sent");
-    run.mesh.answer_intros([refusal()]);
-    let queued = run
-        .messenger
-        .send(&mut run.inbox, &run.card, &run.network, b"queued")
-        .await
-        .unwrap();
-    assert!(matches!(queued.devices(), [(_, Delivery::Queued)]));
-    run.pass(Duration::from_hours(1));
-    let report = run.resend().await;
-    assert_eq!((report.sent(), report.waiting_for_inbox()), (1, 1));
-    assert_eq!(run.core(), QUEUED_AGAIN);
+        assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+        assert_eq!(run.mesh.intro_attempts(), attempts + 1, "the new text only");
+        assert_eq!(run.core(), QUEUED_AGAIN, "the older copy was not sent");
+        run.mesh.answer_intros([refusal()]);
+        let queued = run
+            .messenger
+            .send(&mut run.inbox, &run.card, &run.network, b"queued")
+            .await
+            .unwrap();
+        assert!(matches!(queued.devices(), [(_, Delivery::Queued)]));
+        run.pass(Duration::from_hours(1));
+        let report = run.resend().await;
+        assert_eq!((report.sent(), report.waiting_for_inbox()), (1, 1));
+        assert_eq!(run.core(), QUEUED_AGAIN);
+    }
 }
 
 #[tokio::test]

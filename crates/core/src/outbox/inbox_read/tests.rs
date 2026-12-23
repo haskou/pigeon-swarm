@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The table of the rule that the inbox comes first: which reads are a proof, which verdicts need
-//! one, and which queued copies need one at their age limit.
+//! one, and which queued copies need one before they are sent and at their age limit.
 
 use super::*;
 use crate::outbox::state::DropReason;
@@ -152,16 +152,23 @@ fn age(kind: CopyKind, now: u64, looked: Option<MailboxRead>, others: &[Option<u
 }
 
 #[test]
-fn only_a_copy_of_the_re_sealed_round_waits_for_the_inbox_at_its_age_limit() {
-    for (kind, unproven) in [
-        (CopyKind::Control, QueuedAge::Ends),
-        (CopyKind::Message(Round::First), QueuedAge::Ends),
-        (CopyKind::Message(Round::Reseal), QueuedAge::WaitsForInbox),
+fn only_a_copy_of_the_re_sealed_round_waits_for_the_inbox_before_and_at_its_age_limit() {
+    for (kind, below, at) in [
+        (CopyKind::Control, QueuedAge::Within, QueuedAge::Ends),
+        (
+            CopyKind::Message(Round::First),
+            QueuedAge::Within,
+            QueuedAge::Ends,
+        ),
+        (
+            CopyKind::Message(Round::Reseal),
+            QueuedAge::WaitsForInbox,
+            QueuedAge::WaitsForInbox,
+        ),
     ] {
-        for looked in [None, Some(EMPTY)] {
-            assert_eq!(age(kind, AGE_END - 1, looked, &[]), QueuedAge::Within);
-        }
-        assert_eq!(age(kind, AGE_END, None, &[]), unproven, "{kind:?}");
+        assert_eq!(age(kind, AGE_END - 1, None, &[]), below, "{kind:?}");
+        assert_eq!(age(kind, AGE_END - 1, Some(EMPTY), &[]), QueuedAge::Within);
+        assert_eq!(age(kind, AGE_END, None, &[]), at, "{kind:?}");
         assert_eq!(age(kind, AGE_END, Some(EMPTY), &[]), QueuedAge::Ends);
     }
 }
@@ -175,5 +182,36 @@ fn at_the_age_limit_every_other_mailbox_needs_an_empty_read_that_began_at_it_or_
         ([None, Some(AGE_END)], QueuedAge::WaitsForInbox),
     ] {
         assert_eq!(age(reseal, AGE_END, Some(EMPTY), &others), expected);
+    }
+}
+
+#[test]
+fn below_the_age_limit_every_other_mailbox_needs_a_recent_empty_read_since_the_first_copy_was_due()
+{
+    let reseal = CopyKind::Message(Round::Reseal);
+    let later = DUE_AT + LONGEST_DELAY + 100;
+    for (what, now, began, expected) in [
+        (
+            "one second before due",
+            DUE_AT,
+            DUE_AT - 1,
+            QueuedAge::WaitsForInbox,
+        ),
+        ("at due", DUE_AT, DUE_AT, QueuedAge::Within),
+        (
+            "at the longest delay",
+            later,
+            later - LONGEST_DELAY,
+            QueuedAge::Within,
+        ),
+        (
+            "one over the longest delay",
+            later,
+            later - LONGEST_DELAY - 1,
+            QueuedAge::WaitsForInbox,
+        ),
+    ] {
+        let read = [Some(began)];
+        assert_eq!(age(reseal, now, Some(EMPTY), &read), expected, "{what}");
     }
 }

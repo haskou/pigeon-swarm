@@ -45,7 +45,7 @@ fn confirming() -> Shell {
 fn each_dialog() -> Vec<(&'static str, Shell)> {
     let chat = after(open_with_two(), UserEvent::ChatPressed(account(1)));
     let details = after(open_with_two(), UserEvent::ContactPressed(account(1)));
-    vec![
+    let mut dialogs = vec![
         ("add", after(chat.clone(), UserEvent::AddPressed)),
         (
             "erase this chat",
@@ -59,10 +59,10 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("alias", after(details, UserEvent::AliasPressed)),
         ("retention", confirming()),
         ("use the new node", super::nodes::at_question()),
-    ]
-    .into_iter()
-    .chain(super::username::dialogs())
-    .collect()
+    ];
+    dialogs.extend(super::username::dialogs());
+    dialogs.extend(super::requests::each_question());
+    dialogs
 }
 
 #[test]

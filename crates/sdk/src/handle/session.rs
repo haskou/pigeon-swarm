@@ -190,6 +190,9 @@ where
                 size,
                 reply,
             } => self.message_requests(cursor, size, reply),
+            Command::MessageRequestTexts { account, reply } => {
+                self.message_request_texts(account, reply);
+            }
             Command::DeleteMessageRequest { account, reply } => {
                 self.delete_message_request(account, reply);
             }
@@ -298,6 +301,11 @@ where
             Command::ContactLocalName { account, reply } => {
                 self.contact_local_name(account, reply);
             }
+            Command::MarkConversationRead {
+                account,
+                place,
+                reply,
+            } => self.mark_conversation_read(account, place, reply),
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }

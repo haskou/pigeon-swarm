@@ -14,7 +14,7 @@ use super::{
     conversations::{ConversationListCursor, ConversationPage},
     delivery::Handed,
     error::HandleError,
-    history::{HistoryCursor, HistoryPage},
+    history::{HistoryCursor, HistoryPage, MessagePlace},
     interrupts::Care,
     limits::{
         ContactListPageSize, ConversationListPageSize, HistoryPageSize, MessageRequestPageSize,
@@ -42,8 +42,8 @@ use crate::{
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AddedContact, DeliveryState, HistoryRowId, MessageId, ResendReport, RotationRunReport,
-        RowDelivery, SendReport,
+        AcceptReport, AddedContact, DeliveryState, HistoryRowId, MessageId, MessageRequestTexts,
+        ResendReport, RotationRunReport, RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -123,7 +123,7 @@ commands! {
             network: NetworkId,
             text: OutgoingText,
         } -> SendReport,
-        Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> SendReport,
+        Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
         ConfirmSenders { target: MessagingTarget } -> AccountId,
         TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
         OwnProfile {} -> Option<OwnProfile>,
@@ -151,6 +151,7 @@ commands! {
             cursor: Option<MessageRequestCursor>,
             size: MessageRequestPageSize,
         } -> MessageRequestPage,
+        MessageRequestTexts { account: AccountId } -> MessageRequestTexts,
         DeleteMessageRequest { account: AccountId } -> (),
         DeleteAllMessageRequests {} -> DeletedMessageRequests,
         RefusesStrangers {} -> bool,
@@ -184,6 +185,7 @@ commands! {
             cursor: Option<HistoryCursor>,
             size: HistoryPageSize,
         } -> HistoryPage,
+        MarkConversationRead { account: AccountId, place: MessagePlace } -> (),
         DeleteConversation { account: AccountId } -> (),
         HistoryUsage { account: AccountId } -> HistoryUsage,
         SetHistoryRetention { retention: Option<RetentionSetting> } -> (),
@@ -246,6 +248,7 @@ impl Command {
             | Self::ContactList { .. }
             | Self::Conversations { .. }
             | Self::MessageRequests { .. }
+            | Self::MessageRequestTexts { .. }
             | Self::DeleteMessageRequest { .. }
             | Self::DeleteAllMessageRequests { .. }
             | Self::RefusesStrangers { .. }
@@ -270,6 +273,7 @@ impl Command {
             | Self::LastIntroError { .. }
             | Self::CloseReceiver { .. }
             | Self::HistoryPage { .. }
+            | Self::MarkConversationRead { .. }
             | Self::DeleteConversation { .. }
             | Self::HistoryUsage { .. }
             | Self::SetHistoryRetention { .. }

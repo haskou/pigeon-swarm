@@ -134,7 +134,7 @@ fn verify_in_the_details_computes_the_number_and_opens_the_form() {
         assert_eq!(
             moved(&mut shell, user(UserEvent::ComparePressed)),
             ShellEffect::LoadNumber {
-                op: op(0),
+                op: op(1),
                 account: key(1)
             }
         );
@@ -142,7 +142,7 @@ fn verify_in_the_details_computes_the_number_and_opens_the_form() {
             shell.main,
             Main::Contact(Details {
                 account: key(1),
-                number: Number::Loading(op(0)),
+                number: Number::Loading(op(1)),
                 check: Check::Typing,
                 ..Details::of(key(1))
             })
@@ -219,12 +219,12 @@ fn a_typed_number_is_compared_once() {
         assert_eq!(
             moved(&mut shell, event.clone()),
             ShellEffect::Verify {
-                op: op(0),
+                op: op(1),
                 account: key(1),
                 typed: typed("12345 67890")
             }
         );
-        assert_eq!(check_of(&shell), Check::Checking(op(0)));
+        assert_eq!(check_of(&shell), Check::Checking(op(1)));
         assert_eq!(refused(&mut shell, event), Refusal::Busy);
     }
 }
@@ -333,7 +333,9 @@ fn compare_with_nothing_to_compare_is_refused() {
 fn details_check(shell: &Shell) -> Check {
     match &shell.main {
         Main::Contact(details) => details.check,
-        other @ (Main::Home | Main::Conversation(_)) => panic!("no details in {other:?}"),
+        other @ (Main::Home | Main::Conversation(_) | Main::Requests(_)) => {
+            panic!("no details in {other:?}")
+        }
     }
 }
 

@@ -3,8 +3,9 @@
 //! message, no username and no account.
 
 use super::{
-    AccountHex, AccountKey, CardText, ContactName, Findable, GROUP_DIGITS, Me, MessageText,
-    NUMBER_GROUPS, PastedCard, RowKey, SafetyNumber, SearchText, TypedNumber,
+    AccountHex, AccountKey, CardText, ChatEvent, ContactName, Findable, GROUP_DIGITS, Me,
+    MessageText, NUMBER_GROUPS, PastedCard, RequestLine, RequestList, RequestTrust, RowKey,
+    SafetyNumber, SearchText, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::own_name;
 
@@ -57,6 +58,48 @@ fn the_debug_of_a_message_key_prints_no_byte() {
     let shown = format!("{:?}", RowKey::new([0xAB; 16]));
     assert!(!shown.contains("171"), "{shown}");
     assert!(!shown.to_lowercase().contains("ab"), "{shown}");
+}
+
+#[test]
+fn the_debug_of_a_request_prints_no_name_no_number_and_no_account() {
+    let line = RequestLine {
+        account: AccountKey::new([0xAB; 32]),
+        number: crate::port::doubles::account_number(PLANTED),
+        name: Some(ContactName::chosen(PLANTED.to_owned())),
+        first_seen_ms: 5,
+        trust: RequestTrust::NotCompared,
+    };
+    let list = RequestList {
+        rows: vec![line.clone()],
+        unreadable: 1,
+    };
+    for shown in [format!("{line:?}"), format!("{list:?}")] {
+        assert!(!shown.contains(PLANTED), "{shown}");
+        assert!(!shown.contains("171"), "{shown}");
+    }
+    let event = format!("{:?}", ChatEvent::RequestsChanged);
+    assert_eq!(event, "RequestsChanged");
+}
+
+#[test]
+fn a_request_is_the_same_one_by_its_account_and_the_time_it_was_seen() {
+    use crate::port::doubles::chat::request;
+    let first = request(1, Some("Marta"), 5);
+    assert!(first.same_request(&request(1, None, 5)));
+    assert!(!first.same_request(&request(1, Some("Marta"), 6)));
+    assert!(!first.same_request(&request(2, Some("Marta"), 5)));
+}
+
+#[test]
+fn each_stored_trust_is_one_trust_of_a_request() {
+    for (stored, trust) in [
+        (Trust::Verified, RequestTrust::Compared),
+        (Trust::NotVerified, RequestTrust::NotCompared),
+        (Trust::KeysChangedVerified, RequestTrust::KeysChanged),
+        (Trust::KeysChangedNotVerified, RequestTrust::KeysChanged),
+    ] {
+        assert_eq!(RequestTrust::of(stored), trust);
+    }
 }
 
 #[test]

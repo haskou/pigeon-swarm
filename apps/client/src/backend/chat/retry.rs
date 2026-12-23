@@ -3,9 +3,10 @@
 //! the tick that sends it again.
 //!
 //! - [`Due`] holds those contacts. The list of the library fills it when the
-//!   account opens and after each message that was read; a send marks its own
-//!   contact. A contact leaves it when the library says that nothing is left,
-//!   or when it is deleted. An error never takes one out.
+//!   account opens, after each message that was read and after an accept of a
+//!   message request; a send marks its own contact. A contact leaves it when
+//!   the library says that nothing is left, or when it is deleted. An error
+//!   never takes one out.
 //! - One pass tries one contact, in the order of the account bytes and never by
 //!   name or last message: that order would tell the node who matters. One
 //!   contact for each tick bounds what one unlock asks of a node; it does not

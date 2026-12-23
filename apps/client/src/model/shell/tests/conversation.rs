@@ -48,7 +48,9 @@ pub(super) fn chatting(mut shell: Shell, byte: u8, lines: HistorySlice) -> Shell
 pub(super) fn conversation(shell: &Shell) -> &Conversation {
     match &shell.main {
         Main::Conversation(conversation) => conversation,
-        Main::Home | Main::Contact(_) => panic!("no conversation is open: {:?}", shell.main),
+        Main::Home | Main::Contact(_) | Main::Requests(_) => {
+            panic!("no conversation is open: {:?}", shell.main)
+        }
     }
 }
 

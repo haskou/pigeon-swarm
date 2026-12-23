@@ -230,16 +230,17 @@ pub(in super::super) fn refuse_replayed_request(
     }
 }
 
-/// Refuses an established message of a request whose session rows hold more than the byte bound;
-/// an account with no head is not checked.
+/// Refuses an established message of a request whose session rows hold more than the byte bound,
+/// and says whether the account has an open request; one with no head is not checked.
 pub(in super::super) fn check_established_request_in(
     transaction: &Transaction<'_>,
     account: &AccountId,
-) -> Result<(), ReceiveError> {
+) -> Result<bool, ReceiveError> {
     if message_requests::head_in(transaction, account.as_bytes())?.is_none() {
-        return Ok(());
+        return Ok(false);
     }
-    check_session_bytes_in(transaction, account)
+    check_session_bytes_in(transaction, account)?;
+    Ok(true)
 }
 
 /// The one check of the session bytes of an account, whichever commit asks.

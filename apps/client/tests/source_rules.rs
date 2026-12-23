@@ -580,12 +580,20 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
     );
     let found = offenders(&sources, |source| source.code.contains("ContactCard::new("));
     assert!(found.is_empty(), "a contact card is made in {found:?}");
-    for call in [".accept(", ".send(&"] {
-        let found = offenders(&sources, |source| {
-            source.path.starts_with("backend/chat") && squeezed(&source.code).contains(call)
-        });
-        assert!(found.is_empty(), "{call} is called in {found:?}");
-    }
+    let found = offenders(&sources, |source| {
+        source.path.starts_with("backend/chat") && squeezed(&source.code).contains(".send(&")
+    });
+    assert!(found.is_empty(), ".send(& is called in {found:?}");
+    // A message request is accepted in one file, which reads the state of its sender first.
+    let found = offenders(&sources, accepts_out_of_place);
+    assert!(found.is_empty(), ".accept( is called in {found:?}");
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.path == REQUEST_ACCEPTER
+                && squeezed(&source.code).contains(".accept(")),
+        ".accept( is not in {REQUEST_ACCEPTER}"
+    );
     for call in ["handle.send(", ".resend_queued("] {
         let found = offenders(&sources, |source| {
             squeezed(&source.code).contains(call) && source.path != talk
@@ -628,6 +636,46 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
     // The cards the contacts issued are kept by the add flow alone.
     let found = offenders(&sources, keeps_a_card_out_of_place);
     assert!(found.is_empty(), "a card is kept in {found:?}");
+}
+
+/// The message requests, the one place of the backend that accepts one.
+const REQUEST_ACCEPTER: &str = "backend/chat/requests.rs";
+
+/// `true` when `source` is a backend file of the chats that accepts a message
+/// request and is not the one that may.
+fn accepts_out_of_place(source: &Source) -> bool {
+    source.path.starts_with("backend/chat")
+        && squeezed(&source.code).contains(".accept(")
+        && source.path != REQUEST_ACCEPTER
+}
+
+#[test]
+fn a_request_accepted_in_a_second_file_is_found_and_the_one_home_is_not() {
+    // The control of the rule above: the same call in any other file is an offender.
+    let source = |path: &str, code: &str| Source {
+        path: path.to_owned(),
+        text: code.to_owned(),
+        code: code.to_owned(),
+    };
+    let planted = "session.handle.message_requests().accept(&target, None, now).await";
+    for path in [
+        "backend/chat.rs",
+        "backend/chat/talk.rs",
+        "backend/chat/inbox.rs",
+        "backend/chat/requests/tests.rs",
+        "backend/chat/requests/accept.rs",
+    ] {
+        assert!(accepts_out_of_place(&source(path, planted)), "{path}");
+        assert!(
+            accepts_out_of_place(&source(path, "requests\n    . accept (&target)")),
+            "{path}"
+        );
+        assert!(!accepts_out_of_place(&source(
+            path,
+            "requests.delete(&target)"
+        )));
+    }
+    assert!(!accepts_out_of_place(&source(REQUEST_ACCEPTER, planted)));
 }
 
 /// The add flow, which keeps the cards the contacts issued.

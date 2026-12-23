@@ -13,7 +13,10 @@ use pigeon_core::{
 use pigeon_crypto::{account::AccountId, session::peer::SessionPeer};
 use pigeon_store::sessions::SessionRows;
 
-use super::{Failure, ProfileInbox, ReceiveError, contention, store::check_established_request_in};
+use super::{
+    Failure, ProfileInbox, ReceiveError, contention,
+    store::{check_established_request_in, keep_request_text_in},
+};
 use crate::profile::{
     SpentListFetch,
     sessions::seen_verdict::{SeenText, SeenVerdict, seen_verdict_in},
@@ -27,6 +30,9 @@ pub(super) struct Established {
     pub(super) standing: Option<ConfirmedSender<SpentListFetch>>,
     /// What the seen ids of the sender say of the id and the sender time of its text.
     pub(super) verdict: SeenVerdict,
+    /// Whether the message brought a new text to an open message request: it was kept with the
+    /// request or was over its bound, and is not handed out.
+    pub(super) request: bool,
 }
 
 /// The blob an open is given, the queue it came from and whether the message of a contact waits
@@ -68,7 +74,8 @@ impl ProfileInbox<'_> {
     /// `shown_by` on the id and the sender time of the text (`seen_verdict.rs`), inside the
     /// transaction of the ratchet step and after the message opened. A hit or a refusal commits
     /// the step unchanged and is returned, never acted on here; a stored record that does not
-    /// read back rolls the step back.
+    /// read back rolls the step back. A new text of an open message request is kept with the
+    /// request in that transaction (`store/request_text.rs`).
     pub(super) fn open_established_checking(
         &self,
         inbox: &Inbox,
@@ -78,7 +85,7 @@ impl ProfileInbox<'_> {
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
         shown_by: Option<&AccountId>,
     ) -> Result<Established, Failure> {
-        let (outcome, verdict) = self
+        let (outcome, verdict, request) = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
                 in_transaction()?;
@@ -89,18 +96,32 @@ impl ProfileInbox<'_> {
                     &mut SessionRows::new(transaction),
                     arrival.source,
                 )?;
-                if let Some(account) = shown_by {
-                    check_established_request_in(transaction, account)?;
-                }
+                let open_request = match shown_by {
+                    Some(account) => check_established_request_in(transaction, account)?,
+                    None => false,
+                };
+                let mut request = false;
                 let verdict = match (shown_by, outcome.message_id(), outcome.sender_time_ms()) {
                     (Some(account), Some(id), Some(sender_time_ms)) => {
+                        let now_ms = self.profile.verdict_clock_ms()?;
                         let text = SeenText {
                             account,
                             id,
                             sender_time_ms,
-                            now_ms: self.profile.verdict_clock_ms()?,
+                            now_ms,
                         };
-                        seen_verdict_in(transaction, &text)?
+                        let verdict = seen_verdict_in(transaction, &text)?;
+                        if open_request {
+                            let sender = sender.device();
+                            request = keep_request_text_in(
+                                transaction,
+                                sender,
+                                &outcome,
+                                &verdict,
+                                now_ms,
+                            )?;
+                        }
+                        verdict
                     }
                     _ => SeenVerdict::Unseen,
                 };
@@ -112,7 +133,7 @@ impl ProfileInbox<'_> {
                 {
                     return Err(ReceiveError::ContactListDue);
                 }
-                Ok((outcome, verdict))
+                Ok((outcome, verdict, request))
             })
             .map_err(|error| match error {
                 ReceiveError::ContactListDue => Failure::ListDue(*sender.device().account_id()),
@@ -123,6 +144,7 @@ impl ProfileInbox<'_> {
             outcome,
             standing,
             verdict,
+            request,
         })
     }
 }

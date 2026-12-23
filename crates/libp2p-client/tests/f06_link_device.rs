@@ -83,7 +83,7 @@ use pigeon_platform::{
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, LinkingCode, Messenger, NodeRoles, Profile,
-    PublishRequest,
+    PublishRequest, Receiver,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     linking::{
         LinkingState, NewDeviceLinking, NodeAddresses, ReplyEvent, ReplyOutcome, StepFour, WaitEnd,
@@ -92,7 +92,7 @@ use pigeon_sdk::{
     linking_code::CheckCode,
     messenger::Delivery,
     new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
-    port::DirectoryConnector,
+    port::{DirectoryConnector, IntroNode, OwnMailboxNode},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
@@ -671,7 +671,7 @@ impl Flow {
             &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Intro)],
             "no grant exists yet: both devices get the first message through their intro queues"
         );
-        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT);
+        assert_reads(&new_device.profile, &mut new_inbox, TO_ACCOUNT).await;
         assert!(
             new_device
                 .profile
@@ -680,7 +680,7 @@ impl Flow {
                 .is_some(),
             "the sender is stored as a contact of the new device"
         );
-        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
+        assert_reads(&existing.profile, &mut existing_inbox, TO_ACCOUNT).await;
         // On a 0x01 record: kept after one fetch of the contact's list.
         assert_eq!(grant_count(new_device), carried + 1, "the grant is kept");
 
@@ -690,7 +690,7 @@ impl Flow {
             .await
             .unwrap();
         assert_eq!(
-            accepted.devices(),
+            accepted.reply().unwrap().devices(),
             &[(sdk_id(1), Delivery::Put)],
             "the device holds the grant the contact's first message carried, so it writes by Put"
         );
@@ -712,8 +712,8 @@ impl Flow {
             &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Put)],
             "the device that granted its mailbox is written to by Put, the other by its intro queue"
         );
-        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
-        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT_AGAIN);
+        assert_reads(&new_device.profile, &mut new_inbox, TO_ACCOUNT_AGAIN).await;
+        assert_reads(&existing.profile, &mut existing_inbox, TO_ACCOUNT_AGAIN).await;
         // The grant of the second message replaces the first: one per sender and network.
         assert_eq!(
             grant_count(new_device),
@@ -727,7 +727,7 @@ impl Flow {
             .await
             .unwrap();
         assert_eq!(answer.devices(), &[(sdk_id(1), Delivery::Put)]);
-        assert_eq!(text_of(&mut contact_inbox).await, TO_CONTACT);
+        assert_reads(&contact.profile, &mut contact_inbox, TO_CONTACT).await;
     }
 
     /// Step 7, the restart: the caller has dropped every handle on the new
@@ -848,8 +848,17 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     flow.restarted_cli_receives(&new_device_path).await;
 }
 
-/// The next message `inbox` yields, its sender confirmed or not, skipping
-/// control messages.
+/// Waits until `inbox`, the receiver of `profile`, yields a text message and compares it with
+/// `text`.
+async fn assert_reads<N: OwnMailboxNode, I: IntroNode>(
+    profile: &Profile,
+    inbox: &mut Receiver<'_, N, I>,
+    text: &[u8],
+) {
+    assert_eq!(text_of(profile, inbox).await, text);
+}
+
+/// How many grants `device` holds.
 fn grant_count(device: &Device) -> usize {
     device.profile.received_grants_for_test().unwrap().len()
 }

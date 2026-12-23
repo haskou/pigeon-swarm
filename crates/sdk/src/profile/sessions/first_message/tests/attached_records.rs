@@ -8,7 +8,6 @@ use pigeon_crypto::error::RecordError;
 
 use super::*;
 use crate::error::{CoreCause, RecordCause};
-use crate::profile::Received;
 use crate::test_broken_records::{BOTH_PARTS, device_list_with_broken, identity_doc_with_broken};
 
 /// Signs with the account keys of `alice`.
@@ -62,7 +61,7 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
     bob
 }
 
-fn assert_refused_as_a_bad_signature(result: Result<Received, ReceiveError>) {
+fn assert_refused_as_a_bad_signature(result: Result<Read, ReceiveError>) {
     assert!(
         matches!(
             result,
@@ -84,7 +83,7 @@ fn an_older_attached_identity_doc_with_valid_signatures_binds_to_the_held_holder
     let plaintext = bob
         .profile
         .inbox(clock())
-        .open(&bob.device.account, &first)
+        .read(&bob.device.account, &first)
         .unwrap();
 
     assert_eq!(plaintext.as_slice(), b"from a stale doc");
@@ -100,7 +99,7 @@ fn an_older_attached_identity_doc_with_a_flipped_signature_is_refused_and_stores
         let published = bob.published_ids();
         let first = bob.first_message_from(&alice, 0, b"from a forged doc");
 
-        let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+        let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
         assert_refused_as_a_bad_signature(refused);
         assert_eq!(sorted(bob.held_ids()), sorted(published));
@@ -127,7 +126,7 @@ fn an_older_attached_device_list_that_teaches_nothing_is_not_verified_and_the_he
         let plaintext = bob
             .profile
             .inbox(clock())
-            .open(&bob.device.account, &first)
+            .read(&bob.device.account, &first)
             .unwrap();
 
         // The older list lists nothing the contact has not seen revoked: the
@@ -213,7 +212,7 @@ fn an_older_attached_device_list_that_teaches_with_a_flipped_signature_is_refuse
         let published = bob.published_ids();
         let first = bob.first_message_from(&alice, 0, b"from a forged list");
 
-        let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+        let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
         assert_refused_as_a_bad_signature(refused);
         assert_eq!(sorted(bob.held_ids()), sorted(published));
@@ -246,7 +245,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
     let mut inbox = bob.profile.inbox(clock());
     let forked = bob.first_message_from(&alice, 0, b"from a fork");
 
-    let refused = inbox.open(&bob.device.account, &forked);
+    let refused = inbox.read(&bob.device.account, &forked);
 
     assert!(
         matches!(
@@ -267,7 +266,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
     let carol = sender("carol");
     let fine = bob.first_message_from(&carol, 1, b"from carol");
     assert_eq!(
-        inbox.open(&bob.device.account, &fine).unwrap().as_slice(),
+        inbox.read(&bob.device.account, &fine).unwrap().as_slice(),
         b"from carol"
     );
 }
@@ -303,7 +302,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_message_finds_no_holder
     let published = bob.published_ids();
     let first = bob.first_message_from(&alice, 0, b"from a revoked device");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(matches!(refused, Err(ReceiveError::NoActiveHolder)));
     assert!(
@@ -344,7 +343,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_binding_is_refused() {
     let published = bob.published_ids();
     let first = bob.first_message_from(&alice, 0, b"from a key that does not hold the id");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(matches!(
         refused,
@@ -377,7 +376,7 @@ fn an_attached_forged_identity_doc_does_not_stop_its_list_when_the_contact_is_he
         let published = bob.published_ids();
         let first = bob.first_message_from(&alice, 0, b"from a forged doc");
 
-        let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+        let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
         assert_refused_as_a_bad_signature(refused);
         assert!(
@@ -465,7 +464,7 @@ fn a_conflicting_attached_doc_marks_the_contact() {
     let published = bob.published_ids();
     let first = bob.first_message_from(&alice, 0, b"from a changed identity");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(refused.is_err());
     assert!(changed(&bob, &alice));
@@ -484,7 +483,7 @@ fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
     alice.device.doc_bytes = conflicting_doc_of(&alice);
     let first = bob.first_message_from(&alice, 0, b"from a changed identity");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(
         matches!(
@@ -515,7 +514,7 @@ fn a_conflicting_attached_doc_beside_a_list_that_teaches_is_marked_with_the_revo
     alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
     let first = bob.first_message_from(&alice, 0, b"from a changed identity");
 
-    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+    let refused = bob.profile.inbox(clock()).read(&bob.device.account, &first);
 
     assert!(refused.is_err());
     assert!(second_is_revoked_in(
@@ -536,7 +535,7 @@ fn a_sealed_again_first_message_whose_list_revokes_a_device_is_not_shown_and_sto
     let first = alice.seal_with_id(&mut bob.conversation(&alice, 0), b"hello", &id);
     let mut inbox = bob.profile.inbox(clock());
     assert_eq!(
-        inbox.open(&bob.device.account, &first).unwrap().as_slice(),
+        inbox.read(&bob.device.account, &first).unwrap().as_slice(),
         b"hello"
     );
     assert!(!second_is_revoked_in(
@@ -547,7 +546,7 @@ fn a_sealed_again_first_message_whose_list_revokes_a_device_is_not_shown_and_sto
     alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION + 1, &second, true);
     let again = alice.seal_with_id(&mut bob.conversation(&alice, 1), b"hello", &id);
 
-    let opened = inbox.open(&bob.device.account, &again);
+    let opened = inbox.read(&bob.device.account, &again);
 
     assert!(matches!(opened, Err(ReceiveError::AlreadyShown)));
     assert!(

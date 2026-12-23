@@ -30,6 +30,7 @@ mod open;
 mod own_node;
 mod profile;
 mod removal;
+mod requests;
 mod retry;
 mod session;
 mod space;
@@ -51,19 +52,20 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use super::settings::LibrarySettings;
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
-    ContactPage, ContactsCursor, ContactsPort, DeleteFault, FindFault, Found, HistoryFault,
-    HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
-    NumberFault, PasteFault, PastedCard, PortFuture, RowKey, SafetyNumber, SearchText, SendFault,
-    SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told,
-    Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
+    ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault, FindFault, Found,
+    HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
+    MessageText, NumberFault, PasteFault, PastedCard, PortFuture, RequestDeleteFault, RequestKey,
+    RequestList, RequestsPort, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
+    SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
-use thread::{ChatCommand, OwnCommand};
+use thread::{ChatCommand, OwnCommand, RequestsCommand};
 
 /// The name of the chat runtime thread.
 const THREAD_NAME: &str = "pigeon-chat";
@@ -381,6 +383,36 @@ impl ContactsPort for SdkChatBackend {
         self.ask(
             |reply| ChatCommand::RefreshContactProfile(account, reply),
             Err(ProfileFault::Closed),
+        )
+    }
+}
+
+impl RequestsPort for SdkChatBackend {
+    fn requests(&self) -> PortFuture<Result<RequestList, ListFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::List(reply)),
+            Err(ListFault::Closed),
+        )
+    }
+
+    fn accept_request(&self, request: RequestKey) -> PortFuture<Result<Accepted, AcceptFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::Accept(request, reply)),
+            Err(AcceptFault::Closed),
+        )
+    }
+
+    fn delete_request(&self, request: RequestKey) -> PortFuture<Result<(), RequestDeleteFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::Delete(request, reply)),
+            Err(RequestDeleteFault::Closed),
+        )
+    }
+
+    fn delete_all_requests(&self) -> PortFuture<Result<usize, RequestDeleteFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::DeleteAll(reply)),
+            Err(RequestDeleteFault::Closed),
         )
     }
 }

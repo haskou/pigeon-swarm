@@ -10,15 +10,16 @@ use pigeon_core::history::retention::RetentionSetting;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    DeliveryState, InboxOutcome, MessageId, NoticeAnswer, ResendReport,
+    DeliveryState, InboxOutcome, MessageId, MessageRequestText, MessageRequestTexts, NoticeAnswer,
+    ResendReport,
     error::SdkError,
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
         ConversationListCursor, ConversationListPageSize, ConversationPage, ConversationRow,
         DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
-        LinkingCodeText, LocalContactName, MessageRequestCursor, MessageRequestPage,
+        LinkingCodeText, LocalContactName, MessagePlace, MessageRequestCursor, MessageRequestPage,
         MessageRequestPageSize, MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange,
-        OwnDeviceChangeId, PaperSeedCheck, PreviewLength, TypedSafetyNumber,
+        OwnDeviceChangeId, PaperSeedCheck, PreviewLength, ToSendPage, ToSendRow, TypedSafetyNumber,
         TypedSafetyNumberError, TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
@@ -171,6 +172,13 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
 }
 
 #[test]
+fn the_place_of_a_message_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(MessagePlace: Debug));
+    assert!(!implements!(MessagePlace: Serialize));
+    assert!(!implements!(MessagePlace: DeserializeOwned));
+}
+
+#[test]
 fn the_history_usage_is_public_data_with_debug_and_no_serde() {
     assert!(implements!(HistoryUsage: Debug));
     assert!(!implements!(HistoryUsage: Serialize));
@@ -208,6 +216,34 @@ fn a_message_request_page_and_row_are_not_debug_display_clone_or_serde() {
     assert!(!implements!(MessageRequestRow: Clone));
     assert!(!implements!(MessageRequestRow: Serialize));
     assert!(!implements!(MessageRequestRow: DeserializeOwned));
+}
+
+#[test]
+fn the_texts_of_a_message_request_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(MessageRequestTexts: Debug));
+    assert!(!implements!(MessageRequestTexts: Display));
+    assert!(!implements!(MessageRequestTexts: Clone));
+    assert!(!implements!(MessageRequestTexts: Serialize));
+    assert!(!implements!(MessageRequestTexts: DeserializeOwned));
+    assert!(!implements!(MessageRequestText: Debug));
+    assert!(!implements!(MessageRequestText: Display));
+    assert!(!implements!(MessageRequestText: Clone));
+    assert!(!implements!(MessageRequestText: Serialize));
+    assert!(!implements!(MessageRequestText: DeserializeOwned));
+}
+
+#[test]
+fn a_page_and_a_row_of_the_contacts_to_send_to_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ToSendPage: Debug));
+    assert!(!implements!(ToSendPage: Display));
+    assert!(!implements!(ToSendPage: Clone));
+    assert!(!implements!(ToSendPage: Serialize));
+    assert!(!implements!(ToSendPage: DeserializeOwned));
+    assert!(!implements!(ToSendRow: Debug));
+    assert!(!implements!(ToSendRow: Display));
+    assert!(!implements!(ToSendRow: Clone));
+    assert!(!implements!(ToSendRow: Serialize));
+    assert!(!implements!(ToSendRow: DeserializeOwned));
 }
 
 #[test]

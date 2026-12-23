@@ -45,11 +45,12 @@ use std::time::{Duration, Instant, SystemTime};
 use pigeon_client::backend::Backends;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, stored_node};
 use pigeon_client::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, ChatEvent, ChatPage, ContactsPort, DeleteFault,
-    Delivery, Direction, FindFault, Findable, Found, HistoryPort, LinkState, ListFault,
-    LocalNameText, MessageText, NodeAnswer, NumberFault, PasteFault, PastedCard, Route, RowKey,
-    SearchText, SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests,
-    TalkPort, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, ChatEvent, ChatPage,
+    ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable, Found, HistoryPort,
+    LinkState, ListFault, LocalNameText, MessageText, NodeAnswer, NumberFault, PasteFault,
+    PastedCard, RequestDeleteFault, RequestTrust, RequestsPort, Route, RowKey, SearchText,
+    SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told,
+    Trust, TypedNumber,
 };
 use pigeon_client::port::devices::DeviceState;
 use pigeon_client::port::first_run::{
@@ -68,6 +69,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::key_files::{read_settings_file, update_settings_file};
 use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::handle::{FullHandle, HandleSuffix};
+use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_sdk::node_address::{ThirdPartyAddresses, TypedNodes};
 use pigeon_sdk::port::DirectoryConnector as _;
@@ -98,6 +100,7 @@ use support::switch::Switch;
 use support::{
     PASSWORD, add_by_card, block_on, block_on_for, card_of, create, folder, fresh_username,
     node_address, open_and_name, opened, opened_with_seed, start, use_node, wait_for_message,
+    wait_for_requests,
 };
 
 /// Drops `backends` and gives how long the drop took.
@@ -1431,7 +1434,9 @@ fn read_after_a_cut(dir: &Path, node: &str) -> Result<Vec<Option<String>>, Box<d
                 InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
                     Some(String::from_utf8(text.to_vec())?)
                 }
-                InboxOutcome::Control | InboxOutcome::Linking(_) => None,
+                InboxOutcome::MessageRequest { .. }
+                | InboxOutcome::Control
+                | InboxOutcome::Linking(_) => None,
             });
         }
         Ok(given)
@@ -1774,6 +1779,200 @@ fn a_username_refused_by_a_node_closed_to_new_accounts_says_so_and_not_the_clock
         panic!("what is held was not read");
     };
     assert!(held.is_none_or(|held| !held.is_published()));
+}
+
+/// `backends` finds `name`, adds the account and writes `text` to it; its key.
+fn write_by_name(backends: &Backends, name: &str, text: &str) -> AccountKey {
+    let key = add_by_name(backends, name);
+    write_to(backends, key, text);
+    key
+}
+
+/// `backends` sends `text` to `to`.
+fn write_to(backends: &Backends, to: AccountKey, text: &str) {
+    let sent = block_on(backends.chat.send(to, MessageText::new(text.to_owned())));
+    assert!(sent.is_ok(), "{sent:?}");
+}
+
+/// The number of the account in `dir`, computed by the library from the closed
+/// profile.
+fn own_number(dir: &Path) -> String {
+    let Ok(OpenedAccount::Confirmed(profile)) = OpenedAccount::open_in(
+        &dir.join(PROFILE_DATABASE_FILE),
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+        None,
+    ) else {
+        panic!("the closed profile did not open")
+    };
+    let Ok(account) = profile.device_account() else {
+        panic!("the device has no account")
+    };
+    let Ok(id) = account.account_id() else {
+        panic!("the account has no id")
+    };
+    CheckCode::of(&id).to_display_text()
+}
+
+/// How long a test waits for a first message to become a request.
+const REQUEST_WAIT: Duration = Duration::from_secs(90);
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_first_message_is_a_request_that_opens_nothing_until_it_is_accepted() {
+    let log = install(Installed::Everything);
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, ADA);
+    let (dir_b, bruno, bruno_name) = opened(&node, BRUNO);
+    let ada_key = write_by_name(&bruno, &ada_name, MESSAGE);
+
+    let requests = wait_for_requests(&ada, 1, REQUEST_WAIT);
+    let bruno_key = requests[0].account;
+    assert_eq!(requests[0].trust, RequestTrust::NotCompared);
+    assert!(requests[0].first_seen_ms > 0);
+
+    // A request is no contact, and its key opens no chat and sends nothing.
+    assert_eq!(listed(&ada), []);
+    let page = block_on(ada.chat.page(bruno_key, None));
+    assert!(page.is_err(), "{page:?}");
+    let sent = block_on(ada.chat.send(bruno_key, MessageText::new(REPLY.to_owned())));
+    assert!(sent.is_err(), "{sent:?}");
+    assert_eq!(
+        block_on(ada.chat.delete_contact(bruno_key)),
+        Err(DeleteFault::NotAContact)
+    );
+
+    // Its number is compared as the number of a contact is, and the result is the same after
+    // the account was closed and opened again.
+    let number = block_on(ada.chat.safety_number(bruno_key)).expect("the number is computed");
+    assert_eq!(
+        block_on(bruno.chat.safety_number(ada_key)),
+        Ok(number.clone())
+    );
+    let typed = TypedNumber::new(number.groups().join(" "));
+    assert_eq!(
+        block_on(ada.chat.verify(bruno_key, &typed)),
+        Ok(Trust::Verified)
+    );
+    block_on(ada.chat.lock());
+    assert_eq!(block_on(ada.chat.requests()), Err(ListFault::Closed));
+    let report = opened_on(&ada, &node);
+    assert_eq!(report.contacts.rows, []);
+    let requests = wait_for_requests(&ada, 1, REQUEST_WAIT);
+    assert_eq!(requests[0].account, bruno_key);
+    assert_eq!(requests[0].trust, RequestTrust::Compared);
+
+    // The accept: the account is a contact and no request, its message is in the chat, and Ada
+    // can write to Bruno.
+    assert_eq!(
+        block_on(ada.chat.accept_request(requests[0].key())),
+        Ok(Accepted::default())
+    );
+    assert_eq!(
+        history(&ada, bruno_key),
+        [(Direction::Received, MESSAGE.to_owned())]
+    );
+    assert_eq!(
+        block_on(ada.chat.accept_request(requests[0].key())),
+        Err(AcceptFault::Gone)
+    );
+    assert_eq!(wait_for_requests(&ada, 0, REQUEST_WAIT), []);
+    assert_eq!(listed_trust(&ada, bruno_key), Some(Trust::Verified));
+    write_to(&ada, bruno_key, REPLY);
+    wait_for_message(&bruno, ada_key, REQUEST_WAIT);
+    assert_eq!(
+        history(&bruno, ada_key),
+        [
+            (Direction::Sent, MESSAGE.to_owned()),
+            (Direction::Received, REPLY.to_owned()),
+        ]
+    );
+
+    // The number of the row is the one Bruno's own account has.
+    let shown = requests[0].number.text().to_owned();
+    drop(bruno);
+    drop(ada);
+    assert_eq!(shown, own_number(dir_b.path()));
+    let planted = [
+        MESSAGE,
+        REPLY,
+        ADA,
+        BRUNO,
+        ada_name.as_str(),
+        bruno_name.as_str(),
+        shown.as_str(),
+    ];
+    assert_eq!(leaks(&log.text(), &planted), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_deleted_request_is_gone_for_good_and_the_person_can_write_again() {
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let ada_key = write_by_name(&bruno, &ada_name, "first of bruno");
+    let bruno_first = wait_for_requests(&ada, 1, REQUEST_WAIT)[0].key();
+    let bruno_key = bruno_first.account;
+    write_by_name(&cy, &ada_name, "first of cy");
+    let both = wait_for_requests(&ada, 2, REQUEST_WAIT);
+    let cy_key = both
+        .iter()
+        .map(|row| row.account)
+        .find(|account| *account != bruno_key)
+        .expect("two accounts wrote");
+
+    // One goes and the other stays; there is nothing left of the first to delete.
+    assert_eq!(block_on(ada.chat.delete_request(bruno_first)), Ok(()));
+    let left = wait_for_requests(&ada, 1, REQUEST_WAIT);
+    assert_eq!(left[0].account, cy_key);
+    assert_eq!(
+        block_on(ada.chat.delete_request(bruno_first)),
+        Err(RequestDeleteFault::NotARequest)
+    );
+    assert_eq!(block_on(ada.chat.delete_all_requests()), Ok(0));
+    assert_eq!(wait_for_requests(&ada, 0, REQUEST_WAIT), []);
+
+    // A call on the requests ends the quiet read of the inbox: a few in a row do not each wait
+    // for the end of a read of two seconds.
+    let asked = Instant::now();
+    for _ in 0..6 {
+        assert!(block_on(ada.chat.requests()).is_ok());
+    }
+    assert!(asked.elapsed() < Duration::from_secs(5));
+
+    // Still gone after the account was closed and opened again; no contact was made.
+    block_on(ada.chat.lock());
+    let report = opened_on(&ada, &node);
+    assert_eq!(report.contacts.rows, []);
+    assert_eq!(
+        block_on(ada.chat.requests()).map(|list| list.rows.len()),
+        Ok(0)
+    );
+
+    // Bruno writes again on a new session, which removing Ada and adding her again starts: a new
+    // request, seen later than the one that was deleted. A message on the old session makes
+    // none, because the deletion removed that session here (`Handle::delete_message_request`).
+    assert_eq!(block_on(bruno.chat.delete_contact(ada_key)), Ok(()));
+    write_by_name(&bruno, &ada_name, "second of bruno");
+    let again = wait_for_requests(&ada, 1, REQUEST_WAIT);
+    assert_eq!(again[0].account, bruno_key);
+    assert!(again[0].first_seen_ms > bruno_first.first_seen_ms);
+
+    // What the person was asked about the first request never touches the new one.
+    assert_eq!(
+        block_on(ada.chat.accept_request(bruno_first)),
+        Err(AcceptFault::Gone)
+    );
+    assert_eq!(
+        block_on(ada.chat.delete_request(bruno_first)),
+        Err(RequestDeleteFault::NotARequest)
+    );
+    assert_eq!(wait_for_requests(&ada, 1, REQUEST_WAIT), again);
+    assert_eq!(listed(&ada), []);
+    // The control: asked about the new one, it is deleted.
+    assert_eq!(block_on(ada.chat.delete_request(again[0].key())), Ok(()));
 }
 
 #[test]

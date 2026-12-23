@@ -259,6 +259,7 @@ fn hostile_rules(account_id: [u8; 32], identity_doc: Vec<u8>, device_list: Vec<u
 
 /// A person's messenger, the one receiver of its mailbox and its card.
 struct Device<'profile> {
+    profile: &'profile Profile,
     messenger: Messenger<'profile, Libp2pConnector>,
     inbox: Receiver<
         'profile,
@@ -279,6 +280,7 @@ impl<'profile> Device<'profile> {
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {
+            profile: &person.profile,
             messenger,
             inbox,
             card,
@@ -306,7 +308,8 @@ impl<'profile> Device<'profile> {
     }
 
     async fn next_message(&mut self) -> Vec<u8> {
-        message(self.next_within(WAIT).await.unwrap()).to_vec()
+        let outcome = self.next_within(WAIT).await.unwrap();
+        message(self.profile, outcome).to_vec()
     }
 
     /// Waits until a control message (a grant-only message) was read.
@@ -452,6 +455,8 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
         .messenger
         .accept(&mut bob_device.inbox, &alice_device.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     assert!(accepted.taken_for_every_device());
     alice_device.next_control().await;
@@ -578,6 +583,8 @@ async fn a_request_of_a_changed_account_is_accepted_only_after_its_number_was_re
         .messenger
         .accept(&mut alice_device.inbox, &bob_device.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
 
     assert!(accepted.taken_for_every_device() && !accepted.identity_changed());

@@ -19,6 +19,7 @@
 //!   session holds the card of the contacts it added from a pasted card and
 //!   writes to those at their card; any other contact is written to through
 //!   the introduction queue (see `route_of`).
+//! - The walk over the pages serves the list of message requests too.
 
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
 use pigeon_sdk::{
@@ -38,11 +39,14 @@ use crate::port::chat::{
 /// read their list at the next tick.
 pub(super) const RESTARTS: usize = 3;
 
-/// Rows read, the count of unreadable contacts of the list, and where the next
+/// Rows read, the count of unreadable entries of the list, and where the next
 /// page starts, as the cursor `C` of the page source says.
 pub(super) struct Pages<C, R = ContactLine> {
+    /// The rows, in the order of the list.
     pub(super) rows: Vec<R>,
+    /// How many entries of the whole list cannot be read.
     pub(super) unreadable: usize,
+    /// Where the next page starts; `None` at the end of the list.
     pub(super) next: Option<C>,
 }
 

@@ -170,9 +170,10 @@ enum Take {
 fn linking_event(outcome: &InboxOutcome) -> Option<ReplyEvent> {
     match outcome {
         InboxOutcome::Linking(event) => Some(*event),
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Control => {
-            None
-        }
+        InboxOutcome::Message(..)
+        | InboxOutcome::UnconfirmedMessage(_)
+        | InboxOutcome::MessageRequest { .. }
+        | InboxOutcome::Control => None,
     }
 }
 

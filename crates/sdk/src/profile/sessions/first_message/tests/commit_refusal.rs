@@ -82,7 +82,7 @@ fn another_handle_spends_before_the_commit(bob: &Receiver, spender: &Sender) -> 
         if !std::mem::replace(&mut fired, true) {
             other
                 .inbox(clock())
-                .open(&other_account, &from_spender)
+                .read(&other_account, &from_spender)
                 .unwrap();
         }
     })
@@ -143,7 +143,7 @@ fn a_revocation_learned_by_a_message_whose_commit_is_refused_is_stored() {
     let from_second = bob.first_message_from(&second, 1, b"starts a session");
     bob.profile
         .inbox(clock())
-        .open(&bob.device.account, &from_second)
+        .read(&bob.device.account, &from_second)
         .unwrap();
     let _spend = another_handle_spends_before_the_commit(&bob, &second);
     let mut inbox = bob.profile.inbox(clock());
@@ -153,7 +153,7 @@ fn a_revocation_learned_by_a_message_whose_commit_is_refused_is_stored() {
         "the second device has a session row before its key is revoked"
     );
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
@@ -188,13 +188,13 @@ fn the_inbox_is_rebuilt_after_a_refused_commit_that_learned_a_revocation() {
     let _spend = another_handle_spends_before_the_commit(&bob, &second);
     let mut inbox = bob.profile.inbox(clock());
     assert!(matches!(
-        inbox.open(&bob.device.account, &refused_blob),
+        inbox.read(&bob.device.account, &refused_blob),
         Err(ReceiveError::PrekeyAlreadySpent)
     ));
     let carol = sender("carol");
     let from_carol = bob.first_message_from(&carol, 0, b"names the spent prekey");
 
-    let result = inbox.open(&bob.device.account, &from_carol);
+    let result = inbox.read(&bob.device.account, &from_carol);
 
     // The rebuilt inbox does not hold the prekey, so libsignal refuses before
     // any record is read; a kept stale inbox would reach the commit again.
@@ -216,7 +216,7 @@ fn a_first_sight_whose_commit_is_refused_stores_no_contact() {
     let mut inbox = bob.profile.inbox(clock());
     let from_alice = bob.first_message_from(&alice, 0, b"names the spent prekey");
 
-    let refused = inbox.open(&bob.device.account, &from_alice);
+    let refused = inbox.read(&bob.device.account, &from_alice);
 
     assert!(matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)));
     assert!(bob.contact_of(&alice).is_none(), "nothing was learned");
@@ -241,7 +241,7 @@ fn a_newer_list_that_the_refused_message_would_have_joined_is_not_kept() {
     let mut inbox = bob.profile.inbox(clock());
     let from_alice = bob.first_message_from(&alice, 0, b"attaches a newer list");
 
-    let refused = inbox.open(&bob.device.account, &from_alice);
+    let refused = inbox.read(&bob.device.account, &from_alice);
 
     assert!(matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)));
     assert_eq!(
@@ -273,12 +273,12 @@ fn a_revocation_learned_before_a_swap_lost_to_the_same_prekey_is_stored() {
             fired = true;
             other
                 .inbox(clock())
-                .open(&other_account, &from_carol)
+                .read(&other_account, &from_carol)
                 .unwrap();
         }
     });
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         matches!(refused, Err(ReceiveError::Core(_))),
@@ -348,7 +348,7 @@ fn a_keep_that_loses_its_swap_accepts_the_attached_records_again_and_stores_the_
     let (_hook, keeps) =
         another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, 1));
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
@@ -382,7 +382,7 @@ fn a_keep_whose_swap_is_lost_on_every_attempt_is_bounded_and_returns_the_commit_
     let (_hook, keeps) =
         another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, attempts));
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
@@ -420,14 +420,14 @@ fn a_keep_that_loses_its_swap_after_a_contended_commit_accepts_the_attached_reco
             fired = true;
             other
                 .inbox(clock())
-                .open(&other_account, &from_carol)
+                .read(&other_account, &from_carol)
                 .unwrap();
         }
     });
     let (_keep_hook, keeps) =
         another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, 1));
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         matches!(refused, Err(ReceiveError::Core(_))),
@@ -491,7 +491,7 @@ fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_a
     let mut inbox = bob.profile.inbox(clock());
     let _hook = set_before_keep(another_handle_damages_the_contact_once(&bob));
 
-    let refused = inbox.open(&bob.device.account, &refused_blob);
+    let refused = inbox.read(&bob.device.account, &refused_blob);
 
     assert!(
         is_the_error_of_the_keep(&refused),
@@ -502,7 +502,7 @@ fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_a
     // the keep returned.
     let carol = sender("carol");
     let from_carol = bob.first_message_from(&carol, 0, b"names the spent prekey");
-    let next = inbox.open(&bob.device.account, &from_carol);
+    let next = inbox.read(&bob.device.account, &from_carol);
     assert!(
         matches!(
             next,
@@ -537,6 +537,6 @@ fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_a
     );
     let carol = sender("carol");
     let from_carol = bob.first_message_from(&carol, 0, b"opens on the same inbox");
-    let next = inbox.open(&bob.device.account, &from_carol);
+    let next = inbox.read(&bob.device.account, &from_carol);
     assert_eq!(next.unwrap().as_slice(), b"opens on the same inbox");
 }

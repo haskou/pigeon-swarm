@@ -71,7 +71,7 @@ fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_n
         );
     }
     assert_eq!(
-        profile.check_history_room(account_b().as_bytes(), 1),
+        profile.check_history_room(account_b().as_bytes(), Some(1)),
         Ok(())
     );
     let held = profile.history_usage(&account_a()).unwrap();
@@ -79,12 +79,12 @@ fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_n
     profile.set_history_bounds_for_test(bounds(4 * MIB, 2 * MIB));
 
     assert_eq!(
-        profile.check_history_room(account_a().as_bytes(), 1),
+        profile.check_history_room(account_a().as_bytes(), Some(1)),
         Err(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)),
         "the conversation is checked first"
     );
     assert_eq!(
-        profile.check_history_room(account_b().as_bytes(), 1),
+        profile.check_history_room(account_b().as_bytes(), Some(1)),
         Err(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)),
         "an empty conversation is refused by the profile bound"
     );
@@ -152,7 +152,7 @@ fn deleting_a_full_conversation_makes_room_for_a_send_again() {
     }
     profile.set_history_bounds_for_test(bounds(64 * MIB, 2 * MIB));
     assert_eq!(
-        profile.check_history_room(account_a().as_bytes(), 1),
+        profile.check_history_room(account_a().as_bytes(), Some(1)),
         Err(SdkError::HistoryWrite(HistoryWriteError::ConversationFull))
     );
 
@@ -161,7 +161,7 @@ fn deleting_a_full_conversation_makes_room_for_a_send_again() {
         .unwrap();
 
     assert_eq!(
-        profile.check_history_room(account_a().as_bytes(), 1),
+        profile.check_history_room(account_a().as_bytes(), Some(1)),
         Ok(())
     );
 }

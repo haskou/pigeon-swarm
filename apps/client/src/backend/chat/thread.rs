@@ -24,15 +24,16 @@ use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
-    adding, chats, delivery, devices, list, naming, open, own_node, profile, removal, space,
-    stored, talk, trust, username,
+    adding, chats, delivery, devices, list, naming, open, own_node, profile, removal, requests,
+    space, stored, talk, trust, username,
 };
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent, ChatPage,
-    ContactPage, ContactsCursor, DeleteFault, FindFault, Found, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard,
-    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, StartFault, StartReport,
-    StoredRequests, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
+    ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault,
+    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RowKey, SafetyNumber,
+    SearchText, SendFault, SendOutcome, StartFault, StartReport, StoredRequests, Told, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
@@ -125,6 +126,8 @@ pub(super) enum ChatCommand {
     OwnPerson(Reply<Option<Me>>),
     /// The port call `stored_requests`.
     StoredRequests(Reply<StoredRequests>),
+    /// A port call on the message requests.
+    Requests(RequestsCommand),
     /// The port call `lock`: stop everything and close the account, and keep
     /// the runtime for the next account.
     Lock(Reply<()>),
@@ -147,6 +150,18 @@ pub(super) enum OwnCommand {
     OwnUsername(Reply<Result<Option<OwnName>, UsernameFault>>),
     /// The port call `write_username`.
     WriteUsername(UsernameWrite, Reply<Written>),
+}
+
+/// The port calls on the message requests.
+pub(super) enum RequestsCommand {
+    /// The port call `requests`.
+    List(Reply<Result<RequestList, ListFault>>),
+    /// The port call `accept_request`.
+    Accept(RequestKey, Reply<Result<Accepted, AcceptFault>>),
+    /// The port call `delete_request`.
+    Delete(RequestKey, Reply<Result<(), RequestDeleteFault>>),
+    /// The port call `delete_all_requests`.
+    DeleteAll(Reply<Result<usize, RequestDeleteFault>>),
 }
 
 impl ChatCommand {
@@ -179,6 +194,7 @@ impl ChatCommand {
             | Self::RefreshContactProfile(..)
             | Self::OwnPerson(_)
             | Self::StoredRequests(_)
+            | Self::Requests(_)
             | Self::Lock(_)
             | Self::Quit => None,
         }
@@ -319,6 +335,7 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::StoredRequests(reply) => spawn(shared, reply, |state| async move {
             stored::requests(&state).await
         }),
+        ChatCommand::Requests(command) => serve_requests(shared, command),
     }
     Served::Next
 }
@@ -343,6 +360,24 @@ fn serve_own(shared: &SharedState, command: OwnCommand) {
         }),
         OwnCommand::WriteUsername(write, reply) => spawn(shared, reply, |state| async move {
             username::write_username(&state, &write).await
+        }),
+    }
+}
+
+/// Serves a port call on the message requests, in a task of its own.
+pub(super) fn serve_requests(shared: &SharedState, command: RequestsCommand) {
+    match command {
+        RequestsCommand::List(reply) => spawn(shared, reply, |state| async move {
+            requests::requests(&state).await
+        }),
+        RequestsCommand::Accept(request, reply) => spawn(shared, reply, |state| async move {
+            requests::accept(&state, request).await
+        }),
+        RequestsCommand::Delete(request, reply) => spawn(shared, reply, |state| async move {
+            requests::delete(&state, request).await
+        }),
+        RequestsCommand::DeleteAll(reply) => spawn(shared, reply, |state| async move {
+            requests::delete_all(&state).await
         }),
     }
 }

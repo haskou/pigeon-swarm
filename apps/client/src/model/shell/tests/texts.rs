@@ -17,10 +17,14 @@ use crate::text::shell::{
 use crate::text::{Key, KeyInfo, Language, Named, NoArgs, Part};
 
 /// The sources of every word of the shell, the first run included.
-const ALL_SOURCES: [(&str, &str); 3] = [
+const ALL_SOURCES: [(&str, &str); 4] = [
     (
         "messages/en/shell.ftl",
         include_str!("../../../../messages/en/shell.ftl"),
+    ),
+    (
+        "messages/en/requests.ftl",
+        include_str!("../../../../messages/en/requests.ftl"),
     ),
     (
         "messages/en/first-run.ftl",
@@ -231,6 +235,8 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
         AddFault::Refused,
         AddFault::DeviceRemoved,
         AddFault::Store,
+        AddFault::RequestUnreadable,
+        AddFault::HistoryFull,
         AddFault::Closed,
         AddFault::Unclassified,
     ];

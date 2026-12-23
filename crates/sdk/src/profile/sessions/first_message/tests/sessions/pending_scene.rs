@@ -116,10 +116,7 @@ impl<'a> Kept<'a> {
         clock: ManualClock,
     ) -> Self {
         let run = Self::looked_up(alice, bob, node, clock).await;
-        alice
-            .profile
-            .add_correspondent_crypto(&bob.account_id())
-            .unwrap();
+        alice.profile.accept_request_for_a_test(&bob.account_id());
         run
     }
 

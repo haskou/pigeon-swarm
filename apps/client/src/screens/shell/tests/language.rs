@@ -11,7 +11,7 @@ use super::{Run, conversation, held, open, open_with, render};
 use crate::model::shell::{
     AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, Way,
 };
-use crate::port::chat::{CardText, Trust};
+use crate::port::chat::{Added, CardText, Trust};
 use crate::port::doubles::chat::ChatScript;
 use crate::port::doubles::chat::{added, card_found, found, held_only, key, me, number};
 use crate::port::first_run::Tier;
@@ -91,6 +91,16 @@ fn add_states() -> Vec<(String, Shell)> {
             check,
         };
         states.push((format!("added {name}"), flow(Way::Card, phase)));
+    }
+    for removed in [1, 2] {
+        let phase = AddPhase::Added {
+            added: Added {
+                removed,
+                ..added(1, "Ada")
+            },
+            check: Check::Idle,
+        };
+        states.push((format!("added, {removed} deleted"), flow(Way::Card, phase)));
     }
     states
 }

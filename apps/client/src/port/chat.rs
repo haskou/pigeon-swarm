@@ -2,9 +2,10 @@
 //! What the app shell needs from the chat runtime of the account backend.
 //!
 //! [`ChatBackend`] is the port: the sum of [`SessionPort`], [`ContactsPort`],
-//! [`TalkPort`], [`HistoryPort`] and [`StoredPort`]. Its value types and its typed outcomes are
-//! plain Rust of the client: no type of the account library, of the transport,
-//! of the async runtime or of the UI runtime is named here.
+//! [`RequestsPort`], [`TalkPort`], [`HistoryPort`] and [`StoredPort`]. Its value
+//! types and its typed outcomes are plain Rust of the client: no type of the
+//! account library, of the transport, of the async runtime or of the UI runtime
+//! is named here.
 //!
 //! The runtime runs on a thread of the backend. After the first run handed it
 //! the open account, [`SessionPort::start`] opens the inbox and starts the
@@ -20,6 +21,7 @@
 mod contacts;
 mod delivery;
 mod history;
+mod requests;
 mod session;
 mod stored;
 mod talk;
@@ -32,6 +34,10 @@ use crate::port::username::OwnName;
 pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
+pub use requests::{
+    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestTrust,
+    RequestsPort,
+};
 pub use session::SessionPort;
 pub use stored::{StoredChats, StoredPort, StoredRequests};
 pub use talk::TalkPort;
@@ -402,7 +408,8 @@ pub enum ChatEvent {
         /// The text, for this session only.
         text: MessageText,
     },
-    /// A message from someone this device cannot name yet. It is not stored.
+    /// A message of a contact that this device cannot name yet: no node
+    /// confirmed the device that sent it. It is not stored.
     Unnamed {
         /// The text, for this session only.
         text: MessageText,
@@ -416,6 +423,9 @@ pub enum ChatEvent {
         /// Its state now.
         told: Told,
     },
+    /// The message requests may have changed: the list is read again. It
+    /// names no account and gives no notification.
+    RequestsChanged,
     /// The link to the node changed.
     Link(LinkState),
     /// A node answered at the address of the own node, the one the inbox is
@@ -597,7 +607,7 @@ pub enum StartFault {
     Unclassified,
 }
 
-/// Why the contacts or the chats were not read.
+/// Why the contacts, the chats or the message requests were not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListFault {
     /// The list changed since the page before it: it is read again from its
@@ -735,6 +745,9 @@ pub struct Added {
     pub username: Option<ContactName>,
     /// The safety number of the own account and the contact.
     pub number: SafetyNumber,
+    /// How many messages of a request of this person the add deleted, because
+    /// the person has since removed the device that sent them.
+    pub removed: usize,
 }
 
 /// Why the own contact card could not be made.
@@ -812,6 +825,11 @@ pub enum AddFault {
     DeviceRemoved,
     /// The store could not write the contact.
     Store,
+    /// This person has a message request that this device cannot read.
+    RequestUnreadable,
+    /// The message history has no room for the messages of the request of
+    /// this person.
+    HistoryFull,
     /// The account is closed, or the runtime ended.
     Closed,
     /// Anything else.
@@ -868,13 +886,19 @@ pub enum AliasFault {
     Unclassified,
 }
 
-/// What the app shell asks of the chat runtime: the five ports in one.
+/// What the app shell asks of the chat runtime: the six ports in one.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
 /// a [`PortFuture`] has started its work when it returns.
-pub trait ChatBackend: SessionPort + ContactsPort + TalkPort + HistoryPort + StoredPort {}
+pub trait ChatBackend:
+    SessionPort + ContactsPort + RequestsPort + TalkPort + HistoryPort + StoredPort
+{
+}
 
-impl<T: SessionPort + ContactsPort + TalkPort + HistoryPort + StoredPort> ChatBackend for T {}
+impl<T: SessionPort + ContactsPort + RequestsPort + TalkPort + HistoryPort + StoredPort> ChatBackend
+    for T
+{
+}
 
 #[cfg(test)]
 mod tests;

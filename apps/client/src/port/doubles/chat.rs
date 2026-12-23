@@ -14,14 +14,20 @@
 mod contacts;
 mod history;
 mod kept;
+mod requests;
 mod session;
 mod stored;
 mod talk;
+
+pub(crate) use requests::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use crate::port::chat::{
+    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestTrust,
+};
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
     ChatPage, ChatRowLine, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault,
@@ -34,7 +40,7 @@ use crate::port::chat::{
     RowKey, SendFault, SendOutcome, Told,
 };
 use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
-use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+use crate::port::first_run::{AccountNumber, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::profile::{
     PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
 };
@@ -94,6 +100,32 @@ pub(crate) fn chat_row(
                 Direction::Received => None,
             },
         },
+    }
+}
+
+/// The account number of the scripts for the account of `byte`.
+pub(crate) fn account_number(byte: u8) -> AccountNumber {
+    let group = format!("{byte:02X}{byte:02X}");
+    super::account_number(&format!("{group} {group} {group} {group}"))
+}
+
+/// A request of the account of `byte` with the name `name`, first seen
+/// `first_seen_ms` after 1970, its number not compared.
+pub(crate) fn request(byte: u8, name: Option<&str>, first_seen_ms: u64) -> RequestLine {
+    RequestLine {
+        account: key(byte),
+        number: account_number(byte),
+        name: name.map(|name| ContactName::chosen(name.to_owned())),
+        first_seen_ms,
+        trust: RequestTrust::NotCompared,
+    }
+}
+
+/// The list with the requests `rows`, every one readable.
+pub(crate) const fn request_list(rows: Vec<RequestLine>) -> RequestList {
+    RequestList {
+        rows,
+        unreadable: 0,
     }
 }
 
@@ -235,6 +267,7 @@ pub(crate) fn added(byte: u8, name: &str) -> Added {
         contact: contact(byte, name),
         username: None,
         number: number(),
+        removed: 0,
     }
 }
 
@@ -305,6 +338,14 @@ pub(crate) struct ChatScript {
     pub(crate) delete: Result<(), ClearFault>,
     /// The answer of `delete_contact`.
     pub(crate) delete_contact: Result<(), DeleteFault>,
+    /// The answer of `requests`.
+    pub(crate) requests: Result<RequestList, ListFault>,
+    /// The answer of `accept_request`.
+    pub(crate) accept: Result<Accepted, AcceptFault>,
+    /// The answer of `delete_request`.
+    pub(crate) delete_request: Result<(), RequestDeleteFault>,
+    /// The answer of `delete_all_requests`.
+    pub(crate) delete_requests: Result<usize, RequestDeleteFault>,
     /// The answer of `set_alias`.
     pub(crate) alias: Result<(), AliasFault>,
     /// The answer of `clear_alias`.
@@ -332,7 +373,7 @@ pub(crate) struct ChatScript {
     /// The answer of `own_person`.
     pub(crate) person: Option<Me>,
     /// The answer of `stored_requests`.
-    pub(crate) requests: StoredRequests,
+    pub(crate) stored_requests: StoredRequests,
 }
 
 impl ChatScript {
@@ -360,6 +401,10 @@ impl ChatScript {
             delivery: Vec::new(),
             delete: Ok(()),
             delete_contact: Ok(()),
+            requests: Ok(RequestList::default()),
+            accept: Ok(Accepted::default()),
+            delete_request: Ok(()),
+            delete_requests: Ok(0),
             alias: Ok(()),
             unalias: Ok(()),
             space: Ok(Space {
@@ -379,7 +424,7 @@ impl ChatScript {
             },
             contact_profile: Ok(None),
             person: Some(me("Sam Rivera", "sam")),
-            requests: StoredRequests::None,
+            stored_requests: StoredRequests::None,
         }
     }
 }
@@ -419,6 +464,14 @@ pub(crate) enum ChatCall {
     DeleteHistory(AccountKey),
     /// `delete_contact`, with the account.
     DeleteContact(AccountKey),
+    /// `requests`.
+    Requests,
+    /// `accept_request`, with the request.
+    AcceptRequest(RequestKey),
+    /// `delete_request`, with the request.
+    DeleteRequest(RequestKey),
+    /// `delete_all_requests`.
+    DeleteAllRequests,
     /// `set_alias`, with the account and the name.
     SetAlias(AccountKey, LocalNameText),
     /// `clear_alias`, with the account.

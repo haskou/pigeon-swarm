@@ -63,5 +63,8 @@ async fn an_idle_receiver_with_its_streams_up_makes_few_rounds_and_a_message_tha
         idle_rounds <= IDLE_ROUNDS_AT_MOST,
         "{idle_rounds} rounds in {IDLE:?} of idle"
     );
-    assert_eq!(message(received.unwrap()).as_slice(), b"while you wait");
+    assert_eq!(
+        message(&bob.profile, received.unwrap()).as_slice(),
+        b"while you wait"
+    );
 }

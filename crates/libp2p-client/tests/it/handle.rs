@@ -178,7 +178,9 @@ impl Device {
     }
 
     async fn next_message(&self) -> Vec<u8> {
-        support::message(self.next_outcome().await).to_vec()
+        support::message_through(&self.handle, self.next_outcome().await)
+            .await
+            .to_vec()
     }
 
     /// Waits until a control message (a grant-only message) was read.
@@ -254,6 +256,8 @@ async fn accept_gives_the_sender_a_grant_and_its_next_send_is_a_put() {
         .handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
     let second = alice.send(&bob.card, b"second").await;
@@ -268,6 +272,8 @@ async fn accept_gives_the_sender_a_grant_and_its_next_send_is_a_put() {
 async fn confirm_senders_names_the_account_the_node_proved_and_the_next_read_names_the_sender() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
+    // Bob added Alice, so her message is one of a contact and no message request.
+    bob.handle.add_contact(&alice.card).await.unwrap();
     alice.send(&bob.card, b"hello bob").await;
 
     let confirmed = bob.handle.confirm_senders(&alice.card).await.unwrap();
@@ -331,6 +337,8 @@ async fn bob_between_two_messages(address: &str) -> (Device, Device, Arc<Hold>) 
     bob.handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
     // Alice answered the accept into Bob's intro queue, never by `Put` (ADR 0021 section 2.16):
@@ -388,7 +396,8 @@ async fn a_close_while_a_read_confirms_hands_the_message_it_opened_to_the_waitin
     let outcome = waiting
         .await
         .expect("the call gets the message, not `Closed`");
-    assert_eq!(support::message(outcome).to_vec(), b"third");
+    let read = support::message_through(&bob.handle, outcome).await;
+    assert_eq!(read.to_vec(), b"third");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -423,6 +432,8 @@ async fn confirm_delivered_confirms_the_blob_of_the_message_that_was_read_and_no
     bob.handle
         .accept(bob.receiver, &alice.card, &network())
         .await
+        .unwrap()
+        .into_reply()
         .unwrap();
     alice.next_control().await;
     alice.send(&bob.card, b"second").await;

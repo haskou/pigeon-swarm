@@ -10,19 +10,19 @@
 use dioxus::prelude::*;
 
 use super::compare::Compare;
-use super::parts::{LabelledName, SafetyBlock, TrustChip, Who, beside_number};
+use super::parts::{LabelledName, NameNoteBox, SafetyBlock, TrustChip, Who, beside_number};
 use super::requests::BesideLine;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::NAMES_NOTE;
+use crate::model::shell::strings::SHARED_NAME;
 use crate::model::shell::strings::add::{KEYS_COMPARE, add_fault, nodes_line};
 use crate::model::shell::strings::requests::counted;
-use crate::model::shell::{AddStep, Check};
+use crate::model::shell::{AddStep, Check, NoteSays};
 use crate::port::chat::{Added, Trust};
 use crate::port::first_run::AccountNumber;
-use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::requests::accept;
 use crate::text::shell::{add, alias, trust as key};
@@ -30,7 +30,8 @@ use crate::text::shell::{add, alias, trust as key};
 /// An account before the add: its username when a search found it, its account
 /// `number`, and the refusal of an add that failed. `colour` is the colour of the
 /// account, which fills the avatar. `compares` when the add was refused until the
-/// number is compared on the message request of the person.
+/// number is compared on the message request of the person. `says` is the note on
+/// the name.
 #[component]
 pub fn Preview(
     name: Option<UserText>,
@@ -38,6 +39,7 @@ pub fn Preview(
     colour: UserColour,
     step: AddStep,
     compares: bool,
+    #[props(default)] says: NoteSays,
 ) -> Element {
     let initial = name
         .as_ref()
@@ -57,7 +59,7 @@ pub fn Preview(
                 TrustChip { trust: Trust::NotVerified }
             }
             if name.is_some() {
-                NoticeBox { notice: NAMES_NOTE }
+                NameNoteBox { says }
             }
             if let AddStep::Refused(fault) = step {
                 NoticeBox { notice: if compares { KEYS_COMPARE } else { add_fault(fault) } }
@@ -69,9 +71,9 @@ pub fn Preview(
 /// The contact just added, with the safety number and the comparison, how many
 /// messages of its request the add deleted, when it deleted any, and that its
 /// card changed the way to it, when it did. `own` is the own name as the contact
-/// sees it.
+/// sees it, and `shared` says that another contact has a name like this one.
 #[component]
-pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
+pub fn AddedView(added: Added, check: Check, own: Option<UserText>, shared: bool) -> Element {
     let name = UserText::new(added.contact.name.text().to_owned());
     let trust = added.contact.trust;
     rsx! {
@@ -98,6 +100,9 @@ pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
                     LabelledName { label: texts().plain(alias::CHOSEN_LINE), name: chosen }
                 }
                 TrustChip { trust }
+            }
+            if shared {
+                NoticeBox { notice: SHARED_NAME }
             }
             if added.removed > 0 {
                 BesideLine {

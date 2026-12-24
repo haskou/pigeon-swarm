@@ -22,9 +22,11 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use super::chat::Findable;
 use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
 use super::pasted_seed::PastedCopy;
+use super::username::UsernameFault;
 use crate::secret::SecretText;
 
 pub mod node;
@@ -36,10 +38,10 @@ pub use node::{
     NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 pub use restore::{
-    FindFault, GroupPlaces, LeftBehind, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, SeedProblem,
+    FindFault, GiveUp, GiveUpCause, GiveUpFault, GroupPlaces, LeftBehind, Lookup, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, RestoreNodeFault, SeedProblem,
 };
-pub use seed::{SeedGroup, SeedSheet, spell_group, spell_seed_group};
+pub use seed::{SeedGroup, SeedSheet, spell_seed_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
 /// UI and is not `Send`.
@@ -152,17 +154,6 @@ pub enum Tier {
     Unrecognised,
 }
 
-/// Who can find the person by username in the public network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Findability {
-    /// No username is published.
-    NotPublished,
-    /// Only somebody who has the full username.
-    FullUsernameOnly,
-    /// Anybody who searches for the name.
-    ByName,
-}
-
 /// What the check of the typed group said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupCheck {
@@ -179,11 +170,9 @@ pub enum ProfileStart {
     Fresh,
     /// The folder holds an account already: its password is asked.
     ProfileExists {
-        /// The protection its key file names, when the account library can
-        /// read it before the password. `None` until it can: the unlock then
-        /// warns as for a key protected by the password alone, never less.
-        // Not built yet: the protection read from the key file before the
-        // password.
+        /// The protection its key file names, read before the password.
+        /// `None` when it was not read: the unlock then claims no level, and
+        /// its banner says that the protection is not known.
         tier: Option<Tier>,
     },
     /// The folder holds the key file of an account and no database: a deletion
@@ -467,14 +456,11 @@ pub enum SessionFault {
 pub enum NamesFault {
     /// The account library refused the display name; it does not say why.
     DisplayNameRefused,
-    /// The username breaks a rule of its form; the client cannot name which.
-    UsernameFormat,
-    /// The username was not published: the name is reserved, a rename came too
-    /// soon, the node did not take it, or the request did not complete.
-    UsernameNotPublished,
-    /// The node did not answer.
+    /// The username was not published, for this cause.
+    Username(UsernameFault),
+    /// The node did not answer the call for the display name.
     Unreachable,
-    /// The node answered and refused.
+    /// The node answered the call for the display name and refused.
     Refused,
     /// Anything else, and a worker that ended.
     Unclassified,
@@ -713,7 +699,7 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     fn publish_username(
         &self,
         name: &UsernameText,
-        findable: Findability,
+        findable: Findable,
     ) -> PortFuture<Result<(), NamesFault>>;
 
     /// Closes the account that [`FirstRunBackend::open_session`] opened.
@@ -797,6 +783,18 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
         choice: LowerTierChoice,
     ) -> PortFuture<Result<Lookup, FindFault>>;
 
+    /// Saves the node of a restore, as [`NodeBackend::save_node`] does, after one
+    /// more look at the profile folder. The two are one call, and the look is the
+    /// last thing before the write: with an account in the folder nothing is
+    /// written.
+    ///
+    /// # Errors
+    /// [`RestoreNodeFault`].
+    fn save_node_of_a_restore(
+        &self,
+        node: &ReachedNode,
+    ) -> PortFuture<Result<(), RestoreNodeFault>>;
+
     /// Makes the profile of the account that was found, adds this device to the
     /// account on the node it was found on, and publishes its keys. After
     /// [`UnlockAnswer::RestoreStopped`], or a failure that left
@@ -804,14 +802,40 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// On [`RestoreEnd::Restored`], and on nothing else, the account is on this
     /// device and [`FirstRunBackend::open_session`] opens it.
     ///
-    /// The seed is used up, whatever the answer. The kept password stays.
+    /// Before it goes on it asks whether the list of the node proves that this
+    /// device was removed. Then it sends nothing and answers
+    /// [`RestoreEnd::CanGiveUp`]. The seed is used up by every other answer. The
+    /// kept password stays.
     ///
     /// # Errors
     /// [`RestoreFailure`]: why, and what the folder holds after the call.
     fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>>;
 
+    /// Asks whether the restore in the folder can be given up for `cause`, for the
+    /// account that was found. A stuck restore is asked for a proof of the removal
+    /// first, which needs no exit that signs. Nothing is sent and nothing is deleted. The seed is used up
+    /// by every answer but [`RestoreEnd::CanGiveUp`].
+    ///
+    /// # Errors
+    /// [`RestoreFailure`]: why not, and what the folder holds.
+    fn ask_to_give_up(&self, cause: GiveUpCause) -> PortFuture<Result<RestoreEnd, RestoreFailure>>;
+
+    /// Gives up the restore of the last [`RestoreEnd::CanGiveUp`], once
+    /// `password` opens it. The person read the question first: nothing can be
+    /// undone.
+    ///
+    /// [`RestoreEnd::Removed`] says that the folder was read and holds nothing of
+    /// it. [`RestoreEnd::Restored`] says that the node took the last step after
+    /// all: nothing was deleted, and the account opens as after a restore.
+    ///
+    /// # Errors
+    /// [`GiveUpFault`]. Only [`GiveUpFault::Refused`] keeps the account that was
+    /// found.
+    fn give_up(&self, password: SecretText) -> PortFuture<Result<RestoreEnd, GiveUpFault>>;
+
     /// Drops the seed that [`FirstRunBackend::read_seed`] keeps, and the
-    /// account that was found with it.
+    /// account that was found with it, also while the question about a restore
+    /// that can be given up is open.
     fn discard_restore_seed(&self) -> PortFuture<()>;
 }
 

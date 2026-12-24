@@ -28,6 +28,7 @@ mod removal;
 pub use removal::{RemovalPress, RemoveNode};
 pub(super) use removal::{press as press_removal, removed};
 
+use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::model::first_run::node::FormWork;
 use crate::model::first_run::{self, NodeForm, NodeFormEvent, NodePhase};
@@ -60,8 +61,11 @@ pub struct NodesPage {
 pub enum News {
     /// Nothing.
     None,
-    /// A node was saved as the entry node.
+    /// A node was saved as the entry node, and no other one is known to have been
+    /// it before: the same node at a new address, or the first one.
     Saved,
+    /// A node was saved in place of one with another id.
+    Switched,
     /// This node was removed.
     Removed(SavedNode),
     /// The node was not removed, and the list is as it was.
@@ -182,6 +186,15 @@ impl NodesPage {
         }
     }
 
+    /// Whether `node` is another node than the one the account keeps: messages can
+    /// then keep going to that one. The id decides, so the same node at a new
+    /// address is no other one. While no node of the account is known there is
+    /// none to speak of.
+    #[must_use]
+    pub fn switches_to(&self, node: &ReachedNode) -> bool {
+        self.own().is_some_and(|own| own.id() != node.id())
+    }
+
     /// The question about the new node, when it is open.
     fn use_new(&self) -> Option<&UseNew> {
         match self.dialog.as_deref() {
@@ -247,7 +260,7 @@ pub(super) fn read(
     answer: Result<Option<SavedNode>, NodeRefusal>,
     listed: Option<Vec<SavedNode>>,
 ) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     if shell.nodes.entry != Entry::Reading(op) {
         return Err(Refusal::Unexpected);
     }
@@ -283,7 +296,7 @@ pub(super) fn read(
 /// The node was asked with the id it was saved with, so another id is told
 /// apart from a node that did not answer.
 pub(super) fn probed(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRefusal>) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     let Entry::Saved { node, check } = &shell.nodes.entry else {
         return Err(Refusal::Unexpected);
     };
@@ -308,7 +321,7 @@ pub(super) fn probed(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRefu
 
 /// "Use another node as entry": the form opens with an empty field.
 pub(super) fn change(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     if shell.nodes.change.is_some() || shell.nodes.dialog.is_some() {
         return Err(Refusal::Unexpected);
     }
@@ -321,7 +334,7 @@ pub(super) fn change(shell: &Shell) -> Step {
 /// "Back" or "Cancel" on the form: the list is shown again. Refused while the
 /// backend works on the form.
 pub(super) fn leave(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     let Some(form) = &shell.nodes.change else {
         return Err(Refusal::Unexpected);
     };
@@ -370,7 +383,7 @@ pub(super) fn saved(
 
 /// One event of the form, and the effect it asks for.
 fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     let form = shell.nodes.change.as_ref().ok_or(Refusal::Unexpected)?;
     let (form, work) = form.on(event).map_err(|refusal| match refusal {
         first_run::Refusal::Busy => Refusal::Busy,
@@ -414,7 +427,7 @@ fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
 /// "Use the new node" on the node that answered with another id: the question
 /// opens, with the box not ticked.
 pub(super) fn ask_new(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     let Entry::Saved {
         check: Check::Different(different),
         ..
@@ -496,7 +509,11 @@ impl Shell {
     /// `node` was saved as the entry node: the list shows it and says so, and
     /// no banner is left about the node before it.
     fn now_saved(&mut self, node: &ReachedNode) {
-        self.nodes.news = News::Saved;
+        self.nodes.news = if self.nodes.switches_to(node) {
+            News::Switched
+        } else {
+            News::Saved
+        };
         self.nodes.entry = Entry::Saved {
             node: saved_of(node),
             check: Check::Answered,
@@ -524,16 +541,8 @@ fn saved_of(node: &ReachedNode) -> SavedNode {
 
 /// The question about the new node, when it is open.
 fn open_dialog(shell: &Shell) -> Result<&UseNew, Refusal> {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     shell.nodes.use_new().ok_or(Refusal::Unexpected)
-}
-
-/// Whether the Nodes page is the page of the settings that is open.
-pub(super) fn require_page(shell: &Shell) -> Result<(), Refusal> {
-    match &shell.settings {
-        Some(page) if page.page == Page::Nodes => Ok(()),
-        Some(_) | None => Err(Refusal::Unexpected),
-    }
 }
 
 /// Whether `op` is the operation the form waits for.

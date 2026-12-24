@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 
 use super::card_column::CardColumn;
 use super::handlers::{FieldForm, ShellControl, found_form};
-use super::parts::{LockWhile, NameLines, WHO_ID};
+use super::parts::{LockWhile, NameLines, WHO_ID, late_name};
 use super::who_is_this::{AddedView, Preview, offers_compare};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -22,12 +22,12 @@ use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::IconName;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::add::{FindPlaced, NOT_UNIQUE, find_fault, paste_fault};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Way};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, NoteSays, OwnCard, Way};
 use crate::port::chat::{AddFault, Found};
-use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::arguments::Counted;
 use crate::text::common::words as common;
@@ -35,18 +35,33 @@ use crate::text::shell::{add as text, chat, trust};
 
 /// The add flow `flow`, with the own card `card` beside it. `own` is the own
 /// name as a contact sees it. `compares` when the add was refused until the
-/// number of the person is compared, and there is a place to compare it.
+/// number of the person is compared, and there is a place to compare it. `says`
+/// is the note on the name before the add, and `shared` that another contact has a
+/// name like the one of the contact just added.
 #[component]
 pub fn AddModal(
     flow: AddFlow,
     card: OwnCard,
     own: Option<UserText>,
     #[props(default)] compares: bool,
+    says: NoteSays,
+    shared: bool,
 ) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let actions = actions(&flow.phase, compares);
-    let adding = flow.phase.is_adding();
+    let now = if flow.phase.is_adding() {
+        Some(Work::AddingContact)
+    } else {
+        let failed = matches!(
+            flow.phase,
+            AddPhase::Chosen {
+                step: AddStep::Refused(_),
+                ..
+            }
+        );
+        late_name(says, failed)
+    };
     // "Try again" of the own card takes itself away: a failed card counts too.
     let step = step_of(&flow.phase) * 2 + u8::from(matches!(card, OwnCard::Failed(_)));
     rsx! {
@@ -69,6 +84,7 @@ pub fn AddModal(
                                 colour: UserColour::of(chosen.account.bytes()),
                                 step,
                                 compares,
+                                says,
                             }
                         },
                         AddPhase::CardRead { card, step } => rsx! {
@@ -81,7 +97,7 @@ pub fn AddModal(
                             }
                         },
                         AddPhase::Added { added, check } => rsx! {
-                            AddedView { added, check, own }
+                            AddedView { added, check, own, shared }
                         },
                         phase => rsx! {
                             Ways { way: flow.way }
@@ -91,7 +107,7 @@ pub fn AddModal(
                             }
                         },
                     }
-                    Doing { now: adding.then_some(Work::AddingContact) }
+                    Doing { now }
                 }
                 CardColumn { card }
             }

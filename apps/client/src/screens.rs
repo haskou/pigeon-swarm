@@ -6,6 +6,7 @@ pub mod first_run;
 pub mod locking;
 pub mod node_copy;
 pub mod notices;
+pub mod reached_node;
 pub mod removed;
 pub mod shell;
 pub mod start_refusal;

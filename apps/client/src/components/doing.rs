@@ -19,7 +19,7 @@ use crate::text::first_run::{names, restore};
 use crate::text::history::erase;
 use crate::text::notices::{answer, unreadable};
 use crate::text::requests::{accept, request};
-use crate::text::shell::{add, alias};
+use crate::text::shell::{add, alias, name};
 use crate::text::username::ends;
 use crate::text::{Key, NoArgs};
 
@@ -47,6 +47,9 @@ pub enum Work {
     AcceptingRequest,
     /// The history of a chat is being deleted.
     DeletingHistory,
+    /// Another contact with a name like the one of the open question came, and
+    /// the press was held. The note of the question says it on the screen.
+    NameCameLate,
 }
 
 /// The region: the words of `now`, or nothing.
@@ -54,7 +57,7 @@ pub enum Work {
 pub fn Doing(now: Option<Work>) -> Element {
     let words = texts();
     rsx! {
-        div { class: "doing", role: "status",
+        div { class: if now == Some(Work::NameCameLate) { "doing apart" } else { "doing" }, role: "status",
             match now {
                 Some(Work::AddingContact) => rsx! {
                     p { "{words.plain(add::ADDING)}" }
@@ -85,6 +88,9 @@ pub fn Doing(now: Option<Work>) -> Element {
                 },
                 Some(Work::DeletingHistory) => rsx! {
                     p { "{words.plain(erase::DELETING)}" }
+                },
+                Some(Work::NameCameLate) => rsx! {
+                    p { class: "for-assistive", "{words.plain(name::LATE_TITLE)}" }
                 },
                 None => rsx! {},
             }

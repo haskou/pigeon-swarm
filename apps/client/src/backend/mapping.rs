@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! From a value of the account library to a typed state of the port. One
-//! function per call.
+//! From a value of the account library to a typed state of the port, for the
+//! calls of the first run, the unlock and the nodes, and for what the other
+//! mappings of the backend share. One function per call.
 //!
 //! The error types of the library are open (`non_exhaustive`), so each
 //! function ends in one wildcard arm. That arm gives the one generic state of
 //! its call, after the class of a key-store failure where the library names
-//! one. No other file of the client has a wildcard arm over a library value,
-//! and no text of an error is read here or anywhere: a state is picked by
+//! one. Only the backend has such an arm: the other mappings, beside the calls
+//! they serve, end the same way, and nothing above the port sees a library
+//! value. No text of an error is read here or anywhere: a state is picked by
 //! variant only. The one exception is [`long_address_refusal`], which chooses the
 //! words of a refused long node address from the text the person typed, never
 //! from an error text; whether the address is accepted stays the library's
@@ -24,20 +26,22 @@ use pigeon_sdk::{
     handle::PublicationState,
     node_address::{ConnectFailure, NodeAddressError, ReachError},
     profile::{
-        FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProfileRemoved,
-        ProtectionLevel, StoredProfile, TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
+        FirstRunChoice, KeyStoreClass, MemoryShortfall, NodeFaultCause, PasswordRefusalKind,
+        ProfileRemoved, ProtectionLevel, StoredProfile, TierOffer, UnlockHint, UnlockMode,
+        UnlockRefusal,
     },
     recovery::Removal,
 };
 
 use super::sdk_first_run::node::{reached_of, stored_node};
+use crate::port::chat::Findable;
 use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, DifferentNode, FindFault, Findability, GroupPlaces, IdOrigin,
-    Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem,
-    SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
+    CharacterPlace, CreateFault, DifferentNode, FindFault, GroupPlaces, IdOrigin, Leftover, Lookup,
+    LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal,
+    PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem, SendAgainFault,
+    SessionFault, Tier, UnlockFault, Unsendable,
 };
 use crate::port::password::ChangeFault;
 
@@ -52,11 +56,11 @@ pub(super) const fn first_run_choice(choice: LowerTierChoice) -> FirstRunChoice 
 }
 
 /// The publication state of the library for the choice of the person.
-pub(super) const fn publication_state(findable: Findability) -> PublicationState {
+pub(super) const fn publication_state(findable: Findable) -> PublicationState {
     match findable {
-        Findability::NotPublished => PublicationState::NotPublished,
-        Findability::FullUsernameOnly => PublicationState::FullHandleOnly,
-        Findability::ByName => PublicationState::FindableByName,
+        Findable::NotPublished => PublicationState::NotPublished,
+        Findable::FullUsernameOnly => PublicationState::FullHandleOnly,
+        Findable::ByName => PublicationState::FindableByName,
     }
 }
 
@@ -94,16 +98,24 @@ pub(super) const fn after_the_remains(
     removed: &Result<Option<ProfileRemoved>, ProfileError>,
 ) -> Result<(), RemainsFault> {
     Err(RemainsFault::Ended(match removed {
-        Ok(Some(ProfileRemoved::Complete)) => return Ok(()),
+        Ok(Some(removed)) => match left_of(*removed) {
+            None => return Ok(()),
+            Some(left) => RemainsEnd::Left(left),
+        },
         Ok(None) => return Err(RemainsFault::NotAlone),
-        Ok(Some(ProfileRemoved::T1ItemKept)) => RemainsEnd::Left(LeftBehind::KeyStoreEntry),
-        Ok(Some(ProfileRemoved::LocatorKept)) => RemainsEnd::Left(LeftBehind::KeyStoreNote),
-        Ok(Some(ProfileRemoved::UnusableT1LocatorKept)) => {
-            RemainsEnd::Left(LeftBehind::DamagedNote)
-        }
         Err(ProfileError::AlreadyOpen) => RemainsEnd::OpenElsewhere,
         Err(_) => RemainsEnd::NotFinished,
     }))
+}
+
+/// What a removal of a profile left; `None` when nothing.
+pub(super) const fn left_of(removed: ProfileRemoved) -> Option<LeftBehind> {
+    match removed {
+        ProfileRemoved::Complete => None,
+        ProfileRemoved::T1ItemKept => Some(LeftBehind::KeyStoreEntry),
+        ProfileRemoved::LocatorKept => Some(LeftBehind::KeyStoreNote),
+        ProfileRemoved::UnusableT1LocatorKept => Some(LeftBehind::DamagedNote),
+    }
 }
 
 /// The tier the gate shows before the password: what the header of the key
@@ -410,9 +422,8 @@ pub(super) const fn removed_because(removal: Removal) -> RemovedBecause {
 /// Why a restore did not end, at the time `now`. It says nothing of what is
 /// left on this computer: only the folder does.
 ///
-/// The refusals of the calls this client never makes (a removal, the preview of
-/// one) and the ones that cannot come (the password was checked) have no words
-/// of their own.
+/// The refusals that cannot come (the password was checked, the preview is the
+/// one of this profile) have no words of their own.
 pub(super) fn restore_fault(error: &RecoveryError, now: SystemTime) -> RestoreFault {
     match error {
         RecoveryError::DeviceIdTaken => RestoreFault::DevicesChanged,
@@ -421,6 +432,13 @@ pub(super) fn restore_fault(error: &RecoveryError, now: SystemTime) -> RestoreFa
         | RecoveryError::StaleNotConfirmed => RestoreFault::ListNotTaken,
         // The resume of a restore sends no list: it reads the one of the node.
         RecoveryError::ListingNotConfirmed => RestoreFault::DeviceNotListed,
+        RecoveryError::DeviceRemoved => RestoreFault::DeviceRemoved,
+        // This node does not serve a list that says that the key was revoked, and
+        // without that proof nothing is deleted. The first two are answers about a
+        // profile that holds a removal itself.
+        RecoveryError::Sdk(SdkError::OwnDeviceRemoved)
+        | RecoveryError::RevocationNotServed
+        | RecoveryError::RemovalNotShown => RestoreFault::RemovalNotShown,
         RecoveryError::Profile(error) => restored_profile_fault(error),
         RecoveryError::PublicationForAnotherNode {
             node_address,
@@ -451,7 +469,11 @@ const fn restored_profile_fault(error: &ProfileError) -> RestoreFault {
         ProfileError::AlreadyOpen => RestoreFault::OpenElsewhere,
         ProfileError::IncompleteCreation => RestoreFault::NoProfile,
         ProfileError::AccountMismatch => RestoreFault::OtherAccount,
-        ProfileError::PublicationNodeFault { .. } => RestoreFault::Stuck,
+        ProfileError::PublicationNodeFault {
+            cause: NodeFaultCause::BeyondWindow,
+            ..
+        } => RestoreFault::Stuck,
+        ProfileError::PublicationNodeFault { .. } => RestoreFault::LastStepRefused,
         _ => match unlock_fault(error) {
             UnlockFault::MemoryShort { .. } | UnlockFault::AllocFailed => RestoreFault::Memory,
             UnlockFault::KeyStoreTemporary => RestoreFault::KeyStoreTemporary,
@@ -471,6 +493,31 @@ const fn restored_profile_fault(error: &ProfileError) -> RestoreFault {
                 KeyStore::NotTheCause => RestoreFault::Unclassified,
             },
         },
+    }
+}
+
+/// Why the password was not confirmed before a restore is given up, when the
+/// person can try again at once. Any other refusal ends the question.
+pub(super) const fn password_not_confirmed(error: &RecoveryError) -> Option<UnlockFault> {
+    let RecoveryError::Profile(error) = error else {
+        return None;
+    };
+    let fault = unlock_fault(error);
+    match fault {
+        UnlockFault::WrongPasswordOrFactor
+        | UnlockFault::MemoryShort { .. }
+        | UnlockFault::AllocFailed
+        | UnlockFault::KeyStoreTemporary
+        | UnlockFault::AnotherKeyStore
+        | UnlockFault::KeyStoreAdapterFault
+        | UnlockFault::KeyOfAnotherBuild => Some(fault),
+        UnlockFault::KeyLost
+        | UnlockFault::OpenElsewhere
+        | UnlockFault::TargetRefused
+        | UnlockFault::IncompleteCreation
+        | UnlockFault::Damaged
+        | UnlockFault::Busy
+        | UnlockFault::Unclassified => None,
     }
 }
 
@@ -638,12 +685,11 @@ const fn open_kind(error: &ProfileError) -> OpenKind {
     }
 }
 
-/// Why the display name or the username was not published.
-pub(super) const fn names_fault(error: &HandleError) -> NamesFault {
+/// Why the display name was not published. A username has a mapping of its own,
+/// [`change_fault`](super::chat::username::change_fault).
+pub(super) const fn display_name_fault(error: &HandleError) -> NamesFault {
     match error {
         HandleError::Sdk(SdkError::ProfileRefused(_)) => NamesFault::DisplayNameRefused,
-        HandleError::UsernameName(_) => NamesFault::UsernameFormat,
-        HandleError::Username(_) => NamesFault::UsernameNotPublished,
         HandleError::Sdk(SdkError::Transport(transport)) => match reach(transport) {
             Reach::Unreachable => NamesFault::Unreachable,
             Reach::Refused => NamesFault::Refused,

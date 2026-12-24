@@ -6,8 +6,8 @@ use super::routing::{unlock_events, unlock_states};
 use super::unlock::{after_a_start_and_after_a_lock, gate, state_of, unlocked_with};
 use super::{NODE, NUMBER, flow, moved, refused};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, Outcome, PasswordDoubt, Refusal, UnlockEvent, UnlockState,
-    WelcomeEvent,
+    Effect, Event, FirstRun, LockNote, Outcome, PasswordDoubt, Refusal, Stage, Unlock, UnlockEvent,
+    UnlockState, WelcomeEvent,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -50,6 +50,29 @@ fn a_removed_device_goes_to_the_app_for_reading_only_and_asks_for_no_node() {
         flow.session().account_number(),
         Some(&account_number(NUMBER))
     );
+}
+
+#[test]
+fn the_gate_of_a_removed_device_shows_the_level_the_account_names() {
+    let hints = [
+        (Some(Tier::SystemLogin), Tier::PasswordOnly),
+        (Some(Tier::PasswordOnly), Tier::SystemLogin),
+        (None, Tier::Hardware),
+    ];
+    for (hint, named) in hints {
+        let mut flow = flow(Stage::Unlock(Unlock {
+            tier: hint,
+            state: UnlockState::Unlocking,
+            revealed: false,
+        }));
+        let found = UnlockEvent::FoundRemoved(held(named), Ok(Vec::new()));
+        moved(&mut flow, Event::Unlock(found));
+        assert_eq!(state_of(&flow), UnlockState::OpeningToRead, "{hint:?}");
+        let Stage::Unlock(gate) = flow.stage() else {
+            panic!("not on the unlock gate: {:?}", flow.stage())
+        };
+        assert_eq!(gate.tier, Some(named), "{hint:?}");
+    }
 }
 
 #[test]

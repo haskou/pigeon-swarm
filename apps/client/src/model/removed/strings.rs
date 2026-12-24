@@ -9,7 +9,7 @@ use crate::model::first_run::strings::{Notice, Tone, unlock};
 use crate::port::deletion::{DeletionEnd, DeletionRefusal, LeftBehind, RemainsEnd};
 use crate::port::first_run::UnlockFault;
 use crate::text::arguments::Memory;
-use crate::text::first_run::unlock as keys;
+use crate::text::first_run::{restore, unlock as keys};
 use crate::text::removed::{delete, stopped};
 use crate::text::{Key, NoArgs};
 
@@ -151,5 +151,20 @@ pub const fn remains(ended: RemainsEnd) -> EndWords {
             ..end(DeletionEnd::Left(left))
         },
         RemainsEnd::NotFinished => end(DeletionEnd::NotFinished),
+    }
+}
+
+/// The words of `ended`, the end of the deletion of a restore that was not
+/// finished. The files of that restore are gone when something else is left.
+#[must_use]
+pub const fn unfinished_restore(ended: DeletionEnd) -> EndWords {
+    match ended {
+        DeletionEnd::Left(_) => EndWords {
+            text: Some(restore::GIVE_UP_LEFT_GONE),
+            ..end(ended)
+        },
+        DeletionEnd::KeyStoreAway | DeletionEnd::NotStarted | DeletionEnd::NotFinished => {
+            end(ended)
+        }
     }
 }

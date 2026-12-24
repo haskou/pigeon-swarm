@@ -9,21 +9,24 @@
 
 use dioxus::prelude::*;
 
+use super::super::Act;
 use super::super::handlers::Control;
-use super::super::{Act, NoticeBox, Unbuilt};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateText};
-use crate::components::note::{Note, NoteKind};
+use crate::components::note::{Note, NoteKind, NoticeBox};
+use crate::components::offer::OfferRow;
 use crate::components::texts::texts;
 use crate::components::untrusted::Sentence;
-use crate::model::first_run::Restore;
-use crate::model::first_run::restore::attempt::{WayOn, may_never_end};
-use crate::model::first_run::strings::{self, restore as notices};
+use crate::model::first_run::restore::attempt::{WayOn, may_never_end, offers_to_give_up};
+use crate::model::first_run::strings::restore as notices;
+use crate::model::first_run::{Restore, Setup};
 use crate::port::first_run::{LeftBehind, NodeAddress, RestoreFault, SessionFault};
 use crate::text::arguments::{Counted, Named};
 use crate::text::common::words as common;
-use crate::text::first_run::{finishing as finishing_key, restore as key, unlock as unlock_key};
+use crate::text::first_run::{
+    finishing as finishing_key, node as node_key, restore as key, unlock as unlock_key,
+};
 use crate::text::{Key, NoArgs, UserText};
 
 /// The title of the card in a state of this file. A state of the parent has the
@@ -43,6 +46,7 @@ pub(super) const fn title(state: &Restore) -> Key<NoArgs> {
         | Restore::Found { .. }
         | Restore::NoAccount { .. }
         | Restore::NodeProblem { .. }
+        | Restore::GiveUp(_)
         | Restore::NewFolder { .. } => key::TITLE,
     }
 }
@@ -65,10 +69,11 @@ fn OneWayOn(control: Control, label: Key<NoArgs>) -> Element {
     }
 }
 
-/// The two ways on from a restore that may never end. "Finish the restore" stays
-/// the main one: the node can have an old answer.
+/// The ways on from a restore that may never end: a new folder, and `main` where
+/// one more try can help. "Finish the restore" stays that one while the node can
+/// have an old answer.
 #[component]
-fn FinishOrNewFolder() -> Element {
+fn NewFolderOr(main: Option<(Control, Key<NoArgs>)>) -> Element {
     let words = texts();
     rsx! {
         Footer {
@@ -79,16 +84,35 @@ fn FinishOrNewFolder() -> Element {
                     label: words.plain(unlock_key::RESTORE),
                 }
             },
-            end: rsx! {
+            end: main.map(|(control, label)| rsx! {
                 ActionButton {
-                    form: Control::RestoreFinish.form(),
+                    form: control.form(),
                     kind: ButtonKind::Primary,
-                    label: words.plain(key::FINISH),
+                    label: words.plain(label),
                 }
-            },
+            }),
         }
         Act { control: Control::RestoreNewFolder }
-        Act { control: Control::RestoreFinish }
+        if let Some((control, _)) = main {
+            Act { control }
+        }
+    }
+}
+
+/// The row that offers to delete a restore that can never be finished. Its button
+/// deletes nothing: the seed comes next, and then a question.
+#[component]
+fn GiveUpOffer() -> Element {
+    let words = texts();
+    rsx! {
+        OfferRow { title: words.plain(key::GIVE_UP_TITLE), text: words.plain(key::GIVE_UP_TEXT),
+            ActionButton {
+                form: Control::RestoreGiveUp.form(),
+                kind: ButtonKind::Neutral,
+                label: words.plain(key::GIVE_UP_ACTION),
+            }
+            Act { control: Control::RestoreGiveUp }
+        }
     }
 }
 
@@ -131,31 +155,29 @@ fn OtherNode(node: NodeAddress, hours: Counted) -> Element {
     }
 }
 
-/// The restore did not end: why, what is left, and the one way on.
+/// The restore did not end: why, what is left, and the ways on. `setup` says
+/// whether the person was about to give it up.
 #[component]
-pub(super) fn Failed(fault: RestoreFault, left: LeftBehind) -> Element {
+pub(super) fn Failed(fault: RestoreFault, left: LeftBehind, setup: Setup) -> Element {
     let words = texts();
-    let way_on = WayOn::after(&fault, left);
+    let offered = offers_to_give_up(&fault, left, setup).is_some();
+    let endless = may_never_end(&fault) || offered;
+    let finish = (Control::RestoreFinish, key::FINISH);
     rsx! {
         match notices::cause(&fault) {
             notices::Cause::Notice(notice) => rsx! { NoticeBox { notice } },
             notices::Cause::OtherNode { node, hours } => rsx! { OtherNode { node, hours } },
         }
-        if fault == RestoreFault::Stuck {
-            // Not built yet: give up a restore the node refuses for good.
-            Unbuilt { part: strings::STOP_RESTORE }
-        }
-        match way_on {
+        match WayOn::after(&fault, left) {
+            WayOn::Finish if endless => rsx! { NewFolderOr { main: finish } },
             WayOn::Finish => rsx! {
-                if !may_never_end(&fault) {
-                    GateText { text: words.plain(key::KEPT_TEXT) }
-                }
-                if may_never_end(&fault) {
-                    FinishOrNewFolder {}
-                } else {
-                    OneWayOn { control: Control::RestoreFinish, label: key::FINISH }
-                }
+                GateText { text: words.plain(key::KEPT_TEXT) }
+                OneWayOn { control: finish.0, label: finish.1 }
             },
+            WayOn::AnotherNode => rsx! {
+                NewFolderOr { main: (Control::RestoreAnotherNode, node_key::CHOOSE_ANOTHER) }
+            },
+            WayOn::GiveUp => rsx! { NewFolderOr { main: None } },
             WayOn::TypeAgain => rsx! {
                 GateText { text: words.plain(key::NOTHING_LEFT) }
                 Footer {
@@ -181,6 +203,9 @@ pub(super) fn Failed(fault: RestoreFault, left: LeftBehind) -> Element {
             WayOn::Start => rsx! {
                 OneWayOn { control: Control::RestoreToStart, label: finishing_key::BACK_TO_START }
             },
+        }
+        if offered {
+            GiveUpOffer {}
         }
     }
 }

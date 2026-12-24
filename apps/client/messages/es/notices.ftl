@@ -71,14 +71,22 @@ notices-unreadable-text = Un aviso puede decir que se añadió un dispositivo a 
 notices-unreadable-removed-text = Puede haber otros cambios en tus dispositivos que ahora no se pueden mostrar.
 notices-reading = Leyendo los avisos
 
-## What to do when the seed may be exposed, until the full guide is built
+## What to do when the seed may be exposed
 
 notices-help-saved = Tu respuesta está guardada en este dispositivo.
-notices-help-title = Si otra persona tiene tu semilla de recuperación
+notices-help-title = Si tu semilla de recuperación puede haber quedado expuesta
 notices-help-new-title = Solo te protege una cuenta nueva con una semilla nueva
-notices-help-new-text = Quien tenga tu semilla puede usar tu cuenta en tu nombre. Cambiar tu contraseña o quitar un dispositivo no acaba con eso.
+notices-help-new-text = Quien tenga tu semilla de recuperación puede usar tu cuenta en tu nombre. Cambiar tu contraseña no sirve de nada: solo protege este dispositivo. Quitar un dispositivo tampoco se lo impide.
 notices-help-how-title = Cómo crear una cuenta nueva
 notices-help-how-text = Cierra Pigeon Swarm. Ábrelo de nuevo con --profile-dir y la ruta completa de una carpeta nueva, elige «Crear una cuenta nueva» y apunta la semilla nueva. No restaures ni vincules tu cuenta anterior: usarías otra vez la misma semilla. Ábrelo siempre con el mismo --profile-dir. Sin él, Pigeon Swarm abre su carpeta habitual, donde puede estar tu cuenta anterior.
 notices-help-old-title = Tu cuenta anterior sigue activa
-notices-help-old-text = Quien tenga la semilla todavía puede escribir a tus contactos en tu nombre. Avisa a tus contactos fuera de Pigeon Swarm, dales tu nueva tarjeta de contacto y compara el número de seguridad con cada uno.
-notices-not-built-help = La guía completa para una semilla que puede haber quedado expuesta
+notices-help-old-text = Quien tenga la semilla todavía puede usar tu cuenta anterior y escribir a tus contactos en tu nombre. Una cuenta nueva no cambia eso. Te da una identidad que esa persona no tiene.
+notices-help-lose-title = Lo que pierdes
+notices-help-lose-contacts-title = Tus contactos
+notices-help-lose-contacts-text = Cada contacto tiene que aceptar tu cuenta nueva y verificarla otra vez. Hasta que lo haga, le aparece como no verificada.
+notices-help-lose-username-title = Tu nombre de usuario
+notices-help-lose-username-text = Tu nombre de usuario completo se queda con tu cuenta anterior, y quien tenga la semilla todavía puede usarlo. El de tu cuenta nueva es distinto, aunque elijas el mismo nombre.
+notices-help-lose-history-title = Tu historial
+notices-help-lose-history-text = No se traslada ningún mensaje. Tu cuenta nueva empieza vacía.
+notices-help-check-title = Comprueba tú cada contacto
+notices-help-check-text = Avisa a tus contactos fuera de Pigeon Swarm, dales tu nueva tarjeta de contacto y compara el número de seguridad con cada uno. Queda con cada contacto en persona o llámalo a un número que ya conozcas. Diles que ya no se fíen de tu cuenta anterior: un mensaje de esa cuenta no demuestra nada, porque cualquiera que tenga la semilla anterior puede enviarlo en tu nombre. Diles que tampoco escriban a esa cuenta: cualquiera que tenga la semilla anterior puede recibir esos mensajes.

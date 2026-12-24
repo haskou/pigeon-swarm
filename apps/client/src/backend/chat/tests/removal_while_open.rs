@@ -13,15 +13,16 @@ use pigeon_sdk::{Handle, OwnDeviceNoticeKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::task::LocalSet;
 
+use crate::backend::chat::account::recording::account;
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once, start_at};
 use crate::backend::chat::reopen::Place;
-use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::stored::own_person;
 use crate::backend::chat::thread::shut_down;
 use crate::backend::connector::public_network;
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{AccountKey, ChatEvent, LinkState, StartFault};
+use crate::port::chat::{ChatEvent, LinkState, StartFault};
 
 /// The node of the account. The in-memory network proves the id it names. It is not in the form of
 /// a saved node (`dns4`, not `dns`), so the start asks no real node whether it answers.
@@ -59,7 +60,7 @@ async fn running(handle: &Handle) -> (SharedState, UnboundedReceiver<ChatEvent>)
     shared.borrow_mut().session = Some(ChatSession::new(
         handle.clone(),
         NODE.to_owned(),
-        AccountKey::new([9; 32]),
+        account(9),
     ));
     let place = place();
     let inbox = begin(&shared, handle, &place)
@@ -147,7 +148,7 @@ fn a_start_that_finds_the_removal_after_the_inbox_opened_says_that_the_device_wa
 fn the_own_person_of_a_removed_device_is_read_without_a_username() {
     on_a_stored_removal(&async |_handle, shared| {
         let person = own_person(shared).await.expect("the person is read");
-        assert_eq!(person.account, AccountKey::new([9; 32]));
+        assert_eq!(person.account, key_of(&account(9)));
         assert!(person.username.is_none());
     });
 }

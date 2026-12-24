@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
 use pigeon_client::backend::{self, Backends};
 use pigeon_client::port::chat::{
-    AccountKey, AddAnswer, ChatEvent, ContactsPort, PastedCard, RequestLine, RequestsPort,
-    SessionPort,
+    AccountKey, AddAnswer, ChatEvent, ContactsPort, Findable, PastedCard, RequestLine,
+    RequestsPort, SessionPort,
 };
 use pigeon_client::port::first_run::{
-    DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
+    DisplayName, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
     ProfileStart, ProtectRefusal, UsernameText,
 };
 use pigeon_client::secret::SecretText;
@@ -274,7 +274,7 @@ pub fn open_and_name(first_run: &SdkFirstRunBackend, display: &str, username: &s
     assert_eq!(block_on(first_run.publish_display_name(&name)), Ok(()));
     let username = UsernameText::typed(username.to_owned());
     assert_eq!(
-        block_on(first_run.publish_username(&username, Findability::ByName)),
+        block_on(first_run.publish_username(&username, Findable::ByName)),
         Ok(())
     );
 }
@@ -397,7 +397,8 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
                 | ChatEvent::Delivery { .. }
                 | ChatEvent::Received { .. }
                 | ChatEvent::RequestsChanged { .. }
-                | ChatEvent::ContactsChanged,
+                | ChatEvent::ContactsChanged
+                | ChatEvent::NamesChanged(_),
             )) => {}
             Some(Some(
                 other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),

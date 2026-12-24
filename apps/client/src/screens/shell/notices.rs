@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notices of the shell: an open that failed and the messages from senders
-//! this device cannot name yet, in the main pane; and the banner of every
-//! screen while another node answers for the saved one.
+//! The notices of the shell: an open that failed, a node that hands over only a
+//! part of the messages, and the messages from senders this device cannot name
+//! yet, in the main pane; and the banner of every screen while another node
+//! answers for the saved one.
 
 use dioxus::prelude::*;
 
@@ -11,23 +12,39 @@ use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::inert;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::nodes::BANNER;
-use crate::model::shell::strings::{UNNAMED, start_fault};
+use crate::model::shell::strings::{PARTLY, UNNAMED, start_fault};
 use crate::model::shell::{Cuts, Link, LocalLine, MessageKey};
-use crate::screens::first_run::NoticeBox;
+use crate::port::chat::LinkState;
 use crate::text::UserText;
 use crate::text::common::words;
 use crate::text::history::settings::MENU_NODE;
 
-/// The notice of an open that failed, with "Try again" where a new open can
-/// mend it.
+/// The notice of the link: an open that failed, with "Try again" where a new
+/// open can mend it, or a node that hands over only a part of the messages. That
+/// one has no button: the runtime keeps reading by itself.
 #[component]
-pub fn OpenNotice(link: Link) -> Element {
-    let Link::OpenFailed(fault) = link else {
-        return rsx! {};
+pub fn LinkNotice(link: Link) -> Element {
+    let fault = match link {
+        Link::OpenFailed(fault) => fault,
+        Link::Open(LinkState::Partly) => {
+            return rsx! {
+                div { class: "shell-notice",
+                    NoticeBox { notice: PARTLY }
+                }
+            };
+        }
+        Link::Opening
+        | Link::Open(
+            LinkState::Connected
+            | LinkState::Unreachable
+            | LinkState::DeviceRemoved
+            | LinkState::Closed,
+        ) => return rsx! {},
     };
     rsx! {
         div { class: "shell-notice",

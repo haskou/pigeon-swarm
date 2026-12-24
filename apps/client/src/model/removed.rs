@@ -10,13 +10,15 @@
 //! the chats, the contacts and the conversation in the types of the shell,
 //! which hold the rules of a page of each.
 
+use std::sync::Arc;
+
 use crate::model::shell::delivery::drawn_of;
 use crate::model::shell::{
-    Chats, Column, Contacts, Conversation, Drawn, Mark, MessageKey, Refusal,
+    Chats, Column, Contacts, Conversation, Drawn, Mark, MessageKey, Names, Refusal,
 };
 use crate::port::chat::{
     AccountKey, ChatPage, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, Me, Rest, StoredRequests,
+    HistoryPosition, HistorySlice, KnownNames, ListFault, Me, Rest, StoredRequests,
 };
 
 pub mod deletion;
@@ -36,6 +38,8 @@ pub struct Removed {
     pub me: Option<Me>,
     /// The stored chats, the one with the newest message first.
     pub chats: Chats,
+    /// The names that are compared.
+    pub names: Names,
     /// The stored contacts.
     pub contacts: Contacts,
     /// The first page of both lists was read.
@@ -94,6 +98,8 @@ pub enum RemovedEvent {
     Opened {
         /// The person who uses this device.
         me: Option<Me>,
+        /// The names that are compared.
+        names: Arc<KnownNames>,
         /// Whether message requests are stored.
         requests: StoredRequests,
         /// The first page of the chats, or why not.
@@ -230,6 +236,7 @@ impl Removed {
             page: Page::Notice,
             me: None,
             chats: Chats::empty(),
+            names: Names::unread(),
             contacts: Contacts::empty(),
             listed: false,
             chat: None,
@@ -259,7 +266,7 @@ impl Removed {
     #[must_use]
     pub fn column(&self) -> Column {
         let known = self.listed && !self.has_a_fault();
-        let mut column = Column::of(&self.chats, &self.contacts, known);
+        let mut column = Column::of(&self.chats, &self.contacts, known, &self.names);
         for row in &mut column.rows {
             if let Some(last) = &mut row.last {
                 last.delivery = last.delivery.map(never_sent);
@@ -284,7 +291,7 @@ impl Removed {
         if !self.contacts.rows.is_empty() || !self.chats.rows.is_empty() {
             return Pane::Pick;
         }
-        let whole = self.listed && !self.has_a_fault() && self.contacts.unreadable == 0;
+        let whole = self.contacts.unreadable == 0 && self.column().has_no_chat();
         if whole { Pane::NoChats } else { Pane::Empty }
     }
 
@@ -371,6 +378,7 @@ impl Removed {
             )),
             RemovedEvent::Opened {
                 me,
+                names,
                 requests,
                 chats,
                 contacts,
@@ -378,6 +386,7 @@ impl Removed {
                 let mut next = self.with_contacts(self.first_page(contacts));
                 next.chats = Chats::opened(chats);
                 next.me = me;
+                next.names = next.names.or_newer(names);
                 next.requests = requests;
                 next.listed = true;
                 Ok((next, RemovedEffect::None))

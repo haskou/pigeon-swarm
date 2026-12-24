@@ -228,11 +228,13 @@ fn each_level_of_protection_has_its_own_words_and_no_words_of_another() {
                 assert_eq!(shown, place == own, "{tier:?}: {html}");
             }
             assert!(html.contains(chips[own]), "{tier:?}: {html}");
-            // The notice of the system login, and the banner of the password.
+            // The notice of the system login, and the banner of the level.
             let login = html.contains(&words(notice::SYSTEM_LOGIN_TITLE, language));
             assert_eq!(login, tier == Some(Tier::SystemLogin), "{tier:?}");
             let banner = html.contains(&words(notice::PASSWORD_ONLY_BANNER_TITLE, language));
             assert_eq!(banner, tier == Some(Tier::PasswordOnly), "{tier:?}");
+            let unknown = html.contains(&words(notice::UNKNOWN_PROTECTION_BANNER_TITLE, language));
+            assert_eq!(unknown, own == 3, "{tier:?}");
         }
     }
 }

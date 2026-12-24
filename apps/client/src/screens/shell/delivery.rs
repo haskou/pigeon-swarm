@@ -14,10 +14,10 @@ use super::conversation::PendingMark;
 use super::handlers::{ShellControl, retry_form, retry_pending_form};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::shell::strings::chat::{Loudness, delivery_words, send_fault};
 use crate::port::chat::{Delivery, HistoryPosition, Rest, RowKey};
-use crate::screens::first_run::NoticeBox;
 use crate::text::common::words as common;
 use crate::text::shell::chat as text;
 

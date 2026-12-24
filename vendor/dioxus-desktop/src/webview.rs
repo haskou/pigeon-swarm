@@ -344,6 +344,22 @@ pub(crate) const NO_DRAG_SCRIPT: &str = r#"(function () {
 })();
 "#;
 
+/// The script that drops every repeat of a held Enter key. The page submits a form on Enter by
+/// itself, and a press can move the focus into the field of another form: the repeats of that one
+/// press would then submit it. A repeat that is stopped here presses no button and submits no
+/// form; the first event of a press goes on. A field of several lines takes the repeats, where
+/// they are new lines. It runs in the capture phase on the window, before any listener of the
+/// page, reads the name of the key only, and sends nothing to the process.
+pub(crate) const NO_HELD_ENTER_SCRIPT: &str = r#"(function () {
+    const refuseRepeat = (event) => {
+        if (event.key !== "Enter" || !event.repeat) return;
+        if (event.target instanceof HTMLTextAreaElement) return;
+        event.preventDefault();
+    };
+    window.addEventListener("keydown", refuseRepeat, true);
+})();
+"#;
+
 /// The callback for every drag-and-drop event on the window: it consumes the event, so `wry`
 /// never hands it to WebKit (a dropped text would go into a field, a dropped file would be
 /// loaded). The paths of a dropped file are dropped unread.
@@ -359,14 +375,17 @@ fn consume_drop(_event: DragDropEvent) -> bool {
 /// - No download: a file the webview cannot show is dropped, never written.
 /// - Every drop on the window is consumed ([`consume_drop`]); [`WebviewInstance::new`] replaces
 ///   that callback only when the configuration asks for one (banned in the client).
-/// - [`NO_CONNECTIONS_SCRIPT`] first, [`NO_DRAG_SCRIPT`] second, then the context-menu script
-///   when `disable_context_menu` is true.
+/// - [`NO_CONNECTIONS_SCRIPT`] first, [`NO_DRAG_SCRIPT`] second, [`NO_HELD_ENTER_SCRIPT`] third,
+///   then the context-menu script when `disable_context_menu` is true.
+///
+/// The webview is built with the context of the program. The tests give none: a context needs GTK
+/// and a display on Linux, and nothing here depends on it.
 pub(crate) fn locked_attributes(
-    web_context: &mut WebContext,
+    web_context: Option<&mut WebContext>,
     disable_context_menu: bool,
 ) -> WebViewAttributes<'_> {
     let mut attributes = WebViewAttributes {
-        context: Some(web_context),
+        context: web_context,
         ..Default::default()
     };
     attributes.devtools = false;
@@ -384,6 +403,12 @@ pub(crate) fn locked_attributes(
         .initialization_scripts
         .push(InitializationScript {
             script: NO_DRAG_SCRIPT.to_owned(),
+            for_main_frame_only: true,
+        });
+    attributes
+        .initialization_scripts
+        .push(InitializationScript {
+            script: NO_HELD_ENTER_SCRIPT.to_owned(),
             for_main_frame_only: true,
         });
     if disable_context_menu {
@@ -735,7 +760,7 @@ impl WebviewInstance {
         let navigation_handler = cfg.navigation_handler.take();
         let page_loaded = AtomicBool::new(false);
 
-        let attributes = locked_attributes(&mut web_context, cfg.disable_context_menu);
+        let attributes = locked_attributes(Some(&mut web_context), cfg.disable_context_menu);
         let mut webview = WebViewBuilder::new_with_attributes(attributes)
             .with_bounds(wry::Rect {
                 position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
@@ -998,8 +1023,7 @@ mod tests {
 
     #[test]
     fn every_webview_starts_without_inspector_store_download_or_drop_callback() {
-        let mut context = WebContext::new(None);
-        let mut attributes = locked_attributes(&mut context, true);
+        let mut attributes = locked_attributes(None, true);
         assert!(!attributes.devtools, "web inspector");
         assert!(attributes.incognito, "data store on disk");
         // Every drop on the window is consumed and never reaches WebKit: with no callback `wry`
@@ -1040,9 +1064,7 @@ mod tests {
     #[test]
     fn the_connection_script_runs_first_in_every_configuration() {
         for disable_context_menu in [true, false] {
-            let mut context = WebContext::new(None);
-            let scripts =
-                locked_attributes(&mut context, disable_context_menu).initialization_scripts;
+            let scripts = locked_attributes(None, disable_context_menu).initialization_scripts;
             assert_eq!(scripts[0].script, NO_CONNECTIONS_SCRIPT);
             assert!(scripts[0].for_main_frame_only);
         }
@@ -1095,9 +1117,7 @@ mod tests {
         // characters in a drop target; the client uses no drag, so every drag is refused at its
         // start, and a drop inside the page is refused too.
         for disable_context_menu in [true, false] {
-            let mut context = WebContext::new(None);
-            let scripts =
-                locked_attributes(&mut context, disable_context_menu).initialization_scripts;
+            let scripts = locked_attributes(None, disable_context_menu).initialization_scripts;
             assert_eq!(scripts[1].script, NO_DRAG_SCRIPT);
             assert!(scripts[1].for_main_frame_only);
         }
@@ -1114,19 +1134,42 @@ mod tests {
     }
 
     #[test]
+    fn the_script_against_a_held_enter_runs_third_in_every_configuration() {
+        for disable_context_menu in [true, false] {
+            let scripts = locked_attributes(None, disable_context_menu).initialization_scripts;
+            assert_eq!(scripts[2].script, NO_HELD_ENTER_SCRIPT);
+            assert!(scripts[2].for_main_frame_only);
+        }
+    }
+
+    #[test]
+    fn the_script_against_a_held_enter_stops_every_repeat_and_sends_nothing() {
+        // The first event of a press goes on, and a field of several lines keeps its new lines.
+        assert!(NO_HELD_ENTER_SCRIPT.contains(
+            "        if (event.key !== \"Enter\" || !event.repeat) return;\n        if (event.target instanceof HTMLTextAreaElement) return;\n        event.preventDefault();\n"
+        ));
+        // Capture phase on the window: before the page presses a button or submits a form.
+        assert!(NO_HELD_ENTER_SCRIPT
+            .contains("    window.addEventListener(\"keydown\", refuseRepeat, true);\n"));
+        // No key and no text crosses to the process: the script sends no request.
+        for crossing in ["fetch", "XMLHttpRequest", "ipc", "value"] {
+            assert!(!NO_HELD_ENTER_SCRIPT.contains(crossing), "{crossing}");
+        }
+    }
+
+    #[test]
     fn the_context_menu_script_is_installed_when_the_configuration_asks() {
-        let mut context = WebContext::new(None);
-        let scripts = locked_attributes(&mut context, true).initialization_scripts;
-        assert_eq!(scripts.len(), 3);
-        assert_eq!(scripts[2].script, CONTEXT_MENU_SCRIPT);
-        assert!(scripts[2].for_main_frame_only);
+        let scripts = locked_attributes(None, true).initialization_scripts;
+        assert_eq!(scripts.len(), 4);
+        assert_eq!(scripts[3].script, CONTEXT_MENU_SCRIPT);
+        assert!(scripts[3].for_main_frame_only);
         assert!(CONTEXT_MENU_SCRIPT.contains("addEventListener('contextmenu'"));
         assert!(CONTEXT_MENU_SCRIPT.contains("e.preventDefault()"));
-        let mut context = WebContext::new(None);
-        let scripts = locked_attributes(&mut context, false).initialization_scripts;
-        assert_eq!(scripts.len(), 2);
+        let scripts = locked_attributes(None, false).initialization_scripts;
+        assert_eq!(scripts.len(), 3);
         assert_eq!(scripts[0].script, NO_CONNECTIONS_SCRIPT);
         assert_eq!(scripts[1].script, NO_DRAG_SCRIPT);
+        assert_eq!(scripts[2].script, NO_HELD_ENTER_SCRIPT);
     }
 
     #[test]
@@ -1139,7 +1182,7 @@ mod tests {
             "one builder in this file"
         );
         assert!(code.contains(
-            "let attributes = locked_attributes(&mut web_context, cfg.disable_context_menu);\n        let mut webview = WebViewBuilder::new_with_attributes(attributes)"
+            "let attributes = locked_attributes(Some(&mut web_context), cfg.disable_context_menu);\n        let mut webview = WebViewBuilder::new_with_attributes(attributes)"
         ));
         for setter in [
             ".with_devtools(",

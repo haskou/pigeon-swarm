@@ -19,7 +19,7 @@ const NEARLY_A_WINDOW: Duration = Duration::from_millis(1999);
 impl Rig {
     /// The person gives a command that calls the library once: the time from
     /// now until its answer.
-    async fn command(&self) -> Duration {
+    pub(super) async fn command(&self) -> Duration {
         let (reply, answer) = oneshot::channel();
         let double = self.double.clone();
         let given = Instant::now();
@@ -30,7 +30,7 @@ impl Rig {
 }
 
 /// A rig whose inbox stays quiet, `into` its first read.
-async fn reading_since(into: Duration) -> Rig {
+pub(super) async fn reading_since(into: Duration) -> Rig {
     let double = Recording::default();
     double.stay_quiet();
     let rig = Rig::new(double);

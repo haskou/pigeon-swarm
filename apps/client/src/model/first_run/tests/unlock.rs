@@ -250,6 +250,28 @@ fn after_a_start_and_after_a_lock_the_account_opens_on_the_node_it_keeps_and_ask
 }
 
 #[test]
+fn the_gate_of_an_opened_account_shows_the_level_the_account_names() {
+    let hints = [
+        (Some(Tier::SystemLogin), Tier::PasswordOnly),
+        (Some(Tier::PasswordOnly), Tier::SystemLogin),
+        (None, Tier::Hardware),
+    ];
+    for (hint, named) in hints {
+        let mut flow = flow(Stage::Unlock(Unlock {
+            tier: hint,
+            state: UnlockState::Unlocking,
+            revealed: false,
+        }));
+        opened_with(&mut flow, named, AccountNode::Kept(saved_node(NODE)));
+        assert_eq!(state_of(&flow), UnlockState::Opening, "{hint:?}");
+        let Stage::Unlock(gate) = flow.stage() else {
+            panic!("not on the unlock gate: {:?}", flow.stage())
+        };
+        assert_eq!(gate.tier, Some(named), "{hint:?}");
+    }
+}
+
+#[test]
 fn with_no_node_kept_the_first_listed_one_is_in_the_field_and_is_used_only_after_two_presses() {
     let listed = AccountNode::None {
         listed: Some(saved_node(NODE)),

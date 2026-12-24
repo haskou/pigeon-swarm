@@ -27,6 +27,7 @@ every_variant!(pub(super) START_FAULTS: StartFault = [
 
 every_variant!(pub(super) LINK_STATES: LinkState = [
     LinkState::Connected,
+    LinkState::Partly,
     LinkState::Unreachable,
     LinkState::DeviceRemoved,
     LinkState::Closed,
@@ -141,6 +142,7 @@ every_variant!(pub(super) NUMBER_FAULTS: NumberFault = [
 every_variant!(pub(super) CARD_FAULTS: CardFault = [
     CardFault::NotOpen,
     CardFault::Unreachable,
+    CardFault::KeysNotConfirmed,
     CardFault::Refused,
     CardFault::Closed,
     CardFault::Unclassified,

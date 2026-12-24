@@ -24,13 +24,14 @@
 //! ([`removed`](super::removed)).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::first_run::PasswordDoubt;
 use super::node_copy::{NodeBox, NodeCopy};
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault,
-    FindFault, Findable, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault,
+    FindFault, Findable, Found, HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault,
     LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault,
     RequestKey, RequestList, RequestTexts, RowKey, SafetyNumber, SearchText, SendFault,
     SendOutcome, ShownFault, StartFault, StartReport, StrangersFault, TextsFault, Told, Trust,
@@ -52,6 +53,7 @@ use crate::text::Language;
 pub mod account;
 pub mod add;
 pub mod alias;
+pub mod alike;
 pub mod card;
 pub mod chats;
 pub mod contacts;
@@ -68,6 +70,7 @@ pub mod keep;
 pub mod language;
 pub mod link;
 pub mod lock;
+pub mod name_note;
 pub mod node_copy;
 pub mod nodes;
 pub mod op;
@@ -79,6 +82,7 @@ pub mod qr;
 pub mod removal;
 pub mod requests;
 pub mod security;
+pub mod settings;
 pub mod shown;
 pub mod spoken;
 pub mod stored;
@@ -95,10 +99,11 @@ mod tests;
 
 pub use add::{AddFlow, AddPhase, AddStep, Way};
 pub use alias::{Alias, Unalias};
+pub use alike::{Names, ShortNumber, Whose};
 pub use card::OwnCard;
 pub use chats::{Chats, Column, ColumnRow};
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{Conversation, Gate, LocalLine, News, Owed};
+pub use conversation::{ContactRead, Conversation, Gate, LocalLine, News, Owed};
 pub use cut::{Cuts, MessageKey, Opened};
 pub use delivery::{Drawn, Mark, PausedPlace};
 pub use details::{ContactProfile, Details, Number};
@@ -107,10 +112,11 @@ pub use end::{End, EndPlace, Growth, Hold};
 pub use erase::Erase;
 pub use fresh::{Fresh, FreshLine, FreshWords};
 pub use full::Full;
-pub use keep::{Choice, Form, KeepPage, Read, Save};
-pub use language::{Note as LanguageNote, Page};
+pub use keep::{Choice, Form, Read, Retention, Save};
+pub use language::Note as LanguageNote;
 pub use link::Link;
 pub use lock::Dropped;
+pub use name_note::{HELD_FOR, NameNote, NoteSays};
 pub use nodes::{
     Check as NodeCheck, Entry as NodeEntryState, News as NodesNews, NodePlace, NodesPage,
     Question as NodeQuestion, RemovalPress, RemoveNode, UseNew,
@@ -124,6 +130,7 @@ pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said, Texts};
 pub use security::{NotRight, Opener, SecurityPage};
+pub use settings::{KeepPage, Page};
 pub use shown::Marks;
 pub use spoken::{SPOKEN_EVERY, Spoken};
 pub use stored::{Kept, Stored};
@@ -153,6 +160,12 @@ pub struct Shell {
     pub contacts: Contacts,
     /// The chats of the side column.
     pub chats: Chats,
+    /// The names that are compared: those of every contact, not only of the
+    /// pages read.
+    pub names: Names,
+    /// What the open question about one account says of its name. In a box: a
+    /// shell seldom has one.
+    pub name_note: Option<Box<NameNote>>,
     /// The chats that are being marked as shown.
     pub marks: Marks,
     /// The message requests, apart from the contacts.
@@ -190,9 +203,9 @@ pub struct Shell {
     pub openings: u64,
     /// The ticket the next send takes.
     pub next_ticket: u64,
-    /// The number the next operation takes: a search, a card read, an add, a
-    /// safety-number read, a comparison, a deletion of a history or of a contact,
-    /// a read of the space or a save of the retention.
+    /// The number the next operation takes. Every call whose answer must find
+    /// the state that asked for it has one: on the contacts and the requests, on
+    /// the settings pages, on a node and on the devices.
     pub next_op: u64,
     /// The deletion of the history of a chat, as a dialog over the shell.
     pub erase: Option<Erase>,
@@ -210,6 +223,8 @@ pub struct Shell {
     pub deleted: Option<AccountKey>,
     /// The settings page, over the whole shell.
     pub settings: Option<KeepPage>,
+    /// The retention while its page is closed: a save that still runs.
+    pub retention: Retention,
     /// The setting that refuses the first messages of strangers.
     pub strangers: Strangers,
     /// The Nodes page of the settings: what it shows while it is open.
@@ -610,6 +625,11 @@ pub enum PortAnswer {
     },
     /// The wait `op` of the open chat ([`Shell::spoken_wait`]) is over.
     Waited {
+        /// The wait.
+        op: Op,
+    },
+    /// The wait `op` after a held press ([`Shell::held_wait`]) is over.
+    HeldOver {
         /// The wait.
         op: Op,
     },
@@ -1204,6 +1224,8 @@ impl Shell {
             me: None,
             contacts: Contacts::empty(),
             chats: Chats::empty(),
+            names: Names::unread(),
+            name_note: None,
             marks: Marks::new(),
             requests: Requests::unread(),
             main: Main::Home,
@@ -1227,6 +1249,7 @@ impl Shell {
             unalias: Unalias::Idle,
             deleted: None,
             settings: None,
+            retention: Retention::new(),
             strangers: Strangers::unread(),
             nodes: NodesPage::closed(),
             node_copy: None,
@@ -1279,7 +1302,7 @@ impl Shell {
     pub fn apply(&mut self, event: ShellEvent) -> Outcome {
         match self.step(event) {
             Ok((next, effect)) => {
-                let next = next.with_news_spoken(self);
+                let next = next.with_news_spoken(self).with_name_note();
                 let (next, effect) = next.with_due_mark(effect);
                 let (next, effect) = next.with_due_read(effect);
                 let (next, effect) = next.with_due_strangers(effect);
@@ -1343,7 +1366,7 @@ impl Shell {
             UserEvent::SearchSubmitted(typed) => add::search(self, &typed),
             UserEvent::ResultPressed(account) => add::choose(self, account),
             UserEvent::BackPressed => add::back(self),
-            UserEvent::AddConfirmed => add::confirm(self),
+            UserEvent::AddConfirmed => name_note::pressed(self, add::confirm(self)),
             UserEvent::CardSubmitted(pasted) => add::paste(self, &pasted),
             UserEvent::CloseAddPressed => add::close(self),
             UserEvent::CardCopied => card::copied(self),
@@ -1355,10 +1378,10 @@ impl Shell {
             UserEvent::ErasePickPressed => erase::choose(self),
             UserEvent::EraseChatPicked(account) => erase::picked(self, account),
             UserEvent::EraseCancelled => erase::cancel(self),
-            UserEvent::EraseConfirmed => erase::confirm(self),
+            UserEvent::EraseConfirmed => name_note::pressed(self, erase::confirm(self)),
             UserEvent::DeletePressed => removal::ask(self),
             UserEvent::DeleteCancelled => removal::cancel(self),
-            UserEvent::DeleteConfirmed => removal::confirm(self),
+            UserEvent::DeleteConfirmed => name_note::pressed(self, removal::confirm(self)),
             UserEvent::RequestsPressed => requests::open(self),
             UserEvent::RequestsRetryPressed => requests::retry(self),
             UserEvent::RequestPressed(account) => requests::choose(self, account),
@@ -1367,20 +1390,20 @@ impl Shell {
             UserEvent::RequestTextsRetryPressed => requests::texts::retry(self),
             UserEvent::RequestDeleteAllPressed => requests::ask_delete_all(self),
             UserEvent::RequestCancelled => requests::cancel(self),
-            UserEvent::RequestConfirmed => requests::confirm(self),
+            UserEvent::RequestConfirmed => name_note::pressed(self, requests::confirm(self)),
             UserEvent::AliasPressed => alias::ask(self),
             UserEvent::AliasCancelled => alias::cancel(self),
             UserEvent::RemoveAliasPressed => alias::unalias(self),
             UserEvent::AliasSubmitted(typed) => alias::submit(self, &typed),
-            UserEvent::SettingsPressed => keep::open(self),
+            UserEvent::SettingsPressed => settings::open(self),
             UserEvent::StrangersSwitched => strangers::switch(self),
             UserEvent::StrangersChosen(on) => strangers::choose(self, on),
-            UserEvent::SettingsClosed => keep::close(self),
+            UserEvent::SettingsClosed => settings::close(self),
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
             UserEvent::KeepConfirmed => keep::confirm(self),
             UserEvent::KeepCancelled => keep::cancel(self),
             UserEvent::LockPressed => Ok(lock::press(self)),
-            UserEvent::SettingsPagePressed(page) => language::show(self, page),
+            UserEvent::SettingsPagePressed(page) => settings::show(self, page),
             UserEvent::NodesPressed => own_node::to_nodes(self),
             UserEvent::NodeChangePressed => nodes::change(self),
             UserEvent::NodeLeft => nodes::leave(self),
@@ -1458,6 +1481,7 @@ impl Shell {
                 shown::answered(self, with, row, answer)
             }
             PortAnswer::Waited { op } => spoken::waited(self, op),
+            PortAnswer::HeldOver { op } => name_note::waited(self, op),
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
             }
@@ -1526,8 +1550,16 @@ impl Shell {
             ChatEvent::RemovalWaits(waits) => Ok(devices::waits_changed(self, &waits)),
             ChatEvent::RequestsChanged { from } => requests::changed(self, from),
             ChatEvent::ContactsChanged => Ok(self.clone().reloading()),
+            ChatEvent::NamesChanged(known) => Ok((self.with_names(known), ShellEffect::None)),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }
+    }
+
+    /// This state with the names `known`, unless it has newer ones.
+    fn with_names(&self, known: Arc<KnownNames>) -> Self {
+        let mut next = self.clone();
+        next.names = next.names.or_newer(known);
+        next
     }
 
     /// This state with `text` kept as the newest unnamed message.

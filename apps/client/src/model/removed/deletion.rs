@@ -122,18 +122,10 @@ impl Removed {
     /// Before the question: only the offer, on the page that has it.
     fn idle(&self, event: DeletionEvent) -> Step {
         match event {
-            DeletionEvent::OfferPressed if self.page == Page::Notice => {
-                let question = Question {
-                    waiting: true,
-                    revealed: false,
-                    refused: None,
-                    attempt: 0,
-                };
-                Ok((
-                    self.deletion_at(Deletion::Asking(question)),
-                    RemovedEffect::None,
-                ))
-            }
+            DeletionEvent::OfferPressed if self.page == Page::Notice => Ok((
+                self.deletion_at(Deletion::Asking(Question::opened())),
+                RemovedEffect::None,
+            )),
             DeletionEvent::OfferPressed
             | DeletionEvent::WaitOver
             | DeletionEvent::KeepPressed
@@ -148,49 +140,27 @@ impl Removed {
 
     /// The question `question` is open.
     fn asking(&self, question: Question, event: DeletionEvent) -> Step {
-        let next = match event {
-            DeletionEvent::KeepPressed => Deletion::Idle,
-            DeletionEvent::WaitOver => Deletion::Asking(Question {
-                waiting: false,
-                ..question
-            }),
-            DeletionEvent::RevealPressed => Deletion::Asking(Question {
-                revealed: !question.revealed,
-                ..question
-            }),
-            DeletionEvent::Confirmed { .. } if question.waiting => return Err(Refusal::Busy),
-            DeletionEvent::Confirmed { typed: true } if question.takes_a_password() => {
-                return Ok((
-                    self.deletion_at(Deletion::Running(question.attempt)),
-                    RemovedEffect::DeleteProfile,
-                ));
-            }
-            DeletionEvent::Confirmed { .. }
-            | DeletionEvent::OfferPressed
-            | DeletionEvent::Answered(_)
-            | DeletionEvent::ContinuePressed
-            | DeletionEvent::AgainPressed
-            | DeletionEvent::ClosePressed => return Err(Refusal::Unexpected),
+        let (next, effect) = match question.on(event) {
+            Answer::Open(question) => (Deletion::Asking(question), RemovedEffect::None),
+            Answer::Keep => (Deletion::Idle, RemovedEffect::None),
+            Answer::Delete => (
+                Deletion::Running(question.attempt),
+                RemovedEffect::DeleteProfile,
+            ),
+            Answer::TooEarly => return Err(Refusal::Busy),
+            Answer::Not => return Err(Refusal::Unexpected),
         };
-        Ok((self.deletion_at(next), RemovedEffect::None))
+        Ok((self.deletion_at(next), effect))
     }
 
     /// The try `attempt` runs: only its answer is taken.
     fn running(&self, attempt: u32, event: DeletionEvent) -> Step {
         match event {
             DeletionEvent::Answered(Ok(())) => Ok((Self::new(), RemovedEffect::ReturnToStart)),
-            DeletionEvent::Answered(Err(DeletionFault::Refused(refusal))) => {
-                let question = Question {
-                    waiting: false,
-                    revealed: false,
-                    refused: Some(refusal),
-                    attempt: attempt.wrapping_add(1),
-                };
-                Ok((
-                    self.deletion_at(Deletion::Asking(question)),
-                    RemovedEffect::None,
-                ))
-            }
+            DeletionEvent::Answered(Err(DeletionFault::Refused(refusal))) => Ok((
+                self.deletion_at(Deletion::Asking(Question::again(attempt, refusal))),
+                RemovedEffect::None,
+            )),
             DeletionEvent::Answered(Err(DeletionFault::Ended(end))) => Ok((
                 Self::new().deletion_at(Deletion::Ended(end)),
                 RemovedEffect::AccountClosed,
@@ -231,7 +201,70 @@ impl Removed {
     }
 }
 
+/// What an event does to an open question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// It stays open, as this.
+    Open(Question),
+    /// The person keeps the data.
+    Keep,
+    /// The person typed a password and deletes.
+    Delete,
+    /// The question has not stood long enough for the answer that deletes.
+    TooEarly,
+    /// The event is no answer to it.
+    Not,
+}
+
 impl Question {
+    /// The question as it opens.
+    #[must_use]
+    pub const fn opened() -> Self {
+        Self {
+            waiting: true,
+            revealed: false,
+            refused: None,
+            attempt: 0,
+        }
+    }
+
+    /// The question after the try `attempt`, which deleted nothing for `refusal`.
+    #[must_use]
+    pub const fn again(attempt: u32, refusal: DeletionRefusal) -> Self {
+        Self {
+            waiting: false,
+            revealed: false,
+            refused: Some(refusal),
+            attempt: attempt.wrapping_add(1),
+        }
+    }
+
+    /// What `event` does to it. The rule of every question that deletes behind
+    /// the password: "Keep it" is taken at any time, the answer that deletes only
+    /// after the wait and with something typed.
+    #[must_use]
+    pub const fn on(self, event: DeletionEvent) -> Answer {
+        match event {
+            DeletionEvent::KeepPressed => Answer::Keep,
+            DeletionEvent::WaitOver => Answer::Open(Self {
+                waiting: false,
+                ..self
+            }),
+            DeletionEvent::RevealPressed => Answer::Open(Self {
+                revealed: !self.revealed,
+                ..self
+            }),
+            DeletionEvent::Confirmed { .. } if self.waiting => Answer::TooEarly,
+            DeletionEvent::Confirmed { typed: true } if self.takes_a_password() => Answer::Delete,
+            DeletionEvent::Confirmed { .. }
+            | DeletionEvent::OfferPressed
+            | DeletionEvent::Answered(_)
+            | DeletionEvent::ContinuePressed
+            | DeletionEvent::AgainPressed
+            | DeletionEvent::ClosePressed => Answer::Not,
+        }
+    }
+
     /// Whether another password can help. Without the key of this device none
     /// can be checked, so the question has no field.
     #[must_use]

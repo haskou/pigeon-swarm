@@ -116,6 +116,7 @@ pub const fn card_fault(fault: CardFault) -> Notice {
     match fault {
         CardFault::NotOpen => Notice::danger(add::CARD_NOT_OPEN_TITLE, notice::OPEN_NOT_OPEN_TEXT),
         CardFault::Unreachable => TRANSPORT,
+        CardFault::KeysNotConfirmed => Notice::warn(add::CARD_KEYS_TITLE, notice::TRY_LATER_TEXT),
         CardFault::Refused => Notice::warn(add::CARD_REFUSED_TITLE, notice::TRY_LATER_TEXT),
         CardFault::Closed => CLOSED,
         CardFault::Unclassified => {

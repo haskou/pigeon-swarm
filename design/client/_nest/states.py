@@ -5,10 +5,10 @@ claims the screens follow are in `design/client/nest/NOTES.md`."""
 
 from components import A, LOGO, todo
 from flows import (ACCOUNT, BANNER, CAPTURE, CHECK_CODE, LIMITS, LINKED_TEXT, METHOD, ONLY_NEW, SEED_EXPOSED, SEED_LINK, SEED_TEXT, SEED_WORDS, area, back_bar, body, bullets, camera, card, check,
-                   code_box, device, device_list, devices_page, av, card_top, done_mark, masked, numbers, over, password_pair, phone_page, plain_bar, progress, radio, seed_grid, seed_link, shell,
+                   code_box, device, device_list, devices_page, av, card_top, done_mark, masked, numbers, over, password_pair, phone_page, plain_bar, progress, radio, seed_grid, seed_guide, seed_link, shell,
                    step, step_bar, unlock_card, with_tier)
 from kit import F, IC, IMG, LINE, SP, T, X
-from msgreq_copy import FOLDER_COPY, PASSWORD, PASSWORD_MEMORY, PASSWORD_REUSED, REMOVAL_WAITS, SECURITY
+from msgreq_copy import FOLDER_COPY, NOTICES, PASSWORD, PASSWORD_MEMORY, PASSWORD_REUSED, REMOVAL_WAITS, SECURITY
 from screens import ALICE, ME, big_avatar, btn, chip, field, foot, gate, menu, modal, note, phone, place, profile_top, DESK_H, DESK_W
 
 TEXT_CODE = "psw1 7KQ9 XD4T 0WBZ 8HMX 3Y2N 0A4F 1E9C\n7D2B 6A8E 3F5C 0D1A 9B7E 2F4C 6D8A 0B3E"
@@ -33,7 +33,7 @@ def opaque(dialog):
 
 def first_run_states():
     node = lambda name, *mid, value="mynode.example.org:2049", state="filled", cta=btn("Connect"): gate(
-        name, step(1), TITLE("Choose a node"), body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later."), *mid,
+        name, step(1), TITLE("Choose a node"), body("A node keeps your encrypted messages for you. Your account does not belong to it."), *mid,
         field("Node name and port", value, state, "The owner of the node can give you the name and port. You can also paste the long address with the node ID."), foot(btn("Back", "ghost"), cta))
     checking = node("First run / node, checking", cta=btn("Checking the node", state="disabled"))
     unreachable = node("First run / node, unreachable", note("Check the name and port and your internet connection, then try again.", "Cannot reach this node", "danger"), state="error")
@@ -49,7 +49,7 @@ def first_run_states():
                 foot(btn("Back", "ghost"), SP()), w=600)
     system = gate("First run / protect, system login", *head("System login", "line", "lock"),
                   note("Your key is protected by your system login only. A password is required.", "This device has no hardware key store"), *password_pair(), go())
-    only = with_tier(gate("First run / protect, password only, clean", *head("Password only", "warn", "alert"), *password_pair(), go()))
+    only = gate("First run / protect, password only, clean", *head("Password only", "warn", "alert"), *password_pair(), go())
     store = gate("First run / protect, key store unavailable", *head("Hardware-protected"),
                  note("Unlock it and try again. Nothing was changed. You can also choose a lower level of protection, with its warning.", "The key store is not available right now", "warn"),
                  *password_pair(), foot(btn("Use system login protection instead", "ghost"), btn("Try again")))
@@ -267,21 +267,7 @@ def settings_states():
                         "Your keys were not changed", "danger"),
                    T("Because the old key file still works, try again soon if you think your account was compromised.", "support", "text/2", w="fill"),
                    T("Retry asks for your passwords again. They are cleared as soon as you send them.", "support", "text/3", w="fill"), foot(btn("Close", "ghost"), btn("Retry")), w=600)
-    owned = lambda name, role, action, detail, kind="line": F(name, F("Title", T(name, "body/strong"), chip(role, kind), gap=8, cross="center"), T(action, "support/strong", w="fill"),
-                                                              T(detail, "support", "text/2", w="fill"), d="v", w="fill", gap=4, pad=(12, 14), r="radius/sm", fill="bg/field")
-    exposed = shell("Settings / if your seed may be exposed, lower part", "Security and recovery", T("If your recovery seed may be exposed", "title", w="fill"),
-                    card("Check each contact yourself",
-                         body("Meet each contact in person, or phone them on a number you already know. Give them your new account number, then compare the safety number on both screens. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you.", style="support")),
-                    card("Nodes and networks you run",
-                         body("A new account does not take these over by itself. Until you reclaim them, whoever has the seed can still use the old account in these roles.", style="support"),
-                         owned("Home node", "A node you own", "Reclaim from the node's host", "The host of the node gives your new account a single-use code, as on first start."),
-                         owned("Design guild", "A private network you administer", "Ask the other administrators to replace your old account",
-                               "The other administrators can replace your old account: it needs more than half of all administrators, and your new account must first own a node in the network."),
-                         owned("Reading room", "One or two administrators, including you", "The other administrators cannot replace your old account",
-                               "Without your old account they cannot reach more than half of the administrators. How you take this network back is part of the reclaim design and is not settled yet: do not count on it.", "warn")),
-                    foot(btn("Close", "ghost"), btn("Create a new account")), width=820)
-    return place([notice, presence, new_remove, wrong, store, removing, failed, waits, limits, disk, totals, closing, stopped,
-                  exposed])
+    return place([notice, presence, new_remove, wrong, store, removing, failed, waits, limits, disk, totals, closing, stopped])
 
 
 # ---------------------------------------------------------------- profile and username
@@ -372,17 +358,15 @@ def phone_states():
                 note("Stay on this screen. If you switch to another app, the work may pause until you come back.", "Keep Pigeon Swarm open", "warn"),
                 note("Your data is not lost. It opens with your old password or your new one, depending on how far this got. If one does not work, try the other. "
                      "If your old password works, this change did not finish: start it again.", "If the device loses power or the app closes"))], 0, "bg/rail")
-    exposed = P("Phone / if your seed may be exposed", "If your seed may be exposed",
-                note("Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device.", "Only a new account with a new seed protects you", "danger"),
-                note("Whoever has the seed keeps your old account and its history, and can still message your contacts as you.", "Your old account is not stopped", "warn"),
-                sec("What you lose", T("Your contacts, your history and your communities. Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.", "support", "text/2", w="fill")), SP(d="v"),
-                btn("Create a new account", w="fill"))
+    exposed = P("Phone / if your seed may be exposed", NOTICES["notices-help-title"][0], *seed_guide())
+    exposed["h"] = 1360   # the whole page, which scrolls on a phone
+    exposed["kids"][-1]["at"] = (130, 1347)
     account = P("Phone / my account", "My account", F("Who", big_avatar(ME, 84, "bg/rail"), F("Words", T("Sam Rivera", "heading"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/3"), d="v", w="fill"), w="fill", gap=14, cross="center"),
                 body("Coffee, long walks, slow replies."), code_box("Account number", ACCOUNT), btn("Edit profile", "neutral", w="fill"),
                 menu(("device", "Devices", "3 devices", True, False), ("shield", "Security and recovery", None, True, False), ("globe", "My networks", "3 networks", True, False)))
     dev = lambda name, tags, detail, glyph="device": F(name, F("Title", IC(glyph, 18, "text/2"), T(name, "body/strong"), gap=8, cross="center"), F("Tags", *tags, gap=6),
                                                        T(detail, "support", "text/2", w="fill"), d="v", w="fill", gap=8, pad=(14, 16), r="radius/md", fill="bg/panel", stroke="border/soft")
-    rows = lambda new: [dev("Tablet", [chip("New", "warn"), chip("Password only", "line")], LINKED_TEXT)] if new else []
+    rows = lambda new: [dev("Tablet", [chip("New", "warn"), chip("Password only", "warn")], LINKED_TEXT)] if new else []
     rows_all = lambda new: [*rows(new), dev("Phone", [chip("This device", "info"), chip("Hardware-protected", "ok", "shield")], "Added 3 Oct 2026.", "phone"),
                             *([] if new else [dev("Laptop", [chip("Hardware-protected", "ok", "shield")], "Last active today. Added 12 Oct 2026.")]),
                             dev("Browser on a shared PC", [chip("Browser (less secure)", "warn", "alert")], "Last active 2 days ago. Added 8 Oct 2026.", "globe")]

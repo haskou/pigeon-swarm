@@ -7,7 +7,7 @@ use dioxus::core::{AttributeValue, Mutation};
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::security::{TIERS, TITLE_FOCUSED, at};
-use super::{Run, held, open_with_two, say};
+use super::{Run, held, open_with_two, say, with_names};
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::password::{CLOSED, Said, UNSURE, not_done};
 use crate::model::shell::{
@@ -19,11 +19,11 @@ use crate::port::first_run::{MemorySize, ProtectRefusal, Tier, UnlockFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
 use crate::screens::first_run::forms::{CURRENT_PASSWORD, PASSWORD, PASSWORD_REPEAT};
 use crate::screens::notices::NoticeControl;
+use crate::screens::notices::guide::PARTS_IN_ORDER;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::{catalogue, escaped, regions_of, texts_in};
 use crate::text::common::words as common;
 use crate::text::first_run::{names, protect as protect_key, unlock as unlock_key};
-use crate::text::notices::guide;
 use crate::text::password::{busy, compromised, end, form as key};
 use crate::text::{Key, Language, NoArgs, Texts};
 
@@ -784,7 +784,7 @@ fn the_card_says_how_the_change_ended_and_its_button_leads_there() {
 fn the_card_leads_to_the_compromised_page_at_every_level_and_during_a_change() {
     for tier in TIERS {
         for state in behind_a_page() {
-            let start = with(SecurityPage::Overview, state.clone());
+            let start = with_names(with(SecurityPage::Overview, state.clone()));
             let mut run = Run::with(start.clone(), held(), tier);
             let html = run.html();
             let form = "form=\"shell-compromised-open\"";
@@ -797,7 +797,8 @@ fn the_card_leads_to_the_compromised_page_at_every_level_and_during_a_change() {
             assert!(!tag.contains("disabled"), "{tag}");
             assert!(run.press(ShellControl::CompromisedOpen));
             let open = SecurityPage::Compromised(Opener::Overview);
-            assert_eq!(run.model(), with(open, state.clone()), "{tier:?}");
+            let opened = with_names(with(open, state.clone()));
+            assert_eq!(run.model(), opened, "{tier:?}");
             assert!(run.press(ShellControl::CompromisedBack));
             assert_eq!(run.model(), start, "{tier:?}");
             assert_eq!(run.chat.typed_passwords(), Vec::<[String; 2]>::new());
@@ -816,22 +817,15 @@ fn the_compromised_page_says_when_a_new_password_helps_and_how_to_make_an_accoun
             );
             let (_, main) = html.split_once("<main").expect("the page");
             let mut last = 0;
-            for text in [
+            let head = [
                 compromised::TITLE,
                 compromised::COPIED,
                 compromised::KEYS,
                 compromised::SEEN,
-                guide::NEW_TITLE,
-                guide::NEW_TEXT,
-                guide::HOW_TITLE,
-                guide::HOW_TEXT,
-                guide::OLD_TITLE,
-                guide::OLD_TEXT,
-            ] {
-                let place = main.find(&words(text, language));
-                let place = place.unwrap_or_else(|| panic!("{text:?} in {main}"));
-                assert!(place > last, "{text:?}: {main}");
-                last = place;
+            ];
+            for text in head.into_iter().chain(PARTS_IN_ORDER) {
+                let place = main[last..].find(&words(text, language));
+                last += place.unwrap_or_else(|| panic!("{text:?} in {main}"));
             }
             // It takes nothing, promises nothing and offers only the way back.
             for absent in ["<input", "todo-"] {

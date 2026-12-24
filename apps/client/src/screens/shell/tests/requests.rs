@@ -97,7 +97,7 @@ pub(super) fn chosen_with(trust: RequestTrust, texts: Texts) -> Shell {
 
 /// `shell` with the messages of its chosen request at `texts`, and nothing
 /// being read.
-fn holding(mut shell: Shell, texts: Texts) -> Shell {
+pub(super) fn holding(mut shell: Shell, texts: Texts) -> Shell {
     shell.strangers = Strangers {
         read: Setting::Known(false),
         ..Strangers::unread()

@@ -11,10 +11,12 @@
 //! - The contacts with no message show once the chats are read to their end:
 //!   until then a contact could have a chat on a later page.
 
-use super::{Contacts, Main, Refusal, Removal, Shell, ShellEffect, Step, alias::Alias};
+use super::{
+    Contacts, Main, Names, Refusal, Removal, Shell, ShellEffect, ShortNumber, Step, alias::Alias,
+};
 use crate::port::chat::{
-    AccountKey, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactsCursor, Delivery,
-    HasWritten, LastMessage, ListFault,
+    AccountKey, ChatContact, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactsCursor,
+    Delivery, HasWritten, LastMessage, ListFault,
 };
 
 /// The chats the shell holds.
@@ -22,6 +24,8 @@ use crate::port::chat::{
 pub struct Chats {
     /// The rows, in the order of the port.
     pub rows: Vec<ChatRowLine>,
+    /// How many chats of the pages read this device cannot read.
+    pub unreadable: usize,
     /// Where the page after the rows starts; `None` when the list ends with
     /// them.
     pub more: Option<ContactsCursor>,
@@ -42,6 +46,7 @@ impl Chats {
     pub const fn empty() -> Self {
         Self {
             rows: Vec::new(),
+            unreadable: 0,
             more: None,
             loading: false,
             paging: false,
@@ -55,6 +60,7 @@ impl Chats {
         match answer {
             Ok(page) => Self {
                 rows: page.rows,
+                unreadable: page.unreadable,
                 more: page.more,
                 ..Self::empty()
             },
@@ -70,7 +76,7 @@ impl Chats {
     /// that is new does not push the last one off the page.
     const fn keep(&self) -> usize {
         match self.more {
-            None if !self.rows.is_empty() => usize::MAX,
+            None if !self.rows.is_empty() || self.unreadable > 0 => usize::MAX,
             None | Some(_) => self.rows.len(),
         }
     }
@@ -84,8 +90,9 @@ impl Chats {
         }
     }
 
-    /// These chats with the rows of `page` after them. A chat that is shown
-    /// already keeps its place.
+    /// These chats with the rows of `page` after them, and its chats that
+    /// cannot be read added to the count. A chat that is shown already keeps
+    /// its place.
     pub(in crate::model) fn followed_by(&self, page: ChatPage) -> Self {
         let mut next = self.clone();
         let new = page
@@ -93,6 +100,7 @@ impl Chats {
             .into_iter()
             .filter(|row| self.last(row.contact.account).is_none());
         next.rows.extend(new);
+        next.unreadable += page.unreadable;
         next.more = page.more;
         next.loading = false;
         next.paging = false;
@@ -122,6 +130,9 @@ impl Chats {
 pub struct ColumnRow {
     /// The contact.
     pub contact: ContactLine,
+    /// The start of its account number, when another account can be shown by a
+    /// name like its own.
+    pub mark: Option<ShortNumber>,
     /// The newest message of the chat; `None` for a contact with no message.
     pub last: Option<LastMessage>,
     /// The number of new messages to draw; 0 draws nothing.
@@ -144,6 +155,9 @@ pub struct Column {
     pub loading: bool,
     /// How many contacts the store holds that this device cannot read.
     pub unreadable: usize,
+    /// How many chats of the pages read this device cannot read. A contact that
+    /// cannot be read and has a chat is in both counts.
+    pub unreadable_chats: usize,
     /// Why the last read of the chats failed.
     pub chats_fault: Option<ListFault>,
     /// Why the last read of the contacts failed.
@@ -153,13 +167,19 @@ pub struct Column {
 impl Column {
     /// The column of `chats` and `contacts`, with no mark of new or
     /// unsaved messages: the lists do not say whether a row has one. `known`
-    /// says whether both lists were read.
-    pub(in crate::model) fn of(chats: &Chats, contacts: &Contacts, known: bool) -> Self {
+    /// says whether both lists were read, and `names` which names look equal.
+    pub(in crate::model) fn of(
+        chats: &Chats,
+        contacts: &Contacts,
+        known: bool,
+        names: &Names,
+    ) -> Self {
         let mut rows: Vec<ColumnRow> = chats
             .rows
             .iter()
             .map(|row| ColumnRow {
                 contact: row.contact.clone(),
+                mark: names.mark(&row.contact),
                 last: Some(row.last.clone()),
                 unread: 0,
                 unsaved: false,
@@ -169,6 +189,7 @@ impl Column {
         if whole {
             rows.extend(with_no_chat(chats, contacts).map(|contact| ColumnRow {
                 contact: contact.clone(),
+                mark: names.mark(contact),
                 last: None,
                 unread: 0,
                 unsaved: false,
@@ -184,9 +205,17 @@ impl Column {
                 chats.paging
             },
             unreadable: contacts.unreadable,
+            unreadable_chats: chats.unreadable,
             chats_fault: chats.fault,
             contacts_fault: contacts.fault,
         }
+    }
+
+    /// Whether it is known that there is no chat: every page was read, and none
+    /// had a chat, not even one this device cannot read.
+    #[must_use]
+    pub const fn has_no_chat(&self) -> bool {
+        self.known && self.rows.is_empty() && !self.more && self.unreadable_chats == 0
     }
 }
 
@@ -207,7 +236,7 @@ impl Shell {
     /// newest one of the chat, no row says that it was not delivered: it waits.
     #[must_use]
     pub fn column(&self) -> Column {
-        let mut column = Column::of(&self.chats, &self.contacts, self.lists_known());
+        let mut column = Column::of(&self.chats, &self.contacts, self.lists_known(), &self.names);
         for row in &mut column.rows {
             row.unread = self.unread(row.contact.account);
             row.unsaved = self.unsaved.on_row(row.contact.account);
@@ -245,11 +274,21 @@ impl Shell {
             .find(|row| row.account == account)
     }
 
-    /// What the library keeps about how the contact `account` came to be one, as
-    /// its row of the contact list says it. Not known for a contact on a page of
-    /// that list not read.
+    /// What the library keeps about how the contact `account` came to be one: as
+    /// it was read with its open chat, else as its row of the contact list says
+    /// it. Not known for any other contact on a page of that list not read.
     #[must_use]
     pub fn facts(&self, account: AccountKey) -> ContactFacts {
+        let chat = self.chat().filter(|chat| chat.with == account);
+        match chat.and_then(|chat| chat.contact.answer()) {
+            Some(ChatContact::Held(facts)) => facts,
+            Some(ChatContact::NoContact | ChatContact::NotKnown) => ContactFacts::NOT_KNOWN,
+            None => self.listed_facts(account),
+        }
+    }
+
+    /// As its row of the contact list says it.
+    fn listed_facts(&self, account: AccountKey) -> ContactFacts {
         self.contacts
             .rows
             .iter()
@@ -262,11 +301,12 @@ impl Shell {
     /// the list is read again. The answer of a read that runs is as old.
     pub(super) fn heard(mut self, from: AccountKey) -> Self {
         for row in self.rows_of(from) {
-            if row.facts.has_written == HasWritten::NoneStored {
-                row.facts.has_written = HasWritten::NotKnown;
-            }
+            row.facts = row.facts.after_a_message();
         }
-        if self.contacts.loading && self.facts(from).has_written != HasWritten::Yes {
+        if let Some(chat) = self.chat_mut().filter(|chat| chat.with == from) {
+            chat.contact.heard();
+        }
+        if self.contacts.loading && self.listed_facts(from).has_written != HasWritten::Yes {
             self.contacts.again = true;
         }
         self
@@ -376,6 +416,7 @@ pub(super) fn loaded(shell: &Shell, answer: Result<ChatPage, ListFault>) -> Shel
     match answer {
         Ok(page) => {
             next.chats.rows = page.rows;
+            next.chats.unreadable = page.unreadable;
             next.chats.more = page.more;
             next.chats.fault = None;
             next.marks.settled();

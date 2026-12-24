@@ -10,6 +10,8 @@
 //! This file is the only one that calls `send` and `resend_queued`, and each
 //! takes a [`MessagingTarget`] made by [`target_for`].
 //!
+//! - The newest page of a chat comes with what the library says of its contact:
+//!   the row of a contact can be on a page of the list that nobody read.
 //! - The history is the one source of stored text. A row sits at the place
 //!   the library gives it: the returned cursor of its page, plus its rank.
 //! - A send holds the gate of the inbox loop from the send to the page read
@@ -45,7 +47,7 @@ use super::super::connector;
 use super::account::Account;
 use super::calls::{Contact, roles_of};
 use super::delivery::states_of;
-use super::list::read_trust;
+use super::list::{chat_contact, read_trust};
 use super::mapping::{
     InboxError, history_fault, inbox_error, outgoing_fault, send_fault, shown_fault,
 };
@@ -107,6 +109,9 @@ pub(super) async fn page(
     let cursor = older.map(|place| HistoryCursor::new(place.value()));
     let mut slice = read_page(shared, &handle, &account, cursor, size).await?;
     tell_states(shared, &handle, key, &mut slice).await;
+    if older.is_none() {
+        slice.contact = Some(chat_contact(&handle, &account).await);
+    }
     Ok(slice)
 }
 
@@ -234,7 +239,11 @@ fn slice_of(shared: &SharedState, page: HistoryPage, reset: bool) -> HistorySlic
             })
         })
         .collect();
-    HistorySlice { lines, reset }
+    HistorySlice {
+        lines,
+        reset,
+        contact: None,
+    }
 }
 
 /// The port call `mark_shown`. The library writes the place to the profile; no
@@ -433,6 +442,11 @@ impl Outbox for Handle {
 
     async fn mailbox_failed(&self, inbox: ReceiverId) -> Result<bool, HandleError> {
         let error = self.last_mailbox_error(inbox).await?;
+        Ok(error.is_some())
+    }
+
+    async fn first_messages_failed(&self, inbox: ReceiverId) -> Result<bool, HandleError> {
+        let error = self.last_intro_error(inbox).await?;
         Ok(error.is_some())
     }
 

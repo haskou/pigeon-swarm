@@ -27,6 +27,9 @@ pub enum ReadyFor {
     NewAccount,
     /// The one that was restored from its recovery seed.
     RestoredAccount,
+    /// The one whose restore the person gave up, and the node took the last step
+    /// after all: nothing was deleted.
+    NotGivenUp,
 }
 
 /// Where the hand-over of the open account to the app stands.

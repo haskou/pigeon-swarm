@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat runtime's life on the open account: the re-check of
-//! the own device list, the rotation rounds, the renewal of the username, the
-//! inbox, the receive loop and the close.
+//! the own device list, the rotation rounds, the change and the renewal of the
+//! username, the inbox, the receive loop and the close.
 //!
 //! [`Account`] is the one door of these calls. The library handle serves it in
 //! the app; a recording double serves it in the tests of the open, the loop, the
@@ -20,7 +20,7 @@ use super::session::LastRenewal;
 use super::username::{self, Renewal, renew_if_due};
 use crate::backend::mapping::removal_wait;
 use crate::port::devices::RemovalWait;
-use crate::port::username::OwnName;
+use crate::port::username::{OwnName, UsernameWrite};
 
 /// The calls the runtime makes on its account from the open to the quit.
 pub(super) trait Account: Clone + 'static {
@@ -52,10 +52,20 @@ pub(super) trait Account: Clone + 'static {
         roles: &NodeRoles,
     ) -> impl Future<Output = Renewal>;
 
-    /// The own username in `network` that this device holds.
+    /// Makes the change `write` of the own username in `network`.
+    fn change_username(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+        write: &UsernameWrite,
+    ) -> impl Future<Output = Result<(), HandleError>>;
+
+    /// The own username in `network` that this device holds. `last` is what the
+    /// last renewal of this run came to.
     fn own_username(
         &self,
         network: &NetworkId,
+        last: LastRenewal,
     ) -> impl Future<Output = Result<Option<OwnName>, HandleError>>;
 
     /// Whether the own node `node` answers. This is no call of the library: it
@@ -125,11 +135,23 @@ impl Account for Handle {
         renew_if_due(self, network, roles)
     }
 
+    async fn change_username(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+        write: &UsernameWrite,
+    ) -> Result<(), HandleError> {
+        username::change(self, network, roles, write)
+            .await
+            .map(|_outcome| ())
+    }
+
     fn own_username(
         &self,
         network: &NetworkId,
+        last: LastRenewal,
     ) -> impl Future<Output = Result<Option<OwnName>, HandleError>> {
-        username::read(self, network, LastRenewal::KeysKept)
+        username::read(self, network, last)
     }
 
     fn node_answers(&self, node: &str) -> impl Future<Output = Result<(), NotItself>> {

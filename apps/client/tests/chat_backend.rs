@@ -93,6 +93,10 @@ mod away;
 #[path = "support/directory.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod directory;
+#[path = "chat_backend/named.rs"]
+mod named;
+#[path = "chat_backend/opened_chat.rs"]
+mod opened_chat;
 // The node helper of `pigeon-libp2p-client`, for a test that needs a node of its
 // own.
 #[path = "../../../crates/libp2p-client/tests/support/node_process.rs"]
@@ -1604,6 +1608,21 @@ fn a_message_queued_offline_goes_out_after_a_reopen_with_no_new_message() {
             .count(),
         1
     );
+
+    // After the restart the history reads back page by page: the page before a
+    // message holds every message above it, and none twice.
+    let page = |older| match block_on(again.chat.page(bruno_key, older)) {
+        Ok(slice) => slice.lines,
+        Err(fault) => panic!("the history was not read: {fault:?}"),
+    };
+    let newest = page(None);
+    let texts: Vec<&str> = newest.iter().map(|line| line.text.as_text()).collect();
+    assert_eq!(texts, ["hello", "hello, Ada", "written offline"]);
+    for (above, line) in newest.iter().enumerate() {
+        let older: Vec<_> = page(Some(line.at)).iter().map(|line| line.row).collect();
+        let expected: Vec<_> = newest.iter().take(above).map(|line| line.row).collect();
+        assert_eq!(older, expected, "before {:?}", line.at);
+    }
 }
 
 /// Opens the account of the folder `dir`, closed until now, with the library

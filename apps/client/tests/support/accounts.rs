@@ -13,7 +13,7 @@ use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
 use pigeon_client::port::first_run::{LowerTierChoice, Tier};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceIdentity, PublishRequest, begin_identity,
+    Confirmation, DeviceAuthPublicKey, DeviceIdentity, PublishRequest, begin_identity,
     directory::DirectoryClient,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector as _,
@@ -111,19 +111,96 @@ pub async fn make_removed(dir: &Path, password: &str, choice: LowerTierChoice, n
     }
 }
 
-/// A new account in `dir`: its seed is shown, one group is given back, and the
+/// The first device of an account that a node confirmed. Its profile is open.
+pub struct FirstDevice {
+    identity: DeviceIdentity,
+    /// The seed as a person writes it down.
+    pub seed: String,
+}
+
+impl FirstDevice {
+    /// Makes the account in `dir` and publishes it to `node` through
+    /// `directories`.
+    pub async fn make(
+        dir: &Path,
+        password: &str,
+        choice: LowerTierChoice,
+        node: &str,
+        directories: &MemoryDirectories,
+    ) -> Self {
+        let (mut identity, seed) = create_with_seed(dir, password, choice);
+        assert!(
+            publish(&mut identity, directories, node).await,
+            "the account was not published"
+        );
+        Self { identity, seed }
+    }
+
+    /// Removes every other device that `directories` lists, as the user does it
+    /// on this device.
+    pub async fn remove_the_others(
+        &self,
+        password: &str,
+        node: &str,
+        directories: &MemoryDirectories,
+    ) {
+        let Ok(Some(records)) = self.identity.published_records() else {
+            panic!("the records of the account are not kept");
+        };
+        let own: Vec<Vec<u8>> = records
+            .device_list()
+            .devices()
+            .active()
+            .iter()
+            .map(|(_, key)| key.serialize().to_vec())
+            .collect();
+        for listed in directories.listed_keys() {
+            if own.contains(&listed) {
+                continue;
+            }
+            let Ok(key) = DeviceAuthPublicKey::from_serialized(&listed) else {
+                panic!("the listed key is no key of a device");
+            };
+            let Ok(authorization) = self.identity.authorize(password.as_bytes()) else {
+                panic!("the password does not authorize the removal");
+            };
+            let Ok(connection) = directories.connect_directory(node).await else {
+                panic!("no connection to the directory");
+            };
+            let mut directory = DirectoryClient::new(connection);
+            let removed = self
+                .identity
+                .publish_device_revocation(authorization, &mut directory, &key)
+                .await;
+            match removed {
+                Ok(revoked) => assert!(revoked.published),
+                Err(error) => panic!("the device was not removed: {error}"),
+            }
+        }
+    }
+}
+
+/// A new account in `dir`, as [`create_with_seed`] makes it.
+fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity {
+    create_with_seed(dir, password, choice).0
+}
+
+/// A new account in `dir` and its written seed: its seed is shown, one group is given back, and the
 /// profile is made without a key store, so it leaves no item in the one of the
 /// user.
-fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity {
+fn create_with_seed(
+    dir: &Path,
+    password: &str,
+    choice: LowerTierChoice,
+) -> (DeviceIdentity, String) {
     let Ok(mut pending) = begin_identity() else {
         panic!("no seed was made");
     };
     let start = pending.confirmation_group() * GROUP_CHARACTERS;
-    let Ok(answer) =
-        pending.expose_for_display(|seed| seed[start..start + GROUP_CHARACTERS].to_owned())
-    else {
+    let Ok(shown) = pending.expose_for_display(str::to_owned) else {
         panic!("the seed was not shown");
     };
+    let answer = shown[start..start + GROUP_CHARACTERS].to_owned();
     let Ok(Confirmation::Confirmed(confirmed)) = pending.confirm(&answer) else {
         panic!("the shown group did not match");
     };
@@ -140,7 +217,7 @@ fn create(dir: &Path, password: &str, choice: LowerTierChoice) -> DeviceIdentity
             .without_key_store()
             .with_first_run_choice(choice),
     ) {
-        Ok(identity) => identity,
+        Ok(identity) => (identity, shown),
         Err(error) => panic!("no profile was made: {error}"),
     }
 }

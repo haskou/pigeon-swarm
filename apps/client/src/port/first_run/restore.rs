@@ -13,7 +13,8 @@
 
 use std::fmt;
 
-use super::{CharacterPlace, NodeAddress, Tier};
+use super::{CharacterPlace, NodeAddress, NodeRefusal, ProfileStart, Tier, UnlockFault};
+use crate::port::deletion::DeletionEnd;
 
 /// Why a typed recovery seed was not taken. It was read on this computer only:
 /// no node was asked.
@@ -97,6 +98,55 @@ pub enum RestoreEnd {
     /// The restore that had stopped in the folder could not go on, and the
     /// folder holds nothing of it any more. A new one can start.
     Removed(RemovedBecause),
+    /// Nothing was deleted, and the restore that had stopped can be given up:
+    /// the person is asked, and [`FirstRunBackend::give_up`] is the answer that
+    /// deletes. The account that was found stays held until then.
+    ///
+    /// [`FirstRunBackend::give_up`]: super::FirstRunBackend::give_up
+    CanGiveUp(GiveUp),
+}
+
+/// What the question before a restore is given up says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GiveUp {
+    /// Why it can be given up.
+    pub cause: GiveUpCause,
+    /// How many contacts go with it. The messages are not counted.
+    pub contacts: u64,
+}
+
+/// Why a restore that stopped can be given up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GiveUpCause {
+    /// The list of devices of the node proves that this device was removed from
+    /// the account. Nothing is sent.
+    DeviceRemoved,
+    /// The node refused the last step for good. The step is sent once more; only
+    /// after the same refusal this device is taken out of the account.
+    Stuck,
+}
+
+/// Why a restore was not given up, or not all of it is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GiveUpFault {
+    /// The password was not confirmed, for this cause. Nothing was deleted, and
+    /// the question can be answered again.
+    Refused(UnlockFault),
+    /// The restore is kept, as after a restore that did not end. The seed is
+    /// used up.
+    Failed(RestoreFailure),
+    /// The deletion began, and this is how it ended.
+    Ended(DeletionEnd),
+}
+
+/// Why the node of a restore was not saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreNodeFault {
+    /// The folder takes no restore any more: this is what it holds now. Nothing
+    /// was written.
+    Folder(ProfileStart),
+    /// The save was refused, as for every other node.
+    Node(NodeRefusal),
 }
 
 /// Why a restore that had stopped was removed.
@@ -106,6 +156,11 @@ pub enum RemovedBecause {
     NothingWasSent,
     /// The key of this device was removed from the account.
     KeyRevoked,
+    /// The person deleted it, and nothing of it is left.
+    Deleted,
+    /// The person gave it up. The folder holds nothing of it; whether its entry
+    /// in the key store is gone is not known.
+    GivenUp,
 }
 
 /// A restore that failed: why, and what it left on this computer.
@@ -145,18 +200,26 @@ pub enum RestoreFault {
     DevicesChanged,
     /// The node did not take the new list of devices.
     ListNotTaken,
-    /// The list of devices that the node serves does not show this device. The
-    /// node has an older list, or another device of the account removed this one
-    /// and the restore can never end: the client cannot tell the two apart.
+    /// The list of devices that the node serves does not show this device, and
+    /// does not prove that it was removed: the node can have an older list.
     DeviceNotListed,
+    /// The list of devices that the node serves proves that this device was
+    /// removed from the account. The restore can never end.
+    DeviceRemoved,
+    /// The profile holds a removal of this device that the node does not show.
+    /// Another node can, unless that removal never reached one.
+    RemovalNotShown,
     /// An account was made in the folder in the meantime. It was not touched.
     ProfileExists,
     /// Another process has this profile open.
     OpenElsewhere,
     /// The seed is of another account than the one the folder holds a part of.
     OtherAccount,
-    /// The node refuses the last step for good.
+    /// The node refuses the last step for good, and the restore can be given up.
     Stuck,
+    /// The node refuses the last step for good, for a cause that lets nobody
+    /// give the restore up.
+    LastStepRefused,
     /// The last step was signed for another node, and only that one can take it
     /// for now.
     OtherNode {

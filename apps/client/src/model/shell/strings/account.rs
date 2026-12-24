@@ -8,35 +8,31 @@
 //! shows ([`crate::model::first_run::strings::ready::tier`]); no second
 //! wording of them exists.
 
-use super::nodes::Chip as Tone;
-use crate::model::first_run::strings::{Notice, ready};
+use crate::model::first_run::strings::{Notice, level_tone, ready};
 use crate::model::shell::strings::CLOSED;
 use crate::port::devices::{DeviceState, DevicesFault, RemovalWait};
 use crate::port::first_run::Tier;
+use crate::text::look::ChipTone;
 use crate::text::shell::{devices as key, notice};
 use crate::text::{Key, NoArgs};
 
 /// The chip of a device that is not active. An active device says nothing
 /// beyond its row.
 #[must_use]
-pub const fn state_chip(state: DeviceState) -> Option<(Tone, Key<NoArgs>)> {
+pub const fn state_chip(state: DeviceState) -> Option<(ChipTone, Key<NoArgs>)> {
     match state {
         DeviceState::Active => None,
-        DeviceState::Standby => Some((Tone::Quiet, key::STATE_STANDBY)),
-        DeviceState::Revoked => Some((Tone::Bad, key::STATE_REVOKED)),
-        DeviceState::Removed => Some((Tone::Bad, key::STATE_REMOVED)),
+        DeviceState::Standby => Some((ChipTone::Quiet, key::STATE_STANDBY)),
+        DeviceState::Revoked => Some((ChipTone::Warn, key::STATE_REVOKED)),
+        DeviceState::Removed => Some((ChipTone::Warn, key::STATE_REMOVED)),
     }
 }
 
-/// The chip of the protection of this device, with the words of the first
-/// run. A level the first run cannot name is a quiet chip.
+/// The chip of the protection of this device, with the words and the tone of
+/// the first run.
 #[must_use]
-pub const fn protection_chip(tier: Tier) -> (Tone, Key<NoArgs>) {
-    let tone = match tier {
-        Tier::Hardware => Tone::Good,
-        Tier::SystemLogin | Tier::PasswordOnly | Tier::Unrecognised => Tone::Quiet,
-    };
-    (tone, ready::tier(tier))
+pub const fn protection_chip(tier: Tier) -> (ChipTone, Key<NoArgs>) {
+    (level_tone(Some(tier)), ready::tier(tier))
 }
 
 /// Why the removal of a device is not finished. No text gives a time or a

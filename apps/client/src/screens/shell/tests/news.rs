@@ -384,7 +384,7 @@ fn the_end_mark_in_view_marks_the_chat_once_through_the_port_and_the_number_goes
         waits: Waits::Shown,
         chats: Ok(ChatPage {
             rows: vec![listed(1, "Ada", 0, 3)],
-            more: None,
+            ..ChatPage::default()
         }),
         ..held()
     };

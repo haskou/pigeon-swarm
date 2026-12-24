@@ -16,8 +16,8 @@
 //! told to read the list again when they ended.
 //!
 //! The library accepts the account before it derives the safety number and reads
-//! the trust, so an add that failed there can have stored the contact. Then the
-//! contact list is read before anything is said.
+//! the trust, so an add that failed there can have stored the contact. Then that
+//! one contact is read before anything is said.
 //!
 //! The card is dropped with the add: the library keeps the nodes of it that
 //! answered, and makes the target of the confirm and of the fetch from the
@@ -33,6 +33,7 @@ use pigeon_sdk::{ContactCard, Handle, HandleError, LocalContactName, NodeRoles, 
 
 use super::super::connector;
 use super::account::Account;
+use super::alike;
 use super::calls::{
     Confirm, base, confirm_held, confirm_senders, fetch_once, fetch_profile, name_of, names_of,
     record_confirm, roles_of,
@@ -113,7 +114,13 @@ pub(super) async fn search(
         Asked::Name(name) => handle.search_usernames(&network, &roles, name).await,
     }
     .map_err(|error| find_fault(&error))?;
-    let found = entries.iter().map(found_of).collect();
+    let found: Vec<Found> = entries.iter().map(found_of).collect();
+    let numbers = entries.iter().map(AccountHandle::account_number);
+    let named = found.iter().zip(numbers);
+    alike::found_are(
+        shared,
+        named.map(|(found, number)| (found.account, number, found.username.clone())),
+    );
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.last_search = entries;
     }
@@ -263,7 +270,7 @@ trait AddCalls {
     /// The answer of the add, read from the store alone.
     async fn read(&self, stored: &Self::Stored) -> Result<Added, AddFault>;
 
-    /// The contact as the stored list has it, after the library failed or its
+    /// The contact as the store has it, after the library failed or its
     /// answer could not be read.
     async fn look(&self) -> Listed<ContactLine>;
 
@@ -282,10 +289,10 @@ trait AddCalls {
 /// recorded as the confirm on the tick records it: a failed one is tried again
 /// there. The profile is fetched last, and then the UI reads the list again.
 ///
-/// When the library failed and can have stored the contact, the list is read
-/// first: a contact that is there was added, and one that is not was not. A
-/// contact the library did store is confirmed whatever its answer and the list
-/// say, and no answer says that it was not added.
+/// When the library failed and can have stored the contact, the contact is read
+/// first: one that is there was added, and one that is not was not. A contact
+/// the library did store is confirmed whatever its answer and that read say, and
+/// no answer says that it was not added.
 async fn run<A: Account, C: AddCalls>(
     shared: &SharedState<A>,
     key: AccountKey,
@@ -346,11 +353,9 @@ impl AddCalls for OneAdd {
                 (added, nodes_changed)
             }
             Source::Card(card) => {
-                // Asked before the add, which makes it a contact. When the list
+                // Asked before the add, which makes it a contact. When the account
                 // cannot be read, a change of the nodes is told.
-                let had = is_contact(&self.shared, &self.handle, self.key)
-                    .await
-                    .unwrap_or(true);
+                let had = is_contact(&self.shared, &self.handle, self.key).await;
                 let added = self.handle.add_contact(card).await;
                 let added = added.map_err(|error| AddFailed::of(&error, add_card_fault(&error)))?;
                 let nodes_changed = nodes_changed(added.kept_nodes(), had);
@@ -435,7 +440,7 @@ async fn finish(
             hex: AccountHex::new(hex),
             number: number_of(&account),
             trust,
-            facts: stored_facts(handle, key).await,
+            facts: stored_facts(handle, &account).await,
             chosen,
         },
         username,

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use crate::components::chat_row::{ChatRow, RowLast, RowNew, RowState, RowTime, RowTone};
+use crate::components::chat_row::{ChatRow, RowLast, RowMark, RowNew, RowState, RowTime, RowTone};
 use crate::components::icon::IconName;
 use crate::components::user_colour::UserColour;
 use crate::test_probes::{Page, msg, render, user};
@@ -74,6 +74,25 @@ fn a_row_fills_its_avatar_with_the_colour_of_the_contact() {
     });
     assert!(
         html.contains("<span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#407e56;\">B</span><span class=\"chat-row-name\"><bdi>Bo</bdi></span>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_mark_is_said_before_the_name_and_drawn_on_a_line_under_it() {
+    let html = render(|| {
+        let mark = RowMark {
+            said: rsx! {
+                i { "said" }
+            },
+            line: rsx! {
+                b { "line" }
+            },
+        };
+        rsx! { ChatRow { form: "chat-row-0", name: user("Ada"), open: false, onsubmit: |()| {}, mark } }
+    });
+    assert!(
+        html.contains("<span class=\"chat-row-words\"><i>said</i><span class=\"chat-row-name\"><bdi>Ada</bdi></span><b>line</b></span></button>"),
         "{html}"
     );
 }

@@ -9,7 +9,7 @@ use dioxus::html::input_data::keyboard_types::Key;
 use super::render::sheet;
 use super::{Run, say};
 use crate::components::icon::IconName;
-use crate::model::first_run::strings::{self, node, unlock as text};
+use crate::model::first_run::strings::{self, Notice, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{
     Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, PasswordDoubt, Problem, Session,
@@ -241,32 +241,46 @@ fn status(html: &str) -> &str {
     &rest[..end]
 }
 
-/// The banner of a key protected by the password alone, at the top of the
-/// window.
-fn has_banner(html: &str) -> bool {
+/// The banner of the protection at the top of the window, by its two texts.
+fn banner_of(html: &str) -> Option<Notice> {
     let top = html
         .split("<div class=\"stage\">")
         .next()
         .unwrap_or_default();
-    top.contains(&say(strings::PASSWORD_ONLY_BANNER.title))
-        && top.contains(&escaped(&say(strings::PASSWORD_ONLY_BANNER.text)))
+    let shown = [
+        strings::PASSWORD_ONLY_BANNER,
+        strings::UNKNOWN_PROTECTION_BANNER,
+    ]
+    .into_iter()
+    .filter(|notice| {
+        top.contains(&escaped(&say(notice.title))) && top.contains(&escaped(&say(notice.text)))
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(
+        shown.len(),
+        top.matches("tier-banner").count(),
+        "one banner with the texts of one level: {top}"
+    );
+    shown.first().copied()
 }
 
 #[test]
-fn every_state_has_the_banner_of_the_password_alone_while_the_level_is_not_known() {
+fn every_state_of_the_gate_has_the_banner_that_its_level_asks_for() {
+    let unknown = strings::UNKNOWN_PROTECTION_BANNER;
     for state in states() {
-        for tier in [None, Some(Tier::PasswordOnly), Some(Tier::Unrecognised)] {
+        for (tier, banner) in [
+            (None, unknown),
+            (Some(Tier::PasswordOnly), strings::PASSWORD_ONLY_BANNER),
+            (Some(Tier::Unrecognised), unknown),
+        ] {
             let html = draw(tier, state);
-            assert!(has_banner(&html), "{state:?} {tier:?}: {html}");
+            assert_eq!(banner_of(&html), Some(banner), "{state:?} {tier:?}: {html}");
             // Outside the card, with no way to close it.
             let card = html
                 .split("<div class=\"stage\">")
                 .nth(1)
                 .unwrap_or_default();
-            assert!(
-                !card.contains(&say(strings::PASSWORD_ONLY_BANNER.title)),
-                "{state:?}"
-            );
+            assert!(!card.contains(&say(banner.title)), "{state:?}");
             let top = html
                 .split("<div class=\"stage\">")
                 .next()
@@ -299,7 +313,7 @@ fn text_of_tier(tier: Tier) -> String {
 #[test]
 fn a_key_file_that_names_the_system_login_shows_its_chip_and_notice_and_no_banner() {
     let html = draw(Some(Tier::SystemLogin), UnlockState::Form { problem: None });
-    assert!(!has_banner(&html), "{html}");
+    assert_eq!(banner_of(&html), None, "{html}");
     assert!(html.contains("class=\"level\""), "{html}");
     assert!(html.contains(&text_of_tier(Tier::SystemLogin)), "{html}");
     assert!(
@@ -906,7 +920,7 @@ fn a_key_file_that_names_the_hardware_level_shows_its_chip_on_every_state() {
             html.contains(&escaped(&say(keys::protect::LEVEL_HARDWARE))),
             "{state:?}: {html}"
         );
-        assert!(!has_banner(&html), "{state:?}");
+        assert_eq!(banner_of(&html), None, "{state:?}");
     }
 }
 
@@ -1514,7 +1528,7 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
     );
     assert!(
         !opened.contains(&escaped(
-            "A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later."
+            "A node keeps your encrypted messages for you. Your account does not belong to it."
         )),
         "{opened}"
     );
@@ -1629,9 +1643,13 @@ fn show_and_hide_carry_nothing_to_the_backend() {
 
 #[test]
 fn once_open_the_window_shows_the_level_the_opened_account_names() {
-    let tiers = [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised];
+    let tiers = [
+        (Tier::SystemLogin, None),
+        (Tier::PasswordOnly, Some(strings::PASSWORD_ONLY_BANNER)),
+        (Tier::Unrecognised, Some(strings::UNKNOWN_PROTECTION_BANNER)),
+    ];
     let hand_overs = [OpenAppFault::NotOpen, OpenAppFault::Unclassified];
-    for tier in tiers {
+    for (tier, banner) in tiers {
         for fault in hand_overs {
             let mut script = answering(Ok(Unlocked {
                 account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
@@ -1643,21 +1661,12 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
             let mut run = on_the_form(script);
             assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
             let label = format!("{tier:?} {fault:?}");
-            // The node step keeps the banner of the gate, which fails closed:
-            // only the system login goes without it.
+            // The node step keeps the banner of the gate.
             let html = run.html();
-            assert_eq!(
-                has_banner(&html),
-                tier != Tier::SystemLogin,
-                "{label} node step: {html}"
-            );
+            assert_eq!(banner_of(&html), banner, "{label} node step: {html}");
             run.take_node(NODE);
             let html = run.html();
-            assert_eq!(
-                has_banner(&html),
-                tier != Tier::SystemLogin,
-                "{label}: {html}"
-            );
+            assert_eq!(banner_of(&html), banner, "{label}: {html}");
             assert!(html.contains("class=\"level\""), "{label}: {html}");
             assert!(html.contains(&text_of_tier(tier)), "{label}: {html}");
             assert_eq!(

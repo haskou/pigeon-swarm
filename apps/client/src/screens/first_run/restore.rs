@@ -17,14 +17,14 @@
 //! "Back" has it. So the title of a restore that runs,
 //! failed or ended is read when it comes, and no other words are spoken.
 //!
-//! The restore itself, and one that stopped, are drawn in `attempt`, and how to
-//! restore beside an account that is in the folder in [`new_folder`].
+//! The restore itself, and one that stopped, are drawn in `attempt`, the way out
+//! of one that can never be finished in `give_up`, and how to restore beside an
+//! account that is in the folder in [`new_folder`].
 
 use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
-use super::ready::spoken;
-use super::{Act, Flow, NoticeBox, forms};
+use super::{Act, Flow, forms};
 use crate::components::action::ActionButton;
 use crate::components::bullets::Bullets;
 use crate::components::button::{Button, ButtonKind};
@@ -34,8 +34,9 @@ use crate::components::doing::{Doing, Work};
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::IconName;
-use crate::components::note::{Note, NoteKind};
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::restore as notices;
 use crate::model::first_run::{Restore, SeedForm, Setup};
@@ -48,6 +49,7 @@ use crate::text::spoken::SpokenWords;
 use crate::text::{Key, Message, NoArgs, UserText};
 
 mod attempt;
+mod give_up;
 pub mod new_folder;
 
 /// The id of what stands under the seed field after a refusal, which is part of
@@ -76,7 +78,8 @@ fn GroupList(problem: SeedProblem) -> Element {
 
 /// The form of the typed seed. `generation` is its key: a new value gives a new
 /// form with an empty field. `busy` draws it off while the seed is read.
-/// `setup` says whether a restore starts here or one that stopped is finished.
+/// `setup` says whether a restore starts here, or one that stopped is finished or
+/// given up.
 #[component]
 fn SeedFormView(
     form: SeedForm,
@@ -96,6 +99,7 @@ fn SeedFormView(
     let note = match setup {
         Setup::NewAccount | Setup::Restore => key::NEW_PROFILE_NOTE,
         Setup::StoppedRestore => key::STOPPED_NOTE,
+        Setup::GivingUp(_) => key::GIVE_UP_NOTE,
     };
     let help = problem.as_ref().map(notices::problem).map_or_else(
         || clipboard.clone(),
@@ -312,6 +316,8 @@ const fn title(state: &Restore) -> Key<NoArgs> {
         | Restore::Failed { .. }
         | Restore::OpeningSession
         | Restore::SessionFailed(_) => attempt::title(state),
+        // Its cards have titles of their own.
+        Restore::GiveUp(_) => key::GIVE_UP_QUESTION,
         Restore::NewFolder { from } => new_folder::title(from),
     }
 }
@@ -333,12 +339,13 @@ const fn step(state: &Restore) -> u8 {
         Restore::Failed { .. } => 8,
         Restore::SessionFailed(_) => 9,
         Restore::NewFolder { .. } => 10,
+        Restore::GiveUp(_) => 11,
     }
 }
 
 /// The screen in the state `state`. `generation` is the key of the seed form,
 /// `copy` what the backend does with a pasted copy of an accepted seed, and
-/// `setup` whether a restore starts or one that stopped is finished.
+/// `setup` whether a restore starts, or one that stopped is finished or given up.
 #[component]
 pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Setup) -> Element {
     let words = texts();
@@ -347,6 +354,11 @@ pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Set
         Restore::Form(_) | Restore::Reading | Restore::NewFolder { .. }
     );
     let looking = matches!(state, Restore::Looking { .. });
+    if let Restore::GiveUp(state) = state {
+        return rsx! {
+            give_up::GiveUpView { state }
+        };
+    }
     rsx! {
         GateCard { width: if broad { GateWidth::Broad } else { GateWidth::Regular },
             for step in [step(&state)] {
@@ -375,9 +387,11 @@ pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Set
                 Restore::NodeProblem { number, fault } => rsx! { NodeProblem { number, fault } },
                 Restore::Stopped { .. } => rsx! { attempt::Stopped {} },
                 Restore::Restoring | Restore::OpeningSession => rsx! { attempt::Busy {} },
-                Restore::Failed { fault, left } => rsx! { attempt::Failed { fault, left } },
+                Restore::Failed { fault, left } => rsx! { attempt::Failed { fault, left, setup } },
                 Restore::SessionFailed(fault) => rsx! { attempt::SessionFailed { fault } },
                 Restore::NewFolder { from } => rsx! { new_folder::NewFolder { from } },
+                // Drawn above, with cards of its own.
+                Restore::GiveUp(_) => rsx! {},
             }
         }
     }

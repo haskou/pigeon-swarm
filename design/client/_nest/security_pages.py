@@ -58,7 +58,8 @@ def overview(name, level, lang=ENGLISH, number=True, password=None):
     label, kind, sign = (None, "ok", "shield") if none else LEVELS[level]
     protect = [note(NO_PASSWORD["text"], NO_PASSWORD["title"], "warn"), body(NO_PASSWORD["who"], style="support")] if none else {"hardware": [small("security-hardware-text")], "password": [small("security-password-only-text")], "unknown": [small("security-unknown-text")],
                "system": [note(w("first-run-notice-system-login-text"), w("first-run-notice-system-login-title")), small("security-system-login-text")]}[level]
-    banner = note(w("first-run-notice-password-only-banner-text"), w("first-run-notice-password-only-banner-title"), "warn", w="fill") if level == "password" else None
+    asks = {"password": "first-run-notice-password-only-banner", "unknown": "first-run-notice-unknown-protection-banner"}.get(level)
+    banner = note(w(f"{asks}-text"), w(f"{asks}-title"), "warn", w="fill") if asks else None
     # The way to the page for a compromised account. The app has no level without a password.
     way_out = [] if none else [button("password-compromised-open")]
     account = [T(w("security-account-number"), "support", "text/2"), T(ACCOUNT, "code/small")] if number else [T(w("shell-account-number-missing"), "support", "text/2", w="fill")]

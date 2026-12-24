@@ -7,7 +7,7 @@ A change has three ends: it was done, it changed nothing, or it is not confirmed
 library says so. Every submit empties the three fields, also a refused one and one that was never sent."""
 
 from components import LOGO
-from flows import body, done_mark, progress
+from flows import body, done_mark, progress, seed_guide
 from kit import F, IC, IMG, LINE, SP, T
 from msgreq_copy import NOTICES, PASSWORD, PASSWORD_MEMORY, PASSWORD_REUSED
 from notices import chat
@@ -45,9 +45,8 @@ def unsure(lang):
 def compromised(name, lang):
     """The first three texts say when a new password helps and when it does not. The rest is the guide for an exposed seed, from the same messages."""
     w = lambda key: t(key, lang)
-    part = lambda what: F(what, T(w(f"notices-help-{what}-title"), "name", w="fill"), body(w(f"notices-help-{what}-text")), d="v", w="fill", gap=6)
     return shell(name, lang, T(w("password-compromised-title"), "title", w="fill"), *[body(w(f"password-compromised-{what}")) for what in ("copied", "keys", "seen")], LINE(),
-                 part("new"), part("how"), part("old"), foot(btn(w("common-back"), "neutral"), SP()))
+                 *seed_guide(lang), foot(btn(w("common-back"), "neutral"), SP()), height=1200)
 
 
 def over_the_chats(name, lang):

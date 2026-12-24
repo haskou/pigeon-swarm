@@ -14,16 +14,19 @@
 mod contacts;
 mod history;
 mod kept;
+mod names;
 mod requests;
 mod session;
 mod stored;
 mod talk;
 
+pub(crate) use names::{named, names_of};
 pub(crate) use requests::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS, STRANGERS_FAULTS, TEXTS_FAULTS};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::port::chat::{
@@ -33,9 +36,9 @@ use crate::port::chat::{
 use crate::port::chat::{
     AccountHex, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactName,
-    ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found, HasWritten, LastMessage,
-    ListFault, LocalNameText, Me, NodesChange, NumberFault, PasteFault, PastedCard, SafetyNumber,
-    SearchText, StartFault, StartReport, StoredRequests, Trust, TypedNumber,
+    ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found, HasWritten, KnownNames,
+    LastMessage, ListFault, LocalNameText, Me, NodesChange, NumberFault, PasteFault, PastedCard,
+    SafetyNumber, SearchText, StartFault, StartReport, StoredRequests, Trust, TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, RowKey,
@@ -226,7 +229,7 @@ pub(crate) fn line(place: u64, direction: Direction, text: &str, time_ms: u64) -
 pub(crate) fn slice(lines: Vec<Line>) -> HistorySlice {
     HistorySlice {
         lines,
-        reset: false,
+        ..HistorySlice::default()
     }
 }
 
@@ -467,10 +470,13 @@ pub(crate) struct ChatScript {
     pub(crate) pasted_copy: PastedCopy,
     /// The answer of `change_password`.
     pub(crate) change: Result<PasswordChanged, ChangeFault>,
-    /// The answer of `contact_profile` and `refresh_contact_profile`.
+    /// The answer of `contact_profile`.
     pub(crate) contact_profile: Result<Option<ProfileView>, ProfileFault>,
     /// The answer of `own_person`.
     pub(crate) person: Option<Me>,
+    /// The answer of `known_names`; `None` for the names of the lists of this
+    /// script.
+    pub(crate) names: Option<Arc<KnownNames>>,
     /// The answer of `stored_requests`.
     pub(crate) stored_requests: StoredRequests,
     /// The answer of `delete_profile`.
@@ -532,6 +538,7 @@ impl ChatScript {
             change: Ok(PasswordChanged::Confirmed),
             contact_profile: Ok(None),
             person: Some(me("Sam Rivera", "sam")),
+            names: None,
             stored_requests: StoredRequests::None,
             deletion: Ok(()),
         }
@@ -623,6 +630,8 @@ pub(crate) enum ChatCall {
     ContactProfile(AccountKey),
     /// `own_person`.
     OwnPerson,
+    /// `known_names`.
+    KnownNames,
     /// `stored_requests`.
     StoredRequests,
     /// `delete_profile`. What it was handed is in

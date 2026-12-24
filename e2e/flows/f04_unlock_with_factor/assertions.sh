@@ -21,7 +21,7 @@ f04_stdout_is() {
 # shellcheck disable=SC2034 # read by the flow.sh of F04 and F05, which source this file
 F04_T1_NOTICE='This device has no hardware key store. Your key is protected by your system login only.'
 # shellcheck disable=SC2034 # read by the flow.sh of F04 and F05, which source this file
-F04_T2_BANNER='No hardware or system key store. Your data depends on your password alone. Use a long password.'
+F04_T2_BANNER='No hardware or system key store protects this account. Your data depends on your password alone. Use a long password.'
 # shellcheck disable=SC2034 # read by the flow.sh of F04 and F05, which source this file
 F04_UNLOCKED_T1='profile unlocked: key protection os-keychain'
 # shellcheck disable=SC2034 # read by the flow.sh of F04 and F05, which source this file

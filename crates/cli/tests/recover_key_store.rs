@@ -56,7 +56,7 @@ const PASSWORD_MARKER: &str = "RECOVER-PASSWORD-MARKER";
 /// prints for a key store that cannot serve now.
 const RETRY_TEXT: &str = "The key store is not available right now";
 /// The T2 banner (ADR 0008 section 2.3, rule 6).
-const T2_BANNER: &str = "No hardware or system key store";
+const T2_BANNER: &str = "No hardware or system key store protects this account";
 
 /// Runs `recover` on `profile` against the node of `account`, without
 /// `--password-only`, over the keyring of the stage: standard input is the

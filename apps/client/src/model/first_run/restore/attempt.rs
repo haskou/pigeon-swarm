@@ -9,9 +9,10 @@
 //!   restore that failed.
 //! - What is left on this computer decides the way on, and the fault only the
 //!   words. With nothing left the seed is typed again, or the person goes back.
-//!   With something kept the one way on is to finish it. A folder that got
-//!   another account in the meantime takes no restore, so that fault leads back
-//!   to the start.
+//!   With something kept the way on is to finish it, at another node where this
+//!   one cannot, or to give it up where nothing can. A folder that got another
+//!   account in the meantime takes no restore, so that fault leads back to the
+//!   start.
 //! - A restore that is finished asks for its node first, with the one it began
 //!   with in the field, then for the seed. The password is still held: no step
 //!   asks for it.
@@ -23,11 +24,13 @@ use super::super::{
     Effect, Next, NodeForm, NodeStep, Ready, ReadyFor, ReadyPhase, Refusal, SeedHistory, Session,
     Setup, Stage, Step, finishing, protect, seed, welcome,
 };
+use super::give_up::{self, GivingUp};
 use super::new_folder::{self, CameFrom};
 use super::{Restore, RestoreEvent, SeedForm, refused_while_busy, to, to_the_field};
+use crate::model::removed::deletion::DeletionEvent;
 use crate::port::first_run::{
-    AccountNumber, LeftBehind, NodeEntry, RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault,
-    SavedNode, SessionFault, Tier,
+    AccountNumber, GiveUpCause, LeftBehind, NodeEntry, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, SavedNode, SessionFault, Tier,
 };
 
 /// The events of the states this file has. Any other state has none here.
@@ -64,19 +67,21 @@ pub(super) fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Ste
         | Restore::Found { .. }
         | Restore::NoAccount { .. }
         | Restore::NodeProblem { .. }
+        | Restore::GiveUp(_)
         | Restore::NewFolder { .. } => Err(Refusal::Unexpected),
     }
 }
 
 /// To the first screen of a restore that an unlock found stopped. `tier` is the
-/// level the gate showed, and `listed` the first node of the settings file.
+/// level the gate showed, and `listed` the first node of the settings file. The
+/// profile exists, so a level that nobody named is one that is not known.
 pub(in crate::model::first_run) fn stopped(
     listed: Option<SavedNode>,
     tier: Option<Tier>,
     session: &Session,
 ) -> Next {
     let mut session = session.unlocked().leading_to(Setup::StoppedRestore);
-    session.tier = tier;
+    session.tier = Some(tier.unwrap_or(Tier::Unrecognised));
     to(Restore::Stopped { listed }, &session)
 }
 
@@ -90,11 +95,15 @@ fn to_its_node(entry: NodeEntry, session: &Session) -> Next {
 
 /// `true` when a restore that was kept may never end. The words of the cause say
 /// so, no line promises that it can be finished later, and the way to a new
-/// folder stands beside "Finish the restore".
+/// folder stands beside the way on.
 #[must_use]
 pub const fn may_never_end(fault: &RestoreFault) -> bool {
     match fault {
-        RestoreFault::Stuck | RestoreFault::DeviceNotListed => true,
+        RestoreFault::Stuck
+        | RestoreFault::LastStepRefused
+        | RestoreFault::DeviceNotListed
+        | RestoreFault::DeviceRemoved
+        | RestoreFault::RemovalNotShown => true,
         RestoreFault::DevicesChanged
         | RestoreFault::ListNotTaken
         | RestoreFault::ProfileExists
@@ -110,9 +119,49 @@ pub const fn may_never_end(fault: &RestoreFault) -> bool {
     }
 }
 
+/// Why the person can give up the restore that `fault` left as `left`, when the
+/// steps lead to `setup`. `None` offers nothing.
+///
+/// Two faults prove a cause of their own. After a try to give it up that did not
+/// end for another reason, the cause of that try stays. A list that does not show
+/// this device, or not that it was removed, is no proof: the node can hide the
+/// list for a time.
+#[must_use]
+pub const fn offers_to_give_up(
+    fault: &RestoreFault,
+    left: LeftBehind,
+    setup: Setup,
+) -> Option<GiveUpCause> {
+    if matches!(left, LeftBehind::Nothing) {
+        return None;
+    }
+    match fault {
+        RestoreFault::Stuck => Some(GiveUpCause::Stuck),
+        RestoreFault::DeviceRemoved => Some(GiveUpCause::DeviceRemoved),
+        RestoreFault::DeviceNotListed
+        | RestoreFault::RemovalNotShown
+        | RestoreFault::LastStepRefused
+        | RestoreFault::ProfileExists
+        | RestoreFault::NoProfile => None,
+        RestoreFault::DevicesChanged
+        | RestoreFault::ListNotTaken
+        | RestoreFault::OpenElsewhere
+        | RestoreFault::OtherAccount
+        | RestoreFault::OtherNode { .. }
+        | RestoreFault::Memory
+        | RestoreFault::KeyStoreTemporary
+        | RestoreFault::KeyStoreUnusable
+        | RestoreFault::Node(_)
+        | RestoreFault::Unclassified => match setup {
+            Setup::GivingUp(cause) => Some(cause),
+            Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => None,
+        },
+    }
+}
+
 /// What the end of a restore leads to. After each of them but one the folder
 /// holds a profile of the restore or nothing.
-fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next {
+pub(super) fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next {
     match answer {
         Ok(RestoreEnd::Restored(tier)) => {
             let mut session = session.clone();
@@ -120,6 +169,7 @@ fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next 
             opening(&session)
         }
         Ok(RestoreEnd::Removed(because)) => removed(because, session),
+        Ok(RestoreEnd::CanGiveUp(why)) => to(Restore::GiveUp(GivingUp::opened(why)), session),
         // The folder holds no account, but what an unfinished setup left: the
         // person starts from the welcome. This restore made no seed, so the next
         // gate names no notes.
@@ -135,9 +185,24 @@ fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next 
         Err(RestoreFailure { fault, left }) => {
             let setup = match left {
                 LeftBehind::Nothing => Setup::Restore,
-                LeftBehind::Kept => Setup::StoppedRestore,
+                // The next node is asked for its proof again before anything is
+                // offered.
+                LeftBehind::Kept if fault == RestoreFault::RemovalNotShown => Setup::StoppedRestore,
+                LeftBehind::Kept => match session.setup() {
+                    giving_up @ Setup::GivingUp(_) => giving_up,
+                    Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => {
+                        Setup::StoppedRestore
+                    }
+                },
             };
-            to(Restore::Failed { fault, left }, &session.leading_to(setup))
+            let mut session = session.leading_to(setup);
+            session.tier = match left {
+                LeftBehind::Nothing => None,
+                // The profile stays, so a level that nobody named is one that is
+                // not known.
+                LeftBehind::Kept => Some(session.tier.unwrap_or(Tier::Unrecognised)),
+            };
+            to(Restore::Failed { fault, left }, &session)
         }
     }
 }
@@ -174,7 +239,10 @@ fn session_opened(answer: Result<AccountNumber, SessionFault>, session: &Session
         node,
         tier: session.tier().unwrap_or(Tier::Unrecognised),
         account_number: number.clone(),
-        account: ReadyFor::RestoredAccount,
+        account: match session.setup() {
+            Setup::GivingUp(_) => ReadyFor::NotGivenUp,
+            Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => ReadyFor::RestoredAccount,
+        },
         phase: ReadyPhase::Shown,
     };
     let mut session = session.clone();
@@ -188,13 +256,25 @@ fn on_failed(
     session: &Session,
     event: &RestoreEvent,
 ) -> Step {
+    let offered = offers_to_give_up(fault, left, session.setup());
+    let endless = may_never_end(fault) || offered.is_some();
     match (event, WayOn::after(fault, left)) {
         (RestoreEvent::FinishPressed, WayOn::Finish) => {
             Ok(to_its_node(its_node(fault, session), session))
         }
-        (RestoreEvent::NewFolderPressed, WayOn::Finish) if may_never_end(fault) => {
+        // This node cannot help, so its address does not come back in the field.
+        (RestoreEvent::AnotherNodePressed, WayOn::AnotherNode) => {
+            Ok(to_its_node(NodeForm::empty().entry, session))
+        }
+        (RestoreEvent::NewFolderPressed, WayOn::Finish | WayOn::AnotherNode | WayOn::GiveUp)
+            if endless =>
+        {
             Ok(new_folder::shown(CameFrom::Endless(fault.clone()), session))
         }
+        (
+            RestoreEvent::GiveUp(DeletionEvent::OfferPressed),
+            WayOn::Finish | WayOn::AnotherNode | WayOn::GiveUp,
+        ) if let Some(cause) = offered => Ok(give_up::the_seed_first(cause, session)),
         (RestoreEvent::TypeAgainPressed, WayOn::TypeAgain) => Ok(to_the_field(session)),
         (RestoreEvent::BackPressed, WayOn::TypeAgain) => Ok(protect::typed_again(session)),
         (RestoreEvent::BackToStartPressed, WayOn::Start) => {
@@ -214,17 +294,25 @@ fn on_failed(
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
             | RestoreEvent::BackToStartPressed
-            | RestoreEvent::NewFolderPressed,
-            WayOn::Finish | WayOn::TypeAgain | WayOn::Start,
+            | RestoreEvent::NewFolderPressed
+            | RestoreEvent::GiveUp(_)
+            | RestoreEvent::GaveUp(_),
+            WayOn::Finish | WayOn::AnotherNode | WayOn::GiveUp | WayOn::TypeAgain | WayOn::Start,
         ) => Err(Refusal::Unexpected),
     }
 }
 
-/// The one way on from a restore that failed.
+/// The main way on from a restore that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WayOn {
     /// The folder keeps a part of the account: finish it.
     Finish,
+    /// The folder keeps a part of the account, and this node cannot help: choose
+    /// another one.
+    AnotherNode,
+    /// The folder keeps a part of an account this device was removed from: delete
+    /// it.
+    GiveUp,
     /// Nothing is left: type the seed again, or go back.
     TypeAgain,
     /// Nothing is left, and no seed can be restored in this folder: back to the
@@ -237,7 +325,25 @@ impl WayOn {
     #[must_use]
     pub const fn after(fault: &RestoreFault, left: LeftBehind) -> Self {
         match left {
-            LeftBehind::Kept => Self::Finish,
+            LeftBehind::Kept => match fault {
+                RestoreFault::DeviceRemoved => Self::GiveUp,
+                RestoreFault::RemovalNotShown => Self::AnotherNode,
+                RestoreFault::DevicesChanged
+                | RestoreFault::ListNotTaken
+                | RestoreFault::DeviceNotListed
+                | RestoreFault::ProfileExists
+                | RestoreFault::OpenElsewhere
+                | RestoreFault::OtherAccount
+                | RestoreFault::OtherNode { .. }
+                | RestoreFault::Stuck
+                | RestoreFault::LastStepRefused
+                | RestoreFault::Memory
+                | RestoreFault::KeyStoreTemporary
+                | RestoreFault::KeyStoreUnusable
+                | RestoreFault::NoProfile
+                | RestoreFault::Node(_)
+                | RestoreFault::Unclassified => Self::Finish,
+            },
             LeftBehind::Nothing if matches!(fault, RestoreFault::ProfileExists) => Self::Start,
             LeftBehind::Nothing => Self::TypeAgain,
         }

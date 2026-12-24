@@ -4,12 +4,13 @@
 
 use dioxus::prelude::*;
 
+use super::Act;
 use super::handlers::Control;
-use super::{Act, Unbuilt};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::marker::Unbuilt;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, NotBuilt};
 use crate::text::Message;

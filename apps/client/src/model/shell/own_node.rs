@@ -9,7 +9,7 @@
 //! report about the earlier one is refused.
 //! Nothing here changes the saved node: only the Nodes page does.
 
-use super::{KeepPage, Page, Refusal, Shell, ShellEffect, Step, language, nodes};
+use super::{KeepPage, Page, Refusal, Shell, ShellEffect, Step, nodes, settings};
 use crate::port::chat::NodeAnswer;
 use crate::port::first_run::NodeAddress;
 
@@ -122,7 +122,7 @@ pub(super) fn reported(
 pub(super) fn to_nodes(shell: &Shell) -> Step {
     shell.no_dialog()?;
     if shell.settings.is_some() {
-        return language::show(shell, Page::Nodes);
+        return settings::show(shell, Page::Nodes);
     }
     let mut next = shell.clone();
     next.settings = Some(KeepPage::unread(Page::Nodes));

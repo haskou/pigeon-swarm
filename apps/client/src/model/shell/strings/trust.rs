@@ -9,25 +9,17 @@
 use super::CLOSED;
 use crate::model::first_run::strings::Notice;
 use crate::port::chat::{NumberFault, Trust};
+use crate::text::look::ChipTone;
 use crate::text::shell::notice;
 use crate::text::shell::trust as keys;
 use crate::text::{Key, NoArgs};
-
-/// The look of a trust chip: good, or to look at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChipTone {
-    /// The keys were compared.
-    Ok,
-    /// Not compared, or changed.
-    Warn,
-}
 
 /// The chip of a trust in a header or on a card: what the account library
 /// stores, word for word.
 #[must_use]
 pub const fn chip(trust: Trust) -> (ChipTone, Key<NoArgs>) {
     match trust {
-        Trust::Verified => (ChipTone::Ok, keys::CHIP_VERIFIED),
+        Trust::Verified => (ChipTone::Good, keys::CHIP_VERIFIED),
         Trust::NotVerified => (ChipTone::Warn, keys::CHIP_NOT_VERIFIED),
         Trust::KeysChangedVerified | Trust::KeysChangedNotVerified => {
             (ChipTone::Warn, keys::CHIP_KEYS_CHANGED)
@@ -41,7 +33,7 @@ pub const fn chip(trust: Trust) -> (ChipTone, Key<NoArgs>) {
 #[must_use]
 pub const fn verdict(trust: Trust) -> (ChipTone, Key<NoArgs>) {
     match trust {
-        Trust::Verified => (ChipTone::Ok, keys::VERDICT_VERIFIED),
+        Trust::Verified => (ChipTone::Good, keys::VERDICT_VERIFIED),
         Trust::NotVerified => (ChipTone::Warn, keys::VERDICT_NOT_VERIFIED),
         Trust::KeysChangedVerified | Trust::KeysChangedNotVerified => {
             (ChipTone::Warn, keys::CHIP_KEYS_CHANGED)

@@ -16,26 +16,28 @@ use dioxus::prelude::*;
 use super::Fixed;
 use super::compare::Compare;
 use super::handlers::ShellControl;
-use super::parts::{AccountLine, LabelledName, SpokenAccount, chip_icon, chip_kind};
+use super::parts::{AccountLine, LabelledName, SpokenAccount, chip_icon};
 use super::requests::DoneLine;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
-use crate::components::chip::Chip;
+use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::use_return;
+use crate::components::marker::Unbuilt;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::{Untrusted, Written};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
-use crate::model::shell::strings::RECEIVED_PICTURE;
 use crate::model::shell::strings::alias::remove_fault;
 use crate::model::shell::strings::profile::read_fault;
 use crate::model::shell::strings::trust::{
     HOLD_BAR, compare_row, keys_changed, number_fault, verdict,
 };
-use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART};
+use crate::model::shell::strings::{
+    BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, RECEIVED_PICTURE, SHARED_NAME,
+};
 use crate::model::shell::{Check, ContactProfile, Details, Number, Unalias};
 use crate::port::chat::{AccountHex, ContactLine, ContactName, Trust};
 use crate::port::profile::PictureState;
-use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::history::erase;
 use crate::text::profile::page as profile_key;
 use crate::text::shell::trust as key;
@@ -45,12 +47,14 @@ use crate::text::{Key, NoArgs, UserText};
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is
 /// on the page twice. `own` is the own name as the contact sees it; `paused`
-/// says that a first send was refused for the changed keys.
+/// says that a first send was refused for the changed keys, and `shared` that
+/// another contact has a name like this one.
 #[component]
 pub fn DetailsView(
     details: Details,
     row: ContactLine,
     paused: bool,
+    shared: bool,
     covered: bool,
     unalias: Unalias,
     own: Option<UserText>,
@@ -84,12 +88,15 @@ pub fn DetailsView(
                 h2 { class: "details-name",
                     Untrusted { text: head }
                 }
-                Chip { kind: chip_kind(tone), label: words.plain(label), icon: chip_icon(tone) }
+                Chip { kind: ChipKind::of(tone), label: words.plain(label), icon: chip_icon(tone) }
             }
             if !covered {
                 AccountLine { number: row.number.clone() }
                 if let Some(known) = known {
                     LabelledName { label: words.plain(alias::CHOSEN_LINE), name: known }
+                }
+                if shared {
+                    NoticeBox { notice: SHARED_NAME }
                 }
                 if let Some(notice) = refused {
                     NoticeBox { notice }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The settings page and its message history card: how full the history of
-//! this device is, and how many of the newest messages each chat keeps.
+//! The message history card of the privacy page: how full the history of this
+//! device is, and how many of the newest messages each chat keeps.
 //!
 //! The retention is a count of messages, never a time: the account library
 //! keeps the newest `N` messages of each chat, `N` from 100 to 100,000, or
@@ -12,34 +12,20 @@
 //!
 //! The page reads the space once when it first opens, again after a save, and
 //! when it is opened again after a read that failed.
+//!
+//! A save goes on when the settings close ([`Retention`]). Its answer is taken
+//! without the page, and the page that opens again shows the save while it runs
+//! and the failure that nobody saw.
+//!
 //! The choice and the number are read from the form when Save is pressed; a
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
 
-use super::{
-    EditState, LanguageNote, NodesPage, Op, Page, Refusal, Shell, ShellEffect, Step, UsernamePage,
-};
+use super::{KeepPage, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The number the field starts with when the retention is off.
 pub const SUGGESTED_KEEP: u32 = 1_000;
-
-/// The settings page, over the shell.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeepPage {
-    /// What the card reads from the library.
-    pub read: Read,
-    /// What the person sent with Save last; with `None` the form shows what
-    /// the library holds. Dropped when the page is left after a Cancel or a
-    /// refused number; a save that failed keeps it, beside its notice.
-    pub form: Option<Form>,
-    /// Where the saving is.
-    pub save: Save,
-    /// The page of the settings that is open.
-    pub page: Page,
-    /// What the language page says of the last choice.
-    pub language: LanguageNote,
-}
 
 /// The space and the retention, as the library gave them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,29 +81,53 @@ pub enum Save {
     Failed(KeepFault),
 }
 
-impl KeepPage {
-    /// The settings as they open at `page`, with the space not asked for.
-    pub(super) const fn unread(page: Page) -> Self {
+/// What the shell knows of the retention without its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retention {
+    /// What the library held when the last save was asked: whether that save
+    /// deleted messages. The page may have read the new setting by its end.
+    was: Option<KeepNewest>,
+    /// A save that the closed settings left: it runs, or it failed and nobody
+    /// saw that.
+    left: Option<LeftSave>,
+}
+
+/// A save without its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LeftSave {
+    /// Where it is.
+    save: Save,
+    /// What the person sent.
+    form: Option<Form>,
+}
+
+impl Retention {
+    /// No save was asked.
+    pub(super) const fn new() -> Self {
         Self {
-            read: Read::NotAsked,
-            form: None,
-            save: Save::Idle,
-            page,
-            language: LanguageNote::None,
+            was: None,
+            left: None,
         }
     }
 
-    /// `true` while a dialog is open over the settings: the confirmation of a
-    /// retention, the question about a new node on the Nodes page, or a dialog
-    /// of the page of the own username. The one list of the dialogs of the
-    /// settings, for the shell and for the page.
-    #[must_use]
-    pub const fn dialog_open(&self, nodes: &NodesPage, username: &UsernamePage) -> bool {
-        matches!(self.save, Save::Confirming(_))
-            || (matches!(self.page, Page::Nodes) && nodes.dialog.is_some())
-            || (matches!(self.page, Page::Account) && username.dialog_open())
+    /// The settings `settings` close: a save that runs goes on, and one that
+    /// failed while another page was open is said when its own page opens.
+    pub(super) fn leave(&mut self, settings: KeepPage) {
+        let goes_on = match settings.save {
+            Save::Saving { .. } => true,
+            Save::Failed(_) => settings.page != Page::Privacy,
+            Save::Idle | Save::Confirming(_) | Save::Saved(_) => false,
+        };
+        if goes_on {
+            self.left = Some(LeftSave {
+                save: settings.save,
+                form: settings.form,
+            });
+        }
     }
+}
 
+impl KeepPage {
     /// What the form shows now: what Save sent last, else what the library
     /// holds. `None` while neither is known: a form drawn then would show a
     /// choice that may not be the setting, and lose the one made on it.
@@ -180,44 +190,20 @@ pub fn parse_count(typed: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// "User settings" in the user menu: the page opens and reads the space.
-pub(super) fn open(shell: &Shell) -> Step {
-    if shell.settings.is_some() {
-        return Ok((shell.clone(), ShellEffect::None));
-    }
-    if !shell.uncovered() {
-        return Err(Refusal::Unexpected);
-    }
-    Ok(privacy(shell, KeepPage::unread(Page::Privacy)))
-}
-
-/// `shell` with the settings `settings`, whose space is read now, and after it
-/// the setting that refuses strangers.
+/// `shell` with the settings `settings` at the privacy page, whose space is read
+/// now, and after it the setting that refuses strangers. A save that closed
+/// settings left is on the page again.
 pub(super) fn privacy(shell: &Shell, settings: KeepPage) -> (Shell, ShellEffect) {
     let mut next = shell.clone().reading_strangers();
     let op = next.take_op();
-    next.settings = Some(KeepPage {
-        read: Read::Loading(op),
-        ..settings
-    });
+    let mut settings = settings;
+    settings.read = Read::Loading(op);
+    if let Some(left) = next.retention.left.take() {
+        settings.save = left.save;
+        settings.form = left.form;
+    }
+    next.settings = Some(settings);
     (next, ShellEffect::LoadSpace { op })
-}
-
-/// "Back to chats": the page closes. What was being saved is saved still.
-pub(super) fn close(shell: &Shell) -> Step {
-    if shell.settings.is_none() {
-        return Err(Refusal::Unexpected);
-    }
-    let mut next = Shell {
-        settings: None,
-        ..shell.clone()
-    };
-    if !matches!(next.profile.edit, EditState::Publishing { .. }) {
-        next.profile.edit = EditState::Closed;
-    }
-    next.username.leave();
-    next.leave_security();
-    Ok((next, ShellEffect::None))
 }
 
 /// The answer of `history_space` of the operation `op`.
@@ -279,16 +265,26 @@ pub(super) fn submit(shell: &Shell, choice: Choice, typed: &str) -> Step {
         ..settings.clone()
     };
     let asks = keep.filter(|keep| deletes_now(space.keep, *keep));
-    let effect = if let Some(keep) = asks {
+    if let Some(keep) = asks {
         page.save = Save::Confirming(keep);
-        ShellEffect::None
-    } else {
-        let op = next.take_op();
-        page.save = Save::Saving { op, keep };
-        ShellEffect::SetKeep { op, keep }
-    };
+        next.settings = Some(page);
+        return Ok((next, ShellEffect::None));
+    }
     next.settings = Some(page);
-    Ok((next, effect))
+    Ok(send(next, keep))
+}
+
+/// `next` with the retention `keep` being saved from its open page.
+fn send(mut next: Shell, keep: Option<KeepNewest>) -> (Shell, ShellEffect) {
+    let op = next.take_op();
+    if let Some(settings) = next.settings.as_mut() {
+        next.retention.was = match settings.read {
+            Read::Loaded(space) => space.keep,
+            Read::NotAsked | Read::Loading(_) | Read::Failed(_) => None,
+        };
+        settings.save = Save::Saving { op, keep };
+    }
+    (next, ShellEffect::SetKeep { op, keep })
 }
 
 /// "Delete older messages": the confirmed retention is saved.
@@ -297,22 +293,7 @@ pub(super) fn confirm(shell: &Shell) -> Step {
     let Save::Confirming(keep) = settings.save else {
         return Err(Refusal::Unexpected);
     };
-    let mut next = shell.clone();
-    let op = next.take_op();
-    next.settings = Some(KeepPage {
-        save: Save::Saving {
-            op,
-            keep: Some(keep),
-        },
-        ..settings.clone()
-    });
-    Ok((
-        next,
-        ShellEffect::SetKeep {
-            op,
-            keep: Some(keep),
-        },
-    ))
+    Ok(send(shell.clone(), Some(keep)))
 }
 
 /// "Cancel" in the confirmation: nothing is saved.
@@ -333,45 +314,50 @@ pub(super) fn cancel(shell: &Shell) -> Step {
     ))
 }
 
-/// The answer of `set_keep` of the operation `op`, which set `keep`. A
-/// success makes room, so the notices of a full history are lifted, and the
-/// space is read again; a failure leaves everything as it was. The notice of a
-/// received message that was not stored goes only when messages were deleted.
+/// The answer of `set_keep` of the operation `op`, which set `keep`, with or
+/// without its page. A success makes room, so the notices of a full history are
+/// lifted, and an open page reads the space again; a failure leaves everything
+/// as it was. The notice of a received message that was not stored goes only
+/// when messages were deleted.
 pub(super) fn saved(
     shell: &Shell,
     op: Op,
     keep: Option<KeepNewest>,
     answer: Result<(), KeepFault>,
 ) -> Step {
-    let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
-    if settings.save != (Save::Saving { op, keep }) {
-        return Err(Refusal::Unexpected);
-    }
-    let Err(fault) = answer else {
-        let mut next = shell.clone().with_room_made(None);
-        let was = match settings.read {
-            Read::Loaded(space) => space.keep,
-            Read::NotAsked | Read::Loading(_) | Read::Failed(_) => None,
-        };
-        if keep.is_some_and(|new| deletes_now(was, new)) {
-            next.unsaved.fewer_kept();
-        }
-        let reading = next.take_op();
-        next.settings = Some(KeepPage {
-            read: Read::Loading(reading),
-            save: Save::Saved(keep),
-            ..settings.clone()
-        });
-        return Ok((next, ShellEffect::LoadSpace { op: reading }));
+    let saving = Save::Saving { op, keep };
+    let mut next = shell.clone();
+    let open = next
+        .settings
+        .as_mut()
+        .filter(|settings| settings.save == saving);
+    let on_page = open.is_some();
+    let left = next
+        .retention
+        .left
+        .as_mut()
+        .filter(|left| left.save == saving);
+    let save = match (open, left) {
+        (Some(settings), _) => &mut settings.save,
+        (None, Some(left)) => &mut left.save,
+        (None, None) => return Err(Refusal::Unexpected),
     };
-    Ok((
-        Shell {
-            settings: Some(KeepPage {
-                save: Save::Failed(fault),
-                ..settings.clone()
-            }),
-            ..shell.clone()
-        },
-        ShellEffect::None,
-    ))
+    if let Err(fault) = answer {
+        *save = Save::Failed(fault);
+        return Ok((next, ShellEffect::None));
+    }
+    if keep.is_some_and(|new| deletes_now(shell.retention.was, new)) {
+        next.unsaved.fewer_kept();
+    }
+    let mut next = next.with_room_made(None);
+    if !on_page {
+        next.retention.left = None;
+        return Ok((next, ShellEffect::None));
+    }
+    let reading = next.take_op();
+    if let Some(settings) = next.settings.as_mut() {
+        settings.read = Read::Loading(reading);
+        settings.save = Save::Saved(keep);
+    }
+    Ok((next, ShellEffect::LoadSpace { op: reading }))
 }

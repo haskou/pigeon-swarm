@@ -40,8 +40,9 @@ use std::mem::discriminant;
 
 use super::node_copy::NodeCopy;
 use super::shell::Op;
+use crate::port::chat::Findable;
 use crate::port::first_run::{
-    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, NodeId, ReachedNode,
+    DisplayName, GiveUpCause, LowerTierChoice, NodeAddress, NodeEntry, NodeId, ReachedNode,
     UnlockPolicy, UsernameText,
 };
 use crate::port::notices::{OwnAnswer, OwnChangeId};
@@ -73,6 +74,7 @@ pub use node_copy::NodeCopyEvent;
 pub use notices::{Notices, NoticesEvent};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyFor, ReadyPhase};
+pub use restore::give_up::GivingUp;
 pub use restore::new_folder::CameFrom;
 pub use restore::{Restore, RestoreEvent, SeedForm};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
@@ -204,6 +206,9 @@ pub enum Effect {
     CheckNode(NodeSite, NodeEntry),
     /// Save the node that was reached, as the entry node of the profile.
     SaveNode(NodeSite, ReachedNode),
+    /// Look at the folder once more and, when it still takes a restore, save the
+    /// node that was reached.
+    SaveNodeOfARestore(ReachedNode),
     /// Ask what protection a new profile gets on this device.
     ReadOffer,
     /// Hand the typed password to the backend for the check of a new profile.
@@ -234,7 +239,7 @@ pub enum Effect {
     /// Publish the display name.
     PublishDisplayName(DisplayName),
     /// Publish the username in the chosen state.
-    PublishUsername(UsernameText, Findability),
+    PublishUsername(UsernameText, Findable),
     /// Hand the open account to the app.
     OpenApp,
     /// Hand the typed password to the backend to open the account that is
@@ -257,6 +262,11 @@ pub enum Effect {
     /// Restore the account that was found, or go on with the restore that
     /// stopped in the folder.
     Restore,
+    /// Ask whether the restore that stopped in the folder can be given up for this
+    /// cause.
+    AskToGiveUp(GiveUpCause),
+    /// Hand the typed password to the backend, which gives that restore up.
+    GiveUp,
     /// Open the restored account for the last step.
     OpenRestored,
     /// Drop the seed the backend holds for the restore.
@@ -455,7 +465,10 @@ impl FirstRun {
         // An accepted password gives the number of an account that opens, or the
         // restore that stopped; the stages below are its other answers.
         self.session.account_number().is_some()
-            || self.session.setup() == Setup::StoppedRestore
+            || matches!(
+                self.session.setup(),
+                Setup::StoppedRestore | Setup::GivingUp(_)
+            )
             || self.session.node().is_some()
             || match &self.stage {
                 // An account is made here, or an unlock found one not finished.

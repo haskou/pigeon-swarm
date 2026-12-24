@@ -92,6 +92,11 @@ pub(crate) fn english() -> crate::text::Texts {
     crate::text::Texts::new(catalogue().0, crate::text::Language::ENGLISH)
 }
 
+/// The Spanish words of the client.
+pub(crate) fn spanish() -> crate::text::Texts {
+    english().in_language(crate::text::Language::SPANISH)
+}
+
 /// The language a test page starts in, when it is not the default.
 #[derive(Clone, Copy)]
 struct StageLanguage(Language);

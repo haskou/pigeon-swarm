@@ -6,12 +6,15 @@
 use super::conversation::listed;
 use super::{moved, refused, user};
 use crate::model::first_run::{NodeForm, NodePhase};
+use crate::model::shell::strings::nodes::{SAVED, SWITCHED, chip};
 use crate::model::shell::{
     NodeCheck, NodeEntryState, NodeQuestion, NodesNews, Op, Page, PortAnswer, Refusal, Shell,
     ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::doubles::{PLANTED_NODE_ID, different_node, node_address, reached_node};
-use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, SavedNode};
+use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode};
+use crate::test_probes::{english, spanish};
+use crate::text::look::ChipTone;
 
 /// The name and port of the entry node of the tests.
 pub(super) const NAME: &str = "node.example.org:2049";
@@ -231,35 +234,34 @@ fn every_way_the_entry_node_does_not_answer_is_told_apart() {
 
 #[test]
 fn the_chip_of_the_entry_node_says_what_the_notice_says() {
-    use crate::model::shell::strings::nodes::{Chip, chip};
     use crate::text::shell::nodes as key;
     let different = different_node(PLANTED_NODE_ID, OTHER);
     let rows = [
         (
             NodeCheck::Checking(Op::new(1)),
-            Chip::Quiet,
+            ChipTone::Quiet,
             key::CHIP_CHECKING,
         ),
-        (NodeCheck::Answered, Chip::Good, key::CHIP_CONNECTED),
+        (NodeCheck::Answered, ChipTone::Good, key::CHIP_ANSWERED),
         (
             NodeCheck::Different(different),
-            Chip::Bad,
+            ChipTone::Warn,
             key::CHIP_DIFFERENT,
         ),
         // The id changed: a node answered, with another id.
         (
             NodeCheck::NotAnswering(NodeRefusal::IdChanged),
-            Chip::Bad,
+            ChipTone::Warn,
             key::CHIP_DIFFERENT,
         ),
         (
             NodeCheck::NotAnswering(NodeRefusal::ConnectionRefused),
-            Chip::Bad,
+            ChipTone::Warn,
             key::CHIP_NOT_ANSWERING,
         ),
         (
             NodeCheck::NotAnswering(NodeRefusal::Unreachable),
-            Chip::Bad,
+            ChipTone::Warn,
             key::CHIP_NOT_ANSWERING,
         ),
     ];
@@ -352,6 +354,76 @@ fn a_typed_node_is_reached_shown_and_saved_only_when_the_person_uses_it() {
                 && node.address() == reached.address()
                 && node.id() == reached.id()
     ));
+}
+
+/// What the page says after `node` was typed, reached, used and saved over the
+/// page of `shell`, and the words of its chip.
+fn news_after(mut shell: Shell, node: &ReachedNode) -> (NodesNews, String) {
+    open_form(&mut shell);
+    let reach = submit(&mut shell, node.name_and_port());
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeReached {
+            op: op_of(&reach),
+            answer: Ok(node.clone()),
+        }),
+    );
+    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    moved(
+        &mut shell,
+        port(PortAnswer::NodeSaved {
+            op: op_of(&save),
+            answer: Ok(()),
+            listed: None,
+        }),
+    );
+    let (_, words) = chip(&check_of(&shell));
+    (shell.nodes.news.clone(), english().plain(words).to_string())
+}
+
+#[test]
+fn only_a_save_in_place_of_a_node_with_another_id_speaks_of_the_old_node() {
+    let same = reached_node("other.example.org:2049");
+    let another = different_node(PLANTED_NODE_ID, OTHER)
+        .answered_node()
+        .clone();
+    // The same node, which the page keeps, at another address.
+    assert_eq!(same.id(), saved().id());
+    assert_ne!(same.address(), saved().address());
+    let known = || nodes_page(Some(saved())).0;
+    let none = || nodes_page(None).0;
+    // (the page before, the node, whether an old node is spoken of)
+    for (page, node, old) in [
+        (known(), &same, false),
+        (none(), &same, false),
+        (none(), &another, false),
+        (known(), &another, true),
+    ] {
+        let (news, chip) = news_after(page, node);
+        let notice = match news {
+            NodesNews::Saved => SAVED,
+            NodesNews::Switched => SWITCHED,
+            NodesNews::None | NodesNews::Removed(_) | NodesNews::NotRemoved(_) => {
+                panic!("nothing was saved: {news:?}")
+            }
+        };
+        let said = english().plain(notice.text).to_string();
+        assert!(
+            said.starts_with(
+                "Pigeon Swarm connects through this node the next time you unlock it. "
+            ),
+            "{said}"
+        );
+        assert!(
+            said.ends_with("Nothing on this device is deleted."),
+            "{said}"
+        );
+        assert_eq!(said.contains("your old node"), old, "{said}");
+        let said = spanish().plain(notice.text).to_string();
+        assert_eq!(said.contains("tu nodo anterior"), old, "{said}");
+        // The open session is not on the saved node.
+        assert_eq!(chip, "Answered");
+    }
 }
 
 #[test]
@@ -537,7 +609,8 @@ fn the_node_that_is_saved_is_the_one_that_was_shown_in_the_question() {
         }),
     );
     assert_eq!(shell.nodes.dialog, None);
-    assert_eq!(shell.nodes.news, NodesNews::Saved);
+    // The node before it had another id.
+    assert_eq!(shell.nodes.news, NodesNews::Switched);
     assert!(matches!(
         &shell.nodes.entry,
         NodeEntryState::Saved { node, check: NodeCheck::Answered } if node.id().text() == OTHER

@@ -207,8 +207,10 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 - Removed `with_devtools(true)`, `kick_stylsheets` and `show_toast`.
 - `locked_attributes`: the attributes every webview starts from, in every profile: no inspector
   (`devtools = false`; `wry` turns it on under `debug_assertions`), incognito, the refusing
-  download handler, no drag-and-drop callback, `NO_CONNECTIONS_SCRIPT` first and the
-  context-menu script. The builder starts from them (`WebViewBuilder::new_with_attributes`).
+  download handler, no drag-and-drop callback, `NO_CONNECTIONS_SCRIPT` first, then
+  `NO_DRAG_SCRIPT`, `NO_HELD_ENTER_SCRIPT` and the context-menu script. The builder starts from
+  them (`WebViewBuilder::new_with_attributes`). It takes the context as an `Option`, so its unit
+  tests need no GTK and no display on Linux.
 - macOS window: `setRestorable: NO` beside the upstream `setCollectionBehavior`; after the build,
   `switch_webkit_features` (see "Closed surface" 10).
 - Edit transport: a webview makes its own queue (`WryQueue::default()`). Removed from
@@ -462,6 +464,18 @@ through `serde_json::Value` (copies of every string, an error text built from th
 - Held by `the_drag_script_runs_second_in_every_configuration` and
   `every_webview_starts_without_inspector_store_download_or_drop_callback`. Not measured with real
   input (needs the user's grant of the input tool).
+
+## Held Enter key
+
+- `NO_HELD_ENTER_SCRIPT` (`src/webview.rs`), the third initialization script of every webview: a
+  `keydown` of Enter that the engine marks as a repeat is cancelled in the capture phase on the
+  window, except in a `textarea`. The page submits a form with one field on Enter by itself, and
+  a press can move the focus into the field of another form. Without the script, one Enter held
+  on such a button submitted the text of that field at the first repeat (WebKitGTK 2.54.4, keys
+  sent with XTest). The first event of a press goes on. The script sends nothing to the process.
+- Held by `the_script_against_a_held_enter_runs_third_in_every_configuration` and
+  `the_script_against_a_held_enter_stops_every_repeat_and_sends_nothing`. On X11 the first event
+  of a key pressed in another window is no repeat for the engine, so it goes on.
 
 ## Web process on Linux
 

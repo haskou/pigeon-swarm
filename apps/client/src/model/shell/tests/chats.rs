@@ -32,7 +32,10 @@ fn wrote(byte: u8, text: &str) -> ChatRowLine {
 
 /// The whole list of `rows`.
 fn page(rows: Vec<ChatRowLine>) -> ChatPage {
-    ChatPage { rows, more: None }
+    ChatPage {
+        rows,
+        ..ChatPage::default()
+    }
 }
 
 /// The contacts Ada, Bruno and Chen.
@@ -258,6 +261,7 @@ fn a_new_delivery_state_reads_the_chats_only_when_the_newest_message_is_an_own_o
 fn with_more_chats() -> Shell {
     let mut shell = opened(Ok(ChatPage {
         rows: vec![heard(3, "third"), heard(1, "second")],
+        unreadable: 0,
         more: Some(ContactsCursor::new(7)),
     }));
     shell.contacts.more = Some(ContactsCursor::new(2));

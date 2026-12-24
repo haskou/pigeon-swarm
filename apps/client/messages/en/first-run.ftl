@@ -3,8 +3,10 @@
 
 ## Notice
 
-first-run-notice-password-only-banner-title = No hardware or system key store
+first-run-notice-password-only-banner-title = No hardware or system key store protects this account
 first-run-notice-password-only-banner-text = Your data depends on your password alone. Use a long password.
+first-run-notice-unknown-protection-banner-title = Protection level not known
+first-run-notice-unknown-protection-banner-text = Pigeon Swarm could not tell how the key of this device is protected. It may depend on your password alone. Use a long password.
 first-run-notice-system-login-title = This device has no hardware key store
 first-run-notice-system-login-text = Your key is protected by your system login only. A password is required.
 first-run-notice-no-key-store-now-title = No key store is available right now
@@ -25,10 +27,8 @@ first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a
 ## Not built
 
 first-run-not-built-link-device = Linking with another device
-first-run-not-built-stop-restore = Stopping an unfinished restore
 first-run-not-built-node-discovery = Finding nodes on your network
 first-run-not-built-full-username = Showing your full username
-first-run-not-built-username-refusals = Saying why the username was not published
 first-run-not-built-unlock-close-app = Closing Pigeon Swarm from this screen
 first-run-not-built-unlock-why-not-opened = Saying why your account did not open
 first-run-not-built-unlock-why-not-handed = Saying why your open account did not reach the app
@@ -134,7 +134,7 @@ first-run-existing-restore-text = Use the 16 groups you wrote down when you made
 ## Node
 
 first-run-node-title = Choose a node
-first-run-node-body = A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.
+first-run-node-body = A node keeps your encrypted messages for you. Your account does not belong to it.
 first-run-node-opened-body = Your account is open. Choose the node to connect it to.
 first-run-node-address-label = Node name and port
 first-run-node-address-placeholder = mynode.example.org:2049
@@ -189,7 +189,7 @@ first-run-protect-repeat-label = Repeat password
 first-run-protect-repeat-placeholder = Type it again
 first-run-protect-use-password-only-instead = Use password only instead
 first-run-protect-lower-title = Use password only?
-first-run-protect-lower-body = No hardware or system key store. Your data depends on your password alone. Use a long password.
+first-run-protect-lower-body = If the key store still does not answer, your password alone will protect this account. Use a long password.
 first-run-protect-lower-cancel = Cancel
 first-run-protect-lower-confirm = Use password only
 first-run-protect-mismatch-help = The two passwords are different. Type them again.
@@ -277,7 +277,7 @@ first-run-finishing-unreachable-text = The node did not answer, or it did not pr
 first-run-finishing-address-refused-title = This node address cannot be used
 first-run-finishing-address-refused-text = Your account was not sent. Check the address, or enter another node.
 first-run-finishing-closed-title = This node does not accept new accounts
-first-run-finishing-closed-text = The owner of the node has turned off new accounts. Choose another node to create your account. You can still add this node afterwards.
+first-run-finishing-closed-text = The owner of the node has turned off new accounts. Choose another node to create your account.
 first-run-finishing-publish-unclassified-title = Your account was not published
 first-run-finishing-publish-unclassified-text = Your account was not sent. Try again, or enter another node.
 first-run-finishing-session-temporary-title = The key store is not available right now
@@ -358,8 +358,6 @@ first-run-names-radio-by-name-title = People can find me by name
 first-run-names-radio-not-published-text = People can still add you with your contact card.
 first-run-names-radio-full-username-text = You decide who gets it.
 first-run-names-display-name-refused-help = This name cannot be used. Choose a different one.
-first-run-names-username-not-published-title = The username was not published
-first-run-names-username-not-published-text = Try again, or choose another username.
 first-run-names-not-saved-title = Your name was not saved on the node
 first-run-names-not-saved-text = Try again.
 
@@ -377,7 +375,7 @@ first-run-ready-tier-system-login = System login
 first-run-ready-tier-password-only = Password only
 first-run-ready-tier-unrecognised = Not known
 first-run-ready-open-fault-title = Pigeon Swarm could not open your account
-first-run-ready-open-fault-text = Close Pigeon Swarm and start it again with a new profile folder.
+first-run-ready-open-fault-text = Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.
 
 ## Restore
 
@@ -434,7 +432,6 @@ first-run-restore-done-title = Your account is restored
 first-run-restore-done-text = Your account is now on this device.
 first-run-restore-done-history = Messages from before are not on this device.
 first-run-restore-done-devices = Your other devices stay in your account, also one you lost, until you remove them.
-first-run-restore-open-fault-text = Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.
 first-run-restore-removed-title = The unfinished restore was removed
 first-run-restore-removed-text = It had not sent anything to a node. Type your seed to start the restore again.
 first-run-restore-revoked-title = This device was removed from your account
@@ -454,6 +451,35 @@ first-run-restore-other-account-title = That seed is for a different account
 first-run-restore-other-account-text = It does not belong to the account that this computer started to restore. Check the seed against your notes.
 first-run-restore-stuck-title = The node does not take the last step
 first-run-restore-stuck-text = Pigeon Swarm cannot finish this restore. Your seed still works: you can restore your account in another profile folder.
+first-run-restore-device-removed-text = This restore cannot be finished. You can delete it and start again. Your seed still works.
+first-run-restore-removal-hidden-title = The removal of this device is not confirmed
+first-run-restore-removal-hidden-text = The data of this restore says that this device was removed from your account. This node does not show that, so Pigeon Swarm deletes nothing here. Another node that has your account may show it. If none does, this device may still count as one of your devices, and this app cannot remove it yet. Your seed still works: you can restore your account in another profile folder.
+first-run-restore-give-up-title = Give up this restore
+first-run-restore-give-up-text = You can delete what it left on this device and start again. You type your seed first, and Pigeon Swarm asks before it deletes anything.
+first-run-restore-give-up-action = Delete this restore
+first-run-restore-give-up-note = This does not finish the restore. Pigeon Swarm finds your account first, then asks before it deletes anything.
+first-run-restore-give-up-checking-title = Checking this restore
+first-run-restore-give-up-checking-text = This can take a moment. Nothing is deleted yet.
+first-run-restore-give-up-question = Delete this restore?
+first-run-restore-give-up-keep = Keep it
+first-run-restore-give-up-contacts =
+    { $count ->
+        [one] It holds { $count } contact.
+       *[other] It holds { $count } contacts.
+    }
+first-run-restore-give-up-removed-body = This device was removed from your account, so this restore cannot be finished. Deleting it takes the messages, the contacts and the keys stored in it off this device. Pigeon Swarm cannot bring them back.
+first-run-restore-give-up-removed-note = Your account, your other devices and your seed stay as they are. With your seed you can start a new restore.
+first-run-restore-give-up-stuck-body = The node does not take the last step of this restore. Deleting it also removes this device from your account, and takes the messages, the contacts and the keys stored in it off this device. Pigeon Swarm cannot bring them back.
+first-run-restore-give-up-stuck-first = Before that, Pigeon Swarm tries the last step once more, unless an earlier try to delete it got that far. If the node takes it, your account is restored and nothing is deleted.
+first-run-restore-give-up-stuck-copy = If this profile folder was copied, the copy is not deleted, but it is removed from your account too. An account that works in that copy stops working.
+first-run-restore-give-up-stuck-note = Your other devices and your seed stay as they are. With your seed you can start a new restore, which adds this device again.
+first-run-restore-give-up-busy-title = Deleting this restore
+first-run-restore-give-up-left-gone = The files of the unfinished restore were deleted from this device.
+first-run-restore-deleted-title = The unfinished restore was deleted
+first-run-restore-deleted-text = Your seed still works. Type it to start a new restore.
+first-run-restore-given-up-text = No account was left on this computer. An entry of the restore may still be in its key store. It holds no messages. Your seed still works: type it to start a new restore.
+first-run-restore-not-given-up-title = Nothing was deleted
+first-run-restore-not-given-up-text = The node took the last step this time, so the restore is finished.
 first-run-restore-other-node-title = This restore started with another node
 first-run-restore-other-node-text = Choose this node to finish it: { $name }
 first-run-restore-other-node-wait =

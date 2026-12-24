@@ -12,9 +12,12 @@
 
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use pigeon_platform::{data_dir::private_tempdir, key_files::read_settings_file};
+use pigeon_sdk::test_support::OwnDeviceScene;
 use pigeon_sdk::{UnlockBudget, new_device_draft::ProfileEnvironment};
 use tokio::runtime::Runtime;
 
@@ -23,9 +26,12 @@ use crate::backend::node_calls::Signal;
 use crate::backend::notices::OwnNotices;
 use crate::backend::settings::{LibrarySettings, parse};
 use crate::backend::standing::Standing;
-use crate::port::doubles::own_change;
 use crate::port::doubles::pasteboard::PastedSeedDouble;
-use crate::port::first_run::{FindFault, LowerTierChoice, SeedProblem, SeedSheet, SessionFault};
+use crate::port::doubles::{own_change, reached_node};
+use crate::port::first_run::{
+    FindFault, LowerTierChoice, ProfileStart, RestoreNodeFault, SeedProblem, SeedSheet,
+    SessionFault,
+};
 use crate::port::notices::{NotRead, OwnChangeKind, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::{PastedCopy, PastedSeed};
 use crate::secret::SecretText;
@@ -90,20 +96,37 @@ fn alive() -> (Runtime, Signal) {
     (runtime, Signal::new())
 }
 
+/// A node address the settings file takes.
+const NODE: &str =
+    "/dns/node.example.org/tcp/2049/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
 /// A worker whose accepted seeds go to `pasted_seed`.
 fn worker_over(
-    (runtime, signal): &(Runtime, Signal),
+    alive: &(Runtime, Signal),
     pasted_seed: Option<Box<dyn PastedSeed>>,
 ) -> Worker<'_, Connector> {
+    worker_in(Path::new("profile"), alive, pasted_seed)
+}
+
+/// As [`worker_over`], with the profile folder `dir`.
+fn worker_in<'r>(
+    dir: &Path,
+    (runtime, signal): &'r (Runtime, Signal),
+    pasted_seed: Option<Box<dyn PastedSeed>>,
+) -> Worker<'r, Connector> {
     Worker::new(
         runtime,
-        "profile".into(),
+        dir.into(),
         Outlets {
             chat: None,
             pasted_seed,
         },
         UnlockBudget::DEFAULT,
-        || ProfileEnvironment::for_open().without_key_store(),
+        || {
+            ProfileEnvironment::for_open()
+                .test_cost()
+                .without_key_store()
+        },
         Reach::of_the_product(signal.end()),
         OwnNotices::default(),
     )
@@ -308,4 +331,31 @@ fn a_session_opens_only_in_the_account_and_every_other_standing_drops_the_passwo
             "{standing:?}"
         );
     }
+}
+
+#[test]
+fn the_node_of_a_restore_is_written_only_into_a_folder_that_holds_no_account() {
+    let node = reached_node(NODE);
+    let alive = alive();
+    let empty = private_tempdir().expect("a folder");
+    let worker = worker_in(empty.path(), &alive, None);
+    assert_eq!(worker.save_node_of_a_restore(&node), Ok(()));
+    let written = read_settings_file(empty.path()).expect("the file is read");
+    let written = String::from_utf8(written.expect("a file")).expect("text");
+    assert!(written.contains(NODE), "{written}");
+
+    // The restore was chosen, and then a whole account came into the folder.
+    let taken = private_tempdir().expect("a folder");
+    let worker = worker_in(taken.path(), &alive, None);
+    drop(OwnDeviceScene::create(taken.path()));
+    let refused = worker.save_node_of_a_restore(&node);
+    assert!(
+        matches!(
+            refused,
+            Err(RestoreNodeFault::Folder(ProfileStart::ProfileExists { .. }))
+        ),
+        "{refused:?}"
+    );
+    let written = read_settings_file(taken.path()).expect("the folder is read");
+    assert_eq!(written, None);
 }

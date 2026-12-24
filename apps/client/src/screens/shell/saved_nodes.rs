@@ -24,7 +24,6 @@ use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
 use crate::model::shell::{NodePlace, NodesNews, NodesPage, RemovalPress, RemoveNode};
 use crate::port::first_run::SavedNode;
-use crate::screens::first_run::node::ID_LABEL_CHARACTERS;
 use crate::text::arguments::Ended;
 use crate::text::shell::nodes as key;
 use crate::text::signin_nodes::panel;
@@ -103,7 +102,7 @@ fn NodeRow(place: NodePlace, node: SavedNode, can_remove: bool, takes_focus: boo
 #[component]
 fn NodeWords(node: SavedNode) -> Element {
     let words = texts();
-    let end = UserText::new(node.id().ending(ID_LABEL_CHARACTERS));
+    let end = UserText::new(node.id().label());
     rsx! {
         div { class: "signin-node-words",
             p { class: "signin-node-name",

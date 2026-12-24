@@ -31,6 +31,7 @@ pub mod key;
 mod language;
 #[cfg(test)]
 pub(crate) mod leftovers;
+pub mod look;
 pub mod names;
 pub mod notices;
 pub mod password;

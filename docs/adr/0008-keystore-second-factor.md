@@ -88,7 +88,7 @@ The factor port reports a kind; three tiers exist. Kind names and byte ids are t
 |---|---|---|---|
 | T0 | `macos-se` (0x01), `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04) | the hardware PRF (sections 2.2, 2.4 and 2.8) | label "Hardware-protected" |
 | T1 | `os-keychain` (0x10) | a random 32-byte value in the OS credential store; software, protected by the user's login (exception, rule 7) | notice: "This device has no hardware key store. Your key is protected by your system login only." |
-| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
+| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store protects this account. Your data depends on your password alone. Use a long password." |
 
 Rules:
 1. **Never downgrade silently, and tell key loss from a temporary failure.** The adapter reports one of two error
@@ -127,7 +127,7 @@ Rules:
    `Absent` answer of `available()` (section 2.7: no chip, no TPM, no Secret Service) moves the selection to the next tier.
    A `Temporary` answer (busy TPM, `EACCES` on `/dev/tpmrm0`, a locked store) never selects a lower tier by itself:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
-   with that tier's warning.
+   with that tier's warning, said as a condition while the account does not exist.
    **A macOS build without an Apple-issued signature has no T1 store.** An *Apple-issued signature* is, in all these
    pages, one of the classes for which macOS records the team of the signer: App Store, Developer ID, Mac development
    and Mac distribution. macOS ties a new Keychain item to a partition that it takes from the signature of the program.

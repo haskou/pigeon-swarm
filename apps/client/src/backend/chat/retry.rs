@@ -62,6 +62,13 @@ pub(super) trait Outbox: Account {
     fn mailbox_failed(&self, inbox: Self::Inbox)
     -> impl Future<Output = Result<bool, HandleError>>;
 
+    /// Whether the last read of the queue for first messages behind `inbox`
+    /// failed. No node is asked, and no reason is given.
+    fn first_messages_failed(
+        &self,
+        inbox: Self::Inbox,
+    ) -> impl Future<Output = Result<bool, HandleError>>;
+
     /// Sends again what waits for `contact`, from `inbox`.
     fn resend(&self, inbox: Self::Inbox, contact: Contact) -> impl Future<Output = Resent>;
 

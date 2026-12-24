@@ -3,7 +3,7 @@
 //! person only: no password, no seed, no typed group.
 
 use super::notices::Notices;
-use crate::port::first_run::{AccountNumber, LowerTierChoice, NodeAddress, Tier};
+use crate::port::first_run::{AccountNumber, GiveUpCause, LowerTierChoice, NodeAddress, Tier};
 use crate::port::username::TypedName;
 
 /// What happened to a seed of this flow before the one the gate is about to
@@ -34,6 +34,9 @@ pub enum Setup {
     /// The rest of a restore that stopped half way in this folder. The profile
     /// is made and its password is known, so no step asks for a new one.
     StoppedRestore,
+    /// The end of such a restore, which can never be finished: the person wants to
+    /// delete it, for this cause. The question comes once its account was found.
+    GivingUp(GiveUpCause),
 }
 
 /// Which password opens the account.
@@ -265,6 +268,17 @@ impl Session {
         Self {
             offered_tier: None,
             ..self.clone()
+        }
+    }
+
+    /// This session once the person chose the password alone, for the case that
+    /// the key store cannot answer. The level that was offered before the store
+    /// stopped answering is no longer the one this profile gets, so it goes. Only
+    /// this sets the choice.
+    pub(super) fn with_the_password_alone(&self) -> Self {
+        Self {
+            lower_tier: LowerTierChoice::PasswordOnlyIfStoreCannotAnswer,
+            ..self.without_offer()
         }
     }
 

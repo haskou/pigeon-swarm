@@ -2,6 +2,8 @@
 //! The deletion of the account data: which press asks, which answer keeps the
 //! account, and that nothing of it is held once it is closed.
 
+use std::sync::Arc;
+
 use super::{moved, reading, refused, two};
 use crate::model::first_run::strings::{Notice, unlock};
 use crate::model::removed::strings::{Said, end, is_a_fault_of_the_field, refused as words};
@@ -233,6 +235,7 @@ fn an_end_that_closed_the_account_holds_only_the_end_and_no_late_read_brings_it_
         let late = [
             RemovedEvent::Opened {
                 me: None,
+                names: Arc::default(),
                 requests: StoredRequests::Perhaps,
                 chats: Ok(ChatPage::default()),
                 contacts: Ok(two(None)),
@@ -253,6 +256,7 @@ fn a_read_that_ends_under_the_question_is_taken() {
     moved(&mut app, on(DeletionEvent::OfferPressed));
     let opened = RemovedEvent::Opened {
         me: None,
+        names: Arc::default(),
         requests: StoredRequests::None,
         chats: Ok(ChatPage::default()),
         contacts: Ok(two(None)),

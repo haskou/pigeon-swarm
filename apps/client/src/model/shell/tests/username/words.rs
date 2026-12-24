@@ -85,7 +85,7 @@ const IN_ENGLISH: [(&str, &str); 23] = [
     ),
     (
         "username-not-admitted-text",
-        "Your node takes no new accounts now, or it does not serve this network. The name you chose is not the reason. Ask the owner of the node, or use another node. Your full username may already be published.",
+        "Your node takes no new accounts now, or it does not serve this network. The name you chose is not the reason. Ask the owner of the node. Your full username may already be published.",
     ),
     (
         "username-name-kept-title",
@@ -181,7 +181,7 @@ const IN_SPANISH: [(&str, &str); 23] = [
     ),
     (
         "username-not-admitted-text",
-        "Tu nodo no acepta ahora cuentas nuevas, o no da servicio a esta red. El nombre que elegiste no es el motivo. Pregunta al propietario del nodo o usa otro nodo. Puede que tu nombre de usuario completo ya esté publicado.",
+        "Tu nodo no acepta ahora cuentas nuevas, o no da servicio a esta red. El nombre que elegiste no es el motivo. Pregunta al propietario del nodo. Puede que tu nombre de usuario completo ya esté publicado.",
     ),
     ("username-name-kept-title", "Tu nodo no permite este nombre"),
     (

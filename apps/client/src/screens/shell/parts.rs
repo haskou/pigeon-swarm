@@ -10,6 +10,9 @@
 //!   whole, on a line of its own under it ([`AccountLine`]), and said before it
 //!   ([`SpokenAccount`]), so no name can stand in its place. The number is not a
 //!   verification: it changes no chip.
+//! - Where the person only looks for a chat, the start of the number stands in
+//!   the same place and look, while another account can be shown by a name like
+//!   this one ([`MarkLine`], [`SpokenMark`]).
 
 use dioxus::prelude::*;
 
@@ -18,18 +21,19 @@ use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
+use crate::components::doing::Work;
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::NoteKind;
+use crate::components::note::{NoteKind, NoticeBox};
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
-use crate::model::first_run::strings::Tone;
-use crate::model::shell::Subject;
-use crate::model::shell::strings::trust::{ChipTone, chip};
-use crate::model::shell::strings::{Line, PersonNotice};
+use crate::model::shell::strings::trust::chip;
+use crate::model::shell::strings::{Line, NAME_NOTES, PersonNotice};
+use crate::model::shell::{NoteSays, ShortNumber, Subject};
 use crate::port::chat::{ContactName, SafetyNumber, Trust};
 use crate::port::first_run::AccountNumber;
-use crate::screens::first_run::ready::spoken;
+use crate::text::look::ChipTone;
 use crate::text::requests::request;
 use crate::text::shell::{name as name_text, side};
 use crate::text::spoken::SpokenWords;
@@ -68,20 +72,11 @@ pub fn LockWhile(waiting: bool) -> Element {
     }
 }
 
-/// The look of a notice of `tone`.
-const fn note_kind(tone: Tone) -> NoteKind {
-    match tone {
-        Tone::Info => NoteKind::Info,
-        Tone::Warn => NoteKind::Warn,
-        Tone::Danger => NoteKind::Danger,
-    }
-}
-
 /// A notice with `name` in its title or its sentence: the markup of
 /// [`Note`](crate::components::note::Note), with the name isolated.
 #[component]
 pub fn PersonNote(notice: PersonNotice, name: UserText) -> Element {
-    let kind = note_kind(notice.tone);
+    let kind = NoteKind::of(notice.tone);
     rsx! {
         div { class: kind.class(), role: "note",
             Icon { name: kind.icon(), size: IconSize::Px17 }
@@ -97,21 +92,12 @@ pub fn PersonNote(notice: PersonNotice, name: UserText) -> Element {
     }
 }
 
-/// The chip of a tone.
-#[must_use]
-pub const fn chip_kind(tone: ChipTone) -> ChipKind {
-    match tone {
-        ChipTone::Ok => ChipKind::Ok,
-        ChipTone::Warn => ChipKind::Warn,
-    }
-}
-
-/// The icon of a chip of a tone: the alert on every warn chip, as the design
-/// draws it; none on a good one.
+/// The icon of a trust chip of a tone: the alert on every one to look at, as
+/// the design draws it; none on any other.
 #[must_use]
 pub const fn chip_icon(tone: ChipTone) -> Option<IconName> {
     match tone {
-        ChipTone::Ok => None,
+        ChipTone::Good | ChipTone::Quiet => None,
         ChipTone::Warn => Some(IconName::Alert),
     }
 }
@@ -121,7 +107,7 @@ pub const fn chip_icon(tone: ChipTone) -> Option<IconName> {
 pub fn TrustChip(trust: Trust) -> Element {
     let (tone, label) = chip(trust);
     rsx! {
-        Chip { kind: chip_kind(tone), label: texts().plain(label), icon: chip_icon(tone) }
+        Chip { kind: ChipKind::of(tone), label: texts().plain(label), icon: chip_icon(tone) }
     }
 }
 
@@ -129,10 +115,25 @@ pub fn TrustChip(trust: Trust) -> Element {
 /// It is not read aloud: [`SpokenAccount`] says it.
 #[component]
 pub fn AccountLine(number: AccountNumber) -> Element {
+    account_line(number.text(), true)
+}
+
+/// The start of an account number, drawn as [`AccountLine`] draws a whole one.
+/// It says that there are two accounts, and never who one is.
+#[component]
+pub fn MarkLine(mark: ShortNumber) -> Element {
+    account_line(mark.text(), mark.is_whole())
+}
+
+/// The groups `groups` of an account number, with "…" when they are not `whole`.
+fn account_line(groups: &str, whole: bool) -> Element {
     rsx! {
         span { class: "account-line", "aria-hidden": "true",
             "{texts().plain(request::ACCOUNT_LABEL)} "
-            span { class: "request-number", "{number.text()}" }
+            span { class: "request-number", "{groups}" }
+            if !whole {
+                " …"
+            }
         }
     }
 }
@@ -141,9 +142,20 @@ pub fn AccountLine(number: AccountNumber) -> Element {
 /// stands before the name, so the words of the app come first.
 #[component]
 pub fn SpokenAccount(number: AccountNumber) -> Element {
+    spoken_account(number.text())
+}
+
+/// The start of an account number, said as [`SpokenAccount`] says a whole one.
+#[component]
+pub fn SpokenMark(mark: ShortNumber) -> Element {
+    spoken_account(mark.text())
+}
+
+/// The groups `groups` of an account number, said before a name.
+fn spoken_account(groups: &str) -> Element {
     let words = texts();
     let spoken_words = SpokenWords::of(&words);
-    let said = spoken(number.text(), &spoken_words);
+    let said = spoken(groups, &spoken_words);
     rsx! {
         span { class: "for-assistive",
             "{words.plain(request::ACCOUNT_LABEL)} "
@@ -256,6 +268,31 @@ pub fn ContactWho(subject: Subject, trust: Option<Trust>) -> Element {
             }
         }
     }
+}
+
+/// The note on the name of a question about one account, which `says` where it
+/// is. The other two are laid out behind it and not seen.
+#[component]
+pub fn NameNoteBox(says: NoteSays) -> Element {
+    rsx! {
+        div { class: "note-slot",
+            for (place, (state, notice)) in NAME_NOTES.into_iter().enumerate() {
+                div {
+                    key: "{place}",
+                    class: (state != says).then_some("unseen"),
+                    "aria-hidden": (state != says).then_some("true"),
+                    NoticeBox { notice }
+                }
+            }
+        }
+    }
+}
+
+/// What the status region of a question says while its own call does not run: a
+/// name that came late, unless `failed` says that a call failed since.
+#[must_use]
+pub fn late_name(says: NoteSays, failed: bool) -> Option<Work> {
+    (says == NoteSays::Late && !failed).then_some(Work::NameCameLate)
 }
 
 /// The safety number, in its 12 groups of 5 digits.

@@ -6,7 +6,9 @@
 mod account;
 mod add;
 mod alias;
+mod alike;
 mod away;
+mod chat_controls;
 mod chats;
 mod conversation;
 mod delete;
@@ -35,6 +37,7 @@ mod saved_nodes;
 mod security;
 mod strangers;
 mod stream;
+mod unreadable_chats;
 mod unsaved;
 mod username;
 mod variants;
@@ -56,11 +59,11 @@ use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::Line;
-use crate::model::shell::{Link, Outcome, Shell, ShellEvent, Stored};
+use crate::model::shell::{Link, Names, Outcome, Shell, ShellEvent, Stored};
 use crate::port::chat::{
     ChatBackend, ChatPage, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
 };
-use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, own_name};
+use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, names_of, own_name};
 use crate::port::first_run::Tier;
 use crate::screens::notices::tests::UnderNews;
 use crate::test_probes::{Page, english, user, without_comments};
@@ -205,6 +208,7 @@ impl Run {
         language: Language,
         under_news: bool,
     ) -> Self {
+        let start = with_names(start);
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
         let locked = Rc::new(RefCell::new(Vec::new()));
@@ -294,6 +298,15 @@ impl Run {
     fn html(&self) -> String {
         self.page.html()
     }
+}
+
+/// `start` with the names of its own rows, as an open account knows them, unless
+/// the test gave it names or it read nothing yet.
+fn with_names(mut start: Shell) -> Shell {
+    if start.stored == Stored::Read && start.names == Names::unread() {
+        start.names = Names::of(names_of(&start.held()));
+    }
+    start
 }
 
 /// A script whose runtime keeps running with no event.

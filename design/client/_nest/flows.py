@@ -8,7 +8,7 @@ import re
 
 from components import A, LOGO, todo
 from kit import F, IC, IMG, LINE, SP, T, X
-from msgreq_copy import SECURITY_REUSED, SEED_CHECK, SEED_CHECK_NOT_IN_APP, USERNAME
+from msgreq_copy import NOTICES, SECURITY_REUSED, SEED_CHECK, SEED_CHECK_NOT_IN_APP, USERNAME
 from screens import (DESK_H, DESK_W, SEED, SEED_CHECKS, big_avatar, btn, chip, field, foot, gate, modal, note, phone, place, qr,
                      settings_screens as networks_screen)
 
@@ -173,7 +173,7 @@ IDS = {
     "Settings / what this does and does not do": "CP-02b", "Settings / confirm replacing the keys": "CP-03", "Settings / replacing keys": "CP-04",
     "Settings / replacing keys, closing": "CP-04b", "Settings / replacing keys, with totals": "CP-04c", "Settings / password and keys changed": "CP-05",
     "Settings / change password, not enough free space": "CP-09", "Settings / replacing keys, stopped": "CP-10",
-    "Settings / if your seed may be exposed": "SE-01", "Settings / if your seed may be exposed, lower part": "SE-01-scrolled",
+    "Settings / if your seed may be exposed": "SE-01",
     "Phone / protect this device": "CAM-03", "Phone / recovery seed": "CAM-05", "Phone / check your notes": "CAM-06", "Phone / unlock": "ULM-01",
     "Phone / unlock, password did not unlock": "ULM-02", "Phone / unlock, key store unavailable": "ULM-03", "Phone / unlock, device key lost": "ULM-04",
     "Phone / unlock, unexpected key store result": "ULM-05", "Phone / restore, empty": "ULM-06", "Phone / link, code shown": "LNM-01", "Phone / link, safety number": "LNM-02",
@@ -207,13 +207,13 @@ def first_run():
                 choice("key", "Restore with your recovery seed", SEED_WORDS["first-run-existing-restore-text"]),
                 foot(btn("Back", "ghost"), SP()))
     node = gate("First run / choose a node", step(1), T("Choose a node", "title", w="fill"),
-                body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later."),
+                body("A node keeps your encrypted messages for you. Your account does not belong to it."),
                 field("Node name and port", "mynode.example.org:2049", "empty", "The owner of the node can give you the name and port. You can also paste the long address with the node ID."),
                 F("Found", T("Found on your network", "support/strong", "text/2"),
                   F("Node", IC("server", 20, "teal"), T("Home node on 192.168.1.20", "body/strong"), w="fill", pad=(14, 16), gap=12, cross="center", r="radius/sm", stroke="border/strong"), d="v", w="fill", gap=6),
                 foot(btn("Back", "ghost"), btn("Connect")))
     refused = gate("First run / node refuses new accounts", step(1), T("Choose a node", "title", w="fill"),
-                   note("The owner of the node has turned off new accounts. Choose another node to create your account. You can still add this node afterwards.",
+                   note("The owner of the node has turned off new accounts. Choose another node to create your account.",
                         "This node does not accept new accounts", "warn"),
                    field("Node name and port", "mynode.example.org:2049", "filled", "The owner of the node can give you the name and port. You can also paste the long address with the node ID."),
                    foot(btn("Back", "ghost"), btn("Choose another node")))
@@ -222,9 +222,9 @@ def first_run():
                    radio("Use a password", "Recommended. You type it each time you open Pigeon Swarm.", True), *password_pair(),
                    radio(f"No password, confirm with {METHOD}", f"You confirm with {METHOD} each time you open Pigeon Swarm, instead of typing a password."),
                    foot(btn("Back", "ghost"), btn("Continue")))
-    weak = with_tier(gate("First run / protect, password only", step(2), T("Protect this device", "title", w="fill"), F("Level", chip("Password only", "warn", "alert"), w="fill"),
-                          *password_pair(error="This password is too short. Add more characters or more words."),
-                          foot(btn("Back", "ghost"), btn("Continue", state="disabled"))))
+    weak = gate("First run / protect, password only", step(2), T("Protect this device", "title", w="fill"), F("Level", chip("Password only", "warn", "alert"), w="fill"),
+                *password_pair(error="This password is too short. Add more characters or more words."),
+                foot(btn("Back", "ghost"), btn("Continue", state="disabled")))
     hidden = gate("First run / recovery seed, before", step(3), T("Your recovery seed", "title", w="fill"),
                   body("This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can."),
                   bullets("Find a private place. Anyone who sees the seed can take over your account.",
@@ -364,13 +364,13 @@ def nav(active):
 
 
 def tier_banner(w="fill"):
-    """The banner a device with no key store shows under the title bar on every screen. It cannot be closed."""
+    """The banner of an account that the password alone protects, under the title bar on every screen. It cannot be closed."""
     title, text = (SECURITY_REUSED[f"first-run-notice-password-only-banner-{part}"][0] for part in ("title", "text"))
     return note(text, title, "warn", w=w)
 
 
 def with_tier(frame):
-    """Put the persistent banner over a full-window frame, at its top edge."""
+    """Put the persistent banner over a full-window frame, at its top edge. Only for an account that exists: before the creation there is no banner."""
     banner = tier_banner(DESK_W - 24)
     banner["at"] = (12, 12)
     frame["kids"] = list(frame["kids"]) + [banner]
@@ -393,6 +393,17 @@ def card(title, *kids):
     return F(title, T(title, "name"), *kids, d="v", w="fill", gap=10, pad=(18, 20), r="radius/md", fill="bg/panel", stroke="border/soft")
 
 
+def seed_guide(lang=0):
+    """What to do when someone else may have the recovery seed, under the title of the page that shows it. The parts, their order and their words are the ones
+    of the app, the same in every frame: what protects, what goes on, how to make a new account, what it costs and what to tell the contacts."""
+    w = lambda key: NOTICES[f"notices-help-{key}"][lang]
+    heading = lambda key: T(w(f"{key}-title"), "support/strong", w="fill")
+    part = lambda key, *kids: F(w(f"{key}-title"), heading(key), *kids, d="v", w="fill", gap=8)
+    loss = lambda key: F(w(f"{key}-title"), heading(key), body(w(f"{key}-text")), d="v", w="fill", gap=4, pad=(12, 14), r="radius/sm", fill="bg/field")
+    return [note(w("new-text"), w("new-title"), "danger"), note(w("old-text"), w("old-title"), "warn"), part("how", body(w("how-text"))),
+            part("lose", loss("lose-contacts"), loss("lose-username"), loss("lose-history")), part("check", body(w("check-text")))]
+
+
 def device(name, tags, detail, remove=True, glyph="device"):
     return F(name, F("Mark", IC(glyph, 20, "text/2"), w=44, h=44, r="radius/md", fill="bg/raised", main="center", cross="center"),
              F("Words", F("Title", T(name, "body/strong"), *tags, gap=8, cross="center"), T(detail, "support", "text/2", w="fill"), d="v", w="fill", gap=4),
@@ -404,7 +415,7 @@ def device_list(new=False):
             device("Phone", [chip("System login", "line")], "Last active today. Added 3 Oct 2026.", glyph="phone"),
             device("Browser on a shared PC", [chip("Browser (less secure)", "warn", "alert")], "Last active 2 days ago. Added 8 Oct 2026.", glyph="globe")]
     if new:
-        rows.insert(0, device("Tablet", [chip("New", "warn"), chip("Password only", "line")], LINKED_TEXT))
+        rows.insert(0, device("Tablet", [chip("New", "warn"), chip("Password only", "warn")], LINKED_TEXT))
     return rows
 
 
@@ -468,17 +479,7 @@ def settings_screens():
                          "What this does not do"),
                     note("Replacing keys does not help. Only a new account with a new seed protects you. It does not stop someone who has the seed using the old one.",
                          "If someone may have seen your recovery seed", "warn"), foot(SP(), btn("Done")))
-    lost = lambda t, b: F(t, T(t, "body/strong", w="fill"), T(b, "support", "text/2", w="fill"), d="v", w="fill", gap=4, pad=(12, 14), r="radius/sm", fill="bg/field")
-    exposed = shell("Settings / if your seed may be exposed", "Security and recovery", T("If your recovery seed may be exposed", "title", w="fill"),
-                    note("Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. Still remove any device you lost or do not know: that keeps it out if nobody has unlocked it yet.",
-                         "Only a new account with a new seed protects you", "danger"),
-                    note("Whoever has the seed keeps your old account and its history, and can still message your contacts as you. A new account does not change that. It gives you an identity they do not hold.",
-                         "Your old account is not stopped", "warn"),
-                    card("Start a new account", body("Create a new account with a new recovery seed. Never restore or link your old account for this: that would use the exposed seed again. Setup starts at choosing a node.", style="support")),
-                    T("What you lose", "name"),
-                    F("Lost", lost("Your contacts", "Each contact has to accept your new account and verify it again. To them it shows as unverified until they do."), lost("Your history", "No messages carry over. Your new account starts empty."),
-                      lost("Your communities", "You join each one again from scratch, with a new invite."), w="fill", gap=10),
-                    foot(btn("Close", "ghost"), btn("Create a new account")), width=820)
+    exposed = shell("Settings / if your seed may be exposed", "Security and recovery", T(NOTICES["notices-help-title"][0], "title", w="fill"), *seed_guide(), foot(btn("Back", "neutral"), SP()), height=1160)
     networks = networks_screen()
     networks[0]["kids"][0] = nav("My networks")
     return place([devices, alert, remove, removed, gone, rotate, sure, working, changed, exposed] + networks)

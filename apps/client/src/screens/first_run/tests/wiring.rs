@@ -17,17 +17,19 @@ use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
     CheckNotes, Existing, Finishing, FolderPage, MismatchStep, Names, NamesPhase, NodeFor,
-    NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Reveal,
-    SeedGate, SeedHistory, SeedShown, Session, Stage, Unlock, Welcome,
+    NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate,
+    SeedHistory, SeedShown, Session, Stage, Unlock, Welcome,
 };
+use crate::port::chat::Findable;
 use crate::port::doubles::{
     Call, PLANTED_NODE_ID, Script, account_number, group, node_address, reached_node,
 };
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, Findability, Leftover, LowerTierChoice, NamesFault,
-    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault,
-    SessionFault, Tier, Unfinished,
+    AfterPublish, CreateFault, DisplayName, Leftover, LowerTierChoice, NamesFault, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault, SessionFault, Tier,
+    Unfinished,
 };
+use crate::port::username::{NodeFault, UsernameFault};
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::key_press;
 
@@ -258,11 +260,12 @@ fn a_full_list_has_its_own_text_wherever_a_node_is_saved_and_a_failed_write_name
                 script(|script| script.node_save = Some(refusal.clone())),
             );
             assert!(run.press(uses), "{place}");
-            assert_eq!(
-                run.backend.calls(),
-                [Call::SaveNode(NODE.to_owned())],
-                "{place}"
-            );
+            let mut calls = vec![Call::SaveNode(NODE.to_owned())];
+            if place == "restore" {
+                // It looks at the folder again first.
+                calls.insert(0, Call::ProfileStart);
+            }
+            assert_eq!(run.backend.calls(), calls, "{place}");
             let html = run.html();
             assert!(html.contains(says), "{place} {refusal:?}: {html}");
             assert!(!html.contains(never), "{place} {refusal:?}: {html}");
@@ -1107,7 +1110,7 @@ fn done_publishes_the_two_names_and_goes_to_the_last_screen_with_the_account_ope
         run.backend.calls(),
         [
             Call::PublishDisplayName("Ada Lovelace".to_owned()),
-            Call::PublishUsername("ada.l".to_owned(), Findability::ByName),
+            Call::PublishUsername("ada.l".to_owned(), Findable::ByName),
         ]
     );
     assert_eq!(run.stage(), ready(Tier::PasswordOnly));
@@ -1115,14 +1118,11 @@ fn done_publishes_the_two_names_and_goes_to_the_last_screen_with_the_account_ope
 }
 
 #[test]
-fn done_sends_the_choice_of_the_form_and_publishes_nothing_it_does_not_name() {
+fn done_sends_the_choice_of_the_form() {
     for (value, findable) in [
-        ("not-published", Findability::NotPublished),
-        ("full-username", Findability::FullUsernameOnly),
-        ("by-name", Findability::ByName),
-        // A value outside the list, and no value at all, publish nothing.
-        ("everyone", Findability::NotPublished),
-        ("", Findability::NotPublished),
+        ("not-published", Findable::NotPublished),
+        ("full-username", Findable::FullUsernameOnly),
+        ("by-name", Findable::ByName),
     ] {
         let mut run = Run::at(names(None, None), opened(Tier::PasswordOnly));
         assert!(run.submit(
@@ -1142,11 +1142,27 @@ fn done_sends_the_choice_of_the_form_and_publishes_nothing_it_does_not_name() {
 }
 
 #[test]
+fn done_with_no_choice_of_the_form_is_refused_and_publishes_nothing() {
+    let typed = [("display-name", "Ada"), ("username", "ada")];
+    for choice in [None, Some(""), Some("everyone"), Some("By-Name")] {
+        let mut run = Run::at(names(None, None), opened(Tier::PasswordOnly));
+        let mut values = typed.to_vec();
+        values.extend(choice.map(|choice| ("findable", choice)));
+        assert!(run.submit(Control::NamesDone, &values));
+        assert_eq!(run.backend.calls(), [], "{choice:?}");
+        assert_eq!(run.stage(), names(None, None), "{choice:?}");
+    }
+}
+
+/// The node has no room for one more account under the typed name.
+const TAKEN: NamesFault = NamesFault::Username(UsernameFault::Node(NodeFault::KeyFull));
+
+#[test]
 fn done_comes_back_to_the_form_with_the_fault_and_what_was_typed() {
     let mut run = Run::with(
         names(None, None),
         opened(Tier::PasswordOnly),
-        script(|script| script.username = Err(NamesFault::UsernameNotPublished)),
+        script(|script| script.username = Err(TAKEN)),
     );
     assert!(run.submit(
         Control::NamesDone,
@@ -1160,15 +1176,15 @@ fn done_comes_back_to_the_form_with_the_fault_and_what_was_typed() {
         run.backend.calls(),
         [
             Call::PublishDisplayName("Ada".to_owned()),
-            Call::PublishUsername("ada".to_owned(), Findability::FullUsernameOnly),
+            Call::PublishUsername("ada".to_owned(), Findable::FullUsernameOnly),
         ]
     );
     assert_eq!(
         run.stage(),
         Stage::Names(Names {
             phase: NamesPhase::Editing {
-                fault: Some(NamesFault::UsernameNotPublished),
-                last: Some(entry("Ada", "ada", Findability::FullUsernameOnly)),
+                fault: Some(TAKEN),
+                last: Some(entry("Ada", "ada", Findable::FullUsernameOnly)),
             },
             published_name: Some(DisplayName::typed("Ada".to_owned())),
         })
@@ -1212,7 +1228,7 @@ fn open_pigeon_swarm_that_failed_shows_why_and_a_second_press_tries_again() {
     );
     assert!(!run.model().is_finished());
     assert!(run.html().contains(&say(
-        strings::ready::open_fault(OpenAppFault::NotOpen, ReadyFor::NewAccount).title
+        strings::ready::open_fault(OpenAppFault::NotOpen).title
     )));
     run.backend.rewrite(|script| script.open_app = Ok(()));
     assert!(run.press(Control::ReadyOpen));

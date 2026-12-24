@@ -7,12 +7,13 @@ use dioxus::prelude::*;
 
 use super::cancel_dialog::CancelDialog;
 use super::handlers::Control;
-use super::{Act, Flow, NoticeBox};
+use super::{Act, Flow};
 use crate::components::action::ActionButton;
 use crate::components::bullets::Bullets;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{EscapeScope, Opener};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, SetupStep, seed as notices};
 use crate::model::first_run::{SeedGate, SeedHistory};

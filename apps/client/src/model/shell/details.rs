@@ -115,8 +115,8 @@ pub(super) fn show(shell: &Shell, account: AccountKey) -> (Shell, ShellEffect) {
     (next, ShellEffect::LoadContactProfile { op, account })
 }
 
-/// The answer of `contact_profile` of the
-/// operation `op` for the contact `account`.
+/// The answer of `contact_profile`, of the operation `op`, for the contact
+/// `account`.
 pub(super) fn profile_loaded(
     shell: &Shell,
     op: Op,

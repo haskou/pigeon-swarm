@@ -4,17 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use crate::test_probes::english;
+use crate::test_probes::{english, spanish};
 use crate::text::arguments::{Clock, Counted, Day};
 use crate::text::check::{Problem, check};
-use crate::text::shell::{nodes, side, time};
+use crate::text::shell::{add, link, nodes, notice, side, time};
 use crate::text::spoken::{GROUPS, SpokenWords};
-use crate::text::{Language, Texts, all_keys, first_run};
-
-/// The words of the client in Spanish.
-fn spanish() -> Texts {
-    english().in_language(Language::SPANISH)
-}
+use crate::text::username::{faults, refused};
+use crate::text::{Language, all_keys, first_run};
 
 #[test]
 fn the_start_language_is_that_of_the_system_when_it_is_english_or_spanish() {
@@ -282,11 +278,6 @@ fn the_texts_of_the_saved_node_name_the_next_unlock_and_the_account_in_both_lang
             "Pigeon Swarm sigue usando tu nodo de entrada actual hasta que guardes el nuevo y vuelvas a desbloquear. ",
         ),
         (
-            nodes::UNREADABLE_TEXT,
-            "Pigeon Swarm could not read the saved node of this account. Choose a node below and it will be saved in its place.",
-            "Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige un nodo más abajo y se guardará en su lugar.",
-        ),
-        (
             first_run::node::ERROR_NOT_SAVED_TEXT,
             "Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, then try again.",
             "Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y vuelve a intentarlo.",
@@ -324,7 +315,7 @@ fn every_letter_with_an_ambiguous_spanish_name_has_a_word_of_its_own() {
 
 #[test]
 fn the_spanish_forms_of_all_36_characters_are_pairwise_different() {
-    use crate::port::first_run::seed::spell_group;
+    use crate::text::spoken::spell_group;
     let words = SpokenWords::of(&spanish());
     let forms: BTreeSet<String> = ('0'..='9')
         .chain('a'..='z')
@@ -333,4 +324,140 @@ fn the_spanish_forms_of_all_36_characters_are_pairwise_different() {
     assert_eq!(forms.len(), 36, "{forms:?}");
     // The bare letter `i` stays what it is, and `y` is not said like it.
     assert!(forms.contains("i") && forms.contains("i griega"));
+}
+
+#[test]
+fn the_words_of_a_node_that_hands_over_only_a_part_give_no_reason_in_both_languages() {
+    let rows = [
+        (
+            link::PARTLY,
+            "Connected, but some messages cannot arrive now",
+            "Conectado, pero hay mensajes que ahora no pueden llegar",
+        ),
+        (
+            notice::PARTLY_TITLE,
+            "Some messages cannot reach you now",
+            "Algunos mensajes no pueden llegarte ahora",
+        ),
+        (
+            notice::PARTLY_TEXT,
+            "Your node did not hand over some messages, for example from people who write to you for the first time. Pigeon Swarm keeps trying.",
+            "Tu nodo no entregó algunos mensajes, por ejemplo de personas que te escriben por primera vez. Pigeon Swarm lo sigue intentando.",
+        ),
+        (
+            add::CARD_KEYS_TITLE,
+            "Your node did not confirm the keys of this device.",
+            "Tu nodo no confirmó las claves de este dispositivo.",
+        ),
+        (
+            add::CARD_REFUSED_TITLE,
+            "Your node did not accept the request.",
+            "Tu nodo no aceptó la solicitud.",
+        ),
+    ];
+    for (key, in_english, in_spanish) in rows {
+        assert_eq!(english().plain(key).to_string(), in_english);
+        assert_eq!(spanish().plain(key).to_string(), in_spanish);
+        // A refusal is no proof that the node lacks the account.
+        assert!(!in_english.contains("account"), "{in_english}");
+        assert!(!in_spanish.contains("cuenta"), "{in_spanish}");
+    }
+}
+
+#[test]
+fn the_words_of_a_node_and_of_a_failed_step_are_the_approved_ones_in_both_languages() {
+    let rows = [
+        (nodes::CHIP_ANSWERED, "Answered", "Respondió"),
+        (
+            nodes::KEEP,
+            "Your account is on one node only. While that node is down, new people cannot find your account and your recovery seed cannot restore it. The messages on this device stay with you.",
+            "Tu cuenta está en un solo nodo. Mientras ese nodo no funcione, la gente nueva no puede encontrar tu cuenta y tu semilla de recuperación no puede restaurarla. Los mensajes de este dispositivo siguen contigo.",
+        ),
+        (
+            nodes::SWITCHING_TEXT,
+            "Your account cannot move to another node yet. If you do change node, messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page.",
+            "Tu cuenta todavía no se puede mover a otro nodo. Si cambias de nodo, los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo. Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de cambiar, puedes quitar el nodo anterior en esta página.",
+        ),
+        (
+            nodes::SAVED_TEXT,
+            "Pigeon Swarm connects through this node the next time you unlock it. Messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.",
+            "Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. Los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.",
+        ),
+        (
+            nodes::SAVED_SAME_TEXT,
+            "Pigeon Swarm connects through this node the next time you unlock it. Nothing on this device is deleted.",
+            "Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. No se borra nada de este dispositivo.",
+        ),
+        (
+            nodes::OLD_MESSAGES_TITLE,
+            "Messages can keep going to your old node",
+            "Los mensajes pueden seguir yendo a tu nodo anterior",
+        ),
+        (
+            nodes::OLD_MESSAGES_TEXT,
+            "Messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device.",
+            "Los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo.",
+        ),
+        (
+            nodes::UNREADABLE_TEXT,
+            "Pigeon Swarm could not read the saved node of this account. Choose the node that has your account.",
+            "Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige el nodo que tiene tu cuenta.",
+        ),
+        (
+            add::NOT_FOUND,
+            "Nobody was found with this username. Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card.",
+            "No se encontró a nadie con este nombre de usuario. Comprueba cómo está escrito. A algunas personas solo se las encuentra por su nombre de usuario completo, el que lleva #. También puedes pedir su tarjeta de contacto.",
+        ),
+        (
+            notice::OPEN_NOT_OPEN_TEXT,
+            "Close Pigeon Swarm and start it again with the same profile folder.",
+            "Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil.",
+        ),
+        (
+            first_run::ready::OPEN_FAULT_TEXT,
+            "Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.",
+            "Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil. Tu cuenta está en este dispositivo.",
+        ),
+        (
+            first_run::finishing::CLOSED_TEXT,
+            "The owner of the node has turned off new accounts. Choose another node to create your account.",
+            "El propietario del nodo ha desactivado las cuentas nuevas. Elige otro nodo para crear tu cuenta.",
+        ),
+        (
+            first_run::node::BODY,
+            "A node keeps your encrypted messages for you. Your account does not belong to it.",
+            "Un nodo guarda tus mensajes cifrados por ti. Tu cuenta no le pertenece.",
+        ),
+        (
+            refused::NODE_LIMIT_TEXT,
+            "It has reached its limit of accounts. Ask the owner of the node to raise it.",
+            "Ha llegado a su límite de cuentas. Pide al propietario del nodo que lo suba.",
+        ),
+        (
+            refused::NOT_ADMITTED_TEXT,
+            "Your node takes no new accounts now, or it does not serve this network. The name you chose is not the reason. Ask the owner of the node. Your full username may already be published.",
+            "Tu nodo no acepta ahora cuentas nuevas, o no da servicio a esta red. El nombre que elegiste no es el motivo. Pregunta al propietario del nodo. Puede que tu nombre de usuario completo ya esté publicado.",
+        ),
+        (
+            faults::BUSY_TITLE,
+            "Your username was not changed",
+            "Tu nombre de usuario no se cambió",
+        ),
+        (
+            faults::BUSY_TEXT,
+            "Pigeon Swarm was busy and did not send the change. Wait a moment, then try again.",
+            "Pigeon Swarm estaba ocupado y no envió el cambio. Espera un momento e inténtalo de nuevo.",
+        ),
+    ];
+    for (key, in_english, in_spanish) in rows {
+        assert_eq!(english().plain(key).to_string(), in_english);
+        assert_eq!(spanish().plain(key).to_string(), in_spanish);
+    }
+    // No text of a node promises that a contact card moves the messages, and
+    // neither text of an account that is not open asks for a new folder.
+    for (_, in_english, _) in rows {
+        for gone in ["new contact card", "new profile folder"] {
+            assert!(!in_english.contains(gone), "{in_english}");
+        }
+    }
 }

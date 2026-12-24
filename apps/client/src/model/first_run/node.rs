@@ -18,13 +18,18 @@
 //! the seed is typed, and again when the person wants to look on another node.
 //! A restore that stopped half way starts here too, with the node it began with
 //! in the field: that one node can always finish it.
+//!
+//! The save of the node of a new restore looks at the profile folder once more,
+//! in the call that writes: another program can have made an account there since
+//! the person chose the restore. Then nothing is written, and the flow stops at
+//! the screen of a new folder.
 
 use super::{
     Effect, Existing, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState,
-    Welcome, restore,
+    Welcome, restore, welcome,
 };
 use crate::port::first_run::{
-    AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+    AccountNumber, NodeEntry, NodeId, NodeRefusal, ProfileStart, ReachedNode, SavedNode,
 };
 
 /// Where a node form is, so an answer finds the screen that asked.
@@ -32,7 +37,8 @@ use crate::port::first_run::{
 pub enum NodeSite {
     /// The node step.
     Step,
-    /// The retry after a publication that failed.
+    /// The form for another address of the node of the account, after a
+    /// publication that failed.
     Retry,
 }
 
@@ -247,7 +253,7 @@ impl NodeStep {
             purpose: match session.setup() {
                 Setup::NewAccount => NodeFor::NewAccount,
                 Setup::Restore => NodeFor::Restore,
-                Setup::StoppedRestore => NodeFor::StoppedRestore,
+                Setup::StoppedRestore | Setup::GivingUp(_) => NodeFor::StoppedRestore,
             },
         }
     }
@@ -305,6 +311,9 @@ pub enum NodeEvent {
     BackPressed,
     /// An event of the form.
     Form(NodeFormEvent),
+    /// The node of a restore was not saved: the folder takes no restore any more,
+    /// and holds this.
+    FolderTaken(ProfileStart),
 }
 
 /// The node events, on the stage the flow is at.
@@ -339,10 +348,33 @@ fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Step {
             Ok(match work {
                 FormWork::Nothing => stay,
                 FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Step, entry)),
+                FormWork::Save(node) if is_for_a_new_restore(&state.purpose, session) => {
+                    stay.then(Effect::SaveNodeOfARestore(node))
+                }
                 FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Step, node)),
                 FormWork::Accepted(node) => accepted(&state.purpose, session, &node),
             })
         }
+        NodeEvent::FolderTaken(start) => match &state.form.phase {
+            NodePhase::Saving(_) if is_for_a_new_restore(&state.purpose, session) => {
+                let session = session.after_stop(session.seed_history());
+                Ok(welcome::after_look(start, &session).then(Effect::CancelSetup))
+            }
+            NodePhase::Typing { .. }
+            | NodePhase::Checking
+            | NodePhase::Reached(_)
+            | NodePhase::Saving(_) => Err(Refusal::Unexpected),
+        },
+    }
+}
+
+/// Whether the node is for a restore that has no profile in the folder yet. The
+/// profile of one that stopped is the one in the folder.
+const fn is_for_a_new_restore(purpose: &NodeFor, session: &Session) -> bool {
+    match purpose {
+        NodeFor::Restore => true,
+        NodeFor::RestoreElsewhere { .. } => matches!(session.setup(), Setup::Restore),
+        NodeFor::NewAccount | NodeFor::OpenedAccount { .. } | NodeFor::StoppedRestore => false,
     }
 }
 

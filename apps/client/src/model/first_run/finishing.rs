@@ -44,9 +44,9 @@ use super::{
     protect, seed,
 };
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, Leftover, LowerTierChoice, NodeAddress, NodeEntry,
-    NodeRefusal, ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier,
-    Unfinished, Unsendable,
+    AccountNumber, AfterPublish, CreateFault, Leftover, NodeAddress, NodeEntry, NodeRefusal,
+    ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier, Unfinished,
+    Unsendable,
 };
 
 /// The finishing stage.
@@ -606,10 +606,7 @@ fn on_create_failed(
         }
         FinishingEvent::LowerTierCancelled if dialog => Ok(finishing(failed(false), session)),
         FinishingEvent::LowerTierConfirmed if dialog => {
-            // Only this sets the lower level.
-            let mut chosen = session.clone();
-            chosen.lower_tier = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
-            Ok(finishing(failed(false), &chosen))
+            Ok(finishing(failed(false), &session.with_the_password_alone()))
         }
         FinishingEvent::BackToStartPressed if !can_start_again(fault) && !dialog => {
             // The stop of the setup. The backend dropped the password when

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The protection banner: the warning that stays at the top of the window, on
-//! every screen, while the device protects its data with the password alone.
+//! every screen, while the device protects its data with the password alone, or
+//! while its protection is not known.
 //!
-//! It has no close control and nothing switches it off: a screen draws it for
-//! as long as the tier of the device is the password-only one. The words arrive
-//! as props and are the text of the key-store decision record.
+//! It has no close control and nothing switches it off. Which level asks for
+//! which words is decided in one place, `protection_banner` of the model; the
+//! words arrive as props.
 
 use dioxus::prelude::*;
 

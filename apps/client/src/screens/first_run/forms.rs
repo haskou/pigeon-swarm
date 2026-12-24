@@ -20,7 +20,8 @@ use dioxus::prelude::{FormData, FormValue};
 
 use crate::components::checkbox::TICKED;
 use crate::model::first_run::NamesEntry;
-use crate::port::first_run::{DisplayName, Findability, NodeEntry, UsernameText};
+use crate::port::chat::Findable;
+use crate::port::first_run::{DisplayName, NodeEntry, UsernameText};
 use crate::secret::{PasswordEntry, SecretText};
 
 /// The name of the node address field.
@@ -44,23 +45,31 @@ pub const USERNAME: &str = "username";
 /// The name of the choice of who can find the person.
 pub const FINDABLE: &str = "findable";
 
-/// The value a submit carries for the choice `findable`.
+/// The three choices of who can find the person, in the order of the design.
+pub const FINDABLE_CHOICES: [Findable; 3] = [
+    Findable::NotPublished,
+    Findable::FullUsernameOnly,
+    Findable::ByName,
+];
+
+/// The value a submit carries for the choice `findable`, in the first run and
+/// on the page of the own username.
 #[must_use]
-pub const fn findable_value(findable: Findability) -> &'static str {
+pub const fn findable_value(findable: Findable) -> &'static str {
     match findable {
-        Findability::NotPublished => "not-published",
-        Findability::FullUsernameOnly => "full-username",
-        Findability::ByName => "by-name",
+        Findable::NotPublished => "not-published",
+        Findable::FullUsernameOnly => "full-username",
+        Findable::ByName => "by-name",
     }
 }
 
-/// The choice a submit carried. Nothing is published unless a submit names
-/// one of the two choices that publish.
-fn findable_of(value: &str) -> Findability {
-    [Findability::FullUsernameOnly, Findability::ByName]
+/// The choice that a submit carried, or `None` when it carried none of the
+/// three: no choice is ever made for the person.
+#[must_use]
+pub fn findable_of(sent: &str) -> Option<Findable> {
+    FINDABLE_CHOICES
         .into_iter()
-        .find(|findable| findable_value(*findable) == value)
-        .unwrap_or(Findability::NotPublished)
+        .find(|findable| findable_value(*findable) == sent)
 }
 
 /// An empty secret, for a field that is missing from a submit.
@@ -167,13 +176,15 @@ pub fn written_down(form: &FormData) -> bool {
     Texts::of(form).take(WRITTEN_DOWN) == TICKED
 }
 
-/// What the person typed and chose on the names form.
+/// What the person typed and chose on the names form, or `None` when the submit
+/// carried no choice of the form.
 #[must_use]
-pub fn names_entry(form: &FormData) -> NamesEntry {
+pub fn names_entry(form: &FormData) -> Option<NamesEntry> {
     let mut texts = Texts::of(form);
-    NamesEntry {
+    let findable = findable_of(&texts.take(FINDABLE))?;
+    Some(NamesEntry {
         display_name: DisplayName::typed(texts.take(DISPLAY_NAME)),
         username: UsernameText::typed(texts.take(USERNAME)),
-        findable: findable_of(&texts.take(FINDABLE)),
-    }
+        findable,
+    })
 }

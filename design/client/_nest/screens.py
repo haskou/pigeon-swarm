@@ -876,7 +876,7 @@ def add_modal(mode="username", refusal=None):
 def not_found_modal():
     return modal("Add a contact", F("Two columns",
                                     F("Search", F("Ways", X("Segment", {"State": "on", "Label": "Username"}), X("Segment", {"Label": "Contact card"}), gap=4, pad=4, r="radius/pill", fill="bg/field"),
-                                      field("Username", "alicia", "error", "No one has this username. Check the spelling, or ask for their contact card.", glyph="search"),
+                                      field("Username", "alicia", "error", "Nobody was found with this username. Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card.", glyph="search"),
                                       d="v", w="fill", gap=12),
                                     F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                                       btn("Copy card text", "neutral", True, "link"), F("Scan", btn("Scan a code", "neutral", True), todo("contact-qr-scan"), gap=8, cross="center"), d="v", w=240, gap=10, cross="center"),
@@ -931,7 +931,7 @@ def add_refusals():
 
 def find_refusals():
     return refusal_sheet("Contacts / refusals, find a person", "When a search or a found entry is refused", "Nobody is added. Each text says what to do next.", [
-        ("NotFound", "No one has this username.", "Check the spelling, or ask for their contact card.", "warn"),
+        ("NotFound", "Nobody was found with this username.", "Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card.", "warn"),
         ("Stale", "This entry is out of date.", "Search again. The person may have changed their username.", "warn"),
         ("RecordMismatch", "This result could not be trusted.", "Nobody was added. Ask for the person’s contact card instead.", "danger"),
         ("Transport", "Could not reach the node.", "Check your connection and try again.", "warn")])

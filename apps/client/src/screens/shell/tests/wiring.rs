@@ -39,6 +39,7 @@ fn the_shell_opens_the_account_once_when_it_is_first_drawn() {
         run.chat.calls(),
         [
             ChatCall::OwnPerson,
+            ChatCall::KnownNames,
             ChatCall::Contacts(None, 0),
             ChatCall::Chats(None, 0),
             ChatCall::Requests,
@@ -211,6 +212,30 @@ fn the_events_of_the_runtime_reach_the_page() {
         "{html}"
     );
     assert!(html.contains("<p dir=\"auto\">who is this</p>"), "{html}");
+}
+
+#[test]
+fn the_notice_of_a_part_of_the_messages_goes_with_the_state() {
+    for (last, shows) in [
+        (LinkState::Partly, true),
+        (LinkState::Unreachable, false),
+        (LinkState::Connected, false),
+    ] {
+        let script = ChatScript {
+            events: [LinkState::Partly, last].map(ChatEvent::Link).into(),
+            hold: true,
+            ..ChatScript::opened()
+        };
+        let mut run = Run::with(Shell::new(), script, Some(Tier::SystemLogin));
+        run.page.redraw();
+        let html = run.html();
+        assert_eq!(run.model().link, Link::Open(last));
+        assert_eq!(
+            html.contains(&say(strings::PARTLY.title)),
+            shows,
+            "{last:?} {html}"
+        );
+    }
 }
 
 #[test]

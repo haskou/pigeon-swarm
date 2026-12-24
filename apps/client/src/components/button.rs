@@ -75,7 +75,7 @@ pub fn Button(
     #[props(default)] busy: bool,
     #[props(default)] wide: bool,
     #[props(default)] autofocus: bool,
-    #[props(default)] marker: Option<&'static str>,
+    #[props(default)] marker: Option<String>,
     #[props(default)] described: Option<String>,
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
@@ -97,7 +97,7 @@ pub fn Button(
             autofocus: autofocus && !busy,
             "aria-label": spoken,
             "aria-disabled": unavailable,
-            "aria-describedby": described.as_deref().or(marker),
+            "aria-describedby": described.or(marker),
             if let Some(name) = icon {
                 Icon { name, size: IconSize::Px17 }
             }

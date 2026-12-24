@@ -18,12 +18,12 @@ use super::end::End;
 use super::fresh::Fresh;
 use super::spoken::Spoken;
 use super::{
-    Erase, LOCAL_KEPT, Main, MessageKey, Refusal, RequestAsk, Shell, ShellEffect, Step, Stored,
-    devices,
+    Erase, LOCAL_KEPT, Main, MessageKey, Refusal, Removal, RequestAsk, Shell, ShellEffect, Step,
+    Stored, devices,
 };
 use crate::port::chat::{
-    AccountKey, ContactLine, Direction, HasWritten, HistoryFault, HistoryPosition, HistorySlice,
-    Line, MessageText, NotSavedWhy, RowKey, Told, Trust,
+    AccountKey, ChatContact, ContactLine, Direction, HasWritten, HistoryFault, HistoryPosition,
+    HistorySlice, Line, MessageText, NotSavedWhy, RowKey, Told, Trust,
 };
 
 /// One conversation.
@@ -60,6 +60,40 @@ pub struct Conversation {
     /// The generation of the composer form whose field the page said is not
     /// empty. It says nothing of any other form, and never what was typed.
     pub filled: Option<u32>,
+    /// What was read of the contact with its newest page.
+    pub contact: ContactRead,
+}
+
+/// What was read of the contact of an open chat, with the newest page of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContactRead {
+    /// The last answer. `None` before a page came.
+    answer: Option<ChatContact>,
+    /// A message of the contact was stored since the chat opened.
+    heard: bool,
+}
+
+impl ContactRead {
+    /// The last answer; `None` before a page came.
+    #[must_use]
+    pub const fn answer(self) -> Option<ChatContact> {
+        self.answer
+    }
+
+    /// Takes the answer `contact` of a page. A page that says nothing changes
+    /// nothing, and one can have been read before a message that came since.
+    fn take(&mut self, contact: Option<ChatContact>) {
+        self.answer = contact.or(self.answer);
+        if self.heard {
+            self.heard();
+        }
+    }
+
+    /// A message of the contact was stored: what was read is older.
+    pub(super) fn heard(&mut self) {
+        self.heard = true;
+        self.answer = self.answer.map(ChatContact::after_a_message);
+    }
 }
 
 /// What is known of the new messages of an open chat.
@@ -134,6 +168,7 @@ impl Conversation {
             cuts: Cuts::new(),
             news: Box::default(),
             filled: None,
+            contact: ContactRead::default(),
         }
     }
 
@@ -238,6 +273,7 @@ impl Conversation {
             Ok(slice) => {
                 next.fault = None;
                 next.read = Stored::Read;
+                next.contact.take(slice.contact);
                 next.take_slice(slice)
             }
             Err(fault) => {
@@ -380,7 +416,8 @@ impl Shell {
         }
     }
 
-    /// `true` while a dialog is open over the shell: the add flow, the
+    /// `true` while a dialog is open over the shell, by the one list of all of
+    /// them: the add flow, the
     /// deletion of a history or of a contact, the accept or the deletion of a
     /// message request, the alias of a contact, or a dialog of the settings
     /// ([`super::KeepPage::dialog_open`]): the confirmation of the retention,
@@ -399,9 +436,15 @@ impl Shell {
             || in_settings
     }
 
+    /// Whether no dialog and no page lies over the shell: the one rule that
+    /// every press which opens a dialog or a page asks.
+    pub(super) const fn uncovered(&self) -> bool {
+        self.settings.is_none() && !self.dialog_open()
+    }
+
     /// Whether the open dialog says in words what it does: the add flow, the
-    /// alias of a contact, the confirmation of a deleted history and the accept
-    /// of a message request. The status region of the page is then its own, and
+    /// alias of a contact, and every question about one contact or one message
+    /// request. The status region of the page is then its own, and
     /// nothing behind it has one.
     #[must_use]
     pub const fn dialog_speaks(&self) -> bool {
@@ -412,8 +455,17 @@ impl Shell {
                 Some(Erase::Asking { .. } | Erase::Deleting { .. })
             )
             || matches!(
+                self.removal,
+                Some(Removal::Asking { .. } | Removal::Deleting { .. })
+            )
+            || matches!(
                 self.request_ask,
-                Some(RequestAsk::Accept { .. } | RequestAsk::Accepting { .. })
+                Some(
+                    RequestAsk::Accept { .. }
+                        | RequestAsk::Accepting { .. }
+                        | RequestAsk::Delete { .. }
+                        | RequestAsk::Deleting { .. }
+                )
             )
     }
 

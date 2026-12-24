@@ -144,7 +144,7 @@ fn a_send_that_waited_behind_a_deletion_sends_nothing() {
         (key(2), Ok(())),
     ] {
         let shared: SharedState<Idle> = shared_with("");
-        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
         session.rid = Some(0);
         session.accounts.hold(key(1), account(1));
         session.accounts.hold(key(2), account(2));

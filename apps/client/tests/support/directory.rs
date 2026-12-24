@@ -44,7 +44,16 @@ pub enum Answers {
     Refuses(ErrorCode),
     /// It takes every record and serves back other bytes.
     OtherRecords,
+    /// It takes every request and serves the first list of devices it ever took,
+    /// as a node does that never got a later one.
+    FirstList,
+    /// It takes every record and refuses every bundle: it says that it holds a
+    /// far higher number than any this device signed.
+    BeyondWindow,
 }
+
+/// The number that [`Answers::BeyondWindow`] says it holds.
+const FAR_ABOVE: u64 = 1_000_000;
 
 /// The records a directory took, oldest first.
 type Records = Arc<Mutex<Vec<(RecordKind, Vec<u8>)>>>;
@@ -77,6 +86,12 @@ impl MemoryDirectories {
 
     /// How many devices the served list names that are not revoked.
     pub fn listed_devices(&self) -> usize {
+        self.listed_keys().len()
+    }
+
+    /// The keys of the devices the served list names that are not revoked, in
+    /// their serialized form.
+    pub fn listed_keys(&self) -> Vec<Vec<u8>> {
         let records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
         let served = records
             .iter()
@@ -85,9 +100,11 @@ impl MemoryDirectories {
         let Some(Ok(list)) = served.map(|(_, bytes)| Signed::<DeviceList>::decode(bytes)) else {
             panic!("no list of devices is served");
         };
-        let listed = |state| state == DeviceState::Listed;
-        let devices = &list.fields.devices;
-        devices.iter().filter(|entry| listed(entry.state)).count()
+        let devices = list.fields.devices.iter();
+        devices
+            .filter(|entry| entry.state == DeviceState::Listed)
+            .map(|entry| entry.auth_public_key.to_vec())
+            .collect()
     }
 
     /// How many connections were asked for.
@@ -120,7 +137,9 @@ impl DirectoryConnector for MemoryDirectories {
             Answers::All
             | Answers::SilentAfter(_)
             | Answers::Refuses(_)
-            | Answers::OtherRecords => Ok(connection(peer_id.to_bytes())),
+            | Answers::OtherRecords
+            | Answers::FirstList
+            | Answers::BeyondWindow => Ok(connection(peer_id.to_bytes())),
         })
     }
 }
@@ -152,7 +171,9 @@ impl DirectoryNode for MemoryDirectory {
             | Answers::SilentAfter(_)
             | Answers::NoConnection
             | Answers::AnotherNode
-            | Answers::OtherRecords => Ok(self.answer(request)),
+            | Answers::OtherRecords
+            | Answers::FirstList
+            | Answers::BeyondWindow => Ok(self.answer(request)),
         })
     }
 }
@@ -160,7 +181,8 @@ impl DirectoryNode for MemoryDirectory {
 impl MemoryDirectory {
     /// What the directory answers to `request`. A first publication sends the
     /// four requests that are served; every other one is refused. A record it
-    /// serves is the last one it took of its kind.
+    /// serves is the last one it took of its kind, unless its answers say
+    /// otherwise.
     fn answer(&self, request: DirectoryRequest) -> DirectoryResponse {
         let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
         match request {
@@ -168,11 +190,14 @@ impl MemoryDirectory {
                 records.push((kind, record));
                 DirectoryResponse::PublishRecord { version: 1 }
             }
-            DirectoryRequest::FetchRecord { kind, .. } => records
-                .iter()
-                .rev()
-                .find(|(stored, _)| *stored == kind)
-                .map_or_else(
+            DirectoryRequest::FetchRecord { kind, .. } => {
+                let mut of_the_kind = records.iter().filter(|(stored, _)| *stored == kind);
+                let served = if self.answers == Answers::FirstList {
+                    of_the_kind.next()
+                } else {
+                    of_the_kind.next_back()
+                };
+                served.map_or_else(
                     || DirectoryResponse::error(ErrorCode::NotFound),
                     |(_, record)| {
                         let mut record = record.clone();
@@ -181,7 +206,11 @@ impl MemoryDirectory {
                         }
                         DirectoryResponse::FetchRecord { record }
                     },
-                ),
+                )
+            }
+            DirectoryRequest::PublishBundle(_) if self.answers == Answers::BeyondWindow => {
+                DirectoryResponse::stale(FAR_ABOVE)
+            }
             DirectoryRequest::PublishBundle(_) => DirectoryResponse::PublishBundle { version: 1 },
             DirectoryRequest::PublishPrekeys(batch) => DirectoryResponse::PublishPrekeys {
                 stored: u32::try_from(batch.one_time_prekeys.len()).unwrap_or(u32::MAX),

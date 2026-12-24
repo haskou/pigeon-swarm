@@ -5,11 +5,13 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::model::first_run::strings::names::find_title;
 use crate::model::shell::strings::username::{
-    Placed, choice_text, choice_title, fault, held_chip, read_fault, standing_note,
+    Placed, choice_text, fault, held_chip, read_fault, standing_note,
 };
-use crate::model::shell::strings::{CLOSED, Line, PersonNotice, TRANSPORT, nodes::Chip};
+use crate::model::shell::strings::{CLOSED, Line, PersonNotice, TRANSPORT};
 use crate::test_probes::english;
+use crate::text::look::ChipTone;
 use crate::text::{Key, Named, NoArgs, Part, UserText};
 
 /// The English of a message with no name.
@@ -45,7 +47,7 @@ fn placed(why: UsernameFault) -> (&'static str, String) {
 
 /// The faults with words of their own: the place of the text, and its title or
 /// line. The hours of a change that comes too soon stand for its text.
-const TABLE: [(UsernameFault, &str, &str); 23] = [
+const TABLE: [(UsernameFault, &str, &str); 24] = [
     (
         UsernameFault::TooShort,
         "help",
@@ -152,6 +154,7 @@ const TABLE: [(UsernameFault, &str, &str); 23] = [
         "note",
         "This device could not keep the change",
     ),
+    (UsernameFault::Busy, "note", "Your username was not changed"),
     (UsernameFault::Unclassified, "note", "Something went wrong"),
 ];
 
@@ -189,7 +192,7 @@ fn the_chip_says_who_can_find_the_person_only_when_nothing_waits() {
     assert_eq!(
         chip(None),
         (
-            Chip::Quiet,
+            ChipTone::Quiet,
             "No username published from this device".to_owned(),
             false
         )
@@ -197,28 +200,28 @@ fn the_chip_says_who_can_find_the_person_only_when_nothing_waits() {
     for (findable, tone, words) in [
         (
             Findable::ByName,
-            Chip::Good,
+            ChipTone::Good,
             "Anyone can find you by this name",
         ),
         (
             Findable::FullUsernameOnly,
-            Chip::Quiet,
+            ChipTone::Quiet,
             "Only people with your full username can find you",
         ),
-        (Findable::NotPublished, Chip::Quiet, "Not published"),
+        (Findable::NotPublished, ChipTone::Quiet, "Not published"),
     ] {
         for (standing, tone, words, waiting) in [
             (Standing::Confirmed, tone, words, false),
             (Standing::RenewalRefused, tone, words, false),
             (
                 Standing::Waiting,
-                Chip::Quiet,
+                ChipTone::Quiet,
                 "Waiting for your node",
                 true,
             ),
             (
                 Standing::Renewing,
-                Chip::Quiet,
+                ChipTone::Quiet,
                 "Waiting for your node",
                 true,
             ),
@@ -269,7 +272,7 @@ fn each_choice_has_a_title_and_a_sentence_of_its_own() {
         Findable::FullUsernameOnly,
         Findable::ByName,
     ];
-    let titles: BTreeSet<String> = choices.map(|one| say(choice_title(one))).into();
+    let titles: BTreeSet<String> = choices.map(|one| say(find_title(one))).into();
     let texts: BTreeSet<String> = choices.map(|one| say(choice_text(one))).into();
     assert_eq!((titles.len(), texts.len()), (3, 3));
 }

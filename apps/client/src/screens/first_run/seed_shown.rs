@@ -16,11 +16,12 @@ use dioxus::prelude::*;
 
 use super::cancel_dialog::CancelDialog;
 use super::handlers::Control;
-use super::{Act, Flow, NoticeBox, forms};
+use super::{Act, Flow, forms};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{EscapeScope, Opener};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::first_run::SeedShown;
 use crate::model::first_run::strings::{self, SetupStep, seed as notices};

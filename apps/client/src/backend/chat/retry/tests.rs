@@ -21,7 +21,7 @@ use crate::backend::chat::tick::PERIOD;
 use crate::backend::chat::timing::LONGEST_WAIT;
 use crate::backend::chat::trust::trust_found;
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{AccountKey, ChatEvent, Trust};
+use crate::port::chat::{ChatEvent, Trust};
 
 const MINUTE: Duration = Duration::from_mins(1);
 
@@ -52,7 +52,7 @@ impl Rig {
         let library = LibrarySettings::defaults().expect("the defaults are taken");
         let (events, told) = mpsc::unbounded_channel();
         let shared = Shared::<Recording>::new(events, library);
-        let own = AccountKey::new([9; 32]);
+        let own = account(9);
         let mut session = ChatSession::new(double.clone(), "/ip4/127.0.0.1/tcp/1".to_owned(), own);
         session.rid = Some(INBOX);
         shared.borrow_mut().session = Some(session);

@@ -28,12 +28,13 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::Opener;
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
+use crate::components::note::NoticeBox;
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
+use crate::model::shell::strings::SHARED_NAME;
 use crate::model::shell::strings::requests::{KEYS_CHANGED, number_fault};
 use crate::model::shell::{Check, Chosen, Full, Number, Texts};
 use crate::port::chat::{NumberFault, RequestLine, RequestTrust};
-use crate::screens::first_run::NoticeBox;
-use crate::screens::first_run::ready::spoken;
 use crate::text::UserText;
 use crate::text::requests::{compare, request};
 use crate::text::shell::{chat, trust};
@@ -44,7 +45,8 @@ use crate::text::spoken::SpokenWords;
 /// room in the history, and `deletable` when there is a chat whose history can
 /// go; `covered` when the add flow lies over it; `speaks` when no dialog has the
 /// status region of the page; `today` is the local day of now; `own` is the own
-/// name as the sender sees it.
+/// name as the sender sees it; `shared` says that a contact has a name like the
+/// one of the sender.
 #[component]
 pub fn Panel(
     chosen: Chosen,
@@ -54,6 +56,7 @@ pub fn Panel(
     speaks: bool,
     today: Option<u64>,
     own: Option<UserText>,
+    shared: bool,
 ) -> Element {
     let words = texts();
     let line = chosen.line.clone();
@@ -75,6 +78,9 @@ pub fn Panel(
                 if speaks {
                     Doing { now: matched.then_some(Work::NumbersMatched) }
                 }
+            }
+            if shared {
+                NoticeBox { notice: SHARED_NAME }
             }
             if compared {
                 p { class: "request-hint", "{words.plain(request::MATCHED_TEXT)}" }

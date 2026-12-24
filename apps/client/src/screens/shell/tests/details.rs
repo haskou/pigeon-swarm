@@ -303,9 +303,11 @@ fn two_contacts_with_the_same_username_have_details_with_different_account_numbe
     let mut number_of = |byte| {
         shell.main = Main::Contact(Details::of(key(byte)));
         let html = Run::at(shell.clone()).html();
-        assert_eq!(html.matches("class=\"account-line\"").count(), 1, "{html}");
-        let start = html.find("class=\"request-number\">").expect("shown");
-        html[start..].split('<').next().map(str::to_owned)
+        // The rows of the two contacts, which stand before it, have a mark.
+        let (_, page) = html.split_once("class=\"details\"").expect("the page");
+        assert_eq!(page.matches("class=\"account-line\"").count(), 1, "{page}");
+        let start = page.find("class=\"request-number\">").expect("shown");
+        page[start..].split('<').next().map(str::to_owned)
     };
     let (first, second) = (number_of(1), number_of(2));
     assert!(
@@ -325,7 +327,8 @@ fn two_contacts_with_the_same_username_have_details_with_different_account_numbe
         ..shell
     };
     let html = Run::at(covered).html();
-    assert!(!html.contains("class=\"account-line\""), "{html}");
+    assert_eq!(html.matches("class=\"account-line\"").count(), 2, "{html}");
+    assert!(!html.contains(account_number(2).text()), "{html}");
 }
 
 /// The add flow as it opens.

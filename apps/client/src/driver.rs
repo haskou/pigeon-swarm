@@ -33,7 +33,8 @@ use crate::model::first_run::{
 };
 use crate::model::shell::Op;
 use crate::port::first_run::{
-    FirstRunBackend, LowerTierChoice, NodeId, SeedSheet, UnlockAnswer, UnlockFault, UnlockPolicy,
+    FirstRunBackend, LowerTierChoice, NodeId, ReachedNode, RestoreNodeFault, SeedSheet,
+    UnlockAnswer, UnlockFault, UnlockPolicy,
 };
 use crate::port::public_copy::{self, PublicPasteboard};
 use crate::secret::SecretText;
@@ -42,8 +43,9 @@ use crate::secret::SecretText;
 pub enum Carried {
     /// No secret.
     Nothing,
-    /// The password of the protect step, for [`Effect::SetPassword`], or of
-    /// the unlock, for [`Effect::Unlock`].
+    /// The password of the protect step, for [`Effect::SetPassword`], of the
+    /// unlock, for [`Effect::Unlock`], or of the question before a restore is
+    /// given up, for [`Effect::GiveUp`].
     Password(SecretText),
     /// The typed seed group, for [`Effect::ConfirmGroup`].
     Answer(SecretText),
@@ -123,6 +125,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
+        | Effect::SaveNodeOfARestore(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -145,6 +148,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::ReadSeed
         | Effect::FindAccount(..)
         | Effect::Restore
+        | Effect::AskToGiveUp(_)
+        | Effect::GiveUp
         | Effect::OpenRestored
         | Effect::DiscardRestoreSeed
         | Effect::CopyNodeId { .. }
@@ -222,6 +227,30 @@ async fn read_seed(backend: &dyn FirstRunBackend, carried: Carried) -> Rest {
     }
 }
 
+/// Gives up the restore in the folder with the typed password. Without one
+/// nothing is asked.
+async fn give_up(backend: &dyn FirstRunBackend, carried: Carried) -> Rest {
+    match carried {
+        Carried::Password(password) => Rest::Event(Event::Restore(RestoreEvent::GaveUp(
+            backend.give_up(password).await,
+        ))),
+        Carried::Nothing | Carried::Answer(_) | Carried::Seed(_) => Rest::Done,
+    }
+}
+
+/// Saves the node of a restore. A folder that takes no restore any more is no
+/// refusal of the node.
+async fn save_node_of_a_restore(backend: &dyn FirstRunBackend, node: ReachedNode) -> Rest {
+    let saved = match backend.save_node_of_a_restore(&node).await {
+        Ok(()) => Ok(()),
+        Err(RestoreNodeFault::Node(refusal)) => Err(refusal),
+        Err(RestoreNodeFault::Folder(start)) => {
+            return Rest::Event(Event::Node(NodeEvent::FolderTaken(start)));
+        }
+    };
+    Rest::Event(node_event(NodeSite::Step, NodeFormEvent::Saved(saved)))
+}
+
 /// Performs `effect` when it is one of the restore from a recovery seed.
 async fn perform_on_restore(
     backend: &dyn FirstRunBackend,
@@ -236,6 +265,10 @@ async fn perform_on_restore(
         Effect::Restore => {
             Rest::Event(Event::Restore(RestoreEvent::Ended(backend.restore().await)))
         }
+        Effect::AskToGiveUp(cause) => Rest::Event(Event::Restore(RestoreEvent::Ended(
+            backend.ask_to_give_up(cause).await,
+        ))),
+        Effect::GiveUp => give_up(backend, carried.take()).await,
         Effect::OpenRestored => Rest::Event(Event::Restore(RestoreEvent::SessionOpened(
             backend.open_session().await,
         ))),
@@ -247,6 +280,7 @@ async fn perform_on_restore(
         | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
+        | Effect::SaveNodeOfARestore(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -316,6 +350,7 @@ async fn perform_on_account(
         | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
+        | Effect::SaveNodeOfARestore(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -334,6 +369,8 @@ async fn perform_on_account(
         | Effect::ReadSeed
         | Effect::FindAccount(..)
         | Effect::Restore
+        | Effect::AskToGiveUp(_)
+        | Effect::GiveUp
         | Effect::OpenRestored
         | Effect::DiscardRestoreSeed
         | Effect::CopyNodeId { .. }
@@ -363,6 +400,7 @@ async fn perform(
             site,
             NodeFormEvent::Saved(backend.save_node(&node).await),
         )),
+        Effect::SaveNodeOfARestore(node) => save_node_of_a_restore(backend, node).await,
         Effect::ReadOffer => Rest::Event(Event::Protect(ProtectEvent::OfferRead(
             backend.protection_offer().await,
         ))),
@@ -406,6 +444,8 @@ async fn perform(
         Effect::ReadSeed
         | Effect::FindAccount(..)
         | Effect::Restore
+        | Effect::AskToGiveUp(_)
+        | Effect::GiveUp
         | Effect::OpenRestored
         | Effect::DiscardRestoreSeed => perform_on_restore(backend, effect, carried).await,
         // A seed is revealed only by `reveal`, from the handler that holds

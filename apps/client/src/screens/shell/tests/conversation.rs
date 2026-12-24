@@ -1238,24 +1238,7 @@ fn a_message_this_device_could_not_store_says_so() {
 
 #[test]
 fn every_refusal_of_a_send_shows_its_own_words() {
-    for fault in [
-        SendFault::Paused,
-        SendFault::RecordsDidNotCheck,
-        SendFault::OwnAccount,
-        SendFault::OutboxFull,
-        SendFault::Unreachable,
-        SendFault::Refused,
-        SendFault::DeviceRemoved,
-        SendFault::NotSent,
-        SendFault::ConversationFull,
-        SendFault::HistoryFull,
-        SendFault::NotSaved,
-        SendFault::TooLong,
-        SendFault::Empty,
-        SendFault::Busy,
-        SendFault::Closed,
-        SendFault::Unclassified,
-    ] {
+    for &fault in SEND_FAULTS {
         let html = Run::at(composing(talking(), ComposerPhase::Refused(fault))).html();
         let notice = chat_strings::send_fault(fault);
         assert!(

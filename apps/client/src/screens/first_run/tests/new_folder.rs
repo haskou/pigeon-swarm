@@ -204,23 +204,47 @@ fn kept(fault: RestoreFault) -> Run {
 
 #[test]
 fn a_restore_the_node_refuses_for_good_leads_to_a_new_folder_too() {
-    leads_to_a_new_folder(RestoreFault::Stuck);
+    let give_up = Some(Control::RestoreGiveUp);
+    leads_to_a_new_folder(RestoreFault::Stuck, Some(Control::RestoreFinish), give_up);
+    leads_to_a_new_folder(
+        RestoreFault::LastStepRefused,
+        Some(Control::RestoreFinish),
+        None,
+    );
 }
 
 #[test]
 fn a_restore_whose_device_is_not_listed_leads_to_a_new_folder_too() {
-    leads_to_a_new_folder(RestoreFault::DeviceNotListed);
+    leads_to_a_new_folder(
+        RestoreFault::DeviceNotListed,
+        Some(Control::RestoreFinish),
+        None,
+    );
 }
 
-/// The kept restore with `fault` offers both ways, and "Back" returns to it.
+#[test]
+fn a_restore_of_a_removed_device_leads_to_a_new_folder_too() {
+    let give_up = Some(Control::RestoreGiveUp);
+    leads_to_a_new_folder(RestoreFault::DeviceRemoved, None, give_up);
+    leads_to_a_new_folder(
+        RestoreFault::RemovalNotShown,
+        Some(Control::RestoreAnotherNode),
+        None,
+    );
+}
+
+/// The kept restore with `fault` offers the way to a new folder beside `main` and
+/// `last`, and "Back" returns to it.
 #[track_caller]
-fn leads_to_a_new_folder(fault: RestoreFault) {
+fn leads_to_a_new_folder(fault: RestoreFault, main: Option<Control>, last: Option<Control>) {
     let mut run = kept(fault);
     let before = run.stage();
-    assert_eq!(
-        run.shown(),
-        [Control::RestoreFinish, Control::RestoreNewFolder]
-    );
+    let expected = [main, Some(Control::RestoreNewFolder), last];
+    let expected: Vec<_> = Control::ALL
+        .into_iter()
+        .filter(|control| expected.contains(&Some(*control)))
+        .collect();
+    assert_eq!(run.shown(), expected);
     assert!(run.press(Control::RestoreNewFolder));
     assert!(run.html().contains(&say(key::TITLE)), "{}", run.html());
     assert!(run.press(Control::RestoreBack));

@@ -22,6 +22,7 @@ use tokio::time::Instant;
 
 use super::super::settings::LibrarySettings;
 use super::account::Account;
+use super::alike::Names;
 use super::calls::Confirm;
 use super::commands::Commands;
 use super::delivery::Follow;
@@ -135,8 +136,8 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// removed device, which is read only. Every call that asks a node takes
     /// the node from here, so without one none of them runs.
     pub(super) node: Option<String>,
-    /// The key of the own account.
-    pub(super) own: AccountKey,
+    /// The own account.
+    pub(super) own: AccountId,
     /// The inbox, once it is open.
     pub(super) rid: Option<H::Inbox>,
     /// Why the last open gave no inbox ([`Shared::open_came_to`]).
@@ -167,6 +168,8 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// for a contact with none), so a read of the chats does not ask for each
     /// one again. In memory only.
     pub(super) usernames: HashMap<AccountKey, Option<ContactName>>,
+    /// The names that are compared with one another. In memory only.
+    pub(super) names: Names,
     /// Held by each read of the inbox. A step that must not be overtaken by a
     /// read (an add and the confirm that follows it, a send and the page read
     /// after it) holds it too.
@@ -224,9 +227,9 @@ pub(super) enum LastRenewal {
 }
 
 impl<H: Account> ChatSession<H> {
-    /// The session of the account `handle`, whose key is `own`, published on
+    /// The session of the account `own`, open as `handle` and published on
     /// `node`; without a node it is read only.
-    pub(super) fn new(handle: H, node: impl Into<Option<String>>, own: AccountKey) -> Self {
+    pub(super) fn new(handle: H, node: impl Into<Option<String>>, own: AccountId) -> Self {
         Self {
             handle,
             node: node.into(),
@@ -243,6 +246,7 @@ impl<H: Account> ChatSession<H> {
             list_cursors: ListCursors::default(),
             chat_cursors: ListCursors::default(),
             usernames: HashMap::new(),
+            names: Names::default(),
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
@@ -432,6 +436,7 @@ impl<A: Copy> Held<A> {
     }
 
     /// Every key with its value, in the order they came.
+    #[cfg(test)]
     pub(super) fn listed(&self) -> Vec<(AccountKey, A)> {
         self.order
             .iter()

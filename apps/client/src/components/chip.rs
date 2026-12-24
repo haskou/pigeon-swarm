@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
 use crate::text::Message;
+use crate::text::look::ChipTone;
 
 /// The look of a chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,16 @@ pub enum ChipKind {
 impl ChipKind {
     /// Every kind, for a test that walks them.
     pub const ALL: [Self; 4] = [Self::Ok, Self::Warn, Self::Info, Self::Line];
+
+    /// The kind of a chip of the tone `tone`.
+    #[must_use]
+    pub const fn of(tone: ChipTone) -> Self {
+        match tone {
+            ChipTone::Good => Self::Ok,
+            ChipTone::Quiet => Self::Line,
+            ChipTone::Warn => Self::Warn,
+        }
+    }
 
     /// The classes of the style sheet for this kind.
     #[must_use]

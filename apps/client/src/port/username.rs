@@ -248,6 +248,9 @@ pub enum UsernameFault {
     DeviceRemoved,
     /// The store could not read or keep the username.
     Store,
+    /// The account library was busy and did not take the change: nothing was
+    /// changed. Only the answer of a change says it, never a read.
+    Busy,
     /// The account is closed, or the runtime ended.
     Closed,
     /// Anything else.

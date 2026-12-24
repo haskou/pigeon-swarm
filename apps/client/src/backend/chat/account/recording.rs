@@ -20,11 +20,13 @@ use super::Account;
 use crate::backend::chat::calls::Contact;
 use crate::backend::chat::own_node::NotItself;
 use crate::backend::chat::retry::{Outbox, Page, Resent};
-use crate::backend::chat::session::key_of;
+use crate::backend::chat::session::{LastRenewal, key_of};
+use crate::backend::chat::space::History;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::{AccountKey, ListFault, Trust};
 use crate::port::devices::RemovalWait;
-use crate::port::username::OwnName;
+use crate::port::space::{Fullness, KeepNewest};
+use crate::port::username::{OwnName, UsernameWrite};
 
 /// The inbox the double opens.
 pub(in crate::backend::chat) const INBOX: u8 = 7;
@@ -90,6 +92,9 @@ struct State {
     /// The answers of the next calls for the username, and what each leaves; a
     /// call after the last one has nothing to send.
     renewals: RefCell<VecDeque<(Renewal, Leaves)>>,
+    /// The error of the next change of the username, once, or none, and what the
+    /// change leaves.
+    change: RefCell<Option<(Option<HandleError>, Leaves)>>,
     /// The username that is held, or none.
     held: RefCell<Option<OwnName>>,
     /// The username cannot be read.
@@ -110,6 +115,10 @@ struct State {
     polls: RefCell<VecDeque<Result<Option<InboxOutcome>, HandleError>>>,
     /// The mailbox cannot be read.
     mailbox_silent: Cell<bool>,
+    /// The queue for first messages cannot be read.
+    first_messages_silent: Cell<bool>,
+    /// The library is too busy to say which read failed.
+    busy_with_questions: Cell<bool>,
     /// The time a poll takes when there is always another message; none when
     /// the polls follow their script.
     flooded: Cell<Option<Duration>>,
@@ -125,6 +134,8 @@ struct State {
     during_resend: RefCell<Option<Box<dyn FnOnce()>>>,
     /// The trust in every contact; none is one that was never compared.
     trust: Cell<Option<Trust>>,
+    /// The account of the next read of how full the history is, and its answer.
+    history: RefCell<Option<(AccountId, Result<Fullness, HandleError>)>>,
 }
 
 /// The recording double. Clones share what it saw.
@@ -189,12 +200,24 @@ impl Recording {
         let Some((answer, leaves)) = next else {
             return Renewal::NotDue;
         };
+        self.leave(leaves);
+        answer
+    }
+
+    /// The username is left as `leaves` says.
+    fn leave(&self, leaves: Leaves) {
         match leaves {
             Leaves::Same => {}
             Leaves::Holds(held) => *self.0.held.borrow_mut() = Some(held),
             Leaves::Unreadable => self.0.unreadable.set(true),
         }
-        answer
+    }
+
+    /// The username `held` is held, and the next change of it fails with
+    /// `error`, or works, and leaves `leaves`.
+    pub(super) fn change_goes(&self, held: OwnName, error: Option<HandleError>, leaves: Leaves) {
+        *self.0.held.borrow_mut() = Some(held);
+        *self.0.change.borrow_mut() = Some((error, leaves));
     }
 
     /// From now on the own node does not answer for `why`; it answers for none.
@@ -240,6 +263,25 @@ impl Recording {
         self.0.mailbox_silent.set(silent);
     }
 
+    /// The queue for first messages cannot be read from now on when `silent`.
+    pub(in crate::backend::chat) fn silence_the_first_messages(&self, silent: bool) {
+        self.0.first_messages_silent.set(silent);
+    }
+
+    /// From now on the library is too busy to say which read failed.
+    pub(in crate::backend::chat) fn answer_no_question(&self) {
+        self.0.busy_with_questions.set(true);
+    }
+
+    /// Whether a read failed, unless the library is too busy to say it.
+    fn say_failed(&self, failed: &Cell<bool>) -> Result<bool, HandleError> {
+        if self.0.busy_with_questions.get() {
+            Err(HandleError::Busy)
+        } else {
+            Ok(failed.get())
+        }
+    }
+
     /// From now on every poll finds a new message, after `each`.
     pub(in crate::backend::chat) fn flood(&self, each: Duration) {
         self.0.flooded.set(Some(each));
@@ -257,6 +299,16 @@ impl Recording {
     /// From now on the trust in every contact is `trust`.
     pub(in crate::backend::chat) fn trust_is(&self, trust: Trust) {
         self.0.trust.set(Some(trust));
+    }
+
+    /// The next read of how full the history is, asked for `own`, ends with
+    /// `answer`.
+    pub(in crate::backend::chat) fn history_takes(
+        &self,
+        own: AccountId,
+        answer: Result<Fullness, HandleError>,
+    ) {
+        *self.0.history.borrow_mut() = Some((own, answer));
     }
 
     /// `step` runs in the middle of the next resend.
@@ -350,9 +402,26 @@ impl Account for Recording {
         }
     }
 
+    fn change_username(
+        &self,
+        _network: &NetworkId,
+        _roles: &NodeRoles,
+        _write: &UsernameWrite,
+    ) -> impl Future<Output = Result<(), HandleError>> {
+        let (error, leaves) = self
+            .0
+            .change
+            .borrow_mut()
+            .take()
+            .unwrap_or((None, Leaves::Same));
+        self.leave(leaves);
+        async move { error.map_or(Ok(()), Err) }
+    }
+
     fn own_username(
         &self,
         _network: &NetworkId,
+        _last: LastRenewal,
     ) -> impl Future<Output = Result<Option<OwnName>, HandleError>> {
         let held = if self.0.unreadable.get() {
             Err(HandleError::Busy)
@@ -461,7 +530,12 @@ impl Outbox for Recording {
 
     async fn mailbox_failed(&self, _inbox: u8) -> Result<bool, HandleError> {
         tokio::task::yield_now().await;
-        Ok(self.0.mailbox_silent.get())
+        self.say_failed(&self.0.mailbox_silent)
+    }
+
+    async fn first_messages_failed(&self, _inbox: u8) -> Result<bool, HandleError> {
+        tokio::task::yield_now().await;
+        self.say_failed(&self.0.first_messages_silent)
     }
 
     async fn resend(&self, _inbox: u8, contact: Contact) -> Resent {
@@ -478,6 +552,20 @@ impl Outbox for Recording {
             .get_mut(&key)
             .and_then(VecDeque::pop_front)
             .unwrap_or(Resent::Nothing)
+    }
+}
+
+impl History for Recording {
+    async fn fullness(&self, own: &AccountId) -> Result<Fullness, HandleError> {
+        tokio::task::yield_now().await;
+        let (asked, answer) = self.0.history.borrow_mut().take().expect("a scripted read");
+        assert!(asked == *own, "the read names another account");
+        answer
+    }
+
+    async fn retention(&self) -> Result<Option<KeepNewest>, HandleError> {
+        tokio::task::yield_now().await;
+        Ok(None)
     }
 }
 

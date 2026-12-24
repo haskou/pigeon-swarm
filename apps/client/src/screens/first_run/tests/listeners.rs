@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 
 use super::{Run, check, every_state, protect, restore_form, with_node};
 use crate::model::first_run::{Existing, Session, Stage, Welcome};
+use crate::port::chat::Findable;
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, FindFault, Findability, GroupCheck, LeftBehind, Lookup,
-    LowerTierChoice, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
-    RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SessionFault,
-    Tier,
+    AfterPublish, CreateFault, FindFault, GroupCheck, LeftBehind, Lookup, LowerTierChoice,
+    NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SessionFault, Tier,
 };
+use crate::port::username::UsernameFault;
 use crate::screens::first_run::handlers::Control;
 
 /// The kinds of event a page of the client may listen for.
@@ -112,7 +113,7 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
             Call::Publish(FIELDS[0].1.to_owned()),
             Call::OpenSession,
             Call::PublishDisplayName("Ada".to_owned()),
-            Call::PublishUsername("ada".to_owned(), Findability::ByName),
+            Call::PublishUsername("ada".to_owned(), Findable::ByName),
             Call::OpenApp,
         ]
     );
@@ -211,7 +212,7 @@ fn every_fault() -> Script {
     ));
     script.open = Err(SessionFault::KeyStoreTemporary);
     script.display_name = Err(NamesFault::DisplayNameRefused);
-    script.username = Err(NamesFault::UsernameNotPublished);
+    script.username = Err(NamesFault::Username(UsernameFault::Unreachable));
     script.open_app = Err(OpenAppFault::Unclassified);
     script
 }
@@ -351,6 +352,8 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::PublishUsername(..)
             | Call::CloseSession
             | Call::Restore
+            | Call::AskToGiveUp(_)
+            | Call::GiveUp(_)
             | Call::OpenApp
             | Call::Cancel
             | Call::Unlock(..)

@@ -38,12 +38,18 @@ shell-side-unreadable =
         [one] { $count } contact cannot be read on this device
        *[other] { $count } contacts cannot be read on this device
     }
+shell-side-unreadable-chats =
+    { $count ->
+        [one] { $count } chat cannot be read on this device
+       *[other] { $count } chats cannot be read on this device
+    }
 
 ## The state of the link to the node, in the user bar
 
 shell-link-connecting = Connecting…
 shell-link-not-connected = Not connected
 shell-link-connected = Connected
+shell-link-partly = Connected, but some messages cannot arrive now
 shell-link-unreachable = Cannot reach your node
 shell-link-device-removed = This device was removed from your account
 shell-link-closed = Your account is closed. Start Pigeon Swarm again.
@@ -51,10 +57,12 @@ shell-link-closed = Your account is closed. Start Pigeon Swarm again.
 ## Notices shown by more than one screen of the shell
 
 shell-notice-open-not-open-title = Your account is not open
-shell-notice-open-not-open-text = Close Pigeon Swarm and start it again with a new profile folder.
+shell-notice-open-not-open-text = Close Pigeon Swarm and start it again with the same profile folder.
 shell-notice-open-unreachable-title = Cannot reach this node
 shell-notice-open-unreachable-text = The app shows what is stored on this device and keeps trying to reach the node. Check the address and your internet connection, or try again now.
 shell-notice-open-refused-title = Your node did not open your inbox
+shell-notice-partly-title = Some messages cannot reach you now
+shell-notice-partly-text = Your node did not hand over some messages, for example from people who write to you for the first time. Pigeon Swarm keeps trying.
 shell-notice-try-again-text = Try again.
 shell-notice-open-device-removed-title = This device was removed from your account
 shell-notice-open-device-removed-text = Pigeon Swarm is locking your account. Unlock it to see the notice.
@@ -85,7 +93,7 @@ shell-add-ways = How to add
 shell-add-search-label = Username
 shell-add-search = Search
 shell-add-searching = Searching…
-shell-add-not-found = No one has this username. Check the spelling, or ask for their contact card.
+shell-add-not-found = Nobody was found with this username. Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card.
 shell-add-not-unique-title = Names are not unique.
 shell-add-not-unique = Anyone can use this name. Ask the person, on a call you trust, for their account number (User settings, My account) and compare it with the one here. After you add them, compare the safety number. A search by name may also miss people.
 shell-add-result-line =
@@ -143,7 +151,8 @@ shell-add-qr-label = Your contact card as a QR code
 shell-add-qr-unavailable = Your card is too long for a QR code. Send the text instead.
 shell-add-scan = Scan a code
 shell-add-card-not-open-title = Your account is not open.
-shell-add-card-refused-title = Your node does not hold your keys yet.
+shell-add-card-refused-title = Your node did not accept the request.
+shell-add-card-keys-title = Your node did not confirm the keys of this device.
 shell-add-card-unclassified-title = Your card could not be made.
 
 ## A conversation
@@ -241,6 +250,9 @@ shell-chat-send-not-known-text = Your account closed while this was being sent. 
 
 shell-name-shown-as = Shown as
 shell-name-ask = If you are not sure who this is, ask them on a call you trust for their account number (User settings, My account) and compare it with the one here.
+shell-name-shared-title = Another account here has this name or one like it
+shell-name-late-title = Another account with a name like this just appeared. Check the account, then press again.
+shell-name-chat-line = Another of your contacts has this name or one like it. Check the account in the chat details before you write, or set an alias there.
 
 ## The trust in a contact: the card of a contact just added, the details and the comparison of the number
 
@@ -418,13 +430,13 @@ language-failed-text = Pigeon Swarm could not save your choice, so it keeps the 
 shell-nodes-title = Nodes of your account
 shell-nodes-intro = Your account belongs to you, not to a node. It can be published on one to four nodes, and today Pigeon Swarm connects through one of them: the entry node.
 shell-nodes-entry-title = Entry node
-shell-nodes-chip-connected = Connected
+shell-nodes-chip-answered = Answered
 shell-nodes-chip-checking = Checking
 shell-nodes-chip-not-answering = Not answering
 shell-nodes-chip-different = ID did not match
 shell-nodes-no-node = This profile has no entry node saved. Use another node as entry to choose one.
 shell-nodes-unreadable-title = The saved node cannot be shown
-shell-nodes-unreadable-text = Pigeon Swarm could not read the saved node of this account. Choose a node below and it will be saved in its place.
+shell-nodes-unreadable-text = Pigeon Swarm could not read the saved node of this account. Choose the node that has your account.
 shell-nodes-saved-id = Saved node ID
 shell-nodes-answered-id = Node ID that answered
 shell-nodes-new-id = New node ID
@@ -434,11 +446,12 @@ shell-nodes-copy-new-id = Copy new node ID
 shell-nodes-use-another = Use another node as entry
 shell-nodes-others-title = Other nodes of your account
 shell-nodes-others-none = Your account is not published on other nodes yet. Using more than one node, so that your account keeps working when one is down, comes later.
-shell-nodes-keep = If this node stops, your account, your recovery seed and the messages on this device stay with you, and you can choose another node.
+shell-nodes-keep = Your account is on one node only. While that node is down, new people cannot find your account and your recovery seed cannot restore it. The messages on this device stay with you.
 shell-nodes-switching-title = Switching nodes today
-shell-nodes-switching-text = Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page.
+shell-nodes-switching-text = Your account cannot move to another node yet. If you do change node, messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page.
 shell-nodes-saved-title = Saved
-shell-nodes-saved-text = Pigeon Swarm connects through this node the next time you unlock it. Messages your contacts send keep going to your old node until they get your new contact card, and it keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.
+shell-nodes-saved-text = Pigeon Swarm connects through this node the next time you unlock it. Messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.
+shell-nodes-saved-same-text = Pigeon Swarm connects through this node the next time you unlock it. Nothing on this device is deleted.
 shell-nodes-change-intro = Type the name and port of the node, for example mynode.example.org:2049. You can also paste the long address that includes the node ID, or choose the address file you were given.
 shell-nodes-new-title = New node
 shell-nodes-box-help = Letters, digits, hyphens and dots, then a colon and the port.
@@ -451,8 +464,8 @@ shell-nodes-staying-text = Pigeon Swarm keeps using your current entry node unti
 shell-nodes-checking-title = Checking the node
 shell-nodes-checking-text = Pigeon Swarm is connecting to the node and asking it for its ID. This can take a few seconds.
 shell-nodes-save = Save and use this node
-shell-nodes-old-messages-title = New messages keep going to your old node
-shell-nodes-old-messages-text = Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change.
+shell-nodes-old-messages-title = Messages can keep going to your old node
+shell-nodes-old-messages-text = Messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device.
 shell-nodes-different-title = A different node answered
 shell-nodes-different-text = This name answered with a different node ID from the one you saved, so Pigeon Swarm did not use it. The owner may have set the node up again, or someone else may be answering for this name. Ask the owner before you use it.
 shell-nodes-banner-title = A different node answered for { $name }

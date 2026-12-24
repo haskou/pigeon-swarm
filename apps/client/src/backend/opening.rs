@@ -17,7 +17,7 @@ use std::path::Path;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    ConfirmedProfile, Handle, HandleLimits, OpenedAccount, ProfileError, ResendOutcome,
+    AccountId, ConfirmedProfile, Handle, HandleLimits, OpenedAccount, ProfileError, ResendOutcome,
     UnfinishedProfile, UnfinishedState, linking_code::CheckCode,
     new_device_draft::ProfileEnvironment, port::DirectoryConnector, profile::TryAnyway,
 };
@@ -26,7 +26,6 @@ use tokio::runtime::Runtime;
 use super::connector::{self, Connector};
 use super::mapping;
 use super::sdk_first_run::node::stored_node;
-use crate::port::chat::AccountKey;
 use crate::port::first_run::{
     AccountNumber, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault,
 };
@@ -142,8 +141,8 @@ pub(super) struct Started {
     pub handle: Handle,
     /// The account number, as the library writes it.
     pub number: AccountNumber,
-    /// The key of the account.
-    pub own: AccountKey,
+    /// The account.
+    pub own: AccountId,
     /// The protection the account names.
     pub tier: Tier,
 }
@@ -222,20 +221,16 @@ fn tier_of(profile: &ConfirmedProfile) -> Tier {
     mapping::tier(profile.protection().level())
 }
 
-/// The account number of `profile`, as the library writes it, and the key of
-/// its account, or `None` when the profile cannot give its account.
-fn account_read(profile: &ConfirmedProfile) -> Option<(AccountNumber, AccountKey)> {
+/// The account number of `profile`, as the library writes it, and its account,
+/// or `None` when the profile cannot give its account.
+fn account_read(profile: &ConfirmedProfile) -> Option<(AccountNumber, AccountId)> {
     let account = profile.device_account().ok()?;
     let id = account.account_id().ok()?;
-    Some((
-        AccountNumber::new(CheckCode::of(&id).to_display_text()),
-        AccountKey::new(*id.as_bytes()),
-    ))
+    Some((AccountNumber::new(CheckCode::of(&id).to_display_text()), id))
 }
 
-/// The key of the account of `profile`, or `None` when the profile cannot give
-/// its account.
-pub(super) fn key_of(profile: &ConfirmedProfile) -> Option<AccountKey> {
+/// The account of `profile`, or `None` when the profile cannot give it.
+pub(super) fn account_of(profile: &ConfirmedProfile) -> Option<AccountId> {
     account_read(profile).map(|(_, own)| own)
 }
 

@@ -15,42 +15,43 @@
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
-use super::parts::{LockWhile, WHO_ID};
+use super::parts::{LockWhile, NameNoteBox, WHO_ID, late_name};
 use super::requests::SenderWho;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::Notice;
-use crate::model::shell::RequestAsk;
 use crate::model::shell::requests::ask::may_delete;
 use crate::model::shell::requests::may_accept;
-use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::requests::{accept_body, accept_fault, counted, delete_fault};
+use crate::model::shell::{NoteSays, RequestAsk};
 use crate::port::chat::RequestLine;
-use crate::screens::first_run::NoticeBox;
 use crate::text::Message;
 use crate::text::requests::{accept, delete, list, request};
 use crate::text::shell::nodes;
 
 /// The dialog in its state `ask`. `count` is how many requests the list holds
-/// now: the title of "Delete all" says it.
+/// now: the title of "Delete all" says it. `says` is the note on the name of the
+/// request.
 #[component]
-pub fn RequestModal(ask: RequestAsk, count: usize) -> Element {
+pub fn RequestModal(ask: RequestAsk, count: usize, says: NoteSays) -> Element {
     match ask {
         RequestAsk::Accept { line, fault } => {
             let press = Press::offered(may_accept(line.trust, fault));
-            accept_box(line, fault.map(accept_fault), press)
+            accept_box(line, says, fault.map(accept_fault), press)
         }
-        RequestAsk::Accepting { line, .. } => accept_box(line, None, Press::Runs),
+        RequestAsk::Accepting { line, .. } => accept_box(line, says, None, Press::Runs),
         RequestAsk::Delete { line, fault } => delete_box(
             line,
+            says,
             fault.map(delete_fault),
             Press::offered(may_delete(fault)),
         ),
-        RequestAsk::Deleting { line, .. } => delete_box(line, None, Press::Runs),
+        RequestAsk::Deleting { line, .. } => delete_box(line, says, None, Press::Runs),
         RequestAsk::DeleteAll { fault } => delete_all_box(
             count,
             fault.map(delete_fault),
@@ -82,13 +83,14 @@ impl Press {
 /// "Accept this request?". Each question is drawn at one place, before and
 /// while its call runs, so the dialog stays the same and its title takes the
 /// focus from the button that goes off.
-fn accept_box(line: RequestLine, notice: Option<Notice>, press: Press) -> Element {
+fn accept_box(line: RequestLine, says: NoteSays, notice: Option<Notice>, press: Press) -> Element {
     let words = texts();
     rsx! {
         Ask {
             title: words.plain(accept::TITLE),
             body: words.plain(accept_body(line.trust)),
             who: line,
+            says,
             confirm: words.plain(accept::CONFIRM),
             kind: ButtonKind::Primary,
             work: Work::AcceptingRequest,
@@ -99,13 +101,14 @@ fn accept_box(line: RequestLine, notice: Option<Notice>, press: Press) -> Elemen
 }
 
 /// "Delete this request?".
-fn delete_box(line: RequestLine, notice: Option<Notice>, press: Press) -> Element {
+fn delete_box(line: RequestLine, says: NoteSays, notice: Option<Notice>, press: Press) -> Element {
     let words = texts();
     rsx! {
         Ask {
             title: words.plain(delete::TITLE),
             body: words.plain(delete::BODY),
             who: line,
+            says,
             confirm: words.plain(request::DELETE),
             kind: ButtonKind::Danger,
             notice,
@@ -131,13 +134,14 @@ fn delete_all_box(count: usize, notice: Option<Notice>, press: Press) -> Element
 
 /// A question with "Cancel" and the button `confirm`, which is off while the
 /// call runs and when another try cannot help. `who` is the request it is about,
-/// when it is about one. With a `work` it has the status region of the page,
-/// which says that work while the call runs.
+/// when it is about one, and `says` the note on its name. It has the status region
+/// of the page then, which says the `work`, when it has one, while the call runs.
 #[component]
 fn Ask(
     title: Message,
     body: Message,
     who: Option<RequestLine>,
+    #[props(default)] says: NoteSays,
     confirm: Message,
     kind: ButtonKind,
     #[props(default)] work: Option<Work>,
@@ -146,6 +150,12 @@ fn Ask(
 ) -> Element {
     let desk = use_context::<Desk>();
     let cancel = ShellControl::RequestCancel.form().unwrap_or_default();
+    let one = who.is_some();
+    let now = if press == Press::Runs {
+        work
+    } else {
+        late_name(says, notice.is_some())
+    };
     rsx! {
         Dialog {
             title,
@@ -172,13 +182,13 @@ fn Ask(
             p { "{body}" }
             if let Some(line) = who {
                 SenderWho { line }
-                NoticeBox { notice: NAMES_NOTE }
+                NameNoteBox { says }
             }
             if let Some(notice) = notice {
                 NoticeBox { notice }
             }
-            if let Some(work) = work {
-                Doing { now: (press == Press::Runs).then_some(work) }
+            if one {
+                Doing { now }
             }
         }
         Fixed { control: ShellControl::RequestCancel }

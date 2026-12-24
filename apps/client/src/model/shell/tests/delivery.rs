@@ -233,6 +233,7 @@ fn a_reset_page_keeps_the_newer_state_of_a_message_it_still_holds() {
     let reset = HistorySlice {
         lines: vec![Line { at: at(0), ..held }],
         reset: true,
+        contact: None,
     };
     moved(&mut shell, page(None, Ok(reset)));
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
@@ -612,6 +613,7 @@ fn a_send_answer_after_the_chat_switched_leaves_the_open_chat_as_it_is() {
 fn the_app_sends_again_only_with_an_open_inbox_and_to_a_contact_that_is_not_paused() {
     for (link, runs) in [
         (Link::Open(LinkState::Connected), true),
+        (Link::Open(LinkState::Partly), true),
         // The node does not answer now: the app goes on by itself.
         (Link::Open(LinkState::Unreachable), true),
         (Link::Open(LinkState::DeviceRemoved), false),

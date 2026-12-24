@@ -177,6 +177,13 @@ pub(super) fn states() -> Vec<(String, Shell)> {
             }),
         ),
         (
+            "nodes switched".to_owned(),
+            at(NodesPage {
+                news: NodesNews::Switched,
+                ..listed(NodeCheck::Answered)
+            }),
+        ),
+        (
             "nodes different".to_owned(),
             at(listed(NodeCheck::Different(different_node(
                 PLANTED_NODE_ID,
@@ -293,7 +300,7 @@ fn the_list_shows_the_entry_node_with_the_end_of_its_id_and_the_other_parts_of_t
         "{html}"
     );
     assert!(html.contains("Entry node"), "{html}");
-    assert!(html.contains("Connected"), "{html}");
+    assert!(html.contains("Answered"), "{html}");
     assert!(html.contains(NAME), "{html}");
     // The list labels the id with its last five characters, never the whole id.
     assert!(html.contains("Ends in …JU5SA"), "{html}");
@@ -306,7 +313,10 @@ fn the_list_shows_the_entry_node_with_the_end_of_its_id_and_the_other_parts_of_t
 #[test]
 fn the_entry_node_says_how_it_answered_when_the_page_opened() {
     assert!(html_of(listed(NodeCheck::Checking(Op::new(1)))).contains("Checking"));
-    assert!(html_of(listed(NodeCheck::Answered)).contains("Connected"));
+    let answered = html_of(listed(NodeCheck::Answered));
+    assert!(answered.contains("Answered"), "{answered}");
+    // The open session is on its node or on another one: the chip does not say.
+    assert!(!answered.contains("Connected"), "{answered}");
     let not_answering = html_of(listed(NodeCheck::NotAnswering(NodeRefusal::Unreachable)));
     assert!(not_answering.contains("Not answering"), "{not_answering}");
     assert!(
@@ -528,10 +538,22 @@ fn a_node_that_was_reached_shows_its_whole_id_only_when_nothing_named_it_before(
     );
     assert!(learned.contains("Save and use this node"), "{learned}");
     assert!(
-        learned.contains("New messages keep going to your old node"),
+        learned.contains("Messages can keep going to your old node"),
         "{learned}"
     );
     assert!(learned.contains("What the node can see"), "{learned}");
+    // The same node at another address is no other node, and with no node known
+    // there is no old one.
+    let same = NodePhase::Reached(reached_node("moved.example.org:2049"));
+    let first = NodesPage {
+        entry: NodeEntryState::NoNode,
+        ..form(NAME, NodePhase::Reached(reached(IdOrigin::Learned)))
+    };
+    for page in [form("moved.example.org:2049", same), first] {
+        let html = html_of(page);
+        assert!(html.contains("Save and use this node"), "{html}");
+        assert!(!html.contains("your old node"), "{html}");
+    }
     let by_id = html_of(form(STORED, NodePhase::Reached(reached(IdOrigin::Typed))));
     assert!(by_id.contains("Ends in …"), "{by_id}");
     assert!(!by_id.contains("12D3 KooW Anot"), "{by_id}");
@@ -692,11 +714,15 @@ fn a_typed_node_is_checked_shown_and_saved_by_the_two_presses() {
     page.redraw();
     assert_eq!(nodes.count(|call| matches!(call, Call::SaveNode(_))), 1);
     assert_eq!(kept_by(&chat), [reached_node("other.example.org:2049")]);
+    // The node that answers has the id of the one the page keeps.
     assert_eq!(seen.borrow().nodes.news, NodesNews::Saved);
+    let html = page.html();
     assert!(
-        page.html()
-            .contains("Pigeon Swarm connects through this node the next time you unlock it.")
+        html.contains("Pigeon Swarm connects through this node the next time you unlock it. Nothing on this device is deleted."),
+        "{html}"
     );
+    assert!(html.contains("Answered"), "{html}");
+    assert!(!html.contains("Connected"), "{html}");
 }
 
 #[test]

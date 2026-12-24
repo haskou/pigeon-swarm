@@ -32,7 +32,7 @@ pub const STATUS_ID: &str = "user-bar-status";
 pub enum LinkTone {
     /// The account is open and the node answers.
     Up,
-    /// The account opens.
+    /// The account opens, or the node hands over only a part of the messages.
     Waiting,
     /// The node does not answer, or the account cannot be used.
     Down,

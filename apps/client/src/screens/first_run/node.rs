@@ -20,30 +20,24 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::{Act, Flow, NoticeBox, Unbuilt, forms};
+use super::{Act, Flow, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::chip::{Chip, ChipKind};
-use crate::components::facts::{Fact, Facts};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::components::icon::IconName;
-use crate::components::marker::MarkerKind;
-use crate::components::note::{Note, NoteKind};
+use crate::components::marker::{MarkerKind, Unbuilt};
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::node::{self as notices, Feedback};
 use crate::model::first_run::strings::{self, SetupStep, finishing};
 use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
-use crate::model::node_copy::{NodeBox, NodeCopy};
+use crate::model::node_copy::NodeCopy;
 use crate::model::shell::strings::nodes::UNREADABLE;
-use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode};
-use crate::screens::node_copy::NodeIdBox;
+use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode};
+use crate::screens::reached_node::{ReachedFacts, SeenByNode};
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, not_publishable, restore, steps};
 use crate::text::{Key, NoArgs, UserText};
-
-/// The characters at the end of an id that name a node already compared.
-pub(crate) const ID_LABEL_CHARACTERS: usize = 5;
 
 /// The controls of a node form: the node step and the retry each have their
 /// own, so an answer finds the screen that asked.
@@ -260,44 +254,17 @@ fn ReachedView(
         AsksFor::AnyNode => (node.is_to_compare(), notices::reached_text(node.origin())),
         AsksFor::TheSameNode => (false, not_publishable::ADDRESS_REACHED),
     };
-    let rows = vec![Fact::new(
-        words.plain(key::FACT_NAME),
-        UserText::new(node.name_and_port().to_owned()),
-    )];
-    let see = if node.looked_up_by_name() {
-        key::SEE_TEXT
-    } else {
-        key::SEE_TEXT_ADDRESS
-    };
     rsx! {
-        Chip {
-            kind: ChipKind::Ok,
-            label: words.plain(key::REACHED_CHIP),
-            icon: Some(IconName::Check),
-        }
-        Facts { rows }
-        if compare {
-            NodeIdBox {
-                id: node.id().clone(),
-                place: NodeBox::Reached,
-                form: Control::NodeIdCopy.form(),
-                copy,
-            }
+        ReachedFacts {
+            node: node.clone(),
+            compare,
+            meaning: reached,
+            line: "gate-text",
+            form: Control::NodeIdCopy.form(),
+            copy,
             Act { control: Control::NodeIdCopy }
-        } else {
-            Facts {
-                rows: vec![id_ends(node.id())],
-            }
         }
-        GateText { text: words.plain(reached) }
-        if compare {
-            GateText { text: words.plain(key::FIRST_TIME) }
-        }
-        Note {
-            kind: NoteKind::Info,
-            title: words.plain(key::SEE_TITLE),
-            text: words.plain(see),
-        }
+        SeenByNode { node }
         Footer {
             start: controls.back.map(|back| rsx! {
                 ActionButton {
@@ -317,20 +284,6 @@ fn ReachedView(
         }
         Act { control: controls.use_node }
     }
-}
-
-/// The row that names a node id by its end, to label a node that was already
-/// compared.
-pub(crate) fn id_ends(id: &NodeId) -> Fact {
-    let words = texts();
-    Fact::new(
-        words.plain(key::ID_LABEL),
-        UserText::new(format!(
-            "{}{}",
-            words.plain(key::ID_ENDS),
-            id.ending(ID_LABEL_CHARACTERS)
-        )),
-    )
 }
 
 /// The screen in the state `state`. `copy` is the last press of its Copy

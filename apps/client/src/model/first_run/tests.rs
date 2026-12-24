@@ -11,16 +11,19 @@ use super::{
     Effect, Event, FirstRun, NamesEntry, NodeEvent, NodeForm, NodeFormEvent, NodePhase, Outcome,
     ProtectForm, ProtectNotice, Refusal, Reveal, Session, Stage,
 };
+use crate::port::chat::Findable;
 use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, MemorySize, NamesFault, NodeEntry, NodeRefusal,
-    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+    CreateFault, DisplayName, MemorySize, NamesFault, NodeEntry, NodeRefusal, ProfileStart,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
 };
+use crate::port::username::{NodeFault, UsernameFault};
 
 mod check;
 mod device_state;
 mod finishing;
 mod folder;
+mod give_up;
 mod names;
 mod new_folder;
 mod node;
@@ -130,10 +133,13 @@ const SESSION_FAULTS: [SessionFault; 2] =
     [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
 
 /// Every fault of the names.
-const NAMES_FAULTS: [NamesFault; 6] = [
+const NAMES_FAULTS: [NamesFault; 9] = [
     NamesFault::DisplayNameRefused,
-    NamesFault::UsernameFormat,
-    NamesFault::UsernameNotPublished,
+    NamesFault::Username(UsernameFault::Character),
+    NamesFault::Username(UsernameFault::TooSoon { hours: 7 }),
+    NamesFault::Username(UsernameFault::Node(NodeFault::KeyFull)),
+    NamesFault::Username(UsernameFault::Node(NodeFault::NotAdmitted)),
+    NamesFault::Username(UsernameFault::Unreachable),
     NamesFault::Unreachable,
     NamesFault::Refused,
     NamesFault::Unclassified,
@@ -220,7 +226,7 @@ fn form(notice: Option<ProtectNotice>) -> ProtectForm {
 }
 
 /// What a person typed on the names form.
-fn names_entry(display_name: &str, username: &str, findable: Findability) -> NamesEntry {
+fn names_entry(display_name: &str, username: &str, findable: Findable) -> NamesEntry {
     NamesEntry {
         display_name: DisplayName::typed(display_name.to_owned()),
         username: UsernameText::typed(username.to_owned()),

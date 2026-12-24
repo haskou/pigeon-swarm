@@ -799,7 +799,7 @@ fn a_new_contact_of_a_request_comes_under_the_chats_and_the_chats_are_read_after
     assert_eq!(moved(&mut shell, received), read_all);
     let answer = Ok(ChatPage {
         rows: shell.chats.rows.clone(),
-        more: None,
+        ..ChatPage::default()
     });
     let answer = ShellEvent::Port(PortAnswer::ChatsLoaded(answer));
     assert_eq!(moved(&mut shell, answer), ShellEffect::None);

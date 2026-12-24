@@ -38,12 +38,18 @@ shell-side-unreadable =
         [one] { $count } contacto no se puede leer en este dispositivo
        *[other] { $count } contactos no se pueden leer en este dispositivo
     }
+shell-side-unreadable-chats =
+    { $count ->
+        [one] { $count } chat no se puede leer en este dispositivo
+       *[other] { $count } chats no se pueden leer en este dispositivo
+    }
 
 ## El estado del enlace con el nodo, en la barra de usuario
 
 shell-link-connecting = Conectando…
 shell-link-not-connected = Sin conexión
 shell-link-connected = Conectado
+shell-link-partly = Conectado, pero hay mensajes que ahora no pueden llegar
 shell-link-unreachable = No se puede llegar a tu nodo
 shell-link-device-removed = Este dispositivo se quitó de tu cuenta
 shell-link-closed = Tu cuenta está cerrada. Vuelve a abrir Pigeon Swarm.
@@ -51,10 +57,12 @@ shell-link-closed = Tu cuenta está cerrada. Vuelve a abrir Pigeon Swarm.
 ## Avisos que muestra más de una pantalla del shell
 
 shell-notice-open-not-open-title = Tu cuenta no está abierta
-shell-notice-open-not-open-text = Cierra Pigeon Swarm y ábrelo de nuevo con una carpeta de perfil nueva.
+shell-notice-open-not-open-text = Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil.
 shell-notice-open-unreachable-title = No se puede llegar a este nodo
 shell-notice-open-unreachable-text = La aplicación muestra lo que hay guardado en este dispositivo y sigue intentando llegar al nodo. Comprueba la dirección y tu conexión a internet, o inténtalo de nuevo ahora.
 shell-notice-open-refused-title = Tu nodo no abrió tu bandeja de entrada
+shell-notice-partly-title = Algunos mensajes no pueden llegarte ahora
+shell-notice-partly-text = Tu nodo no entregó algunos mensajes, por ejemplo de personas que te escriben por primera vez. Pigeon Swarm lo sigue intentando.
 shell-notice-try-again-text = Inténtalo de nuevo.
 shell-notice-open-device-removed-title = Este dispositivo se quitó de tu cuenta
 shell-notice-open-device-removed-text = Pigeon Swarm está bloqueando tu cuenta. Desbloquéala para ver el aviso.
@@ -85,7 +93,7 @@ shell-add-ways = Cómo añadir
 shell-add-search-label = Nombre de usuario
 shell-add-search = Buscar
 shell-add-searching = Buscando…
-shell-add-not-found = Nadie tiene este nombre de usuario. Comprueba cómo está escrito, o pide su tarjeta de contacto.
+shell-add-not-found = No se encontró a nadie con este nombre de usuario. Comprueba cómo está escrito. A algunas personas solo se las encuentra por su nombre de usuario completo, el que lleva #. También puedes pedir su tarjeta de contacto.
 shell-add-not-unique-title = Los nombres no son únicos.
 shell-add-not-unique = Cualquiera puede usar este nombre. Pide a la persona, en una llamada de confianza, su número de cuenta (Ajustes de usuario, Mi cuenta) y compáralo con el que ves aquí. Después de añadirla, compara el número de seguridad. Una búsqueda por nombre también puede pasar por alto a personas.
 shell-add-result-line =
@@ -143,7 +151,8 @@ shell-add-qr-label = Tu tarjeta de contacto como código QR
 shell-add-qr-unavailable = Tu tarjeta es demasiado larga para un código QR. Envía el texto en su lugar.
 shell-add-scan = Escanear un código
 shell-add-card-not-open-title = Tu cuenta no está abierta.
-shell-add-card-refused-title = Tu nodo aún no tiene tus claves.
+shell-add-card-refused-title = Tu nodo no aceptó la solicitud.
+shell-add-card-keys-title = Tu nodo no confirmó las claves de este dispositivo.
 shell-add-card-unclassified-title = No se pudo crear tu tarjeta.
 
 ## Una conversación
@@ -241,6 +250,9 @@ shell-chat-send-not-known-text = Tu cuenta se cerró mientras se enviaba. Cierra
 
 shell-name-shown-as = Se muestra como
 shell-name-ask = Si no sabes seguro quién es, pídele en una llamada de confianza su número de cuenta (Ajustes de usuario, Mi cuenta) y compáralo con el que ves aquí.
+shell-name-shared-title = Otra cuenta de aquí tiene este nombre o uno parecido
+shell-name-late-title = Acaba de aparecer otra cuenta con un nombre parecido. Revisa la cuenta y pulsa otra vez.
+shell-name-chat-line = Otro de tus contactos tiene este nombre o uno parecido. Mira la cuenta en los detalles del chat antes de escribir, o ponle ahí un alias.
 
 ## La confianza en un contacto: la tarjeta de un contacto recién añadido, los detalles y la comparación del número
 
@@ -415,13 +427,13 @@ language-failed-text = Pigeon Swarm no ha podido guardar tu elección, así que 
 shell-nodes-title = Nodos de tu cuenta
 shell-nodes-intro = Tu cuenta es tuya, no de un nodo. Puede publicarse en uno a cuatro nodos, y hoy Pigeon Swarm se conecta por uno de ellos: el nodo de entrada.
 shell-nodes-entry-title = Nodo de entrada
-shell-nodes-chip-connected = Conectado
+shell-nodes-chip-answered = Respondió
 shell-nodes-chip-checking = Comprobando
 shell-nodes-chip-not-answering = No responde
 shell-nodes-chip-different = El ID no coincide
 shell-nodes-no-node = Este perfil no tiene un nodo de entrada guardado. Usa otro nodo como entrada para elegir uno.
 shell-nodes-unreadable-title = No se puede mostrar el nodo guardado
-shell-nodes-unreadable-text = Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige un nodo más abajo y se guardará en su lugar.
+shell-nodes-unreadable-text = Pigeon Swarm no pudo leer el nodo guardado de esta cuenta. Elige el nodo que tiene tu cuenta.
 shell-nodes-saved-id = ID del nodo guardado
 shell-nodes-answered-id = ID del nodo que respondió
 shell-nodes-new-id = ID del nodo nuevo
@@ -431,11 +443,12 @@ shell-nodes-copy-new-id = Copiar ID del nodo nuevo
 shell-nodes-use-another = Usar otro nodo como entrada
 shell-nodes-others-title = Otros nodos de tu cuenta
 shell-nodes-others-none = Tu cuenta aún no está publicada en otros nodos. Usar más de un nodo, para que tu cuenta siga funcionando cuando uno caiga, llegará más adelante.
-shell-nodes-keep = Si este nodo se detiene, tu cuenta, tu semilla de recuperación y los mensajes de este dispositivo siguen contigo, y puedes elegir otro nodo.
+shell-nodes-keep = Tu cuenta está en un solo nodo. Mientras ese nodo no funcione, la gente nueva no puede encontrar tu cuenta y tu semilla de recuperación no puede restaurarla. Los mensajes de este dispositivo siguen contigo.
 shell-nodes-switching-title = Cambiar de nodo hoy
-shell-nodes-switching-text = Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto. Tu nodo anterior guarda los mensajes solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo; tu cuenta y tu semilla de recuperación no cambian. Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de cambiar, puedes quitar el nodo anterior en esta página.
+shell-nodes-switching-text = Tu cuenta todavía no se puede mover a otro nodo. Si cambias de nodo, los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo. Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de cambiar, puedes quitar el nodo anterior en esta página.
 shell-nodes-saved-title = Guardado
-shell-nodes-saved-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto, y este los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.
+shell-nodes-saved-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. Los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.
+shell-nodes-saved-same-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. No se borra nada de este dispositivo.
 shell-nodes-change-intro = Escribe el nombre y el puerto del nodo, por ejemplo minodo.example.org:2049. También puedes pegar la dirección larga que incluye el ID del nodo, o elegir el archivo de dirección que te dieron.
 shell-nodes-new-title = Nodo nuevo
 shell-nodes-box-help = Letras, dígitos, guiones y puntos, luego dos puntos y el puerto.
@@ -448,8 +461,8 @@ shell-nodes-staying-text = Pigeon Swarm sigue usando tu nodo de entrada actual h
 shell-nodes-checking-title = Comprobando el nodo
 shell-nodes-checking-text = Pigeon Swarm se está conectando al nodo y le pide su ID. Puede tardar unos segundos.
 shell-nodes-save = Guardar y usar este nodo
-shell-nodes-old-messages-title = Los mensajes nuevos siguen yendo a tu nodo anterior
-shell-nodes-old-messages-text = Los mensajes que te envían tus contactos siguen yendo a tu nodo anterior hasta que reciben tu nueva tarjeta de contacto. Tu nodo anterior guarda los mensajes solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo; tu cuenta y tu semilla de recuperación no cambian.
+shell-nodes-old-messages-title = Los mensajes pueden seguir yendo a tu nodo anterior
+shell-nodes-old-messages-text = Los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo.
 shell-nodes-different-title = Respondió otro nodo
 shell-nodes-different-text = Este nombre respondió con un ID de nodo distinto del que guardaste, así que Pigeon Swarm no lo usó. El propietario puede haber vuelto a montar el nodo, o puede que otra persona responda por este nombre. Pregunta al propietario antes de usarlo.
 shell-nodes-banner-title = Respondió otro nodo en { $name }

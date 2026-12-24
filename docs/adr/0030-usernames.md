@@ -297,7 +297,7 @@ decoder refuses any other shape.
 - The seal check of step 8 (an account with a seal holds no handle entries) comes with the account seal.
 - Replication and bridges: a client is the only writer of a handle store.
 - Per-network quotas: until they exist, the share of a network is taken of `--max-total-bytes`.
-- The display rules for a name that several accounts share, and a command of the command line.
+- The mark "Not official" on an account with a reserved name, and a command of the command line.
 
 ## Consequences
 
@@ -317,7 +317,9 @@ decoder refuses any other shape.
   impersonation row (slots, share, identity limit), "Forgery or withdrawal of handle entries" (the dual signature and the floor of
   `published_at`) and "Pre-dated replay of a handle entry". The last is an open residual of severity low: it needs a spoofed
   device clock and a node that keeps the record, and the threat model names the work that closes it. The display risk (a bare name shown when the real owner
-  did not publish) needs the display rules for a name that several accounts share, which are not built.
+  did not publish) is bounded by the account number beside the name, the label "Not verified" and the marks for a name
+  that several accounts share ([rule 13 of the desktop client](../security/desktop-client.md)). It is not closed: a
+  similar name gets no mark, and a person can fail to read one.
 - **Cost of the design.** Two signature checks per stored record; a name key that is cheap to fill, so a search is a convenience and
   a full-handle lookup, a link or a card is the reliable path; no list of all names, because the node answers only a lookup by
   full-handle key and a search by name key.

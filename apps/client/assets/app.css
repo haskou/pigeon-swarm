@@ -1608,12 +1608,15 @@ input {
   white-space: nowrap;
 }
 
+/* The words of the state wrap and are never cut: their end can be what matters.
+   The dot stays beside the first line. */
 .user-bar-status {
   display: flex;
-  align-items: center;
+  align-items: first baseline;
   gap: 6px;
   margin: 0;
   font: var(--type-label);
+  white-space: normal;
 }
 
 .user-bar-status.up {
@@ -1811,8 +1814,25 @@ input {
   color: var(--text-2);
 }
 
-.doing:empty {
+/* Empty, or with words that are only read aloud: it takes no room, so its
+   words move nothing. */
+.doing:empty,
+.doing.apart {
   position: absolute;
+}
+
+/* The note on the name of a question, in all its states at one place: the box
+   has the height of the tallest, so another state moves no button. */
+.note-slot {
+  display: grid;
+}
+
+.note-slot > * {
+  grid-area: 1 / 1;
+}
+
+.note-slot > .unseen {
+  visibility: hidden;
 }
 
 .doing p {
@@ -2176,6 +2196,12 @@ input {
   height: 60px;
   padding: 0 16px 0 20px;
   border-bottom: 1px solid var(--border-soft);
+}
+
+/* The name over the start of the account number. */
+.chat-who {
+  flex: 1;
+  min-width: 0;
 }
 
 .chat-name {
@@ -4016,12 +4042,14 @@ input {
   color: var(--text-2);
 }
 
-.guide-more {
+/* One thing that a new account does not have. */
+.guide-loss {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border-soft);
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
 }
 
 .seed-line-words {

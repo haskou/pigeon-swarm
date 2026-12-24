@@ -22,6 +22,7 @@ mod listeners;
 mod logo;
 mod marker;
 mod note;
+mod offer;
 mod payloads;
 mod qr;
 mod radio;

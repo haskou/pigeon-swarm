@@ -5,8 +5,8 @@
 //! The line of an answer goes with the next press the shell takes, whatever it
 //! is, and as soon as its box is no longer on screen with the same ID.
 
-use super::nodes::require_page;
-use super::{Op, Refusal, Shell, ShellEffect, Step};
+use super::settings::require_page;
+use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::port::first_run::NodeId;
 use crate::port::public_copy::NotCopied;
@@ -44,7 +44,7 @@ pub(super) fn answered(shell: &Shell, op: Op, answer: Result<(), NotCopied>) -> 
 impl Shell {
     /// The whole ID the box `place` shows now.
     fn node_id_in(&self, place: NodeBox) -> Option<&NodeId> {
-        require_page(self).ok()?;
+        require_page(self, Page::Nodes).ok()?;
         self.nodes.id_in(place)
     }
 

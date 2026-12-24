@@ -18,7 +18,6 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use super::node::ID_LABEL_CHARACTERS;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::{Note, NoteKind};
@@ -161,7 +160,7 @@ pub fn NodeListPanel() -> Element {
 fn NodeItem(row: NodeRow) -> Element {
     let words = texts();
     let (kind, icon, label) = chip(row.check);
-    let end = UserText::new(row.node.id().ending(ID_LABEL_CHARACTERS));
+    let end = UserText::new(row.node.id().label());
     rsx! {
         li { class: "signin-node",
             span { class: "signin-node-mark",

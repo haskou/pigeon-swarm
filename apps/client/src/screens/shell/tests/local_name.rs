@@ -8,9 +8,13 @@
 use super::conversation::{chatting, read};
 use super::details::details;
 use super::{Run, held, open_with};
-use crate::model::shell::{AddFlow, AddPhase, Check, Details, Main, Number, Shell, Way};
-use crate::port::chat::{ContactLine, ContactName, ContactPage, Direction, Trust};
-use crate::port::doubles::chat::{ChatScript, added, contact, key, line, me, slice};
+use crate::model::shell::{
+    AddFlow, AddPhase, Check, Details, Main, Number, Shell, ShellEvent, Way,
+};
+use crate::port::chat::{
+    ChatEvent, ContactLine, ContactName, ContactPage, Direction, KnownNames, Trust,
+};
+use crate::port::doubles::chat::{ChatScript, added, contact, key, line, me, names_of, slice};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::ShellControl;
 
@@ -155,6 +159,12 @@ fn removing_the_name_of_the_user_brings_the_name_the_contact_chose_back_everywhe
     assert!(html.contains("<span class=\"chat-row-name\"><bdi>Mum</bdi></span>"));
     assert!(run.press(ShellControl::RemoveAlias));
     assert!(run.press(ShellControl::SendMessage));
+    // The backend tells the names again after that.
+    let known = KnownNames {
+        version: 2,
+        ..(*names_of(&[ada(false)])).clone()
+    };
+    run.apply(ShellEvent::Runtime(ChatEvent::NamesChanged(known.into())));
     let html = run.html();
     for place in [
         "<span class=\"chat-row-name\"><bdi>Ada</bdi></span>",

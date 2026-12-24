@@ -28,7 +28,7 @@ use crate::text::history::erase;
 use crate::text::notices::bar;
 use crate::text::password::end;
 use crate::text::requests::{accept, request};
-use crate::text::shell::{add, alias as alias_text, chat, locking};
+use crate::text::shell::{add, alias as alias_text, chat, locking, name as name_text};
 use crate::text::username::ends;
 use crate::text::{Key, Language, NoArgs, Texts};
 
@@ -289,6 +289,7 @@ fn spoken_texts(language: Language) -> Vec<Vec<String>> {
         &[request::MATCHED_TITLE],
         &[accept::ACCEPTING],
         &[erase::DELETING],
+        &[name_text::LATE_TITLE],
     ]
     .iter()
     .map(|keys| keys.iter().map(|key| words(*key, language)).collect())
@@ -353,6 +354,7 @@ fn assert_one_region_of_the_closed_list(language: Language) {
     }
     states.extend(requests::matched_states());
     states.extend(super::node_copy::answered());
+    states.extend(super::alike::held_questions());
     assert!(states.iter().any(|(_, shell)| in_doubt(shell)));
     let list = spoken_texts(language);
     let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));

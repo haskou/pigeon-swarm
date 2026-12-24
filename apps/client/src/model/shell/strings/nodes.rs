@@ -9,31 +9,21 @@ use crate::model::first_run::strings::{Notice, Tone, node::Feedback, node::feedb
 use crate::model::shell::nodes::Check;
 use crate::model::shell::strings::{Line, PersonNotice};
 use crate::port::first_run::{NodeEntry, NodeRefusal, NotRemoved};
+use crate::text::look::ChipTone;
 use crate::text::shell::nodes as key;
 use crate::text::{Key, NoArgs};
 
-/// The kind of chip an entry node wears.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Chip {
-    /// The node answered with the id that was saved.
-    Good,
-    /// The node is being asked.
-    Quiet,
-    /// The node did not answer, or answered with another id.
-    Bad,
-}
-
 /// The chip and its words for what asking the entry node found.
 #[must_use]
-pub const fn chip(check: &Check) -> (Chip, Key<NoArgs>) {
+pub const fn chip(check: &Check) -> (ChipTone, Key<NoArgs>) {
     match check {
-        Check::Checking(_) => (Chip::Quiet, key::CHIP_CHECKING),
-        Check::Answered => (Chip::Good, key::CHIP_CONNECTED),
+        Check::Checking(_) => (ChipTone::Quiet, key::CHIP_CHECKING),
+        Check::Answered => (ChipTone::Good, key::CHIP_ANSWERED),
         // The id that changed is a node that answered, with another id.
         Check::Different(_) | Check::NotAnswering(NodeRefusal::IdChanged) => {
-            (Chip::Bad, key::CHIP_DIFFERENT)
+            (ChipTone::Warn, key::CHIP_DIFFERENT)
         }
-        Check::NotAnswering(_) => (Chip::Bad, key::CHIP_NOT_ANSWERING),
+        Check::NotAnswering(_) => (ChipTone::Warn, key::CHIP_NOT_ANSWERING),
     }
 }
 
@@ -66,8 +56,12 @@ pub const BANNER: PersonNotice = PersonNotice::new(
 /// The node step after an unlock says the same.
 pub const UNREADABLE: Notice = Notice::danger(key::UNREADABLE_TITLE, key::UNREADABLE_TEXT);
 
-/// The node was saved.
-pub const SAVED: Notice = Notice::info(key::SAVED_TITLE, key::SAVED_TEXT);
+/// The node was saved in place of one with another id, which may still get
+/// messages.
+pub const SWITCHED: Notice = Notice::info(key::SAVED_TITLE, key::SAVED_TEXT);
+
+/// The node was saved, and no other node was the one of the account before it.
+pub const SAVED: Notice = Notice::info(key::SAVED_TITLE, key::SAVED_SAME_TEXT);
 
 /// A saved node was removed: the sentence names its name and port.
 pub const REMOVED: PersonNotice = PersonNotice::new(

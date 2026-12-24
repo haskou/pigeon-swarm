@@ -11,8 +11,9 @@
 //! to try first. Only a confirmed change ends the doubt; "Done" does not, and a
 //! refused try puts back what was known before it.
 
-use super::security::{Opener, require_page};
-use super::{Op, Refusal, SecurityPage, Shell, ShellEffect, Step};
+use super::security::Opener;
+use super::settings::require_page;
+use super::{Op, Page, Refusal, SecurityPage, Shell, ShellEffect, Step};
 use crate::model::first_run::PasswordDoubt;
 use crate::port::first_run::{ProtectRefusal, UnlockFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -189,7 +190,7 @@ fn at(shell: &Shell, state: ChangeState) -> Shell {
 
 /// Whether the page of the password is open.
 fn require_open(shell: &Shell) -> Result<(), Refusal> {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     if shell.security == SecurityPage::Password {
         Ok(())
     } else {
@@ -199,7 +200,7 @@ fn require_open(shell: &Shell) -> Result<(), Refusal> {
 
 /// "Change password" on the Security and recovery page.
 pub(super) fn open(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     if shell.security != SecurityPage::Overview {
         return Err(Refusal::Unexpected);
     }

@@ -18,10 +18,12 @@
 //! The copies before the text arrives here: the form data of the event gives
 //! its values as a copy, so the text a [`SecretText`] wipes is that copy; the
 //! form data of the UI runtime copy wipes its own when it is dropped, and the
-//! global allocator of the binary zeroes every other block when it is freed.
+//! global allocator of the binary zeroes every other block that the Rust code
+//! frees.
 //! Not wiped: the text in the page script and in the helper processes of the
-//! webview, which this process cannot reach (the residual of the security
-//! rules of the client).
+//! webview, which this process cannot reach, and, on Linux, the blocks that
+//! other code (`WebKitGTK`, `GLib`) frees in this process (the residual of the
+//! security rules of the client).
 
 use zeroize::Zeroizing;
 

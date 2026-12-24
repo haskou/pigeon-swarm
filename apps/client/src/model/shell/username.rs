@@ -295,7 +295,7 @@ fn change_to(held: Option<&OwnName>, form: &NameForm) -> Option<(Change, Usernam
 }
 
 /// Whether the page of the username is open.
-const fn require_page(shell: &Shell) -> Result<(), Refusal> {
+const fn require_open(shell: &Shell) -> Result<(), Refusal> {
     if shell.username.open {
         Ok(())
     } else {
@@ -344,7 +344,7 @@ pub(super) fn open(shell: &Shell) -> Step {
 
 /// "Cancel": back to the Account page, which reads the profile again.
 pub(super) fn leave(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     shell.no_dialog()?;
     let mut next = shell.clone();
     next.username.leave();
@@ -353,7 +353,7 @@ pub(super) fn leave(shell: &Shell) -> Step {
 
 /// "Try again" after a read that failed.
 pub(super) fn retry(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     if !matches!(shell.username.read, NameRead::Failed(_)) {
         return Err(Refusal::Unexpected);
     }
@@ -396,7 +396,7 @@ pub(super) fn loaded(
 /// The form: the name as typed and the choice, or `None` when no choice was
 /// made. A change that takes the published name away asks first.
 pub(super) fn submit(shell: &Shell, typed: TypedName, findable: Option<Findable>) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     match shell.username.edit {
         NameEdit::Typing { .. } => {}
         NameEdit::Sending { .. } => return Err(Refusal::Busy),
@@ -454,7 +454,7 @@ fn send(shell: &Shell, form: NameForm) -> (Shell, ShellEffect) {
 
 /// "Stop publishing" or "Change username": the one press that sends it.
 pub(super) fn confirm(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     match &shell.username.edit {
         NameEdit::Asking { form, .. } => Ok(send(shell, form.clone())),
         NameEdit::Typing { .. }
@@ -468,7 +468,7 @@ pub(super) fn confirm(shell: &Shell) -> Step {
 /// "Keep it published", "Close" and "Done". What was typed is shown back, but
 /// after a change that ended the form shows what is held.
 pub(super) fn dismiss(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     let edit = match &shell.username.edit {
         NameEdit::Asking { form, .. } | NameEdit::Refused { form, .. } => {
             NameEdit::back(form.clone())
@@ -495,7 +495,7 @@ pub enum WayOn {
 /// The press of `way` in the dialog of a refused change. A way that the dialog
 /// does not offer is refused.
 pub(super) fn way_on(shell: &Shell, way: WayOn) -> Step {
-    require_page(shell)?;
+    require_open(shell)?;
     let NameEdit::Refused { form, why, .. } = &shell.username.edit else {
         return Err(Refusal::Unexpected);
     };

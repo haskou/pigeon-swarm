@@ -1005,6 +1005,30 @@ fn confirming_the_question_chooses_the_lower_level_for_the_next_seed() {
     );
 }
 
+/// The password alone, chosen after a creation that the key store stopped, is
+/// what the next try gets: the level that was offered before is gone, also when
+/// that try ends for the lack of memory and the password is asked for again.
+#[test]
+fn a_password_only_chosen_after_a_failed_creation_drops_the_level_offered_before() {
+    let mut flow = flow_with(
+        create_failed(CreateFault::KeyStoreTemporary, false),
+        with_node().offered_tier_set(Tier::SystemLogin),
+    );
+    for event in [
+        FinishingEvent::LowerTierAsked,
+        FinishingEvent::LowerTierConfirmed,
+        FinishingEvent::NewSeedPressed,
+    ] {
+        moved(&mut flow, Event::Finishing(event));
+    }
+    // The new seed was written down; its creation ends for the lack of memory.
+    let mut again = flow_with(at(Finishing::Creating), flow.session().clone());
+    let refused = FinishingEvent::ProfileCreated(Err(CreateFault::AllocFailed));
+    moved(&mut again, Event::Finishing(refused));
+    assert!(matches!(again.stage(), Stage::Protect(_)));
+    assert_eq!(again.session().offered_tier(), None);
+}
+
 #[test]
 fn a_failed_creation_takes_no_answer_and_no_address() {
     let mut events = answers();

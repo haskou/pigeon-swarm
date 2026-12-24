@@ -22,7 +22,7 @@ impl Link {
     /// this device still belongs to it.
     pub(super) const fn sends_again(self) -> bool {
         match self {
-            Self::Open(LinkState::Connected | LinkState::Unreachable)
+            Self::Open(LinkState::Connected | LinkState::Partly | LinkState::Unreachable)
             | Self::OpenFailed(StartFault::Unreachable) => true,
             Self::Open(LinkState::DeviceRemoved | LinkState::Closed)
             | Self::Opening

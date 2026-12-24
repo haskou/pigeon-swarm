@@ -3,9 +3,9 @@
 
 use std::fmt::{Debug, Display};
 
-use super::{SEED_GROUPS, SeedGroup, SeedSheet, spell_group, spell_seed_group};
+use super::{SEED_GROUPS, SeedGroup, SeedSheet, spell_seed_group};
 use crate::test_probes::{english, implements};
-use crate::text::spoken::SpokenWords;
+use crate::text::spoken::{SpokenWords, spell_group};
 
 /// The English spoken words of the client.
 fn english_words() -> SpokenWords {

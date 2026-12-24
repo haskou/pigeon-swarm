@@ -14,16 +14,17 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use crate::port::chat::Findable;
 use crate::port::deletion::RemainsFault;
 use crate::port::devices::DeviceFingerprintText;
 use crate::port::first_run::{
     AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, FindFault,
-    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, Leftover, Lookup,
-    LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal,
-    NotRemoved, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
-    ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet,
-    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
-    UsernameText,
+    FirstRunBackend, GiveUp, GiveUpCause, GiveUpFault, GroupAsked, GroupCheck, HeldAccount,
+    IdOrigin, Leftover, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
+    NodeId, NodeRefusal, NotRemoved, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal,
+    PublishFailure, ReachedNode, RemovedBecause, RestoreEnd, RestoreFailure, RestoreNodeFault,
+    SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer,
+    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::port::notices::{
     AnswerFault, ChangePart, NoticesBackend, OwnAnswer, OwnChange, OwnChangeId, OwnChangeKind,
@@ -264,6 +265,10 @@ pub(crate) struct Script {
     pub(crate) find: Result<Lookup, FindFault>,
     /// The answer of `restore`.
     pub(crate) restore: Result<RestoreEnd, RestoreFailure>,
+    /// The answer of `ask_to_give_up`.
+    pub(crate) can_give_up: Result<RestoreEnd, RestoreFailure>,
+    /// The answer of `give_up`.
+    pub(crate) give_up: Result<RestoreEnd, GiveUpFault>,
 }
 
 impl Script {
@@ -303,7 +308,21 @@ impl Script {
             read_seed: Ok(account_number("0000 0000 0000 0000")),
             find: Ok(Lookup::Found),
             restore: Ok(RestoreEnd::Restored(Tier::PasswordOnly)),
+            can_give_up: Ok(RestoreEnd::CanGiveUp(GiveUp {
+                cause: GiveUpCause::Stuck,
+                contacts: 0,
+            })),
+            give_up: Ok(RestoreEnd::Removed(RemovedBecause::GivenUp)),
         }
+    }
+}
+
+impl Script {
+    /// The answer of a save of a node.
+    fn save(&self) -> Result<(), NodeRefusal> {
+        self.node_save
+            .as_ref()
+            .map_or(Ok(()), |refusal| Err(refusal.clone()))
     }
 }
 
@@ -348,7 +367,7 @@ pub(crate) enum Call {
     /// `publish_display_name` with the name.
     PublishDisplayName(String),
     /// `publish_username` with the name and the choice.
-    PublishUsername(String, Findability),
+    PublishUsername(String, Findable),
     /// `close_session`.
     CloseSession,
     /// `open_app`.
@@ -375,6 +394,10 @@ pub(crate) enum Call {
     FindAccount(String, LowerTierChoice),
     /// `restore`.
     Restore,
+    /// `ask_to_give_up` with the cause.
+    AskToGiveUp(GiveUpCause),
+    /// `give_up`, with the planted text of its password.
+    GiveUp(String),
     /// `discard_restore_seed`.
     DiscardRestoreSeed,
 }
@@ -487,10 +510,7 @@ impl NodeBackend for ScriptedBackend {
 
     fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
         self.record(Call::SaveNode(node.address().text().to_owned()));
-        self.answer(|script| match &script.node_save {
-            Some(refusal) => Err(refusal.clone()),
-            None => Ok(()),
-        })
+        self.answer(Script::save)
     }
 
     /// A read of the settings file asks no node and changes nothing, so it is
@@ -623,7 +643,7 @@ impl FirstRunBackend for ScriptedBackend {
     fn publish_username(
         &self,
         name: &UsernameText,
-        findable: Findability,
+        findable: Findable,
     ) -> PortFuture<Result<(), NamesFault>> {
         self.record(Call::PublishUsername(name.text().to_owned(), findable));
         self.answer(|script| script.username)
@@ -708,9 +728,35 @@ impl FirstRunBackend for ScriptedBackend {
         self.answer(|script| script.find)
     }
 
+    /// The look at the folder and the write are recorded as the two calls that do
+    /// the same apart, so a test sees which of the two happened.
+    fn save_node_of_a_restore(
+        &self,
+        node: &ReachedNode,
+    ) -> PortFuture<Result<(), RestoreNodeFault>> {
+        self.record(Call::ProfileStart);
+        let first = self.script.borrow_mut().first_starts.pop_front();
+        let start = first.unwrap_or(self.script.borrow().start);
+        if start != ProfileStart::Fresh {
+            return self.answer(|_| Err(RestoreNodeFault::Folder(start)));
+        }
+        self.record(Call::SaveNode(node.address().text().to_owned()));
+        self.answer(|script| script.save().map_err(RestoreNodeFault::Node))
+    }
+
     fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
         self.record(Call::Restore);
         self.answer(|script| script.restore.clone())
+    }
+
+    fn ask_to_give_up(&self, cause: GiveUpCause) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
+        self.record(Call::AskToGiveUp(cause));
+        self.answer(|script| script.can_give_up.clone())
+    }
+
+    fn give_up(&self, password: SecretText) -> PortFuture<Result<RestoreEnd, GiveUpFault>> {
+        self.record(Call::GiveUp(password.planted()));
+        self.answer(|script| script.give_up.clone())
     }
 
     fn discard_restore_seed(&self) -> PortFuture<()> {

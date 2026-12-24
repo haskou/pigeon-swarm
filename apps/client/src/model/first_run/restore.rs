@@ -19,7 +19,8 @@
 //! | `NoAccount` | the node has none for this seed | check the seed; choose another node |
 //! | `NodeProblem` | the node gave no answer about it | try again; choose another node; go back |
 //! | `Restoring` | "Yes, this is my account" | nothing: the backend ends it or says why not |
-//! | `Failed` | the restore did not end, with why and what is left | nothing left: type the seed again or go back; kept: finish it |
+//! | `Failed` | the restore did not end, with why and what is left; "Keep it" | nothing left: type the seed again or go back; kept: finish it, or give it up where it can never end |
+//! | `GiveUp` | the restore can never end, and its account was found again | keep it or delete it ([`give_up`]) |
 //! | `OpeningSession` | the account library said that the account is restored | nothing |
 //! | `SessionFailed` | the restored account did not open | try again |
 //! | `NewFolder` | "Restore" where the folder holds account data | go back; nothing starts here ([`new_folder`]) |
@@ -28,17 +29,21 @@
 //! it, and the accepted node is asked for the same account. A node that is not
 //! the one the person accepted is never asked.
 //!
-//! What follows "Yes, this is my account" is in [`attempt`].
+//! What follows "Yes, this is my account" is in [`attempt`], and the way out of
+//! a restore that can never be finished in [`give_up`].
 
 use super::{Effect, Next, NodeStep, Refusal, Session, Setup, Stage, Step, protect};
+use crate::model::removed::deletion::DeletionEvent;
 use crate::port::first_run::{
-    AccountNumber, FindFault, LeftBehind, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, SavedNode, SeedProblem, SessionFault,
+    AccountNumber, FindFault, GiveUpFault, LeftBehind, Lookup, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, SavedNode, SeedProblem, SessionFault,
 };
 
 pub mod attempt;
+pub mod give_up;
 pub mod new_folder;
 
+use give_up::GivingUp;
 use new_folder::CameFrom;
 
 /// The restore step.
@@ -84,6 +89,8 @@ pub enum Restore {
         /// What is left on this computer, read from the folder.
         left: LeftBehind,
     },
+    /// The restore in the folder can never be finished: the way out of it.
+    GiveUp(GivingUp),
     /// The account is restored; the backend opens it.
     OpeningSession,
     /// The account is restored and did not open.
@@ -168,13 +175,20 @@ pub enum RestoreEvent {
     BackToStartPressed,
     /// "Restore from seed", of a restore that may never end.
     NewFolderPressed,
+    /// A press on the way out of a restore that can never be finished: its offer,
+    /// its question or its end. The answer of the backend is
+    /// [`RestoreEvent::GaveUp`].
+    GiveUp(DeletionEvent),
+    /// The restore was given up, or not.
+    GaveUp(Result<RestoreEnd, GiveUpFault>),
 }
 
 impl RestoreEvent {
-    /// `true` for the submit of the seed form.
+    /// `true` for the submit of a form with a secret field: the seed, or the
+    /// password of the question.
     pub(super) const fn submits_the_form(&self) -> bool {
         match self {
-            Self::Submitted => true,
+            Self::Submitted | Self::GiveUp(DeletionEvent::Confirmed { .. }) => true,
             Self::RevealToggled
             | Self::SeedRead(_)
             | Self::Looked(_)
@@ -187,14 +201,20 @@ impl RestoreEvent {
             | Self::FinishPressed
             | Self::TypeAgainPressed
             | Self::BackToStartPressed
-            | Self::NewFolderPressed => false,
+            | Self::NewFolderPressed
+            | Self::GiveUp(_)
+            | Self::GaveUp(_) => false,
         }
     }
 
     /// `true` for a press of the person, `false` for an answer of the backend.
     const fn is_a_press(&self) -> bool {
         match self {
-            Self::SeedRead(_) | Self::Looked(_) | Self::Ended(_) | Self::SessionOpened(_) => false,
+            Self::SeedRead(_)
+            | Self::Looked(_)
+            | Self::Ended(_)
+            | Self::SessionOpened(_)
+            | Self::GaveUp(_) => false,
             Self::Submitted
             | Self::RevealToggled
             | Self::BackPressed
@@ -204,7 +224,8 @@ impl RestoreEvent {
             | Self::FinishPressed
             | Self::TypeAgainPressed
             | Self::BackToStartPressed
-            | Self::NewFolderPressed => true,
+            | Self::NewFolderPressed
+            | Self::GiveUp(_) => true,
         }
     }
 }
@@ -248,9 +269,12 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
         }
         Restore::Found { .. } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
-            RestoreEvent::ConfirmPressed => {
-                Ok(to(Restore::Restoring, session).then(Effect::Restore))
-            }
+            RestoreEvent::ConfirmPressed => Ok(match session.setup() {
+                Setup::GivingUp(cause) => give_up::checking(cause, session),
+                Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => {
+                    to(Restore::Restoring, session).then(Effect::Restore)
+                }
+            }),
             RestoreEvent::Submitted
             | RestoreEvent::RevealToggled
             | RestoreEvent::SeedRead(_)
@@ -262,7 +286,9 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
             | RestoreEvent::BackToStartPressed
-            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::NewFolderPressed
+            | RestoreEvent::GiveUp(_)
+            | RestoreEvent::GaveUp(_) => Err(Refusal::Unexpected),
         },
         Restore::NoAccount { number } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -278,7 +304,9 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
             | RestoreEvent::BackToStartPressed
-            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::NewFolderPressed
+            | RestoreEvent::GiveUp(_)
+            | RestoreEvent::GaveUp(_) => Err(Refusal::Unexpected),
         },
         Restore::NodeProblem { number, .. } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -294,9 +322,12 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
             | RestoreEvent::BackToStartPressed
-            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::NewFolderPressed
+            | RestoreEvent::GiveUp(_)
+            | RestoreEvent::GaveUp(_) => Err(Refusal::Unexpected),
         },
         Restore::NewFolder { from } => new_folder::on(from, session, &event),
+        Restore::GiveUp(state) => give_up::on(*state, session, event),
         Restore::Stopped { .. }
         | Restore::Restoring
         | Restore::Failed { .. }
@@ -319,6 +350,7 @@ fn on_form(form: &SeedForm, session: &Session, event: &RestoreEvent) -> Step {
         RestoreEvent::BackPressed => Ok(match session.setup() {
             Setup::NewAccount | Setup::Restore => protect::typed_again(session),
             Setup::StoppedRestore => Next::to(Stage::Node(NodeStep::for_session(session)), session),
+            Setup::GivingUp(cause) => give_up::kept(cause, session),
         }),
         RestoreEvent::SeedRead(_)
         | RestoreEvent::Looked(_)
@@ -330,7 +362,9 @@ fn on_form(form: &SeedForm, session: &Session, event: &RestoreEvent) -> Step {
         | RestoreEvent::FinishPressed
         | RestoreEvent::TypeAgainPressed
         | RestoreEvent::BackToStartPressed
-        | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
+        | RestoreEvent::NewFolderPressed
+        | RestoreEvent::GiveUp(_)
+        | RestoreEvent::GaveUp(_) => Err(Refusal::Unexpected),
     }
 }
 

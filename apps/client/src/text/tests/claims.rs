@@ -253,7 +253,7 @@ fn no_text_of_a_notice_makes_a_forbidden_claim() {
         .iter()
         .flat_map(|group| group.iter())
         .collect();
-    assert_eq!(own.len(), 46);
+    assert_eq!(own.len(), 54);
     // Its words are that the old account is NOT stopped.
     let allowed = notices::guide::OLD_TITLE.id();
     for &language in Language::ALL {
@@ -284,6 +284,102 @@ fn the_one_text_allowed_by_name_says_that_the_old_account_goes_on() {
     };
     assert_eq!(title(Language::DEFAULT), "Your old account is not stopped");
     assert_eq!(title(Language::SPANISH), "Tu cuenta anterior sigue activa");
+}
+
+/// Parts of a sentence about things that the app does not have or that no guide
+/// can promise: a history stored outside the devices, a button or a step that
+/// makes the account, communities, nodes and networks that a person runs, the
+/// removal of a device, and a seed typed into the guide.
+const NO_GUIDE_SAYS: [&str; 18] = [
+    "and its history",
+    "choosing a node",
+    "your communities",
+    "invite",
+    "reclaim",
+    "administrator",
+    "home node",
+    "remove any device",
+    "type your",
+    "enter your",
+    "y su historial",
+    "elegir un nodo",
+    "tus comunidades",
+    "invitación",
+    "administra",
+    "quita cualquier dispositivo",
+    "escribe tu",
+    "introduce tu",
+];
+
+/// The parts of [`NO_GUIDE_SAYS`] that `text` holds.
+fn not_true_in(text: &str) -> Vec<&'static str> {
+    let text = text.to_lowercase();
+    NO_GUIDE_SAYS
+        .into_iter()
+        .filter(|claim| text.contains(claim))
+        .collect()
+}
+
+#[test]
+fn the_guide_for_an_exposed_seed_says_only_what_the_app_can_do() {
+    for &language in Language::ALL {
+        for key in notices::guide::ALL {
+            let words = words_of(language, key.id);
+            assert_eq!(
+                not_true_in(&words),
+                Vec::<&str>::new(),
+                "{}: {words}",
+                key.id
+            );
+        }
+    }
+    // The control: each part is found.
+    for claim in NO_GUIDE_SAYS {
+        let planted = format!("The guide says: {claim}.");
+        assert!(not_true_in(&planted).contains(&claim), "{claim}");
+    }
+}
+
+#[test]
+fn the_guide_names_the_way_to_a_new_account_and_what_the_seed_still_allows() {
+    let guide = [
+        (
+            Language::ENGLISH,
+            [
+                "Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new \
+                 folder, choose “Create a new account” and write down the new seed. Do not \
+                 restore or link your old account: that would use the same seed again.",
+                "Whoever has the seed can still use your old account and message your contacts as \
+                 you.",
+                "Tell your contacts outside Pigeon Swarm, give them your new contact card and \
+                 compare the safety number with each one.",
+            ],
+        ),
+        (
+            Language::SPANISH,
+            [
+                "Cierra Pigeon Swarm. Ábrelo de nuevo con --profile-dir y la ruta completa de una \
+                 carpeta nueva, elige «Crear una cuenta nueva» y apunta la semilla nueva. No \
+                 restaures ni vincules tu cuenta anterior: usarías otra vez la misma semilla.",
+                "Quien tenga la semilla todavía puede usar tu cuenta anterior y escribir a tus \
+                 contactos en tu nombre.",
+                "Avisa a tus contactos fuera de Pigeon Swarm, dales tu nueva tarjeta de contacto y \
+                 compara el número de seguridad con cada uno.",
+            ],
+        ),
+    ];
+    for (language, sentences) in guide {
+        let texts = english().in_language(language);
+        let keys = [
+            notices::guide::HOW_TEXT,
+            notices::guide::OLD_TEXT,
+            notices::guide::CHECK_TEXT,
+        ];
+        for (key, sentence) in keys.into_iter().zip(sentences) {
+            let text = texts.plain(key).to_string();
+            assert!(text.starts_with(sentence), "{text}");
+        }
+    }
 }
 
 #[test]

@@ -18,13 +18,12 @@
 //! field is off and "Unlock" stays in place, announced as unavailable and
 //! described by the sentence that says why it takes a moment.
 //!
-//! The banner of a key protected by the password alone is drawn by the root
-//! of the flow, at the top of the window and outside this card.
+//! The banner of the protection is drawn by the root of the flow, at the top of the window and outside this card.
 
 use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
-use super::{Act, Flow, NoticeBox, Unbuilt, another_store, device_state, forms};
+use super::{Act, Flow, another_store, device_state, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
@@ -32,8 +31,8 @@ use crate::components::field::FieldState;
 use crate::components::gate::{Align, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
-use crate::components::marker::MarkerKind;
-use crate::components::note::{Note, NoteKind};
+use crate::components::marker::{MarkerKind, Unbuilt};
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, ready, unlock as notices};
@@ -140,24 +139,13 @@ const fn another_store_answered(state: UnlockState) -> bool {
 /// by". Drawn only for a level the key file or the opened account named,
 /// never from a guess.
 pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<IconName>) {
-    match tier {
-        Tier::Hardware => (
-            ChipKind::Ok,
-            words.plain(protect_key::LEVEL_HARDWARE),
-            Some(IconName::Lock),
-        ),
-        Tier::SystemLogin => (
-            ChipKind::Line,
-            words.plain(ready::tier(tier)),
-            Some(IconName::Lock),
-        ),
-        Tier::PasswordOnly => (
-            ChipKind::Warn,
-            words.plain(ready::tier(tier)),
-            Some(IconName::Alert),
-        ),
-        Tier::Unrecognised => (ChipKind::Line, words.plain(ready::tier(tier)), None),
-    }
+    let (label, icon) = match tier {
+        Tier::Hardware => (protect_key::LEVEL_HARDWARE, IconName::Lock),
+        Tier::SystemLogin => (ready::tier(tier), IconName::Lock),
+        Tier::PasswordOnly | Tier::Unrecognised => (ready::tier(tier), IconName::Alert),
+    };
+    let kind = ChipKind::of(strings::level_tone(Some(tier)));
+    (kind, words.plain(label), Some(icon))
 }
 
 /// What the gate says after a lock: that the account is closed on this device,
@@ -457,7 +445,7 @@ fn fault_controls(state: UnlockState) -> Element {
                     kind: ButtonKind::Neutral,
                     label: words.plain(key::CLOSE_APP_LABEL),
                     wide: true,
-                    marker: Some(CLOSE_MARKER),
+                    marker: CLOSE_MARKER,
                 }
                 Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
             }
@@ -485,7 +473,7 @@ fn fault_controls(state: UnlockState) -> Element {
                     kind: ButtonKind::Neutral,
                     label: words.plain(key::LINK),
                     wide: true,
-                    marker: Some(LINK_MARKER),
+                    marker: LINK_MARKER,
                 }
                 Unbuilt { part: strings::LINK_DEVICE, anchor: LINK_MARKER }
             }
@@ -536,7 +524,7 @@ fn PasswordForm(
         FieldState::Ready
     };
     let help = refused.then(|| words.plain(key::WRONG_PASSWORD));
-    let unavailable = busy.then_some(UNLOCKING_BODY_ID);
+    let unavailable = busy.then(|| UNLOCKING_BODY_ID.to_owned());
     rsx! {
         // One keyed item: a new generation replaces the form, so its field
         // comes back empty.
@@ -560,7 +548,7 @@ fn PasswordForm(
                     kind: ButtonKind::Primary,
                     label: words.plain(if anyway { key::ANYWAY_LABEL } else { key::UNLOCK }),
                     wide: true,
-                    marker: unavailable,
+                    marker: unavailable.clone(),
                 }
             }
         }

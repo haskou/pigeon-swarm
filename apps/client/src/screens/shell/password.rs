@@ -20,19 +20,17 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateText};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{Note, NoteKind, NoteLine};
+use crate::components::note::{Note, NoteKind, NoteLine, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::protect::character;
 use crate::model::shell::strings::password::{CLOSED, Said, UNSURE, again, not_done};
 use crate::model::shell::{ChangeState, NotDone, PasswordField, Revealed};
-use crate::screens::first_run::NoticeBox;
 use crate::screens::first_run::forms::{CURRENT_PASSWORD, PASSWORD, PASSWORD_REPEAT};
 use crate::screens::notices::PasswordNews;
-use crate::screens::notices::guide::GuidePart;
+use crate::screens::notices::guide::GuideParts;
 use crate::text::common::words as common;
 use crate::text::first_run::{names, protect as protect_key, unlock as unlock_key};
-use crate::text::notices::guide;
 use crate::text::password::{busy, compromised, end, form as key};
 use crate::text::{Key, Message, NoArgs, Texts};
 
@@ -344,11 +342,6 @@ pub fn UnsureNotice(change: ChangeState) -> Element {
 #[component]
 pub fn CompromisedView(change: ChangeState) -> Element {
     let words = texts();
-    let part = |title, text| {
-        rsx! {
-            GuidePart { title: words.plain(title), text: words.plain(text) }
-        }
-    };
     rsx! {
         div { class: "paper-check",
             UnsureNotice { change }
@@ -357,9 +350,7 @@ pub fn CompromisedView(change: ChangeState) -> Element {
                 GateText { text: words.plain(text) }
             }
             div { class: "below-form paper-check",
-                {part(guide::NEW_TITLE, guide::NEW_TEXT)}
-                {part(guide::HOW_TITLE, guide::HOW_TEXT)}
-                {part(guide::OLD_TITLE, guide::OLD_TEXT)}
+                GuideParts {}
             }
             Footer {
                 start: rsx! {

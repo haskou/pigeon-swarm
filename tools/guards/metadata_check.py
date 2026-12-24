@@ -95,7 +95,7 @@ VENDORED_PACKAGES = [{"name": "dioxus-desktop", "version": "0.7.10", "directory"
 749f834ed7855783b535f71913cb4b75975ffbf231bf7252e473e8b404017211  .cargo_vcs_info.json
 a53fcdd65ad27b54d3910718d22c86986e817946268a791b73fc5329262558ab  Cargo.toml
 1799e4c31de6d7d3432dfca396bf96baefbe3338f7b731a7564b93433cf9a1d9  Cargo.toml.orig
-5096ec113c836fb2be0f5bed7783eac41ce9256345cafb6f67902a0de858912a  PIGEON-PATCH.md
+73cea1542f5a84474d831f147ae7d74f56b6c5e34b6df155fc58e8bebe177959  PIGEON-PATCH.md
 f58eb72f2371c8edd947cb7d1037a777cb427d16048330afb2153aa0bb8afd24  README.md
 3ae8ec6a985219643ac26b436231addd344f25b66deb4970ca3d0a5edcba736d  headless_tests/eval.rs
 125ac09fc456b7cd77f15a8efcc3996dd7a43df68e0ccfc97e19e5038d694a3d  headless_tests/events.rs
@@ -134,7 +134,7 @@ ad288d9ef1f0d633115ad70cb6681227084a4bae178cd0d6ff7c90ea7f15a63a  src/mobile.rs
 4a1469ca352c98d138c787e695b83db48d37c89f79149e2cc582ba247b6fd9f0  src/webkit_env.rs
 9a3db0ba6348230e4f3156b78e794ec3da848e979f58493adec7ae39b5deb9a1  src/webkit_features.rs
 b9b6a48e7c4b9ffbef2b22b63ae5e6be81e0fd3dc0a676363793a8de97788178  src/webkit_sandbox.rs
-f1a8cb614be58c0b69cf7ecf59af602a606ac0229302c1becd8e5e37bdfbcedf  src/webview.rs
+a0b71e0c1426a7397e39240033cd4d7a4f5897a3811f64a72062d977bfbacee4  src/webview.rs
 428b758712399b5ad467837b6a70e83d7c91cb1ca866e952d01632c6edd6a959  src/wiping_alloc.rs
 26eb92af35461c63d468b40286c5037be7e18d25cc42b6d976644048a241d6e6  tsconfig.json"""},
                      {"name": "dioxus-interpreter-js", "version": "0.7.10", "directory": "vendor/dioxus-interpreter-js", "files": """

@@ -10,26 +10,23 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::{Flow, NoticeBox, Unbuilt, forms};
+use super::{Flow, forms};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::marker::Unbuilt;
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::radio::RadioCard;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::names::{self as notices, Placed};
 use crate::model::first_run::strings::{self, SetupStep};
 use crate::model::first_run::{Names, NamesPhase};
-use crate::port::first_run::{Findability, NamesFault};
+use crate::port::chat::Findable;
+use crate::screens::shell::parts::PersonNote;
 use crate::text::first_run::{names as key, steps};
+use crate::text::username::rules;
 use crate::text::{Message, UserText};
-
-/// The three choices, in the order of the design.
-const CHOICES: [Findability; 3] = [
-    Findability::NotPublished,
-    Findability::FullUsernameOnly,
-    Findability::ByName,
-];
 
 /// The state of a field of the form: off while the backend publishes, in its
 /// error state when the last submit left a sentence under it.
@@ -40,6 +37,30 @@ const fn field_state(busy: bool, refused: bool) -> FieldState {
         FieldState::Error
     } else {
         FieldState::Ready
+    }
+}
+
+/// The notice over the fields that says why the last submit did not finish, when
+/// `fault` has its place there. `username` is the one that was typed.
+#[component]
+fn FaultNote(fault: Option<Placed>, username: String) -> Element {
+    let words = texts();
+    match fault {
+        Some(Placed::Note(notice)) => rsx! {
+            NoticeBox { notice }
+        },
+        Some(Placed::TooSoon(hours)) => rsx! {
+            Note {
+                kind: NoteKind::Warn,
+                title: words.plain(rules::TOO_SOON_TITLE),
+                text: words.words(rules::TOO_SOON_TEXT, &hours),
+            }
+        },
+        Some(Placed::Named(notice)) => rsx! {
+            PersonNote { notice, name: UserText::new(username) }
+        },
+        // Under the field.
+        Some(Placed::DisplayNameHelp(_) | Placed::UsernameHelp(_)) | None => rsx! {},
     }
 }
 
@@ -55,15 +76,15 @@ pub fn NamesView(state: Names) -> Element {
         NamesPhase::Editing { fault, last } => (fault, last, false),
         NamesPhase::Publishing { entry, .. } => (None, Some(entry), true),
     };
-    let (note, name_refused, username_refused) = match fault.map(notices::fault) {
-        Some(Placed::Note(note)) => (Some(note), None, None),
-        Some(Placed::DisplayNameHelp(help)) => (None, Some(help), None),
-        Some(Placed::UsernameHelp(help)) => (None, None, Some(help)),
-        None => (None, None, None),
+    let fault = fault.map(notices::fault);
+    let (name_refused, username_refused) = match fault {
+        Some(Placed::DisplayNameHelp(help)) => (Some(help), None),
+        Some(Placed::UsernameHelp(help)) => (None, Some(help)),
+        Some(Placed::Note(_) | Placed::TooSoon(_) | Placed::Named(_)) | None => (None, None),
     };
     let chosen = last
         .as_ref()
-        .map_or(Findability::NotPublished, |entry| entry.findable);
+        .map_or(Findable::NotPublished, |entry| entry.findable);
     let display_name = last
         .as_ref()
         .map(|entry| entry.display_name.text().to_owned());
@@ -75,14 +96,7 @@ pub fn NamesView(state: Names) -> Element {
                 GateTitle { text: words.plain(key::TITLE) }
                 GateText { text: words.plain(key::BODY) }
             }
-            if let Some(notice) = note {
-                NoticeBox { notice }
-            }
-            if fault == Some(NamesFault::UsernameNotPublished) {
-                // Not built yet: say why the username was not published, with
-                // one text for each reason.
-                Unbuilt { part: strings::USERNAME_REFUSALS }
-            }
+            FaultNote { fault, username: username.clone().unwrap_or_default() }
             form {
                 id: Control::NamesDone.form(),
                 class: "stack",
@@ -114,7 +128,7 @@ pub fn NamesView(state: Names) -> Element {
                 div { class: "find",
                     p { class: "find-title", "{words.plain(key::FIND_TITLE)}" }
                     p { class: "find-text", "{words.plain(key::FIND_TEXT)}" }
-                    for findable in CHOICES {
+                    for findable in forms::FINDABLE_CHOICES {
                         RadioCard {
                             name: forms::FINDABLE,
                             value: forms::findable_value(findable),

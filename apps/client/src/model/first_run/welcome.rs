@@ -236,7 +236,7 @@ fn on_existing(state: Existing, session: &Session, event: ExistingEvent) -> Step
 /// The step after the backend looked at the profile folder for a restore. A
 /// folder that takes a new account takes a restore, also with the leftover of a
 /// stopped creation in it. In any other the restore needs a folder of its own.
-fn after_look(start: ProfileStart, session: &Session) -> Next {
+pub(super) fn after_look(start: ProfileStart, session: &Session) -> Next {
     match start {
         ProfileStart::Fresh => to_the_node(session),
         ProfileStart::ProfileExists { .. }

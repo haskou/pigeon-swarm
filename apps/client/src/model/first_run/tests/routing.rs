@@ -10,18 +10,20 @@ use std::mem::discriminant;
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
 use crate::model::first_run::{
     CameFrom, CheckEvent, CheckNotes, Event, Existing, ExistingEvent, Finishing, FinishingEvent,
-    FirstRun, FolderEvent, FolderPage, MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase,
-    NamesProgress, NodeCopyEvent, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep,
-    Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent,
-    ReadyFor, ReadyPhase, Refusal, Restore, RestoreEvent, RevealField, SeedForm, SeedGate,
-    SeedGateEvent, SeedShown, SeedShownEvent, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
-    WelcomeEvent,
+    FirstRun, FolderEvent, FolderPage, GivingUp, MismatchEvent, MismatchStep, Names, NamesEvent,
+    NamesPhase, NamesProgress, NodeCopyEvent, NodeEvent, NodeFor, NodeForm, NodeFormEvent,
+    NodePhase, NodeStep, Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice,
+    Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Restore, RestoreEvent, RevealField, SeedForm,
+    SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage, Unlock, UnlockEvent, UnlockState,
+    Welcome, WelcomeEvent,
 };
+use crate::model::removed::DeletionEvent;
 use crate::model::shell::Op;
+use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
-    AccountNode, AfterPublish, CreateFault, FindFault, Findability, GroupCheck, HeldAccount,
+    AccountNode, AfterPublish, CreateFault, FindFault, GiveUpFault, GroupCheck, HeldAccount,
     LeftBehind, Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal,
     OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
     RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault,
@@ -162,7 +164,7 @@ fn seed_stages() -> Vec<Stage> {
 /// The stages after a matched group.
 fn late_stages() -> Vec<Stage> {
     let fault = CreateFault::KeyStoreTemporary;
-    let entry = || names_entry("Sam Rivera", "sam", Findability::ByName);
+    let entry = || names_entry("Sam Rivera", "sam", Findable::ByName);
     let publishing = |progress| {
         Stage::Names(Names {
             phase: NamesPhase::Publishing {
@@ -438,7 +440,22 @@ fn restore_stages() -> Vec<Stage> {
         }),
         Stage::Restore(Restore::OpeningSession),
         Stage::Restore(Restore::SessionFailed(SessionFault::Unclassified)),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::Stuck,
+            left: LeftBehind::Kept,
+        }),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::DeviceRemoved,
+            left: LeftBehind::Kept,
+        }),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::RemovalNotShown,
+            left: LeftBehind::Kept,
+        }),
     ]
+    .into_iter()
+    .chain(super::give_up::every_state().map(|state| Stage::Restore(Restore::GiveUp(state))))
+    .collect()
 }
 
 /// The events of the restore.
@@ -464,6 +481,18 @@ fn restore_events() -> Vec<Event> {
         RestoreEvent::TypeAgainPressed,
         RestoreEvent::BackToStartPressed,
         RestoreEvent::NewFolderPressed,
+        RestoreEvent::Ended(Ok(RestoreEnd::CanGiveUp(super::give_up::REMOVED))),
+        RestoreEvent::GiveUp(DeletionEvent::OfferPressed),
+        RestoreEvent::GiveUp(DeletionEvent::WaitOver),
+        RestoreEvent::GiveUp(DeletionEvent::KeepPressed),
+        RestoreEvent::GiveUp(DeletionEvent::RevealPressed),
+        RestoreEvent::GiveUp(DeletionEvent::Confirmed { typed: false }),
+        RestoreEvent::GiveUp(DeletionEvent::Confirmed { typed: true }),
+        RestoreEvent::GiveUp(DeletionEvent::ContinuePressed),
+        RestoreEvent::GiveUp(DeletionEvent::AgainPressed),
+        RestoreEvent::GiveUp(DeletionEvent::ClosePressed),
+        RestoreEvent::GaveUp(Ok(RestoreEnd::Removed(RemovedBecause::Deleted))),
+        RestoreEvent::GaveUp(Err(GiveUpFault::Failed(RestoreFailure::UNKNOWN))),
     ]
     .map(Event::Restore)
     .into()
@@ -495,6 +524,9 @@ fn early_events() -> Vec<Event> {
         Event::Existing(ExistingEvent::RestorePressed),
         Event::Existing(ExistingEvent::FolderChecked(ProfileStart::Fresh)),
         Event::Node(NodeEvent::BackPressed),
+        Event::Node(NodeEvent::FolderTaken(ProfileStart::ProfileExists {
+            tier: None,
+        })),
         Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(typed()))),
         Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Ok(reached_node(
             OTHER_NODE,
@@ -587,7 +619,7 @@ fn seed_events() -> Vec<Event> {
 
 /// The events of the stages after a matched group.
 fn late_events() -> Vec<Event> {
-    let entry = || names_entry("Sam Rivera", "sam", Findability::ByName);
+    let entry = || names_entry("Sam Rivera", "sam", Findable::ByName);
     let mut all: Vec<Event> = [
         FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly)),
         FinishingEvent::ProfileCreated(Err(CreateFault::KeyStoreTemporary)),
@@ -628,11 +660,12 @@ fn late_events() -> Vec<Event> {
     .into();
     all.extend(
         [
-            NamesEvent::Submitted(entry()),
+            NamesEvent::Submitted(Some(entry())),
+            NamesEvent::Submitted(None),
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
             NamesEvent::UsernamePublished(Ok(())),
-            NamesEvent::UsernamePublished(Err(NamesFault::Refused)),
+            NamesEvent::UsernamePublished(Err(NamesFault::Unclassified)),
         ]
         .map(Event::Names),
     );
@@ -821,6 +854,26 @@ fn what_a_stopped_deletion_left_goes_only_by_the_answer_to_its_question() {
 }
 
 #[test]
+fn a_restore_is_given_up_only_by_the_answer_to_its_question() {
+    let mut seen = 0;
+    for trial in trials() {
+        if trial.outcome == Outcome::Moved(crate::model::first_run::Effect::GiveUp) {
+            let Stage::Restore(Restore::GiveUp(GivingUp::Asking { question, .. })) =
+                trial.before.stage()
+            else {
+                panic!("{:?}", trial.before.stage());
+            };
+            assert!(!question.waiting);
+            let press = DeletionEvent::Confirmed { typed: true };
+            assert_eq!(trial.event, Event::Restore(RestoreEvent::GiveUp(press)));
+            seen += 1;
+        }
+    }
+    // One question for each cause, and one after a password that was refused.
+    assert_eq!(seen, 3);
+}
+
+#[test]
 fn no_event_starts_the_creation_but_a_matched_group() {
     let matched = Event::Check(CheckEvent::Checked(Ok(GroupCheck::Matched)));
     for trial in trials() {
@@ -878,6 +931,12 @@ fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
         Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
         Event::Unlock(UnlockEvent::Submitted),
         Event::Restore(RestoreEvent::Submitted),
+        Event::Restore(RestoreEvent::GiveUp(DeletionEvent::Confirmed {
+            typed: true,
+        })),
+        Event::Restore(RestoreEvent::GiveUp(DeletionEvent::Confirmed {
+            typed: false,
+        })),
     ];
     let mut seen = 0;
     for trial in trials() {
@@ -898,7 +957,9 @@ fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
             Event::Protect(ProtectEvent::Submitted(_))
                 | Event::Check(CheckEvent::Submitted(_))
                 | Event::Unlock(UnlockEvent::Submitted)
-                | Event::Restore(RestoreEvent::Submitted)
+                | Event::Restore(
+                    RestoreEvent::Submitted | RestoreEvent::GiveUp(DeletionEvent::Confirmed { .. })
+                )
         );
         let changed = discriminant(trial.before.stage()) != discriminant(trial.after.stage());
         let replaced = trial.after.forms() != trial.before.forms();

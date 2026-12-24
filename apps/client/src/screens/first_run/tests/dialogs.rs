@@ -6,7 +6,7 @@ use dioxus::core::{AttributeValue, ElementId, Mutation};
 use dioxus::html::input_data::keyboard_types::Key;
 
 use super::{Run, check, every_state, gate, with_node};
-use crate::model::first_run::{MismatchStep, SeedGate, SeedShown, Stage};
+use crate::model::first_run::{GivingUp, MismatchStep, Restore, SeedGate, SeedShown, Stage};
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{asking_in_dialog, key_press};
 
@@ -31,6 +31,11 @@ fn each_dialog_of_the_flow_asks_for_the_focus_on_its_safe_action_only() {
         if !super::super::dialog_open(&stage) {
             continue;
         }
+        // The answers of a question that opened this moment wait for a while.
+        let waits = matches!(
+            &stage,
+            Stage::Restore(Restore::GiveUp(GivingUp::Asking { question, .. })) if question.waiting
+        );
         let html = Run::at(stage, session).html();
         // A screen with the Escape scope asks for the focus on its wrapper
         // before the dialog; the count is of the dialog and what follows it.
@@ -41,7 +46,7 @@ fn each_dialog_of_the_flow_asks_for_the_focus_on_its_safe_action_only() {
             "{name}: {html}"
         );
         let (asking, closes) = asking_in_dialog(&html);
-        assert!(closes, "{name}: {asking}");
+        assert_eq!(closes, !waits, "{name}: {asking}");
         seen += 1;
     }
     assert!(seen >= 5, "the walk met only {seen} dialogs");

@@ -59,6 +59,8 @@ pub(super) fn on(from: &CameFrom, session: &Session, event: &RestoreEvent) -> St
         | RestoreEvent::FinishPressed
         | RestoreEvent::TypeAgainPressed
         | RestoreEvent::BackToStartPressed
-        | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
+        | RestoreEvent::NewFolderPressed
+        | RestoreEvent::GiveUp(_)
+        | RestoreEvent::GaveUp(_) => Err(Refusal::Unexpected),
     }
 }

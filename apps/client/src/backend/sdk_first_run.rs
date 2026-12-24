@@ -46,14 +46,15 @@ use super::pasted_seed;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
 use super::worker::{Command, Outlets, Reach, Worker};
 use crate::model::settings::Settings;
+use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::first_run::{
-    AccountNumber, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupAsked,
-    GroupCheck, Leftover, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
-    NodeRefusal, NotRemoved, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal,
-    PublishFailure, ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem,
-    SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
-    UsernameText,
+    AccountNumber, CreateFault, DisplayName, FindFault, FirstRunBackend, GiveUpCause, GiveUpFault,
+    GroupAsked, GroupCheck, Leftover, Lookup, LowerTierChoice, NamesFault, NodeAddress,
+    NodeBackend, NodeEntry, NodeRefusal, NotRemoved, OpenAppFault, PortFuture, ProfileStart,
+    ProtectRefusal, PublishFailure, ReachedNode, RestoreEnd, RestoreFailure, RestoreNodeFault,
+    SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer,
+    UnlockFault, UnlockPolicy, UsernameText,
 };
 use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
 use crate::port::pasted_seed::PastedCopy;
@@ -574,7 +575,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
     fn publish_username(
         &self,
         name: &UsernameText,
-        findable: Findability,
+        findable: Findable,
     ) -> PortFuture<Result<(), NamesFault>> {
         let name = name.text().to_owned();
         self.ask(
@@ -679,8 +680,33 @@ impl FirstRunBackend for SdkFirstRunBackend {
         )
     }
 
+    fn save_node_of_a_restore(
+        &self,
+        node: &ReachedNode,
+    ) -> PortFuture<Result<(), RestoreNodeFault>> {
+        let node = node.clone();
+        self.ask(
+            |reply| Command::SaveNodeOfARestore { node, reply },
+            Err(RestoreNodeFault::Node(NodeRefusal::NotSaved)),
+        )
+    }
+
     fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
         self.ask(Command::Restore, Err(RestoreFailure::UNKNOWN))
+    }
+
+    fn ask_to_give_up(&self, cause: GiveUpCause) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
+        self.ask(
+            |reply| Command::AskToGiveUp { cause, reply },
+            Err(RestoreFailure::UNKNOWN),
+        )
+    }
+
+    fn give_up(&self, password: SecretText) -> PortFuture<Result<RestoreEnd, GiveUpFault>> {
+        self.ask(
+            |reply| Command::GiveUp { password, reply },
+            Err(GiveUpFault::Failed(RestoreFailure::UNKNOWN)),
+        )
     }
 
     fn discard_restore_seed(&self) -> PortFuture<()> {

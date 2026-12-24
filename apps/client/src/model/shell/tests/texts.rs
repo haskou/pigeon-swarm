@@ -6,7 +6,7 @@ use crate::model::first_run::strings::{Notice, Tone};
 use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::{self, NOT_BUILT};
-use crate::port::chat::{LinkState, StartFault};
+use crate::port::chat::{Findable, LinkState, StartFault};
 use crate::test_probes::english;
 use crate::text::first_run::names;
 use crate::text::history::settings;
@@ -73,6 +73,10 @@ fn every_state_of_the_link_has_its_status() {
     assert_eq!(say(strings::status(Link::Opening)), "Connecting…");
     for (state, text) in [
         (LinkState::Connected, "Connected"),
+        (
+            LinkState::Partly,
+            "Connected, but some messages cannot arrive now",
+        ),
         (LinkState::Unreachable, "Cannot reach your node"),
         (
             LinkState::DeviceRemoved,
@@ -234,6 +238,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
     let cards = [
         CardFault::NotOpen,
         CardFault::Unreachable,
+        CardFault::KeysNotConfirmed,
         CardFault::Refused,
         CardFault::Closed,
         CardFault::Unclassified,
@@ -341,7 +346,7 @@ fn the_card_refusals_are_the_words_of_the_design() {
     // Not in the design, which ends "ask for their link": links are not built.
     assert_eq!(
         say(add_keys::NOT_FOUND),
-        "No one has this username. Check the spelling, or ask for their contact card."
+        "Nobody was found with this username. Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card."
     );
     assert_eq!(
         say(add_keys::CARD_HELP),
@@ -383,8 +388,9 @@ fn every_refusal_of_a_comparison_has_its_own_words() {
 
 #[test]
 fn a_trust_chip_says_verified_only_for_a_verified_contact() {
-    use crate::model::shell::strings::trust::{self, ChipTone};
+    use crate::model::shell::strings::trust;
     use crate::port::chat::Trust;
+    use crate::text::look::ChipTone;
     for state in [
         Trust::Verified,
         Trust::NotVerified,
@@ -394,7 +400,7 @@ fn a_trust_chip_says_verified_only_for_a_verified_contact() {
         let (tone, label) = trust::chip(state);
         let (_, verdict) = trust::verdict(state);
         assert_eq!(state == Trust::Verified, say(label) == "Verified");
-        assert_eq!(state == Trust::Verified, tone == ChipTone::Ok);
+        assert_eq!(state == Trust::Verified, tone == ChipTone::Good);
         assert_eq!(
             state == Trust::Verified,
             say(verdict).starts_with("Verified")
@@ -588,18 +594,18 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
     use crate::model::first_run::strings::names;
     use crate::model::shell::strings::add;
     use crate::port::chat::AddFault;
-    use crate::port::first_run::Findability;
+
     use crate::text::first_run as keys;
     // The built ways to add someone are a search by username or by full
     // username and the contact card: no invite link, and no QR code to scan.
     assert_eq!(
-        names::find_text(Findability::NotPublished).map(say),
+        names::find_text(Findable::NotPublished).map(say),
         Some("People can still add you with your contact card.".to_owned())
     );
     for findable in [
-        Findability::NotPublished,
-        Findability::FullUsernameOnly,
-        Findability::ByName,
+        Findable::NotPublished,
+        Findable::FullUsernameOnly,
+        Findable::ByName,
     ] {
         let words = format!(
             "{} {}",
@@ -612,7 +618,7 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
     assert!(!help.contains("QR"), "{help}");
     assert_eq!(
         say(add_keys::NOT_FOUND),
-        "No one has this username. Check the spelling, or ask for their contact card."
+        "Nobody was found with this username. Check the spelling. Some people can only be found by their full username, the one with a #. You can also ask for their contact card."
     );
     assert_eq!(
         say(add::add_fault(AddFault::RecordsDidNotCheck).text),

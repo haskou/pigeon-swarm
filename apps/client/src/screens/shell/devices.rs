@@ -19,11 +19,13 @@ use dioxus::prelude::*;
 
 use super::Fixed;
 use super::handlers::ShellControl;
-use super::nodes::chip_kind;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::IconName;
+use crate::components::marker::Unbuilt;
+use crate::components::note::NoticeBox;
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::model::shell::DevicesPage;
 use crate::model::shell::devices::{RemoveOffer, protection_of, remove_offer};
@@ -33,14 +35,17 @@ use crate::model::shell::strings::account::{
 use crate::model::shell::strings::{LINK_DEVICE, REMOVE_DEVICE};
 use crate::port::devices::DeviceRow;
 use crate::port::first_run::Tier;
-use crate::screens::first_run::ready::spoken;
-use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::common::words as common;
 use crate::text::shell::devices as key;
 use crate::text::spoken::SpokenWords;
 
 /// The id of the marker of "Link a device".
 const LINK_MARKER: &str = "shell-devices-link-marker";
+
+/// The id of the marker of "Remove" in the row `place` of the list.
+fn remove_marker(place: usize) -> String {
+    format!("shell-devices-remove-marker-{place}")
+}
 
 /// The page, in the state `devices`, on a device protected at `tier`.
 #[component]
@@ -87,8 +92,8 @@ pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
             DevicesPage::Loaded { rows, .. } => rsx! {
                 section { class: "settings-card",
                     ul { class: "device-list",
-                        for row in rows {
-                            DeviceItem { row, tier }
+                        for (place, row) in rows.into_iter().enumerate() {
+                            DeviceItem { row, place, tier }
                         }
                     }
                 }
@@ -98,9 +103,10 @@ pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
     }
 }
 
-/// One device: its fingerprint, its chips and what can be done with it.
+/// One device, in the row `place` of the list: its fingerprint, its chips and
+/// what can be done with it.
 #[component]
-fn DeviceItem(row: DeviceRow, tier: Option<Tier>) -> Element {
+fn DeviceItem(row: DeviceRow, place: usize, tier: Option<Tier>) -> Element {
     let words = texts();
     let spoken_words = SpokenWords::of(&words);
     let text = row.fingerprint.text();
@@ -122,10 +128,10 @@ fn DeviceItem(row: DeviceRow, tier: Option<Tier>) -> Element {
                         Chip { kind: ChipKind::Info, label: words.plain(key::THIS_DEVICE) }
                     }
                     if let Some((tone, label)) = protection {
-                        Chip { kind: chip_kind(tone), label: words.plain(label) }
+                        Chip { kind: ChipKind::of(tone), label: words.plain(label) }
                     }
                     if let Some((tone, label)) = state {
-                        Chip { kind: chip_kind(tone), label: words.plain(label) }
+                        Chip { kind: ChipKind::of(tone), label: words.plain(label) }
                     }
                 }
             }
@@ -133,11 +139,12 @@ fn DeviceItem(row: DeviceRow, tier: Option<Tier>) -> Element {
                 RemoveOffer::Remove => rsx! {
                     div { class: "device-actions",
                         // Not built yet: remove a device.
-                        Unbuilt { part: REMOVE_DEVICE }
+                        Unbuilt { part: REMOVE_DEVICE, anchor: remove_marker(place) }
                         ActionButton {
                             form: ShellControl::RemoveDevice.form().unwrap_or_default(),
                             kind: ButtonKind::Neutral,
                             label: words.plain(key::REMOVE),
+                            marker: remove_marker(place),
                         }
                     }
                 },

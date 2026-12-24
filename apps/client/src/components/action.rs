@@ -50,7 +50,7 @@ pub fn ActionButton(
     #[props(default)] busy: bool,
     #[props(default)] wide: bool,
     #[props(default)] autofocus: bool,
-    #[props(default)] marker: Option<&'static str>,
+    #[props(default)] marker: Option<String>,
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
     #[props(default)] spoken: Option<Message>,

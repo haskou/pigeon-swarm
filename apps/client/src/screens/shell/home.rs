@@ -11,11 +11,11 @@ use crate::components::button::ButtonKind;
 use crate::components::dialog::Opener;
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::shell::account::none_published;
 use crate::model::shell::strings::NOT_PUBLISHED;
 use crate::port::chat::Me;
-use crate::screens::first_run::NoticeBox;
 use crate::text::shell::home as key;
 
 /// The home. `empty` when the store said that there is no chat and no contact;

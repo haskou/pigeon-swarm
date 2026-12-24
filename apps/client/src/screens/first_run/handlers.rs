@@ -30,6 +30,7 @@ use crate::model::first_run::{
     NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent,
     RestoreEvent, RevealField, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
+use crate::model::removed::DeletionEvent;
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
 use crate::text::Texts;
@@ -201,11 +202,26 @@ pub enum Control {
     /// Restore: "Restore from seed", of one that may never end: how to restore
     /// in a new folder.
     RestoreNewFolder,
+    /// Restore that can never be finished: "Delete this restore" beside its
+    /// cause, which asks for the seed first.
+    RestoreGiveUp,
+    /// Restore that can never be finished, the question: "Keep it", the close
+    /// button, the backdrop.
+    RestoreGiveUpKeep,
+    /// Restore that can never be finished, the question: "Delete this restore",
+    /// with the password field.
+    RestoreGiveUpConfirm,
+    /// Restore whose deletion left something: "Continue".
+    RestoreGiveUpContinue,
+    /// Restore whose deletion did not finish: "Try again".
+    RestoreGiveUpAgain,
+    /// Restore whose deletion did not finish: "Close Pigeon Swarm".
+    RestoreGiveUpClose,
 }
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 75] = [
+    pub const ALL: [Self; 81] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::FolderKeep,
@@ -281,6 +297,12 @@ impl Control {
         Self::RestoreTypeAgain,
         Self::RestoreToStart,
         Self::RestoreNewFolder,
+        Self::RestoreGiveUp,
+        Self::RestoreGiveUpKeep,
+        Self::RestoreGiveUpConfirm,
+        Self::RestoreGiveUpContinue,
+        Self::RestoreGiveUpAgain,
+        Self::RestoreGiveUpClose,
     ];
 
     /// The id of the form whose submit is this control.
@@ -362,6 +384,12 @@ impl Control {
             Self::RestoreTypeAgain => "restore-type-again",
             Self::RestoreToStart => "restore-to-start",
             Self::RestoreNewFolder => "restore-new-folder",
+            Self::RestoreGiveUp => "restore-give-up",
+            Self::RestoreGiveUpKeep => "restore-give-up-keep",
+            Self::RestoreGiveUpConfirm => "restore-give-up-confirm",
+            Self::RestoreGiveUpContinue => "restore-give-up-continue",
+            Self::RestoreGiveUpAgain => "restore-give-up-again",
+            Self::RestoreGiveUpClose => "restore-give-up-close",
         }
     }
 }
@@ -379,6 +407,8 @@ pub enum Toggle {
     Unlock,
     /// The seed field of the restore.
     Seed,
+    /// The password field of the question before a restore is deleted.
+    GiveUp,
 }
 
 /// Show or Hide of the secret field `which`: the model flips its flag. No
@@ -390,6 +420,7 @@ pub fn toggle(which: Toggle, model: &mut FirstRun) {
         Toggle::Answer => Event::Check(CheckEvent::RevealToggled),
         Toggle::Unlock => Event::Unlock(UnlockEvent::RevealToggled),
         Toggle::Seed => Event::Restore(RestoreEvent::RevealToggled),
+        Toggle::GiveUp => on_the_way_out(DeletionEvent::RevealPressed),
     };
     // A refused toggle changes nothing, and nothing follows a taken one.
     let _ = model.apply(event);
@@ -430,6 +461,12 @@ pub fn handle(
     job
 }
 
+/// Hands the model the typed names.
+fn names_done(model: &mut FirstRun, form: &FormData) -> Job {
+    let typed = NamesEvent::Submitted(forms::names_entry(form));
+    press(model, Event::Names(typed))
+}
+
 /// Hands the model the event of `control` and gives what is left to do.
 fn dispatch(
     control: Control,
@@ -451,6 +488,7 @@ fn dispatch(
         Control::CheckSubmit => check_submit(model, form),
         Control::UnlockSubmit => unlock_submit(model, form),
         Control::RestoreContinue => restore_continue(model, form),
+        Control::RestoreGiveUpConfirm => restore_give_up(model, form),
         Control::NodeConnect => press(
             model,
             Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(
@@ -463,10 +501,7 @@ fn dispatch(
                 forms::node_entry(form),
             ))),
         ),
-        Control::NamesDone => press(
-            model,
-            Event::Names(NamesEvent::Submitted(forms::names_entry(form))),
-        ),
+        Control::NamesDone => names_done(model, form),
         Control::WelcomeCreate
         | Control::WelcomeExisting
         | Control::FolderKeep
@@ -532,7 +567,12 @@ fn dispatch(
         | Control::RestoreFinish
         | Control::RestoreTypeAgain
         | Control::RestoreToStart
-        | Control::RestoreNewFolder => press_of(control, model),
+        | Control::RestoreNewFolder
+        | Control::RestoreGiveUp
+        | Control::RestoreGiveUpKeep
+        | Control::RestoreGiveUpContinue
+        | Control::RestoreGiveUpAgain
+        | Control::RestoreGiveUpClose => press_of(control, model),
     }
 }
 
@@ -625,6 +665,11 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::RestoreTypeAgain => Event::Restore(RestoreEvent::TypeAgainPressed),
         Control::RestoreToStart => Event::Restore(RestoreEvent::BackToStartPressed),
         Control::RestoreNewFolder => Event::Restore(RestoreEvent::NewFolderPressed),
+        Control::RestoreGiveUp => on_the_way_out(DeletionEvent::OfferPressed),
+        Control::RestoreGiveUpKeep => on_the_way_out(DeletionEvent::KeepPressed),
+        Control::RestoreGiveUpContinue => on_the_way_out(DeletionEvent::ContinuePressed),
+        Control::RestoreGiveUpAgain => on_the_way_out(DeletionEvent::AgainPressed),
+        Control::RestoreGiveUpClose => on_the_way_out(DeletionEvent::ClosePressed),
         Control::NodeConnect
         | Control::ProtectContinue
         | Control::SeedShow
@@ -633,13 +678,19 @@ const fn pressed(control: Control) -> Option<Event> {
         | Control::FinishingNodeConnect
         | Control::NamesDone
         | Control::UnlockSubmit
-        | Control::RestoreContinue => return None,
+        | Control::RestoreContinue
+        | Control::RestoreGiveUpConfirm => return None,
     })
 }
 
 /// The event of a press on the page of a folder that takes no new account.
 const fn on_the_folder(event: FolderEvent) -> Event {
     Event::Welcome(WelcomeEvent::Folder(event))
+}
+
+/// The event of a press on the way out of a restore that can never be finished.
+const fn on_the_way_out(event: DeletionEvent) -> Event {
+    Event::Restore(RestoreEvent::GiveUp(event))
 }
 
 /// "Continue" of the protect step. The two fields are read into wiping types
@@ -698,6 +749,22 @@ fn restore_continue(model: &mut FirstRun, form: &FormData) -> Job {
         Outcome::Moved(effect @ Effect::ReadSeed) => Job {
             effect,
             carried: Carried::Seed(typed),
+        },
+        outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
+    }
+}
+
+/// "Delete this restore" of the question. The password field is read into a wiping
+/// type; the model learns only whether something was typed. The password goes on
+/// beside the effect that deletes, and is dropped here when the model does not
+/// delete now.
+fn restore_give_up(model: &mut FirstRun, form: &FormData) -> Job {
+    let password = forms::take_password(form);
+    let typed = !password.is_empty();
+    match model.apply(on_the_way_out(DeletionEvent::Confirmed { typed })) {
+        Outcome::Moved(effect @ Effect::GiveUp) => Job {
+            effect,
+            carried: Carried::Password(password),
         },
         outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => Job::after(outcome),
     }

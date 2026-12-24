@@ -28,17 +28,16 @@ use crate::components::code_box::{CodeBox, Help};
 use crate::components::field::FieldState;
 use crate::components::gate::Footer;
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{NoteKind, NoteLine};
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
-use crate::model::first_run::strings::{Tone, restore as notices};
+use crate::model::first_run::strings::{level_tone, restore as notices};
 use crate::model::shell::strings::password::card;
 use crate::model::shell::strings::security::{Said, not_right, protection};
 use crate::model::shell::{ChangeState, NotRight, PasswordPage, SecurityPage};
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
-use crate::screens::first_run::NoticeBox;
-use crate::screens::first_run::ready::spoken;
 use crate::text::common::words as common;
 use crate::text::first_run::{check as group_check, names, unlock};
 use crate::text::history::settings as menu;
@@ -197,12 +196,12 @@ fn PasswordCard(change: ChangeState) -> Element {
     }
 }
 
-/// The look of the chip of the level `tier`.
-const fn level_look(tier: Option<Tier>) -> (ChipKind, IconName) {
+/// The icon of the chip of the level `tier`.
+const fn level_icon(tier: Option<Tier>) -> IconName {
     match tier {
-        Some(Tier::Hardware) => (ChipKind::Ok, IconName::Shield),
-        Some(Tier::SystemLogin) => (ChipKind::Line, IconName::Lock),
-        Some(Tier::PasswordOnly | Tier::Unrecognised) | None => (ChipKind::Warn, IconName::Alert),
+        Some(Tier::Hardware) => IconName::Shield,
+        Some(Tier::SystemLogin) => IconName::Lock,
+        Some(Tier::PasswordOnly | Tier::Unrecognised) | None => IconName::Alert,
     }
 }
 
@@ -211,11 +210,11 @@ const fn level_look(tier: Option<Tier>) -> (ChipKind, IconName) {
 fn ProtectionCard(tier: Option<Tier>) -> Element {
     let words = texts();
     let said = protection(tier);
-    let (kind, icon) = level_look(tier);
+    let kind = ChipKind::of(level_tone(tier));
     rsx! {
         Card { title: words.plain(key::PROTECTION_TITLE),
             div { class: "device-chips",
-                Chip { kind, icon, label: words.plain(said.label) }
+                Chip { kind, icon: level_icon(tier), label: words.plain(said.label) }
             }
             if let Some(notice) = said.notice {
                 NoticeBox { notice }
@@ -257,20 +256,15 @@ fn NumberLine(number: Option<AccountNumber>) -> Element {
 #[component]
 fn LastCheck(last: NotRight) -> Element {
     let words = texts();
-    let kind_of = |tone| match tone {
-        Tone::Info => NoteKind::Info,
-        Tone::Warn => NoteKind::Warn,
-        Tone::Danger => NoteKind::Danger,
-    };
     let notice = match not_right(&last) {
         Said::Notice(notice) => rsx! {
             NoticeBox { notice }
         },
         Said::Line(tone, line) => rsx! {
-            NoteLine { kind: kind_of(tone), text: words.plain(line) }
+            NoteLine { kind: NoteKind::of(tone), text: words.plain(line) }
         },
         Said::Groups(tone, line, groups) => rsx! {
-            NoteLine { kind: kind_of(tone), text: words.listing(line, &groups) }
+            NoteLine { kind: NoteKind::of(tone), text: words.listing(line, &groups) }
         },
     };
     rsx! {

@@ -27,94 +27,25 @@
 //!   and for the creation). Every other text is constant.
 //! - "Nothing was changed" is written only where that is true.
 
+use crate::port::chat::Findable;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, FindFault, Findability, GroupAsked, IdOrigin, Leftover,
-    NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
-    RemovedBecause, RestoreFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
+    CharacterPlace, CreateFault, FindFault, GroupAsked, IdOrigin, Leftover, NamesFault,
+    NodeAddress, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause,
+    RestoreFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
 };
 use crate::port::pasted_seed::PastedCopy;
 use crate::text::arguments::{Amount, Counted, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
+use crate::text::look::ChipTone;
 use crate::text::{Key, NoArgs};
 
+pub use crate::text::look::{NotBuilt, Notice, Tone};
+
 use super::{ProtectNotice, SeedHistory};
-
-/// How loud a notice is: the colour and the icon of its box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    /// Something to know.
-    Info,
-    /// Something to act on, or a risk.
-    Warn,
-    /// Something failed or is lost.
-    Danger,
-}
-
-/// The words of a notice box, as the keys of its title and its sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Notice {
-    /// How loud it is.
-    pub tone: Tone,
-    /// Its title.
-    pub title: Key<NoArgs>,
-    /// Its sentence.
-    pub text: Key<NoArgs>,
-}
-
-impl Notice {
-    /// A notice of the tone `info`.
-    #[must_use]
-    pub const fn info(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
-        Self {
-            tone: Tone::Info,
-            title,
-            text,
-        }
-    }
-
-    /// A notice of the tone `warn`.
-    #[must_use]
-    pub const fn warn(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
-        Self {
-            tone: Tone::Warn,
-            title,
-            text,
-        }
-    }
-
-    /// A notice of the tone `danger`.
-    #[must_use]
-    pub const fn danger(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
-        Self {
-            tone: Tone::Danger,
-            title,
-            text,
-        }
-    }
-}
-
-/// A part of a screen that is not built yet. The screen shows its marker; the
-/// part does nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotBuilt {
-    /// What the part is, for the name of the marker.
-    pub what: Key<NoArgs>,
-}
 
 /// "Link with another device".
 pub const LINK_DEVICE: NotBuilt = NotBuilt {
     what: keys::not_built::LINK_DEVICE,
-};
-
-/// The full guide for a recovery seed that may be exposed: the notices show a
-/// short form of it.
-pub const FULL_SEED_GUIDE: NotBuilt = NotBuilt {
-    what: crate::text::notices::not_built::FULL_GUIDE,
-};
-
-/// The way to give up a restore that cannot be finished.
-pub const STOP_RESTORE: NotBuilt = NotBuilt {
-    what: keys::not_built::STOP_RESTORE,
 };
 
 /// The part "Found on your network" of the design: a node found on the local
@@ -126,11 +57,6 @@ pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
 /// The line that shows the full username.
 pub const FULL_USERNAME: NotBuilt = NotBuilt {
     what: keys::not_built::FULL_USERNAME,
-};
-
-/// One text for each reason a username is not published.
-pub const USERNAME_REFUSALS: NotBuilt = NotBuilt {
-    what: keys::not_built::USERNAME_REFUSALS,
 };
 
 /// A step of the setup that has a step line.
@@ -180,14 +106,34 @@ pub const SYSTEM_LOGIN_NOTICE: Notice = Notice::info(
     keys::notice::SYSTEM_LOGIN_TEXT,
 );
 
-/// The notice or the banner the protection `tier` asks for, once the profile
-/// exists. A level this build has no name for has no text of its own.
+/// The banner of a device whose protection is not known. It says so, and never
+/// says that the password alone protects the account.
+pub const UNKNOWN_PROTECTION_BANNER: Notice = Notice::warn(
+    keys::notice::UNKNOWN_PROTECTION_BANNER_TITLE,
+    keys::notice::UNKNOWN_PROTECTION_BANNER_TEXT,
+);
+
+/// The banner that the protection `tier` of a profile asks for, on every screen
+/// of the app. `None` is a level that nobody named. A screen of a first run with
+/// no profile yet does not ask.
 #[must_use]
-pub const fn tier_notice(tier: Tier) -> Option<Notice> {
+pub const fn protection_banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
-        Tier::SystemLogin => Some(SYSTEM_LOGIN_NOTICE),
-        Tier::PasswordOnly => Some(PASSWORD_ONLY_BANNER),
-        Tier::Hardware | Tier::Unrecognised => None,
+        Some(Tier::Hardware | Tier::SystemLogin) => None,
+        Some(Tier::PasswordOnly) => Some(PASSWORD_ONLY_BANNER),
+        Some(Tier::Unrecognised) | None => Some(UNKNOWN_PROTECTION_BANNER),
+    }
+}
+
+/// The tone of the chip that names the level `tier`, on every screen that has
+/// one: a level that asks for the password alone, one that this version cannot
+/// name and one that is not known are to look at, never quiet.
+#[must_use]
+pub const fn level_tone(tier: Option<Tier>) -> ChipTone {
+    match tier {
+        Some(Tier::Hardware) => ChipTone::Good,
+        Some(Tier::SystemLogin) => ChipTone::Quiet,
+        Some(Tier::PasswordOnly | Tier::Unrecognised) | None => ChipTone::Warn,
     }
 }
 
@@ -779,17 +725,22 @@ pub mod finishing {
 
 /// How people see you.
 pub mod names {
-    use super::{Findability, Key, NODE_UNREACHABLE, NamesFault, NoArgs, Notice, keys};
+    use super::{Counted, Findable, Key, NODE_UNREACHABLE, NamesFault, NoArgs, Notice, keys};
+    use crate::model::shell::strings::PersonNotice;
+    use crate::model::shell::strings::username::{self, node_fault};
+    use crate::port::username::UsernameFault;
+    use crate::text::username::faults;
 
-    /// The title of the radio of `findable`.
+    /// The title of the radio of `findable`, here and on the page of the own
+    /// username.
     #[must_use]
-    pub const fn find_title(findable: Findability) -> Key<NoArgs> {
+    pub const fn find_title(findable: Findable) -> Key<NoArgs> {
         match findable {
-            Findability::NotPublished => keys::names::RADIO_NOT_PUBLISHED_TITLE,
+            Findable::NotPublished => keys::names::RADIO_NOT_PUBLISHED_TITLE,
             // Not in the design, which adds ", link or QR code": neither is
             // built.
-            Findability::FullUsernameOnly => keys::names::RADIO_FULL_USERNAME_TITLE,
-            Findability::ByName => keys::names::RADIO_BY_NAME_TITLE,
+            Findable::FullUsernameOnly => keys::names::RADIO_FULL_USERNAME_TITLE,
+            Findable::ByName => keys::names::RADIO_BY_NAME_TITLE,
         }
     }
 
@@ -797,13 +748,13 @@ pub mod names {
     /// radio a sentence that repeats the typed username; this client hears
     /// no typing, so that radio has none.
     #[must_use]
-    pub const fn find_text(findable: Findability) -> Option<Key<NoArgs>> {
+    pub const fn find_text(findable: Findable) -> Option<Key<NoArgs>> {
         match findable {
             // Not in the design, which says "with a link or QR code": the
             // contact card is the way that is built.
-            Findability::NotPublished => Some(keys::names::RADIO_NOT_PUBLISHED_TEXT),
-            Findability::FullUsernameOnly => Some(keys::names::RADIO_FULL_USERNAME_TEXT),
-            Findability::ByName => None,
+            Findable::NotPublished => Some(keys::names::RADIO_NOT_PUBLISHED_TEXT),
+            Findable::FullUsernameOnly => Some(keys::names::RADIO_FULL_USERNAME_TEXT),
+            Findable::ByName => None,
         }
     }
 
@@ -816,6 +767,54 @@ pub mod names {
         DisplayNameHelp(Key<NoArgs>),
         /// The help of the username field, in its error state.
         UsernameHelp(Key<NoArgs>),
+        /// A notice box above the fields: the change comes too soon, with the
+        /// hours to wait.
+        TooSoon(Counted),
+        /// A notice box above the fields, with the place of the username that
+        /// was typed.
+        Named(PersonNotice),
+    }
+
+    /// Why the username was not published: the words of the page of the own
+    /// username. Two of its sentences ask the person to open that page again,
+    /// which the first run cannot do, so they say to try again here.
+    ///
+    /// The name the node answered about is the one that was typed. The first run
+    /// takes no name away on purpose, so a rename that stopped is told as the
+    /// refusal of the new name.
+    const fn username_fault(fault: UsernameFault) -> Placed {
+        match fault {
+            UsernameFault::Store => Placed::Note(Notice::danger(
+                faults::STORE_TITLE,
+                keys::names::NOT_SAVED_TEXT,
+            )),
+            UsernameFault::Unclassified => Placed::Note(Notice::warn(
+                faults::UNCLASSIFIED_TITLE,
+                keys::names::NOT_SAVED_TEXT,
+            )),
+            UsernameFault::RenameStopped(refused) => Placed::Named(node_fault(refused)),
+            UsernameFault::TooShort
+            | UsernameFault::TooLong
+            | UsernameFault::Email
+            | UsernameFault::Character
+            | UsernameFault::FirstLetter
+            | UsernameFault::EndsWithSeparator
+            | UsernameFault::TwoSeparators
+            | UsernameFault::Phone
+            | UsernameFault::Reserved
+            | UsernameFault::TooSoon { .. }
+            | UsernameFault::Node(_)
+            | UsernameFault::Unreachable
+            | UsernameFault::NoUsername
+            | UsernameFault::DeviceRemoved
+            | UsernameFault::Busy
+            | UsernameFault::Closed => match username::fault(fault) {
+                username::Placed::Help(help) => Placed::UsernameHelp(help),
+                username::Placed::Note(notice) => Placed::Note(notice),
+                username::Placed::TooSoon(hours) => Placed::TooSoon(hours),
+                username::Placed::Dialog(notice) => Placed::Named(notice),
+            },
+        }
     }
 
     /// What the names screen says for `fault`, and where. Not in the design,
@@ -826,11 +825,7 @@ pub mod names {
             NamesFault::DisplayNameRefused => {
                 Placed::DisplayNameHelp(keys::names::DISPLAY_NAME_REFUSED_HELP)
             }
-            NamesFault::UsernameFormat => Placed::UsernameHelp(keys::names::USERNAME_HELP),
-            NamesFault::UsernameNotPublished => Placed::Note(Notice::warn(
-                keys::names::USERNAME_NOT_PUBLISHED_TITLE,
-                keys::names::USERNAME_NOT_PUBLISHED_TEXT,
-            )),
+            NamesFault::Username(why) => username_fault(why),
             NamesFault::Unreachable => Placed::Note(NODE_UNREACHABLE),
             NamesFault::Refused | NamesFault::Unclassified => Placed::Note(Notice::danger(
                 keys::names::NOT_SAVED_TITLE,
@@ -843,7 +838,6 @@ pub mod names {
 /// The account is ready.
 pub mod ready {
     use super::{Key, NoArgs, Notice, OpenAppFault, Tier, keys};
-    use crate::model::first_run::ReadyFor;
 
     /// The value of the fact "This device is protected by". The last value
     /// is not in the design.
@@ -859,17 +853,13 @@ pub mod ready {
 
     /// Why the account did not go over to the app. Not in the design (copy
     /// review): neither fault is mended by a new press, so both name the way
-    /// out. For a restored account that is the same profile folder: a new one
-    /// would leave the account behind.
+    /// out. The account is on this device, made or restored, so that is the same
+    /// profile folder: a new one would leave the account behind.
     #[must_use]
-    pub const fn open_fault(fault: OpenAppFault, account: ReadyFor) -> Notice {
-        let text = match account {
-            ReadyFor::NewAccount => keys::ready::OPEN_FAULT_TEXT,
-            ReadyFor::RestoredAccount => keys::restore::OPEN_FAULT_TEXT,
-        };
+    pub const fn open_fault(fault: OpenAppFault) -> Notice {
         match fault {
             OpenAppFault::NotOpen | OpenAppFault::Unclassified => {
-                Notice::danger(keys::ready::OPEN_FAULT_TITLE, text)
+                Notice::danger(keys::ready::OPEN_FAULT_TITLE, keys::ready::OPEN_FAULT_TEXT)
             }
         }
     }
@@ -980,6 +970,13 @@ pub mod restore {
             RemovedBecause::KeyRevoked => {
                 Notice::warn(keys::restore::REVOKED_TITLE, keys::restore::REVOKED_TEXT)
             }
+            RemovedBecause::Deleted => {
+                Notice::info(keys::restore::DELETED_TITLE, keys::restore::DELETED_TEXT)
+            }
+            // The library does not say whether the entry of the key store is gone.
+            RemovedBecause::GivenUp => {
+                Notice::info(keys::restore::REMOVED_TITLE, keys::restore::GIVEN_UP_TEXT)
+            }
         }
     }
 
@@ -991,7 +988,7 @@ pub mod restore {
             SessionFault::KeyStoreTemporary => finishing::session_fault(fault),
             SessionFault::PasswordGone | SessionFault::Unclassified => Notice::danger(
                 keys::finishing::SESSION_UNCLASSIFIED_TITLE,
-                keys::restore::OPEN_FAULT_TEXT,
+                keys::ready::OPEN_FAULT_TEXT,
             ),
         }
     }
@@ -1033,6 +1030,14 @@ pub mod restore {
                 keys::restore::NOT_LISTED_TITLE,
                 keys::restore::NOT_LISTED_TEXT,
             ),
+            RestoreFault::DeviceRemoved => Notice::warn(
+                keys::restore::REVOKED_TITLE,
+                keys::restore::DEVICE_REMOVED_TEXT,
+            ),
+            RestoreFault::RemovalNotShown => Notice::warn(
+                keys::restore::REMOVAL_HIDDEN_TITLE,
+                keys::restore::REMOVAL_HIDDEN_TEXT,
+            ),
             RestoreFault::ProfileExists => Notice::warn(
                 keys::notice::FOLDER_TAKEN_TITLE,
                 keys::restore::FOLDER_TAKEN_TEXT,
@@ -1042,7 +1047,7 @@ pub mod restore {
                 keys::restore::OTHER_ACCOUNT_TITLE,
                 keys::restore::OTHER_ACCOUNT_TEXT,
             ),
-            RestoreFault::Stuck => {
+            RestoreFault::Stuck | RestoreFault::LastStepRefused => {
                 Notice::danger(keys::restore::STUCK_TITLE, keys::restore::STUCK_TEXT)
             }
             RestoreFault::Memory => {

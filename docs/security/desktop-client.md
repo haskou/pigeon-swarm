@@ -222,7 +222,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    |---|---|---|
    | `evaluate_script` (`src/query.rs` of the copy): element focus, scroll and size, `document::eval`, and the `document` head components | process to page | Constant script text only (rule 11). The script is the body of a function in the evaluated text; no function is built from text in the page (`query_script`, with a unit test) |
    | The `wry` webview itself, the field `DesktopService::webview` (`pub(crate)` in the copy): `evaluate_script`, `load_url`, `load_html`, `print` | process to page | Not reachable from the client; the client never calls `DesktopService::print` |
-   | The initialization scripts that take away connections (rule 2) and switch the context menu off | process to page | Rules 2 and 7 |
+   | The initialization scripts that take away connections (rule 2), refuse every drag, drop the repeats of a held Enter key and switch the context menu off | process to page | Rules 2, 7 and 28, and section 3, rule 10 |
    | The navigation callback | page to process | Rule 3 |
    | The download callbacks of `wry` | page to system | Rule 3 |
    | The pasteboard write of the Copy button: `pigeon_platform::clipboard::write_public_text` | process to system | Public values only: the port takes `PublicCopy`, which holds a node ID and nothing else (rule 28) |
@@ -572,7 +572,8 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     All and Copy leave the seed out, so rule 28 checks it in a webview.
     While the seed is shown it is live in the node, in the page and in the helper processes of the webview; the
     spelling for a screen reader is a wiping buffer of exact size (`spell_seed_group`). Once dropped, every buffer
-    of this process that held it is zeroed (section 5.1); the page and the helpers are not (section 5.1).
+    of Rust code in this process that held it is zeroed. The page, the helpers and, on Linux, the blocks that other code
+    frees in this process are not (section 5.1).
 
     The seed is drawn as its 16 groups of 4 characters, each followed by the check letter the library gave with it, in
     a box of its own. The letters are seed material
@@ -929,7 +930,11 @@ the old one stays on the account until it is revoked. A restore that stopped in 
 (rule 23d); where it may never end, the same screen is the second way on. What an unfinished setup left is no account:
 the restore takes its place, as a new account does. Only the folder says so, each time it is read (rule 23f): a folder
 that reads as an account takes no restore, also when an unlock or a restore in this run found such a leftover there.
-What happened to a seed in this run never decides it: another program may have made an account in the folder since.
+What happened to a seed in this run never decides it: another program may have made an account in the folder since. So
+the call that saves the node of a new restore reads the folder once more, right before it writes, and writes nothing
+into a folder that takes no restore any more. Between that look and the write another program can still make an account
+there. Then the settings file of that account names the node of this restore. No key, no contact and no message is
+touched, and the restore itself never writes over a profile.
 
 The start line on that screen is a constant with an example path. It never holds a path of this computer, so no name of
 a folder can become part of a command.
@@ -938,6 +943,10 @@ a folder can become part of a command.
 
 **Held by:** the tests of `apps/client/src/model/first_run/tests/new_folder.rs`, of them
 `the_folder_and_never_the_history_of_a_seed_decides_the_way` for the leftover,
+`only_the_node_of_a_restore_with_no_profile_yet_is_saved_after_a_look` and
+`a_folder_that_got_account_data_before_the_save_leads_to_a_new_one` for the second look, with
+`the_node_of_a_restore_is_not_saved_in_a_folder_that_got_an_account_since` (`apps/client/src/driver/tests.rs`) and
+`the_node_of_a_restore_is_written_only_into_a_folder_that_holds_no_account` (`apps/client/src/backend/worker/tests.rs`),
 `restore_from_seed_leads_to_a_new_folder_and_back_to_the_same_state` for every state of the unlock,
 `the_start_line_takes_no_value_and_holds_no_curly_quote` and `no_text_of_the_screen_claims_a_restore_or_a_removal`
 (screens, in both languages), `an_old_folder_is_byte_for_byte_the_same_after_restore_is_pressed` of
@@ -1061,12 +1070,13 @@ restore stopped. The open of the profile says which of the two, not the person. 
 restored" only after that call answered, or after an open that found the same account confirmed and its keys published.
 A profile that was made, or an account that was found, is not a restored account.
 
-After an error the client reads the folder (`Profile::stored_in`) and never asks the error what is left. "No account
-was left on this computer" is said only over a folder with no account. It does not say that nothing was changed: a lock
-file can stay, and so can an entry of the key store that could not be removed. A folder that holds a profile, or that
-cannot be read, is told as a restore that is kept, with one way on: finish it. The client removes no such profile by
-itself. The SDK removes one in `finish`, when nothing of it was sent or when its key was revoked, and the screen says
-which. An account that came into the folder from somewhere else is neither opened nor touched.
+After an error the client reads the folder (`Profile::stored_in`) and never asks the error what is left. "No account was
+left on this computer" is said only over a folder with no account. It does not say that nothing was changed: a lock file
+can stay, and so can an entry of the key store that could not be removed. A folder that holds a profile, or that cannot
+be read, is told as a restore that is kept. The way on is to finish it, or to give it up as the limit below says. The
+client removes no such profile by itself. The SDK removes one in `finish`, when nothing of it was sent or when its key
+was revoked, and the screen says which. An account that came into the folder from somewhere else is neither opened nor
+touched.
 
 A password that opens a stopped restore opens no account: no session, no mailbox, no linking. The client keeps that
 password for the one call that ends the restore, and for no other answer of the unlock. It is dropped when the account
@@ -1079,13 +1089,40 @@ calls no earlier seed worthless: it says that the seed of an account that was be
 The limit: a stopped restore ends only with the seed of its account and with the password it was made with. The password
 cannot be changed before the restore ends. Without the seed the client can neither finish it nor remove it, and this
 device may already be in the device list of the account: it stays there until another device of the account removes it.
-A node that refuses the last step for good leaves the same state; the way out of the SDK
-(`give_up_stuck_publication`) is not built in the client, and the screen marks it. A node whose list does not show this
-device leaves it too. The node can have an older list, and then the same step works later or with the right node. Or
-another device removed this one before its keys went out, and then the restore never ends and the SDK has no way out.
-The client cannot tell the two apart: the screen names both, does not promise that the restore can be finished later,
-and says that the seed restores the account in another profile folder. Its second way leads to the screen of rule 22b.
-That screen says to keep this folder, and this is right here too: the node may only have an older list.
+
+The person can give up two kinds of stopped restore, with the seed. In the first one this device was removed from the
+account before its keys went out. Before a stopped restore goes on, the client asks the SDK for the proof
+(`preview_removed_device`): the list of the node, signed for the account of the seed. The deletion
+(`delete_removed_device_profile`) signs and sends nothing. In the second one the node refuses the last step with a
+number that this profile cannot answer. The node does not sign that number, so a node that lies can bring a person to
+this question, and after the password to the deletion of a restore that was good. The removal then holds for every copy
+of this profile folder, and the question says so. The account, the seed and the other devices stay. The SDK
+(`give_up_stuck_publication`) sends that step once more. Only after the same refusal it takes this device out of the
+account, and it deletes once a list shows that. When the node takes the step, nothing is deleted, the account is
+restored, and the last screen says both.
+
+Neither deletion runs without a question, its wait and a password that is typed again, as in rule 23e. The question
+comes from the answer of the SDK alone. While it is open the client holds the account that was found, and with it the
+seed; "Keep it", the lock and the quit drop both. "The unfinished restore was deleted" is said only when the SDK said
+that all of it is gone and the folder holds none of it. After any other end the screen says what is left.
+
+A node can hide that this device was removed, or have an older list. Then the client has no proof and offers no
+deletion. When the profile itself holds a removal of its device, the screen names another node and does not call the
+removal confirmed. The removal can be one that the give-up signed and that reached no node. The SDK never sends that one
+again, because a late copy could replace a newer list (ADR 0027 section 2.4). Then no node shows it, and the device
+stays in the list of the account until another device of the account removes it. The client cannot do that yet; the
+command line can (`revoke-device`). After that, finishing the stopped restore leads to the question and the deletion.
+
+When the profile holds no removal, the client cannot tell an older list from a removal: the screen names both, and does
+not promise that the restore can be finished later. In both the seed restores the account in another profile folder, on
+the screen of rule 22b. That screen says to keep this folder, and this is right here too: the node may only have an
+older list.
+
+A person who restored the account in a new folder can also delete the old folder by hand. The screen does not advise it:
+the old folder can hold messages and contacts that are nowhere else. With the folder and all its copies gone, nobody
+holds the key of that device. It stays in the list as a device that nobody uses: contacts can still address a copy of a
+message to it, which nobody reads. That costs no secret (ADR 0025, residuals R11 and R17). As long as the folder or a
+copy exists, whoever has it and its password has a listed device and the seed.
 
 **Why:** a device that is listed and has no profile is a key nobody holds, and a person who reads "restored" too early
 throws the seed away.
@@ -1093,6 +1130,10 @@ throws the seed away.
 **Held by:** `restored_is_reached_only_from_the_answer_of_the_library`,
 `a_failure_that_kept_the_profile_offers_only_to_finish_it` and
 `an_unfinished_restore_at_the_unlock_leads_to_its_node_and_the_seed` (model),
+the tests of `apps/client/src/model/first_run/tests/give_up.rs`, of them `only_a_proof_offers_the_deletion`,
+`a_restore_is_given_up_only_by_the_answer_to_its_question` (model),
+`keep_it_comes_first_with_the_focus_and_escape_gives_it_too`,
+`no_text_of_a_restore_says_that_the_account_is_lost_or_who_removed_the_device` (screens),
 `no_account_was_left_is_said_only_when_none_is`,
 `a_device_the_node_does_not_show_names_both_causes_and_the_way_out`,
 `a_new_setup_after_an_unfinished_one_tells_nobody_to_throw_a_seed_away` and
@@ -1101,8 +1142,12 @@ throws the seed away.
 `a_disk_that_cannot_be_read_counts_as_a_kept_profile`,
 `the_password_is_kept_for_an_unfinished_restore_and_for_no_other_fault`,
 `a_kept_restore_is_named_at_the_next_unlock_and_finished_there`,
-`the_seed_of_another_account_finishes_no_restore` and
-`an_account_that_came_into_the_folder_is_not_opened_by_a_restore`. With a node:
+`the_seed_of_another_account_finishes_no_restore`,
+`an_account_that_came_into_the_folder_is_not_opened_by_a_restore`,
+`a_restore_whose_device_the_first_one_removed_is_deleted_after_the_question`,
+`a_node_with_an_old_list_offers_no_deletion`,
+`a_node_that_hides_the_removal_leads_to_no_other_question` and
+`a_restore_the_node_refuses_for_good_is_given_up_after_the_question`. With a node:
 `an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message` (`apps/client/tests/chat_backend.rs`).
 
 23e. **The app asks for the removal of an open account in one case: this device was removed from the account, and the
@@ -1440,10 +1485,11 @@ and in `apps/client/tests/sdk_backend.rs`
     An add and an accept answer as soon as the contact is stored. The confirm (of an add) and the fetch of the profile
     come after the answer (`apps/client/src/backend/chat/adding.rs`, `requests.rs`), and the list of contacts is read
     again when they ended. An add that failed with a store or a crypto error may have stored the contact, so the client
-    reads the contact list before it says anything. A contact that is listed was added: its chat opens, and the confirm
-    and the fetch follow. One that is not listed gets the text of the error. When the list cannot be read, the text says
-    that it is not known whether the contact was added. When the library did store the contact and only its answer cannot
-    be read, the confirm and the fetch follow whatever the list says, and no text says that the contact was not added.
+    reads that one contact from the store before it says anything. A contact that is there was added: its chat opens,
+    and the confirm and the fetch follow. One that is not there gets the text of the error. When it cannot be read, the
+    text says that it is not known whether the contact was added. When the library did store the contact and only its
+    answer cannot be read, the confirm and the fetch follow whatever that read says, and no text says that the contact
+    was not added.
     Until the confirm and the fetch ended, every other step that needs the library, such as opening a chat, reading the
     list or a second add, waits for the call that runs: up to 210 seconds for the confirm and up to 180 seconds for the
     fetch, when the nodes of the contact are silent.
@@ -1834,6 +1880,23 @@ and in `apps/client/tests/sdk_backend.rs`
     `an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_itself`
     (`apps/client/tests/chat_backend/away.rs`).
 
+35d. **The bar says what the node hands over, and never why it holds something back.** An open account has one of five
+    states (`LinkState`, `apps/client/src/port/chat.rs`): connected; partly, when the last read of the mailbox worked and
+    the last read of the queue for first messages did not; the node cannot be reached, when the mailbox cannot be read;
+    this device was removed; and closed. The app asks the library which read failed, and asks the node nothing for it.
+    In the partly state it reads on with no pause and sends what waits, and a notice says that some messages cannot
+    arrive now. Neither text gives a reason, and the state holds none. A read that the node leaves without an answer
+    until the window of the app ends (2 seconds) records no error, so the state stays what it was: a node that never
+    answers for the queue of first messages shows as connected. This is closed in the milestone of the Mac client.
+
+    **Why:** a person who is told "connected" does not know that nobody new can write to them, and one who is told that
+    the node cannot be reached looks for a fault of the network. A refusal of the queue does not prove that the node
+    does not have the account, so no text says so.
+
+    **Held by:** the tests of `apps/client/src/backend/chat/account/tests/partly.rs`, one for each way a read ends, and
+    `the_words_of_a_node_that_hands_over_only_a_part_give_no_reason_in_both_languages`
+    (`apps/client/src/text/tests/spanish.rs`).
+
 ### 2.12 No switch weakens protection
 
 36. **Nothing outside the code changes the tier, the capture protection or the seed display.** No start
@@ -1978,6 +2041,14 @@ Every screen of the client meets all of these:
     closes gets the focus when it is on again. When the confirmed action takes that button away, no control has the
     focus and the next Tab enters the page. A dialog that opens on an answer of the node, with no press at that moment,
     has the focus on the control that only closes it, so an Enter meant for something else sends and deletes nothing.
+    An Enter key that is held down acts once: the page script of the copy (`NO_HELD_ENTER_SCRIPT` in `src/webview.rs`)
+    drops its repeats everywhere but in a field of several lines, so one press that moves the focus into the message
+    box, or into a field of any other form, never submits that form. Seen on WebKitGTK 2.54.4 with real keys; not yet
+    seen on WKWebView or on Wayland. The script goes by what the engine calls a repeat.
+    On X11 the first event of a key that was pressed in another window is not called one, so an Enter that is still held
+    when this window gets the keyboard can submit the form, or press the control, that has the focus. That happens once
+    for each change of window; the page cannot tell it from an own press, and a rule that waited would drop own presses
+    too.
     The page script moves the focus (`src/ts/native.ts` and `src/js/native.js` in `vendor/dioxus-interpreter-js`): after
     each batch of changes it gives the focus once to an element that newly has `autofocus` and is not inert. The rule
     does not rest on the engine, because WebKitGTK obeys `autofocus` once in the life of a page. The step sends nothing
@@ -1998,8 +2069,8 @@ Every screen of the client meets all of these:
     announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit
     (`a_hundred_messages_in_thirty_seconds_are_announced_twice_at_most`, `a_wait_ends_with_the_chat`).
 
-    The add dialog, the dialog of an alias, the question about the accept of a message request, the question about the
-    deletion of a history and the page of the own username have the region in place of the conversation or of the panel
+    The add dialog, the dialog of an alias, the questions about the accept and the deletion of a message request, the
+    questions about the deletion of a contact and of a history, and the page of the own username have the region in place of the conversation or of the panel
     of a request (`apps/client/src/components/doing.rs`), because a dialog makes the page behind it inert and nothing
     there is heard. The shell never has more than one region in the page, except for the boxes of a whole node ID
     below. The region of the window, also below, lies outside the shell. The region of these dialogs and of that page
@@ -2010,7 +2081,10 @@ Every screen of the client meets all of these:
     of the names says that the names are being saved, and never a name. These are constant messages of the client. They
     take no value, so the region reads no name, alias or username aloud, and they never say that the call worked.
     Nothing that a contact, a stranger or a node sends starts them. They are written once for each press and go with
-    the answer; a page that is opened again while its call still runs may say them again. That a history was deleted
+    the answer; a page that is opened again while its call still runs may say them again. A question about one account
+    says one more constant message there, after a press that was held (rule 13): that another account with a name like
+    this one just appeared. The press writes it, at most once for each opening of the question, and not the contact
+    whose name came. The deletion of a contact and of a request say nothing else in their region. That a history was deleted
     is a line on the page, outside the region.
 
     The panel of a message request has the region in the same way, unless the add dialog or the question about its
@@ -2195,10 +2269,37 @@ Every screen of the client meets all of these:
     - **A screen reader gets the account number before the name**, so the words of the app come first.
     - **The head of a chat shows the state of trust of every contact**, "Not verified" too.
 
-    The client does not say yet that two accounts have the same name or a similar one, and the list of the chats and the
-    head of a chat show an account number only in the place of a name, for a contact that nobody named: in the list
-    only the colour of the avatar tells two such contacts apart, and in the head also the state of trust when it
-    differs, so a message can go to the wrong one.
+    - **Accounts that are shown by the same name are marked** (`src/model/shell/alike.rs`). The account library says
+      which names look equal (ADR 0028 section 2.9); the client compares its answers and never shows, stores or sends
+      them. A contact that shares its name with another contact, with a message request or with the own account has the
+      start of its account number under the name, in the list of the chats and in the head of its chat: whole groups of
+      four symbols, one at least and as many as tell it from every other account with the name. Letters and digits that
+      are read for one another count as the same symbol there.
+    - **Where the person decides, a text says that a contact has the name too:** in the details, in a chosen message
+      request, in the contact just added, in the questions that add an account from a search, accept or delete a
+      request, delete a contact or delete the history of a chat, and over the message box of a contact that is not
+      verified. Only another contact causes such a text. A stranger who takes the name of a contact gives that contact
+      a mark in the list and nothing more, and an account that a search found gives it nothing.
+    - **A contact with the name that comes while a question is open is said, and holds one press**
+      (`src/model/shell/name_note.rs`). The note of the question changes at once. The next press of the action does
+      nothing but say that the name came, and a press within the next second does nothing either. After that the action
+      works, whatever changes. So a double press goes past no text, and a contact that changes its name again and
+      again stops no deletion. "Cancel" and the lock always work.
+    - **While the names of all contacts are not known**, because the read failed or a contact cannot be read, every row
+      has a mark of two groups at least. A contact with an equal name that is known is still said and still holds a
+      press: one contact that cannot be read takes no warning away. No text says that a name is the only one. The names
+      of all contacts are read once at each opening, before the list is drawn, so no row stands there without its mark.
+      With a release build on an x86-64 Linux machine that was busy with other work this read took up to 0.9 s for 250
+      contacts and 2.9 to 4.2 s for 1000 (2026-12). The list is empty until then, and no text says that there is no
+      chat. After that one contact is read for one change; while a contact cannot be read, all are read again at most
+      once a minute, and only after a change. When the read of all contacts itself fails, it is tried again a minute
+      later, with no change needed. Until one such read has succeeded, the text that another contact has the same name
+      can be missing, and every row has its mark of two groups. A lock takes everything off the screen at once, and the
+      account closes when the read that runs has ended.
+    - **What this does not find:** a name that is only similar, "Ada L." beside "Ada"; a request whose sender wrote the
+      letters of their own account number behind the name of a contact; and a contact with an alias, whose own chosen
+      name counts only beside a request, an account that a search found and the contact just added. A person who does
+      not read a mark can still write to the wrong account.
     **Held by:** `a_dialog_about_an_account_is_described_by_the_box_with_its_number_name_and_chip`,
     `a_contact_that_nobody_named_has_its_number_once_in_every_box_and_row`,
     `the_question_that_accepts_a_request_never_shows_a_signed_account_number_as_the_name`,
@@ -2209,7 +2310,27 @@ Every screen of the client meets all of these:
     `an_open_question_keeps_the_name_and_the_number_it_opened_with`,
     `an_open_question_about_a_request_keeps_its_name_and_takes_the_trust_of_the_list`,
     `the_rows_and_the_heads_say_the_number_before_the_name`, `the_head_of_a_chat_has_the_chip_of_every_trust`,
-    `an_account_number_changes_no_chip` and, in the account library,
+    `an_account_number_changes_no_chip`; for the names that look equal,
+    `both_of_two_contacts_with_one_name_are_marked_and_no_other`,
+    `a_mark_grows_by_whole_groups_until_it_differs`,
+    `a_stranger_or_the_own_account_with_the_name_of_a_contact_marks_it_and_warns_of_nothing`,
+    `the_name_under_an_alias_counts_beside_an_account_with_no_alias_yet`,
+    `a_contact_that_cannot_be_read_gives_every_row_two_groups_and_takes_no_warning_away`,
+    `before_any_name_is_known_every_row_has_two_groups_and_nothing_is_said`,
+    `a_failed_read_after_a_good_one_keeps_the_names_and_their_warning`,
+    `one_contact_that_cannot_be_read_again_keeps_its_name_and_the_warning`,
+    `all_contacts_are_read_again_only_while_one_is_missing_and_once_a_minute`,
+    `only_a_failed_read_of_all_contacts_is_tried_again_with_no_change`,
+    `the_wait_for_a_change_ends_when_the_next_try_is_due`,
+    `a_name_that_comes_while_another_contact_cannot_be_read_holds_one_press`,
+    `texts_made_with_other_numbers_are_not_compared_and_the_note_stays`,
+    `a_contact_on_a_page_that_is_not_read_marks_the_one_on_the_screen`,
+    `the_head_of_a_chat_and_the_composer_say_that_another_contact_has_the_name`,
+    `a_name_that_comes_while_the_question_is_open_holds_one_press_and_the_double_press`,
+    `a_loop_of_renames_holds_one_press_and_stops_nothing`,
+    `a_question_changes_its_note_at_once_and_holds_one_press`,
+    `a_removed_device_marks_the_rows_and_the_head_of_a_chat_with_one_name` and, with a real node,
+    `the_compared_names_are_those_of_the_rows_and_every_change_is_told`; and, in the account library,
     `a_card_and_the_account_it_names_have_one_account_number` and
     `a_found_username_and_the_account_that_holds_it_have_one_account_number`.
 14. The privacy page has a switch that refuses the first messages of people the person has not added (SEC-55), off by
@@ -2232,6 +2353,23 @@ Every screen of the client meets all of these:
     `the_card_says_who_counts_as_a_stranger_in_both_languages`,
     `an_empty_list_speaks_of_new_requests_only_when_strangers_are_let_in` and, on a real node,
     `a_stranger_is_refused_while_the_setting_is_on_and_a_person_who_was_added_is_not`.
+15. The protection of this device is never shown better than it is known. Password only has its banner on every screen but
+    the short page while the account closes; a level that is not known has a banner that says so, on the same screens.
+    Neither can be closed. One function decides it for the unlock gate, the first run, the shell and the screen of a
+    removed device (`protection_banner` in `src/model/first_run/strings.rs`). A first run asks once a profile exists.
+    Before the password the gate shows the level that the key file names, and from the open on the one that the opened
+    account names.
+
+    **Held by:** `every_level_has_its_own_banner_or_none`,
+    `the_gate_of_an_opened_account_shows_the_level_the_account_names`,
+    `the_gate_of_a_removed_device_shows_the_level_the_account_names`,
+    `a_restore_that_left_a_profile_has_a_level_and_one_that_left_nothing_has_none`,
+    `a_restore_that_was_not_wholly_deleted_keeps_its_level_until_the_folder_is_read_again`,
+    `the_banner_of_the_protection_is_on_every_screen_once_there_is_a_profile`,
+    `no_step_before_the_creation_has_the_banner_when_the_person_chose_the_password_alone`,
+    `the_shell_has_the_banner_that_its_protection_asks_for`,
+    `a_removed_device_has_the_banner_that_its_protection_asks_for` and
+    `every_state_of_the_gate_has_the_banner_that_its_level_asks_for`.
 
 ## 4. No idle auto-lock
 
@@ -2300,13 +2438,29 @@ What these rules do not protect against:
   reports the switch as on in the signed bundle. In a probe program with the same kind of signature, freed blocks of
   16 KiB and 256 KiB kept the planted bytes without the switch and came back overwritten with it. Freed blocks of 64 and
   1024 bytes held nothing of what was planted, with the switch or without it, so for those sizes the probe shows no
-  effect of the switch. A heap scan of the running client was not done. What stays, and why it cannot be closed by this
-  process: buffers that are live while a seed is shown or a secret is typed (they hold what the window must
+  effect of the switch. A heap scan of the running client was not done on macOS. What stays, and why it cannot be
+  closed by this process: buffers that are live while a seed is shown or a secret is typed (they hold what the window must
   show or send); Foundation objects while WebKit holds them (immutable, owned by WebKit; writing through them is
-  undefined behaviour); and the memory of the webview helper processes, which this process cannot reach. On Linux
-  nothing like `MallocScribble` is built, so the blocks that WebKitGTK and GLib free in this process keep their bytes:
-  the body of a submit, with a typed secret as hex, and a copy of each batch of edits.
-  Message text on screen is in the same buffers. The live ones can reach swap or a hibernation image
+  undefined behaviour); and the memory of the webview helper processes, which this process cannot reach.
+  On Linux nothing like `MallocScribble` is built, so the blocks that WebKitGTK and GLib free keep their bytes until
+  they are used again. Measured in the window of a release build (glibc 2.44, GLib 2.90, WebKitGTK 2.54.4, one
+  machine, accessibility on), 60 seconds after the event, three runs with and three without
+  `GLIBC_TUNABLES=glibc.malloc.perturb=165:glibc.malloc.tcache_count=0:glibc.malloc.mxfast=0`, which makes glibc
+  overwrite the blocks that it frees. The table has the planted bytes that were left, without the variable and then
+  with it:
+
+  | Text | Client process | Web process |
+  | --- | --- | --- |
+  | The 16 spoken labels of the shown seed, after its step | 648 to 685, then 0 | 4973 to 6053, then 5074 to 5705 |
+  | A password of 16 characters, after the unlock | 0, then 0 | 16 to 32, then 16 |
+  | Marks of 20 bytes in 200 messages, after the lock | 0, then 0 | 6520 to 10360, then 6500 to 10420 |
+
+  Counting trial runs, 8 of 10 runs without the variable left the seed in the client process. The client does not set
+  the variable: it clears one copy, and the web process keeps as much of the seed for the same reader. A run without
+  accessibility, which adds copies of the labels, was not made. In a probe program, not the client, WebKitGTK kept
+  typed bodies of 400 bytes in the client process in blocks of its own allocator, which the variable does not reach;
+  the window run found no such copy of the password.
+  Message text on screen is in the same buffers. The live ones and the freed ones can reach swap or a hibernation image
   ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). This residue is
   risk R3 of [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), which
   says what bounds it and what does not. The shown seed is also the honest limit of

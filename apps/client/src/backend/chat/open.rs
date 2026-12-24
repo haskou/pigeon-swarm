@@ -31,7 +31,7 @@ use super::mapping::start_fault;
 use super::own_node::NotItself;
 use super::reopen::{Place, press};
 use super::retry::Outbox;
-use super::session::{LastRenewal, SharedState};
+use super::session::{LastRenewal, SharedState, key_of};
 use super::timing::RENEWAL_CHECK;
 use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
@@ -74,7 +74,7 @@ pub(super) async fn start_at(
         .borrow()
         .session
         .as_ref()
-        .map(|session| session.own)
+        .map(|session| key_of(&session.own))
         .ok_or(StartFault::NotOpen)?;
     let me = me(handle, &place.network, own).await?;
     let contacts = read_contacts(shared, handle, None, 0)

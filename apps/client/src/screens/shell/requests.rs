@@ -26,7 +26,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::Opener;
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{NoteKind, NoteLine};
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
@@ -34,7 +34,6 @@ use crate::model::shell::strings::requests::{GONE, accepted, chip, counted, intr
 use crate::model::shell::time::{Received, received};
 use crate::model::shell::{Requests, RequestsPane, Said, Setting, Strangers};
 use crate::port::chat::{Accepted, ContactName, MessageText, RequestLine, RequestTrust};
-use crate::screens::first_run::NoticeBox;
 use crate::text::common::words as common;
 use crate::text::names::cut_name;
 use crate::text::requests::{accept, delete, entry, list, request, setting};
@@ -82,7 +81,7 @@ pub fn Entry(requests: Requests, open: bool) -> Element {
 /// comparison, so no form of one is on the page twice. `speaks` says that the
 /// status region of the page is here and not in a dialog. `today` is the local
 /// day of now, as the side column takes it; `own` the own name as a sender sees
-/// it.
+/// it; `shared` says that a contact has a name like the one of the chosen request.
 #[component]
 pub fn RequestsView(
     pane: RequestsPane,
@@ -93,6 +92,7 @@ pub fn RequestsView(
     speaks: bool,
     today: Option<u64>,
     own: Option<UserText>,
+    shared: bool,
 ) -> Element {
     let words = texts();
     let rows = requests.rows().to_vec();
@@ -174,7 +174,7 @@ pub fn RequestsView(
                 }
             }
             if let Some(chosen) = pane.chosen {
-                Panel { chosen, full, deletable, covered, speaks, today, own }
+                Panel { chosen, full, deletable, covered, speaks, today, own, shared }
             }
         }
     }

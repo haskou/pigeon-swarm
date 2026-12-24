@@ -132,16 +132,17 @@ by the password and by a random value kept in that store, under the name that
 hardware key store. Your key is protected by your system login only.` Without a
 key store (no session bus, as in a container) the profile is on tier T2, the
 password alone, and `create-identity` and every command that opens it print `No
-hardware or system key store. Your data depends on your password alone. Use a
-long password.` on standard error. A key store that is there but cannot answer
-(a locked keyring) stops `create-identity` before the seed is shown, `recover`
-before the seed is read, and any command at an open, with `The key store is not available right now;
-unlock it and try again`: nothing is written and nothing is changed. With
-`--password-only`, `create-identity` and `recover` print the T2 text above
-before they read the password and, only when the key store is there but cannot
-answer, make the profile on tier T2 instead of stopping; a key store that
-answers is still used, so the flag never lowers a profile on a machine whose
-store works. On macOS a key store that refuses this build says so: open the
+hardware or system key store protects this account. Your data depends on your
+password alone. Use a long password.` on standard error. A key store that is
+there but cannot answer (a locked keyring) stops `create-identity` before the
+seed is shown, `recover` before the seed is read, and any command at an open,
+with `The key store is not available right now; unlock it and try again`:
+nothing is written and nothing is changed. With `--password-only`,
+`create-identity` and `recover` print `If the key store still does not answer,
+your password alone will protect this account. Use a long password.` before they
+read the password and, only when the key store is there but cannot answer, make
+the profile on tier T2 instead of stopping; a key store that answers is still
+used, so the flag never lowers a profile on a machine whose store works. On macOS a key store that refuses this build says so: open the
 profile with the build that made it. The line is `The key store refused this build;
 a profile opens with the build that made it, so keep its files as they are`. A missing
 item or locator is key loss, with `The device key is unavailable; restore from
@@ -327,8 +328,8 @@ tables further down are the reference; this part is the order to do things in.
   as `<you type yes>`, is not output: it is what you do there. What you type
   without echo shows as nothing. The program also writes log lines (they start
   with a time and `INFO`) and, on a machine without a system key store, the line
-  `No hardware or system key store. ...` (see [The profile](#the-profile)). Both
-  go to standard error and are left out, except where a walk-through is about
+  `No hardware or system key store protects this account. ...` (see
+  [The profile](#the-profile)). Both go to standard error and are left out, except where a walk-through is about
   them.
 - Account numbers, fingerprints and safety numbers are public values. A recovery
   seed is not: the screens show its groups as `xxxx-x`, and you never paste a
@@ -405,8 +406,8 @@ profile unlocked: key protection os-keychain
 `os-keychain` means the key needs your password and the item that the system
 key store (on Linux the Secret Service of your session) keeps for this profile.
 A profile made without a key store says `password-only`, and then the line
-`No hardware or system key store. Your data depends on your password alone. Use a
-long password.` appears too.
+`No hardware or system key store protects this account. Your data depends on your
+password alone. Use a long password.` appears too.
 
 What goes wrong, and what you do:
 
@@ -838,7 +839,7 @@ node.
 | `--network <hex>` | yes | none | A network the account enters, written as the hexadecimal of its id (1 to 255 bytes). Repeat the flag to list several. The node takes a new account only if it lists a network that the node serves. |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. |
 | `--allow-non-terminal-seed-output` | no | off | Let the seed go to a standard output that is not a terminal (a pipe, a file, a log collector). Without it the command refuses before it reads anything (see below). A test or a script that captures the seed passes it on purpose. |
-| `--password-only` | no | off | When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone (tier T2) instead of stopping. The T2 text is printed before the password is read. A key store that answers is still used (see [The profile](#the-profile)). |
+| `--password-only` | no | off | When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone (tier T2) instead of stopping. A warning that says so is printed before the password is read. A key store that answers is still used (see [The profile](#the-profile)). |
 
 What happens, in this order:
 

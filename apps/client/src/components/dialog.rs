@@ -348,7 +348,7 @@ pub fn Opener(
     #[props(default)] wide: bool,
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
-    #[props(default)] marker: Option<&'static str>,
+    #[props(default)] marker: Option<String>,
     #[props(default)] spoken: Option<Message>,
 ) -> Element {
     let back = use_return(Some(form));
@@ -363,7 +363,7 @@ pub fn Opener(
                 wide,
                 icon,
                 small,
-                marker,
+                marker: marker.clone(),
                 spoken: spoken.clone(),
                 autofocus: back.autofocus,
             }

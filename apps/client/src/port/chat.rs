@@ -21,21 +21,25 @@
 mod contacts;
 mod delivery;
 mod history;
+mod names;
 mod requests;
 mod session;
 mod stored;
 mod talk;
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{AccountNumber, NodeAddress};
+use crate::port::length_only::{length_only, typed_text};
 use crate::port::username::OwnName;
 use crate::text::names::{first_visible, reads_as_account_number};
 
 pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
+pub use names::{KnownNames, NameTexts, NamedAccount};
 pub use requests::{
     AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText,
     RequestTexts, RequestTrust, RequestsPort, StrangersFault, TextsFault,
@@ -123,59 +127,15 @@ impl fmt::Debug for ContactName {
     }
 }
 
-/// The text of a message. Untrusted when shown. `Debug` prints its length.
-#[derive(Clone, PartialEq, Eq)]
-pub struct MessageText(String);
-
-impl MessageText {
-    /// The message `text`.
-    #[must_use]
-    pub const fn new(text: String) -> Self {
-        Self(text)
-    }
-
-    /// The text.
-    #[must_use]
-    pub fn as_text(&self) -> &str {
-        &self.0
-    }
+typed_text! {
+    /// The text of a message. Untrusted when shown.
+    MessageText
 }
 
-impl fmt::Debug for MessageText {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("MessageText")
-            .field("bytes", &self.0.len())
-            .finish()
-    }
-}
-
-/// The name the person typed for a contact: only this device keeps it. Untrusted
-/// until the account library checks it. `Debug` prints its length.
-#[derive(Clone, PartialEq, Eq)]
-pub struct LocalNameText(String);
-
-impl LocalNameText {
-    /// The typed text `text`.
-    #[must_use]
-    pub const fn new(text: String) -> Self {
-        Self(text)
-    }
-
-    /// The text.
-    #[must_use]
-    pub fn as_text(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for LocalNameText {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("LocalNameText")
-            .field("bytes", &self.0.len())
-            .finish()
-    }
+typed_text! {
+    /// The name the person typed for a contact: only this device keeps it.
+    /// Untrusted until the account library checks it.
+    LocalNameText
 }
 
 /// The account id in lower-case hex, 64 digits, as the account library writes
@@ -234,14 +194,7 @@ pub(crate) fn shown_name(
     chosen_name(signed, username).unwrap_or_else(|| ContactName::unnamed(number))
 }
 
-impl fmt::Debug for AccountHex {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("AccountHex")
-            .field("digits", &self.0.len())
-            .finish()
-    }
-}
+length_only!(AccountHex);
 
 /// How far the person trusts the keys of a contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,6 +310,41 @@ impl ContactFacts {
         added_by: AddedBy::NotKnown,
         has_written: HasWritten::NotKnown,
     };
+
+    /// These facts, read before a message of the contact was stored: that none
+    /// was is out of date.
+    #[must_use]
+    pub fn after_a_message(self) -> Self {
+        match self.has_written {
+            HasWritten::NoneStored => Self {
+                has_written: HasWritten::NotKnown,
+                ..self
+            },
+            HasWritten::Yes | HasWritten::NotKnown => self,
+        }
+    }
+}
+
+/// What the account library says of the contact of a chat that is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatContact {
+    /// It is a contact, and this is how it came to be one.
+    Held(ContactFacts),
+    /// It is no contact.
+    NoContact,
+    /// Its records cannot be read.
+    NotKnown,
+}
+
+impl ChatContact {
+    /// As [`ContactFacts::after_a_message`].
+    #[must_use]
+    pub fn after_a_message(self) -> Self {
+        match self {
+            Self::Held(facts) => Self::Held(facts.after_a_message()),
+            Self::NoContact | Self::NotKnown => self,
+        }
+    }
 }
 
 /// One contact as a row of the side column.
@@ -446,6 +434,9 @@ pub struct ChatRowLine {
 pub struct ChatPage {
     /// The rows of the page.
     pub rows: Vec<ChatRowLine>,
+    /// How many chats of the pages read have no row, because this device cannot
+    /// read their contact. A chat on a later page is not counted yet.
+    pub unreadable: usize,
     /// Where the next page starts; `None` when the list ends with this page.
     pub more: Option<ContactsCursor>,
 }
@@ -467,6 +458,11 @@ pub struct StartReport {
 pub enum LinkState {
     /// The inbox reads the node.
     Connected,
+    /// The node hands over the messages of the contacts and not the first
+    /// messages of other people. The runtime keeps reading, with no pause. The
+    /// state holds no reason: a node that refuses gives none that proves
+    /// anything.
+    Partly,
     /// The node does not answer; the runtime tries again by itself.
     Unreachable,
     /// The account removed this device: nothing is read or sent any more.
@@ -538,6 +534,9 @@ pub enum ChatEvent {
     /// that a card is not of its contact: the row of a contact may have changed,
     /// so the list is read again. It names no account and gives no notification.
     ContactsChanged,
+    /// A name this device compares changed, or an account with one came or
+    /// went: every name as it is now. It gives no notification.
+    NamesChanged(Arc<KnownNames>),
     /// The link to the node changed.
     Link(LinkState),
     /// An account whose node was away at the start was opened again by itself,
@@ -629,6 +628,9 @@ pub struct HistorySlice {
     /// newest page was read instead, and the positions shown before no
     /// longer hold.
     pub reset: bool,
+    /// The contact, read with the newest page of its chat and no other: its row
+    /// of the contact list may be on a page that nobody read.
+    pub contact: Option<ChatContact>,
 }
 
 /// What a send came to: the message is in the history of this device, and
@@ -758,38 +760,6 @@ pub enum ListFault {
     Closed,
     /// Anything else.
     Unclassified,
-}
-
-/// A text of a form the client never reads beyond its length in `Debug`.
-macro_rules! typed_text {
-    ($(#[$doc:meta])* $name:ident) => {
-        $(#[$doc])*
-        #[derive(Clone, PartialEq, Eq)]
-        pub struct $name(String);
-
-        impl $name {
-            /// The text as typed or pasted.
-            #[must_use]
-            pub const fn new(text: String) -> Self {
-                Self(text)
-            }
-
-            /// The text.
-            #[must_use]
-            pub fn as_text(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl fmt::Debug for $name {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter
-                    .debug_struct(stringify!($name))
-                    .field("bytes", &self.0.len())
-                    .finish()
-            }
-        }
-    };
 }
 
 typed_text! {
@@ -926,7 +896,9 @@ pub enum CardFault {
     NotOpen,
     /// The node did not answer.
     Unreachable,
-    /// The node answered and refused: it does not serve this device.
+    /// The node did not confirm that it holds the published keys of this device.
+    KeysNotConfirmed,
+    /// The node answered and refused.
     Refused,
     /// The account is closed, or the runtime ended.
     Closed,
@@ -996,10 +968,9 @@ pub enum AddFault {
     Refused,
     /// The account removed this device.
     DeviceRemoved,
-    /// The store could not write the contact, and the contact list does not
-    /// hold it.
+    /// The store could not write the contact, and does not hold it.
     Store,
-    /// The library failed and the contact list could not be read after it, or it
+    /// The library failed and the contact could not be read after it, or it
     /// stored the contact and nothing more could be read: it may be stored.
     NotKnown,
     /// The keys of this person are marked as changed and the person was never

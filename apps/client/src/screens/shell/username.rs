@@ -11,31 +11,30 @@
 
 use dioxus::prelude::*;
 
-use super::handlers::{FINDABLE, FieldForm, ShellControl, findable_value};
-use super::nodes::chip_kind;
+use super::handlers::{FieldForm, ShellControl};
 use super::parts::PersonNote;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::chip::Chip;
+use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::{Backdrop, Dialog, use_return};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{Note, NoteKind};
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::radio::RadioCard;
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
+use crate::model::first_run::strings::names::find_title;
 use crate::model::shell::strings::username::{
-    NameChip, Placed, choice_text, choice_title, fault, held_chip, read_fault, standing_note,
-    stopped,
+    NameChip, Placed, choice_text, fault, held_chip, read_fault, standing_note, stopped,
 };
 use crate::model::shell::username::{Change, Ended, NameForm, Stopped};
 use crate::model::shell::{NameEdit, NameRead, UsernamePage, WayOn};
 use crate::port::chat::Findable;
 use crate::port::username::{FullNameText, OwnName};
-use crate::screens::first_run::NoticeBox;
-use crate::screens::first_run::ready::spoken;
+use crate::screens::first_run::forms::{FINDABLE, FINDABLE_CHOICES, findable_value};
 use crate::text::common::{controls, words as common};
 use crate::text::first_run::names as first;
 use crate::text::profile::page as profile_key;
@@ -50,13 +49,6 @@ const CHOICES_TITLE: &str = "shell-username-find";
 /// The choices while nothing is published: none is picked, so that nothing is
 /// published by default.
 const FIRST_CHOICES: &[Findable] = &[Findable::FullUsernameOnly, Findable::ByName];
-
-/// The choices while a username is published.
-const ALL_CHOICES: &[Findable] = &[
-    Findable::NotPublished,
-    Findable::FullUsernameOnly,
-    Findable::ByName,
-];
 
 /// The full username `text` for a screen reader: each character with the words
 /// of `words`, a word for each mark, and a pause at each group of the second
@@ -119,7 +111,7 @@ pub fn FullUsername(full: FullNameText) -> Element {
 pub fn UsernameChip(chip: NameChip) -> Element {
     rsx! {
         Chip {
-            kind: chip_kind(chip.tone),
+            kind: ChipKind::of(chip.tone),
             label: texts().plain(chip.words),
             icon: chip.waiting.then_some(IconName::Clock),
         }
@@ -243,7 +235,7 @@ fn NameFormView(page: UsernamePage, held: Option<OwnName>) -> Element {
     let busy = matches!(page.edit, NameEdit::Sending { .. });
     let published = held.as_ref().filter(|held| held.is_published());
     let (choices, submit) = if published.is_some() {
-        (ALL_CHOICES, key::SAVE)
+        (FINDABLE_CHOICES.as_slice(), key::SAVE)
     } else {
         (FIRST_CHOICES, key::PUBLISH)
     };
@@ -287,7 +279,7 @@ fn NameFormView(page: UsernamePage, held: Option<OwnName>) -> Element {
                         RadioCard {
                             name: FINDABLE,
                             value: findable_value(choice),
-                            title: words.plain(choice_title(choice)),
+                            title: words.plain(find_title(choice)),
                             text: words.plain(choice_text(choice)),
                             chosen: picked == Some(choice),
                             required: true,

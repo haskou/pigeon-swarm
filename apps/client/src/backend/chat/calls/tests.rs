@@ -200,7 +200,7 @@ fn holding(contacts: u8) -> SharedState<Idle> {
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let (sender, _events) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::<Idle>::new(sender, library);
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
     for contact in 1..=contacts {
         hold(&mut session, contact);
     }

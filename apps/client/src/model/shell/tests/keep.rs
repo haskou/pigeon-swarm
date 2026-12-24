@@ -494,3 +494,110 @@ fn a_choice_that_was_not_saved_is_gone_when_the_privacy_page_is_opened_again() {
     assert_eq!(away_and_back(&mut shell), ShellEffect::None);
     assert_eq!(shown_form(&shell), stored);
 }
+
+/// The privacy page over the retention `before`, with 300 being saved: the
+/// shell and the answer it waits for.
+fn saving_300(before: Option<KeepNewest>) -> (Shell, Op) {
+    let mut shell = page(before);
+    moved(&mut shell, save(Choice::Newest, "300"));
+    let effect = moved(&mut shell, user(UserEvent::KeepConfirmed));
+    let ShellEffect::SetKeep { op, .. } = effect else {
+        panic!("nothing is saved: {effect:?}");
+    };
+    (shell, op)
+}
+
+/// The composer of a chat whose message was refused because `full` is full.
+fn full(full: Full) -> Composer {
+    Composer {
+        phase: ComposerPhase::Full(full),
+        form: 1,
+        refill: None,
+    }
+}
+
+#[test]
+fn a_save_that_ends_after_the_page_closed_lifts_the_notices_of_a_full_history() {
+    let (mut shell, op) = saving_300(None);
+    shell.composers.insert(key(1), full(Full::Device));
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    let effect = moved(&mut shell, saved(op, Some(newest(300)), Ok(())));
+    // No page is open: nothing is read.
+    assert_eq!(effect, ShellEffect::None);
+    assert_eq!(shell.composer(key(1)).phase, ComposerPhase::Ready);
+    // It ended: the page that opens again shows no save.
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    assert_eq!(saving(&shell), Save::Idle);
+    assert_eq!(
+        refused(&mut shell, saved(op, Some(newest(300)), Ok(()))),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn a_save_that_fails_after_the_page_closed_is_said_when_the_page_opens_again() {
+    let (mut shell, op) = saving_300(None);
+    shell.composers.insert(key(1), full(Full::Device));
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    let failed = saved(op, Some(newest(300)), Err(KeepFault::Store));
+    assert_eq!(moved(&mut shell, failed), ShellEffect::None);
+    assert_eq!(
+        shell.composer(key(1)).phase,
+        ComposerPhase::Full(Full::Device),
+        "a failure makes no room"
+    );
+    // Another page of the settings does not use it up.
+    moved(&mut shell, user(UserEvent::UsernamePressed));
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    assert_eq!(saving(&shell), Save::Failed(KeepFault::Store));
+    let form = shown_form(&shell).map(|form| form.typed);
+    assert_eq!(form.as_deref(), Some("300"));
+    // It was seen: the next opening is a fresh one.
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    assert_eq!(saving(&shell), Save::Idle);
+}
+
+#[test]
+fn a_failure_that_came_while_another_page_was_open_is_not_lost_with_the_settings() {
+    let (mut shell, op) = saving_300(None);
+    let language = user(UserEvent::SettingsPagePressed(Page::Language));
+    moved(&mut shell, language);
+    moved(
+        &mut shell,
+        saved(op, Some(newest(300)), Err(KeepFault::Store)),
+    );
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    assert_eq!(saving(&shell), Save::Failed(KeepFault::Store));
+}
+
+#[test]
+fn the_page_that_opens_again_shows_the_save_that_runs_and_takes_no_second_one() {
+    let (mut shell, op) = saving_300(None);
+    moved(&mut shell, user(UserEvent::SettingsClosed));
+    moved(&mut shell, user(UserEvent::SettingsPressed));
+    let running = Save::Saving {
+        op,
+        keep: Some(newest(300)),
+    };
+    assert_eq!(saving(&shell), running);
+    // The read of the new page gives the new setting before the save answers.
+    let read = reading(&shell);
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::SpaceLoaded {
+            op: read,
+            answer: Ok(space(Some(newest(300)))),
+        }),
+    );
+    assert_eq!(refused(&mut shell, save(Choice::All, "")), Refusal::Busy);
+    assert_eq!(saving(&shell), running);
+    let effect = moved(&mut shell, saved(op, Some(newest(300)), Ok(())));
+    assert!(
+        matches!(effect, ShellEffect::LoadSpace { .. }),
+        "{effect:?}"
+    );
+    assert_eq!(saving(&shell), Save::Saved(Some(newest(300))));
+}

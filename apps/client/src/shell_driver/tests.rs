@@ -5,12 +5,14 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Duration;
 
-use super::{copy_node_id, end_the_wait, pump, run};
+use super::{copy_node_id, end_the_hold, end_the_wait, pump, run};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Op, Outcome, Page, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEffect, ShellEvent, UserEvent,
+    HELD_FOR, Op, Outcome, Page, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEffect, ShellEvent,
+    UserEvent,
 };
 use crate::port::chat::{
     CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
@@ -128,6 +130,24 @@ fn a_wait_ends_after_its_time_and_what_the_model_asks_then_is_performed() {
     assert_eq!(double.calls(), calls);
     let first = seen.into_inner().into_iter().next();
     assert_eq!(first, Some(ShellEvent::Port(PortAnswer::Waited { op })));
+}
+
+#[test]
+fn the_wait_after_a_held_press_ends_after_its_time() {
+    let double = Rc::new(ChatDouble::opened());
+    double.end_the_pause();
+    let seen = RefCell::new(Vec::new());
+    let op = Op::new(3);
+    block_on(end_the_hold(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        op,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Pause(HELD_FOR)]);
+    let held_over = ShellEvent::Port(PortAnswer::HeldOver { op });
+    assert_eq!(seen.into_inner(), [held_over]);
+    assert_eq!(HELD_FOR, Duration::from_secs(1));
 }
 
 #[test]

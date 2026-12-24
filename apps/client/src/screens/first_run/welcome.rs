@@ -3,15 +3,15 @@
 
 use dioxus::prelude::*;
 
+use super::Act;
 use super::handlers::Control;
-use super::{Act, NoticeBox};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::gate::{Align, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
-use crate::components::note::{NoteKind, NoteLine};
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::welcome as notices;
 use crate::model::first_run::{Deleted, Welcome};

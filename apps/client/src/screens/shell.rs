@@ -8,7 +8,7 @@
 //! page: when the window closes, the page drops, and with it the chat
 //! backend, whose drop stops the runtime and closes the account.
 //!
-//! Every control is the submit button of a form; the forms of
+//! Every control is the submit button of a form; only the forms of
 //! `handlers::FieldForm` carry fields. The page listens for `submit`,
 //! for `copy` on the own card, which carries no data, and for `keydown` in an
 //! open dialog, where the page script lets only the Escape key through, for
@@ -34,9 +34,11 @@ use crate::components::rail::Rail;
 use crate::components::texts::{set_language, texts};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::LockNote;
-use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
+use crate::model::first_run::strings::protection_banner;
 use crate::model::shell::account::own_username;
-use crate::model::shell::{EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
+use crate::model::shell::{
+    EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent, Whose,
+};
 use crate::port::chat::{AccountKey, ChatBackend, ChatEvent, LinkState};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
@@ -260,8 +262,8 @@ fn perform(
 }
 
 /// The shell from its start, over the chat backend of the root context.
-/// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone and for two pages of the settings. `number`
+/// `tier` is the protection of this device, for the banner of the protection
+/// and for two pages of the settings. `number`
 /// is the account number the first run gave, for the same; `typed_username` is
 /// the username typed there, for the page that publishes it. `removed` says
 /// that this device was removed from the account: the shell locks. `on_lock`
@@ -296,7 +298,7 @@ fn LockNow(lock: Callback<()>) -> Element {
 }
 
 /// The root of the shell over the model `shell`: one column that fills the
-/// window. At the top the banner of a device protected by its password alone,
+/// window. At the top the banner that the protection of this device asks for,
 /// the banner of a saved node that another node answers for (each while it
 /// holds) and the development notice; under it the left bar, the side column
 /// and the main pane. While the account closes after a lock, the page of the
@@ -436,6 +438,23 @@ pub fn ShellView(
             }
         }
     });
+    // The time after a press that a question held, apart from the wait above.
+    let held = use_memo(move || shell.read().held_wait());
+    use_effect({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move || {
+            if let Some(op) = held() {
+                let (backend, nodes) = (Rc::clone(&backend), Rc::clone(&nodes));
+                spawn(shell_driver::end_the_hold(
+                    applier(shell, locks),
+                    backend,
+                    nodes,
+                    op,
+                ));
+            }
+        }
+    });
 
     let state = shell.read().clone();
     password::use_password_news(state.unsure_unseen());
@@ -451,7 +470,6 @@ pub fn ShellView(
     }
     let now = try_use_context::<NowHandle>().map_or_else(SystemTime::now, |clock| (clock.0)());
     let today = side::day_of(&*offsets, now);
-    let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
     let held = state.held();
     let empty = held.is_empty() && state.lists_known();
     let open_row = match &state.main {
@@ -472,6 +490,7 @@ pub fn ShellView(
     let behind_dialog = state.dialog_open();
     // A dialog that says what it does has the status region of the page.
     let speaks = !state.dialog_speaks();
+    let says = state.name_note_says();
     let on_nodes = state
         .settings
         .as_ref()
@@ -487,7 +506,7 @@ pub fn ShellView(
                 LockNow { lock: lock_now }
             }
             div { class: "top-row",
-                if let Some(notice) = banner {
+                if let Some(notice) = protection_banner(tier) {
                     TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
                 }
                 if let Some(name) = state.own_node.banner() {
@@ -544,7 +563,7 @@ pub fn ShellView(
                 // A conversation and the message requests run from edge to edge of
                 // the main pane.
                 main { class: if flush { "shell-main flush" } else { "shell-main" },
-                    notices::OpenNotice { link: state.link }
+                    notices::LinkNotice { link: state.link }
                     password::UnsureNotice { change: state.password.state.clone() }
                     notices::UnnamedNotice { messages: state.unnamed.clone(), cuts: state.cuts.clone() }
                     match (state.main.clone(), details_row) {
@@ -552,6 +571,7 @@ pub fn ShellView(
                             details::DetailsView {
                                 details,
                                 paused: state.refused_for_keys(&row),
+                                shared: state.names.warns(Whose::Contact, row.account, &row.name),
                                 row,
                                 covered,
                                 unalias: state.unalias,
@@ -579,12 +599,15 @@ pub fn ShellView(
                                 several_devices: state.active_devices.several(),
                                 speaks,
                                 gate: state.gate(&chat, &row),
+                                mark: state.names.mark(&row),
+                                shared: state.names.warns(Whose::Contact, row.account, &row.name),
                                 chat,
                                 row,
                             }
                         },
                         (Main::Requests(pane), _) => rsx! {
                             requests::RequestsView {
+                                shared: state.chosen_shares_a_name(&pane),
                                 pane,
                                 requests: state.requests.clone(),
                                 strangers: state.strangers.clone(),
@@ -607,20 +630,22 @@ pub fn ShellView(
                         card: state.card.clone(),
                         own: own_for_contacts,
                         compares: state.add_compares().is_some(),
+                        says,
+                        shared: state.added_shares_a_name(),
                     }
                 }
                 }
                 if let Some(erase) = state.erase.clone() {
-                    history::EraseModal { erase, rows: held.clone() }
+                    history::EraseModal { erase, rows: held.clone(), says }
                 }
                 if let Some(alias) = state.alias.clone() {
                     alias_modal::AliasModal { alias, rows: held.clone() }
                 }
                 if let Some(ask) = state.request_ask.clone() {
-                    request_modal::RequestModal { ask, count: state.requests.rows().len() }
+                    request_modal::RequestModal { ask, count: state.requests.rows().len(), says }
                 }
                 if let Some(removal) = state.removal.clone() {
-                    delete_modal::DeleteModal { removal, rows: held.clone() }
+                    delete_modal::DeleteModal { removal, rows: held.clone(), says }
                 }
             }
         }

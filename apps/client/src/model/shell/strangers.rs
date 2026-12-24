@@ -8,6 +8,7 @@
 //! A value that cannot be read is shown as none, for the library refuses
 //! strangers then, whatever was chosen before.
 
+use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::StrangersFault;
 
@@ -67,17 +68,10 @@ impl Shell {
         self
     }
 
-    /// Whether the privacy page is open.
-    fn on_privacy(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_some_and(|settings| settings.page == Page::Privacy)
-    }
-
     /// This shell and `effect`, or the read of the setting when it is due, a page
     /// that speaks of it is open and nothing else is asked for.
     pub(super) fn with_due_strangers(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        let shown = self.on_privacy() || self.requests_pane().is_some();
+        let shown = require_page(&self, Page::Privacy).is_ok() || self.requests_pane().is_some();
         let wanted = shown && self.strangers.due && self.strangers.running.is_none();
         if effect != ShellEffect::None || !wanted {
             return (self, effect);
@@ -99,9 +93,7 @@ fn setting(shell: &Shell, on: bool) -> (Shell, ShellEffect) {
 
 /// Whether a press on the setting is taken: its page is open and no call runs.
 fn takes_a_press(shell: &Shell) -> Result<(), Refusal> {
-    if !shell.on_privacy() {
-        return Err(Refusal::Unexpected);
-    }
+    require_page(shell, Page::Privacy)?;
     if shell.strangers.busy() {
         return Err(Refusal::Busy);
     }

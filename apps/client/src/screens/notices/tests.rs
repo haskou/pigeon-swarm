@@ -10,6 +10,7 @@ use std::time::Duration;
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation};
 use dioxus::prelude::*;
 
+use super::guide::PARTS_IN_ORDER;
 use super::{NOTICES_ROOT, NoticeControl, NoticesHost, PasswordNews};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::dialog::{Backdrop, Dialog};
@@ -31,9 +32,7 @@ use crate::test_probes::{
     classes_of, english, escaped, has_rule_for, key_press, msg, regions_of, texts_in,
     without_comments,
 };
-use crate::text::notices::{
-    answer, bar, change as change_text, guide, kind, not_built, seed, unreadable,
-};
+use crate::text::notices::{answer, bar, change as change_text, guide, kind, seed, unreadable};
 use crate::text::password::end;
 use crate::text::removed::state;
 use crate::text::shell::notice;
@@ -368,18 +367,15 @@ fn an_answer_goes_to_the_backend_and_not_mine_leads_to_the_guide() {
     let given = [Call::AnswerChange(change, OwnAnswer::NotMine)];
     assert_eq!(not_mine.answers(), given);
     let html = not_mine.html();
-    for words in [
-        guide::SAVED,
-        guide::TITLE,
-        guide::NEW_TITLE,
-        guide::NEW_TEXT,
-        guide::HOW_TITLE,
-        guide::HOW_TEXT,
-        guide::OLD_TITLE,
-        guide::OLD_TEXT,
-        not_built::FULL_GUIDE,
-    ] {
-        assert!(html.contains(&say(words)), "{html}");
+    let head = [guide::SAVED, guide::TITLE];
+    let mut last = 0;
+    for words in head.into_iter().chain(PARTS_IN_ORDER) {
+        let place = html[last..].find(&escaped(&say(words)));
+        last += place.unwrap_or_else(|| panic!("{words:?} in {html}"));
+    }
+    // The whole guide is there, and it takes nothing: no field for a seed.
+    for absent in ["<input", "<textarea", "todo-"] {
+        assert!(!html.contains(absent), "{absent}: {html}");
     }
     // It asks nothing and makes no account: one button leads on.
     assert!(!html.contains(&say(answer::QUESTION)), "{html}");
@@ -830,7 +826,10 @@ fn every_class_of_a_notice_has_a_rule_and_none_takes_anything_from_outside() {
         // The banner of the window stays over a notice.
         if run.covers() {
             assert!(html.contains("Development build"), "{name}");
-            assert!(html.contains("No hardware or system key store"), "{name}");
+            assert!(
+                html.contains("No hardware or system key store protects this account"),
+                "{name}"
+            );
         }
     }
 }

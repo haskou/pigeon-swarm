@@ -52,9 +52,6 @@ impl KeepNewest {
 pub struct Fullness(u8);
 
 impl Fullness {
-    /// A history with nothing in it.
-    pub const EMPTY: Self = Self(0);
-
     /// The share of `bound` that `charged` takes, rounded down. A history at
     /// or over its bound is 100, and so is any history with a bound of 0.
     #[must_use]

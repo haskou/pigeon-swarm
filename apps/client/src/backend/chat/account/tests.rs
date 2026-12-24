@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The life of the chat runtime on a recording double of the account: the
 //! open, the tries of an open whose node is away (`reopen`), the receive loop
-//! and what a command of the person does to it (`person`), the rotation tick, the daily renewal of the own
+//! and what a command of the person does to it (`person`), a node that hands over
+//! only a part of the messages (`partly`), the rotation tick, the daily renewal of the own
 //! username (`renewal`) and the quit, each as the calls
 //! the account sees. The library cannot run these without a node; the same
 //! run on a real node is in `tests/chat_backend.rs`.
@@ -10,6 +11,7 @@
 //! each instant is exact and no load of the host changes a result.
 
 mod own_node;
+mod partly;
 mod person;
 mod renewal;
 mod reopen;
@@ -33,7 +35,7 @@ use crate::backend::chat::thread::shut_down;
 use crate::backend::chat::timing::{BACKOFF_START, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW};
 use crate::backend::connector::public_network;
 use crate::backend::settings::{LibrarySettings, parse};
-use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
+use crate::port::chat::{ChatEvent, LinkState, MessageText};
 use crate::port::devices::RemovalWait;
 
 /// The node of the double: the library reads it as a name only.
@@ -84,7 +86,7 @@ impl Rig {
         shared.borrow_mut().session = Some(ChatSession::new(
             double.clone(),
             NODE.to_owned(),
-            AccountKey::new([9; 32]),
+            super::recording::account(9),
         ));
         Self {
             double,

@@ -19,7 +19,6 @@ fn a_history_is_a_whole_percent_of_its_bound_rounded_down() {
     assert_eq!(Fullness::of(97, 100).percent(), 97);
     assert_eq!(Fullness::of(999, 1_000).percent(), 99);
     assert_eq!(Fullness::of(1, 1_000).percent(), 0);
-    assert_eq!(Fullness::EMPTY.percent(), 0);
 }
 
 #[test]

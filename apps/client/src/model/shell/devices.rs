@@ -16,6 +16,7 @@
 //! has two or more active devices ([`ActiveDevices`]). It is read each time a
 //! conversation opens, and taken from the page too.
 
+use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
 use crate::port::first_run::Tier;
@@ -104,11 +105,11 @@ pub enum RemoveOffer {
     Nothing,
 }
 
-/// What the row of a device offers about removing it. A device that is
-/// revoked or removed is out of the account already, so its row offers
-/// nothing. The device in use never offers the control: removing it from
-/// itself would leave the account open on nothing, so its row points to
-/// another linked device while it is still in the account.
+/// What the row of a device offers about removing it. A removed device is out
+/// of the account already, so its row offers nothing, and neither does the row
+/// of another device that is revoked. The device in use never offers the
+/// control: removing it from itself would leave the account open on nothing, so
+/// its row points to another linked device until it is removed.
 #[must_use]
 pub const fn remove_offer(row: &DeviceRow) -> RemoveOffer {
     match (row.this_device, row.state) {
@@ -141,7 +142,7 @@ pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
 /// "Try again" after a read that failed: the devices are read again, for a
 /// new operation. Refused in any other state of the page.
 pub(super) fn retry(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Devices)?;
     if !matches!(shell.devices, DevicesPage::Failed(_)) {
         return Err(Refusal::Unexpected);
     }
@@ -157,7 +158,7 @@ pub(super) fn loaded(shell: &Shell, op: Op, answer: Result<OwnDevices, DevicesFa
         next.active_devices.learn(&answer);
         return Ok((next, ShellEffect::None));
     }
-    require_page(shell)?;
+    require_page(shell, Page::Devices)?;
     if shell.devices != DevicesPage::Loading(op) {
         return Err(Refusal::Unexpected);
     }
@@ -193,12 +194,4 @@ pub fn first_wait(waits: &[RemovalWait]) -> Option<RemovalWait> {
         RemovalWait::NoAnswer => 2,
         RemovalWait::ContactsNotTold => 3,
     })
-}
-
-/// Whether the Devices page is the page of the settings that is open.
-fn require_page(shell: &Shell) -> Result<(), Refusal> {
-    match &shell.settings {
-        Some(page) if page.page == Page::Devices => Ok(()),
-        Some(_) | None => Err(Refusal::Unexpected),
-    }
 }

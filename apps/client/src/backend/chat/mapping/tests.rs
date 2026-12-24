@@ -235,9 +235,10 @@ fn a_node_that_does_not_answer_is_unreachable_for_card_search_and_add() {
 fn a_node_that_refuses_is_refused_for_card_search_and_add() {
     let refused = || TransportError::UnexpectedResponse;
     assert_eq!(card_fault(&transport(refused())), CardFault::Refused);
+    // This one says what the node did not confirm: it has its own words.
     assert_eq!(
         card_fault(&HandleError::Sdk(SdkError::IntroNodeLacksKeys)),
-        CardFault::Refused
+        CardFault::KeysNotConfirmed
     );
     assert_eq!(find_fault(&transport(refused())), FindFault::Refused);
     let error = HandleError::Username(UsernameError::Transport(refused()));

@@ -20,13 +20,13 @@ use crate::backend::chat::adding::tests::CARD_TEXT;
 use crate::backend::chat::calls::{Confirm, confirm_in_turn};
 use crate::backend::chat::delivery::Seen;
 use crate::backend::chat::own_node::NotItself;
-use crate::backend::chat::session::{ChatSession, Shared, key_of};
+use crate::backend::chat::session::{ChatSession, LastRenewal, Shared, key_of};
 use crate::backend::chat::username::Renewal;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, DeleteFault, Delivery};
 use crate::port::devices::RemovalWait;
 use crate::port::doubles::chat::row;
-use crate::port::username::OwnName;
+use crate::port::username::{OwnName, UsernameWrite};
 
 #[test]
 fn a_closed_account_is_closed() {
@@ -90,7 +90,20 @@ impl Account for Idle {
         Renewal::NotDue
     }
 
-    async fn own_username(&self, _network: &NetworkId) -> Result<Option<OwnName>, HandleError> {
+    async fn change_username(
+        &self,
+        _network: &NetworkId,
+        _roles: &NodeRoles,
+        _write: &UsernameWrite,
+    ) -> Result<(), HandleError> {
+        Ok(())
+    }
+
+    async fn own_username(
+        &self,
+        _network: &NetworkId,
+        _last: LastRenewal,
+    ) -> Result<Option<OwnName>, HandleError> {
         Ok(None)
     }
 
@@ -158,7 +171,7 @@ pub(in crate::backend::chat) fn hold(session: &mut ChatSession<Idle>, contact: u
 
 #[test]
 fn a_deleted_contact_leaves_no_trace_in_memory_and_the_others_stay() {
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
     hold(&mut session, 1);
     hold(&mut session, 2);
     session.last_card = Some(card_of(1));
@@ -186,7 +199,7 @@ fn a_confirm_that_waited_behind_a_deletion_asks_nothing() {
         let library = LibrarySettings::defaults().expect("the defaults are taken");
         let (events, _read) = tokio::sync::mpsc::unbounded_channel();
         let shared = Shared::<Idle>::new(events, library);
-        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
         hold(&mut session, 1);
         hold(&mut session, 2);
         let gate = Rc::clone(&session.loop_gate);
@@ -217,7 +230,7 @@ fn a_confirm_that_waited_behind_a_deletion_asks_nothing() {
 
 #[test]
 fn the_card_read_last_of_another_contact_stays() {
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
     hold(&mut session, 1);
     session.last_card = Some(card_of(2));
     forget(&mut session, key(1));

@@ -6,7 +6,8 @@
 //! person typed. The account stays open: the last screen hands it to the app.
 
 use super::{Effect, Next, Ready, ReadyFor, ReadyPhase, Refusal, Session, Stage, Step};
-use crate::port::first_run::{DisplayName, Findability, NamesFault, Tier, UsernameText};
+use crate::port::chat::Findable;
+use crate::port::first_run::{DisplayName, NamesFault, Tier, UsernameText};
 use crate::port::username::TypedName;
 
 /// What the person typed and chose on the form.
@@ -17,7 +18,7 @@ pub struct NamesEntry {
     /// The username.
     pub username: UsernameText,
     /// Who can find the person by username in the public network.
-    pub findable: Findability,
+    pub findable: Findable,
 }
 
 /// The names stage.
@@ -74,8 +75,9 @@ pub enum NamesProgress {
 /// What can happen on the names stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NamesEvent {
-    /// "Done", with the form.
-    Submitted(NamesEntry),
+    /// "Done", with the form, or `None` when the submit named none of the
+    /// choices of who can find the person.
+    Submitted(Option<NamesEntry>),
     /// The backend published the display name, or could not.
     DisplayNamePublished(Result<(), NamesFault>),
     /// The backend published the username, or could not.
@@ -104,10 +106,11 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NamesEvent) -> Step
 fn on(state: &Names, session: &Session, event: NamesEvent) -> Step {
     match &state.phase {
         NamesPhase::Editing { .. } => match event {
-            NamesEvent::Submitted(entry) => Ok(on_submitted(state, entry, session)),
-            NamesEvent::DisplayNamePublished(_) | NamesEvent::UsernamePublished(_) => {
-                Err(Refusal::Unexpected)
-            }
+            NamesEvent::Submitted(Some(entry)) => Ok(on_submitted(state, entry, session)),
+            // No choice is made for the person, and nothing is published.
+            NamesEvent::Submitted(None)
+            | NamesEvent::DisplayNamePublished(_)
+            | NamesEvent::UsernamePublished(_) => Err(Refusal::Unexpected),
         },
         NamesPhase::Publishing { progress, entry } => {
             on_publishing(state, *progress, entry, session, event)

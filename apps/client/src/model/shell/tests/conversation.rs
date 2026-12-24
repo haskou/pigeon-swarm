@@ -12,9 +12,9 @@ use crate::model::shell::{
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddedBy, ChatEvent, ContactFacts, ContactLine, ContactPage, ContactsCursor, Direction,
-    HasWritten, HistoryFault, HistorySlice, Line, LinkState, MessageText, NotSavedWhy, SendFault,
-    SendOutcome,
+    AddedBy, ChatContact, ChatEvent, ContactFacts, ContactLine, ContactPage, ContactsCursor,
+    Direction, HasWritten, HistoryFault, HistorySlice, Line, LinkState, MessageText, NotSavedWhy,
+    SendFault, SendOutcome,
 };
 use crate::port::doubles::chat::{
     added, at, by_username, chat_row, contact, key, known_as, line, me, row, slice,
@@ -270,6 +270,7 @@ fn a_reset_slice_replaces_the_lines() {
     let reset = HistorySlice {
         lines: vec![line(0, Direction::Received, "nuevo", 30)],
         reset: true,
+        contact: None,
     };
     moved(&mut shell, page(1, None, reset));
     let places: Vec<u64> = conversation(&shell)
@@ -752,6 +753,87 @@ fn an_open_chat_keeps_its_note_when_its_contact_is_past_the_page_read_again() {
         }))),
     );
     assert_eq!(shell.facts(key(1)), ada.facts);
+    assert!(shell.awaits_answer());
+}
+
+/// An open shell whose list of chats holds Cleo (9), a contact of a page of the
+/// contact list not read.
+fn past_the_page() -> Shell {
+    let mut shell = listed();
+    shell.contacts.more = Some(ContactsCursor::new(1));
+    let cleo = ContactLine {
+        facts: ContactFacts::NOT_KNOWN,
+        ..contact(9, "Cleo")
+    };
+    shell.chats.rows = vec![chat_row(cleo, Direction::Sent, "hola", 10)];
+    shell
+}
+
+/// The newest page of a chat with no message, read with its contact.
+fn with_contact(contact: ChatContact) -> HistorySlice {
+    HistorySlice {
+        contact: Some(contact),
+        ..slice(Vec::new())
+    }
+}
+
+#[test]
+fn a_contact_past_the_page_of_the_list_has_the_note_of_one_that_is_on_it() {
+    for added_by in [AddedBy::Card, AddedBy::Username] {
+        let facts = known_as(9, "Cleo", added_by, HasWritten::NoneStored).facts;
+        let held = with_contact(ChatContact::Held(facts));
+        let shell = chatting(past_the_page(), 9, held);
+        assert_eq!(shell.facts(key(9)), facts);
+        assert!(shell.awaits_answer(), "{added_by:?}");
+        // The control: with no read of the contact there is no note.
+        let not_read = chatting(past_the_page(), 9, slice(Vec::new()));
+        assert_eq!(not_read.facts(key(9)), ContactFacts::NOT_KNOWN);
+        assert!(!not_read.awaits_answer(), "{added_by:?}");
+    }
+}
+
+#[test]
+fn no_contact_and_one_that_cannot_be_read_have_no_note_and_are_told_apart() {
+    for answer in [ChatContact::NoContact, ChatContact::NotKnown] {
+        let shell = chatting(past_the_page(), 9, with_contact(answer));
+        assert_eq!(conversation(&shell).contact.answer(), Some(answer));
+        assert_eq!(shell.facts(key(9)), ContactFacts::NOT_KNOWN);
+        assert!(!shell.awaits_answer(), "{answer:?}");
+        // What the list said before it is out of date too.
+        let mut listed = listed();
+        listed.contacts.rows[0] = by_username(1, "Ada");
+        let shell = chatting(listed, 1, with_contact(answer));
+        assert!(!shell.awaits_answer(), "{answer:?}");
+    }
+}
+
+#[test]
+fn a_contact_read_before_a_message_of_it_came_never_says_that_none_did() {
+    let facts = known_as(9, "Cleo", AddedBy::Card, HasWritten::NoneStored).facts;
+    let old = || with_contact(ChatContact::Held(facts));
+    let mut shell = chatting(past_the_page(), 9, old());
+    let received = ShellEvent::Runtime(ChatEvent::Received { from: key(9) });
+    moved(&mut shell, received);
+    assert_eq!(shell.facts(key(9)).has_written, HasWritten::NotKnown);
+    // The page asked before the message brings the old answer.
+    moved(&mut shell, page(9, None, old()));
+    assert_eq!(shell.facts(key(9)).has_written, HasWritten::NotKnown);
+    assert_eq!(shell.facts(key(9)).added_by, AddedBy::Card);
+    assert!(!shell.awaits_answer());
+}
+
+#[test]
+fn an_older_page_says_nothing_of_the_contact_and_changes_nothing() {
+    let facts = known_as(9, "Cleo", AddedBy::Card, HasWritten::NoneStored).facts;
+    let newest = HistorySlice {
+        contact: Some(ChatContact::Held(facts)),
+        ..slice(vec![line(50, Direction::Sent, "hola", 10)])
+    };
+    let mut shell = chatting(past_the_page(), 9, newest);
+    moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
+    let older = slice(vec![line(49, Direction::Sent, "uno", 9)]);
+    moved(&mut shell, page(9, Some(50), older));
+    assert_eq!(shell.facts(key(9)), facts);
     assert!(shell.awaits_answer());
 }
 

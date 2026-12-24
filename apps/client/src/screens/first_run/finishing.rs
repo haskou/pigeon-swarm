@@ -27,13 +27,14 @@ use dioxus::prelude::*;
 use super::handlers::Control;
 use super::node::{NodeFormBody, OTHER_ADDRESS_CONTROLS, RETRY_CONTROLS, shows_a_node};
 use super::protect::LowerTierDialog;
-use super::{Act, BackendHandle, Flow, NoticeBox, Unbuilt};
+use super::{Act, BackendHandle, Flow};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::components::note::{Note, NoteKind, NoteLine};
+use crate::components::marker::Unbuilt;
+use crate::components::note::{Note, NoteKind, NoteLine, NoticeBox};
 use crate::components::seed_line::SeedLine;
 use crate::components::texts::texts;
 use crate::model::first_run::finishing::{WayOn, can_start_again, offers_lower_tier, way_on};
@@ -173,7 +174,7 @@ fn CloseApp(kind: ButtonKind) -> Element {
             form: Control::FinishingClose.form(),
             kind,
             label: words.plain(unlock::CLOSE_APP_LABEL),
-            marker: Some(CLOSE_MARKER),
+            marker: CLOSE_MARKER,
         }
         // Not built yet: close the app from this screen.
         Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }

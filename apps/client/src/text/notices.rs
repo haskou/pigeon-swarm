@@ -94,7 +94,7 @@ pub mod seed {
     }
 }
 
-/// The short guide for a seed that may be exposed.
+/// The guide for a seed that may be exposed.
 pub mod guide {
     use crate::text::key::group;
 
@@ -107,15 +107,15 @@ pub mod guide {
         HOW_TEXT = "notices-help-how-text";
         OLD_TITLE = "notices-help-old-title";
         OLD_TEXT = "notices-help-old-text";
-    }
-}
-
-/// The part that is not built.
-pub mod not_built {
-    use crate::text::key::group;
-
-    group! {
-        FULL_GUIDE = "notices-not-built-help";
+        LOSE_TITLE = "notices-help-lose-title";
+        LOSE_CONTACTS_TITLE = "notices-help-lose-contacts-title";
+        LOSE_CONTACTS_TEXT = "notices-help-lose-contacts-text";
+        LOSE_USERNAME_TITLE = "notices-help-lose-username-title";
+        LOSE_USERNAME_TEXT = "notices-help-lose-username-text";
+        LOSE_HISTORY_TITLE = "notices-help-lose-history-title";
+        LOSE_HISTORY_TEXT = "notices-help-lose-history-text";
+        CHECK_TITLE = "notices-help-check-title";
+        CHECK_TEXT = "notices-help-check-text";
     }
 }
 
@@ -129,5 +129,4 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     this_device::ALL,
     seed::ALL,
     guide::ALL,
-    not_built::ALL,
 ];

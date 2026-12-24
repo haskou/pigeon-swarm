@@ -10,19 +10,24 @@ use super::{
 use crate::model::first_run::finishing::{WayOn, way_on};
 use crate::model::first_run::strings::{
     self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready,
-    restore, seed, step_line, tier_notice, unlock, welcome,
+    restore, seed, step_line, unlock, welcome,
 };
-use crate::model::first_run::{ProtectNotice, ReadyFor, SeedHistory};
+use crate::model::first_run::{ProtectNotice, SeedHistory};
+use crate::model::shell::strings::Line;
+use crate::port::chat::Findable;
 use crate::port::doubles::{different_node, group, node_address};
 use crate::port::first_run::{
-    CreateFault, FindFault, Findability, GroupPlaces, IdOrigin, Leftover, MemorySize, NamesFault,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause, RestoreFault,
-    SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
+    CreateFault, FindFault, GroupPlaces, IdOrigin, Leftover, MemorySize, NamesFault, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault,
+    SeedProblem, SessionFault, Tier, Unsendable,
 };
 use crate::port::pasted_seed::PastedCopy;
-use crate::test_probes::english;
+use crate::port::username::{NodeFault, UsernameFault};
+use crate::test_probes::{english, spanish};
 use crate::text::first_run as keys;
-use crate::text::{Key, NoArgs};
+use crate::text::look::ChipTone;
+use crate::text::username::rules;
+use crate::text::{Key, Named, NoArgs, UserText};
 
 /// The source of the keys of the states.
 const SOURCE: &str = include_str!("../strings.rs");
@@ -60,7 +65,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 8] = [
+const NOT_BUILT: [NotBuilt; 7] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
@@ -68,7 +73,6 @@ const NOT_BUILT: [NotBuilt; 8] = [
     strings::LINK_DEVICE,
     strings::NODE_DISCOVERY,
     strings::FULL_USERNAME,
-    strings::USERNAME_REFUSALS,
 ];
 
 #[test]
@@ -406,25 +410,22 @@ fn every_fault_of_the_finishing_has_its_notice() {
 
 #[test]
 fn every_fault_of_the_open_has_its_notice_and_names_the_way_out() {
-    // A restored account is on this device: nobody is sent to a new folder.
-    for (account, text) in [
-        (
-            ReadyFor::NewAccount,
-            "Close Pigeon Swarm and start it again with a new profile folder.",
-        ),
-        (
-            ReadyFor::RestoredAccount,
-            "Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.",
-        ),
-    ] {
-        for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
-            let notice = ready::open_fault(fault, account);
-            assert_says_something(notice);
-            let words = said(notice);
-            assert_eq!(words.title, "Pigeon Swarm could not open your account");
-            assert_eq!(words.text, text);
-            assert_eq!(words.tone, Tone::Danger);
-        }
+    // The account is on this device, made or restored: nobody is sent to a new
+    // folder, which would leave it behind.
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+        let notice = ready::open_fault(fault);
+        assert_says_something(notice);
+        let words = said(notice);
+        assert_eq!(words.title, "Pigeon Swarm could not open your account");
+        assert_eq!(
+            words.text,
+            "Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device."
+        );
+        assert_eq!(words.tone, Tone::Danger);
+        assert_eq!(
+            spanish().plain(notice.text).to_string(),
+            "Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil. Tu cuenta está en este dispositivo."
+        );
     }
 }
 
@@ -434,6 +435,9 @@ fn every_cause_of_a_failed_restore_has_its_words() {
         RestoreFault::DevicesChanged,
         RestoreFault::ListNotTaken,
         RestoreFault::DeviceNotListed,
+        RestoreFault::DeviceRemoved,
+        RestoreFault::RemovalNotShown,
+        RestoreFault::LastStepRefused,
         RestoreFault::ProfileExists,
         RestoreFault::OpenElsewhere,
         RestoreFault::OtherAccount,
@@ -460,9 +464,18 @@ fn every_cause_of_a_failed_restore_has_its_words() {
 
 #[test]
 fn every_reason_for_a_removed_restore_has_its_notice() {
-    for because in [RemovedBecause::NothingWasSent, RemovedBecause::KeyRevoked] {
+    for because in [
+        RemovedBecause::NothingWasSent,
+        RemovedBecause::KeyRevoked,
+        RemovedBecause::Deleted,
+        RemovedBecause::GivenUp,
+    ] {
         assert_says_something(restore::removed(because));
     }
+    // "Deleted" is said only where the library said that all is gone.
+    let title = |because| said(restore::removed(because)).title;
+    assert!(title(RemovedBecause::Deleted).contains("deleted"));
+    assert!(!title(RemovedBecause::GivenUp).contains("deleted"));
 }
 
 #[test]
@@ -762,9 +775,20 @@ fn a_key_store_that_stops_the_open_offers_no_choice_that_does_not_exist() {
 fn every_fault_of_the_names_has_its_place_and_its_words() {
     for fault in NAMES_FAULTS {
         match names::fault(fault) {
-            names::Placed::Note(note) => assert_says_something(note),
+            // Two titles that the page of the own username shares with the rest of
+            // the app end with a full stop.
+            names::Placed::Note(note) => {
+                let note = said(note);
+                assert_ne!(note.title, "");
+                assert!(note.text.ends_with('.'), "{}", note.text);
+            }
             names::Placed::DisplayNameHelp(help) | names::Placed::UsernameHelp(help) => {
                 assert!(say(help).ends_with('.'));
+            }
+            names::Placed::TooSoon(hours) => assert_eq!(hours.count, 7),
+            names::Placed::Named(notice) => {
+                assert_ne!(line(notice.title), "");
+                assert!(line(notice.text).ends_with('.'));
             }
         }
     }
@@ -772,18 +796,210 @@ fn every_fault_of_the_names_has_its_place_and_its_words() {
         names::fault(NamesFault::DisplayNameRefused),
         names::Placed::DisplayNameHelp(_)
     ));
-    assert_eq!(
-        names::fault(NamesFault::UsernameFormat),
-        names::Placed::UsernameHelp(keys::names::USERNAME_HELP)
-    );
+}
+
+/// The English words of `line`, with "sam" where it has the place of a name.
+fn line(line: Line) -> String {
+    match line {
+        Line::Plain(key) => say(key),
+        Line::Named(key) => {
+            let name = UserText::new("sam".to_owned());
+            english().attribute(key, &Named, &[name]).to_string()
+        }
+    }
+}
+
+/// Every cause of a username that was not published.
+const USERNAME_FAULTS: [UsernameFault; 28] = [
+    UsernameFault::TooShort,
+    UsernameFault::TooLong,
+    UsernameFault::Email,
+    UsernameFault::Character,
+    UsernameFault::FirstLetter,
+    UsernameFault::EndsWithSeparator,
+    UsernameFault::TwoSeparators,
+    UsernameFault::Phone,
+    UsernameFault::Reserved,
+    UsernameFault::Node(NodeFault::KeyFull),
+    UsernameFault::Node(NodeFault::NameKept),
+    UsernameFault::RenameStopped(NodeFault::KeyFull),
+    UsernameFault::RenameStopped(NodeFault::NameKept),
+    UsernameFault::TooSoon { hours: 7 },
+    UsernameFault::Node(NodeFault::NewerHeld),
+    UsernameFault::Node(NodeFault::TimeRefused),
+    UsernameFault::Node(NodeFault::NotAdmitted),
+    UsernameFault::Node(NodeFault::NotAccepted),
+    UsernameFault::Node(NodeFault::AccountCap),
+    UsernameFault::Node(NodeFault::NodeLimit),
+    UsernameFault::Node(NodeFault::NetworkFull),
+    UsernameFault::Unreachable,
+    UsernameFault::NoUsername,
+    UsernameFault::DeviceRemoved,
+    UsernameFault::Store,
+    UsernameFault::Busy,
+    UsernameFault::Closed,
+    UsernameFault::Unclassified,
+];
+
+/// Whether another username helps against `why`. A new cause does not compile
+/// here until it is in the list above.
+const fn name_is_the_cause(why: UsernameFault) -> bool {
+    match why {
+        UsernameFault::TooShort
+        | UsernameFault::TooLong
+        | UsernameFault::Email
+        | UsernameFault::Character
+        | UsernameFault::FirstLetter
+        | UsernameFault::EndsWithSeparator
+        | UsernameFault::TwoSeparators
+        | UsernameFault::Phone
+        | UsernameFault::Reserved => true,
+        UsernameFault::Node(refused) | UsernameFault::RenameStopped(refused) => match refused {
+            NodeFault::KeyFull | NodeFault::NameKept => true,
+            NodeFault::NewerHeld
+            | NodeFault::TimeRefused
+            | NodeFault::NotAdmitted
+            | NodeFault::NotAccepted
+            | NodeFault::AccountCap
+            | NodeFault::NodeLimit
+            | NodeFault::NetworkFull => false,
+        },
+        UsernameFault::TooSoon { .. }
+        | UsernameFault::Unreachable
+        | UsernameFault::NoUsername
+        | UsernameFault::DeviceRemoved
+        | UsernameFault::Store
+        | UsernameFault::Busy
+        | UsernameFault::Closed
+        | UsernameFault::Unclassified => false,
+    }
+}
+
+/// Where the first run says `why`, and its words in English.
+fn told(why: UsernameFault) -> (&'static str, String) {
+    match names::fault(NamesFault::Username(why)) {
+        names::Placed::UsernameHelp(help) => ("help", say(help)),
+        names::Placed::Note(notice) => (
+            "note",
+            format!("{} {}", say(notice.title), say(notice.text)),
+        ),
+        names::Placed::TooSoon(hours) => (
+            "too soon",
+            english().words(rules::TOO_SOON_TEXT, &hours).to_string(),
+        ),
+        names::Placed::Named(notice) => (
+            "named",
+            format!("{} {}", line(notice.title), line(notice.text)),
+        ),
+        names::Placed::DisplayNameHelp(_) => panic!("{why:?} is no fault of the display name"),
+    }
+}
+
+#[test]
+fn the_first_run_says_why_a_username_was_not_published() {
+    for (why, place, words) in [
+        (
+            UsernameFault::TooShort,
+            "help",
+            "Use at least 3 characters.",
+        ),
+        (
+            UsernameFault::FirstLetter,
+            "help",
+            "Start with a letter from a to z.",
+        ),
+        (
+            UsernameFault::Reserved,
+            "help",
+            "That name is kept for Pigeon Swarm. Choose another one.",
+        ),
+        (
+            UsernameFault::TooSoon { hours: 7 },
+            "too soon",
+            "Your last username was published less than 24 hours ago. You can change it in about 7 hours. This change was not made.",
+        ),
+        (
+            UsernameFault::Node(NodeFault::NotAdmitted),
+            "named",
+            "Your node did not take this change Your node takes no new accounts now, or it does not serve this network. The name you chose is not the reason. Ask the owner of the node. Your full username may already be published.",
+        ),
+        (
+            UsernameFault::Node(NodeFault::NodeLimit),
+            "named",
+            "Your node cannot take more accounts It has reached its limit of accounts. Ask the owner of the node to raise it.",
+        ),
+        (
+            UsernameFault::Node(NodeFault::NameKept),
+            "named",
+            "Your node does not allow this name Nobody can publish sam on this node now. Choose another name.",
+        ),
+        (
+            UsernameFault::Unreachable,
+            "note",
+            "Could not reach the node. Check your connection and try again.",
+        ),
+        (
+            UsernameFault::Busy,
+            "note",
+            "Your username was not changed Pigeon Swarm was busy and did not send the change. Wait a moment, then try again.",
+        ),
+        (
+            UsernameFault::Store,
+            "note",
+            "This device could not keep the change Try again.",
+        ),
+        (
+            UsernameFault::Unclassified,
+            "note",
+            "Something went wrong Try again.",
+        ),
+    ] {
+        let (at, said) = told(why);
+        // The isolates around the name are no part of the words.
+        let said: String = said
+            .chars()
+            .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+            .collect();
+        assert_eq!((at, said.as_str()), (place, words), "{why:?}");
+    }
+}
+
+#[test]
+fn the_first_run_advises_another_username_only_when_the_name_is_the_cause() {
+    let advice = ["another name", "another username", "another one"];
+    for why in USERNAME_FAULTS {
+        let (at, said) = told(why);
+        if name_is_the_cause(why) {
+            // A rule of the form is its own advice.
+            let advised = advice.iter().any(|words| said.contains(words));
+            assert!(at == "help" || advised, "{why:?}: {said}");
+        } else {
+            assert_ne!(at, "help", "{why:?} is no fault of the name");
+            for words in advice {
+                assert!(!said.contains(words), "{why:?}: {said}");
+            }
+        }
+        // The first run has no page to open again.
+        assert!(!said.contains("page"), "{why:?}: {said}");
+    }
+}
+
+#[test]
+fn a_new_name_that_stopped_halfway_is_told_as_the_refusal_of_the_new_name() {
+    for refused in [NodeFault::KeyFull, NodeFault::AccountCap] {
+        assert_eq!(
+            told(UsernameFault::RenameStopped(refused)),
+            told(UsernameFault::Node(refused))
+        );
+    }
 }
 
 #[test]
 fn every_choice_of_who_can_find_you_has_its_title() {
     let choices = [
-        Findability::NotPublished,
-        Findability::FullUsernameOnly,
-        Findability::ByName,
+        Findable::NotPublished,
+        Findable::FullUsernameOnly,
+        Findable::ByName,
     ];
     let titles = choices.map(|findable| say(names::find_title(findable)));
     assert_eq!(
@@ -796,9 +1012,9 @@ fn every_choice_of_who_can_find_you_has_its_title() {
     );
     // The third sentence of the design repeats the typed username, which
     // this client does not hear while it is typed.
-    assert_eq!(names::find_text(Findability::ByName), None);
-    assert!(names::find_text(Findability::NotPublished).is_some());
-    assert!(names::find_text(Findability::FullUsernameOnly).is_some());
+    assert_eq!(names::find_text(Findable::ByName), None);
+    assert!(names::find_text(Findable::NotPublished).is_some());
+    assert!(names::find_text(Findable::FullUsernameOnly).is_some());
 }
 
 #[test]
@@ -807,16 +1023,79 @@ fn every_protection_has_its_name_and_only_a_known_one_its_notice() {
     assert_eq!(say(ready::tier(Tier::PasswordOnly)), "Password only");
     assert_eq!(say(ready::tier(Tier::Unrecognised)), "Not known");
     assert_eq!(
-        tier_notice(Tier::SystemLogin),
-        Some(strings::SYSTEM_LOGIN_NOTICE)
+        say(ready::tier(Tier::Hardware)),
+        "Hardware key and password"
     );
-    assert_eq!(
-        tier_notice(Tier::PasswordOnly),
-        Some(strings::PASSWORD_ONLY_BANNER)
-    );
-    assert_eq!(tier_notice(Tier::Unrecognised), None);
     assert_eq!(strings::PASSWORD_ONLY_BANNER.tone, Tone::Warn);
+    assert_eq!(strings::UNKNOWN_PROTECTION_BANNER.tone, Tone::Warn);
     assert_eq!(strings::SYSTEM_LOGIN_NOTICE.tone, Tone::Info);
+}
+
+#[test]
+fn every_level_has_its_own_banner_or_none() {
+    let password_only = Some(strings::PASSWORD_ONLY_BANNER);
+    let unknown = Some(strings::UNKNOWN_PROTECTION_BANNER);
+    let table = [
+        (Some(Tier::Hardware), None),
+        (Some(Tier::SystemLogin), None),
+        (Some(Tier::PasswordOnly), password_only),
+        (Some(Tier::Unrecognised), unknown),
+        (None, unknown),
+    ];
+    for (tier, banner) in table {
+        assert_eq!(strings::protection_banner(tier), banner, "{tier:?}");
+    }
+}
+
+#[test]
+fn a_level_that_is_not_known_is_drawn_as_loud_as_the_password_alone() {
+    let table = [
+        (Some(Tier::Hardware), ChipTone::Good),
+        (Some(Tier::SystemLogin), ChipTone::Quiet),
+        (Some(Tier::PasswordOnly), ChipTone::Warn),
+        (Some(Tier::Unrecognised), ChipTone::Warn),
+        (None, ChipTone::Warn),
+    ];
+    for (tier, tone) in table {
+        assert_eq!(strings::level_tone(tier), tone, "{tier:?}");
+    }
+}
+
+#[test]
+fn the_words_of_the_password_alone_are_the_same_in_every_place_that_uses_them() {
+    let banner = strings::PASSWORD_ONLY_BANNER;
+    let unknown = strings::UNKNOWN_PROTECTION_BANNER;
+    let texts = [
+        (
+            banner.title,
+            "No hardware or system key store protects this account",
+            "Ningún almacén de claves de hardware ni del sistema protege esta cuenta",
+        ),
+        (
+            banner.text,
+            "Your data depends on your password alone. Use a long password.",
+            "Tus datos dependen solo de tu contraseña. Usa una contraseña larga.",
+        ),
+        (
+            unknown.title,
+            "Protection level not known",
+            "Nivel de protección desconocido",
+        ),
+        (
+            unknown.text,
+            "Pigeon Swarm could not tell how the key of this device is protected. It may depend on your password alone. Use a long password.",
+            "Pigeon Swarm no pudo determinar cómo está protegida la clave de este dispositivo. Puede que dependa solo de tu contraseña. Usa una contraseña larga.",
+        ),
+        (
+            keys::protect::LOWER_BODY,
+            "If the key store still does not answer, your password alone will protect this account. Use a long password.",
+            "Si el almacén de claves sigue sin responder, solo tu contraseña protegerá esta cuenta. Usa una contraseña larga.",
+        ),
+    ];
+    for (key, english, in_spanish) in texts {
+        assert_eq!(say(key), english);
+        assert_eq!(spanish().plain(key).as_str(), in_spanish);
+    }
 }
 
 #[test]
@@ -862,6 +1141,7 @@ fn the_fixed_words_of_the_screens_are_those_of_the_design() {
 fn the_fixed_notices_say_something() {
     for notice in [
         strings::PASSWORD_ONLY_BANNER,
+        strings::UNKNOWN_PROTECTION_BANNER,
         strings::SYSTEM_LOGIN_NOTICE,
         seed::SCREEN_READER,
         seed::KEEP_OFFLINE,

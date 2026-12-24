@@ -4,10 +4,11 @@
 //! device can still do, the deletion of its own data.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{
     AccountKey, ChatBackend, ChatPage, ContactPage, ContactsCursor, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, Me, PortFuture,
+    HistorySlice, KnownNames, ListFault, Me, PortFuture,
 };
 use crate::port::deletion::DeletionFault;
 use crate::secret::SecretText;
@@ -26,6 +27,11 @@ pub enum StoredRequests {
 pub trait StoredPort {
     /// The person who uses this device, or `None` when it cannot be read.
     fn own_person(&self) -> PortFuture<Option<Me>>;
+
+    /// Every name this device compares, after one read of all contacts. A read
+    /// that fails is no fault: the answer says that the names are not whole.
+    /// Later changes come as [`ChatEvent::NamesChanged`](super::ChatEvent).
+    fn known_names(&self) -> PortFuture<Arc<KnownNames>>;
 
     /// Whether message requests are stored on this device.
     fn stored_requests(&self) -> PortFuture<StoredRequests>;
@@ -56,6 +62,11 @@ impl StoredChats {
     /// As [`StoredPort::own_person`].
     pub fn own_person(&self) -> PortFuture<Option<Me>> {
         self.0.own_person()
+    }
+
+    /// As [`StoredPort::known_names`].
+    pub fn known_names(&self) -> PortFuture<Arc<KnownNames>> {
+        self.0.known_names()
     }
 
     /// As [`StoredPort::stored_requests`].

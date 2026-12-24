@@ -3,17 +3,19 @@
 //! to its end, and a secret reaches the port once or not at all.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt::{Debug, Display};
 use std::rc::Rc;
 
 use super::{Carried, copy_node_id, reveal, run, run_sync};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun, FolderEvent,
-    NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent,
-    ReadyEvent, Refusal, RestoreEvent, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent,
-    WelcomeEvent,
+    CameFrom, CheckEvent, Effect, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
+    FolderEvent, NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, Outcome,
+    ProtectEvent, ReadyEvent, Refusal, Restore, RestoreEvent, SeedGateEvent, SeedShownEvent, Stage,
+    UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
+use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
@@ -21,11 +23,11 @@ use crate::port::doubles::{
     reached_node, saved_node,
 };
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupCheck,
-    LeftBehind, Leftover, Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
-    UnlockPolicy, Unlocked, Unsendable, UsernameText,
+    AfterPublish, CreateFault, DisplayName, FindFault, FirstRunBackend, GiveUpCause, GiveUpFault,
+    GroupCheck, LeftBehind, Leftover, Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SendAgainFault, SessionFault, Tier,
+    Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, Unsendable, UsernameText,
 };
 use crate::port::public_copy::PublicCopy;
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
@@ -347,6 +349,54 @@ fn restore_asks_the_port_once_and_tells_the_model_how_it_ended() {
 }
 
 #[test]
+fn the_look_at_a_restore_that_is_given_up_ends_as_the_restore_does() {
+    let answer = Err(RestoreFailure {
+        fault: RestoreFault::DeviceNotListed,
+        left: LeftBehind::Kept,
+    });
+    let backend = Rc::new(ScriptedBackend::new(Script {
+        can_give_up: answer.clone(),
+        ..Script::all_good()
+    }));
+    let events = events_of(
+        &backend,
+        Effect::AskToGiveUp(GiveUpCause::DeviceRemoved),
+        Carried::Nothing,
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::AskToGiveUp(GiveUpCause::DeviceRemoved)]
+    );
+    assert_eq!(events, [Event::Restore(RestoreEvent::Ended(answer))]);
+}
+
+#[test]
+fn a_restore_is_given_up_with_the_typed_password_and_never_without_one() {
+    for answer in [
+        Ok(RestoreEnd::Removed(RemovedBecause::Deleted)),
+        Err(GiveUpFault::Refused(UnlockFault::WrongPasswordOrFactor)),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            give_up: answer.clone(),
+            ..Script::all_good()
+        }));
+        let password = Carried::Password(secret("a password"));
+        let events = events_of(&backend, Effect::GiveUp, password);
+        assert_eq!(backend.calls(), [Call::GiveUp("a password".to_owned())]);
+        assert_eq!(events, [Event::Restore(RestoreEvent::GaveUp(answer))]);
+    }
+    for carried in [
+        Carried::Nothing,
+        Carried::Answer(secret("abcd")),
+        Carried::Seed(secret("a seed")),
+    ] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        assert_eq!(events_of(&backend, Effect::GiveUp, carried), []);
+        assert_eq!(backend.calls(), []);
+    }
+}
+
+#[test]
 fn a_restored_account_is_opened_by_the_call_of_a_new_one() {
     for answer in [
         Ok(account_number("0000 0000 0000 0000")),
@@ -579,14 +629,14 @@ fn the_username_goes_to_the_port_with_the_choice() {
     let name = UsernameText::typed("sam".to_owned());
     let events = events_of(
         &backend,
-        Effect::PublishUsername(name, Findability::FullUsernameOnly),
+        Effect::PublishUsername(name, Findable::FullUsernameOnly),
         Carried::Nothing,
     );
     assert_eq!(
         backend.calls(),
         [Call::PublishUsername(
             "sam".to_owned(),
-            Findability::FullUsernameOnly
+            Findable::FullUsernameOnly
         )]
     );
     assert_eq!(
@@ -1049,4 +1099,48 @@ fn a_node_id_is_copied_and_its_answer_keeps_its_number() {
             answer: Ok(()),
         })]
     );
+}
+
+/// The flow after a restore was chosen in an empty folder, with its node
+/// reached and "Use this node" pressed.
+fn uses_the_node_of_a_restore(backend: &Rc<ScriptedBackend>) -> FirstRun {
+    let model = RefCell::new(FirstRun::new());
+    let press = |event: Event| {
+        let Outcome::Moved(effect) = model.borrow_mut().apply(event) else {
+            panic!("the model takes the press");
+        };
+        let port: Rc<dyn FirstRunBackend> = backend.clone();
+        let apply = |event: Event| model.borrow_mut().apply(event);
+        block_on(run(apply, port, effect, Carried::Nothing));
+    };
+    press(Event::Welcome(WelcomeEvent::ExistingPressed));
+    press(Event::Existing(ExistingEvent::RestorePressed));
+    let entry = NodeEntry::typed(NODE.to_owned());
+    press(Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(
+        entry,
+    ))));
+    press(Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)));
+    model.into_inner()
+}
+
+#[test]
+fn the_node_of_a_restore_is_not_saved_in_a_folder_that_got_an_account_since() {
+    let backend = Rc::new(ScriptedBackend::new(Script {
+        first_starts: VecDeque::from([ProfileStart::Fresh]),
+        start: ProfileStart::ProfileExists { tier: None },
+        ..Script::all_good()
+    }));
+    let flow = uses_the_node_of_a_restore(&backend);
+    assert_eq!(backend.count(|call| matches!(call, Call::SaveNode(_))), 0);
+    assert_eq!(
+        flow.stage(),
+        &Stage::Restore(Restore::NewFolder {
+            from: CameFrom::ExistingAccount,
+        })
+    );
+    // The same walk in a folder that stayed empty saves it.
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let flow = uses_the_node_of_a_restore(&backend);
+    assert_eq!(backend.count(|call| matches!(call, Call::SaveNode(_))), 1);
+    assert!(matches!(flow.stage(), Stage::Protect(_)));
 }

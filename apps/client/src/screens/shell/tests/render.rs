@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::variants::{LINK_STATES, LIST_FAULTS, START_FAULTS};
 use super::{Run, held, open, open_with, open_with_two, say, sheet, unpublished, with_more};
 use crate::components::icon::IconName;
+use crate::model::first_run::strings::{PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_BANNER};
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings;
 use crate::model::shell::{Link, LocalLine, Shell};
@@ -16,6 +17,7 @@ use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
     marked_parts,
 };
+use crate::text::common::words;
 use crate::text::shell::{home, side};
 
 fn failed(fault: StartFault) -> Shell {
@@ -119,6 +121,7 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
         run.chat.calls(),
         [
             ChatCall::OwnPerson,
+            ChatCall::KnownNames,
             ChatCall::Contacts(None, 0),
             ChatCall::Chats(None, 0),
             ChatCall::Requests,
@@ -216,6 +219,29 @@ fn each_state_of_the_link_has_its_words_in_the_user_bar() {
             "{html}"
         );
         assert!(html.contains("user-bar-status down"), "{html}");
+    }
+}
+
+#[test]
+fn a_node_that_hands_over_only_a_part_has_the_waiting_tone_and_a_notice_with_no_button() {
+    let html = Run::at(link(LinkState::Partly)).html();
+    assert!(html.contains("user-bar-status waiting"), "{html}");
+    assert!(
+        html.contains(&format!(
+            "<span>{}</span>",
+            say(strings::link_state(LinkState::Partly))
+        )),
+        "{html}"
+    );
+    for key in [strings::PARTLY.title, strings::PARTLY.text] {
+        assert!(html.contains(&say(key)), "{html}");
+    }
+    assert!(!html.contains(&say(words::TRY_AGAIN)), "{html}");
+    for &state in LINK_STATES {
+        let shows = Run::at(link(state))
+            .html()
+            .contains(&say(strings::PARTLY.title));
+        assert_eq!(shows, state == LinkState::Partly, "{state:?}");
     }
 }
 
@@ -328,15 +354,23 @@ fn messages_from_unnamed_senders_are_shown_as_text_with_their_notice() {
 }
 
 #[test]
-fn the_banner_of_a_password_only_device_stays_on_the_shell() {
-    let html = Run::with(open(), held(), Some(Tier::PasswordOnly)).html();
-    assert!(html.contains("No hardware or system key store"), "{html}");
-    for tier in [Some(Tier::SystemLogin), Some(Tier::Unrecognised), None] {
+fn the_shell_has_the_banner_that_its_protection_asks_for() {
+    let table = [
+        (Some(Tier::Hardware), None),
+        (Some(Tier::SystemLogin), None),
+        (Some(Tier::PasswordOnly), Some(PASSWORD_ONLY_BANNER)),
+        (Some(Tier::Unrecognised), Some(UNKNOWN_PROTECTION_BANNER)),
+        (None, Some(UNKNOWN_PROTECTION_BANNER)),
+    ];
+    for (tier, banner) in table {
         let html = Run::with(open(), held(), tier).html();
-        assert!(
-            !html.contains("No hardware or system key store"),
-            "{tier:?}: {html}"
-        );
+        for notice in [PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_BANNER] {
+            assert_eq!(
+                html.contains(&say(notice.title)),
+                banner == Some(notice),
+                "{tier:?}: {html}"
+            );
+        }
     }
 }
 

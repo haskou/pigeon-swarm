@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The daily renewal of the own username: when it is asked for, which loss is
-//! told as one of a renewal, and what the UI is told.
+//! told as one of a renewal, and what the UI is told. And a change that the
+//! library was too busy to take, or to say what became of.
 
 use super::super::recording::Leaves;
 use super::*;
 use crate::backend::chat::open::spawn_renewals;
 use crate::backend::chat::session::LastRenewal;
 use crate::backend::chat::timing::RENEWAL_CHECK;
-use crate::backend::chat::username::Renewal;
+use crate::backend::chat::username::{Renewal, write_on};
 use crate::port::chat::Findable;
 use crate::port::doubles::chat::own_name;
-use crate::port::username::{KeptStep, OwnName};
+use crate::port::username::{
+    HeldNow, KeptStep, OwnName, TypedName, UsernameFault, UsernameWrite, Written,
+};
 
 /// A day, the period that the design gives the check.
 const DAY: Duration = Duration::from_hours(24);
@@ -203,6 +206,46 @@ fn a_renewal_waits_for_a_change_that_runs() {
         drop(change);
         tokio::time::sleep(HOUR).await;
         assert_eq!(rig.count(&Call::RenewUsername), 1);
+    });
+}
+
+/// What comes of the change `write` of "sam", when the library answers it with
+/// `error`, or takes it, and leaves `leaves`.
+async fn changed(write: &UsernameWrite, error: Option<HandleError>, leaves: Leaves) -> Written {
+    let double = Recording::default();
+    double.change_goes(sam(Findable::ByName, None), error, leaves);
+    let rig = Rig::new(double);
+    write_on(&rig.shared, &rig.double, &rig.network, &rig.roles, write).await
+}
+
+#[test]
+fn a_change_the_library_was_too_busy_for_changed_nothing_and_a_busy_read_never_says_so() {
+    let publish = UsernameWrite::Publish {
+        typed: TypedName::new("max".to_owned()),
+        findable: Findable::ByName,
+    };
+    run(async move {
+        for write in [publish, UsernameWrite::Withdraw] {
+            // It was not taken: nothing was changed, whatever the read after it says.
+            let refused = changed(&write, Some(HandleError::Busy), Leaves::Same).await;
+            assert_eq!(refused.outcome, Err(UsernameFault::Busy));
+            assert_eq!(
+                refused.held,
+                HeldNow::Read(Some(sam(Findable::ByName, None)))
+            );
+            let refused = changed(&write, Some(HandleError::Busy), Leaves::Unreadable).await;
+            assert_eq!(refused.outcome, Err(UsernameFault::Busy));
+            // It was taken, and the read after it was busy: not known, and never
+            // that nothing was changed.
+            let taken = changed(&write, None, Leaves::Unreadable).await;
+            assert_eq!(taken.outcome, Err(UsernameFault::Unclassified));
+            assert_eq!(taken.held, HeldNow::NotRead);
+            // The control: both went well.
+            let max = own_name("max", Findable::ByName);
+            let done = changed(&write, None, Leaves::Holds(max.clone())).await;
+            assert_eq!(done.outcome, Ok(()));
+            assert_eq!(done.held, HeldNow::Read(Some(max)));
+        }
     });
 }
 

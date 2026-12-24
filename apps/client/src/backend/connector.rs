@@ -100,7 +100,7 @@ pub(super) fn clock() -> Arc<dyn Clock> {
     Arc::new(SystemClock)
 }
 
-/// The id of the public network, the one network of this milestone.
+/// The id of the public network, the one network the client joins.
 const PUBLIC_NETWORK: &[u8] = b"public";
 
 /// The public network, or `None` when the library refuses its id.

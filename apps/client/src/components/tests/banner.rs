@@ -10,7 +10,7 @@ fn banner() -> String {
     render(|| {
         rsx! {
             TierBanner {
-                title: msg("No hardware or system key store"),
+                title: msg("No hardware or system key store protects this account"),
                 text: msg("Your data depends on your password alone. Use a long password."),
             }
         }
@@ -25,7 +25,9 @@ fn the_banner_is_a_warning_notice_with_its_two_texts() {
         "{html}"
     );
     assert!(
-        html.contains("<p class=\"note-title\">No hardware or system key store</p>"),
+        html.contains(
+            "<p class=\"note-title\">No hardware or system key store protects this account</p>"
+        ),
         "{html}"
     );
     assert!(

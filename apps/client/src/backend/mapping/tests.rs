@@ -24,26 +24,27 @@ use pigeon_sdk::{
     new_device_draft::ProfileEnvironment,
     node_address::{ConnectFailure, NodeAddressError, NodeEndpoint, ReachError},
     profile::{
-        FirstRunChoice, MemoryShortfall, ProfileRemoved, ProtectionLevel, SetUpRefusal,
-        StoredProfile, StoredRecord, TierOffer, UnlockRefusal, username::UsernameError,
+        FirstRunChoice, MemoryShortfall, NodeFaultCause, ProfileRemoved, ProtectionLevel,
+        SetUpRefusal, StoredProfile, StoredRecord, TierOffer, UnlockRefusal,
     },
     recovery::Removal,
 };
 
 use super::{
     OpenKind, after_removal, after_the_remains, classify, confirm_fault, create_fault,
-    endpoint_refusal, first_run_choice, hours_until, long_address_refusal, lookup_failure,
-    names_fault, offered_tier, profile_start, protect_refusal, publication_state, publish_fault,
-    reach_refusal, removal_wait, removed_because, restore_fault, reveal_fault, seed_problem,
-    send_again_fault, session_fault, tier, unlock_fault,
+    display_name_fault, endpoint_refusal, first_run_choice, hours_until, long_address_refusal,
+    lookup_failure, offered_tier, password_not_confirmed, profile_start, protect_refusal,
+    publication_state, publish_fault, reach_refusal, removal_wait, removed_because, restore_fault,
+    reveal_fault, seed_problem, send_again_fault, session_fault, tier, unlock_fault,
 };
+use crate::port::chat::Findable;
 use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Leftover, Lookup,
-    LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal,
-    PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem, SeedSheet, SendAgainFault,
-    SessionFault, Tier, UnlockFault, Unsendable,
+    CharacterPlace, CreateFault, FindFault, GroupPlaces, Leftover, Lookup, LowerTierChoice,
+    MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault,
+    RemovedBecause, RestoreFault, SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault,
+    Tier, UnlockFault, Unsendable,
 };
 
 /// A cause for a transport error.
@@ -91,15 +92,15 @@ fn the_choice_of_the_person_is_the_choice_of_the_library() {
 #[test]
 fn each_findability_is_one_publication_state() {
     assert_eq!(
-        publication_state(Findability::NotPublished),
+        publication_state(Findable::NotPublished),
         PublicationState::NotPublished
     );
     assert_eq!(
-        publication_state(Findability::FullUsernameOnly),
+        publication_state(Findable::FullUsernameOnly),
         PublicationState::FullHandleOnly
     );
     assert_eq!(
-        publication_state(Findability::ByName),
+        publication_state(Findable::ByName),
         PublicationState::FindableByName
     );
 }
@@ -828,29 +829,15 @@ fn any_other_error_of_the_open_is_the_generic_state() {
 }
 
 #[test]
-fn a_username_the_library_does_not_publish_is_not_published() {
+fn a_node_that_does_not_answer_the_display_name_is_unreachable() {
     assert_eq!(
-        names_fault(&HandleError::Username(UsernameError::VersionExhausted)),
-        NamesFault::UsernameNotPublished
-    );
-    assert_eq!(
-        names_fault(&HandleError::Username(UsernameError::Transport(
-            TransportError::TimedOut
-        ))),
-        NamesFault::UsernameNotPublished
-    );
-}
-
-#[test]
-fn a_node_that_does_not_answer_the_names_is_unreachable() {
-    assert_eq!(
-        names_fault(&HandleError::Sdk(SdkError::Transport(
+        display_name_fault(&HandleError::Sdk(SdkError::Transport(
             TransportError::TimedOut
         ))),
         NamesFault::Unreachable
     );
     assert_eq!(
-        names_fault(&HandleError::Sdk(SdkError::Transport(
+        display_name_fault(&HandleError::Sdk(SdkError::Transport(
             TransportError::connect(cause())
         ))),
         NamesFault::Unreachable
@@ -858,9 +845,9 @@ fn a_node_that_does_not_answer_the_names_is_unreachable() {
 }
 
 #[test]
-fn a_node_that_refuses_the_names_is_refused() {
+fn a_node_that_refuses_the_display_name_is_refused() {
     assert_eq!(
-        names_fault(&HandleError::Sdk(SdkError::Transport(
+        display_name_fault(&HandleError::Sdk(SdkError::Transport(
             TransportError::UnexpectedResponse
         ))),
         NamesFault::Refused
@@ -868,15 +855,21 @@ fn a_node_that_refuses_the_names_is_refused() {
 }
 
 #[test]
-fn any_other_error_of_the_names_is_the_generic_state() {
-    assert_eq!(names_fault(&HandleError::Closed), NamesFault::Unclassified);
-    assert_eq!(names_fault(&HandleError::Busy), NamesFault::Unclassified);
+fn any_other_error_of_the_display_name_is_the_generic_state() {
     assert_eq!(
-        names_fault(&HandleError::Sdk(SdkError::NoNodeAddress)),
+        display_name_fault(&HandleError::Closed),
         NamesFault::Unclassified
     );
     assert_eq!(
-        names_fault(&HandleError::Sdk(SdkError::Transport(
+        display_name_fault(&HandleError::Busy),
+        NamesFault::Unclassified
+    );
+    assert_eq!(
+        display_name_fault(&HandleError::Sdk(SdkError::NoNodeAddress)),
+        NamesFault::Unclassified
+    );
+    assert_eq!(
+        display_name_fault(&HandleError::Sdk(SdkError::Transport(
             TransportError::InvalidAddress
         ))),
         NamesFault::Unclassified
@@ -1145,6 +1138,23 @@ fn each_failure_of_a_restore_is_told_apart() {
             RecoveryError::ListingNotConfirmed,
             RestoreFault::DeviceNotListed,
         ),
+        (RecoveryError::DeviceRemoved, RestoreFault::DeviceRemoved),
+        (
+            RecoveryError::Sdk(SdkError::OwnDeviceRemoved),
+            RestoreFault::RemovalNotShown,
+        ),
+        (
+            RecoveryError::RevocationNotServed,
+            RestoreFault::RemovalNotShown,
+        ),
+        (
+            RecoveryError::RemovalNotShown,
+            RestoreFault::RemovalNotShown,
+        ),
+        (
+            refused_step(NodeFaultCause::BeyondWindow),
+            RestoreFault::Stuck,
+        ),
         (
             profile(ProfileError::AlreadyExists),
             RestoreFault::ProfileExists,
@@ -1187,6 +1197,49 @@ fn each_failure_of_a_restore_is_told_apart() {
     }
 }
 
+/// The refusal of the last step of a restore for `cause`.
+fn refused_step(cause: NodeFaultCause) -> RecoveryError {
+    RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address: String::new(),
+        cause,
+    })
+}
+
+#[test]
+fn only_the_refusal_the_library_lets_a_person_give_up_is_told_as_stuck() {
+    for cause in [
+        NodeFaultCause::NoCurrentReported,
+        NodeFaultCause::NoSuccessor,
+        NodeFaultCause::StaleAfterResign,
+    ] {
+        assert_eq!(
+            restore_fault(&refused_step(cause), now()),
+            RestoreFault::LastStepRefused,
+            "{cause:?}"
+        );
+    }
+}
+
+#[test]
+fn a_password_that_can_be_typed_again_keeps_the_question_and_any_other_refusal_ends_it() {
+    // A wrong password is read from a real profile in `tests/sdk_backend.rs`.
+    let memory = password_not_confirmed(&RecoveryError::Profile(short_memory_error()));
+    assert!(
+        matches!(memory, Some(UnlockFault::MemoryShort { .. })),
+        "{memory:?}"
+    );
+    for error in [
+        RecoveryError::Profile(ProfileError::AlreadyOpen),
+        RecoveryError::Profile(ProfileError::IncompleteCreation),
+        RecoveryError::Profile(ProfileError::ListingUnconfirmed),
+        RecoveryError::Profile(store_cannot_answer()),
+        RecoveryError::DeviceRemoved,
+        RecoveryError::PublicationNotStuck,
+    ] {
+        assert_eq!(password_not_confirmed(&error), None, "{error:?}");
+    }
+}
+
 #[test]
 fn a_failure_with_no_words_of_its_own_is_not_given_the_words_of_another() {
     for error in [
@@ -1196,7 +1249,6 @@ fn a_failure_with_no_words_of_its_own_is_not_given_the_words_of_another() {
         RecoveryError::LeftoverIsListed,
         RecoveryError::ListingAlreadyConfirmed,
         RecoveryError::PublicationNotStuck,
-        RecoveryError::RevocationNotServed,
         RecoveryError::Sdk(SdkError::NotServedBack),
         RecoveryError::Sdk(SdkError::Transport(TransportError::UnexpectedResponse)),
         RecoveryError::Profile(ProfileError::ListingUnconfirmed),

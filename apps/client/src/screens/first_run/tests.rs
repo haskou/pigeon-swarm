@@ -16,21 +16,24 @@ use super::handlers::Control;
 use super::restore::new_folder::StartLine;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
-    CameFrom, CheckNotes, Existing, Finishing, FirstRun, FolderPage, MismatchStep, Names,
+    CameFrom, CheckNotes, Existing, Finishing, FirstRun, FolderPage, GivingUp, MismatchStep, Names,
     NamesEntry, NamesPhase, NamesProgress, NodeFor, NodeForm, NodePhase, NodeStep, Protect,
     ProtectForm, ProtectNotice, Ready, ReadyFor, ReadyPhase, Restore, Reveal, SeedForm, SeedGate,
     SeedHistory, SeedShown, Session, Setup, Stage, Unlock, Welcome,
 };
-use crate::port::deletion::{self, RemainsEnd};
+use crate::model::removed::Question;
+use crate::port::chat::Findable;
+use crate::port::deletion::{self, DeletionEnd, DeletionRefusal, LeftBehind as Rest, RemainsEnd};
 use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
 };
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupPlaces,
-    LeftBehind, Leftover, MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, SeedFault,
-    SeedProblem, SessionFault, Tier, Unsendable, UsernameText,
+    AfterPublish, CreateFault, DisplayName, FindFault, FirstRunBackend, GiveUp, GiveUpCause,
+    GroupPlaces, LeftBehind, Leftover, MemorySize, NamesFault, NodeEntry, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault,
+    SeedFault, SeedProblem, SessionFault, Tier, UnlockFault, Unsendable, UsernameText,
 };
+use crate::port::username::{NodeFault, UsernameFault};
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -38,6 +41,7 @@ use crate::text::{Catalogue, Key, Language, NoArgs};
 mod device_state;
 mod dialogs;
 mod folder;
+mod give_up;
 mod language;
 mod listeners;
 mod new_folder;
@@ -585,10 +589,13 @@ fn restore_faults() -> Vec<RestoreFault> {
         RestoreFault::DevicesChanged,
         RestoreFault::ListNotTaken,
         RestoreFault::DeviceNotListed,
+        RestoreFault::DeviceRemoved,
+        RestoreFault::RemovalNotShown,
         RestoreFault::ProfileExists,
         RestoreFault::OpenElsewhere,
         RestoreFault::OtherAccount,
         RestoreFault::Stuck,
+        RestoreFault::LastStepRefused,
         RestoreFault::OtherNode {
             node: node_address(NODE),
             hours: 5,
@@ -612,14 +619,63 @@ const fn removed_form(because: RemovedBecause) -> Restore {
     })
 }
 
-/// A session on the way to the end of a restore that stopped.
+/// A session on the way to the end of a restore that stopped. Its profile
+/// exists, and nobody named the level.
 fn finishing_a_restore() -> Session {
-    with_node().setup_set(Setup::StoppedRestore)
+    with_node()
+        .setup_set(Setup::StoppedRestore)
+        .tier_set(Tier::Unrecognised)
 }
 
 /// The screen that says how to restore in a new folder, reached from `from`.
 const fn new_folder_from(from: CameFrom) -> Restore {
     Restore::NewFolder { from }
+}
+
+/// The states on the way out of a restore that can never be finished.
+fn give_up_states() -> Vec<(Restore, Session)> {
+    let session = || finishing_a_restore().setup_set(Setup::GivingUp(GiveUpCause::Stuck));
+    let ready = Question {
+        waiting: false,
+        ..Question::opened()
+    };
+    let refused = DeletionRefusal::Password(UnlockFault::WrongPasswordOrFactor);
+    let mut all = vec![
+        (Restore::Form(SeedForm::empty()), session()),
+        (Restore::GiveUp(GivingUp::Checking), session()),
+    ];
+    for cause in [GiveUpCause::DeviceRemoved, GiveUpCause::Stuck] {
+        let why = GiveUp { cause, contacts: 2 };
+        let questions = [Question::opened(), ready, Question::again(0, refused)];
+        all.extend(questions.map(|question| {
+            let state = GivingUp::Asking { why, question };
+            (Restore::GiveUp(state), finishing_a_restore())
+        }));
+        all.push((
+            Restore::GiveUp(GivingUp::Running { why, attempt: 0 }),
+            session(),
+        ));
+    }
+    for end in [
+        DeletionEnd::Left(Rest::KeyStoreEntry),
+        DeletionEnd::Left(Rest::KeyStoreNote),
+        DeletionEnd::Left(Rest::DamagedNote),
+    ] {
+        all.push((Restore::GiveUp(GivingUp::Ended(end)), with_node()));
+    }
+    // A part of the profile may still be there.
+    all.push((
+        Restore::GiveUp(GivingUp::Ended(DeletionEnd::NotFinished)),
+        with_node().tier_set(Tier::Unrecognised),
+    ));
+    for because in [RemovedBecause::Deleted, RemovedBecause::GivenUp] {
+        all.push((removed_form(because), restoring()));
+    }
+    // A try to give it up that ended for another reason keeps the offer.
+    let fault = RestoreFault::Node(FindFault::Unreachable);
+    let left = LeftBehind::Kept;
+    all.push((Restore::Failed { fault, left }, session()));
+    all
 }
 
 /// The states of the restore itself, and of one that stopped half way.
@@ -657,6 +713,7 @@ fn attempt_states() -> Vec<(String, Stage, Session)> {
         (removed_form(RemovedBecause::NothingWasSent), restoring()),
         (removed_form(RemovedBecause::KeyRevoked), restoring()),
     ];
+    all.extend(give_up_states());
     for fault in restore_faults() {
         for (left, session) in [
             (LeftBehind::Nothing, restoring()),
@@ -689,22 +746,32 @@ fn attempt_states() -> Vec<(String, Stage, Session)> {
             opened(Tier::SystemLogin).setup_set(Setup::Restore),
         ));
     }
+    states.push((
+        "restored in the place of a deletion".to_owned(),
+        ready_for(ReadyFor::NotGivenUp, ReadyPhase::Shown),
+        opened(Tier::SystemLogin).setup_set(Setup::GivingUp(GiveUpCause::Stuck)),
+    ));
     states
 }
 
 /// The last screen of a restored account, with the hand-over at `phase`.
 fn restored_at(phase: ReadyPhase) -> Stage {
+    ready_for(ReadyFor::RestoredAccount, phase)
+}
+
+/// The last screen of the restored account `account`.
+fn ready_for(account: ReadyFor, phase: ReadyPhase) -> Stage {
     Stage::Ready(Ready {
         node: node_address(NODE),
         tier: Tier::SystemLogin,
         account_number: account_number(NUMBER),
-        account: ReadyFor::RestoredAccount,
+        account,
         phase,
     })
 }
 
 /// What a person typed on the names form.
-fn entry(display_name: &str, username: &str, findable: Findability) -> NamesEntry {
+fn entry(display_name: &str, username: &str, findable: Findable) -> NamesEntry {
     NamesEntry {
         display_name: DisplayName::typed(display_name.to_owned()),
         username: UsernameText::typed(username.to_owned()),
@@ -886,7 +953,7 @@ fn states_after_the_seed() -> Vec<(String, Stage, Session)> {
             Stage::Names(Names {
                 phase: NamesPhase::Publishing {
                     progress: NamesProgress::Username,
-                    entry: entry("Ada", "ada", Findability::ByName),
+                    entry: entry("Ada", "ada", Findable::ByName),
                 },
                 published_name: None,
             }),
@@ -988,7 +1055,7 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
             format!("names {fault:?}"),
             names(
                 Some(fault),
-                Some(entry("Ada", "ada", Findability::FullUsernameOnly)),
+                Some(entry("Ada", "ada", Findable::FullUsernameOnly)),
             ),
             opened(Tier::PasswordOnly),
         ));
@@ -1091,10 +1158,13 @@ const SESSION_FAULTS: [SessionFault; 2] =
     [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
 
 /// Every fault of the names step.
-const NAMES_FAULTS: [NamesFault; 6] = [
+const NAMES_FAULTS: [NamesFault; 9] = [
     NamesFault::DisplayNameRefused,
-    NamesFault::UsernameFormat,
-    NamesFault::UsernameNotPublished,
+    NamesFault::Username(UsernameFault::Character),
+    NamesFault::Username(UsernameFault::TooSoon { hours: 7 }),
+    NamesFault::Username(UsernameFault::Node(NodeFault::NameKept)),
+    NamesFault::Username(UsernameFault::Node(NodeFault::NotAdmitted)),
+    NamesFault::Username(UsernameFault::Unreachable),
     NamesFault::Unreachable,
     NamesFault::Refused,
     NamesFault::Unclassified,
@@ -1177,8 +1247,7 @@ fn the_lists_of_variants_hold_every_variant() {
     for fault in NAMES_FAULTS {
         match fault {
             NamesFault::DisplayNameRefused
-            | NamesFault::UsernameFormat
-            | NamesFault::UsernameNotPublished
+            | NamesFault::Username(_)
             | NamesFault::Unreachable
             | NamesFault::Refused
             | NamesFault::Unclassified => {}

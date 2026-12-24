@@ -21,8 +21,7 @@ for contacts (threat model §2.6). Phishing a user into linking an attacker's de
 a known takeover path (threat model §2.10). Nothing in the design prevents a seed holder from changing the list. What
 the design can do is make sure the owner's own devices **notice** every change they did not make, and tell the user
 what it means: if they did not do it, someone else holds the seed, and only a new account stops them (ADR 0001 section 2.5.2; the
-seed-exposure guidance screen SE-01, ADR 0001 decision row "Seed exposure: a guidance screen, not a migration"; the
-screen is not built yet and is planned for milestone MMAC, the Mac client milestone).
+seed-exposure guidance screen SE-01, ADR 0001 decision row "Seed exposure: a guidance screen, not a migration").
 
 Facts this design starts from:
 
@@ -334,9 +333,9 @@ That screen is read from the observed set and not from the notice, so it stays a
 client reads the notices before it asks for a node or reaches one; an account that no node confirmed yet has no session,
 and its notices are read once it opens. The person may decide later, which answers nothing: the notice stays pending and
 is first again at the next unlock. A change that comes while the app is open, or that waits when the setup or a repeated
-send opens the account, puts a line at the top of the window that stays until the change is answered. Until SE-01 is
-built, the notice links to a short form of its guidance: only a new account with a new seed protects the person, how to
-make one, and that the old account goes on. Deleting the profile and linking again are not built in the client.
+send opens the account, puts a line at the top of the window that stays until the change is answered. The notice links
+to SE-01, which says that only a new account with a new seed protects the person, that the old account goes on, how to
+make a new one, what is lost, and how to tell the contacts. Linking again is not built in the client.
 
 **How every send is held to the refusal.** Every port method that sends for the account, or signs with the device key,
 takes a `SendPermit` by value: the registration of a mailbox (`register`), a put (`put`, through a `PutPermit` that
@@ -593,7 +592,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
   Closed in milestone M4 (the notice screen of the client, C5), before Gate M4. What stays after it is the
-  limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; the seed-exposure guidance is not built yet, planned for milestone MMAC, the Mac client milestone).
+  limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; the seed-exposure guidance is built in the desktop client).
   Accepted: 2026-11-14.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never

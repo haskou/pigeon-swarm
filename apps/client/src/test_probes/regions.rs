@@ -33,13 +33,14 @@ pub(crate) enum Region {
 }
 
 /// Every form of a region: its whole opening tag.
-const FORMS: [(Region, &str); 6] = [
+const FORMS: [(Region, &str); 7] = [
     (
         Region::Window,
         "<div class=\"window-news for-assistive\" role=\"status\">",
     ),
     (Region::CopyLine, "<p class=\"code-help\" role=\"status\">"),
     (Region::Doing, "<div class=\"doing\" role=\"status\">"),
+    (Region::Doing, "<div class=\"doing apart\" role=\"status\">"),
     (
         Region::Conversation,
         "<div class=\"for-assistive\" role=\"status\">",

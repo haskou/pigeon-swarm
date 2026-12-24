@@ -8,15 +8,14 @@ use crate::model::first_run::{
     Effect, Event, FirstRun, LockNote, Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress,
     Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Session, Stage,
 };
+use crate::port::chat::Findable;
 use crate::port::doubles::{account_number, node_address};
-use crate::port::first_run::{
-    DisplayName, Findability, NamesFault, OpenAppFault, Tier, UsernameText,
-};
-use crate::port::username::TypedName;
+use crate::port::first_run::{DisplayName, NamesFault, OpenAppFault, Tier, UsernameText};
+use crate::port::username::{TypedName, UsernameFault};
 
 /// What the person of these tests typed.
 fn entry() -> NamesEntry {
-    names_entry("Sam Rivera", "sam", Findability::FullUsernameOnly)
+    names_entry("Sam Rivera", "sam", Findable::FullUsernameOnly)
 }
 
 /// The display name of [`entry`].
@@ -50,7 +49,10 @@ fn publishing(progress: NamesProgress, published_name: Option<DisplayName>) -> S
 #[test]
 fn a_submit_publishes_the_display_name_first() {
     let mut flow = flow_with(editing(None, None, None), full_session());
-    let effect = moved(&mut flow, Event::Names(NamesEvent::Submitted(entry())));
+    let effect = moved(
+        &mut flow,
+        Event::Names(NamesEvent::Submitted(Some(entry()))),
+    );
     assert_eq!(effect, Effect::PublishDisplayName(display_name()));
     assert_eq!(flow.stage(), &publishing(NamesProgress::DisplayName, None));
 }
@@ -66,7 +68,7 @@ fn a_published_display_name_is_remembered_and_the_username_follows() {
         effect,
         Effect::PublishUsername(
             UsernameText::typed("sam".to_owned()),
-            Findability::FullUsernameOnly
+            Findable::FullUsernameOnly
         )
     );
     assert_eq!(
@@ -78,9 +80,9 @@ fn a_published_display_name_is_remembered_and_the_username_follows() {
 #[test]
 fn the_username_is_published_in_the_state_the_person_chose() {
     for findable in [
-        Findability::NotPublished,
-        Findability::FullUsernameOnly,
-        Findability::ByName,
+        Findable::NotPublished,
+        Findable::FullUsernameOnly,
+        Findable::ByName,
     ] {
         let typed = names_entry("Sam Rivera", "sam", findable);
         let stage = Stage::Names(Names {
@@ -132,9 +134,9 @@ fn a_published_username_is_ready_with_what_the_session_holds() {
 #[test]
 fn the_username_typed_for_the_account_is_kept_once_its_step_ended_and_a_lock_forgets_it() {
     for findable in [
-        Findability::NotPublished,
-        Findability::FullUsernameOnly,
-        Findability::ByName,
+        Findable::NotPublished,
+        Findable::FullUsernameOnly,
+        Findable::ByName,
     ] {
         let stage = Stage::Names(Names {
             phase: NamesPhase::Publishing {
@@ -224,19 +226,19 @@ fn a_fault_of_the_username_brings_the_form_back_and_keeps_the_published_name() {
 fn a_second_submit_with_the_published_name_goes_straight_to_the_username() {
     let mut flow = flow_with(
         editing(
-            Some(NamesFault::UsernameNotPublished),
+            Some(NamesFault::Username(UsernameFault::Unreachable)),
             Some(entry()),
             Some(display_name()),
         ),
         full_session(),
     );
-    let again = names_entry("Sam Rivera", "sam.rivera", Findability::ByName);
-    let effect = moved(&mut flow, Event::Names(NamesEvent::Submitted(again)));
+    let again = names_entry("Sam Rivera", "sam.rivera", Findable::ByName);
+    let effect = moved(&mut flow, Event::Names(NamesEvent::Submitted(Some(again))));
     assert_eq!(
         effect,
         Effect::PublishUsername(
             UsernameText::typed("sam.rivera".to_owned()),
-            Findability::ByName
+            Findable::ByName
         )
     );
     let Stage::Names(names) = flow.stage() else {
@@ -255,14 +257,14 @@ fn a_second_submit_with_the_published_name_goes_straight_to_the_username() {
 fn a_second_submit_with_another_name_publishes_the_name_again() {
     let mut flow = flow_with(
         editing(
-            Some(NamesFault::UsernameNotPublished),
+            Some(NamesFault::Username(UsernameFault::Unreachable)),
             Some(entry()),
             Some(display_name()),
         ),
         full_session(),
     );
-    let again = names_entry("Sam R.", "sam", Findability::FullUsernameOnly);
-    let effect = moved(&mut flow, Event::Names(NamesEvent::Submitted(again)));
+    let again = names_entry("Sam R.", "sam", Findable::FullUsernameOnly);
+    let effect = moved(&mut flow, Event::Names(NamesEvent::Submitted(Some(again))));
     assert_eq!(
         effect,
         Effect::PublishDisplayName(DisplayName::typed("Sam R.".to_owned()))
@@ -274,7 +276,10 @@ fn a_submit_waits_while_the_names_are_published() {
     for progress in [NamesProgress::DisplayName, NamesProgress::Username] {
         let mut flow = flow_with(publishing(progress, None), full_session());
         assert_eq!(
-            refused(&mut flow, Event::Names(NamesEvent::Submitted(entry()))),
+            refused(
+                &mut flow,
+                Event::Names(NamesEvent::Submitted(Some(entry())))
+            ),
             Refusal::Busy
         );
     }
@@ -287,7 +292,7 @@ fn a_call_takes_only_its_own_answer() {
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
             NamesEvent::UsernamePublished(Ok(())),
-            NamesEvent::UsernamePublished(Err(NamesFault::Refused)),
+            NamesEvent::UsernamePublished(Err(NamesFault::Username(UsernameFault::Busy))),
         ]
     };
     let own = |progress, event: &NamesEvent| {

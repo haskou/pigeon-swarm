@@ -36,7 +36,7 @@ use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
 use super::handlers::{FieldForm, ShellControl, more_form};
 use super::history::{FullNotice, UnsavedNotice};
 use super::news::{NewLine, WayBack};
-use super::parts::TrustChip;
+use super::parts::{MarkLine, SpokenMark, TrustChip};
 use super::requests::DoneLine;
 use super::stream::ChatStream;
 use super::{Desk, Fixed};
@@ -45,6 +45,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::end_mark::{EmptyMark, EndMark};
 use crate::components::hold::{Added, AddedSize};
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
@@ -53,15 +54,15 @@ use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
     Composer, ComposerPhase, Conversation, Drawn, EndPlace, FreshWords, Full, Gate, Growth,
-    LocalLine, Mark, MessageKey, PausedPlace, Pending, SendTicket,
+    LocalLine, Mark, MessageKey, PausedPlace, Pending, SendTicket, ShortNumber,
 };
 use crate::port::chat::{
     AccountKey, AddedBy, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault,
     Trust,
 };
-use crate::screens::first_run::NoticeBox;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
+use crate::text::shell::name as name_text;
 use crate::text::shell::time as time_keys;
 use crate::text::{Key, NoArgs, UserText};
 
@@ -127,7 +128,8 @@ pub enum PendingMark {
 /// devices: the messages of the others are not shown here; `unread` is the
 /// number of new messages to draw for the chat; `speaks` says that the status
 /// region of the page is the one of the chat; `gate` says whether the chat
-/// takes a message.
+/// takes a message; `mark` stands under the name in the head; `shared` says that
+/// another contact has a name like this one.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -145,6 +147,8 @@ pub fn ConversationView(
     #[props(default)] several_devices: bool,
     #[props(default)] unread: u64,
     speaks: bool,
+    mark: Option<ShortNumber>,
+    shared: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let words = texts();
@@ -157,7 +161,7 @@ pub fn ConversationView(
     let onmore = use_callback(move |message| desk.press(ShellControl::MoreText(message)));
     rsx! {
         section { class: "conversation",
-            ChatHead { row: row.clone(),
+            ChatHead { row: row.clone(), mark,
                 button {
                     r#type: "submit",
                     class: "icon-button",
@@ -207,7 +211,7 @@ pub fn ConversationView(
                     UnsavedNotice { kind }
                 }
             }
-            ComposerArea { chat, composer, row, gate, awaiting, emptied: emptied && empty }
+            ComposerArea { chat, composer, row, gate, awaiting, shared, emptied: emptied && empty }
         }
     }
 }
@@ -224,16 +228,28 @@ fn EndOfChat(place: EndPlace) -> Element {
 }
 
 /// The head of a conversation: the contact of `row`, the trust in its keys, which
-/// "Not verified" says too, and `children`, the controls of the screen.
+/// "Not verified" says too, and `children`, the controls of the screen. `mark`
+/// stands under the name, and is said before it, also as the description of the
+/// message box.
 #[component]
-pub fn ChatHead(row: ContactLine, children: Element) -> Element {
+pub fn ChatHead(row: ContactLine, mark: Option<ShortNumber>, children: Element) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let colour = UserColour::of(row.account.bytes());
     rsx! {
         header { class: "chat-head",
             Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
-            h2 { id: CHAT_NAME_ID, class: "chat-name",
-                Untrusted { text: name }
+            if let Some(mark) = mark {
+                div { class: "chat-who",
+                    h2 { id: CHAT_NAME_ID, class: "chat-name",
+                        SpokenMark { mark: mark.clone() }
+                        Untrusted { text: name }
+                    }
+                    MarkLine { mark }
+                }
+            } else {
+                h2 { id: CHAT_NAME_ID, class: "chat-name",
+                    Untrusted { text: name }
+                }
             }
             TrustChip { trust: row.trust }
             {children}
@@ -554,7 +570,9 @@ fn WriterName(writer: UserText, colour: Option<UserColour>) -> Element {
     }
 }
 
-/// The part under the messages: the composer, or why there is none.
+/// The part under the messages: the composer, or why there is none. `shared` says
+/// that another contact has a name like this one: a contact that is not verified
+/// has a line about it over the composer.
 #[component]
 fn ComposerArea(
     chat: Conversation,
@@ -562,6 +580,7 @@ fn ComposerArea(
     row: ContactLine,
     gate: Gate,
     awaiting: bool,
+    shared: bool,
     emptied: bool,
 ) -> Element {
     // After a press on the button over the end of the chat, the focus goes to
@@ -593,6 +612,9 @@ fn ComposerArea(
         },
         Gate::Open => rsx! {
             div { class: "composer-area",
+                if shared && row.trust != Trust::Verified {
+                    NoteLine { kind: NoteKind::Warn, text: texts().plain(name_text::CHAT_LINE) }
+                }
                 if awaiting {
                     NoticeBox { notice: HELD_NOTE }
                 }

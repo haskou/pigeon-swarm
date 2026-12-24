@@ -16,9 +16,10 @@ use crate::port::space::{Fullness, Space};
 use crate::test_probes::{asking_in_dialog, key_press};
 
 /// `shell` after the press of `event`, which the model takes.
+#[track_caller]
 pub(super) fn after(mut shell: Shell, event: UserEvent) -> Shell {
     let outcome = shell.apply(ShellEvent::User(event));
-    assert!(matches!(outcome, Outcome::Moved(_)), "refused");
+    assert!(matches!(outcome, Outcome::Moved(_)), "{outcome:?}");
     shell
 }
 

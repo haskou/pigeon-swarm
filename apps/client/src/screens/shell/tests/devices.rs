@@ -258,6 +258,11 @@ fn only_an_active_or_standby_other_device_holds_the_remove_control_and_its_marke
             remove,
             "{row}"
         );
+        // The marker and the button that it describes, each row its own.
+        let marker = format!("shell-devices-remove-marker-{number}");
+        assert_eq!(row.contains(&format!("id=\"{marker}\"")), remove, "{row}");
+        let off = format!("aria-disabled=\"true\" aria-describedby=\"{marker}\"");
+        assert_eq!(row.contains(&off), remove, "{row}");
         assert!(
             !row.contains("To remove this device") || number == 0,
             "{row}"

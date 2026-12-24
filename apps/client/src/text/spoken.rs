@@ -17,6 +17,8 @@
 //! [`SpokenWords::language`] says so, so the element that carries a label can
 //! declare it.
 
+use zeroize::Zeroizing;
+
 use super::arguments::Numbered;
 use super::first_run::spoken;
 use super::language::Language;
@@ -204,4 +206,36 @@ impl SpokenWords {
             .map(Message::as_str)
             .collect()
     }
+}
+
+/// What a screen reader hears between two characters of a group.
+pub(crate) const SEPARATOR: &str = ", ";
+
+/// The characters of `data` one by one, for a screen reader: `three, m, y,
+/// six`. The digit 0 is `zero` and the letter o is `letter o`; the digit 1 is
+/// `one` and the letter l is `letter l`. Every other digit is its word and
+/// every other character is itself. The words are those of `words`, formatted
+/// before any seed existed; this function only picks them and joins them with
+/// a separator of its own.
+///
+/// The result is as secret as `data` is: it is wiped when it is dropped, and it
+/// is written into a buffer of its exact size, so no smaller buffer that held a
+/// part of it is freed on the way.
+#[must_use]
+pub fn spell_group(data: &str, words: &SpokenWords) -> Zeroizing<String> {
+    let spoken_length =
+        |character: char| words.word(character).map_or(character.len_utf8(), str::len);
+    let separators = SEPARATOR.len() * data.chars().count().saturating_sub(1);
+    let length = data.chars().map(spoken_length).sum::<usize>() + separators;
+    let mut spoken = Zeroizing::new(String::with_capacity(length));
+    for character in data.chars() {
+        if !spoken.is_empty() {
+            spoken.push_str(SEPARATOR);
+        }
+        match words.word(character) {
+            Some(word) => spoken.push_str(word),
+            None => spoken.push(character),
+        }
+    }
+    spoken
 }

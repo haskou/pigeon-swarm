@@ -44,6 +44,7 @@ fn a_card_that_could_not_be_made_keeps_its_fault() {
     for fault in [
         CardFault::NotOpen,
         CardFault::Unreachable,
+        CardFault::KeysNotConfirmed,
         CardFault::Refused,
         CardFault::Closed,
         CardFault::Unclassified,

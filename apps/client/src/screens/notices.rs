@@ -24,6 +24,7 @@ use crate::components::dialog::{Covered, inert};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::model::first_run::notices::{ANSWER_WAIT, GuideFrom, View};
+use crate::model::first_run::strings::protection_banner;
 use crate::model::first_run::{Event, FirstRun, Notices, NoticesEvent};
 use crate::port::notices::{OwnAnswer, Unread};
 use crate::text::arguments::Counted;
@@ -193,7 +194,7 @@ pub fn NoticesHost(model: Signal<FirstRun>, children: Element) -> Element {
             div { class: "app-page", "inert": inert(covers), {children} }
             if covers {
                 div { id: NOTICES_ROOT, class: "notices",
-                    {first_run::top_row(first_run::unlock_banner(tier))}
+                    {first_run::top_row(protection_banner(tier))}
                     div { class: "stage",
                         main { class: "window", {opened(&notices)} }
                     }

@@ -11,6 +11,7 @@ use super::deletion::ProfileFolder;
 use super::{RemovedControl, RemovedScreen};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
+use crate::model::first_run::strings::{PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_BANNER};
 use crate::model::shell::MessageKey;
 use crate::port::chat::{
     ChatBackend, ChatPage, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery,
@@ -38,7 +39,9 @@ use crate::text::removed::reading as text;
 use crate::text::shell::{chat as chat_text, locking, notice, side};
 use crate::text::{Key, Language, NoArgs};
 
+mod alike;
 mod deletion;
+mod unreadable_chats;
 
 /// The screens of a removed device over a double.
 struct Run {
@@ -78,6 +81,23 @@ impl Run {
         folder: ProfileFolder,
         pause_ends: bool,
     ) -> Self {
+        Self::protected(
+            Some(Tier::PasswordOnly),
+            script,
+            language,
+            folder,
+            pause_ends,
+        )
+    }
+
+    /// As [`Run::with`], on a device with the protection `tier`.
+    fn protected(
+        tier: Option<Tier>,
+        script: ChatScript,
+        language: Language,
+        folder: ProfileFolder,
+        pause_ends: bool,
+    ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let backend = Rc::new(ScriptedBackend::new(Script {
             pause_ends,
@@ -103,7 +123,7 @@ impl Run {
                 let [on_deleted, on_again, on_close] = told.each_ref().map(count);
                 rsx! {
                     RemovedScreen {
-                        tier: Some(Tier::PasswordOnly),
+                        tier,
                         on_locked,
                         on_deleted,
                         on_again,
@@ -213,7 +233,7 @@ fn with_last_messages() -> ChatScript {
     ChatScript {
         chats: Ok(ChatPage {
             rows: vec![received, own],
-            more: None,
+            ..ChatPage::default()
         }),
         ..with_chats()
     }
@@ -588,6 +608,7 @@ fn no_control_calls_anything_but_a_read_of_the_profile_and_the_lock() {
                 matches!(
                     call,
                     ChatCall::OwnPerson
+                        | ChatCall::KnownNames
                         | ChatCall::StoredRequests
                         | ChatCall::Chats(..)
                         | ChatCall::Contacts(..)
@@ -713,7 +734,38 @@ fn every_class_has_a_rule_and_no_state_takes_anything_from_outside() {
         assert_only_user_colours(&html);
         // The notices of every window stay.
         assert!(html.contains("Development build"), "{name}");
-        assert!(html.contains("No hardware or system key store"), "{name}");
+        assert!(
+            html.contains("No hardware or system key store protects this account"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_removed_device_has_the_banner_that_its_protection_asks_for() {
+    let table = [
+        (Some(Tier::Hardware), None),
+        (Some(Tier::SystemLogin), None),
+        (Some(Tier::PasswordOnly), Some(PASSWORD_ONLY_BANNER)),
+        (Some(Tier::Unrecognised), Some(UNKNOWN_PROTECTION_BANNER)),
+        (None, Some(UNKNOWN_PROTECTION_BANNER)),
+    ];
+    for (tier, banner) in table {
+        let html = Run::protected(
+            tier,
+            with_chats(),
+            Language::DEFAULT,
+            ProfileFolder(None),
+            true,
+        )
+        .html();
+        for notice in [PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_BANNER] {
+            assert_eq!(
+                html.contains(&say(notice.title)),
+                banner == Some(notice),
+                "{tier:?}: {html}"
+            );
+        }
     }
 }
 

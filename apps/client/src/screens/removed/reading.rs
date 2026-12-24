@@ -18,20 +18,20 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::ChatRow;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::logo::Logo;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::removed::{Pane, Removed};
 use crate::model::shell::strings::chat::history_fault;
 use crate::model::shell::strings::unreadable;
-use crate::model::shell::{Column, Conversation};
+use crate::model::shell::{Column, Conversation, ShortNumber};
 use crate::port::chat::{AccountKey, ContactLine, Me, StoredRequests};
-use crate::screens::first_run::NoticeBox;
 use crate::screens::notices::NoticeControl;
 use crate::screens::shell::OffsetHandle;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, shown_of};
 use crate::screens::shell::handlers::row_form;
-use crate::screens::shell::side::{day_of, last_of, name_or_you, own_name};
+use crate::screens::shell::side::{day_of, last_of, mark_of, name_or_you, own_name};
 use crate::screens::shell::stream::ChatStream;
 use crate::text::UserText;
 use crate::text::common::words as common;
@@ -56,6 +56,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
             StoredChat {
                 shown: shown_of(&state.drawn(), offsets, &[], &[], chat),
                 chat: chat.clone(),
+                mark: state.names.mark(row),
                 row: row.clone(),
                 me,
                 own,
@@ -136,7 +137,7 @@ fn ReadSide(
             .last
             .as_ref()
             .map(|last| last_of(last, &words, &*offsets, today));
-        (row.contact, last)
+        (row.contact, row.mark.map(mark_of), last)
     });
     rsx! {
         aside { class: "side",
@@ -144,7 +145,7 @@ fn ReadSide(
                 h2 { class: "side-title", "{words.plain(side::DIRECT_MESSAGES)}" }
             }
             div { class: "side-list",
-                for (place, (row, last)) in rows.enumerate() {
+                for (place, (row, mark, last)) in rows.enumerate() {
                     ChatRow {
                         key: "{place}",
                         form: row_form(place),
@@ -152,6 +153,7 @@ fn ReadSide(
                         open: open == Some(row.account),
                         colour: UserColour::of(row.account.bytes()),
                         last,
+                        mark,
                         onsubmit: move |()| reader.press(RemovedControl::Chat(row.account)),
                     }
                 }
@@ -166,6 +168,9 @@ fn ReadSide(
                         }
                         Fixed { control: RemovedControl::More }
                     }
+                }
+                if column.unreadable_chats > 0 {
+                    p { class: "side-unreadable", "{words.words(side::UNREADABLE_CHATS, &unreadable(column.unreadable_chats))}" }
                 }
                 if column.unreadable > 0 {
                     p { class: "side-unreadable", "{words.words(side::UNREADABLE, &unreadable(column.unreadable))}" }
@@ -230,11 +235,12 @@ fn NoChats() -> Element {
 }
 
 /// The chat `chat` with the contact `row`: its messages `shown`, between the
-/// person `me` of the colour `own` and the contact.
+/// person `me` of the colour `own` and the contact. `mark` stands under the name.
 #[component]
 fn StoredChat(
     chat: Conversation,
     row: ContactLine,
+    mark: Option<ShortNumber>,
     shown: Vec<Shown>,
     me: UserText,
     #[props(default)] own: Option<UserColour>,
@@ -247,7 +253,7 @@ fn StoredChat(
     let empty = shown.is_empty() && chat.is_known();
     rsx! {
         section { class: "conversation",
-            ChatHead { row }
+            ChatHead { row, mark }
             ChatStream { chat: chat.clone(),
                 if chat.is_reading() {
                     p { class: "chat-older", "{words.plain(chat_key::LOADING)}" }

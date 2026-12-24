@@ -193,7 +193,12 @@ pub const T1_NOTICE: &str =
 
 /// The persistent T2 banner of ADR 0008 section 2.3 (the table), shown when a
 /// profile is made on tier T2 and at every open of one.
-pub const T2_BANNER: &str = "No hardware or system key store. Your data depends on your password alone. Use a long password.";
+pub const T2_BANNER: &str = "No hardware or system key store protects this account. Your data depends on your password alone. Use a long password.";
+
+/// What `--password-only` says before the profile exists: the T2 warning as a
+/// condition (ADR 0008 section 2.3 rule 3), because a key store that answers by
+/// then is still used.
+pub const PASSWORD_ONLY_CHOICE: &str = "If the key store still does not answer, your password alone will protect this account. Use a long password.";
 
 /// The retryable message of ADR 0008 section 2.3 rule 1: the key store cannot
 /// answer now, and the user is not sent to the seed.
@@ -229,13 +234,13 @@ pub const fn open_note(level: ProtectionLevel) -> Option<&'static str> {
 }
 
 /// What is said when the caller chose the password-only tier for a store that
-/// cannot answer (`--password-only`): the T2 warning, because ADR 0008 section
-/// 2.3 rule 3 offers the lower tier only with that tier's warning. The creation
-/// note still names the tier the profile got.
+/// cannot answer (`--password-only`), because ADR 0008 section 2.3 rule 3 offers
+/// the lower tier only with that tier's warning. The creation note names the
+/// tier the profile got.
 #[must_use]
 pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
     match choice {
-        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => Some(T2_BANNER),
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => Some(PASSWORD_ONLY_CHOICE),
         FirstRunChoice::FollowSelection => None,
     }
 }
@@ -319,7 +324,7 @@ pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError
 /// set or, with [`FirstRunChoice::FollowSelection`], the key store cannot
 /// answer now.
 ///
-/// With `choice` the password-only choice, the T2 warning ([`choice_note`]) is
+/// With `choice` the password-only choice, its warning ([`choice_note`]) is
 /// written to `notes` before the password is read.
 pub fn new_profile_password(
     args: &ProfileArgs,
@@ -1067,8 +1072,9 @@ the seed line
         assert_eq!(open_note(ProtectionLevel::Hardware), None);
     }
 
-    /// K42: the explicit password-only choice is shown with the T2 warning
-    /// before the password is read; without it nothing is said.
+    /// K42: the explicit password-only choice is shown with its warning, which
+    /// claims nothing about the profile yet, before the password is read;
+    /// without it nothing is said.
     #[test]
     fn the_password_only_flag_prints_the_t2_warning() {
         let directory = tempfile::tempdir().unwrap();
@@ -1092,7 +1098,7 @@ the seed line
 
         assert_eq!(
             String::from_utf8(chosen_notes).unwrap(),
-            format!("{T2_BANNER}\n")
+            format!("{PASSWORD_ONLY_CHOICE}\n")
         );
         assert_eq!(followed_notes, Vec::<u8>::new());
     }

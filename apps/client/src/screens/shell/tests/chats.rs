@@ -355,7 +355,7 @@ fn a_received_message_brings_its_chat_to_the_top_of_the_page() {
         events: VecDeque::from([ChatEvent::Received { from: key(1) }]),
         chats: Ok(ChatPage {
             rows: vec![ada("news"), heard("Hi")],
-            more: None,
+            ..ChatPage::default()
         }),
         ..held()
     };
@@ -393,7 +393,7 @@ fn show_more_reads_the_next_page_of_the_chats_and_then_shows_the_other_contacts(
                 "older",
                 NOW_MS - 2 * HOUR,
             )],
-            more: None,
+            ..ChatPage::default()
         }),
         ..held()
     };

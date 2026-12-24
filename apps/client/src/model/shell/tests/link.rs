@@ -18,8 +18,9 @@ const FAULTS: [StartFault; 5] = [
 ];
 
 /// Every state of an open link that stays on screen: a removal locks the app.
-const STATES: [LinkState; 3] = [
+const STATES: [LinkState; 4] = [
     LinkState::Connected,
+    LinkState::Partly,
     LinkState::Unreachable,
     LinkState::Closed,
 ];

@@ -6,8 +6,9 @@
 //! again from the encrypted profile at the removal, by the driver: what the page
 //! drew only says which rows have a button.
 
+use super::super::settings::{Page, require_page};
 use super::super::{Op, Refusal, Shell, ShellEffect, Step};
-use super::{News, NodePlace, Question, require_page};
+use super::{News, NodePlace, Question};
 use crate::port::first_run::{NotRemoved, SavedNode};
 
 /// The question "Remove this node?".
@@ -42,7 +43,7 @@ pub(in crate::model::shell) fn press(shell: &Shell, press: RemovalPress) -> Step
 /// "Remove" on the row at `place`: the question opens, about the node of that
 /// row. Refused while the node of the account is not known.
 fn ask(shell: &Shell, place: NodePlace) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     let page = &shell.nodes;
     if page.dialog.is_some() || page.change.is_some() || !page.can_remove() {
         return Err(Refusal::Unexpected);
@@ -112,7 +113,7 @@ pub(in crate::model::shell) fn removed(
 
 /// The question about a removal, when it is open.
 fn open_removal(shell: &Shell) -> Result<&RemoveNode, Refusal> {
-    require_page(shell)?;
+    require_page(shell, Page::Nodes)?;
     match shell.nodes.dialog.as_deref() {
         Some(Question::Remove(open)) => Ok(open),
         Some(Question::UseNew(_)) | None => Err(Refusal::Unexpected),

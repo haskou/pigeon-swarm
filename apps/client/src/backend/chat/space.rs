@@ -9,11 +9,14 @@
 //! does, so no send of that chat runs against a history that is going away, and
 //! it lets go of the messages of that chat that were followed.
 
+use std::future::Future;
+
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{
     AccountId, Handle, HandleError, MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionSetting,
 };
 
+use super::account::Account;
 use super::session::SharedState;
 use super::talk::one_send;
 use crate::port::chat::AccountKey;
@@ -85,41 +88,47 @@ pub(super) async fn delete_history(
     Ok(())
 }
 
-/// The port call `history_space`.
-pub(super) async fn history_space(shared: &SharedState) -> Result<Space, SpaceFault> {
-    let (handle, account) = {
-        let state = shared.borrow();
-        let session = state.session.as_ref().ok_or(SpaceFault::Closed)?;
-        (
-            session.handle.clone(),
-            session
-                .accounts
-                .listed()
-                .first()
-                .map(|(_, account)| *account),
-        )
-    };
-    let fullness = usage_of(&handle, account).await?;
-    let keep = handle
-        .history_retention()
-        .await
-        .map_err(|error| space_fault(&error))?
-        .and_then(|setting| KeepNewest::new(setting.rows()).ok());
-    Ok(Space { fullness, keep })
+/// What the history of the open account takes and keeps, read from its store.
+/// The library handle serves it in the app, a double in the tests.
+pub(super) trait History {
+    /// How full the whole history is. The library reports it beside the
+    /// conversation with any one account; the caller names its own, which an
+    /// open account always has.
+    fn fullness(&self, own: &AccountId) -> impl Future<Output = Result<Fullness, HandleError>>;
+
+    /// How many of the newest messages each chat keeps, or none when it keeps
+    /// every one.
+    fn retention(&self) -> impl Future<Output = Result<Option<KeepNewest>, HandleError>>;
 }
 
-/// How full the history is. The library reports the whole history beside any
-/// one chat, so the chat asked about is the first contact the runtime holds;
-/// with no contact there is no history.
-async fn usage_of(handle: &Handle, account: Option<AccountId>) -> Result<Fullness, SpaceFault> {
-    let Some(account) = account else {
-        return Ok(Fullness::EMPTY);
+impl History for Handle {
+    async fn fullness(&self, own: &AccountId) -> Result<Fullness, HandleError> {
+        let usage = self.history_usage(own).await?;
+        Ok(Fullness::of(usage.profile_charged(), usage.profile_bound()))
+    }
+
+    async fn retention(&self) -> Result<Option<KeepNewest>, HandleError> {
+        let setting = self.history_retention().await?;
+        Ok(setting.and_then(|setting| KeepNewest::new(setting.rows()).ok()))
+    }
+}
+
+/// The port call `history_space`. It needs no contact: the lists of the session
+/// may still be unread, and a history that was not measured is a fault, never
+/// an empty one.
+pub(super) async fn history_space<H: Account + History>(
+    shared: &SharedState<H>,
+) -> Result<Space, SpaceFault> {
+    let (handle, own) = {
+        let state = shared.borrow();
+        let session = state.session.as_ref().ok_or(SpaceFault::Closed)?;
+        (session.handle.clone(), session.own)
     };
-    let usage = handle
-        .history_usage(&account)
-        .await
-        .map_err(|error| space_fault(&error))?;
-    Ok(Fullness::of(usage.profile_charged(), usage.profile_bound()))
+    let fault = |error| space_fault(&error);
+    Ok(Space {
+        fullness: handle.fullness(&own).await.map_err(fault)?,
+        keep: handle.retention().await.map_err(fault)?,
+    })
 }
 
 /// The port call `set_keep`.

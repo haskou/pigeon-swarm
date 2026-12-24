@@ -8,7 +8,9 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use super::texts::texts;
 use crate::text::Message;
+use crate::text::look::{Notice, Tone};
 
 /// The weight of a notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,16 @@ pub enum NoteKind {
 impl NoteKind {
     /// Every kind, for a test that walks them.
     pub const ALL: [Self; 3] = [Self::Info, Self::Warn, Self::Danger];
+
+    /// The kind of a notice of the tone `tone`.
+    #[must_use]
+    pub const fn of(tone: Tone) -> Self {
+        match tone {
+            Tone::Info => Self::Info,
+            Tone::Warn => Self::Warn,
+            Tone::Danger => Self::Danger,
+        }
+    }
 
     /// The classes of the style sheet for this kind.
     #[must_use]
@@ -69,6 +81,19 @@ pub fn Note(
                     }
                 }
             }
+        }
+    }
+}
+
+/// The box of `notice`: the words the model picked, in their tone.
+#[component]
+pub fn NoticeBox(notice: Notice) -> Element {
+    let words = texts();
+    rsx! {
+        Note {
+            kind: NoteKind::of(notice.tone),
+            title: words.plain(notice.title),
+            text: words.plain(notice.text),
         }
     }
 }

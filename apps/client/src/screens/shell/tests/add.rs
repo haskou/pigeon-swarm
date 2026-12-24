@@ -377,10 +377,7 @@ fn a_contact_kept_after_a_store_error_ends_the_flow_in_its_chat_both_ways() {
         assert!(run.press(ShellControl::AddConfirm));
         let html = run.html();
         assert!(!html.contains("role=\"dialog\""), "{way:?}: {html}");
-        assert!(
-            html.contains("<h2 id=\"chat-name\" class=\"chat-name\"><bdi>Cy</bdi></h2>"),
-            "{way:?}: {html}"
-        );
+        assert!(html.contains("<bdi>Cy</bdi></h2>"), "{way:?}: {html}");
         assert!(
             run.page.shows_id(FieldForm::Message(key(7)).form()),
             "{way:?}: {html}"

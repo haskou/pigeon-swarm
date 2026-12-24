@@ -12,27 +12,28 @@ use super::conversation::offset_at;
 use super::delivery::icon_of;
 use super::handlers::{ShellControl, row_form};
 use super::news::row_new;
+use super::parts::{MarkLine, SpokenMark};
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::chat_row::{ChatRow, RowLast, RowState, RowTime, RowTone};
+use crate::components::chat_row::{ChatRow, RowLast, RowMark, RowState, RowTime, RowTone};
 use crate::components::dialog::use_return;
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::marker::Unbuilt;
 use crate::components::texts::texts;
 use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::chat::{Loudness, short_words};
 use crate::model::shell::strings::{UNREADABLE_RESET, status, unreadable};
 use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
-use crate::model::shell::{Column, Link};
+use crate::model::shell::{Column, Link, ShortNumber};
 use crate::port::chat::{AccountKey, Delivery, LastMessage, LinkState, Me};
-use crate::screens::first_run::Unbuilt;
 use crate::text::shell::{chat as chat_keys, side as key, time as time_keys};
 use crate::text::{Texts, UserText};
 
 /// The tone of the status dot for `link`.
 const fn tone(link: Link) -> LinkTone {
     match link {
-        Link::Opening => LinkTone::Waiting,
+        Link::Opening | Link::Open(LinkState::Partly) => LinkTone::Waiting,
         Link::Open(LinkState::Connected) => LinkTone::Up,
         Link::Open(LinkState::Unreachable | LinkState::DeviceRemoved | LinkState::Closed)
         | Link::OpenFailed(_) => LinkTone::Down,
@@ -121,6 +122,18 @@ fn not_saved(words: &Texts) -> RowState {
     }
 }
 
+/// The mark `mark` as a row draws it and says it.
+pub(crate) fn mark_of(mark: ShortNumber) -> RowMark {
+    RowMark {
+        said: rsx! {
+            SpokenMark { mark: mark.clone() }
+        },
+        line: rsx! {
+            MarkLine { mark }
+        },
+    }
+}
+
 /// The local day of `now`, counted as [`day_number`] counts; `None` for a
 /// clock set before 1970.
 pub(crate) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
@@ -146,6 +159,7 @@ pub fn Side(
     let words = texts();
     let new_message = use_return(ShellControl::NewMessage.form());
     let offsets = use_context::<OffsetHandle>().0;
+    let none = column.has_no_chat();
     let rows: Vec<_> = column
         .rows
         .into_iter()
@@ -155,7 +169,8 @@ pub fn Side(
                 .as_ref()
                 .map(|last| last_of(last, &words, &*offsets, today));
             let alert = row.unsaved.then(|| not_saved(&words));
-            (row.contact, last, row_new(row.unread, &words), alert)
+            let mark = row.mark.map(mark_of);
+            (row.contact, mark, last, row_new(row.unread, &words), alert)
         })
         .collect();
     rsx! {
@@ -180,12 +195,12 @@ pub fn Side(
             div { class: "side-list",
                 if rows.is_empty() {
                     // Chats that were not read, or could not be, are not known to be none.
-                    if column.known {
+                    if none {
                         p { class: "side-empty", "{words.plain(key::NO_CHATS)}" }
                     }
                 } else {
                     // A row opens the conversation with its contact.
-                    for (place, (row, last, new, alert)) in rows.into_iter().enumerate() {
+                    for (place, (row, mark, last, new, alert)) in rows.into_iter().enumerate() {
                         ChatRow {
                             key: "{place}",
                             form: row_form(place),
@@ -195,6 +210,7 @@ pub fn Side(
                             last,
                             new,
                             alert,
+                            mark,
                             onsubmit: move |()| desk.press(ShellControl::OpenChat(row.account)),
                         }
                     }
@@ -210,6 +226,9 @@ pub fn Side(
                         }
                         Fixed { control: ShellControl::MoreContacts }
                     }
+                }
+                if column.unreadable_chats > 0 {
+                    p { class: "side-unreadable", "{words.words(key::UNREADABLE_CHATS, &unreadable(column.unreadable_chats))}" }
                 }
                 if column.unreadable > 0 {
                     p { class: "side-unreadable", "{words.words(key::UNREADABLE, &unreadable(column.unreadable))}" }

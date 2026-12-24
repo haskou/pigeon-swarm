@@ -8,7 +8,9 @@ use std::cell::RefCell;
 
 use pigeon_sdk::{ContactAddedBy, ContactHasWritten};
 
-use super::{Listed, Pages, RESTARTS, facts_of, found_in, page_size, walk, walk_from_start};
+use super::{
+    Listed, Pages, RESTARTS, facts_of, one_row, page_size, row_of_held, walk, walk_from_start,
+};
 use crate::port::chat::{AddedBy, HasWritten, ListFault};
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::contact;
@@ -16,23 +18,49 @@ use crate::port::doubles::chat::contact;
 /// What a scripted source gives for the cursor it is asked at.
 type Script = Vec<Result<Pages<u8>, ListFault>>;
 
+/// The answer about an account when the store says `held` of it and the read of
+/// the row gives `row`, with the accounts whose row was asked.
+fn row_of(held: Result<Option<u8>, ()>, row: Result<Option<u8>, ()>) -> (Listed<u8>, Vec<u8>) {
+    let asked = RefCell::new(Vec::new());
+    let answer = block_on(row_of_held(held, async |account| {
+        asked.borrow_mut().push(account);
+        one_row(row)
+    }));
+    (answer, asked.into_inner())
+}
+
 #[test]
-fn an_account_is_no_contact_only_when_the_whole_list_can_be_read_and_has_no_row_of_it() {
-    for (listed, unreadable, says) in [
-        (vec![1, 2], 0, Listed::Row(1)),
-        (vec![2, 1], 1, Listed::Row(1)),
-        (vec![2], 1, Listed::NotKnown),
-        (vec![2], 0, Listed::No),
-        (Vec::new(), 0, Listed::No),
-    ] {
-        let all: Pages<u8, u8> = Pages {
-            rows: listed,
-            unreadable,
-            left_out: 0,
-            next: None,
-        };
-        assert_eq!(found_in(all, |row| *row == 1), says, "{unreadable}");
+fn an_account_with_a_stored_row_is_a_contact_and_only_that_account_is_read() {
+    let (answer, asked) = row_of(Ok(Some(7)), Ok(Some(1)));
+    assert_eq!(answer, Listed::Row(1));
+    assert!(answer.may_be_contact());
+    assert_eq!(asked, [7]);
+}
+
+#[test]
+fn an_account_the_store_does_not_hold_or_has_no_row_of_is_no_contact() {
+    for (held, asked) in [(None, vec![]), (Some(7), vec![7])] {
+        let (answer, read) = row_of(Ok(held), Ok(None));
+        assert_eq!(answer, Listed::No, "{held:?}");
+        assert!(!answer.may_be_contact(), "{held:?}");
+        assert_eq!(read, asked, "{held:?}");
     }
+}
+
+#[test]
+fn an_account_that_either_read_fails_for_may_be_a_contact() {
+    for (held, row) in [(Err(()), Ok(None)), (Ok(Some(7)), Err(()))] {
+        let (answer, _) = row_of(held, row);
+        assert_eq!(answer, Listed::NotKnown, "{held:?}");
+        assert!(answer.may_be_contact(), "{held:?}");
+    }
+}
+
+#[test]
+fn one_contact_that_cannot_be_read_is_not_told_as_no_contact() {
+    assert_eq!(one_row::<_, ()>(Ok(Some(1))), Listed::Row(1));
+    assert_eq!(one_row::<u8, ()>(Ok(None)), Listed::No);
+    assert_eq!(one_row::<u8, ()>(Err(())), Listed::NotKnown);
 }
 
 #[test]

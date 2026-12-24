@@ -2,6 +2,8 @@
 //! What this device keeps is read before the node is asked, and stays when the
 //! node is away.
 
+use std::sync::Arc;
+
 use super::link::started;
 use super::{moved, port, refused, reload, report, user};
 use crate::model::shell::{
@@ -25,6 +27,7 @@ fn kept(me: Option<Me>, rows: &[(u8, &str)]) -> ShellEvent {
 fn kept_requests(me: Option<Me>, requests: Result<RequestList, ListFault>) -> ShellEvent {
     let kept = Kept {
         me,
+        names: Arc::default(),
         contacts: Ok(page(&[])),
         chats: Ok(ChatPage::default()),
         requests,
@@ -210,6 +213,7 @@ fn stored(
 ) -> ShellEvent {
     let kept = Kept {
         me,
+        names: Arc::default(),
         contacts,
         chats,
         requests: Ok(RequestList::default()),
@@ -452,6 +456,7 @@ fn requests_that_wait_for_the_lists_are_read_once_after_them() {
     let mut shell = Shell::new();
     let kept = Kept {
         me: Some(me("Sam Rivera", "sam")),
+        names: Arc::default(),
         contacts: Err(ListFault::Store),
         chats: Ok(ChatPage::default()),
         requests: Err(ListFault::Store),

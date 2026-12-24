@@ -15,7 +15,9 @@
 use dioxus::prelude::*;
 
 use super::handlers::{ShellControl, erase_chat_form};
-use super::parts::{ContactWho, LockWhile, NameLines, WHO_ID, beside_number};
+use super::parts::{
+    ContactWho, LockWhile, NameLines, NameNoteBox, WHO_ID, beside_number, late_name,
+};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -23,15 +25,14 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::doing::{Doing, Work};
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::Notice;
-use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::history::{clear_fault, full_notice, received_notice};
-use crate::model::shell::{Erase, Full, Subject};
+use crate::model::shell::{Erase, Full, NoteSays, Subject};
 use crate::port::chat::{ContactLine, Trust};
 use crate::port::space::ClearFault;
-use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::history::{erase, full};
 
@@ -98,9 +99,9 @@ fn WaysOut(kind: Full, notice: Notice, deletable: bool) -> Element {
 }
 
 /// The dialog of the deletion in its state `erase`. `rows` are the chats of
-/// the list.
+/// the list, and `says` is the note on the name.
 #[component]
-pub fn EraseModal(erase: Erase, rows: Vec<ContactLine>) -> Element {
+pub fn EraseModal(erase: Erase, rows: Vec<ContactLine>, says: NoteSays) -> Element {
     let (with, fault, busy) = match erase {
         Erase::Choosing => {
             return rsx! {
@@ -112,7 +113,7 @@ pub fn EraseModal(erase: Erase, rows: Vec<ContactLine>) -> Element {
     };
     let row = rows.into_iter().find(|row| row.account == with.account);
     rsx! {
-        Ask { with, trust: row.map(|row| row.trust), fault, busy }
+        Ask { with, trust: row.map(|row| row.trust), says, fault, busy }
     }
 }
 
@@ -181,7 +182,13 @@ fn ChatName(row: ContactLine) -> Element {
 /// when the question opened; `trust` is the trust in its keys now, and `fault`
 /// says why the last try failed.
 #[component]
-fn Ask(with: Subject, trust: Option<Trust>, fault: Option<ClearFault>, busy: bool) -> Element {
+fn Ask(
+    with: Subject,
+    trust: Option<Trust>,
+    says: NoteSays,
+    fault: Option<ClearFault>,
+    busy: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     rsx! {
@@ -210,11 +217,17 @@ fn Ask(with: Subject, trust: Option<Trust>, fault: Option<ClearFault>, busy: boo
             p { "{words.plain(erase::BODY)}" }
             p { class: "erase-note", "{words.plain(erase::NOTE)}" }
             ContactWho { subject: with, trust }
-            NoticeBox { notice: NAMES_NOTE }
+            NameNoteBox { says }
             if let Some(fault) = fault {
                 NoticeBox { notice: clear_fault(fault) }
             }
-            Doing { now: busy.then_some(Work::DeletingHistory) }
+            Doing {
+                now: if busy {
+                    Some(Work::DeletingHistory)
+                } else {
+                    late_name(says, fault.is_some())
+                },
+            }
         }
         Fixed { control: ShellControl::EraseCancel }
         Fixed { control: ShellControl::EraseConfirm }

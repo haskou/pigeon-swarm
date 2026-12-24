@@ -3,10 +3,10 @@
 
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    CameFrom, Effect, Event, Existing, ExistingEvent, FirstRun, LockNote, NodeEvent, NodeFor,
-    NodeStep, Protect, ProtectEvent, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Restore,
-    RestoreEvent, SeedForm, SeedHistory, Session, Setup, Stage, Unlock, UnlockEvent, UnlockState,
-    Welcome,
+    CameFrom, Effect, Event, Existing, ExistingEvent, FirstRun, GivingUp, LockNote, NodeEvent,
+    NodeFor, NodeStep, Protect, ProtectEvent, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal,
+    Restore, RestoreEvent, SeedForm, SeedHistory, Session, Setup, Stage, Unlock, UnlockEvent,
+    UnlockState, Welcome,
 };
 use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -353,15 +353,18 @@ fn a_second_press_while_the_node_is_asked_is_refused() {
 
 /// Every fault of a restore, but [`RestoreFault::NoProfile`], which leaves this
 /// step.
-fn faults() -> Vec<RestoreFault> {
+pub(super) fn faults() -> Vec<RestoreFault> {
     let mut all = vec![
         RestoreFault::DevicesChanged,
         RestoreFault::ListNotTaken,
         RestoreFault::DeviceNotListed,
+        RestoreFault::DeviceRemoved,
+        RestoreFault::RemovalNotShown,
         RestoreFault::ProfileExists,
         RestoreFault::OpenElsewhere,
         RestoreFault::OtherAccount,
         RestoreFault::Stuck,
+        RestoreFault::LastStepRefused,
         RestoreFault::OtherNode {
             node: node_address(OTHER_NODE),
             hours: 5,
@@ -381,7 +384,7 @@ const fn failed(fault: RestoreFault, left: LeftBehind) -> Restore {
 }
 
 /// Every state of the step.
-fn every_restore() -> Vec<Restore> {
+pub(super) fn every_restore() -> Vec<Restore> {
     let mut all = answered();
     all.extend([
         typing(None),
@@ -395,6 +398,7 @@ fn every_restore() -> Vec<Restore> {
             from: CameFrom::ExistingAccount,
         },
     ]);
+    all.extend(super::give_up::every_state().map(Restore::GiveUp));
     for left in [LeftBehind::Nothing, LeftBehind::Kept] {
         all.extend(faults().into_iter().map(|fault| failed(fault, left)));
     }
@@ -442,7 +446,8 @@ fn restored_is_reached_only_from_the_answer_of_the_library() {
     assert_eq!(flow.session().account_number(), Some(&number()));
     // No other state takes the two answers.
     for state in every_restore() {
-        if state != Restore::Restoring {
+        // A look at a restore that is given up can find that it had ended well.
+        if state != Restore::Restoring && state != Restore::GiveUp(GivingUp::Checking) {
             refused(&mut at(state.clone()), restored.clone());
         }
         if state != Restore::OpeningSession {
@@ -507,7 +512,12 @@ fn a_folder_that_got_an_account_leads_back_to_the_start() {
 
 #[test]
 fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
-    for fault in faults() {
+    // The two faults of a device that was removed have ways of their own.
+    let removed = [RestoreFault::DeviceRemoved, RestoreFault::RemovalNotShown];
+    for fault in faults()
+        .into_iter()
+        .filter(|fault| !removed.contains(fault))
+    {
         // The node the restore began with is the one to go on with.
         let node = if matches!(fault, RestoreFault::OtherNode { .. }) {
             OTHER_NODE
@@ -534,6 +544,28 @@ fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
         // The seed comes next, and no step asks for the password again.
         assert_eq!(take_node(&mut flow, NODE), Effect::None);
         assert_eq!(flow.stage(), &Stage::Restore(typing(None)));
+    }
+}
+
+#[test]
+fn a_restore_that_left_a_profile_has_a_level_and_one_that_left_nothing_has_none() {
+    for (held, left, level) in [
+        (None, LeftBehind::Kept, Some(Tier::Unrecognised)),
+        (None, LeftBehind::Nothing, None),
+        (
+            Some(Tier::SystemLogin),
+            LeftBehind::Kept,
+            Some(Tier::SystemLogin),
+        ),
+        (Some(Tier::SystemLogin), LeftBehind::Nothing, None),
+    ] {
+        let session = match held {
+            Some(tier) => restoring().tier_set(tier),
+            None => restoring(),
+        };
+        let mut flow = flow_with(Stage::Restore(Restore::Restoring), session);
+        moved(&mut flow, ended_with(RestoreFault::Unclassified, left));
+        assert_eq!(flow.session().tier(), level, "{held:?} {left:?}");
     }
 }
 
@@ -587,7 +619,12 @@ fn an_unfinished_restore_nobody_waits_for_is_refused() {
 
 #[test]
 fn each_removed_restore_says_why_and_starts_again() {
-    for because in [RemovedBecause::NothingWasSent, RemovedBecause::KeyRevoked] {
+    for because in [
+        RemovedBecause::NothingWasSent,
+        RemovedBecause::KeyRevoked,
+        RemovedBecause::Deleted,
+        RemovedBecause::GivenUp,
+    ] {
         let session = restoring()
             .setup_set(Setup::StoppedRestore)
             .tier_set(Tier::PasswordOnly);

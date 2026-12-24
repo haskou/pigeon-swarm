@@ -3,9 +3,8 @@
 //! the name of the check letter and sixteen labels, formatted from one language
 //! with no seed in the process.
 
-use crate::port::first_run::seed::spell_group;
 use crate::test_probes::english;
-use crate::text::spoken::{GROUPS, SpokenWords};
+use crate::text::spoken::{GROUPS, SpokenWords, spell_group};
 use crate::text::{Language, Texts, probe};
 
 /// The words of `language`, from the messages of the client.

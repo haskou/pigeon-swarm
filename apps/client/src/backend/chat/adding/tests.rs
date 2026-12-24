@@ -20,6 +20,7 @@ use tokio::task::{LocalSet, yield_now};
 use tokio::time::Instant;
 
 use super::{AddCalls, AddFailed, Asked, asked_of, card_of_text, holders, run};
+use crate::backend::chat::account::recording::account;
 use crate::backend::chat::calls::{Confirm, confirm_in_turn};
 use crate::backend::chat::list::Listed;
 use crate::backend::chat::removal::tests::{Idle, hold};
@@ -115,7 +116,7 @@ struct Calls {
     store: Result<(), AddFailed>,
     /// What the local reads gave.
     read: Result<Added, AddFault>,
-    /// What the stored list says after the library failed.
+    /// What the store says of the contact after the library failed.
     look: Listed<ContactLine>,
     /// What the confirm came to; `None` for a node that never answers.
     confirm: Option<Confirm>,
@@ -175,7 +176,7 @@ fn on_runtime(test: impl AsyncFnOnce(SharedState<Idle>, UnboundedReceiver<ChatEv
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let (sender, events) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::<Idle>::new(sender, library);
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), key(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
     hold(&mut session, 1);
     shared.borrow_mut().session = Some(session);
     LocalSet::new().block_on(&runtime, test(shared, events));
@@ -292,7 +293,7 @@ fn a_store_error_after_the_account_was_kept_is_an_add_that_ended() {
 }
 
 #[test]
-fn a_store_error_says_what_the_list_says_and_asks_for_nothing_more() {
+fn a_store_error_says_what_the_stored_contact_says_and_asks_for_nothing_more() {
     for (look, told) in [
         (Listed::No, AddFault::Store),
         (Listed::NotKnown, AddFault::NotKnown),

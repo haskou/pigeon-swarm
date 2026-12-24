@@ -31,6 +31,7 @@ use pigeon_sdk::{
 use tokio::sync::Mutex;
 
 use super::super::connector;
+use super::alike;
 use super::calls::{fetch_once, fetch_profile, roles_of, stored};
 use super::inbox::text_of;
 use super::list::{Pages, walk_from_start};
@@ -59,6 +60,11 @@ pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFa
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.requests = accounts;
     }
+    let named = read.rows.iter();
+    alike::requests_are(
+        shared,
+        named.map(|(account, line)| (*account, line.name.clone())),
+    );
     Ok(RequestList {
         rows: read.rows.into_iter().map(|(_, line)| line).collect(),
         unreadable: read.unreadable + read.left_out,

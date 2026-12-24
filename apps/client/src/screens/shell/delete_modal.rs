@@ -13,23 +13,24 @@
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
-use super::parts::{ContactWho, LockWhile, WHO_ID};
+use super::parts::{ContactWho, LockWhile, NameNoteBox, WHO_ID, late_name};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::doing::Doing;
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
-use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::delete::delete_fault;
-use crate::model::shell::{Removal, Subject};
+use crate::model::shell::{NoteSays, Removal, Subject};
 use crate::port::chat::{ContactLine, DeleteFault, Trust};
-use crate::screens::first_run::NoticeBox;
 use crate::text::shell::delete as key;
 
 /// The dialog of the deletion in its state `removal`. `rows` are the
 /// contacts of the list: a contact the list no longer holds has no dialog.
+/// `says` is the note on the name.
 #[component]
-pub fn DeleteModal(removal: Removal, rows: Vec<ContactLine>) -> Element {
+pub fn DeleteModal(removal: Removal, rows: Vec<ContactLine>, says: NoteSays) -> Element {
     let (with, fault, busy) = match removal {
         Removal::Asking { with, fault } => (with, fault, false),
         Removal::Deleting { with, .. } => (with, None, true),
@@ -38,14 +39,20 @@ pub fn DeleteModal(removal: Removal, rows: Vec<ContactLine>) -> Element {
         return rsx! {};
     };
     rsx! {
-        Ask { with, trust: row.trust, fault, busy }
+        Ask { with, trust: row.trust, says, fault, busy }
     }
 }
 
 /// "Delete this contact?", about `with`; `trust` is the trust in its keys now,
 /// and `fault` says why the last try failed.
 #[component]
-fn Ask(with: Subject, trust: Trust, fault: Option<DeleteFault>, busy: bool) -> Element {
+fn Ask(
+    with: Subject,
+    trust: Trust,
+    says: NoteSays,
+    fault: Option<DeleteFault>,
+    busy: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let cancel = ShellControl::DeleteCancel.form().unwrap_or_default();
@@ -74,10 +81,11 @@ fn Ask(with: Subject, trust: Trust, fault: Option<DeleteFault>, busy: bool) -> E
             },
             p { "{words.plain(key::BODY)}" }
             ContactWho { subject: with, trust }
-            NoticeBox { notice: NAMES_NOTE }
+            NameNoteBox { says }
             if let Some(fault) = fault {
                 NoticeBox { notice: delete_fault(fault) }
             }
+            Doing { now: late_name(says, busy || fault.is_some()) }
         }
         Fixed { control: ShellControl::DeleteCancel }
         Fixed { control: ShellControl::DeleteConfirm }

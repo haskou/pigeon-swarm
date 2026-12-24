@@ -5,13 +5,14 @@
 //! - The library orders and pages the list and cuts the preview. Its row names
 //!   an account and nothing else of the contact, so this module reads the
 //!   names and the trust of each contact of the page.
-//! - No page of the contact list is read for a page of chats, except for a
-//!   contact whose only name is a username the session does not know yet: one
-//!   read of that list checks the signatures of every contact, and the chats
-//!   are read again after each message.
+//! - No page of the contact list is read for a page of chats: one read of that
+//!   list checks the signatures of every contact, and the chats are read again
+//!   after each message. A username the session does not know yet is one read of
+//!   that contact.
 //! - The state of an own newest message is folded by the rule of the
 //!   conversation, from the copies the page gives. The message is followed
 //!   while that state can still change, so the list hears of the change.
+//! - A chat whose contact cannot be read has no row, and the page counts it.
 //! - Cursors, restarts and the rows of a refresh are as in the contact list.
 
 use pigeon_sdk::handle::{
@@ -58,10 +59,27 @@ pub(super) async fn read_chats(
         }
         None => walk_from_start(at_least, &mut fetch).await?,
     };
-    Ok(ChatPage {
-        rows: read.rows,
-        more: keep_cursor(shared, read.next),
-    })
+    Ok(answer_of(read, |next| keep_cursor(shared, next)))
+}
+
+/// What the port answers for the pages `read`: the rows, and how many chats
+/// have none. `keep` gives the cursor of the port for the next page.
+fn answer_of<C>(
+    read: Pages<C, ChatRowLine>,
+    keep: impl FnOnce(Option<C>) -> Option<ContactsCursor>,
+) -> ChatPage {
+    // Named one by one: a new count of `Pages` cannot be left behind here.
+    let Pages {
+        rows,
+        unreadable,
+        left_out,
+        next,
+    } = read;
+    ChatPage {
+        rows,
+        unreadable: unreadable + left_out,
+        more: keep(next),
+    }
 }
 
 /// The page of the library at `cursor`, as rows.
@@ -179,3 +197,6 @@ fn keep_cursor(
 fn held_cursor(shared: &SharedState, ticket: ContactsCursor) -> Option<ConversationListCursor> {
     shared.borrow().session.as_ref()?.chat_cursors.get(ticket)
 }
+
+#[cfg(test)]
+mod tests;

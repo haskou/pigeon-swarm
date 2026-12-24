@@ -18,9 +18,13 @@
 //!
 //! The kept password stays through every other failure, so the restore can go
 //! on without it being typed again.
+//!
+//! Before a stopped restore goes on, the list of the node is read for the proof
+//! that this device was removed. Then nothing goes on: the person is asked, and
+//! what follows is in [`give_up`].
 
 use pigeon_sdk::{
-    MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile, RecoveryCandidate, RecoveryError,
+    AccountId, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile, RecoveryCandidate, RecoveryError,
     port::DirectoryConnector,
     profile::StoredProfile,
     recovery::{Finish, GateResult, Removal},
@@ -29,8 +33,11 @@ use pigeon_sdk::{
 use super::super::mapping;
 use super::super::opening::{self, Found, NextCall, NotOpened};
 use super::{RestoreHeld, Worker, base_environment};
-use crate::port::chat::AccountKey;
-use crate::port::first_run::{LeftBehind, RestoreEnd, RestoreFailure, RestoreFault, Tier};
+use crate::port::first_run::{
+    GiveUpCause, LeftBehind, RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, Tier,
+};
+
+pub(super) mod give_up;
 
 impl<D: DirectoryConnector> Worker<'_, D> {
     /// Restores the account that was found. Without one, or without a password,
@@ -46,8 +53,20 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         else {
             return Some(Err(self.failure(RestoreFault::Unclassified)));
         };
-        let node = candidate.node_address().to_owned();
-        let own = AccountKey::new(*candidate.account_id().as_bytes());
+        // A refusal of this look is no answer: the call that is next gives the
+        // one there is. It holds also where this copy of the profile does not
+        // know that it was listed, and there the next call is `finish`.
+        if self.custody.stopped.is_some()
+            && let Ok(preview) =
+                candidate.preview_removed_device(&self.database, password.as_bytes())
+        {
+            return Some(Ok(self.asks(
+                *candidate,
+                preview,
+                GiveUpCause::DeviceRemoved,
+            )));
+        }
+        let (node, own) = give_up::subject(&candidate);
         self.reach.connector.type_node(&node);
         let call = self.call_the_library(*candidate, password.as_bytes());
         let ended = self.runtime.block_on(self.reach.gone.or(call))?;
@@ -101,14 +120,19 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         RestoreEnd::Restored(tier)
     }
 
-    /// The library removed the restore that had stopped. A folder that still
-    /// holds something of it is not called empty.
+    /// The library removed the restore that had stopped.
     fn removed(&mut self, removal: Removal) -> Result<RestoreEnd, RestoreFailure> {
+        self.gone(mapping::removed_because(removal))
+    }
+
+    /// The end of a removal of the restore that had stopped, for `because`. A
+    /// folder that still holds something of it is not called empty.
+    fn gone(&mut self, because: RemovedBecause) -> Result<RestoreEnd, RestoreFailure> {
         let failure = self.failure(RestoreFault::Unclassified);
         match failure.left {
             LeftBehind::Nothing => {
                 self.custody.stopped = None;
-                Ok(RestoreEnd::Removed(mapping::removed_because(removal)))
+                Ok(RestoreEnd::Removed(because))
             }
             LeftBehind::Kept => Err(failure),
         }
@@ -120,9 +144,20 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         &mut self,
         error: &RecoveryError,
         node: String,
-        own: AccountKey,
+        own: AccountId,
     ) -> Result<RestoreEnd, RestoreFailure> {
         let fault = mapping::restore_fault(error, self.reach.clock.now());
+        self.what_is_left(fault, node, own)
+    }
+
+    /// Reads the folder after a call that ended in `fault`, or in nothing it can
+    /// say of the folder, for the account `own` at `node`.
+    fn what_is_left(
+        &mut self,
+        fault: RestoreFault,
+        node: String,
+        own: AccountId,
+    ) -> Result<RestoreEnd, RestoreFailure> {
         if fault == RestoreFault::ProfileExists {
             // The creation is exclusive: that profile is not of this restore.
             // The password goes, so no later call opens it.
@@ -138,7 +173,7 @@ impl<D: DirectoryConnector> Worker<'_, D> {
             return Err(failure);
         }
         match self.open_again() {
-            Some(Ok(Found::Confirmed(profile))) if opening::key_of(&profile) == Some(own) => {
+            Some(Ok(Found::Confirmed(profile))) if opening::account_of(&profile) == Some(own) => {
                 let tier = mapping::tier(profile.protection().level());
                 self.custody.confirmed_late = Some(profile);
                 Ok(self.restored(node, tier))

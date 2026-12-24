@@ -11,7 +11,7 @@ use super::{
     Effect, Next, NodeStep, Refusal, Restore, SeedForm, SeedGate, SeedHistory, Session, Setup,
     Stage, Step,
 };
-use crate::port::first_run::{LowerTierChoice, ProtectRefusal, Tier};
+use crate::port::first_run::{ProtectRefusal, Tier};
 use crate::secret::PasswordVerdict;
 
 /// The protect step.
@@ -333,21 +333,17 @@ fn on_lower_tier(form: ProtectForm, session: &Session, open: bool) -> Step {
     ))
 }
 
-/// The person confirmed the lower level. Only this sets it.
+/// The person confirmed the lower level.
 fn on_lower_tier_confirmed(form: ProtectForm, session: &Session) -> Step {
     if !form.offers_lower_tier() || !form.dialog {
         return Err(Refusal::Unexpected);
     }
-    // The level that was offered before the store stopped answering is no
-    // longer the level this profile gets, so the chip goes.
-    let mut chosen = session.without_offer();
-    chosen.lower_tier = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
     Ok(editing(
         ProtectForm {
             dialog: false,
             ..form
         },
-        &chosen,
+        &session.with_the_password_alone(),
     ))
 }
 
@@ -356,7 +352,7 @@ fn on_checking(session: &Session, event: ProtectEvent) -> Step {
         ProtectEvent::PasswordSet(Ok(())) => {
             let next = match session.setup() {
                 Setup::NewAccount => Stage::SeedGate(SeedGate::idle()),
-                Setup::Restore | Setup::StoppedRestore => {
+                Setup::Restore | Setup::StoppedRestore | Setup::GivingUp(_) => {
                     Stage::Restore(Restore::Form(SeedForm::empty()))
                 }
             };

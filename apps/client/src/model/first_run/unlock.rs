@@ -428,8 +428,11 @@ fn opened(unlock: Unlock, session: &Session, answer: Unlocked) -> Next {
         AccountNode::Kept(kept) => {
             let address = kept.address().clone();
             opened.node = Some(address.clone());
-            return Next::to(Stage::Unlock(unlock.at(UnlockState::Opening)), &opened)
-                .then(Effect::OpenUnlocked(address));
+            let gate = Unlock {
+                tier: opened.tier,
+                ..unlock.at(UnlockState::Opening)
+            };
+            return Next::to(Stage::Unlock(gate), &opened).then(Effect::OpenUnlocked(address));
         }
         AccountNode::None { listed } => NodeStep::for_account_with_no_node(listed.as_ref()),
         AccountNode::Unreadable => NodeStep::for_account_with_unread_node(),

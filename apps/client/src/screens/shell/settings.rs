@@ -31,6 +31,8 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener, inert};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::marker::Unbuilt;
+use crate::components::note::NoticeBox;
 use crate::components::radio::{ChoiceCard, RadioCard};
 use crate::components::texts::texts;
 use crate::model::node_copy::NodeCopy;
@@ -45,7 +47,6 @@ use crate::model::shell::{
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::Language;
 use crate::text::UserText;
 use crate::text::arguments::{Figured, Limits, Percent};

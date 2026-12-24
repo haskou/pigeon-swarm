@@ -64,12 +64,6 @@ impl Shell {
         self.chat().and_then(|chat| chat.news.spoken.wait)
     }
 
-    /// Whether the open chat is what the person has in front: no dialog and no
-    /// settings page lies over it.
-    const fn is_in_front(&self) -> bool {
-        self.settings.is_none() && !self.dialog_open()
-    }
-
     fn newest_of(&self, chat: &Conversation) -> Newest {
         let session = self.drawn_local(chat).last().map(|line| line.number);
         (chat.newest_drawn(), session)
@@ -90,7 +84,7 @@ impl Shell {
     /// This shell, just made from `before`, with the text about a message that
     /// came: said now, or owed to the wait that runs.
     pub(super) fn with_news_spoken(mut self, before: &Self) -> Self {
-        if !self.is_in_front() {
+        if !self.uncovered() {
             if let Some(chat) = self.chat_mut() {
                 chat.news.spoken.quiet();
                 chat.news.spoken.owed = false;

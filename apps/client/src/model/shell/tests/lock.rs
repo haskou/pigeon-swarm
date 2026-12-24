@@ -2,6 +2,8 @@
 //! Locking the app: the press, the refusals while the account closes, and the
 //! shell that is left when it is closed.
 
+use std::sync::Arc;
+
 use super::{moved, refused, report, user};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::shell::{
@@ -87,6 +89,7 @@ fn a_late_answer_or_event_changes_nothing_while_the_account_closes() {
     for event in [
         ShellEvent::Port(PortAnswer::StoredRead(Box::new(Kept {
             me: Some(report().me),
+            names: Arc::default(),
             contacts: Ok(ContactPage::default()),
             chats: Ok(ChatPage::default()),
             requests: Err(ListFault::Closed),

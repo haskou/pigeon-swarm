@@ -5,8 +5,8 @@ the unlock after this device was removed, notices that cannot be read, and the r
 and the deletion of the account data. `NOTICES`, `REMOVED_READ` and `REMOVED_DELETE` (in `msgreq_copy.py`, English and Spanish) are
 the one source of every new string drawn here; the English table in README.md is printed from them (`python3 -B design/client/_nest/notices.py`)."""
 
-from components import LOGO, todo
-from flows import body, code_box, shell as settings_shell
+from components import LOGO
+from flows import body, code_box, seed_guide, shell as settings_shell
 from kit import F, IC, IMG, LINE, SP, T, X
 from msgreq_copy import FOLDER_COPY, NOTICES, NOTICES_REUSED, PASSWORD_MEMORY, PASSWORD_REUSED, REMOVED_DELETE, REMOVED_READ, REMOVED_REUSED, SAMPLE_SEEN
 from screens import (ALICE, DESK_H, DESK_W, ME, avatar, btn, chip, day, desktop, field, gate, mac_composer, mac_header, mac_history, mac_messages, mac_rows, message,
@@ -137,15 +137,14 @@ def long_change(name, lang=ENGLISH, small=False, removal=False):
                 kind="danger" if removal else "warn", focus_heading=not small, size=(960, 640) if small else None)
 
 
-def short_help(name, lang=ENGLISH, saved=True):
-    """What the way to the guide opens until the guide itself is built. It says what the guide says first, so nobody is left with a marker alone."""
+def guide(name, lang=ENGLISH, saved=True):
+    """The guide for an exposed seed. After the answer "This was not me" it says that the answer is saved and goes on; from the link of a notice it goes back.
+    The frame is as tall as its card. In a window the card scrolls."""
     news = note(t("notices-help-saved", lang), glyph="check") if saved else None
-    kids = [news, heading(t("notices-help-title", lang), "danger"), note(t("notices-help-new-text", lang), t("notices-help-new-title", lang), "danger"),
-            F("How", T(t("notices-help-how-title", lang), "name", w="fill"), body(t("notices-help-how-text", lang)), d="v", w="fill", gap=6),
-            F("Old account", T(t("notices-help-old-title", lang), "name", w="fill"), body(t("notices-help-old-text", lang)), d="v", w="fill", gap=6),
-            LINE(), F("Full guide", T(t("notices-not-built-help", lang), "support", "text/2", w="fill"), todo("seed-guide", label=t("common-not-built", lang)), w="fill", gap=12, cross="center"),
-            F("Actions", SP(), btn(t("common-continue" if saved else "common-back", lang), "primary" if saved else "neutral"), w="fill")]
-    return gate(name, *[k for k in kids if k], w=CARD_W)
+    frame = gate(name, *[k for k in (news, heading(t("notices-help-title", lang), "danger", focus=saved), *seed_guide(lang),
+                                     F("Actions", SP(), btn(t("common-continue" if saved else "common-back", lang), "primary" if saved else "neutral"), w="fill")) if k], w=CARD_W)
+    frame["h"] = 1300
+    return frame
 
 
 def bar(text, action):
@@ -371,8 +370,7 @@ def lines(lang=ENGLISH):
                  single("DN-11 Device notices / saving the answer", "added", lang, busy=True),
                  single("DN-12 Device notices / the answer was not saved", "added", lang, news=not_saved),
                  single("DN-12b Device notices / not saved, the answers are not ready yet", "added", lang, news=not_saved, ready=False),
-                 single("DN-13 Device notices / the list changed", "sibling", lang, news=note(t("notices-changed", lang))),
-                 short_help("DN-14 Device notices / after This was not me", lang), short_help("DN-14b Device notices / opened from the link", lang, saved=False)]
+                 single("DN-13 Device notices / the list changed", "sibling", lang, news=note(t("notices-changed", lang)))]
     around = [under_bar("DN-15 Device notices / bar over a chat", waiting(lang, 1), chat("Are you free on Thursday?")),
               under_bar("DN-15b Device notices / bar over the settings", waiting(lang, 3), devices()),
               under_bar("DN-16 Device notices / bar, cannot be read", bar(t("notices-unreadable-title", lang), t("common-try-again", lang)), chat()),
@@ -408,7 +406,8 @@ def lines(lang=ENGLISH):
                folder_page("DN-33 Start / the folder cannot be read", "first-run-welcome-folder-unusable-title", "first-run-welcome-folder-unusable-text", lang, restore=True, again=True),
                folder_page("DN-33b Start / the folder does not exist", "first-run-welcome-folder-missing-title", "first-run-welcome-folder-missing-text", lang),
                folder_page("DN-34 Start / the key file cannot be used", "removed-key-file-title", "removed-key-file-text", lang, restore=True)]
-    return kinds, several, answering, around, read_only, deletion, ends, halfway
+    guides = [guide("DN-14 Device notices / after This was not me", lang), guide("DN-14b Device notices / opened from the link", lang, saved=False)]
+    return kinds, several, answering, around, read_only, deletion, ends, halfway, guides   # the tall frames are the last line
 
 
 def all_screens():

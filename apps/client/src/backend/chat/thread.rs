@@ -17,29 +17,30 @@
 //! lock, no quit and no other command comes between the password and its last
 //! file. The account is closed after it as after a lock, unless it was refused.
 
-use pigeon_sdk::Handle;
+use pigeon_sdk::{AccountId, Handle};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio::task::{LocalSet, spawn_local};
 
 use std::future::Future;
+use std::sync::Arc;
 
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::commands::{Commands, Running};
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
-    adding, chats, deletion, delivery, devices, list, naming, open, own_node, paper, password,
-    profile, removal, requests, space, stored, talk, trust, username,
+    adding, alike, chats, deletion, delivery, devices, list, naming, open, own_node, paper,
+    password, profile, removal, requests, space, stored, talk, trust, username,
 };
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found,
-    HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
-    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts,
-    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
-    StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
+    HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
+    MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList,
+    RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault,
+    StartReport, StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
 };
 use crate::port::deletion::DeletionFault;
 use crate::port::devices::{DevicesFault, OwnDevices};
@@ -66,8 +67,8 @@ pub(super) enum ChatCommand {
         /// The node the account was published on; `None` for an account that is
         /// read only.
         node: Option<String>,
-        /// The key of the own account.
-        own: AccountKey,
+        /// The own account.
+        own: AccountId,
         /// Where the answer goes.
         done: oneshot::Sender<Result<(), Handle>>,
     },
@@ -133,8 +134,8 @@ pub(super) enum ChatCommand {
     Own(OwnCommand),
     /// The port call `contact_profile`.
     ContactProfile(AccountKey, Reply<Result<Option<ProfileView>, ProfileFault>>),
-    /// The port call `own_person`.
-    OwnPerson(Reply<Option<Me>>),
+    /// The port call `known_names`.
+    KnownNames(Reply<Arc<KnownNames>>),
     /// The port call `stored_requests`.
     StoredRequests(Reply<StoredRequests>),
     /// The port call `delete_profile`.
@@ -148,9 +149,11 @@ pub(super) enum ChatCommand {
     Quit,
 }
 
-/// One port call about the own account: the node it keeps, its profile, its
-/// username, the paper copy of its seed and its password.
+/// One port call about the own account: its person, the node it keeps, its
+/// profile, its username, the paper copy of its seed and its password.
 pub(super) enum OwnCommand {
+    /// The port call `own_person`.
+    Person(Reply<Option<Me>>),
     /// The port call `kept_node`.
     KeptNode(Reply<Result<Option<SavedNode>, NodeRefusal>>),
     /// The port call `keep_node`.
@@ -215,7 +218,7 @@ impl ChatCommand {
             | Self::OwnDevices(_)
             | Self::Own(_)
             | Self::ContactProfile(..)
-            | Self::OwnPerson(_)
+            | Self::KnownNames(_)
             | Self::StoredRequests(_)
             | Self::DeleteProfile(..)
             | Self::Requests(_)
@@ -360,8 +363,8 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::ContactProfile(key, reply) => spawn(shared, reply, |state| async move {
             profile::contact_profile(&state, key).await
         }),
-        ChatCommand::OwnPerson(reply) => spawn(shared, reply, |state| async move {
-            stored::own_person(&state).await
+        ChatCommand::KnownNames(reply) => spawn(shared, reply, |state| async move {
+            alike::known_names(&state).await
         }),
         ChatCommand::StoredRequests(reply) => spawn(shared, reply, |state| async move {
             stored::requests(&state).await
@@ -377,6 +380,9 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
 /// Serves `command`, a port call about the own account, in a task of its own.
 fn serve_own(shared: &SharedState, command: OwnCommand) {
     match command {
+        OwnCommand::Person(reply) => spawn(shared, reply, |state| async move {
+            stored::own_person(&state).await
+        }),
         OwnCommand::KeptNode(reply) => spawn(shared, reply, |state| async move {
             own_node::kept_node(&state).await
         }),
@@ -387,13 +393,17 @@ fn serve_own(shared: &SharedState, command: OwnCommand) {
             profile::own_profile(&state).await
         }),
         OwnCommand::PublishProfile(entry, reply) => spawn(shared, reply, |state| async move {
-            profile::publish_profile(&state, &entry).await
+            let answer = profile::publish_profile(&state, &entry).await;
+            let _ = stored::own_person(&state).await;
+            answer
         }),
         OwnCommand::OwnUsername(reply) => spawn(shared, reply, |state| async move {
             username::own_username(&state).await
         }),
         OwnCommand::WriteUsername(write, reply) => spawn(shared, reply, |state| async move {
-            username::write_username(&state, &write).await
+            let written = username::write_username(&state, &write).await;
+            let _ = stored::own_person(&state).await;
+            written
         }),
         OwnCommand::CheckPaper(typed, reply) => spawn(shared, reply, |state| async move {
             paper::check_paper_copy(&state, typed).await
@@ -488,14 +498,14 @@ pub(super) fn spawn_answering<A, T, F>(
     shared.borrow_mut().track(task);
 }
 
-/// Takes the account the first run hands over, whose key is `own`. A runtime
+/// Takes the account `own` that the first run hands over. A runtime
 /// that holds one already gives the new one back. An answer nobody waits for
 /// any more leaves no account behind: one given back is closed here.
 async fn adopt(
     shared: &SharedState,
     handle: Handle,
     node: Option<String>,
-    own: AccountKey,
+    own: AccountId,
     done: oneshot::Sender<Result<(), Handle>>,
 ) {
     let answer = {
@@ -503,7 +513,9 @@ async fn adopt(
         if state.session.is_some() {
             Err(handle)
         } else {
-            state.session = Some(ChatSession::new(handle, node, own));
+            let mut session = ChatSession::new(handle, node, own);
+            session.names.own_account(&own);
+            state.session = Some(session);
             Ok(())
         }
     };

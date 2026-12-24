@@ -140,6 +140,8 @@ pub mod faults {
         NONE_TEXT = "username-none-text";
         STORE_TITLE = "username-store-title";
         STORE_TEXT = "username-store-text";
+        BUSY_TITLE = "username-busy-title";
+        BUSY_TEXT = "username-busy-text";
         UNCLASSIFIED_TITLE = "username-unclassified-title";
         UNCLASSIFIED_TEXT = "username-unclassified-text";
     }

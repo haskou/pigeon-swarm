@@ -16,7 +16,9 @@
 //! renewal once a day, and tells a way to be found that a renewal lost.
 //!
 //! The mapping of the refusals of a name, of a publication and of a node names
-//! every variant, so a new one does not compile until it has a fault.
+//! every variant, so a new one does not compile until it has a fault. It is the
+//! only one: the first run, which publishes the first username on the thread of
+//! its worker, takes [`change_fault`] from here.
 
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -24,15 +26,14 @@ use std::time::{Duration, UNIX_EPOCH};
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::error::{SdkError, TransportError};
 use pigeon_sdk::handle::{
-    HandleNameError, HandlePublishOutcome, HandleRefusedStep, PublicationRefusal, PublicationState,
-    UsernameStatus,
+    HandleNameError, HandlePublishOutcome, HandleRefusedStep, PublicationRefusal, UsernameStatus,
 };
 use pigeon_sdk::profile::username::{UsernameError, UsernameOutcome};
 use pigeon_sdk::{Handle, HandleError, NetworkId, NodeRoles};
 use tokio::sync::Mutex;
 
 use super::super::connector;
-use super::super::mapping::{Reach, reach};
+use super::super::mapping::{Reach, publication_state, reach};
 use super::account::Account;
 use super::mapping::findable;
 use super::session::{LastRenewal, SharedState};
@@ -47,7 +48,7 @@ const HOUR_S: u64 = 60 * 60;
 
 /// The time now, in Unix seconds; 0 on a clock before 1970, where the account
 /// library signs nothing.
-fn now_s() -> u64 {
+pub(in crate::backend) fn now_s() -> u64 {
     SystemClock
         .now()
         .duration_since(UNIX_EPOCH)
@@ -138,7 +139,18 @@ const fn transport_fault(error: &TransportError) -> UsernameFault {
     }
 }
 
-/// Why a username was not read or not changed, at the time `now_s`.
+/// Why a change of the username did not finish, at the time `now_s`. Only here is
+/// a library that was busy told as one: it did not take the change, so nothing
+/// was changed. A busy read says nothing of a change that was made before it.
+pub(in crate::backend) fn change_fault(error: &HandleError, now_s: u64) -> UsernameFault {
+    match error {
+        HandleError::Busy => UsernameFault::Busy,
+        other => username_fault(other, now_s),
+    }
+}
+
+/// Why a username was not read, or not changed by a library that was not busy,
+/// at the time `now_s`.
 fn username_fault(error: &HandleError, now_s: u64) -> UsernameFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => UsernameFault::Closed,
@@ -223,15 +235,6 @@ pub(super) async fn read(
     Ok(status.map(|status| own_name(status, now_s(), last)))
 }
 
-/// The publication state of the library for the choice of the person.
-const fn state_of(findable: Findable) -> PublicationState {
-    match findable {
-        Findable::NotPublished => PublicationState::NotPublished,
-        Findable::FullUsernameOnly => PublicationState::FullHandleOnly,
-        Findable::ByName => PublicationState::FindableByName,
-    }
-}
-
 /// The handle, the public network, and the roles of the node of the account.
 fn base(shared: &SharedState) -> Result<(Handle, NetworkId, NodeRoles), UsernameFault> {
     let (handle, node) = super::calls::base(shared).ok_or(UsernameFault::Closed)?;
@@ -277,19 +280,29 @@ pub(super) async fn write_username(shared: &SharedState, write: &UsernameWrite) 
             };
         }
     };
+    write_on(shared, &handle, &network, &roles, write).await
+}
+
+/// [`write_username`] on the account `account`.
+pub(super) async fn write_on<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
+    network: &NetworkId,
+    roles: &NodeRoles,
+    write: &UsernameWrite,
+) -> Written {
     let Some(turns) = turns(shared) else {
         return Written::CLOSED;
     };
     let _one_at_a_time = turns.lock().await;
-    let outcome = change(&handle, &network, &roles, write)
+    let outcome = account
+        .change_username(network, roles, write)
         .await
-        .map(|_| ())
-        .map_err(|error| username_fault(&error, now_s()));
+        .map_err(|error| change_fault(&error, now_s()));
     if outcome.is_ok() {
         remember(shared, LastRenewal::KeysKept);
     }
-    let held = read(&handle, &network, last_renewal(shared)).await;
-    match held {
+    match account.own_username(network, last_renewal(shared)).await {
         Ok(held) => Written {
             outcome,
             held: HeldNow::Read(held),
@@ -303,8 +316,10 @@ pub(super) async fn write_username(shared: &SharedState, write: &UsernameWrite) 
 
 /// The call of the library for `write`. A choice that the library holds already
 /// signs nothing; when its renewal is due it is renewed instead, so publishing
-/// the same name again puts it back on the node.
-async fn change(
+/// the same name again puts it back on the node. A library that is busy at either
+/// call changed nothing: the renewal is asked for only when the first call found
+/// nothing to change.
+pub(super) async fn change(
     handle: &Handle,
     network: &NetworkId,
     roles: &NodeRoles,
@@ -312,7 +327,7 @@ async fn change(
 ) -> Result<UsernameOutcome, HandleError> {
     match write {
         UsernameWrite::Publish { typed, findable } => {
-            let state = state_of(*findable);
+            let state = publication_state(*findable);
             match handle
                 .publish_username(network, roles, typed.text(), state)
                 .await?
@@ -394,14 +409,16 @@ pub(super) async fn renew<A: Account>(
         return;
     };
     let _one_at_a_time = turns.lock().await;
-    let Ok(before) = account.own_username(network).await else {
+    // Only the ways to be found are read here, and `last` changes none.
+    let kept = LastRenewal::KeysKept;
+    let Ok(before) = account.own_username(network, kept).await else {
         return;
     };
     let answer = account.renew_username(network, roles).await;
     if answer == Renewal::NotDue {
         return;
     }
-    let now = account.own_username(network).await;
+    let now = account.own_username(network, kept).await;
     if now.is_ok_and(|now| lost_a_way(before.as_ref(), now.as_ref())) {
         remember(shared, LastRenewal::KeyLost);
     } else if answer == Renewal::Sent {

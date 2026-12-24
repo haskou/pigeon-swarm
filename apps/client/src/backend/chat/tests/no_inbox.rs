@@ -70,7 +70,7 @@ impl Rig {
     fn holding(handle: &Handle, node: Option<&str>) -> Self {
         let (events, events_in) = mpsc::unbounded_channel();
         let shared = Shared::new(events, library());
-        let mut session = ChatSession::new(handle.clone(), node.map(str::to_owned), key(9));
+        let mut session = ChatSession::new(handle.clone(), node.map(str::to_owned), account(9));
         session.accounts.hold(key(1), account(1));
         session.requests.insert(key(2), account(2));
         shared.borrow_mut().session = Some(session);

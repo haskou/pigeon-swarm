@@ -22,11 +22,11 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
+use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::shell::strings::alias::{AliasPlaced, alias_fault};
 use crate::model::shell::{Alias, Subject};
 use crate::port::chat::{AliasFault, ContactLine, Trust};
-use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::shell::alias as key;
 

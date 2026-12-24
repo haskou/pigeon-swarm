@@ -20,12 +20,14 @@ use crate::model::first_run::{
     NodeFor, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase,
     Restore, Reveal, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
+use crate::model::shell::strings::Line;
+use crate::port::chat::Findable;
 use crate::port::doubles::{
     PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
     reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, IdOrigin, LeftBehind, Leftover, MemorySize, NamesFault, NodeId,
+    CreateFault, IdOrigin, LeftBehind, Leftover, LowerTierChoice, MemorySize, NamesFault, NodeId,
     NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, RestoreFault, Tier,
     Unsendable,
 };
@@ -355,7 +357,12 @@ fn node_asks_for_the_name_and_port() {
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(html.contains(&step_line("Step 1 of 5")), "{html}");
     assert!(html.contains(&title("Choose a node")), "{html}");
-    assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
+    assert!(
+        html.contains(&body(
+            "A node keeps your encrypted messages for you. Your account does not belong to it."
+        )),
+        "{html}"
+    );
     assert!(
         html.contains("<form id=\"node-connect\" class=\"stack\"><div class=\"field\">"),
         "{html}"
@@ -663,7 +670,7 @@ fn protect_shows_the_level_the_device_offers_in_a_chip() {
         (Tier::Hardware, "ok", "Hardware-protected"),
         (Tier::SystemLogin, "line", "System login"),
         (Tier::PasswordOnly, "warn", "Password only"),
-        (Tier::Unrecognised, "line", "Not known"),
+        (Tier::Unrecognised, "warn", "Not known"),
     ] {
         let html = draw(protect(None), with_node().offered_tier_set(tier));
         assert!(
@@ -966,7 +973,7 @@ fn protect_asks_before_it_lowers_the_protection() {
     assert!(
         html.contains(&format!(
             "<div class=\"dialog-body\"><p>{}</p></div>",
-            "No hardware or system key store. Your data depends on your password alone. Use a long password."
+            "If the key store still does not answer, your password alone will protect this account. Use a long password."
         )),
         "{html}"
     );
@@ -1583,7 +1590,7 @@ fn a_failed_creation_asks_before_it_lowers_the_protection() {
         "{html}"
     );
     assert!(html.contains("Use password only?"), "{html}");
-    assert!(html.contains("No hardware or system key store. Your data depends on your password alone. Use a long password."), "{html}");
+    assert!(html.contains(&say(keys::protect::LOWER_BODY)), "{html}");
     assert!(
         html.contains(
             "<button type=\"submit\" class=\"button neutral\" form=\"finishing-lower-cancel\" autofocus=true>Cancel</button>"
@@ -1610,7 +1617,12 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
     for fault in PUBLISH_FAULTS {
         let html = draw(node_fault(fault, NODE, None), created(Tier::SystemLogin));
         assert!(html.contains(&title("Choose a node")), "{html}");
-        assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
+        assert!(
+            html.contains(&body(
+                "A node keeps your encrypted messages for you. Your account does not belong to it."
+            )),
+            "{html}"
+        );
         assert_notice(&html, strings::finishing::publish_fault(fault));
         // No node has the account: it ends with the app.
         assert_notice(&html, strings::finishing::KEEP_OPEN);
@@ -2177,7 +2189,7 @@ fn a_failed_open_offers_another_try() {
 
 #[test]
 fn names_asks_how_people_see_the_person() {
-    let html = draw(names(None, None), opened(Tier::Unrecognised));
+    let html = draw(names(None, None), opened(Tier::SystemLogin));
     assert!(html.contains(&step_line("Step 5 of 5")), "{html}");
     assert!(
         html.contains(&format!(
@@ -2231,9 +2243,9 @@ fn names_asks_how_people_see_the_person() {
         "{html}"
     );
     for (value, findable, chosen) in [
-        ("not-published", Findability::NotPublished, true),
-        ("full-username", Findability::FullUsernameOnly, false),
-        ("by-name", Findability::ByName, false),
+        ("not-published", Findable::NotPublished, true),
+        ("full-username", Findable::FullUsernameOnly, false),
+        ("by-name", Findable::ByName, false),
     ] {
         assert!(
             html.contains(&format!(
@@ -2272,7 +2284,7 @@ fn names_asks_how_people_see_the_person() {
 fn names_places_each_fault_where_it_belongs() {
     use strings::names::Placed;
     for fault in NAMES_FAULTS {
-        let last = entry("Ada", "ada", Findability::FullUsernameOnly);
+        let last = entry("Ada", "ada", Findable::FullUsernameOnly);
         let html = draw(names(Some(fault), Some(last)), opened(Tier::Unrecognised));
         match strings::names::fault(fault) {
             Placed::Note(note) => {
@@ -2307,32 +2319,37 @@ fn names_places_each_fault_where_it_belongs() {
                     "{fault:?}: {html}"
                 );
             }
+            Placed::TooSoon(hours) => {
+                assert_eq!(hours.count, 7);
+                assert!(
+                    html.contains("You can change it in about 7 hours. This change was not made."),
+                    "{html}"
+                );
+                assert!(!html.contains("class=\"field error\""), "{html}");
+            }
+            // The name in it is the one that was typed.
+            Placed::Named(notice) => {
+                let Line::Plain(title) = notice.title else {
+                    panic!("no title of a refusal has a name: {fault:?}");
+                };
+                let at = html.find(&say(title)).expect("the title of the notice");
+                assert_eq!(
+                    html[at..].contains("ada</bdi>"),
+                    matches!(notice.text, Line::Named(_)),
+                    "{fault:?}: {html}"
+                );
+                assert!(!html.contains("class=\"field error\""), "{fault:?}: {html}");
+            }
         }
-        // The reasons a username is not published are not told apart yet.
-        let expected = if fault == NamesFault::UsernameNotPublished {
-            parts_of(&[strings::FULL_USERNAME, strings::USERNAME_REFUSALS])
-        } else {
-            parts_of(&[strings::FULL_USERNAME])
-        };
+        let expected = parts_of(&[strings::FULL_USERNAME]);
         assert_eq!(marked_parts(&html), expected, "{fault:?}: {html}");
         assert!(html.contains(&main_button("Done")), "{fault:?}: {html}");
     }
-    let html = draw(
-        names(Some(NamesFault::UsernameNotPublished), None),
-        opened(Tier::Unrecognised),
-    );
-    assert!(
-        html.contains(&format!(
-            "aria-label=\"Not built yet: {}\"",
-            say(strings::USERNAME_REFUSALS.what)
-        )),
-        "{html}"
-    );
 }
 
 #[test]
 fn names_starts_again_from_what_was_typed_and_chosen() {
-    let last = entry("Ada Lovelace", "ada.l", Findability::ByName);
+    let last = entry("Ada Lovelace", "ada.l", Findable::ByName);
     let html = draw(
         names(Some(NamesFault::Unreachable), Some(last)),
         opened(Tier::Unrecognised),
@@ -2366,11 +2383,11 @@ fn names_is_off_while_the_backend_publishes() {
             Stage::Names(Names {
                 phase: NamesPhase::Publishing {
                     progress,
-                    entry: entry("Ada", "ada", Findability::ByName),
+                    entry: entry("Ada", "ada", Findable::ByName),
                 },
                 published_name: None,
             }),
-            opened(Tier::Unrecognised),
+            opened(Tier::SystemLogin),
         );
         assert_eq!(
             html.matches("class=\"field disabled\"").count(),
@@ -2394,7 +2411,7 @@ fn names_is_off_while_the_backend_publishes() {
 
 #[test]
 fn the_names_say_once_that_they_are_being_saved_and_the_region_is_there_before() {
-    let typed = || entry("Ada", "ada", Findability::ByName);
+    let typed = || entry("Ada", "ada", Findable::ByName);
     for language in [Language::ENGLISH, Language::SPANISH] {
         let saving = Texts::new(crate::test_probes::catalogue().0, language)
             .plain(keys::names::SAVING)
@@ -2487,11 +2504,9 @@ fn ready_is_busy_while_the_account_goes_over_to_the_app() {
         "{html}"
     );
     assert!(
-        !html.contains(&say(strings::ready::open_fault(
-            OpenAppFault::Unclassified,
-            ReadyFor::NewAccount
-        )
-        .title)),
+        !html.contains(&say(
+            strings::ready::open_fault(OpenAppFault::Unclassified).title
+        )),
         "{html}"
     );
 }
@@ -2503,10 +2518,7 @@ fn a_hand_over_that_failed_says_why_and_the_button_can_be_pressed_again() {
             ready_at(Tier::PasswordOnly, ReadyPhase::Failed(fault)),
             opened(Tier::PasswordOnly),
         );
-        assert_notice(
-            &html,
-            strings::ready::open_fault(fault, ReadyFor::NewAccount),
-        );
+        assert_notice(&html, strings::ready::open_fault(fault));
         assert!(
             html.contains(
                 "<button type=\"submit\" class=\"button primary\" form=\"ready-open\">Open Pigeon Swarm</button>"
@@ -2557,23 +2569,22 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
 }
 
 #[test]
-fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_known() {
-    let banner = strings::PASSWORD_ONLY_BANNER;
+fn the_banner_of_the_protection_is_on_every_screen_once_there_is_a_profile() {
     let mut with_banner = 0;
     for (name, stage, session) in every_state() {
-        // The unlock gate fails closed: every level but the system login,
-        // and a level that is not known yet, shows the banner. So does the
-        // node step of the account it opened, and the way to a new folder from
-        // the gate.
-        let expected = match &stage {
+        // On the unlock gate a level that nobody named is one that is not
+        // known. So it is on the node step of the account it opened, and on
+        // the way to a new folder from the gate. Elsewhere there is no profile
+        // yet while no level is named.
+        let (tier, has_a_profile) = match &stage {
             Stage::Unlock(unlock)
             | Stage::Restore(Restore::NewFolder {
                 from: CameFrom::Unlock(unlock),
-            }) => unlock.tier != Some(Tier::SystemLogin),
+            }) => (unlock.tier, true),
             Stage::Node(NodeStep {
                 purpose: NodeFor::OpenedAccount { .. },
                 ..
-            }) => session.tier() != Some(Tier::SystemLogin),
+            }) => (session.tier(), true),
             Stage::Welcome(_)
             | Stage::ExistingAccount(_)
             | Stage::Node(_)
@@ -2585,15 +2596,21 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
             | Stage::Finishing(_)
             | Stage::Names(_)
             | Stage::Restore(_)
-            | Stage::Ready(_) => session.tier() == Some(Tier::PasswordOnly),
+            | Stage::Ready(_) => (session.tier(), session.tier().is_some()),
         };
+        let banner = match tier {
+            Some(Tier::Hardware | Tier::SystemLogin) => None,
+            Some(Tier::PasswordOnly) => Some(strings::PASSWORD_ONLY_BANNER),
+            Some(Tier::Unrecognised) | None => Some(strings::UNKNOWN_PROTECTION_BANNER),
+        }
+        .filter(|_| has_a_profile);
         let html = draw(stage, session.clone());
         assert_eq!(
             html.contains("class=\"tier-banner\""),
-            expected,
+            banner.is_some(),
             "{name}: {html}"
         );
-        if expected {
+        if let Some(banner) = banner {
             with_banner += 1;
             assert!(
                 html.starts_with(&format!(
@@ -2621,9 +2638,23 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
         }
     }
     assert!(with_banner > 5, "{with_banner}");
-    // Before the creation no level is known, whatever the person chose.
-    let html = draw(protect_without_key_store(false), with_node());
-    assert!(!html.contains("tier-banner"), "{html}");
+}
+
+#[test]
+fn no_step_before_the_creation_has_the_banner_when_the_person_chose_the_password_alone() {
+    // The key store can still answer at the creation, so no level is known yet.
+    let chosen = with_node()
+        .lower_tier_set(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)
+        .offered_tier_set(Tier::PasswordOnly);
+    for stage in [
+        protect_without_key_store(false),
+        protect_without_key_store(true),
+        gate(),
+        check(),
+    ] {
+        let html = draw(stage, chosen.clone());
+        assert!(!html.contains("tier-banner"), "{html}");
+    }
 }
 
 #[test]
@@ -2911,10 +2942,6 @@ fn every_marker_of_a_state_names_its_part() {
         let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
             Stage::ExistingAccount(_) => parts_of(&[strings::LINK_DEVICE]),
-            Stage::Restore(Restore::Failed {
-                fault: RestoreFault::Stuck,
-                ..
-            }) => parts_of(&[strings::STOP_RESTORE]),
             // The node that answered is shown, not asked for: no part of the
             // search for nodes is on that screen.
             Stage::Node(step)
@@ -2941,14 +2968,6 @@ fn every_marker_of_a_state_names_its_part() {
                     Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead,
                 ),
             ) => parts_of(&[strings::finishing::CLOSE_APP]),
-            Stage::Names(Names {
-                phase:
-                    NamesPhase::Editing {
-                        fault: Some(NamesFault::UsernameNotPublished),
-                        ..
-                    },
-                ..
-            }) => parts_of(&[strings::FULL_USERNAME, strings::USERNAME_REFUSALS]),
             Stage::Names(_) => parts_of(&[strings::FULL_USERNAME]),
             Stage::Welcome(_)
             | Stage::Protect(_)
@@ -3043,6 +3062,7 @@ fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
                 | Restore::Stopped { .. }
                 | Restore::Restoring
                 | Restore::OpeningSession
+                | Restore::GiveUp(_)
                 | Restore::SessionFailed(_),
             )
             | Stage::Ready(_) => false,

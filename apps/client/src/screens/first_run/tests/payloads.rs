@@ -5,8 +5,10 @@
 
 use super::{NODE, NUMBER, Run, entry, names, node_fault, node_reached, node_step, opened};
 use crate::model::first_run::{Ready, ReadyFor, ReadyPhase, Session, Stage};
+use crate::port::chat::Findable;
 use crate::port::doubles::{Script, account_number, node_address};
-use crate::port::first_run::{Findability, NamesFault, NodeRefusal, PublishFault, Tier};
+use crate::port::first_run::{NamesFault, NodeRefusal, PublishFault, Tier};
+use crate::port::username::{NodeFault, UsernameFault};
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{PAYLOADS, assert_name_shows_text, assert_slot_shows_text, escaped};
 
@@ -46,7 +48,7 @@ fn a_display_name_that_comes_back_is_shown_as_text() {
         draw(
             names(
                 Some(NamesFault::DisplayNameRefused),
-                Some(entry(text, "ada", Findability::NotPublished)),
+                Some(entry(text, "ada", Findable::NotPublished)),
             ),
             opened(Tier::SystemLogin),
         )
@@ -58,9 +60,20 @@ fn a_username_that_comes_back_is_shown_as_text() {
     assert_slot_shows_text(|text| {
         draw(
             names(
-                Some(NamesFault::UsernameFormat),
-                Some(entry("Ada", text, Findability::ByName)),
+                Some(NamesFault::Username(UsernameFault::Character)),
+                Some(entry("Ada", text, Findable::ByName)),
             ),
+            opened(Tier::SystemLogin),
+        )
+    });
+}
+
+#[test]
+fn a_username_in_the_notice_of_its_refusal_is_shown_as_text() {
+    let refused = NamesFault::Username(UsernameFault::Node(NodeFault::NameKept));
+    assert_name_shows_text(|text| {
+        draw(
+            names(Some(refused), Some(entry("Ada", text, Findable::ByName))),
             opened(Tier::SystemLogin),
         )
     });
@@ -130,7 +143,7 @@ fn a_payload_typed_in_the_names_form_comes_back_as_text() {
             &[
                 ("display-name", payload),
                 ("username", payload),
-                ("findable", payload)
+                ("findable", "not-published")
             ]
         ));
         let html = run.html();
@@ -141,10 +154,16 @@ fn a_payload_typed_in_the_names_form_comes_back_as_text() {
             "{payload:?} in {html}"
         );
         assert!(!html.contains("<script"), "{html}");
-        // A choice the form does not name publishes nothing.
-        assert!(
-            html.contains("value=\"not-published\" initial_checked=true/>"),
-            "{html}"
-        );
+        // As a choice it is refused: nothing more is published.
+        let before = run.backend.calls();
+        assert!(run.submit(
+            Control::NamesDone,
+            &[
+                ("display-name", "Ada"),
+                ("username", "ada"),
+                ("findable", payload)
+            ]
+        ));
+        assert_eq!(run.backend.calls(), before);
     }
 }

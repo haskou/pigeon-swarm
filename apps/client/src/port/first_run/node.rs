@@ -77,6 +77,9 @@ impl From<&NodeAddress> for NodeEntry {
 /// be ground by an impostor; the backend refuses to build if the two differ.
 pub const CONFIRM_ID_CHARACTERS: usize = 16;
 
+/// The characters at the end of an id that label a node already compared.
+const LABEL_CHARACTERS: usize = 5;
+
 /// The id of a node: the text of its peer id, all of it. Public data. Two ids
 /// are the same node when the values are equal; the screens never compare a
 /// shortened text.
@@ -115,8 +118,14 @@ impl NodeId {
             .join(" ")
     }
 
-    /// The last `count` characters of the id: a label for a list, never the
-    /// text a person compares to trust a node.
+    /// The end of the id: the label of a node that was already compared, never
+    /// the text a person compares to trust a node.
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.ending(LABEL_CHARACTERS)
+    }
+
+    /// The last `count` characters of the id.
     #[must_use]
     pub fn ending(&self, count: usize) -> String {
         let skipped = self.0.chars().count().saturating_sub(count);

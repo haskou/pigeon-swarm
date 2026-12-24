@@ -123,7 +123,7 @@ pub(super) const fn card_fault(error: &HandleError) -> CardFault {
             Reach::Refused => CardFault::Refused,
             Reach::AddressRefused => CardFault::Unclassified,
         },
-        HandleError::Sdk(SdkError::IntroNodeLacksKeys) => CardFault::Refused,
+        HandleError::Sdk(SdkError::IntroNodeLacksKeys) => CardFault::KeysNotConfirmed,
         _ => CardFault::Unclassified,
     }
 }

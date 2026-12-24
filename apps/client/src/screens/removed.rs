@@ -16,7 +16,7 @@ use dioxus::prelude::*;
 use crate::components::action::ActionForm;
 use crate::components::dialog::use_focus_return;
 use crate::model::first_run::LockNote;
-use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
+use crate::model::first_run::strings::protection_banner;
 use crate::model::removed::{
     Deletion, DeletionEvent, Outcome, Page, Removed, RemovedEffect, RemovedEvent,
 };
@@ -187,8 +187,7 @@ pub(crate) fn Fixed(control: RemovedControl) -> Element {
 }
 
 /// The app of a removed device, over the chat backend of the root context.
-/// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone. `unreadable` is set when the changes of
+/// `tier` is the protection of this device, for its banner. `unreadable` is set when the changes of
 /// the own devices cannot be read, and says whether they are read again now.
 /// `on_lock` runs when the account begins to close, or is closed by its
 /// deletion, and `on_locked` once it is locked and the model holds nothing of
@@ -281,10 +280,9 @@ pub fn RemovedView(
     if state.locking {
         return rsx! { LockingPage {} };
     }
-    let banner = matches!(tier, Some(Tier::PasswordOnly)).then_some(PASSWORD_ONLY_BANNER);
     rsx! {
         div { id: REMOVED_ROOT, class: "shell",
-            {top_row(banner)}
+            {top_row(protection_banner(tier))}
             match (state.deletion, state.page) {
                 (Deletion::Running(_), _) => rsx! { deletion::DeletingPage {} },
                 (Deletion::Ended(end), _) => rsx! { deletion::EndedPage { end } },

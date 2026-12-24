@@ -11,21 +11,22 @@ use super::{
     looked_states, node_for, protect, removed_form, restore_faults, restore_form, restore_states,
     restored_at, restoring, say, seed_problems,
 };
-use crate::model::first_run::strings::{self, restore as notices};
+use crate::model::first_run::strings::restore as notices;
 use crate::model::first_run::{
-    Existing, NodeFor, ReadyPhase, Restore, SeedForm, Session, Setup, Stage, Unlock, Welcome,
+    Existing, NodeFor, Ready, ReadyFor, ReadyPhase, Restore, SeedForm, Session, Setup, Stage,
+    Unlock, Welcome,
 };
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
     FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, OpenAppFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, UnlockAnswer,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier, UnlockAnswer,
     UnlockPolicy,
 };
 use crate::port::pasted_seed::PastedCopy;
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{escaped, marked_parts};
 use crate::text::Language;
-use crate::text::first_run::restore as key;
+use crate::text::first_run::{ready, restore as key};
 
 /// The planted text of the seed field. No text of the client holds these words.
 const PLANTED: &str = "planted-osprey-causeway-seven";
@@ -224,6 +225,8 @@ fn only_the_question_to_the_node_is_read_aloud() {
             | Restore::OpeningSession
             | Restore::SessionFailed(_)
             | Restore::NewFolder { .. } => "",
+            // Its cards ask no node before the person deletes.
+            Restore::GiveUp(_) => continue,
         };
         assert_eq!(region(&draw(stage.clone())), expected, "{name}");
     }
@@ -742,7 +745,19 @@ fn a_failure_with_nothing_left_says_so_and_asks_for_the_seed_again() {
 #[test]
 fn a_failure_that_kept_something_says_what_to_keep_and_offers_to_finish_it() {
     for fault in restore_faults() {
-        let endless = matches!(fault, RestoreFault::Stuck | RestoreFault::DeviceNotListed);
+        // The two faults of a device that was removed have ways of their own.
+        if matches!(
+            fault,
+            RestoreFault::DeviceRemoved | RestoreFault::RemovalNotShown
+        ) {
+            continue;
+        }
+        let stuck = fault == RestoreFault::Stuck;
+        let endless = stuck
+            || matches!(
+                fault,
+                RestoreFault::LastStepRefused | RestoreFault::DeviceNotListed
+            );
         let run = failed(fault, LeftBehind::Kept);
         let html = run.html();
         for text in [key::KEPT_TITLE, key::FINISH] {
@@ -754,14 +769,14 @@ fn a_failure_that_kept_something_says_what_to_keep_and_offers_to_finish_it() {
             !endless,
             "{html}"
         );
+        let mut expected = vec![Control::RestoreFinish];
         if endless {
-            assert_eq!(
-                run.shown(),
-                [Control::RestoreFinish, Control::RestoreNewFolder]
-            );
-        } else {
-            assert_eq!(run.shown(), [Control::RestoreFinish]);
+            expected.push(Control::RestoreNewFolder);
         }
+        if stuck {
+            expected.push(Control::RestoreGiveUp);
+        }
+        assert_eq!(run.shown(), expected);
     }
 }
 
@@ -787,7 +802,7 @@ fn no_account_was_left_is_said_only_when_none_is() {
                     left: LeftBehind::Nothing,
                     fault,
                 }) if *fault != RestoreFault::ProfileExists
-            );
+            ) || stage == at(removed_form(RemovedBecause::GivenUp));
             let html = draw_with(stage, PastedCopy::Tried, language).to_lowercase();
             assert_eq!(html.contains(claim), empty, "{name}: {html}");
             // The attempt can leave a lock file or an entry of the key store.
@@ -824,6 +839,18 @@ fn each_cause_shows_its_words() {
             "That seed is for a different account",
         ),
         (RestoreFault::Stuck, "The node does not take the last step"),
+        (
+            RestoreFault::LastStepRefused,
+            "The node does not take the last step",
+        ),
+        (
+            RestoreFault::DeviceRemoved,
+            "This device was removed from your account",
+        ),
+        (
+            RestoreFault::RemovalNotShown,
+            "The removal of this device is not confirmed",
+        ),
         (
             RestoreFault::Memory,
             "Your computer could not give Pigeon Swarm enough memory",
@@ -915,17 +942,6 @@ fn the_other_node_is_named_as_text_with_the_hours_that_are_left() {
 }
 
 #[test]
-fn a_node_that_refuses_for_good_marks_the_way_that_is_not_built() {
-    let html = failed(RestoreFault::Stuck, LeftBehind::Kept).html();
-    assert_eq!(
-        marked_parts(&html),
-        [say(strings::STOP_RESTORE.what)].into()
-    );
-    let html = failed(RestoreFault::Unclassified, LeftBehind::Kept).html();
-    assert_eq!(marked_parts(&html).len(), 0);
-}
-
-#[test]
 fn a_folder_that_got_an_account_offers_the_start_and_no_seed() {
     let mut run = failed(RestoreFault::ProfileExists, LeftBehind::Nothing);
     assert_says(&run.html(), &say(key::FOLDER_TAKEN_TEXT));
@@ -990,9 +1006,13 @@ fn restored_says_what_is_not_on_this_device_and_what_stays() {
 #[test]
 fn each_state_of_the_restore_itself_gives_the_focus_to_its_title() {
     for (name, stage, _) in attempt_states() {
-        // "Back" has it where a new folder is needed.
+        // "Back" has it where a new folder is needed, and the way out of a
+        // restore has pages of its own.
         if !matches!(stage, Stage::Restore(_))
-            || matches!(stage, Stage::Restore(Restore::NewFolder { .. }))
+            || matches!(
+                stage,
+                Stage::Restore(Restore::NewFolder { .. } | Restore::GiveUp(_))
+            )
         {
             continue;
         }
@@ -1009,7 +1029,7 @@ fn each_state_of_the_restore_itself_gives_the_focus_to_its_title() {
 fn a_restored_account_the_app_did_not_take_stays_in_its_folder() {
     let failed = ReadyPhase::Failed(OpenAppFault::Unclassified);
     let html = Run::at(restored_at(failed), restoring()).html();
-    assert_says(&html, &say(key::OPEN_FAULT_TEXT));
+    assert_says(&html, &say(ready::OPEN_FAULT_TEXT));
     assert!(!html.contains("new profile folder"), "{html}");
 }
 
@@ -1036,9 +1056,15 @@ fn restored_is_said_only_of_an_account_that_is() {
         for (name, stage, _) in restore_states() {
             let restored = matches!(
                 stage,
-                Stage::Ready(_) | Stage::Restore(Restore::SessionFailed(_))
+                Stage::Ready(Ready {
+                    account: ReadyFor::RestoredAccount,
+                    ..
+                }) | Stage::Restore(Restore::SessionFailed(_))
             );
-            let html = draw_with(stage, PastedCopy::Tried, language).to_lowercase();
+            // The question of a stuck restore says it under a condition.
+            let html = draw_with(stage, PastedCopy::Tried, language)
+                .to_lowercase()
+                .replace("if the node takes it, your account is restored", "");
             assert_eq!(html.contains(words), restored, "{name}: {html}");
         }
     }
@@ -1094,7 +1120,8 @@ fn an_unlock_that_finds_a_stopped_restore_leads_to_its_end() {
 fn back_from_the_node_of_a_stopped_restore_drops_the_password() {
     let mut run = Run::at(node_for(NodeFor::StoppedRestore), finishing_a_restore());
     assert!(run.press(Control::NodeBack));
-    assert_eq!(run.stage(), Stage::Unlock(Unlock::fresh(None)));
+    let level = Some(Tier::Unrecognised);
+    assert_eq!(run.stage(), Stage::Unlock(Unlock::fresh(level)));
     assert_eq!(run.backend.calls(), [Call::Cancel]);
 }
 

@@ -6,15 +6,16 @@
 //! The chip says who may still find the person, by what a node may hold, and
 //! never that a name is found while a change or a renewal waits for the node.
 
-use super::nodes::Chip as Tone;
 use super::{CLOSED, Line, PersonNotice, TRANSPORT, start_fault};
-use crate::model::first_run::strings::{Notice, Tone as Weight};
+use crate::model::first_run::strings::names::find_text;
+use crate::model::first_run::strings::{Notice, Tone};
 use crate::model::shell::account::OwnUsername;
 use crate::model::shell::username::Stopped;
 use crate::port::chat::{Findable, StartFault};
 use crate::port::username::{NodeFault, OwnName, Standing, UsernameFault};
 use crate::text::arguments::Counted;
 use crate::text::first_run::names;
+use crate::text::look::ChipTone;
 use crate::text::shell::account;
 use crate::text::username::{faults, page, refused, rules, waits};
 use crate::text::{Key, NoArgs};
@@ -23,7 +24,7 @@ use crate::text::{Key, NoArgs};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NameChip {
     /// How loud it is.
-    pub tone: Tone,
+    pub tone: ChipTone,
     /// Its words.
     pub words: Key<NoArgs>,
     /// It waits for the node: it has the clock.
@@ -32,7 +33,7 @@ pub struct NameChip {
 
 impl NameChip {
     /// A chip that waits for nothing.
-    const fn of(tone: Tone, words: Key<NoArgs>) -> Self {
+    const fn of(tone: ChipTone, words: Key<NoArgs>) -> Self {
         Self {
             tone,
             words,
@@ -45,18 +46,18 @@ impl NameChip {
 #[must_use]
 pub const fn held_chip(held: Option<&OwnName>) -> NameChip {
     let Some(held) = held else {
-        return NameChip::of(Tone::Quiet, account::HANDLE_NONE);
+        return NameChip::of(ChipTone::Quiet, account::HANDLE_NONE);
     };
     match held.standing {
         Standing::Waiting | Standing::Renewing => NameChip {
-            tone: Tone::Quiet,
+            tone: ChipTone::Quiet,
             words: page::CHIP_WAITING,
             waiting: true,
         },
         Standing::Confirmed | Standing::RenewalRefused => match held.findable {
-            Findable::ByName => NameChip::of(Tone::Good, account::HANDLE_BY_NAME),
-            Findable::FullUsernameOnly => NameChip::of(Tone::Quiet, account::HANDLE_FULL_ONLY),
-            Findable::NotPublished => NameChip::of(Tone::Quiet, account::HANDLE_WITHDRAWN),
+            Findable::ByName => NameChip::of(ChipTone::Good, account::HANDLE_BY_NAME),
+            Findable::FullUsernameOnly => NameChip::of(ChipTone::Quiet, account::HANDLE_FULL_ONLY),
+            Findable::NotPublished => NameChip::of(ChipTone::Quiet, account::HANDLE_WITHDRAWN),
         },
     }
 }
@@ -122,6 +123,7 @@ pub const fn fault(fault: UsernameFault) -> Placed {
         UsernameFault::Store => {
             Placed::Note(Notice::danger(faults::STORE_TITLE, faults::STORE_TEXT))
         }
+        UsernameFault::Busy => Placed::Note(Notice::warn(faults::BUSY_TITLE, faults::BUSY_TEXT)),
         UsernameFault::Closed => Placed::Note(CLOSED),
         UsernameFault::Unclassified => Placed::Note(Notice::warn(
             faults::UNCLASSIFIED_TITLE,
@@ -133,7 +135,7 @@ pub const fn fault(fault: UsernameFault) -> Placed {
 /// The old name is withdrawn and the node did not take all of the new one. The
 /// name in it is the old one.
 const HALFWAY: PersonNotice = PersonNotice::new(
-    Weight::Danger,
+    Tone::Danger,
     Line::Plain(refused::RENAME_STOPPED_TITLE),
     Line::Named(refused::RENAME_STOPPED_TEXT),
 );
@@ -141,17 +143,18 @@ const HALFWAY: PersonNotice = PersonNotice::new(
 /// The node did not take back a published name that it does not allow now. The
 /// name in it is that one.
 const NOT_TAKEN_BACK: PersonNotice = PersonNotice::new(
-    Weight::Danger,
+    Tone::Danger,
     Line::Plain(refused::WITHDRAW_KEPT_TITLE),
     Line::Named(refused::WITHDRAW_KEPT_TEXT),
 );
 
 /// What the node answered to a change it did not take. The name in it is the
 /// name it answered about.
-const fn node_fault(fault: NodeFault) -> PersonNotice {
+#[must_use]
+pub const fn node_fault(fault: NodeFault) -> PersonNotice {
     match fault {
         NodeFault::KeyFull => PersonNotice::new(
-            Weight::Danger,
+            Tone::Danger,
             Line::Plain(refused::KEY_FULL_TITLE),
             Line::Named(refused::KEY_FULL_TEXT),
         ),
@@ -176,7 +179,7 @@ const fn node_fault(fault: NodeFault) -> PersonNotice {
             refused::NOT_ADMITTED_TEXT,
         )),
         NodeFault::NameKept => PersonNotice::new(
-            Weight::Danger,
+            Tone::Danger,
             Line::Plain(refused::NAME_KEPT_TITLE),
             Line::Named(refused::NAME_KEPT_TEXT),
         ),
@@ -223,26 +226,17 @@ pub const fn read_fault(fault: UsernameFault) -> Notice {
         | UsernameFault::Unreachable
         | UsernameFault::NoUsername
         | UsernameFault::Store
+        | UsernameFault::Busy
         | UsernameFault::Unclassified => Notice::warn(page::NOT_READ_TITLE, names::NOT_SAVED_TEXT),
     }
 }
 
-/// The title of the choice `findable`, in the words of the first run.
-#[must_use]
-pub const fn choice_title(findable: Findable) -> Key<NoArgs> {
-    match findable {
-        Findable::NotPublished => names::RADIO_NOT_PUBLISHED_TITLE,
-        Findable::FullUsernameOnly => names::RADIO_FULL_USERNAME_TITLE,
-        Findable::ByName => names::RADIO_BY_NAME_TITLE,
-    }
-}
-
-/// The sentence of the choice `findable`.
+/// The sentence of the choice `findable`: the one of the first run, and one for
+/// the choice that has none there.
 #[must_use]
 pub const fn choice_text(findable: Findable) -> Key<NoArgs> {
-    match findable {
-        Findable::NotPublished => names::RADIO_NOT_PUBLISHED_TEXT,
-        Findable::FullUsernameOnly => names::RADIO_FULL_USERNAME_TEXT,
-        Findable::ByName => page::BY_NAME_TEXT,
+    match find_text(findable) {
+        Some(text) => text,
+        None => page::BY_NAME_TEXT,
     }
 }

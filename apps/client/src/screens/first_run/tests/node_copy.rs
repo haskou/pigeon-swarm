@@ -7,7 +7,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use super::{NODE, Run, every_state, node_form, node_reached, with_node};
-use crate::model::first_run::{Finishing, FirstRun, NodePhase, Session, Stage};
+use crate::model::first_run::{Finishing, FirstRun, NodePhase, Restore, Session, Stage};
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{PLANTED_NODE_ID, ScriptedBackend, reached_node};
 use crate::port::first_run::{FirstRunBackend, NodeId, PublishFault};
@@ -136,7 +136,9 @@ fn a_window_without_a_pasteboard_says_that_nothing_was_copied() {
 fn only_the_unlock_the_restore_the_names_and_the_box_of_a_node_have_a_status_region() {
     let (mut gates, mut restores, mut names, mut boxes) = (0, 0, 0, 0);
     for (name, stage, session) in every_state() {
-        let restore = matches!(stage, Stage::Restore(_));
+        // The way out of a restore asks no node before the person deletes.
+        let gives_up = matches!(stage, Stage::Restore(Restore::GiveUp(_)));
+        let restore = matches!(stage, Stage::Restore(_)) && !gives_up;
         let on_the_names = matches!(stage, Stage::Names(_));
         let html = Run::at(stage, session).html();
         let regions = regions_of(&html);

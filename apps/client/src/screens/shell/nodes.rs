@@ -28,22 +28,21 @@ use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::{Field, FieldState};
-use crate::components::icon::IconName;
-use crate::components::note::{Note, NoteKind};
+use crate::components::marker::Unbuilt;
+use crate::components::node_id::id_ends;
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::first_run::NodePhase;
 use crate::model::first_run::strings::node as notices;
 use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::strings::nodes as words_of;
-use crate::model::shell::strings::nodes::Chip as Tone;
 use crate::model::shell::strings::{NODES_ADMIN, NODES_CLOSED, NODES_FILE};
 use crate::model::shell::{NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, UseNew};
 use crate::port::first_run::{
     CONFIRM_ID_CHARACTERS, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
-use crate::screens::first_run::node::id_ends;
-use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::screens::node_copy::NodeIdBox;
+use crate::screens::reached_node::{ReachedFacts, SeenByNode};
 use crate::text::common::words as common;
 use crate::text::first_run::node as first;
 use crate::text::shell::nodes as key;
@@ -126,7 +125,11 @@ pub(super) const NEWS_ID: &str = "node-news";
 /// of the removed node.
 #[must_use]
 pub(super) fn title_takes_focus(page: &NodesPage) -> bool {
-    !form_open(page) && matches!(page.news, NodesNews::Saved | NodesNews::Removed(_))
+    !form_open(page)
+        && matches!(
+            page.news,
+            NodesNews::Saved | NodesNews::Switched | NodesNews::Removed(_)
+        )
 }
 
 /// What the last change came to.
@@ -137,6 +140,11 @@ fn NewsView(news: NodesNews) -> Element {
         NodesNews::Saved => rsx! {
             div { id: NEWS_ID,
                 NoticeBox { notice: words_of::SAVED }
+            }
+        },
+        NodesNews::Switched => rsx! {
+            div { id: NEWS_ID,
+                NoticeBox { notice: words_of::SWITCHED }
             }
         },
         NodesNews::Removed(node) => rsx! {
@@ -182,15 +190,6 @@ fn ChangeButton() -> Element {
     }
 }
 
-/// The chip kind of a state.
-pub(super) const fn chip_kind(tone: Tone) -> ChipKind {
-    match tone {
-        Tone::Good => ChipKind::Ok,
-        Tone::Quiet => ChipKind::Line,
-        Tone::Bad => ChipKind::Warn,
-    }
-}
-
 /// The entry node: what it is called, how it answered and what can be done.
 #[component]
 fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Element {
@@ -206,7 +205,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
     // The list labels an id with its end; the two ids of a node that answered
     // with another id are drawn whole, below.
     if !different {
-        rows.push(id_ends(&saved));
+        rows.push(id_ends(&saved.label()));
     }
     rsx! {
         if let Some(notice) = notice {
@@ -214,7 +213,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
         }
         section { class: "settings-card",
             h2 { class: "settings-card-title", "{words.plain(key::ENTRY_TITLE)}" }
-            Chip { kind: chip_kind(tone), label: words.plain(chip_label) }
+            Chip { kind: ChipKind::of(tone), label: words.plain(chip_label) }
             Facts { rows }
             if let NodeCheck::Different(other) = check {
                 WholeId { id: saved, place: NodeBox::Saved, copy: copy.clone() }
@@ -239,6 +238,10 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
 fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let can_remove = page.can_remove();
+    let switches = match page.change.as_ref().map(|form| &form.phase) {
+        Some(NodePhase::Reached(node) | NodePhase::Saving(node)) => page.switches_to(node),
+        Some(NodePhase::Typing { .. } | NodePhase::Checking) | None => false,
+    };
     let Some(form) = page.change else {
         return rsx! {};
     };
@@ -257,10 +260,10 @@ fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
                 TypingView { entry: form.entry, problem: None, can_remove, checking: true }
             },
             NodePhase::Reached(node) => rsx! {
-                ReachedView { node, copy, saving: false }
+                ReachedView { node, copy, switches, saving: false }
             },
             NodePhase::Saving(node) => rsx! {
-                ReachedView { node, copy, saving: true }
+                ReachedView { node, copy, switches, saving: true }
             },
         }
         Fixed { control: ShellControl::NodeLeave }
@@ -340,36 +343,22 @@ fn TypingView(
 }
 
 /// The node that was reached: what the person is shown before saving it.
+/// `switches` is whether it is another node than the one the account keeps.
 #[component]
-fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, saving: bool) -> Element {
+fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, switches: bool, saving: bool) -> Element {
     let words = texts();
-    let compare = node.is_to_compare();
-    let rows = vec![Fact::new(
-        words.plain(first::FACT_NAME),
-        UserText::new(node.name_and_port().to_owned()),
-    )];
-    let see = if node.looked_up_by_name() {
-        first::SEE_TEXT
-    } else {
-        first::SEE_TEXT_ADDRESS
-    };
+    let control = ShellControl::NodeIdCopy(NodeBox::Reached);
     rsx! {
         section { class: "settings-card",
             h2 { class: "settings-card-title", "{words.plain(key::NEW_TITLE)}" }
-            Chip {
-                kind: ChipKind::Ok,
-                label: words.plain(first::REACHED_CHIP),
-                icon: Some(IconName::Check),
-            }
-            Facts { rows }
-            if compare {
-                WholeId { id: node.id().clone(), place: NodeBox::Reached, copy }
-            } else {
-                Facts { rows: vec![id_ends(node.id())] }
-            }
-            p { class: "settings-card-text", "{words.plain(notices::reached_text(node.origin()))}" }
-            if compare {
-                p { class: "settings-card-text", "{words.plain(first::FIRST_TIME)}" }
+            ReachedFacts {
+                node: node.clone(),
+                compare: node.is_to_compare(),
+                meaning: notices::reached_text(node.origin()),
+                line: "settings-card-text",
+                form: control.form().unwrap_or_default(),
+                copy,
+                Fixed { control }
             }
             div { class: "actions",
                 ActionButton {
@@ -385,12 +374,10 @@ fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, saving: bool) -> Eleme
                 }
             }
         }
-        NoticeBox { notice: words_of::OLD_MESSAGES }
-        Note {
-            kind: NoteKind::Info,
-            title: words.plain(first::SEE_TITLE),
-            text: words.plain(see),
+        if switches {
+            NoticeBox { notice: words_of::OLD_MESSAGES }
         }
+        SeenByNode { node }
         Unbuilt { part: NODES_CLOSED }
     }
 }

@@ -7,14 +7,18 @@
 //! in the place of a name) only once the store said so: [`Stored::Read`], and
 //! no list with a fault.
 
+use std::sync::Arc;
+
 use super::{Chats, Contacts, Link, Requests, Shell, ShellEffect, requests};
-use crate::port::chat::{ChatPage, ContactPage, ListFault, Me, RequestList};
+use crate::port::chat::{ChatPage, ContactPage, KnownNames, ListFault, Me, RequestList};
 
 /// What this device keeps, as the store gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     /// The person, or `None` when it cannot be read.
     pub me: Option<Me>,
+    /// The names that are compared.
+    pub names: Arc<KnownNames>,
     /// The contacts, from the first page.
     pub contacts: Result<ContactPage, ListFault>,
     /// The chats, from the first page.
@@ -100,12 +104,14 @@ impl Shell {
 pub(super) fn read(shell: &Shell, kept: Kept) -> (Shell, ShellEffect) {
     let Kept {
         me,
+        names,
         contacts,
         chats,
         requests,
     } = kept;
     let mut next = shell.clone();
     next.me = me.or(next.me);
+    next.names = next.names.or_newer(names);
     let shown = next.requests.shows(&requests);
     let first = next.requests == Requests::unread();
     if first {

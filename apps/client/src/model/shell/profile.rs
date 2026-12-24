@@ -12,6 +12,7 @@
 //! a picture is only a state, never bytes. An answer that is not the one the
 //! page waits for is refused.
 
+use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 
@@ -70,14 +71,6 @@ impl ProfilePage {
     }
 }
 
-/// Whether the Account page is the page of the settings that is open.
-fn require_page(shell: &Shell) -> Result<(), Refusal> {
-    match &shell.settings {
-        Some(page) if page.page == Page::Account => Ok(()),
-        Some(_) | None => Err(Refusal::Unexpected),
-    }
-}
-
 /// The profile is read and the form closes: the Account page opens from the
 /// menu, or asks again. A save that is still running keeps running.
 pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
@@ -93,7 +86,7 @@ pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
 /// "Try again" after a read that failed: the profile is read again, for a new
 /// operation. Refused in any other state of the page.
 pub(super) fn retry(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Account)?;
     if !matches!(shell.profile.read, ProfileRead::Failed(_)) {
         return Err(Refusal::Unexpected);
     }
@@ -131,7 +124,7 @@ fn name_user_bar(shell: &mut Shell, held: Option<&ProfileView>) {
 /// "Edit profile": the form opens over the profile that is held. Refused while
 /// the profile is not read, and while the form is open.
 pub(super) fn edit(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Account)?;
     if !matches!(shell.profile.read, ProfileRead::Loaded(_)) {
         return Err(Refusal::Busy);
     }

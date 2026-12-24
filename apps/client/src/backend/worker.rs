@@ -53,8 +53,8 @@ use std::sync::mpsc::Receiver;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
-    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
+    AccountId, ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile,
+    ProfileEdit, RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
     linking_code::CheckCode,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
@@ -65,6 +65,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
+use super::chat::username::{change_fault, now_s};
 use super::connector::Connector;
 use super::node_calls::End;
 use super::notices::OwnNotices;
@@ -72,20 +73,23 @@ use super::opening::{self, Found, NextCall, NotOpened, NotStarted, Sent, Started
 use super::sdk_first_run::{PROFILE_DATABASE_FILE, node};
 use super::standing::{self, Standing};
 use super::{connector, mapping};
-use crate::port::chat::AccountKey;
+use crate::port::chat::Findable;
 use crate::port::deletion::RemainsFault;
 use crate::port::first_run;
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, FindFault, Findability, HeldAccount, Leftover,
-    Lookup, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFailure, ReachedNode, RestoreEnd, RestoreFailure, SavedNode,
-    SeedProblem, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
+    AccountNumber, AfterPublish, CreateFault, FindFault, GiveUpCause, GiveUpFault, HeldAccount,
+    Leftover, Lookup, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, RestoreEnd, RestoreFailure,
+    RestoreNodeFault, SavedNode, SeedProblem, SendAgainFault, SessionFault, Tier, UnlockAnswer,
+    UnlockFault, UnlockPolicy,
 };
 use crate::port::notices::{NotRead, OwnChange, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::PastedSeed;
 use crate::secret::SecretText;
 
 mod restore;
+
+use restore::give_up::Asked;
 
 /// One request of the UI half of the backend.
 pub(super) enum Command {
@@ -132,6 +136,13 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<(), NodeRefusal>>,
     },
+    /// Look at the folder again and, when it takes a restore, save this node.
+    SaveNodeOfARestore {
+        /// The node that was reached.
+        node: ReachedNode,
+        /// Where the answer goes.
+        reply: Sender<Result<(), RestoreNodeFault>>,
+    },
     /// Publish the account on this node.
     Publish {
         /// The address, checked.
@@ -164,7 +175,7 @@ pub(super) enum Command {
         /// The name as typed.
         name: String,
         /// The state to publish it in.
-        findable: Findability,
+        findable: Findable,
         /// Where the answer goes.
         reply: Sender<Result<(), NamesFault>>,
     },
@@ -175,8 +186,10 @@ pub(super) enum Command {
     /// Cancel setup: drop everything that is held.
     Cancel(Sender<()>),
     /// Open the account that is already in the folder, under this password.
-    /// The answer is its account number and its protection, or what is not
-    /// finished about it.
+    /// The answer is its number, its protection and its node, with the changes
+    /// of its devices that wait for an answer; or that this device was removed
+    /// from it; or why it was not opened, a standing of this device that could
+    /// not be read among the reasons.
     Unlock {
         /// The typed password.
         password: SecretText,
@@ -222,15 +235,29 @@ pub(super) enum Command {
     /// Restore the account that was found, or go on with the restore in the
     /// folder.
     Restore(Sender<Result<RestoreEnd, RestoreFailure>>),
+    /// Ask whether the restore in the folder can be given up.
+    AskToGiveUp {
+        /// Why the person wants to give it up.
+        cause: GiveUpCause,
+        /// Where the answer goes.
+        reply: Sender<Result<RestoreEnd, RestoreFailure>>,
+    },
+    /// Give up the restore the person was asked about.
+    GiveUp {
+        /// The typed password.
+        password: SecretText,
+        /// Where the answer goes.
+        reply: Sender<Result<RestoreEnd, GiveUpFault>>,
+    },
     /// Drop the held seed, and the account that was found with it.
     DiscardRestoreSeed(Sender<()>),
 }
 
-/// The recovery seed the person typed, or the account it found. One of the two
-/// is held and never both, because the account holds the seed.
+/// The recovery seed the person typed, or the account it found. One of them is
+/// held and never two, because the account holds the seed.
 #[derive(Default)]
 enum RestoreHeld {
-    /// Neither.
+    /// None.
     #[default]
     Nothing,
     /// The seed, parsed, until its account is found or the person goes back.
@@ -238,6 +265,9 @@ enum RestoreHeld {
     /// The account a node has for the seed, until the restore uses it up or the
     /// person goes back.
     Found(Box<RecoveryCandidate>),
+    /// The same account, while the person is asked whether the restore in the
+    /// folder is given up. The answer that deletes uses it up.
+    Asked(Box<Asked>),
 }
 
 /// What the worker holds between two calls.
@@ -262,8 +292,8 @@ struct Custody {
     node: Option<String>,
     /// The open account, for the last step.
     session: Option<Handle>,
-    /// The key of the open account, which goes over with it.
-    own: Option<AccountKey>,
+    /// The open account, which goes over with its handle.
+    own: Option<AccountId>,
     /// The choice of "Try anyway" that the last refusal for memory gave, until
     /// the next attempt takes it or drops it. It opens once and is kept
     /// nowhere else.
@@ -279,8 +309,8 @@ struct Custody {
 struct Unlocked {
     /// The open account. It holds the lock of the profile.
     handle: Handle,
-    /// The key of the open account, which goes over with it.
-    own: AccountKey,
+    /// The open account, which goes over with its handle.
+    own: AccountId,
     /// What the screens show of it.
     shown: HeldAccount,
     /// What the profile says about the own devices. Only a device of the
@@ -496,6 +526,9 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
                 reply,
             } => answer_if_ended(reply, self.reach_node(&entry, kept.as_ref(), &end)),
             Command::SaveNode { node, reply } => answer(reply, self.save_node(&node)),
+            Command::SaveNodeOfARestore { node, reply } => {
+                answer(reply, self.save_node_of_a_restore(&node));
+            }
             Command::Publish { node, reply } => answer_if_ended(reply, self.publish(node)),
             Command::SendAgain { node, reply } => {
                 answer_if_ended(reply, self.send_again(node));
@@ -542,6 +575,10 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
                 reply,
             } => answer_if_ended(reply, self.find_account(&node, choice)),
             Command::Restore(reply) => answer_if_ended(reply, self.restore()),
+            Command::AskToGiveUp { cause, reply } => answer(reply, self.ask_to_give_up(cause)),
+            Command::GiveUp { password, reply } => {
+                answer_if_ended(reply, self.give_up(&password));
+            }
             Command::DiscardRestoreSeed(reply) => {
                 self.custody.restore = RestoreHeld::Nothing;
                 answer(reply, ());
@@ -573,6 +610,22 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         })
     }
 
+    /// Saves `node` for a restore, when the folder still takes one. The person
+    /// chose the restore a while ago, and another program can have made an
+    /// account since: its settings file stays as it is.
+    fn save_node_of_a_restore(&self, node: &ReachedNode) -> Result<(), RestoreNodeFault> {
+        match self.folder() {
+            ProfileStart::Fresh => self.save_node(node).map_err(RestoreNodeFault::Node),
+            taken @ (ProfileStart::ProfileExists { .. }
+            | ProfileStart::KeyFileAlone
+            | ProfileStart::UnusableKeyFile
+            | ProfileStart::DatabaseAlone
+            | ProfileStart::TargetRefused
+            | ProfileStart::FolderMissing
+            | ProfileStart::Unclassified) => Err(RestoreNodeFault::Folder(taken)),
+        }
+    }
+
     /// What the folder holds, for the first screen of the window. The window
     /// asks at its start and after every lock, so an account that only the
     /// notices still hold has no owner left: its app closed it, or ended
@@ -585,6 +638,11 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         if !self.holds_an_account() {
             self.close_what_is_left();
         }
+        self.folder()
+    }
+
+    /// What the folder holds. It changes nothing.
+    fn folder(&self) -> ProfileStart {
         // `main` made the folder and judged it at the start; a folder that was
         // taken away since then is reported, never made here.
         if !self.profile_dir.is_dir() {
@@ -855,15 +913,11 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         Some(
             answer
                 .map(drop)
-                .map_err(|error| mapping::names_fault(&error)),
+                .map_err(|error| mapping::display_name_fault(&error)),
         )
     }
 
-    fn publish_username(
-        &self,
-        name: &str,
-        findable: Findability,
-    ) -> Option<Result<(), NamesFault>> {
+    fn publish_username(&self, name: &str, findable: Findable) -> Option<Result<(), NamesFault>> {
         let (Some(handle), Some(roles), Some(network)) = (
             self.custody.session.as_ref(),
             self.roles(),
@@ -877,7 +931,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         Some(
             answer
                 .map(drop)
-                .map_err(|error| mapping::names_fault(&error)),
+                .map_err(|error| NamesFault::Username(change_fault(&error, now_s()))),
         )
     }
 
@@ -911,7 +965,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         &self,
         handle: Handle,
         node: Option<String>,
-        own: AccountKey,
+        own: AccountId,
     ) -> Result<(), Option<Handle>> {
         let Some(chat) = self.outlets.chat.as_ref() else {
             return Err(Some(handle));

@@ -10,10 +10,10 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use super::first_run::ready::spoken;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::code_box::{CodeBox, Help};
+use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::port::first_run::NodeId;

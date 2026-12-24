@@ -2,16 +2,16 @@
 //! A restore where the folder holds account data: the screen that says how to
 //! restore in a new folder. The ways in from the unlock gate are in `unlock`.
 
-use super::{NODE, PROFILE_STARTS, flow_with, moved, node_form, refused, with_node};
+use super::{NODE, NUMBER, PROFILE_STARTS, flow_with, moved, node_form, refused, with_node};
 use crate::model::first_run::{
     CameFrom, Effect, Event, Existing, ExistingEvent, Finishing, FinishingEvent, FirstRun,
-    FolderPage, NodeFor, NodeStep, Refusal, Restore, RestoreEvent, SeedHistory, Session, Setup,
-    Stage, Welcome, WelcomeEvent,
+    FolderPage, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep,
+    Refusal, Restore, RestoreEvent, SeedHistory, Session, Setup, Stage, Welcome, WelcomeEvent,
 };
-use crate::port::doubles::node_address;
+use crate::port::doubles::{account_number, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, FindFault, LeftBehind, ProfileStart, RestoreEnd, RestoreFailure, RestoreFault,
-    Tier,
+    CreateFault, FindFault, GiveUpCause, LeftBehind, NodeEntry, ProfileStart, RestoreEnd,
+    RestoreFailure, RestoreFault, Tier,
 };
 
 const RESTORE: Event = Event::Existing(ExistingEvent::RestorePressed);
@@ -218,13 +218,19 @@ fn only_a_restore_that_may_never_end_leads_to_a_new_folder() {
             session.clone(),
         )
     };
-    for fault in [RestoreFault::Stuck, RestoreFault::DeviceNotListed] {
+    for fault in [
+        RestoreFault::Stuck,
+        RestoreFault::LastStepRefused,
+        RestoreFault::DeviceNotListed,
+        RestoreFault::DeviceRemoved,
+        RestoreFault::RemovalNotShown,
+    ] {
         let mut flow = at(&fault, LeftBehind::Kept);
         let before = flow.stage().clone();
         assert_eq!(moved(&mut flow, press.clone()), Effect::None);
         let from = CameFrom::Endless(fault.clone());
         assert_eq!(flow.stage(), &Stage::Restore(Restore::NewFolder { from }));
-        // The kept restore is still there, and it can still be finished.
+        // The kept restore is still there, with its ways on.
         assert_eq!(moved(&mut flow, BACK), Effect::None);
         assert_eq!(flow.stage(), &before);
         assert_eq!(flow.session(), &session);
@@ -243,5 +249,99 @@ fn only_a_restore_that_may_never_end_leads_to_a_new_folder() {
     ] {
         let mut flow = at(&fault, LeftBehind::Kept);
         assert_eq!(refused(&mut flow, press.clone()), Refusal::Unexpected);
+    }
+}
+
+/// The node step for `purpose` while the node that was reached is saved.
+fn saving(purpose: NodeFor) -> Stage {
+    let node = reached_node(NODE);
+    Stage::Node(NodeStep {
+        form: NodeForm {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            phase: NodePhase::Saving(node),
+        },
+        purpose,
+    })
+}
+
+/// The effect of "Use this node" on the node step for `purpose`, on the way to
+/// `setup`.
+fn used_for(purpose: NodeFor, setup: Setup) -> Effect {
+    let stage = Stage::Node(NodeStep {
+        form: NodeForm {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            phase: NodePhase::Reached(reached_node(NODE)),
+        },
+        purpose,
+    });
+    let mut flow = flow_with(stage, Session::new().setup_set(setup));
+    let used = NodeEvent::Form(NodeFormEvent::UsePressed);
+    moved(&mut flow, Event::Node(used))
+}
+
+/// The node step for another node of a seed that is held.
+fn elsewhere() -> NodeFor {
+    NodeFor::RestoreElsewhere {
+        number: account_number(NUMBER),
+    }
+}
+
+#[test]
+fn only_the_node_of_a_restore_with_no_profile_yet_is_saved_after_a_look() {
+    let looks = Effect::SaveNodeOfARestore(reached_node(NODE));
+    assert_eq!(used_for(NodeFor::Restore, Setup::Restore), looks);
+    assert_eq!(used_for(elsewhere(), Setup::Restore), looks);
+    // The profile in the folder is the one of the restore that stopped, or the
+    // account that is open.
+    let saves = Effect::SaveNode(NodeSite::Step, reached_node(NODE));
+    let stuck = Setup::GivingUp(GiveUpCause::Stuck);
+    for (purpose, setup) in [
+        (NodeFor::NewAccount, Setup::NewAccount),
+        (NodeFor::StoppedRestore, Setup::StoppedRestore),
+        (elsewhere(), Setup::StoppedRestore),
+        (elsewhere(), stuck),
+        (
+            NodeFor::OpenedAccount { unreadable: false },
+            Setup::NewAccount,
+        ),
+    ] {
+        assert_eq!(used_for(purpose, setup), saves);
+    }
+}
+
+#[test]
+fn a_folder_that_got_account_data_before_the_save_leads_to_a_new_one() {
+    for purpose in [NodeFor::Restore, elsewhere()] {
+        for start in [
+            ProfileStart::ProfileExists { tier: None },
+            ProfileStart::KeyFileAlone,
+            ProfileStart::UnusableKeyFile,
+            ProfileStart::DatabaseAlone,
+            ProfileStart::Unclassified,
+        ] {
+            let session = Session::new().setup_set(Setup::Restore);
+            let mut flow = flow_with(saving(purpose.clone()), session);
+            let taken = Event::Node(NodeEvent::FolderTaken(start));
+            // What the backend holds of the restore is dropped.
+            assert_eq!(moved(&mut flow, taken), Effect::CancelSetup);
+            assert_eq!(flow.stage(), &NEW_FOLDER);
+            assert_eq!(flow.session(), &Session::new());
+        }
+    }
+}
+
+#[test]
+fn a_look_nobody_waits_for_changes_nothing() {
+    let taken = Event::Node(NodeEvent::FolderTaken(ProfileStart::KeyFileAlone));
+    for stage in [
+        saving(NodeFor::NewAccount),
+        saving(NodeFor::StoppedRestore),
+        Stage::Node(NodeStep {
+            form: node_form(NODE, None),
+            purpose: NodeFor::Restore,
+        }),
+    ] {
+        let mut flow = flow_with(stage, Session::new());
+        assert_eq!(refused(&mut flow, taken.clone()), Refusal::Unexpected);
     }
 }

@@ -20,6 +20,11 @@
 //!   one window after it began, and so does the read after an empty inbox.
 //!   Commands run in the pauses. The retries keep to the same clock
 //!   (`Shared::next_read`).
+//! - The node may serve the mailbox and not the queue for first messages. After
+//!   each read that worked, and after one that ended in a transport error, the
+//!   library is asked what failed last, which asks no node. While only that
+//!   queue fails the link is [`LinkState::Partly`], and the loop reads on with no
+//!   pause.
 //! - A stored message is announced by its sender only: the history is the one
 //!   place a screen reads stored text from, so each row shows once and in
 //!   order. A message that could not be stored, and one from a sender this
@@ -87,9 +92,12 @@ impl Link {
         }
     }
 
-    /// A read worked: the own node answered.
-    fn answered<A: Account>(&mut self, shared: &SharedState<A>) {
-        self.set(shared, LinkState::Connected);
+    /// A read worked: the own node answered. `state` says what it hands over,
+    /// when that is known.
+    fn answered<A: Account>(&mut self, shared: &SharedState<A>, state: Option<LinkState>) {
+        if let Some(state) = state {
+            self.set(shared, state);
+        }
         if self.another {
             self.another = false;
             own_node::tell(shared, NodeAnswer::Itself);
@@ -124,8 +132,12 @@ enum Read {
     Ended(Result<InboxOutcome, HandleError>),
     /// A command of the person ended the quiet read, or runs already.
     Cut,
-    /// A read that waits for nothing found the inbox empty.
-    Empty,
+    /// A window ended with the mailbox read and the queue for first messages
+    /// not.
+    Partly,
+    /// A read that waits for nothing found the inbox empty. The state of the
+    /// link after it, when it is known.
+    Empty(Option<LinkState>),
     /// A read that waits for nothing could not read the mailbox.
     MailboxFailed,
     /// A read that waits for nothing had no answer for a whole window. That says
@@ -146,11 +158,34 @@ impl<A: Outbox> Reading<A> {
         let read = self
             .account
             .receive(self.rid, RECEIVE_WINDOW, FALLBACK_POLL_INTERVAL);
-        tokio::select! {
+        let ended = tokio::select! {
             biased;
-            read = read => Read::Ended(read),
-            () = commands.one_runs() => Read::Cut,
+            ended = read => ended,
+            () = commands.one_runs() => return Read::Cut,
+        };
+        // Asked with the gate held, so no other read comes between.
+        if let Err(error) = &ended
+            && inbox_error(error) == InboxError::Unreachable
+            && self.link_now().await == Some(LinkState::Partly)
+        {
+            return Read::Partly;
         }
+        Read::Ended(ended)
+    }
+
+    /// The link by the last reads of the two sources of the inbox. No node is
+    /// asked. None when the library did not answer: that says nothing of the
+    /// node, so the UI keeps what it was told.
+    async fn link_now(&self) -> Option<LinkState> {
+        if self.account.mailbox_failed(self.rid).await.ok()? {
+            return Some(LinkState::Unreachable);
+        }
+        let failed = self.account.first_messages_failed(self.rid).await.ok()?;
+        Some(if failed {
+            LinkState::Partly
+        } else {
+            LinkState::Connected
+        })
     }
 
     /// Reads the inbox once and waits for no message. No command ends this
@@ -164,7 +199,7 @@ impl<A: Outbox> Reading<A> {
                 Ok(Some(outcome)) => Read::Ended(Ok(outcome)),
                 // A mailbox that could not be read gives no message either.
                 Ok(None) => match self.account.mailbox_failed(self.rid).await {
-                    Ok(false) => Read::Empty,
+                    Ok(false) => Read::Empty(self.link_now().await),
                     Ok(true) => Read::MailboxFailed,
                     Err(error) => Read::Ended(Err(error)),
                 },
@@ -217,10 +252,16 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
                 reading.rest_of_the_window(asked).await;
                 After::Again
             }
-            Read::Empty => {
+            Read::Partly => {
                 behind = false;
                 backoff = BACKOFF_START;
-                link.answered(&reading.shared);
+                link.answered(&reading.shared, Some(LinkState::Partly));
+                After::Again
+            }
+            Read::Empty(state) => {
+                behind = false;
+                backoff = BACKOFF_START;
+                link.answered(&reading.shared, state);
                 reading.rest_of_the_window(asked).await;
                 After::Again
             }
@@ -240,8 +281,11 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
             }
             Read::Ended(Ok(outcome)) => {
                 backoff = BACKOFF_START;
-                link.answered(&reading.shared);
+                // The message first: a quit during the question must not lose it.
+                // It can come from the queue for first messages while the mailbox
+                // cannot be read, so the link is asked for and not assumed.
                 deliver(&reading.shared, &reading.account, reading.rid, outcome).await;
+                link.answered(&reading.shared, reading.link_now().await);
                 After::Again
             }
             Read::Ended(Err(error)) => {
@@ -284,7 +328,7 @@ fn on_error<A: Account>(
     match error {
         InboxError::Idle => {
             *backoff = BACKOFF_START;
-            link.answered(shared);
+            link.answered(shared, Some(LinkState::Connected));
             After::Again
         }
         InboxError::Unreachable => {
@@ -355,7 +399,11 @@ pub(super) async fn deliver<A: Account>(
     inbox: A::Inbox,
     outcome: InboxOutcome,
 ) {
-    let own = shared.borrow().session.as_ref().map(|session| session.own);
+    let own = shared
+        .borrow()
+        .session
+        .as_ref()
+        .map(|session| key_of(&session.own));
     let (from, event) = match outcome {
         InboxOutcome::Message(text, sender) => {
             let from = sender.account_id();

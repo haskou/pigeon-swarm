@@ -452,7 +452,10 @@ fn once_the_app_holds_the_account_the_shell_shows_and_opens_it() {
     assert!(chat.calls().contains(&ChatCall::Start));
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
     // The banner of the protection of this device stays on the shell.
-    assert!(html.contains("No hardware or system key store"), "{html}");
+    assert!(
+        html.contains("No hardware or system key store protects this account"),
+        "{html}"
+    );
 }
 
 #[test]
@@ -554,9 +557,8 @@ fn a_folder_that_holds_an_account_opens_on_the_unlock_gate_at_the_launch() {
     assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
     assert!(!html.contains("Welcome to Pigeon Swarm"), "{html}");
-    // The level is not known before the password: the banner of the
-    // password alone, never less.
-    assert!(html.contains("No hardware or system key store"), "{html}");
+    // The key file named no level: the banner says that it is not known.
+    assert!(html.contains("Protection level not known"), "{html}");
 }
 
 #[test]
@@ -649,7 +651,10 @@ fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
         html.contains("Your account is open. Choose the node to connect it to."),
         "{html}"
     );
-    assert!(html.contains("No hardware or system key store"), "{html}");
+    assert!(
+        html.contains("No hardware or system key store protects this account"),
+        "{html}"
+    );
     assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
     page.redraw();
     assert!(page.submit("node-use", &[]));
@@ -850,6 +855,7 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
         chat.calls(),
         [
             ChatCall::OwnPerson,
+            ChatCall::KnownNames,
             ChatCall::StoredRequests,
             ChatCall::Chats(None, 0),
             ChatCall::Contacts(None, 0),

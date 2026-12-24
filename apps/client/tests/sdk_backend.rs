@@ -42,17 +42,17 @@ use pigeon_client::model::first_run::{
     RestoreEvent, Stage, UnlockEvent, Welcome, WelcomeEvent,
 };
 use pigeon_client::port::chat::{
-    ChatPage, ContactPage, ContactsPort, HistoryPort, SessionPort, StartFault, StoredPort,
-    StoredRequests,
+    ChatPage, ContactPage, ContactsPort, Findable, HistoryPort, SessionPort, StartFault,
+    StoredPort, StoredRequests,
 };
 use pigeon_client::port::deletion::{DeletionEnd, DeletionFault, DeletionRefusal, RemainsFault};
 use pigeon_client::port::first_run::{
-    AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault, Findability,
-    FirstRunBackend, GroupAsked, GroupCheck, LeftBehind, Leftover, Lookup, LowerTierChoice,
-    MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished,
-    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault,
+    FirstRunBackend, GiveUp, GiveUpCause, GiveUpFault, GroupAsked, GroupCheck, LeftBehind,
+    Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault,
+    Tier, Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
@@ -68,7 +68,7 @@ mod directory;
 #[path = "support/silence.rs"]
 mod silence;
 
-use accounts::Reached;
+use accounts::{FirstDevice, Reached};
 use directory::{Answers, FIRST_PUBLICATION_REQUESTS, MemoryDirectories};
 use silence::{Held, Silent, SilentDirectories, SilentNode, wait_for, without_a_wait};
 
@@ -633,7 +633,7 @@ fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess
     assert_eq!(
         block_on(backend.publish_username(
             &UsernameText::typed("sam".to_owned()),
-            Findability::FullUsernameOnly
+            Findable::FullUsernameOnly
         )),
         Err(NamesFault::Unclassified)
     );
@@ -1733,6 +1733,222 @@ fn a_failed_restore_asks_the_disk_and_not_the_error_what_is_left() {
         failed(UNREACHABLE, LeftBehind::Kept)
     );
     assert_ne!(entries(dir.path()), Vec::<String>::new());
+    backend.shut_down();
+}
+
+/// A backend for `dir` whose restore stopped with `fault` at a node that does
+/// `answers`, after that node listed the device. The first device of the account
+/// then removed it. With the directories and the seed.
+fn a_removed_restore_that_stopped(
+    dir: &Path,
+    answers: Answers,
+    fault: RestoreFault,
+) -> (SdkFirstRunBackend, MemoryDirectories, String) {
+    let directories = MemoryDirectories::new(Answers::All);
+    let first_folder = folder();
+    let backend = start_over(dir, &directories, Arc::new(SystemClock));
+    let choice = protect(&backend);
+    let made = FirstDevice::make(first_folder.path(), PASSWORD, choice, NODE, &directories);
+    let first = block_on(made);
+    finds(&backend, &first.seed);
+    directories.now(answers);
+    assert_eq!(block_on(backend.restore()), failed(fault, LeftBehind::Kept));
+    directories.now(Answers::All);
+    assert_eq!(directories.listed_devices(), 2);
+    block_on(first.remove_the_others(PASSWORD, NODE, &directories));
+    assert_eq!(directories.listed_devices(), 1);
+    (backend, directories, first.seed.clone())
+}
+
+/// As [`a_removed_restore_that_stopped`], with no key signed yet.
+fn a_restore_the_first_device_removed(
+    dir: &Path,
+) -> (SdkFirstRunBackend, MemoryDirectories, String) {
+    let answers = Answers::SilentAfter(UNTIL_THE_DEVICE_IS_LISTED);
+    a_removed_restore_that_stopped(dir, answers, UNREACHABLE)
+}
+
+/// The question about a restore that can be given up for `cause`, with no
+/// contact stored.
+const fn can_give_up(cause: GiveUpCause) -> RestoreEnd {
+    RestoreEnd::CanGiveUp(GiveUp { cause, contacts: 0 })
+}
+
+/// Gives the restore of `backend` up with `password`.
+fn gives_up(backend: &SdkFirstRunBackend, password: &str) -> Result<RestoreEnd, GiveUpFault> {
+    block_on(backend.give_up(SecretText::from_field(password.to_owned())))
+}
+
+/// The answer of a try to give a restore up when no question is open.
+const NO_QUESTION: Result<RestoreEnd, GiveUpFault> = Err(GiveUpFault::Failed(RestoreFailure {
+    fault: RestoreFault::Unclassified,
+    left: LeftBehind::Kept,
+}));
+
+#[test]
+fn a_restore_whose_device_the_first_one_removed_is_deleted_after_the_question() {
+    let dir = folder();
+    let (backend, directories, seed) = a_restore_the_first_device_removed(dir.path());
+    let before = entries(dir.path());
+    // Nothing is deleted before the question.
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        Ok(can_give_up(GiveUpCause::DeviceRemoved))
+    );
+    // "Keep it" drops the account that was found, and with it the question.
+    block_on(backend.discard_restore_seed());
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    // So does the way back to the unlock, and the next unlock finds the restore.
+    finds(&backend, &seed);
+    assert!(block_on(backend.restore()).is_ok());
+    block_on(backend.cancel());
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    unlock_stopped(&backend);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        Ok(can_give_up(GiveUpCause::DeviceRemoved))
+    );
+    // A wrong password deletes nothing, and the question stays.
+    assert_eq!(
+        gives_up(&backend, "four other words typed here"),
+        Err(GiveUpFault::Refused(UnlockFault::WrongPasswordOrFactor))
+    );
+    assert_eq!(entries(dir.path()), before);
+    let dials = directories.dials();
+    assert_eq!(
+        gives_up(&backend, PASSWORD),
+        Ok(RestoreEnd::Removed(RemovedBecause::Deleted))
+    );
+    // It asked no node, and the lock file holds nothing.
+    assert_eq!(directories.dials(), dials);
+    assert_eq!(
+        entries(dir.path()),
+        [format!("{PROFILE_DATABASE_FILE}.lock")]
+    );
+    // The seed still restores the account, in the same folder.
+    finds(&backend, &seed);
+    assert_restores(&backend);
+    assert_eq!(directories.listed_devices(), 2);
+    backend.shut_down();
+}
+
+#[test]
+fn a_node_with_an_old_list_offers_no_deletion() {
+    let dir = folder();
+    let (backend, directories, seed) = a_restore_the_first_device_removed(dir.path());
+    let before = entries(dir.path());
+    // The list is older than this device: nothing says that it was removed.
+    directories.now(Answers::FirstList);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(RestoreFault::DeviceNotListed, LeftBehind::Kept)
+    );
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    // Another node showed the removal, so the profile knows it. The old list is
+    // no proof of it.
+    directories.now(Answers::All);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        Ok(can_give_up(GiveUpCause::DeviceRemoved))
+    );
+    block_on(backend.discard_restore_seed());
+    directories.now(Answers::FirstList);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(RestoreFault::RemovalNotShown, LeftBehind::Kept)
+    );
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    assert_eq!(entries(dir.path()), before);
+    backend.shut_down();
+}
+
+#[test]
+fn a_node_that_hides_the_removal_leads_to_no_other_question() {
+    let dir = folder();
+    // The publication began, so a stuck publication could be asked for too.
+    let (backend, directories, seed) =
+        a_removed_restore_that_stopped(dir.path(), Answers::BeyondWindow, RestoreFault::Stuck);
+    let before = entries(dir.path());
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        Ok(can_give_up(GiveUpCause::DeviceRemoved))
+    );
+    // "Keep it", and then the offer of that screen at a node with the old list.
+    block_on(backend.discard_restore_seed());
+    directories.now(Answers::FirstList);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.ask_to_give_up(GiveUpCause::DeviceRemoved)),
+        failed(RestoreFault::RemovalNotShown, LeftBehind::Kept)
+    );
+    assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
+    assert_eq!(entries(dir.path()), before);
+    backend.shut_down();
+}
+
+/// A backend for `dir` with a restore whose last step the node refuses for good,
+/// and the open question about it.
+fn a_stuck_restore(dir: &Path) -> (SdkFirstRunBackend, MemoryDirectories, String) {
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&directories);
+    let backend = start_over(dir, &directories, Arc::new(SystemClock));
+    protect(&backend);
+    directories.now(Answers::BeyondWindow);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(RestoreFault::Stuck, LeftBehind::Kept)
+    );
+    assert_eq!(directories.listed_devices(), 2);
+    finds(&backend, &seed);
+    assert_eq!(
+        block_on(backend.ask_to_give_up(GiveUpCause::Stuck)),
+        Ok(can_give_up(GiveUpCause::Stuck))
+    );
+    (backend, directories, seed)
+}
+
+#[test]
+fn a_restore_the_node_refuses_for_good_is_given_up_after_the_question() {
+    let dir = folder();
+    let (backend, directories, seed) = a_stuck_restore(dir.path());
+    assert_eq!(
+        gives_up(&backend, "four other words typed here"),
+        Err(GiveUpFault::Refused(UnlockFault::WrongPasswordOrFactor))
+    );
+    assert_eq!(directories.listed_devices(), 2);
+    assert_eq!(
+        gives_up(&backend, PASSWORD),
+        Ok(RestoreEnd::Removed(RemovedBecause::GivenUp))
+    );
+    // The device is out of the account, and the lock file holds nothing.
+    assert_eq!(directories.listed_devices(), 1);
+    assert_eq!(
+        entries(dir.path()),
+        [format!("{PROFILE_DATABASE_FILE}.lock")]
+    );
+    directories.now(Answers::All);
+    finds(&backend, &seed);
+    assert_restores(&backend);
+    backend.shut_down();
+}
+
+#[test]
+fn a_stuck_restore_that_the_node_takes_after_all_is_restored_and_not_deleted() {
+    let dir = folder();
+    let (backend, directories, _) = a_stuck_restore(dir.path());
+    directories.now(Answers::All);
+    let answer = gives_up(&backend, PASSWORD);
+    assert!(matches!(answer, Ok(RestoreEnd::Restored(_))), "{answer:?}");
+    assert_eq!(directories.listed_devices(), 2);
+    assert!(block_on(backend.open_session()).is_ok());
     backend.shut_down();
 }
 

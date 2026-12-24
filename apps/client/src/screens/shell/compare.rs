@@ -11,12 +11,11 @@ use super::{Desk, Fixed};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconSize};
-use crate::components::note::NoteKind;
+use crate::components::note::{NoteKind, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::shell::Check;
 use crate::model::shell::strings::trust::number_fault;
 use crate::port::chat::{NumberFault, SafetyNumber};
-use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::shell::trust as key;
 

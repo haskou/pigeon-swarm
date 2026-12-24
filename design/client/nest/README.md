@@ -233,8 +233,8 @@ design.
   On the unlock it stays through wrong tries (`CP-16b`).
 - "I think my account was compromised" is a button below the form and in a form
   of its own, so it sends no password. Its page (`CP-15`) says when a new password
-  helps and when it does not. The last six texts are the ones of the guide for an
-  exposed seed. The page opens from two places, this one and the page "Security and
+  helps and when it does not. The texts under its line are the ones of the guide for
+  an exposed seed. The page opens from two places, this one and the page "Security and
   recovery" (`SR-01`), and Back returns to the one that opened it.
 
 | Message | English |
@@ -323,7 +323,7 @@ saved node that is not the entry node can be removed (`ND-07`).
 | `shell-nodes-removed-text` | From the next start, Pigeon Swarm does not check { $name }. |
 | `shell-nodes-not-removed-title` | The node was not removed |
 | `shell-nodes-not-removed-text` | Pigeon Swarm could not write the settings file of this profile. Check that the profile folder is yours and closed to other users, then try again. |
-| `shell-nodes-switching-text` | Messages your contacts send keep going to your old node until they get your new contact card. Your old node keeps messages only for a limited time: switch back to read them. Switching deletes nothing on this device; your account and recovery seed do not change. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page. |
+| `shell-nodes-switching-text` | Your account cannot move to another node yet. If you do change node, messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page. |
 | `shell-nodes-full-title` | Four nodes are already saved |
 | `shell-nodes-full-text` | Go back to the list and remove one, then save this one. |
 | `shell-nodes-full-locked` | Four nodes are already saved on this device. Use one of them. |
@@ -454,7 +454,7 @@ The frames of these pages:
 | `username-network-full-title` | Your node has no room for more usernames right now |
 | `username-network-full-text` | It cannot store more usernames at the moment. Try again later. |
 | `username-node-limit-title` | Your node cannot take more accounts |
-| `username-node-limit-text` | It has reached its limit of accounts. Ask the owner of the node to raise it, or use another node. |
+| `username-node-limit-text` | It has reached its limit of accounts. Ask the owner of the node to raise it. |
 | `username-not-accepted-title` | Your node did not accept your username |
 | `username-not-accepted-text` | Something in the change did not pass the checks of your node. Try again. If that does not help, ask the owner of the node. Part of the change may already be published. |
 | `username-newer-held-title` | Your node has a newer version |
@@ -510,8 +510,9 @@ decide how a frame is drawn:
 - **Publishing a username is a choice per network.** Nothing is published by
   default, and a network joined later starts as not published. The page of the
   username has the one network that the app uses today.
-- **A device with no key store keeps a banner under the title bar on every
-  screen.** It cannot be closed.
+- **An account that the password alone protects keeps a banner under the title
+  bar on every screen.** A level that is not known has a banner of its own
+  (`SR-04b`). Neither can be closed.
 - **No control on the security page changes the protection of the device.**
 - **The refusal sheets** show the name of each refusal in the code as a grey
   note to developers. That name is never shown to people.
@@ -1150,7 +1151,7 @@ What each frame shows:
 | `DN-11 saving the answer` | Every button is off until the answer is stored. |
 | `DN-12 the answer was not saved`, `DN-12b` not ready yet | The change stays and its buttons work again after the same 700 ms. The box with the fault moves the buttons down, so without the wait a double click could give the other answer. The guide does not open. |
 | `DN-13 the list changed` | The change on screen was replaced before the answer. The next one is drawn, with one line that asks to read it. |
-| `DN-14 after This was not me` | A short form of the guide for an exposed seed, opened only after the answer was stored. |
+| `DN-14 after This was not me` | The guide for an exposed seed, opened only after the answer was stored. |
 | `DN-14b opened from the link` | The same screen from the link of a notice. Back returns to the notice, which still waits. |
 | `DN-15 bar over a chat`, `DN-15b` over the settings | The bar while the app is open. The draft and the open page stay as they are. |
 | `DN-16 bar, cannot be read` | The list could not be read while the app is open. The app goes on under the bar. |
@@ -1271,9 +1272,11 @@ Rules of the frames:
 - **After the deletion of `DN-32` no text says that the messages or the account data were deleted.** Only the
   key file was there, and somebody may have moved the messages file to another folder. So `DN-30` to `DN-30c` and
   `DN-31` have words of their own for that end: `removed-stopped-left-gone` and `removed-stopped-done`.
-- **"After This was not me" until the full guide is built.** `DN-14` gives the facts that protect the person
-  and how to make a new account today. The marker sits only on the longer guide (`SE-01`). When `SE-01` is
-  built it replaces `DN-14` and `DN-14b`, and their messages go away.
+- **After "This was not me".** `DN-14` and `DN-14b` show the whole guide for an exposed seed. `CP-15` has the same
+  parts under its own texts. The app opens the guide in these three places. `SE-01` and `SEM-01` have it as a page of
+  the settings and on the phone, for the links of later designs. One function, `seed_guide` in `_nest/flows.py`, draws
+  all five, so they cannot differ. The guide has no button that makes an account: a new one needs a folder of its own.
+  The phone will need other words for that part, because an app on a phone is not started with `--profile-dir`.
 - **No device name.** A notice knows a kind, a fingerprint, a count and a time, and nothing that another
   device wrote. So no text of a notice comes from the network. The fingerprint is always whole, 16 symbols,
   in the code style, plain text that never opens anything.
@@ -1328,14 +1331,22 @@ and " / " separates the form for one from the form for the others. The Spanish t
 | `notices-unreadable-removed-text` | There may be other changes to your devices that cannot be shown now. |
 | `notices-reading` | Reading the notices |
 | `notices-help-saved` | Your answer is saved on this device. |
-| `notices-help-title` | If someone else has your recovery seed |
+| `notices-help-title` | If your recovery seed may be exposed |
 | `notices-help-new-title` | Only a new account with a new seed protects you |
-| `notices-help-new-text` | Anyone who has your seed can use your account as you. Changing your password or removing a device does not end that. |
+| `notices-help-new-text` | Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either. |
 | `notices-help-how-title` | How to make a new account |
 | `notices-help-how-text` | Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new folder, choose “Create a new account” and write down the new seed. Do not restore or link your old account: that would use the same seed again. Start it with the same --profile-dir every time. Without it, Pigeon Swarm opens its usual folder, which can hold your old account. |
 | `notices-help-old-title` | Your old account is not stopped |
-| `notices-help-old-text` | Whoever has the seed can still write to your contacts as you. Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one. |
-| `notices-not-built-help` | The full guide for a seed that may be exposed |
+| `notices-help-old-text` | Whoever has the seed can still use your old account and message your contacts as you. A new account does not change that. It gives you an identity they do not hold. |
+| `notices-help-lose-title` | What you lose |
+| `notices-help-lose-contacts-title` | Your contacts |
+| `notices-help-lose-contacts-text` | Each contact has to accept your new account and verify it again. To them it shows as unverified until they do. |
+| `notices-help-lose-username-title` | Your username |
+| `notices-help-lose-username-text` | Your full username stays with your old account, and whoever has the seed can still use it. The one of your new account is different, even if you choose the same name. |
+| `notices-help-lose-history-title` | Your history |
+| `notices-help-lose-history-text` | No messages carry over. Your new account starts empty. |
+| `notices-help-check-title` | Check each contact yourself |
+| `notices-help-check-text` | Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one. Meet each contact in person, or phone them on a number you already know. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you. Tell them not to write to it either: anyone with the old seed can receive those messages. |
 | `first-run-unlock-removed-title` | This device was removed from your account. |
 | `first-run-unlock-removed-text` | Unlock to see the notice. |
 | `removed-read-bar` | This device was removed from your account. You can only read the messages stored on it. |
@@ -1620,12 +1631,11 @@ means that the app is right and the frame is not to be followed. "Not built yet"
 | `RD-02` to `RD-05`, `RDM-02`, `DLM-03` | Not built yet | The app marks "Removing a device" as not built. | M4 |
 | `DL-01` to `DL-03`, `DLM-01`, `DLM-02` | Not built yet | The alert that a device was linked. | M4 |
 | `CP-02` to `CP-05`, `CP-09` to `CP-12b`, `CPM-04` | Not built yet | Replacing the keys of this device. The app says that it cannot do it yet. | not before M2.10 |
-| `SE-01`, `SEM-01` | Not built yet | The full guide for a seed that may be exposed. The app has the short one. | first macOS release |
 | `SR-02`, `CA-07`, `CA-08`, `UL-05`, `UL-05b` | Not built yet | A device with no password. In `CA-07` only the choice between a password and a fingerprint: the app always asks for a password. | with the keys that need presence, on macOS |
 | The pages `Link a device` and `Link states` (`LN-01` to `LN-09`, `LE-01` to `LE-10`) | Not built yet | The app marks linking as not built, on a new device and on one that is signed in. | M4 |
 | `CA-03` | Not built yet | Only the list "Found on your network": the app marks finding nodes on the network as not built. | - |
 | `CA-26` | Not built yet | Only the full username: the app marks showing it at this step as not built. The choice to be found by name also has no line under it in the app. | - |
-| `CA-11`, `CA-12`, `CA-12b` | Older, the app is right | The app does not offer the protection of the system login as a choice. The only lower level a person can choose is "Use password only", and its question has another text. | - |
+| `CA-11`, `CA-12` | Older, the app is right | The app does not offer the protection of the system login as a choice. The only lower level a person can choose is "Use password only", as in `CA-12b`. | - |
 | `UL-13` to `UL-19`, with `UL-14b` and `UL-17b` to `UL-17d`; `UL-20b` | Older, the app is right | The app asks one node that the person chose, not the network, and does not bring back the history. It has no "Continue anyway" and makes no empty profile. Its texts are `first-run-restore-…`. | - |
 | `UL-21` | Not built yet | The question that removes old data. | - |
 | `RD-01` | Older, the app is right | The app shows the fingerprint of each device. It has no name, no date and no "Browser" for a device. | - |

@@ -40,7 +40,7 @@ def page(name, lang, *news, known=True, saved=SAVED, overlay=None):
     """`known`: the node of the account was read from the profile. With no other saved node the card of the list is not there."""
     w = lambda key: t(key, lang)
     change = F("Do", btn(w("shell-nodes-use-another"), "neutral", True))
-    entry = [card(w("shell-nodes-entry-title"), F("Level", chip(w("shell-nodes-chip-connected"))),
+    entry = [card(w("shell-nodes-entry-title"), F("Level", chip(w("shell-nodes-chip-answered"))),
                   facts((w("first-run-node-fact-name"), ENTRY[0]), (w("first-run-node-id-label"), w("first-run-node-id-ends") + ENTRY[1])), change)] if known else [
         note(w("shell-nodes-unreadable-text"), w("shell-nodes-unreadable-title"), "warn"), change]
     listed = card(w("shell-nodes-listed-title"), body(w("shell-nodes-listed-text" if known else "shell-nodes-listed-locked"), style="support"), *[row(node, lang, known) for node in saved])

@@ -4,6 +4,7 @@
 
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::handle::name::HandleName;
+use pigeon_sdk::handle::PublicationState;
 
 use super::*;
 
@@ -147,10 +148,22 @@ fn the_other_refusals_have_their_fault() {
             HandleError::Username(UsernameError::Refused(PublicationRefusal::ReservedName)),
             UsernameFault::Reserved,
         ),
-        (HandleError::Busy, UsernameFault::Unclassified),
+        (
+            HandleError::Username(UsernameError::VersionExhausted),
+            UsernameFault::Unclassified,
+        ),
     ] {
         assert_eq!(username_fault(&error, NOW), fault, "{error:?}");
+        assert_eq!(change_fault(&error, NOW), fault, "{error:?}");
     }
+}
+
+#[test]
+fn only_a_change_that_was_not_taken_is_told_as_busy() {
+    let busy = HandleError::Busy;
+    assert_eq!(change_fault(&busy, NOW), UsernameFault::Busy);
+    // A read that was busy says nothing of the change before it.
+    assert_eq!(username_fault(&busy, NOW), UsernameFault::Unclassified);
 }
 
 #[test]
@@ -181,6 +194,7 @@ fn a_store_that_failed_and_a_node_that_did_not_answer_have_their_fault() {
         ),
     ] {
         assert_eq!(username_fault(&error, NOW), fault, "{error:?}");
+        assert_eq!(change_fault(&error, NOW), fault, "{error:?}");
     }
 }
 
@@ -241,7 +255,7 @@ fn the_choice_of_the_person_reaches_the_library_and_comes_back() {
         Findable::FullUsernameOnly,
         Findable::ByName,
     ] {
-        assert_eq!(findable(Some(state_of(choice))), choice);
+        assert_eq!(findable(Some(publication_state(choice))), choice);
     }
 }
 

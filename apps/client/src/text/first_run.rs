@@ -8,6 +8,8 @@ pub mod notice {
     group! {
         PASSWORD_ONLY_BANNER_TITLE = "first-run-notice-password-only-banner-title";
         PASSWORD_ONLY_BANNER_TEXT = "first-run-notice-password-only-banner-text";
+        UNKNOWN_PROTECTION_BANNER_TITLE = "first-run-notice-unknown-protection-banner-title";
+        UNKNOWN_PROTECTION_BANNER_TEXT = "first-run-notice-unknown-protection-banner-text";
         SYSTEM_LOGIN_TITLE = "first-run-notice-system-login-title";
         SYSTEM_LOGIN_TEXT = "first-run-notice-system-login-text";
         NO_KEY_STORE_NOW_TITLE = "first-run-notice-no-key-store-now-title";
@@ -33,10 +35,8 @@ pub mod not_built {
 
     group! {
         LINK_DEVICE = "first-run-not-built-link-device";
-        STOP_RESTORE = "first-run-not-built-stop-restore";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
         FULL_USERNAME = "first-run-not-built-full-username";
-        USERNAME_REFUSALS = "first-run-not-built-username-refusals";
         UNLOCK_CLOSE_APP = "first-run-not-built-unlock-close-app";
         UNLOCK_WHY_NOT_OPENED = "first-run-not-built-unlock-why-not-opened";
         UNLOCK_WHY_NOT_HANDED = "first-run-not-built-unlock-why-not-handed";
@@ -412,8 +412,6 @@ pub mod names {
         RADIO_NOT_PUBLISHED_TEXT = "first-run-names-radio-not-published-text";
         RADIO_FULL_USERNAME_TEXT = "first-run-names-radio-full-username-text";
         DISPLAY_NAME_REFUSED_HELP = "first-run-names-display-name-refused-help";
-        USERNAME_NOT_PUBLISHED_TITLE = "first-run-names-username-not-published-title";
-        USERNAME_NOT_PUBLISHED_TEXT = "first-run-names-username-not-published-text";
         NOT_SAVED_TITLE = "first-run-names-not-saved-title";
         NOT_SAVED_TEXT = "first-run-names-not-saved-text";
     }
@@ -494,7 +492,6 @@ pub mod restore {
         DONE_TEXT = "first-run-restore-done-text";
         DONE_HISTORY = "first-run-restore-done-history";
         DONE_DEVICES = "first-run-restore-done-devices";
-        OPEN_FAULT_TEXT = "first-run-restore-open-fault-text";
         REMOVED_TITLE = "first-run-restore-removed-title";
         REMOVED_TEXT = "first-run-restore-removed-text";
         REVOKED_TITLE = "first-run-restore-revoked-title";
@@ -514,6 +511,31 @@ pub mod restore {
         OTHER_ACCOUNT_TEXT = "first-run-restore-other-account-text";
         STUCK_TITLE = "first-run-restore-stuck-title";
         STUCK_TEXT = "first-run-restore-stuck-text";
+        DEVICE_REMOVED_TEXT = "first-run-restore-device-removed-text";
+        REMOVAL_HIDDEN_TITLE = "first-run-restore-removal-hidden-title";
+        REMOVAL_HIDDEN_TEXT = "first-run-restore-removal-hidden-text";
+        GIVE_UP_TITLE = "first-run-restore-give-up-title";
+        GIVE_UP_TEXT = "first-run-restore-give-up-text";
+        GIVE_UP_ACTION = "first-run-restore-give-up-action";
+        GIVE_UP_NOTE = "first-run-restore-give-up-note";
+        GIVE_UP_CHECKING_TITLE = "first-run-restore-give-up-checking-title";
+        GIVE_UP_CHECKING_TEXT = "first-run-restore-give-up-checking-text";
+        GIVE_UP_QUESTION = "first-run-restore-give-up-question";
+        GIVE_UP_KEEP = "first-run-restore-give-up-keep";
+        GIVE_UP_CONTACTS(Counted) = "first-run-restore-give-up-contacts";
+        GIVE_UP_REMOVED_BODY = "first-run-restore-give-up-removed-body";
+        GIVE_UP_REMOVED_NOTE = "first-run-restore-give-up-removed-note";
+        GIVE_UP_STUCK_BODY = "first-run-restore-give-up-stuck-body";
+        GIVE_UP_STUCK_FIRST = "first-run-restore-give-up-stuck-first";
+        GIVE_UP_STUCK_COPY = "first-run-restore-give-up-stuck-copy";
+        GIVE_UP_STUCK_NOTE = "first-run-restore-give-up-stuck-note";
+        GIVE_UP_BUSY_TITLE = "first-run-restore-give-up-busy-title";
+        GIVE_UP_LEFT_GONE = "first-run-restore-give-up-left-gone";
+        DELETED_TITLE = "first-run-restore-deleted-title";
+        DELETED_TEXT = "first-run-restore-deleted-text";
+        GIVEN_UP_TEXT = "first-run-restore-given-up-text";
+        NOT_GIVEN_UP_TITLE = "first-run-restore-not-given-up-title";
+        NOT_GIVEN_UP_TEXT = "first-run-restore-not-given-up-text";
         OTHER_NODE_TITLE = "first-run-restore-other-node-title";
         OTHER_NODE_TEXT(Named) = "first-run-restore-other-node-text";
         OTHER_NODE_WAIT(Counted) = "first-run-restore-other-node-wait";

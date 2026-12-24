@@ -250,8 +250,8 @@ impl Shell {
     }
 }
 
-/// The open conversation and the row of its contact, when it takes a
-/// message now; else why not. The two refusals ask the port for nothing.
+/// The open conversation and its composer, when it takes a message now; else
+/// why not. The two refusals ask the port for nothing.
 /// A send that runs does not keep the composer busy: the next one queues.
 pub(super) fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
     shell.no_dialog()?;

@@ -16,6 +16,7 @@
 
 mod account;
 mod adding;
+mod alike;
 mod calls;
 mod chats;
 mod commands;
@@ -43,13 +44,14 @@ mod thread;
 mod tick;
 mod timing;
 mod trust;
-mod username;
+pub(super) mod username;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
-use pigeon_sdk::Handle;
+use pigeon_sdk::{AccountId, Handle};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
@@ -58,8 +60,8 @@ use super::settings::LibrarySettings;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault,
-    FindFault, Found, HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault,
-    LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
+    FindFault, Found, HistoryFault, HistoryPort, HistoryPosition, HistorySlice, KnownNames,
+    ListFault, LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
     RequestDeleteFault, RequestKey, RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber,
     SearchText, SendFault, SendOutcome, SessionPort, ShownFault, StartFault, StartReport,
     StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
@@ -105,7 +107,7 @@ impl ChatInbox {
         self.commands.is_closed()
     }
 
-    /// Hands `handle`, the account open on `node` whose key is `own`, to the
+    /// Hands `handle`, the account `own` open on `node`, to the
     /// runtime; without a node the account is read only. The answer arrives
     /// once the runtime holds it, or gives the handle back.
     ///
@@ -115,7 +117,7 @@ impl ChatInbox {
         &self,
         handle: Handle,
         node: Option<String>,
-        own: AccountKey,
+        own: AccountId,
     ) -> Result<oneshot::Receiver<Result<(), Handle>>, Option<Handle>> {
         let (done, answer) = oneshot::channel();
         self.commands
@@ -576,7 +578,11 @@ impl HistoryPort for SdkChatBackend {
 
 impl StoredPort for SdkChatBackend {
     fn own_person(&self) -> PortFuture<Option<Me>> {
-        self.ask(ChatCommand::OwnPerson, None)
+        self.ask(|reply| ChatCommand::Own(OwnCommand::Person(reply)), None)
+    }
+
+    fn known_names(&self) -> PortFuture<Arc<KnownNames>> {
+        self.ask(ChatCommand::KnownNames, Arc::default())
     }
 
     fn stored_requests(&self) -> PortFuture<StoredRequests> {

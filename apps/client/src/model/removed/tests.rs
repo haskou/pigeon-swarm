@@ -2,6 +2,8 @@
 //! The app of a removed device: what each press reads, and that nothing is
 //! read before the person asks.
 
+use std::sync::Arc;
+
 use super::{DeletionEvent, Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
 use crate::model::shell::{Conversation, Drawn, Mark, MessageKey, Refusal, Shell};
 use crate::port::chat::{
@@ -63,6 +65,7 @@ fn reading_with(
     );
     let opened = RemovedEvent::Opened {
         me: Some(me("Sam Rivera", "sam")),
+        names: Arc::default(),
         requests: StoredRequests::Perhaps,
         chats,
         contacts,
@@ -340,6 +343,7 @@ fn chats(bytes: &[u8], more: Option<ContactsCursor>) -> ChatPage {
     let row = |byte: &u8| chat_row(contact(*byte, "x"), Direction::Received, "hola", 1_000);
     ChatPage {
         rows: bytes.iter().map(row).collect(),
+        unreadable: 0,
         more,
     }
 }

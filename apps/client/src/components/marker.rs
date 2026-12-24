@@ -17,6 +17,7 @@ use dioxus::prelude::*;
 use super::icon::{Icon, IconName, IconSize};
 use super::texts::texts;
 use crate::text::common::marker;
+use crate::text::look::NotBuilt;
 use crate::text::{Key, NoArgs};
 
 /// The size of a marker.
@@ -41,7 +42,7 @@ pub enum MarkerKind {
 pub fn TodoMarker(
     what: Key<NoArgs>,
     #[props(default)] kind: MarkerKind,
-    #[props(default)] anchor: Option<&'static str>,
+    #[props(default)] anchor: Option<String>,
 ) -> Element {
     let words = texts();
     let not_built = words.plain(marker::NOT_BUILT);
@@ -76,6 +77,18 @@ pub fn TodoMarker(
                 }
             }
         },
+    }
+}
+
+/// The marker of `part`, a part that the model names as not built.
+#[component]
+pub fn Unbuilt(
+    part: NotBuilt,
+    #[props(default)] kind: MarkerKind,
+    #[props(default)] anchor: Option<String>,
+) -> Element {
+    rsx! {
+        TodoMarker { what: part.what, kind, anchor }
     }
 }
 

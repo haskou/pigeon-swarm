@@ -3,8 +3,10 @@
 
 ## Avisos
 
-first-run-notice-password-only-banner-title = Sin almacén de claves de hardware ni del sistema
+first-run-notice-password-only-banner-title = Ningún almacén de claves de hardware ni del sistema protege esta cuenta
 first-run-notice-password-only-banner-text = Tus datos dependen solo de tu contraseña. Usa una contraseña larga.
+first-run-notice-unknown-protection-banner-title = Nivel de protección desconocido
+first-run-notice-unknown-protection-banner-text = Pigeon Swarm no pudo determinar cómo está protegida la clave de este dispositivo. Puede que dependa solo de tu contraseña. Usa una contraseña larga.
 first-run-notice-system-login-title = Este dispositivo no tiene almacén de claves de hardware
 first-run-notice-system-login-text = Tu clave está protegida solo por el inicio de sesión del sistema. Hace falta una contraseña.
 first-run-notice-no-key-store-now-title = Ahora no hay ningún almacén de claves disponible
@@ -25,10 +27,8 @@ first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibir�
 ## Aún no está hecho
 
 first-run-not-built-link-device = Vincular con otro dispositivo
-first-run-not-built-stop-restore = Detener una restauración sin terminar
 first-run-not-built-node-discovery = Buscar nodos en tu red
 first-run-not-built-full-username = Mostrar tu nombre de usuario completo
-first-run-not-built-username-refusals = Explicar por qué no se publicó el nombre de usuario
 first-run-not-built-unlock-close-app = Cerrar Pigeon Swarm desde esta pantalla
 first-run-not-built-unlock-why-not-opened = Explicar por qué no se abrió tu cuenta
 first-run-not-built-unlock-why-not-handed = Explicar por qué tu cuenta abierta no llegó a la aplicación
@@ -134,7 +134,7 @@ first-run-existing-restore-text = Usa los 16 grupos que apuntaste al crear tu cu
 ## Nodo
 
 first-run-node-title = Elige un nodo
-first-run-node-body = Un nodo guarda tus mensajes cifrados por ti. Tu cuenta no le pertenece, y puedes usar otros nodos más adelante.
+first-run-node-body = Un nodo guarda tus mensajes cifrados por ti. Tu cuenta no le pertenece.
 first-run-node-opened-body = Tu cuenta está abierta. Elige el nodo al que conectarla.
 first-run-node-address-label = Nombre y puerto del nodo
 first-run-node-address-placeholder = minodo.example.org:2049
@@ -189,7 +189,7 @@ first-run-protect-repeat-label = Repite la contraseña
 first-run-protect-repeat-placeholder = Escríbela otra vez
 first-run-protect-use-password-only-instead = Usar solo una contraseña
 first-run-protect-lower-title = ¿Usar solo una contraseña?
-first-run-protect-lower-body = Sin almacén de claves de hardware ni del sistema. Tus datos dependen solo de tu contraseña. Usa una contraseña larga.
+first-run-protect-lower-body = Si el almacén de claves sigue sin responder, solo tu contraseña protegerá esta cuenta. Usa una contraseña larga.
 first-run-protect-lower-cancel = Cancelar
 first-run-protect-lower-confirm = Usar solo una contraseña
 first-run-protect-mismatch-help = Las dos contraseñas son distintas. Escríbelas de nuevo.
@@ -277,7 +277,7 @@ first-run-finishing-unreachable-text = El nodo no respondió, o no demostró que
 first-run-finishing-address-refused-title = Esta dirección de nodo no se puede usar
 first-run-finishing-address-refused-text = Tu cuenta no se envió. Revisa la dirección o escribe la dirección de otro nodo.
 first-run-finishing-closed-title = Este nodo no acepta cuentas nuevas
-first-run-finishing-closed-text = El propietario del nodo ha desactivado las cuentas nuevas. Elige otro nodo para crear tu cuenta. Después todavía puedes añadir este nodo.
+first-run-finishing-closed-text = El propietario del nodo ha desactivado las cuentas nuevas. Elige otro nodo para crear tu cuenta.
 first-run-finishing-publish-unclassified-title = Tu cuenta no se publicó
 first-run-finishing-publish-unclassified-text = Tu cuenta no se envió. Inténtalo de nuevo o escribe la dirección de otro nodo.
 first-run-finishing-session-temporary-title = El almacén de claves no está disponible ahora mismo
@@ -355,8 +355,6 @@ first-run-names-radio-by-name-title = La gente puede encontrarme por el nombre
 first-run-names-radio-not-published-text = La gente aún puede añadirte con tu tarjeta de contacto.
 first-run-names-radio-full-username-text = Tú decides a quién se lo das.
 first-run-names-display-name-refused-help = Este nombre no se puede usar. Elige otro.
-first-run-names-username-not-published-title = No se publicó el nombre de usuario
-first-run-names-username-not-published-text = Inténtalo de nuevo, o elige otro nombre de usuario.
 first-run-names-not-saved-title = Tu nombre no se guardó en el nodo
 first-run-names-not-saved-text = Inténtalo de nuevo.
 
@@ -374,7 +372,7 @@ first-run-ready-tier-system-login = Inicio de sesión del sistema
 first-run-ready-tier-password-only = Solo contraseña
 first-run-ready-tier-unrecognised = Desconocido
 first-run-ready-open-fault-title = Pigeon Swarm no pudo abrir tu cuenta
-first-run-ready-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con una carpeta de perfil nueva.
+first-run-ready-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil. Tu cuenta está en este dispositivo.
 
 ## Restore
 
@@ -431,7 +429,6 @@ first-run-restore-done-title = Tu cuenta está restaurada
 first-run-restore-done-text = Tu cuenta ya está en este dispositivo.
 first-run-restore-done-history = Los mensajes de antes no están en este dispositivo.
 first-run-restore-done-devices = Tus otros dispositivos siguen en tu cuenta, también uno que hayas perdido, hasta que los quites.
-first-run-restore-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil. Tu cuenta está en este dispositivo.
 first-run-restore-removed-title = La restauración sin terminar se quitó
 first-run-restore-removed-text = No había enviado nada a ningún nodo. Escribe tu semilla para empezar la restauración de nuevo.
 first-run-restore-revoked-title = Este dispositivo se quitó de tu cuenta
@@ -451,6 +448,35 @@ first-run-restore-other-account-title = Esa semilla es de otra cuenta
 first-run-restore-other-account-text = No es la de la cuenta que este ordenador empezó a restaurar. Comprueba la semilla con tus notas.
 first-run-restore-stuck-title = El nodo no acepta el último paso
 first-run-restore-stuck-text = Pigeon Swarm no puede terminar esta restauración. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
+first-run-restore-device-removed-text = Esta restauración no se puede terminar. Puedes eliminarla y empezar de nuevo. Tu semilla sigue sirviendo.
+first-run-restore-removal-hidden-title = No está confirmado que este dispositivo se quitara de tu cuenta
+first-run-restore-removal-hidden-text = Los datos de esta restauración dicen que este dispositivo se quitó de tu cuenta. Este nodo no lo muestra, así que Pigeon Swarm no elimina nada aquí. Puede que otro nodo que tenga tu cuenta lo muestre. Si ninguno lo hace, puede que este dispositivo siga contando como uno de los tuyos, y esta aplicación todavía no puede quitarlo. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
+first-run-restore-give-up-title = Abandonar esta restauración
+first-run-restore-give-up-text = Puedes eliminar lo que dejó en este dispositivo y empezar de nuevo. Primero escribes tu semilla, y Pigeon Swarm te pregunta antes de eliminar nada.
+first-run-restore-give-up-action = Eliminar esta restauración
+first-run-restore-give-up-note = Esto no termina la restauración. Pigeon Swarm busca primero tu cuenta y después te pregunta antes de eliminar nada.
+first-run-restore-give-up-checking-title = Comprobando esta restauración
+first-run-restore-give-up-checking-text = Puede tardar un momento. Todavía no se elimina nada.
+first-run-restore-give-up-question = ¿Eliminar esta restauración?
+first-run-restore-give-up-keep = Conservarla
+first-run-restore-give-up-contacts =
+    { $count ->
+        [one] Contiene { $count } contacto.
+       *[other] Contiene { $count } contactos.
+    }
+first-run-restore-give-up-removed-body = Este dispositivo se quitó de tu cuenta, así que esta restauración no se puede terminar. Al eliminarla, se borran de este dispositivo los mensajes, los contactos y las claves que contiene. Pigeon Swarm no puede recuperarlos.
+first-run-restore-give-up-removed-note = Tu cuenta, tus otros dispositivos y tu semilla se quedan como están. Con tu semilla puedes empezar una restauración nueva.
+first-run-restore-give-up-stuck-body = El nodo no acepta el último paso de esta restauración. Al eliminarla, este dispositivo también se quita de tu cuenta, y se borran de él los mensajes, los contactos y las claves que contiene. Pigeon Swarm no puede recuperarlos.
+first-run-restore-give-up-stuck-first = Antes, Pigeon Swarm intenta el último paso una vez más, salvo que un intento anterior de eliminarla ya llegara más lejos. Si el nodo lo acepta, tu cuenta queda restaurada y no se elimina nada.
+first-run-restore-give-up-stuck-copy = Si esta carpeta de perfil se copió, la copia no se elimina, pero también se quita de tu cuenta. Una cuenta que funciona en esa copia deja de funcionar.
+first-run-restore-give-up-stuck-note = Tus otros dispositivos y tu semilla se quedan como están. Con tu semilla puedes empezar una restauración nueva, que vuelve a añadir este dispositivo.
+first-run-restore-give-up-busy-title = Eliminando esta restauración
+first-run-restore-give-up-left-gone = Los archivos de la restauración sin terminar se han eliminado de este dispositivo.
+first-run-restore-deleted-title = La restauración sin terminar se eliminó
+first-run-restore-deleted-text = Tu semilla sigue sirviendo. Escríbela para empezar una restauración nueva.
+first-run-restore-given-up-text = No ha quedado ninguna cuenta en este ordenador. Puede que siga una entrada de la restauración en su almacén de claves. No contiene mensajes. Tu semilla sigue sirviendo: escríbela para empezar una restauración nueva.
+first-run-restore-not-given-up-title = No se ha eliminado nada
+first-run-restore-not-given-up-text = Esta vez el nodo aceptó el último paso, así que la restauración ha terminado.
 first-run-restore-other-node-title = Esta restauración empezó con otro nodo
 first-run-restore-other-node-text = Elige este nodo para terminarla: { $name }
 first-run-restore-other-node-wait =

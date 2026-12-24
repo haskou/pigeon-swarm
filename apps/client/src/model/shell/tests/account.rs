@@ -7,9 +7,9 @@ use super::conversation::listed;
 use super::{moved, user};
 use crate::model::first_run::strings::Tone;
 use crate::model::shell::account::{OwnUsername, own_username};
+use crate::model::shell::strings::CLOSED;
 use crate::model::shell::strings::account::{devices_fault, protection_chip, state_chip};
 use crate::model::shell::strings::username::{held_chip, username_chip};
-use crate::model::shell::strings::{CLOSED, nodes::Chip};
 use crate::model::shell::{Page, Shell, ShellEffect, UserEvent};
 use crate::port::chat::{Findable, Me};
 use crate::port::devices::{DeviceState, DevicesFault};
@@ -17,6 +17,7 @@ use crate::port::doubles::account_number;
 use crate::port::doubles::chat::{me, own_name};
 use crate::port::first_run::Tier;
 use crate::test_probes::english;
+use crate::text::look::ChipTone;
 use crate::text::{Key, NoArgs};
 
 /// The English of a message with no name.
@@ -99,39 +100,39 @@ fn only_a_device_that_is_not_active_has_a_state_chip() {
     let said = |state| state_chip(state).map(|(tone, key)| (tone, say(key)));
     assert_eq!(
         said(DeviceState::Standby),
-        Some((Chip::Quiet, "Standby".to_owned()))
+        Some((ChipTone::Quiet, "Standby".to_owned()))
     );
     assert_eq!(
         said(DeviceState::Revoked),
-        Some((Chip::Bad, "Revoked".to_owned()))
+        Some((ChipTone::Warn, "Revoked".to_owned()))
     );
     assert_eq!(
         said(DeviceState::Removed),
-        Some((Chip::Bad, "Removed".to_owned()))
+        Some((ChipTone::Warn, "Removed".to_owned()))
     );
 }
 
 #[test]
-fn the_protection_chip_uses_the_words_of_the_first_run() {
+fn the_protection_chip_uses_the_words_and_the_tone_of_the_first_run() {
     let said = |tier| {
         let (tone, key) = protection_chip(tier);
         (tone, say(key))
     };
     assert_eq!(
         said(Tier::Hardware),
-        (Chip::Good, "Hardware key and password".to_owned())
+        (ChipTone::Good, "Hardware key and password".to_owned())
     );
     assert_eq!(
         said(Tier::SystemLogin),
-        (Chip::Quiet, "System login".to_owned())
+        (ChipTone::Quiet, "System login".to_owned())
     );
     assert_eq!(
         said(Tier::PasswordOnly),
-        (Chip::Quiet, "Password only".to_owned())
+        (ChipTone::Warn, "Password only".to_owned())
     );
     assert_eq!(
         said(Tier::Unrecognised),
-        (Chip::Quiet, "Not known".to_owned())
+        (ChipTone::Warn, "Not known".to_owned())
     );
 }
 

@@ -33,18 +33,19 @@ use dioxus::prelude::*;
 use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
 use crate::components::dialog::use_focus_return;
-use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
-use crate::components::note::{Note, NoteKind};
+use crate::components::marker::DevBuildNotice;
 use crate::components::texts::texts;
 use crate::driver::{self, Carried};
-use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
+use crate::model::first_run::strings::protection_banner;
 use crate::model::first_run::{
-    CameFrom, Effect, Event, Finishing, FinishingEvent, FirstRun, FolderEvent, MismatchStep,
-    NodeFor, NodeStep, Outcome, Protect, Restore, SeedGate, SeedShown, Session, Stage, Welcome,
-    WelcomeEvent,
+    CameFrom, Effect, Event, Finishing, FinishingEvent, FirstRun, FolderEvent, GivingUp,
+    MismatchStep, NodeFor, NodeStep, Outcome, Protect, Restore, RestoreEvent, SeedGate, SeedShown,
+    Session, Stage, Welcome, WelcomeEvent,
 };
-use crate::port::first_run::{FirstRunBackend, Tier};
+use crate::model::removed::DeletionEvent;
+use crate::port::first_run::FirstRunBackend;
 use crate::screens::node_copy::pasteboard;
+use crate::text::look::Notice;
 
 pub mod another_store;
 pub mod cancel_dialog;
@@ -129,7 +130,7 @@ pub(crate) struct Flow {
     submit: Callback<(Control, Rc<FormData>)>,
     /// Show or Hide of a secret field was pressed.
     toggle: Callback<Toggle>,
-    /// The question about a removal stood for the wait of its answer.
+    /// The question before a deletion stood for the wait of its answer.
     stood: Callback<()>,
 }
 
@@ -166,32 +167,6 @@ pub(crate) fn Act(control: Control) -> Element {
     let flow = use_context::<Flow>();
     rsx! {
         ActionForm { id: control.form(), onsubmit: move |event: FormEvent| flow.submit(control, &event) }
-    }
-}
-
-/// A notice of the flow, drawn as its box.
-#[component]
-pub(crate) fn NoticeBox(notice: Notice) -> Element {
-    let words = texts();
-    let kind = match notice.tone {
-        Tone::Info => NoteKind::Info,
-        Tone::Warn => NoteKind::Warn,
-        Tone::Danger => NoteKind::Danger,
-    };
-    rsx! {
-        Note { kind, title: words.plain(notice.title), text: words.plain(notice.text) }
-    }
-}
-
-/// The marker of a part that is not built yet.
-#[component]
-pub(crate) fn Unbuilt(
-    part: NotBuilt,
-    #[props(default)] kind: MarkerKind,
-    #[props(default)] anchor: Option<&'static str>,
-) -> Element {
-    rsx! {
-        TodoMarker { what: part.what, kind, anchor }
     }
 }
 
@@ -244,7 +219,8 @@ const fn dialog_open(stage: &Stage) -> bool {
         Stage::SeedGate(SeedGate::CancelAsked { .. })
         | Stage::SeedShown(SeedShown::CancelAsked { .. })
         | Stage::Mismatch(MismatchStep::CancelAsked)
-        | Stage::Finishing(Finishing::AskingToRemove { .. }) => true,
+        | Stage::Finishing(Finishing::AskingToRemove { .. })
+        | Stage::Restore(Restore::GiveUp(GivingUp::Asking { .. })) => true,
         Stage::CheckNotes(notes) => notes.asked,
         Stage::Unlock(unlock) => unlock.asks_about_the_old_store(),
         Stage::Protect(Protect::Editing(form)) => form.dialog,
@@ -276,41 +252,22 @@ const fn dialog_open(stage: &Stage) -> bool {
     }
 }
 
-/// The banner the protection `tier` asks for at the top of the window.
-const fn banner(tier: Option<Tier>) -> Option<Notice> {
-    match tier {
-        Some(Tier::PasswordOnly) => Some(strings::PASSWORD_ONLY_BANNER),
-        Some(Tier::Hardware | Tier::SystemLogin | Tier::Unrecognised) | None => None,
-    }
-}
-
-/// The banner of the unlock gate, for the level `tier` its key file named or,
-/// once the account is open, the level the opened account names.
-/// It fails closed: a level that is not known before the password, or one
-/// this build has no name for, gets the banner of a key protected by the
-/// password alone, never less. Only a key file that names the system login or
-/// the hardware goes without it.
-pub(crate) const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
-    match tier {
-        Some(Tier::Hardware | Tier::SystemLogin) => None,
-        Some(Tier::PasswordOnly | Tier::Unrecognised) | None => Some(strings::PASSWORD_ONLY_BANNER),
-    }
-}
-
-/// The banner of the window at `stage` with the session `session`. The node
-/// step of an account the unlock opened keeps the banner of the gate, and so
-/// does the way to a new folder from there: the folder is still the one of the
-/// gate.
+/// The banner of the window at `stage` with the session `session`. The gate
+/// asks for the level its key file named or, once the account is open, the one
+/// the opened account names. The way to a new folder from there keeps the banner
+/// of the gate: the folder is still the one of the gate. A level that nobody
+/// named has its banner only where a profile exists; before the creation there
+/// is nothing to protect.
 const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
     match stage {
         Stage::Unlock(unlock)
         | Stage::Restore(Restore::NewFolder {
             from: CameFrom::Unlock(unlock),
-        }) => unlock_banner(unlock.tier),
+        }) => protection_banner(unlock.tier),
         Stage::Node(NodeStep {
             purpose: NodeFor::OpenedAccount { .. },
             ..
-        }) => unlock_banner(session.tier()),
+        }) => protection_banner(session.tier()),
         Stage::Welcome(_)
         | Stage::ExistingAccount(_)
         | Stage::Node(_)
@@ -322,7 +279,10 @@ const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
         | Stage::Finishing(_)
         | Stage::Names(_)
         | Stage::Ready(_)
-        | Stage::Restore(_) => banner(session.tier()),
+        | Stage::Restore(_) => match session.tier() {
+            None => None,
+            named => protection_banner(named),
+        },
     }
 }
 
@@ -341,8 +301,8 @@ pub(crate) fn top_row(banner: Option<Notice>) -> Element {
 }
 
 /// The root of the first-run flow over the model `model`: one column that
-/// fills the window. At the top a row of its own: the banner of a device that
-/// is protected by its password alone (when there is one) and the development
+/// fills the window. At the top a row of its own: the banner that the
+/// protection of the device asks for (when there is one) and the development
 /// notice. Under it the stage: the screen of the current stage, which scrolls
 /// when it is taller than the room it has. A dialog covers the stage only.
 /// Nothing lies over anything. `on_close` closes the window.
@@ -387,12 +347,22 @@ pub fn FirstRunFlow(model: Signal<FirstRun>, #[props(default)] on_close: Callbac
     });
     let toggle = use_callback(move |which: Toggle| handlers::toggle(which, &mut model.write()));
     let stood = use_callback(move |()| {
-        let at_the_start = matches!(model.peek().stage(), Stage::Welcome(_));
-        model.write().apply(if at_the_start {
-            Event::Welcome(WelcomeEvent::Folder(FolderEvent::QuestionStood))
-        } else {
-            Event::Finishing(FinishingEvent::QuestionStood)
-        });
+        let event = match model.peek().stage() {
+            Stage::Welcome(_) => Event::Welcome(WelcomeEvent::Folder(FolderEvent::QuestionStood)),
+            Stage::Restore(_) => Event::Restore(RestoreEvent::GiveUp(DeletionEvent::WaitOver)),
+            Stage::ExistingAccount(_)
+            | Stage::Node(_)
+            | Stage::Protect(_)
+            | Stage::SeedGate(_)
+            | Stage::SeedShown(_)
+            | Stage::CheckNotes(_)
+            | Stage::Mismatch(_)
+            | Stage::Finishing(_)
+            | Stage::Names(_)
+            | Stage::Ready(_)
+            | Stage::Unlock(_) => Event::Finishing(FinishingEvent::QuestionStood),
+        };
+        model.write().apply(event);
     });
     let flow = Flow {
         submit,

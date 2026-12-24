@@ -62,6 +62,7 @@ async fn plain_answer(chats: &StoredChats, effect: RemovedEffect) -> Option<Remo
         | RemovedEffect::CloseApp => return None,
         RemovedEffect::Open => RemovedEvent::Opened {
             me: chats.own_person().await,
+            names: chats.known_names().await,
             requests: chats.stored_requests().await,
             chats: chats.chats(None, 0).await,
             contacts: chats.contacts(None, 0).await,

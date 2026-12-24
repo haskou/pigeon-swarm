@@ -12,6 +12,7 @@
 //! nothing there. Its answer finds no operation that waits, so it is refused,
 //! and the page opens at its overview: no result is kept.
 
+use super::settings::require_page;
 use super::{ChangeState, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::paper::{PaperCopy, PaperFault};
 
@@ -109,7 +110,7 @@ fn at(shell: &Shell, security: SecurityPage) -> Shell {
 
 /// "Check my paper copy": the form opens.
 pub(super) fn open(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     if shell.security != SecurityPage::Overview {
         return Err(Refusal::Unexpected);
     }
@@ -118,7 +119,7 @@ pub(super) fn open(shell: &Shell) -> Step {
 
 /// "Back" on the form and "Done" after a match: the overview shows.
 pub(super) fn leave(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     match shell.security {
         SecurityPage::Typing { .. } | SecurityPage::Checking(_) | SecurityPage::Right => {}
         SecurityPage::Overview | SecurityPage::Password | SecurityPage::Compromised(_) => {
@@ -131,7 +132,7 @@ pub(super) fn leave(shell: &Shell) -> Step {
 /// "I think my account was compromised", on the page or under the form that
 /// changes the password. A change that runs, and its end, stay as they are.
 pub(super) fn open_compromised(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     let opener = match shell.security {
         SecurityPage::Overview => Opener::Overview,
         SecurityPage::Password if matches!(shell.password.state, ChangeState::Form { .. }) => {
@@ -152,7 +153,7 @@ pub(super) fn open_compromised(shell: &Shell) -> Step {
 
 /// "Back" on the page for an account that may be compromised.
 pub(super) fn leave_compromised(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     let SecurityPage::Compromised(opener) = shell.security else {
         return Err(Refusal::Unexpected);
     };
@@ -165,7 +166,7 @@ pub(super) fn leave_compromised(shell: &Shell) -> Step {
 
 /// Show or Hide on the field.
 pub(super) fn reveal(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     let SecurityPage::Typing { revealed, last } = shell.security.clone() else {
         return Err(Refusal::Unexpected);
     };
@@ -177,7 +178,7 @@ pub(super) fn reveal(shell: &Shell) -> Step {
 /// "Check": the typed seed is on its way beside the effect. On a refusal the
 /// handler drops it.
 pub(super) fn submit(shell: &Shell) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     match shell.security {
         SecurityPage::Typing { .. } => {}
         SecurityPage::Checking(_) => return Err(Refusal::Busy),
@@ -194,7 +195,7 @@ pub(super) fn submit(shell: &Shell) -> Step {
 
 /// The answer of `check_paper_copy` of the operation `op`.
 pub(super) fn checked(shell: &Shell, op: Op, answer: Result<PaperCopy, PaperFault>) -> Step {
-    require_page(shell)?;
+    require_page(shell, Page::Security)?;
     if shell.security != SecurityPage::Checking(op) {
         return Err(Refusal::Unexpected);
     }
@@ -208,13 +209,4 @@ pub(super) fn checked(shell: &Shell, op: Op, answer: Result<PaperCopy, PaperFaul
     };
     let next = at(shell, form(Some((op, not_right))));
     Ok((next, ShellEffect::None))
-}
-
-/// Whether the Security and recovery page is the page of the settings that is
-/// open.
-pub(super) fn require_page(shell: &Shell) -> Result<(), Refusal> {
-    match &shell.settings {
-        Some(settings) if settings.page == Page::Security => Ok(()),
-        Some(_) | None => Err(Refusal::Unexpected),
-    }
 }

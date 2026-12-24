@@ -11,6 +11,7 @@ use std::fmt;
 
 use crate::port::chat::{ContactName, drawn_name};
 use crate::port::first_run::DisplayName;
+use crate::port::length_only::length_only;
 use crate::text::names::first_visible;
 
 /// The most a display name can hold, in UTF-8 bytes: one for each plain letter
@@ -59,14 +60,7 @@ impl ProfileName {
     }
 }
 
-impl fmt::Debug for ProfileName {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProfileName")
-            .field("bytes", &self.0.len())
-            .finish()
-    }
-}
+length_only!(ProfileName);
 
 /// A bio read from a profile. Untrusted text, which may hold line feeds.
 #[derive(Clone, PartialEq, Eq)]
@@ -92,14 +86,7 @@ impl ProfileBio {
     }
 }
 
-impl fmt::Debug for ProfileBio {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProfileBio")
-            .field("bytes", &self.0.len())
-            .finish()
-    }
-}
+length_only!(ProfileBio);
 
 /// A profile that the account library verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,14 +132,7 @@ impl BioText {
     }
 }
 
-impl fmt::Debug for BioText {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("BioText")
-            .field("bytes", &self.0.len())
-            .finish()
-    }
-}
+length_only!(BioText);
 
 /// What the person typed on the form that edits the own profile: the whole
 /// next version of the name and the bio.

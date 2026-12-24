@@ -13,14 +13,14 @@ use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
 use super::unlock::level;
-use super::{Act, Flow, NoticeBox, forms};
+use super::{Act, Flow, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::Chip;
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::components::note::{Note, NoteKind};
+use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::protect::{self as notices, Placed};

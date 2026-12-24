@@ -24,7 +24,8 @@ pub(super) fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Resul
     let to = |state| Next::to(Stage::Unlock(unlock.at(state)), session);
     match event {
         UnlockEvent::FoundRemoved(found, changes) if unlock.awaits_an_answer() => {
-            let gate = unlock.at(UnlockState::OpeningToRead);
+            let mut gate = unlock.at(UnlockState::OpeningToRead);
+            gate.tier = Some(found.tier);
             let mut opened = opened_session(session, found.account_number, found.tier);
             opened.notices = Notices::at_unlock(true, changes);
             Ok(Next::to(Stage::Unlock(gate), &opened).then(Effect::OpenToRead))

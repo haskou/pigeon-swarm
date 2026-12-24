@@ -13,8 +13,10 @@
 //! webview and in its helper processes. When it is dropped the node and every
 //! buffer of the UI runtime that carried it are zeroed (the batch of page
 //! changes is a wiping buffer, the channel that built it wipes its capacity,
-//! and the global allocator zeroes every freed block). Not wiped: the page and
-//! the helper processes of the webview, which this process cannot reach.
+//! and the global allocator zeroes every block that the Rust code frees). Not
+//! wiped: the page and the helper processes of the webview, which this process
+//! cannot reach, and, on Linux, the blocks that other code (`WebKitGTK`, `GLib`)
+//! frees in this process (section 5.1 of the security rules of the client).
 
 use std::cell::RefCell;
 

@@ -21,16 +21,16 @@ use crate::model::shell::{
     SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
-    AccountKey, Findable, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey,
-    SearchText, TypedNumber,
+    AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey, SearchText,
+    TypedNumber,
 };
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
 use crate::port::profile::{BioText, ProfileEntry};
 use crate::port::username::TypedName;
-pub use crate::screens::first_run::forms::FINDABLE;
 use crate::screens::first_run::forms::{
-    CURRENT_PASSWORD, DISPLAY_NAME, RECOVERY_SEED, USERNAME, take_change, take_seed,
+    CURRENT_PASSWORD, DISPLAY_NAME, FINDABLE, RECOVERY_SEED, USERNAME, findable_of, take_change,
+    take_seed,
 };
 use crate::secret::{self, ChangeEntry};
 use crate::shell_secret::{Asked, ShellCarried};
@@ -550,28 +550,6 @@ pub enum FieldForm {
     PaperCopy,
     /// The change of the password: the current one, and the new one twice.
     Password,
-}
-
-/// The value a submit of the username form carries for the choice `findable`.
-#[must_use]
-pub const fn findable_value(findable: Findable) -> &'static str {
-    match findable {
-        Findable::NotPublished => "not-published",
-        Findable::FullUsernameOnly => "full-username",
-        Findable::ByName => "by-name",
-    }
-}
-
-/// The choice that a submit of the username form carried, or `None` when it
-/// carried none: no choice is ever made for the person.
-fn findable_of(sent: &str) -> Option<Findable> {
-    [
-        Findable::NotPublished,
-        Findable::FullUsernameOnly,
-        Findable::ByName,
-    ]
-    .into_iter()
-    .find(|findable| findable_value(*findable) == sent)
 }
 
 /// The name of the radio group of the retention form.

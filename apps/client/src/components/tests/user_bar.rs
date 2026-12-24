@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 use crate::components::icon::IconName;
 use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::test_probes::{msg, render, user};
+use crate::test_probes::{msg, render, rule_body, user};
 
 /// The two rows of the menu of a test.
 pub(crate) fn rows() -> (MenuRow, MenuRow) {
@@ -118,6 +118,19 @@ fn each_tone_has_its_class() {
     ] {
         assert_eq!(tone.class(), class);
         assert!(bar(tone).contains(&format!("class=\"{class}\"")));
+    }
+}
+
+#[test]
+fn the_words_of_the_state_wrap_and_are_never_cut() {
+    let css = include_str!("../../../assets/app.css");
+    let status = rule_body(css, ".user-bar-status").expect("the status has a rule");
+    assert!(status.contains("white-space: normal;"), "{status}");
+    // The tones change the colour alone.
+    let rules = ["", ".up", ".waiting", ".down"]
+        .map(|tone| rule_body(css, &format!(".user-bar-status{tone}")).unwrap_or_default());
+    for cuts in ["overflow", "nowrap", "ellipsis", "height", "line-clamp"] {
+        assert!(!rules.iter().any(|rule| rule.contains(cuts)), "{rules:?}");
     }
 }
 

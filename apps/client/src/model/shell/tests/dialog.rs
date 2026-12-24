@@ -84,13 +84,18 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
 }
 
 #[test]
-fn every_dialog_is_open_for_the_shell() {
+fn every_dialog_is_open_for_the_shell_and_covers_it() {
     for (name, shell) in each_dialog() {
         assert!(shell.dialog_open(), "{name}");
+        assert!(!shell.uncovered(), "{name}");
     }
-    assert!(!with_ada().dialog_open());
-    assert!(!on_ada().dialog_open());
+    for shell in [with_ada(), on_ada()] {
+        assert!(!shell.dialog_open());
+        assert!(shell.uncovered());
+    }
+    // A page of the settings covers the shell too, and is no dialog.
     assert!(!page(None).dialog_open());
+    assert!(!page(None).uncovered());
 }
 
 #[test]

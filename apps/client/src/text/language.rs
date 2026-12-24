@@ -60,8 +60,9 @@ impl Language {
     pub const ALL: &'static [Self] = &[Self::ENGLISH, Self::SPANISH];
 
     /// The language to start in, from the locale names the system gives, most
-    /// specific first (`LC_ALL`, `LC_MESSAGES`, `LANG`): the first one that is
-    /// not empty decides, and only its language part counts (`es_MX.UTF-8` is
+    /// specific first: the languages the person chose in the settings of macOS,
+    /// or the environment (`LC_ALL`, `LC_MESSAGES`, `LANG`). The first one that
+    /// is not empty decides, and only its language part counts (`es_MX.UTF-8` is
     /// Spanish). English, Spanish, and anything else is [`Self::DEFAULT`].
     #[must_use]
     pub fn from_locales<'a>(locales: impl IntoIterator<Item = &'a str>) -> Self {

@@ -13,7 +13,8 @@ use crate::port::doubles::chat::{ChatCall, ChatScript, me, own_name};
 use crate::port::username::{
     HeldNow, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite, Written,
 };
-use crate::screens::shell::handlers::{FINDABLE, FieldForm, ShellControl};
+use crate::screens::first_run::forms::FINDABLE;
+use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::{assert_name_shows_text, assert_slot_shows_text};
 use crate::text::shell::home;
 
@@ -161,7 +162,7 @@ pub(super) fn answers() -> Vec<(String, Shell)> {
 }
 
 /// Every fault that stands on the page itself.
-const FAULTS: [UsernameFault; 16] = [
+const FAULTS: [UsernameFault; 17] = [
     UsernameFault::TooShort,
     UsernameFault::TooLong,
     UsernameFault::Email,
@@ -176,6 +177,7 @@ const FAULTS: [UsernameFault; 16] = [
     UsernameFault::NoUsername,
     UsernameFault::DeviceRemoved,
     UsernameFault::Store,
+    UsernameFault::Busy,
     UsernameFault::Closed,
     UsernameFault::Unclassified,
 ];
@@ -535,6 +537,8 @@ fn a_state_that_is_not_known_has_no_chip() {
         (UsernameFault::Store, false),
         (UsernameFault::Unclassified, false),
         (UsernameFault::Unreachable, true),
+        // Nothing was changed, so what is held is still true.
+        (UsernameFault::Busy, true),
     ] {
         let html = Run::at(over(Findable::ByName, typing(Some(fault)))).html();
         assert_eq!(

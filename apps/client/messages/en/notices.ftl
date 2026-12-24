@@ -71,14 +71,22 @@ notices-unreadable-text = A notice can say that a device was added to your accou
 notices-unreadable-removed-text = There may be other changes to your devices that cannot be shown now.
 notices-reading = Reading the notices
 
-## What to do when the seed may be exposed, until the full guide is built
+## What to do when the seed may be exposed
 
 notices-help-saved = Your answer is saved on this device.
-notices-help-title = If someone else has your recovery seed
+notices-help-title = If your recovery seed may be exposed
 notices-help-new-title = Only a new account with a new seed protects you
-notices-help-new-text = Anyone who has your seed can use your account as you. Changing your password or removing a device does not end that.
+notices-help-new-text = Anyone who has your recovery seed can use your account as you. Changing your password does not help: it protects only this device. Removing a device does not stop them either.
 notices-help-how-title = How to make a new account
 notices-help-how-text = Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new folder, choose “Create a new account” and write down the new seed. Do not restore or link your old account: that would use the same seed again. Start it with the same --profile-dir every time. Without it, Pigeon Swarm opens its usual folder, which can hold your old account.
 notices-help-old-title = Your old account is not stopped
-notices-help-old-text = Whoever has the seed can still write to your contacts as you. Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one.
-notices-not-built-help = The full guide for a seed that may be exposed
+notices-help-old-text = Whoever has the seed can still use your old account and message your contacts as you. A new account does not change that. It gives you an identity they do not hold.
+notices-help-lose-title = What you lose
+notices-help-lose-contacts-title = Your contacts
+notices-help-lose-contacts-text = Each contact has to accept your new account and verify it again. To them it shows as unverified until they do.
+notices-help-lose-username-title = Your username
+notices-help-lose-username-text = Your full username stays with your old account, and whoever has the seed can still use it. The one of your new account is different, even if you choose the same name.
+notices-help-lose-history-title = Your history
+notices-help-lose-history-text = No messages carry over. Your new account starts empty.
+notices-help-check-title = Check each contact yourself
+notices-help-check-text = Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one. Meet each contact in person, or phone them on a number you already know. Tell them not to trust your old account any more: a message from it proves nothing, because anyone with the old seed can send it as you. Tell them not to write to it either: anyone with the old seed can receive those messages.

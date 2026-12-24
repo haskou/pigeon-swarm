@@ -42,6 +42,7 @@ pub mod side {
         SHOW_MORE_CONTACTS = "shell-side-show-more-contacts";
         LOADING_MORE_CONTACTS = "shell-side-loading-more-contacts";
         UNREADABLE(Counted) = "shell-side-unreadable";
+        UNREADABLE_CHATS(Counted) = "shell-side-unreadable-chats";
     }
 }
 
@@ -63,6 +64,7 @@ pub mod link {
         CONNECTING = "shell-link-connecting";
         NOT_CONNECTED = "shell-link-not-connected";
         CONNECTED = "shell-link-connected";
+        PARTLY = "shell-link-partly";
         UNREACHABLE = "shell-link-unreachable";
         DEVICE_REMOVED = "shell-link-device-removed";
         CLOSED = "shell-link-closed";
@@ -79,6 +81,8 @@ pub mod notice {
         OPEN_UNREACHABLE_TITLE = "shell-notice-open-unreachable-title";
         OPEN_UNREACHABLE_TEXT = "shell-notice-open-unreachable-text";
         OPEN_REFUSED_TITLE = "shell-notice-open-refused-title";
+        PARTLY_TITLE = "shell-notice-partly-title";
+        PARTLY_TEXT = "shell-notice-partly-text";
         TRY_AGAIN_TEXT = "shell-notice-try-again-text";
         OPEN_DEVICE_REMOVED_TITLE = "shell-notice-open-device-removed-title";
         OPEN_DEVICE_REMOVED_TEXT = "shell-notice-open-device-removed-text";
@@ -179,6 +183,7 @@ pub mod add {
         SCAN = "shell-add-scan";
         CARD_NOT_OPEN_TITLE = "shell-add-card-not-open-title";
         CARD_REFUSED_TITLE = "shell-add-card-refused-title";
+        CARD_KEYS_TITLE = "shell-add-card-keys-title";
         CARD_UNCLASSIFIED_TITLE = "shell-add-card-unclassified-title";
     }
 }
@@ -271,13 +276,17 @@ pub mod chat {
     }
 }
 
-/// The name of another person in a dialog, beside the account number.
+/// The name of another person in a dialog, beside the account number, and that
+/// another account has a name like it.
 pub mod name {
     use crate::text::key::group;
 
     group! {
         SHOWN_AS = "shell-name-shown-as";
         ASK = "shell-name-ask";
+        SHARED_TITLE = "shell-name-shared-title";
+        LATE_TITLE = "shell-name-late-title";
+        CHAT_LINE = "shell-name-chat-line";
     }
 }
 
@@ -418,7 +427,7 @@ pub mod nodes {
         TITLE = "shell-nodes-title";
         INTRO = "shell-nodes-intro";
         ENTRY_TITLE = "shell-nodes-entry-title";
-        CHIP_CONNECTED = "shell-nodes-chip-connected";
+        CHIP_ANSWERED = "shell-nodes-chip-answered";
         CHIP_CHECKING = "shell-nodes-chip-checking";
         CHIP_NOT_ANSWERING = "shell-nodes-chip-not-answering";
         CHIP_DIFFERENT = "shell-nodes-chip-different";
@@ -439,6 +448,7 @@ pub mod nodes {
         SWITCHING_TEXT = "shell-nodes-switching-text";
         SAVED_TITLE = "shell-nodes-saved-title";
         SAVED_TEXT = "shell-nodes-saved-text";
+        SAVED_SAME_TEXT = "shell-nodes-saved-same-text";
         CHANGE_INTRO = "shell-nodes-change-intro";
         NEW_TITLE = "shell-nodes-new-title";
         BOX_HELP = "shell-nodes-box-help";

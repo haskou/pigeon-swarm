@@ -12,7 +12,9 @@
 
 use std::rc::Rc;
 
-use crate::model::shell::{Kept, Op, Outcome, PortAnswer, SPOKEN_EVERY, ShellEffect, ShellEvent};
+use crate::model::shell::{
+    HELD_FOR, Kept, Op, Outcome, PortAnswer, SPOKEN_EVERY, ShellEffect, ShellEvent,
+};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::{
     NodeBackend, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
@@ -304,6 +306,8 @@ async fn list_answer(
     match effect {
         ShellEffect::ReadStored => Ok(PortAnswer::StoredRead(Box::new(Kept {
             me: backend.own_person().await,
+            // Before the lists, so that no row waits for them.
+            names: backend.known_names().await,
             contacts: backend.contacts(None, 0).await,
             chats: backend.chats(None, 0).await,
             requests: backend.requests().await,
@@ -476,6 +480,20 @@ pub async fn end_the_wait(
 ) {
     backend.pause(SPOKEN_EVERY).await;
     if let Outcome::Moved(effect) = apply(ShellEvent::Port(PortAnswer::Waited { op })) {
+        run(apply, backend, nodes, effect).await;
+    }
+}
+
+/// Ends the wait `op` after a held press, [`HELD_FOR`] after it, and performs
+/// what the model asks then.
+pub async fn end_the_hold(
+    mut apply: impl FnMut(ShellEvent) -> Outcome,
+    backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
+    op: Op,
+) {
+    backend.pause(HELD_FOR).await;
+    if let Outcome::Moved(effect) = apply(ShellEvent::Port(PortAnswer::HeldOver { op })) {
         run(apply, backend, nodes, effect).await;
     }
 }

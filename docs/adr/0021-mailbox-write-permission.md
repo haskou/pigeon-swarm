@@ -3866,8 +3866,15 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    its current node); if it is dead, the copy stays queued until its age limit (`max_age`, 2.6.2) and the intro queue
    is not tried. Neither answer is `DENIED`, so the recovery of 2.15 does not start. An acknowledgement that goes to the
    old node is lost the same way, so a text that the contact read ends as not acknowledged (2.6.2, "What stays open",
-   item 4). The closer is the replication of
-   registrations and of message blobs between the nodes of a swarm (milestone M2.5, before Gate M2). **Pin (today's
+   item 4). A grant for the new node changes nothing: the move does not raise the registration version, so a contact
+   that holds the old grant refuses the new one (`ReceivedGrantConflict`, item 3), keeps the old one and goes on writing
+   to the old node. Each such text ends as failed at its sender, and the sender sees it (2.6.2): `Failed(Expired)` at
+   the age limit (7 days by default) when no node took it; when the old node took it, `Failed(Unacknowledged)` once the
+   re-seal wait (72 h by default) passed twice, or `Failed(Expired)` when the first wait ends after the age limit. As
+   for every copy a node took, that end waits until the sender read its own mailbox to empty. The closer is milestone
+   M2.6b, before Gate M2: the first registration at another node goes out with a new version, which the contacts are
+   told, and a `Put` whose grant node is gone goes to another holder of the mailbox, on the replication of
+   registrations and of message blobs of milestone M2.5. **Pin (today's
    behaviour):** `a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_reaches_the_new_node`
    (`crates/sdk/src/profile/sessions/first_message/tests/sessions/synthesized_target.rs`).
    Another address of the same node is not a move: the registration stays, and the grant takes the new address (2.3).

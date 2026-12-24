@@ -31,7 +31,7 @@ fn unread_row(byte: u8, unread: u64) -> ChatRowLine {
 fn chats(ada: u64, bruno: u64) -> ShellEvent {
     port(PortAnswer::ChatsLoaded(Ok(ChatPage {
         rows: vec![unread_row(1, ada), unread_row(2, bruno)],
-        more: None,
+        ..ChatPage::default()
     })))
 }
 
@@ -173,7 +173,7 @@ fn lists_read(shell: &mut Shell, effects: [ShellEffect; 2], unread: u64) {
                     unread,
                     ..chat_row(contact(11, "Marta"), Direction::Received, "x", 7)
                 }],
-                more: None,
+                ..ChatPage::default()
             })),
             Some(other) => panic!("no read of a list: {other:?}"),
         };

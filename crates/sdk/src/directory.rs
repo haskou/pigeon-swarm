@@ -11,9 +11,11 @@
 //!
 //! A refusal of the node (`ErrorResponse`) becomes
 //! [`TransportError::DirectoryRefused`]; an answer of the wrong kind becomes
-//! [`TransportError::UnexpectedResponse`]. Nothing here reads a key or checks
-//! a signature: the records are signed by `pigeon-core` before they get here,
-//! and the node verifies them (ADR 0014 section 2.5).
+//! [`TransportError::UnexpectedResponse`]. The client reads no key and checks
+//! no signature: the records are signed by `pigeon-core` before they get here,
+//! and the node verifies them (ADR 0014 section 2.5). [`account_at_node`] is
+//! no call of the client: it opens a connection of its own, asks one node for
+//! the `IdentityDoc` of an account and verifies what it is served.
 
 use std::marker::PhantomData;
 
@@ -23,10 +25,14 @@ use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use crate::identifiers::RecordKind as SdkRecordKind;
 use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
 
+mod account_at_node;
+pub(crate) mod claim;
 mod handles;
+pub(crate) mod if_held;
 mod own_account;
 mod served_list;
 
+pub use account_at_node::{AccountAtNode, account_at_node};
 pub use own_account::OwnAccount;
 pub use served_list::{ObservedOwnList, ServedDeviceList};
 

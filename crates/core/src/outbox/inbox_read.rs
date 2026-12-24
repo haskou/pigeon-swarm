@@ -16,6 +16,7 @@ use super::{
     reseal::ResealVerdict,
     settings::OutboxSettings,
     state::{CopyKind, Round},
+    timing::AckWait,
 };
 
 /// What one answered read of an own mailbox showed.
@@ -58,7 +59,7 @@ impl OwnMailboxes {
     }
 }
 
-/// Whether a copy a node took at `sent_at` (unix seconds) keeps its state at `now` although
+/// Whether a copy a node took, which waits as `wait` says, keeps its state at `now` although
 /// `verdict` would end it or seal it again: some own mailbox was not read to empty since the copy
 /// became due. A verdict that does not rest on a missing acknowledgement is never held back.
 #[must_use]
@@ -66,15 +67,14 @@ impl OwnMailboxes {
 pub fn waits_for_inbox(
     settings: &OutboxSettings,
     verdict: ResealVerdict,
-    sent_at: u64,
+    wait: AckWait,
     now: u64,
     mailboxes: &OwnMailboxes,
 ) -> bool {
     match verdict {
         ResealVerdict::NotDue | ResealVerdict::Drop(_) | ResealVerdict::WaitForGate => false,
         ResealVerdict::Expire | ResealVerdict::GiveUp | ResealVerdict::Reseal => {
-            let due_at = sent_at.saturating_add(settings.reseal_wait().as_secs());
-            !read_to_empty(settings, due_at, now, mailboxes)
+            !read_to_empty(settings, wait.due_at, now, mailboxes)
         }
     }
 }

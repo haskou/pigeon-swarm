@@ -175,7 +175,7 @@ pub enum HandleError {
     /// [`UsernameError::NodeRefused`] holds the username of the refused step in its field, for the
     /// program; the `Display` and `Debug` texts show no username.
     #[error(transparent)]
-    Username(#[from] UsernameError),
+    Username(UsernameError),
     /// The typed username breaks a rule of the format (spec 3.6.3); nothing was queued. It names
     /// the rule, never a character of the name.
     #[error(transparent)]
@@ -195,6 +195,17 @@ pub enum HandleError {
     /// The owner thread panicked. The payload is neither kept nor returned.
     #[error("the owner thread of the handle panicked")]
     ActorPanicked,
+}
+
+impl From<UsernameError> for HandleError {
+    /// A device that may not sign or send gets the error that every other operation gives it, not
+    /// one of the usernames.
+    fn from(error: UsernameError) -> Self {
+        match error {
+            UsernameError::NotPermitted(error) => Self::Sdk(error),
+            error => Self::Username(error),
+        }
+    }
 }
 
 impl From<LinkingError> for HandleError {

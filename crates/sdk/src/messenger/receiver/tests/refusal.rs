@@ -36,8 +36,9 @@ use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
 use crate::{
     contact_card::ContactCardError,
     error::{
-        AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, PeerBundleCause,
-        RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+        AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, NotKept,
+        PeerBundleCause, RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+        UnsentRefused,
     },
     linking::{LinkingError, ReplyError},
     profile::{InboxError, ReceiveError},
@@ -171,6 +172,16 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
         (SdkError::ChangedIdentityNotAccepted, RETRYABLE),
         (SdkError::CustodyLedgerMalformed, RETRYABLE),
         (SdkError::NodeAddressMalformed, RETRYABLE),
+        (SdkError::NotKept(NotKept::NotAccepted), RETRYABLE),
+        (SdkError::UnsentRefused(UnsentRefused::NotThere), RETRYABLE),
+        (
+            SdkError::UnsentRefused(UnsentRefused::OtherAccount),
+            RETRYABLE,
+        ),
+        (
+            SdkError::UnsentRefused(UnsentRefused::AlreadyStored),
+            RETRYABLE,
+        ),
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);
@@ -368,6 +379,9 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     })),
     StoreError::Outbox(OutboxError::NotAnEnding),
     StoreError::Outbox(OutboxError::SequenceExhausted),
+    StoreError::Outbox(OutboxError::UnsentNotThere),
+    StoreError::Outbox(OutboxError::UnsentOfAnotherAccount),
+    StoreError::Outbox(OutboxError::UnsentAlreadySent),
     StoreError::KeyRefused,
     StoreError::NoEncryption,
     StoreError::StorageMissingOrPresent,

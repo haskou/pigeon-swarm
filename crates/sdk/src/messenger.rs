@@ -32,7 +32,7 @@ mod tests;
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::{identity_records::NetworkId as ProtoNetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
@@ -169,10 +169,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// The first check of a network runs when the re-check starts, once for as
     /// long as this messenger lives, however often a re-check is made and
-    /// started. [`Messenger::send`], [`Messenger::accept`] and
-    /// [`Messenger::resend_queued`] wait for the first check of their network
-    /// while it runs, at most [`RecheckSettings::send_wait`] from its start, so
-    /// a removal it finds refuses them.
+    /// started. [`Messenger::send`], [`Messenger::accept`],
+    /// [`Messenger::resend_queued`] and the username commands of a
+    /// [`Handle`](crate::Handle) that have something to sign or send wait for
+    /// the first check of their network while it runs, at most
+    /// [`RecheckSettings::send_wait`] from its start, so a removal it finds
+    /// refuses them. [`Messenger::publish_own_profile`] waits so for the first
+    /// check of each network.
     ///
     /// The intervals are timed on the clock of the profile itself (the
     /// suspend-counting clock its linking state waits on): there is no
@@ -195,6 +198,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             settings,
             Arc::clone(&self.own_list),
         )
+    }
+
+    /// Completes when nothing sent for the account in `network` has to wait for
+    /// the first check of the own list ([`OpenChecks::first_check_over`]). The
+    /// caller takes its permit after it, so a removal that the check finds
+    /// refuses that same send.
+    pub(crate) async fn first_own_check_over(&self, network: &ProtoNetworkId) {
+        self.own_list
+            .first_check_over(network, self.profile.timer())
+            .await;
     }
 
     /// The card that lets others reach this device at `roles` (ADR 0021 section

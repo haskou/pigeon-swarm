@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cap and the eviction: a flood of strangers leaves the cap of requests, the oldest gone with
-//! everything the profile kept for them; an accepted contact is never a victim; a victim that
-//! cannot be evicted is skipped.
+//! everything the profile kept for them; an accepted contact is never a victim, so its unsent texts
+//! stay; a victim that cannot be evicted is skipped.
 
-use pigeon_store::contacts::load_tombstone;
+use pigeon_store::{contacts::load_tombstone, outbox::UnsentText};
 
 use super::*;
+use crate::{error::NotKept, test_network::sdk_network};
 
 /// Seconds between two arrivals.
 const STEP: u64 = 10;
@@ -164,6 +165,48 @@ fn a_contact_stored_with_no_head_gets_one_at_its_next_first_message() {
     assert_eq!(head.first_seen(), at(77));
     assert!(!head.tombstone_removed());
     assert_eq!(request_count(&bob), 1);
+}
+
+#[test]
+fn a_flood_of_requests_never_removes_an_unsent_text() {
+    let _cap = lower_request_cap(4);
+    let bob = bob(8);
+    let store = |to: &Sender| {
+        let public = sdk_network(b"public");
+        bob.profile
+            .store_unsent(&to.account_id(), &public, b"not sent yet", None)
+    };
+    let friend = stranger(0);
+    arrives(&bob, &friend, 0, STEP);
+    accept(&bob, &friend);
+    let row = store(&friend).unwrap();
+    // A contact that was only confirmed has no head yet: its next first message makes it a request,
+    // and an eviction would take its text.
+    let confirmed = stranger(1);
+    let (doc, list) = (&confirmed.device.doc_bytes, &confirmed.device.list_bytes);
+    bob.profile
+        .accept_contact_crypto(&confirmed.account_id(), doc, list)
+        .unwrap();
+    let refused = store(&confirmed);
+    assert!(
+        matches!(refused, Err(SdkError::NotKept(NotKept::NotAccepted))),
+        "{:?}",
+        refused.err()
+    );
+
+    arrives(&bob, &friend, 1, STEP * 2);
+    let strangers: Vec<Sender> = std::iter::once(confirmed)
+        .chain((2..6).map(stranger))
+        .collect();
+    for (index, from) in (2..).zip(&strangers) {
+        arrives(&bob, from, index, STEP * (index as u64 + 1));
+    }
+
+    assert_eq!((strangers.len(), request_count(&bob)), (5, 4));
+    assert!(!holds_contact(&bob, &strangers[0]), "the oldest went whole");
+    let read = bob.profile.unsent_texts(&friend.account_id()).unwrap();
+    let rows: Vec<_> = read.texts.iter().map(UnsentText::id).collect();
+    assert_eq!((rows, read.unreadable), (vec![row], 0));
 }
 
 /// Damages the list of the request of `from`: it no longer reads back.

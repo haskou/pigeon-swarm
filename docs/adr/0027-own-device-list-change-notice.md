@@ -147,7 +147,11 @@ exit that names an account refuses a list fetched for another one. The raw `Fetc
 (`crates/sdk/tests/ui/fail`) prove that a fetch of the list through `fetch_record`, a read of the served bytes without
 an exit, and an `ObservedOwnList` or `ViaClient` made by hand do not compile, so no reading of the source holds this
 rule. Inside the confirmation of a recovery's listing the served list is observed after the recovery baseline is
-written; a behaviour test holds that order (a served list with evidence raises its notice). Inside `observe` the
+written; a behaviour test holds that order (a served list with evidence raises its notice).
+The resume of a recovery whose listing was confirmed earlier observes the list its lookup fetched as soon as the profile
+is open and before it decides anything: the anchor exists then, so a removal is learned also when the resume refuses,
+and a later resume at a node with an older list publishes nothing.
+Inside `observe` the
 order is: the account and the keys it is given must be the profile's own, then the step runs on the served bytes,
 and only then is a list fetched for another account refused. A list of the own account so raises its notice on every
 path that receives it, whatever account the fetch named; bytes of another account teach the step nothing.
@@ -311,6 +315,9 @@ deletes nothing), and linking again from a
 remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 point 1). The
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
+A recovery whose keys are not known to be published starts no session in the app, so its profile is deleted by the
+recovery itself, behind the password and the typed seed and only on a verified list that revokes its key (ADR 0025
+section 9.9, recovery, point 6).
 
 **What the refusal reads.** The removed state is a yes or no, and it gives out no key, so it reads the observed set and the
 anchor for their layout and checks no key for canonical form (`RawObservation`, section 10.2). The layout keeps every rule
@@ -348,6 +355,9 @@ compile-fail probe (`crates/libp2p-client/tests/ui/fail/profile_signer_is_crate_
 it. The sole exception is `Profile::device_key_for_test` behind the `test-support` feature of `pigeon-sdk`, which only a
 `[dev-dependencies]` entry may enable (rule `sdk-test-support`, the self edge of ADR 0004 section 9, and the marker
 `device_key_for_test` of `tools/dev/product-artifact-check.sh`).
+
+A username record is signed with the identity keys of the account, not with the device key; its signature asks the same
+refusal first. A removed device withdraws no username either.
 
 ### 2.5 Where the code lives, and the event every front end gets
 
@@ -812,7 +822,7 @@ The intended changes of one operation combine: a list that one gated action sign
 - **Re-check while unlocked (section 8, O1).** The device re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network, never the node that keeps the own mailbox while another node is given (ADR 0021 section 2.13.1), so no long-lived connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes.
 - **First check and its waits (section 8, O1).** The first check of a network is due at the start of the re-check, once in one open of the profile; the checks that are due together run side by side, one for each network and at most 64 (`MAX_NETWORKS`) at once, the others at the next tick. So a silent node holds no check that is due with it; a check that falls due meanwhile, or is over the 64, starts up to 60 s later (a dial and a request of 30 s each) than the tick of 10 s would start it. Nothing about it is stored: a stored time would let a clock that is set forward and back silence the check. Two values, validated beside the interval (`RecheckSettings::with_waits`):
   - **After a failure: 5 minutes**, until one check of that network worked in this open; from then on the interval, after a failure too. The setting is at least the floor of 5 minutes and at most the lower bound of the interval. Reason: a node that refuses is asked no faster than any setting could ask it (at most 12 connections an hour per network), and a device that was offline at the unlock learns of a change well before the interval.
-  - **Wait of a send: 10 s**, counted from the start of the check, so all sends of one open together wait once. A message, an acceptance or a resend waits for the first check of its network before it takes its permit, so a removal that the check finds refuses that same send; it goes at once when the check worked, failed, had nothing to check or was stopped (a re-check stopped and started again in one open holds no send), and when none was started. The setting is above zero and at most 10 s. Reason: a dial and one fetch fit in it, and a silent node must not stop messages. Receiving, confirming, acknowledgements, registration, rotations, renewals and local reads do not wait; a command given behind a waiting send waits with it, as behind any send. The time a device is suspended inside the wait is not counted.
+  - **Wait of a send: 10 s**, counted from the start of the check, so all sends of one open together wait once. A message, an acceptance, a resend, a publication, withdrawal or rename of a username, a renewal of it that is due, and a publication of the own profile wait for the first check of their network before they take their permit (the own profile belongs to no network, so it waits for the one of each network), so a removal that the check finds refuses that same send; it goes at once when the check worked, failed, had nothing to check or was stopped (a re-check stopped and started again in one open holds no send), and when none was started. The setting is above zero and at most 10 s. Reason: a dial and one fetch fit in it, and a silent node must not stop messages. Receiving, confirming, acknowledgements, registration, rotations and local reads do not wait; a command given behind a waiting send waits with it, as behind any send. The time a device is suspended inside the wait is not counted.
   - A profile that published no records, one whose recovery is not finished and a removed device open no connection for it, and their sends do not wait.
 
 ### 10.1 Module notes: the notice records and the adoption verdict (`crates/store`, `crates/core`)

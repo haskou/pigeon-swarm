@@ -11,7 +11,8 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
     AccountId, ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageRequestText,
-    MessageRequestTexts, MessageSender, Messenger, NetworkId, NodeRoles, Profile, Receiver,
+    MessageRequestTexts, MessageSender, Messenger, NetworkId, NodeRoles, OutgoingText, Profile,
+    Receiver,
     error::SdkError,
     messenger::{Delivery, ResendReport, SendReport},
     port::NodeConnector,
@@ -50,9 +51,12 @@ use crate::{
 /// message request and deleted a text of it, a line on standard error says how many,
 /// also when the send then failed.
 ///
+/// A text that no message can carry is refused first, before any dial and before the send accepts a
+/// message request.
+///
 /// # Errors
-/// [`CommandError`] for a bad card, a node that cannot be used, a profile that
-/// cannot be opened with the password, a verified contact whose identity
+/// [`CommandError::TextNotSendable`] for such a text; [`CommandError`] for a bad card, a node that
+/// cannot be used, a profile that cannot be opened with the password, a verified contact whose identity
 /// changed, an account marked changed that was never accepted, a contact with no active
 /// device (the error says so, and nothing was written), or
 /// [`CommandError::NotDelivered`] when no node took the message for every device. A
@@ -61,6 +65,7 @@ use crate::{
 /// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node
 /// answers seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
+    drop(OutgoingText::new(input.message().to_vec()).map_err(CommandError::TextNotSendable)?);
     Box::pin(send_through(
         connector(&args.node, args.dial.third_party),
         args,

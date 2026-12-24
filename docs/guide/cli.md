@@ -24,7 +24,8 @@ registration of your mailbox at a node that asks for one can carry it (see
 [`history-retention`](#history-retention)).
 `devices` lists the devices of your account and `revoke-device` revokes one of them
 (see [`devices`](#devices) and [`revoke-device`](#revoke-device)).
-`contact-devices` shows how many devices a contact removed since you last looked (see
+`contact-devices` shows how many devices a contact removed or added since you last
+marked that as seen (see
 [`contact-devices`](#contact-devices)).
 `link-device` links a new device to your account and `approve-link` sends the
 account to it from a device you already have (see [`link-device`](#link-device)
@@ -72,7 +73,8 @@ link a device, revoke a device, recover an account and verify a contact.
   password line (unless `--password-file` supplies the password), then one line
   with the safety number; the number is never an argument or an environment
   variable.
-- Standard input is limited to 300 KiB. Longer input is refused.
+- Standard input is limited to 300 KiB. Longer input is refused. The text of one message is at most
+  60 000 bytes; `send` refuses a longer one before it asks a node.
 - Standard input is read straight from the descriptor, one byte at a time, not
   through the buffer of the Rust standard library, so no copy of the password
   or of the answer is left in a buffer that nothing wipes. The program wipes its
@@ -555,7 +557,15 @@ Where it gets awkward:
   if the other device is not yours, make a new account.
 - **The profile appears at the end.** The new device writes `phone.db` only after
   the account lists it, and `--profile` must not exist yet. What you do: on a
-  failed or cancelled link, nothing was written; start again with the same path.
+  failed or cancelled link, start again with the same path, unless the message
+  says that the account lists this device or that this device is linked. If it
+  says that its profile could not be written, revoke that device from the
+  existing device (`revoke-device`) first. If it says that its keys were not
+  published, revoke it and link again with a new `--profile` path. If it says
+  that the profile was not opened, open it again with the same path and
+  password; its keys were not published either, so nobody can start a new
+  conversation with that device until you revoke it and link again with a new
+  `--profile` path.
 - **The password is asked again.** The existing device asks for the password
   again before it sends, even with `--password-file`. What you do: type it on
   the terminal.
@@ -707,8 +717,14 @@ Where it gets awkward:
   profile-removed key-revoked
   ```
 
-  A profile that is already confirmed is refused by `--finish` and
-  `--give-up` and points to `--resume`.
+  A profile that is already confirmed is refused by `--finish` and points to
+  `--resume`. If this device was removed from the account before its restore
+  ended, `--resume` says so and sends nothing. Run `recover --give-up` then: it
+  shows what the profile holds and, with `--accept-data-loss`, deletes it. It
+  does so only when the node serves a device list that revokes this device's
+  key. A node with an older list cannot show that; try another node of the
+  account. Your account, your other devices and your recovery seed stay as they
+  are, and a plain `recover` on the same path then makes a new device.
 - **A publication stuck beyond the re-sign window** has its own path, with a
   warning of what is lost and `--accept-data-loss`: see
   [A publication stuck beyond the re-sign window](#a-publication-stuck-beyond-the-re-sign-window).
@@ -956,8 +972,8 @@ itself, so every later `send` and `receive` needs the password alone.
 | `--node <multiaddr>` | yes | none | A node that holds the account's records: an address ending in `/p2p/<peer-id>`. The new device list and the bundle are published there. |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. `--give-up` publishes none, and `--resume` ignores it when it sends again a batch an earlier attempt signed. |
 | `--finish` | no | off | Settle the unconfirmed profile that an earlier recovery left at `--profile`: the device is listed and its keys are published (see below). Cannot be combined with `--give-up` or `--resume`. |
-| `--give-up` | no | off | Give up the profile that an earlier recovery left at `--profile`: the device's key is revoked and the profile is removed (see below). A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`. Cannot be combined with `--finish` or `--resume`. |
-| `--accept-data-loss` | no | off | Only with `--give-up`: accept that a profile whose publication is stuck beyond the re-sign window is removed with the data it holds, and give it up. Without it the command prints what would be removed and stops with nothing signed or sent. |
+| `--give-up` | no | off | Give up the profile that an earlier recovery left at `--profile`: the device's key is revoked and the profile is removed (see below). A profile whose publication is stuck beyond the re-sign window, or whose device was removed from the account, is shown first and removed only with `--accept-data-loss`. Cannot be combined with `--finish` or `--resume`. |
+| `--accept-data-loss` | no | off | Only with `--give-up`: accept that the profile that was shown (its publication is stuck beyond the re-sign window, or its device was removed from the account) is removed with the data it holds. Without it the command prints what would be removed and stops with nothing signed or sent. |
 | `--resume` | no | off | Publish the bundle and the one-time prekeys of the profile that an earlier recovery left at `--profile`, once the node lists this device; signs no device list (see below). Cannot be combined with `--finish` or `--give-up`. |
 | `--password-only` | no | off | As for `create-identity`: when the system key store is there but cannot answer now, make the profile with the password alone (tier T2) instead of stopping. Cannot be combined with `--finish`, `--give-up` or `--resume`, which make no profile. |
 
@@ -1103,13 +1119,14 @@ never reached a node, the command says the node serves no list that revokes the 
 and keeps the profile: revoke this device's key from another device of the account (or
 recover on another path and revoke it there), then run the same command again.
 
-A profile whose listing is confirmed already, and whose publication is not stuck,
-is refused by `--finish` and `--give-up` (`the listing of this profile is
-confirmed already`, which points to `--resume`) and kept. When a recovery stops because the
-list the node serves revokes this device's key, or another device took the device
-id this device chose, the message says exactly that and points to `--finish`
-(which removes the profile in that case) and `--give-up`; run a plain `recover`
-again only after one of them removed the profile.
+A profile whose listing is confirmed already is refused by `--finish`, and by
+`--give-up` too unless its publication is stuck or the node serves a list that
+revokes this device's key (`the listing of this profile is confirmed already`,
+which points to `--resume`), and kept. When a recovery stops because the list
+the node serves revokes this device's key, or another device took the device id
+this device chose, the message says exactly that and points to `--finish` (which
+removes the profile in that case) and `--give-up`; run a plain `recover` again
+only after one of them removed the profile.
 
 ## `answer-change`
 
@@ -1295,10 +1312,11 @@ fetched in this run: a contact whose list cannot be fetched and a device that th
 fetched list does not name stay unconfirmed, and so does a message request,
 whatever this run fetched.
 
-When that account removed devices that you have not seen yet, one more line on
-standard error says how many, for example `contact-device notice: account <hex>: 2
-devices removed`, with the command that marks it as seen
-([`contact-devices`](#contact-devices)). Printing the line does not end it: it comes
+When that account removed or added devices that you have not seen yet, one more line for
+each kind on standard error says how many, for example `contact-device notice: account
+<hex>: 2 devices removed` or `contact-device notice: account <hex>: 1 device added`, with
+the command that marks it as seen
+([`contact-devices`](#contact-devices)). Printing a line does not end it: it comes
 again with the next message of that account. If the stored changes cannot be read, a
 warning line says so and the message is still shown. A message whose sender is not
 confirmed gets no such line, because it would name an account that only the message
@@ -1797,32 +1815,37 @@ printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- devices --profil
 
 ## `contact-devices`
 
-Shows how many devices a contact removed from its account since you last marked that
-line as seen, and marks it as seen. Messages of a removed device are no longer
-accepted from the moment the line exists. The command asks no node and sends nothing:
-the contact does not learn that you looked.
+Shows how many devices a contact removed from its account and how many it added since
+you last marked that line as seen, and marks one line as seen. Messages of a removed
+device are no longer accepted from the moment the line exists. What you send to the
+contact is encrypted to an added device too. The line does not say who added it: a new
+phone and somebody who holds the recovery seed of the contact look the same. The devices
+in the first list of a contact that this device sees are not counted. The command asks
+no node and sends nothing: the contact does not learn that you looked.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--account <hex>` | yes | none | The account id of the contact, 64 hexadecimal digits, as [`receive`](#receive) prints it. An account the profile holds no contact of is refused. |
-| `--got-it <kind>` | no | none | You saw the line of this kind: end it. The one kind today is `removed`. Needs `--count`. |
+| `--got-it <kind>` | no | none | You saw the line of this kind: end it. `removed` or `added`. Needs `--count`. |
 | `--count <n>` | no | none | The number the line was printed with. Needs `--got-it`. |
 
-Without `--got-it`, standard output gets the line, or `no device change to see`:
+Without `--got-it`, standard output gets at most one line for each kind, or `no device
+change to see`:
 
 ```text
 contact-device notice: account <hex>: 2 devices removed. To mark it as seen: pigeon-cli contact-devices --profile <PROFILE> --account <hex> --got-it removed --count 2
+contact-device notice: account <hex>: 1 device added. To mark it as seen: pigeon-cli contact-devices --profile <PROFILE> --account <hex> --got-it added --count 1
 ```
 
-With `--got-it removed --count 2` the line ends, and standard output says `seen: 2
-devices removed`. The number must be the one the line has now. When another device was
-removed after you read the line, the command fails with exit code 1, says the number of
-now and changes nothing, so a removal that came after the line you read does not end
-with it. Give the number of the line you just read: after you end a line, a later one
-can have the same number. It fails in the same way when
-there is no line.
+With `--got-it removed --count 2` that line ends, standard output says `seen: 2 devices
+removed`, and the line of the added devices stays. The number must be the one the line
+has now. When another device was removed, or added, after you read the line of that
+kind, the command fails with exit code 1, says the number of now and changes nothing, so
+a change that came after the line you read does not end with it. Give the number of the
+line you just read: after you end a line, a later one can have the same number. It fails
+in the same way when there is no line.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- contact-devices --profile bob.db --account "$ACCOUNT"
@@ -2227,21 +2250,27 @@ The generator check runs before the command line is parsed, so the abort holds f
 
 ## What is not implemented yet
 
-- A profile keeps one set of private prekeys, the one `create-identity`
-  publishes, and it cannot take a second set yet: a second publication from the
-  same profile stops with an error, and the held set is not touched. A device
-  may hold at most 100 private one-time prekeys. What to evict when a refill
-  would go above that is not decided, so nothing is evicted and a publication
-  that would go above the cap stops with an error before anything is sent.
+- The prekeys of a device are kept up by `receive` only, once per run, after a
+  round of reads that gave it no message: it publishes new one-time prekeys
+  until the device holds 100 private ones, and it replaces the signed prekey and
+  the post-quantum prekey once they are 30 days old and no replaced pair is
+  still held. No held key is removed to make room, so a device that holds 100
+  adds none. The private keys of a replaced pair are kept for at least 30 days.
+  `send` and `resend` do none of this.
 - If the node refuses the records after the profile was created, the profile
-  stays and belongs to the new account. Run `create-identity` again with a new
-  profile path; there is no command yet to publish an existing profile.
+  stays and belongs to the new account. Run `resend-first-publication` once that
+  node takes the account, or `create-identity` with a new profile path for
+  another node.
 - Linking a device is by the pasted code only (`link-device`, `approve-link`):
   the CLI shows no QR code and reads none. The write grants that did not fit the
-  account transfer are not sent by this version. No command publishes the keys
-  of an existing profile again, so a new device whose keys were not published
-  after its profile was written is revoked from the existing device and linked
-  again. Publishing a profile (display name and pictures) is not in the CLI yet.
+  account transfer are not sent by this version. A new device whose keys were
+  not published after its profile was written does not send them later by
+  itself, and neither `send` nor `receive` sends them: it opens and can send,
+  but while the node lacks its keys nobody can start a new conversation with it,
+  and `receive` can stop because the node does not serve its intro queue. Revoke
+  it from the existing device (`revoke-device`) and link again with a new
+  `--profile` path. Publishing a profile (display name and pictures) is not in
+  the CLI yet.
 - There is no directory lookup: the contact card is the only way to find
   someone, and you pass it by hand (a file you copy yourself).
 - `send` writes to the nodes named in the card, and the client has no way to ask

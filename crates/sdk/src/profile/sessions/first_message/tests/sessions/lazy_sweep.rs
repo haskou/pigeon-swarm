@@ -65,7 +65,7 @@ async fn two_contacts() -> (Party, [Party; 2], [Vec<u8>; 2]) {
 /// must find nothing of the revoked `device`.
 type Use = (&'static str, fn(&Party, &RemoteDevice));
 
-const USES: [Use; 9] = [
+const USES: [Use; 10] = [
     ("the copy that goes next", |owner, device| {
         let head = owner
             .profile
@@ -78,8 +78,12 @@ const USES: [Use; 9] = [
         assert!(pending.is_empty());
     }),
     ("the copies that wait for an answer", |owner, device| {
-        let awaiting = owner.profile.awaiting_copies(&address_of(device)).unwrap();
-        assert_eq!(awaiting.len(), 0);
+        let due = owner.profile.due_copies(&address_of(device), u64::MAX);
+        assert_eq!(due.unwrap().len(), 0);
+    }),
+    ("whether a copy that waits is due", |owner, device| {
+        let due = owner.profile.holds_due_copy(&address_of(device), u64::MAX);
+        assert!(!due.unwrap());
     }),
     ("the end of the copies past their age", |owner, device| {
         owner
@@ -154,7 +158,7 @@ async fn every_use_of_a_stored_row_of_a_contact_comes_after_the_sweep_of_its_row
     let (mut alice, [bob, carol], [bobs_row, carols_row]) = two_contacts().await;
     let carols = learn_revoked_siblings(&alice, &carol, &[9]).remove(0);
     let carols = LeftOver::of(&alice, carols, &carols_row);
-    let mut devices = learn_revoked_siblings(&alice, &bob, &[2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    let mut devices = learn_revoked_siblings(&alice, &bob, &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 
     for (case, used) in USES {
         let left = LeftOver::of(&alice, devices.remove(0), &bobs_row);

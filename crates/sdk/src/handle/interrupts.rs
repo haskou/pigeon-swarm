@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What can happen to the owner thread while a command runs: the shutdown request, the request to
-//! delete the profile, the caller who stopped waiting, and the re-check of the own device list,
-//! which runs beside every command and never waits behind one (ADR 0028 section 2.9, "Caller
+//! delete the profile, the caller who stopped waiting, the re-check of the own device list,
+//! which runs beside every command and never waits behind one, and the store or the deletion of an
+//! unsent text, which waits behind no command and cuts none (ADR 0028 section 2.9, "Caller
 //! cancels", "Shutdown and drop order" and "Re-check beside every command").
 
 use std::{
@@ -13,6 +14,7 @@ use std::{
 use super::{
     command::Reply,
     deletion::{DeletionRequest, Deletions},
+    unsent::UnsentServer,
     wire::Wire,
 };
 use crate::closing::Closing;
@@ -22,11 +24,13 @@ use crate::closing::Closing;
 pub(super) enum Care {
     /// The command runs to its end, also when its caller left: a half-sent message whose outcome
     /// nobody can learn is worse than a late reply. A close does not cut it: it ends the node
-    /// requests of the command, which then ends as it does with a node that is gone. While the
-    /// handle runs it is bounded by the timeout of each dial and request, times the dials
+    /// requests of the command, which then ends as it does with a node that is gone. The delete of
+    /// all message requests asks for the close itself and rolls back. While the handle runs it is
+    /// bounded by the timeout of each dial and request, times the dials
     /// and requests it makes, for `link_send` by the retries of the send (nine puts, 20 s
-    /// apart), and for `send`, `accept` and `resend_queued` by at most 10 s more, their wait for
-    /// the first check of the own device list.
+    /// apart), and for `send`, `accept`, `resend_queued`, the publication, withdrawal, rename and
+    /// due renewal of a username and the publication of the own profile by at most 10 s more, their
+    /// wait for the first check of the own device list.
     Whole,
     /// The command is dropped when shutdown is requested or the caller stopped waiting. It has no
     /// effect that cannot be left for the next call: a read, a rotation run (which resumes), the
@@ -75,6 +79,7 @@ pub(super) struct Interrupts<'messenger> {
     pub(super) recheck: Recheck<'messenger>,
     pub(super) shutdown: Closing,
     pub(super) deletions: Deletions<'messenger>,
+    pub(super) unsent: UnsentServer<'messenger>,
 }
 
 /// What a command that runs does with a request to delete the profile.
@@ -88,7 +93,21 @@ enum OnDeletion {
     Refuse,
 }
 
-impl Interrupts<'_> {
+impl<'messenger> Interrupts<'messenger> {
+    /// The signals of a session, with no re-check running.
+    pub(super) const fn new(
+        shutdown: Closing,
+        deletions: Deletions<'messenger>,
+        unsent: UnsentServer<'messenger>,
+    ) -> Self {
+        Self {
+            recheck: Recheck::stopped(),
+            shutdown,
+            deletions,
+            unsent,
+        }
+    }
+
     /// Whether the command should not go on: shutdown was requested or `reply` has no caller left,
     /// read now. Asked by a [`Care::Whole`] command at the points before an effect that cannot be
     /// taken back.
@@ -102,9 +121,10 @@ impl Interrupts<'_> {
         self.deletions.decide(request, || shutdown.is_requested());
     }
 
-    /// Runs `operation` while the re-check advances, until it ends or, when `care` allows it,
-    /// until shutdown is requested, a deletion of the profile is allowed or `reply` has no caller
-    /// left. `None` when it was cut short.
+    /// Runs `operation` while the re-check advances, until it ends or, when `care` allows it, until
+    /// shutdown is requested, a deletion of the profile is allowed or `reply` has no caller left.
+    /// `None` when it was cut short. A request on an unsent text is served meanwhile, whatever
+    /// `care` is, and changes nothing of the operation.
     pub(super) async fn drive<T: Wire, Output>(
         &mut self,
         care: Care,
@@ -146,6 +166,10 @@ impl Interrupts<'_> {
                 // the close gives its requests (`handle/shared.rs`).
                 () = cut_short(&mut self.shutdown, reply, care) => return None,
                 output = &mut operation => return Some(output),
+                request = self.unsent.asked() => {
+                    self.unsent.serve_one(request).await;
+                    continue;
+                }
                 request = self.deletions.asked(), if on_deletion != OnDeletion::Wait => request,
             };
             if on_deletion == OnDeletion::Refuse {

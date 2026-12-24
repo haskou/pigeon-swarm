@@ -52,6 +52,7 @@ pub use self::conversations::{
 pub use self::read_place::{MessagePlace, mark_read_in};
 pub use self::record::value_len;
 pub use self::retention::{PruneStep, prune_chunk_in, retention, set_retention};
+pub(crate) use self::states::holds_sent_row;
 pub use self::states::{CopyOfRow, RowCopy, RowDelivery, states_of_rows};
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
@@ -514,13 +515,14 @@ fn read_window(
 /// `low..next`, then the one chunk past the counter, where a stray row that
 /// blocks the next write would sit. The retention setting is not part of a
 /// conversation and stays. A conversation with no row at all (not even
-/// the counter) is left as it is.
+/// the counter) is left as it is; its unsent texts go, as below.
 ///
 /// The copies of the outbox that carry a text of this conversation, queued or awaiting their
 /// acknowledgement, end in the same transaction as `Dropped(HistoryGone)` (`settings` and `now`,
 /// unix seconds, are what that drop needs): the index restarts at 0 after a delete, so a live
 /// copy would otherwise be sealed again from another message. A control copy holds no text and
-/// stays.
+/// stays. Every unsent text of the account is deleted in the same transaction, also when the
+/// conversation has no row.
 ///
 /// The total of the profile is rebuilt from the counters left, whatever it held, so a delete
 /// also repairs a total that drifted or is malformed, and removes it when no row is left.

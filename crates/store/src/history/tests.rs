@@ -714,7 +714,7 @@ fn a_consistent_total_is_trusted_and_not_rebuilt() {
 
 #[test]
 fn a_malformed_total_refuses_a_write_a_pre_check_and_a_usage_and_writes_nothing() {
-    for bad in [vec![0x01; 16], tally(0, 0), tally(1, 10), tally(1, 261_244)] {
+    for bad in [vec![0x01; 16], tally(0, 0), tally(1, 10), tally(1, 261_285)] {
         let fixture = fixture();
         let (database, account) = (&fixture.database, id_of(&account_a()));
         plant(database, names::TOTAL_NAME, &bad);
@@ -876,6 +876,7 @@ fn the_page_types_name_no_debug_display_or_clone() {
 
 mod conversations;
 mod heard_from;
+mod long_rows;
 mod open_cost;
 mod read_place;
 mod rows;

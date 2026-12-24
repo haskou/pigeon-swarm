@@ -28,6 +28,7 @@
 use super::{
     settings::OutboxSettings,
     state::{DropReason, Round},
+    timing::AckWait,
 };
 
 /// Whether the history row that holds the text of a copy or a pending row is there.
@@ -57,8 +58,8 @@ pub enum Gate {
 pub struct ResealFacts {
     /// The round of the copy.
     pub round: Round,
-    /// When a node took the copy, in unix seconds.
-    pub sent_at: u64,
+    /// When a node took the copy and when it is due, as stored with it.
+    pub wait: AckWait,
     /// The injected time now, in unix seconds.
     pub now: u64,
     /// The history row of the text.
@@ -90,7 +91,7 @@ pub enum ResealVerdict {
 #[must_use]
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn verdict(settings: &OutboxSettings, facts: &ResealFacts) -> ResealVerdict {
-    if !settings.is_reseal_due(facts.sent_at, facts.now) {
+    if !settings.is_reseal_due(facts.wait, facts.now) {
         return ResealVerdict::NotDue;
     }
     match (

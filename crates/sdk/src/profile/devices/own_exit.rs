@@ -10,11 +10,13 @@
 //! the T1 item under the profile lock; the identity stays in the network (ADR
 //! 0020).
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, device_auth::DeviceAuthPublicKey};
 use pigeon_key_protection::t1_store::T1Store;
 use pigeon_store::{
+    database::Transaction,
     error::{KeyFileError, StoreError},
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
+    own_device_notices,
 };
 
 use crate::profile::{KeyStoreClass, Profile, ProfileError, UserAuthorization};
@@ -204,6 +206,21 @@ impl Profile {
         Ok(self
             .raw_observation()?
             .is_some_and(|observed| observed.is_revoked(&own_key)))
+    }
+
+    /// As [`Profile::own_device_is_removed`], inside `transaction`, for a caller that writes only
+    /// while this device belongs to the account. `own_key` is the key of this device, which the
+    /// caller reads before it opens the transaction.
+    ///
+    /// # Errors
+    /// The errors of [`own_device_notices::load_raw_observation_in`].
+    pub(in crate::profile) fn own_device_is_removed_in(
+        &self,
+        transaction: &Transaction<'_>,
+        own_key: &DeviceAuthPublicKey,
+    ) -> Result<bool, StoreError> {
+        let observed = own_device_notices::load_raw_observation_in(transaction, &self.account_id)?;
+        Ok(observed.is_some_and(|observed| observed.is_revoked(own_key)))
     }
 }
 

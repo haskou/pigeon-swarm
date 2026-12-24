@@ -20,7 +20,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support::{
-    connect_directory,
+    TestSender, connect_directory,
     networks::network,
     node_process::NodeProcess,
     username::{
@@ -194,14 +194,21 @@ fn keys_of(person: &Person) -> (HandleIndexKey, HandleIndexKey) {
     )
 }
 
-/// What the node answers when `stranger` sends the bytes `record` under `key`.
+/// What the node answers when `stranger` sends the bytes `record` under `key`. The permit is the one
+/// of a profile of another account, because a stranger has none.
 async fn send_copy(
     stranger: &mut DirectoryClient<Libp2pDirectoryNode>,
     key: &HandleIndexKey,
     record: &[u8],
 ) -> HandlePublishOutcome {
     stranger
-        .publish_handle(key.kind(), &raw_network(), *key.as_bytes(), record)
+        .publish_handle(
+            key.kind(),
+            &raw_network(),
+            *key.as_bytes(),
+            record,
+            TestSender::new().permit(),
+        )
         .await
         .unwrap()
 }

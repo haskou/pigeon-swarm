@@ -52,7 +52,7 @@ const WAIT: Duration = Duration::from_secs(30);
 const TOO_LARGE_FOR_A_MESSAGE: usize = 280 * 1024;
 
 /// A node address that nobody listens on.
-const DEAD_NODE: &str =
+pub(super) const DEAD_NODE: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 fn network() -> NetworkId {

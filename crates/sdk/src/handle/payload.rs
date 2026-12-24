@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two payload types that only the handle owns: the plaintext of an outgoing message and the
-//! public view of the linking in progress.
+//! The plaintext of an outgoing message, which a front end checks here before it asks for a send,
+//! and the public view of the linking in progress.
 
-use pigeon_proto::payload_envelope::{TextError, text_body_length};
+use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, TextError, text_body_length};
 use zeroize::Zeroizing;
 
 use crate::{linking::PendingLinking, linking_code::CheckCode};
 
 /// The plaintext of one outgoing message, wiped on drop. It has no `Debug`, `Display`, `Clone` or
 /// `Serialize`, so it is neither logged nor copied by accident (ADR 0028 section 2.9). It is
-/// strict UTF-8 of 1 to `MAX_TEXT_BYTES` bytes, the text room of the largest message, so the
+/// strict UTF-8 of 1 to [`OutgoingText::MAX_BYTES`] bytes, a limit that every kind of send can carry, so the
 /// queue of a handle holds a bounded amount of plaintext and every queued text can be sent.
 pub struct OutgoingText(Zeroizing<Vec<u8>>);
 
@@ -17,8 +17,8 @@ pub struct OutgoingText(Zeroizing<Vec<u8>>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OutgoingTextError {
-    /// The text is longer than the text room of the largest message (`MAX_TEXT_BYTES` bytes).
-    #[error("the text is longer than the largest message")]
+    /// The text is longer than [`OutgoingText::MAX_BYTES`].
+    #[error("the text is longer than the limit")]
     TooLong,
     /// The text has no byte.
     #[error("the text is empty")]
@@ -39,11 +39,14 @@ impl From<TextError> for OutgoingTextError {
 }
 
 impl OutgoingText {
+    /// The most bytes a text has: the one limit of the protocol, for the sender and the reader.
+    pub const MAX_BYTES: usize = MAX_TEXT_BYTES;
+
     /// The plaintext `text`; the handle takes the buffer and wipes it once the send is done. A
     /// text that is refused is wiped here.
     ///
     /// # Errors
-    /// [`OutgoingTextError::TooLong`] above `MAX_TEXT_BYTES` (checked before the bytes are
+    /// [`OutgoingTextError::TooLong`] above [`Self::MAX_BYTES`] (checked before the bytes are
     /// scanned); [`OutgoingTextError::Empty`]; [`OutgoingTextError::NotUtf8`].
     pub fn new(text: Vec<u8>) -> Result<Self, OutgoingTextError> {
         let text = Zeroizing::new(text);

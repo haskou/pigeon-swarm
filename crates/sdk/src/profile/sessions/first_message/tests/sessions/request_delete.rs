@@ -14,8 +14,12 @@ use super::seen_messages::{
     entry, established, holds_grant_of, id, open_in, queue_ack, queued_for, send_id, texts,
 };
 use super::*;
-use crate::profile::contact_deletion::fault_hook;
-use pigeon_store::{message_requests::REQUEST_PAGE_ROWS, seen_messages::Seen};
+use crate::{closing::Closing, profile::contact_deletion::fault_hook};
+use pigeon_store::{
+    message_requests::{DeleteAllError, REQUEST_PAGE_ROWS},
+    seen_messages::Seen,
+};
+use tokio::sync::watch;
 
 /// Bob read the texts 7 and 8 of Alice's request; the user deletes it (or not), then adds Alice
 /// again, which restores her contact and her grant. Returns how many acknowledgements the settle
@@ -192,7 +196,10 @@ async fn a_deleted_request_is_forgotten_by_the_fetched_lists_and_the_answers_of_
 async fn delete_all_forgets_every_deleted_request_and_no_contact() {
     let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
 
-    let deleted = bob.profile.delete_all_message_requests().unwrap();
+    let deleted = bob
+        .profile
+        .delete_all_message_requests(&Closing::never())
+        .unwrap();
 
     assert_eq!(deleted.removed().len(), 2);
     assert_eq!(remembers(&bob, &alice), (false, false));
@@ -210,12 +217,53 @@ async fn a_request_delete_that_rolls_back_forgets_nothing() {
     let fault = fault_hook::set(|| Err(pigeon_store::error::StoreError::BackendFault(None)));
 
     let one = bob.profile.delete_message_request(&alice.account_id());
-    let all = bob.profile.delete_all_message_requests();
+    let all = bob.profile.delete_all_message_requests(&Closing::never());
 
     assert!(one.is_err() && all.is_err());
     assert_eq!(remembers(&bob, &alice), (true, true));
     assert_eq!(remembers(&bob, &carol), (true, true));
     drop(fault);
+}
+
+#[tokio::test]
+async fn a_delete_of_all_that_the_close_stops_deletes_and_forgets_nothing() {
+    let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
+    let before = every_row_of(&bob);
+    let close = watch::Sender::new(true);
+    let asked = Closing::of(close.subscribe());
+    let last_handle_gone = Closing::of(watch::Sender::new(false).subscribe());
+
+    for (how, closing) in [("asked", asked), ("last handle gone", last_handle_gone)] {
+        let stopped = bob.profile.delete_all_message_requests(&closing);
+
+        assert_eq!(stopped, Err(DeleteAllError::Stopped), "{how}");
+        assert_eq!(every_row_of(&bob), before, "{how}");
+        for peer in [&alice, &carol, &dave] {
+            assert_eq!(remembers(&bob, peer), (true, true), "{how}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_close_after_the_last_request_was_removed_does_not_take_the_delete_of_all_back() {
+    let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let close = watch::Sender::new(false);
+    let closing = Closing::of(close.subscribe());
+    // The hook runs inside the transaction, after the last removal and before the commit.
+    let _armed = fault_hook::set(move || {
+        close.send_replace(true);
+        Ok(())
+    });
+
+    let deleted = bob.profile.delete_all_message_requests(&closing);
+
+    assert!(closing.is_requested(), "the close came before the commit");
+    assert_eq!(deleted.unwrap().removed().len(), 2);
+    let left = bob.profile.request_page(0, REQUEST_PAGE_ROWS).unwrap();
+    assert!(left.rows().is_empty());
+    for peer in [&alice, &carol] {
+        assert_eq!(remembers(&bob, peer), (false, false));
+    }
 }
 
 #[tokio::test]

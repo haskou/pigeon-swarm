@@ -11,7 +11,9 @@
 //! The difference is a head or a list of seen base keys that does not read back: an eviction never
 //! takes such a request, and the user can still delete it ([`remove_chosen_in`]).
 //! The delete of all requests runs in the caller's transaction, so the removal of every request
-//! and the skip of the ones that cannot be removed are one commit.
+//! and the skip of the ones that cannot be removed are one commit. Before each request it asks the
+//! caller whether to stop; a stop is an error of its own ([`DeleteAllError::Stopped`]), so the
+//! transaction rolls back and every request stays.
 
 use pigeon_core::message_requests::AccountBytes;
 use pigeon_core::outbox::settings::OutboxSettings;
@@ -49,6 +51,21 @@ impl DeletedRequests {
     pub const fn unreadable(&self) -> usize {
         self.unreadable
     }
+}
+
+/// Why a delete of every request removed none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a stop the caller asked for and a failure of the store, which the caller must tell apart"
+)]
+pub enum DeleteAllError {
+    /// The caller asked for the stop before the last request was reached.
+    #[error("the delete of all message requests was stopped")]
+    Stopped,
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 /// Removes the request of `account` that the user chose, inside `transaction`, at the time `now`
@@ -104,8 +121,12 @@ fn remove_chosen_in(
 /// and counted. The profile holds at most `pigeon_core::message_requests::REQUEST_CAP` heads, so
 /// the walk is bounded by it.
 ///
+/// `stops` is asked before each head, one that is then skipped included, and not after the last
+/// one: from the last request on, the delete goes to its commit.
+///
 /// # Errors
 ///
+/// [`DeleteAllError::Stopped`] when `stops` says so, and as [`DeleteAllError::Store`]:
 /// [`HistoryError::HistoryMalformed`] when a request is removed while the history counter of
 /// another conversation, a skipped request included, does not read back;
 /// [`StoreError::BackendFault`] and the authentication errors of a row: the caller's transaction
@@ -114,12 +135,16 @@ pub fn delete_all_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     now: u64,
-) -> Result<DeletedRequests, StoreError> {
+    mut stops: impl FnMut() -> bool,
+) -> Result<DeletedRequests, DeleteAllError> {
     let mut report = DeletedRequests {
         removed: Vec::new(),
         unreadable: 0,
     };
     for name in transaction.names_with_prefix(names::HEAD_PREFIX)? {
+        if stops() {
+            return Err(DeleteAllError::Stopped);
+        }
         let Some(account) = names::parse_head(&name) else {
             report.unreadable += 1;
             continue;
@@ -130,7 +155,7 @@ pub fn delete_all_in(
             Err(StoreError::MessageRequest(MessageRequestError::RequestUnreadable)) => {
                 report.unreadable += 1;
             }
-            Err(other) => return Err(other),
+            Err(other) => return Err(other.into()),
         }
     }
     Ok(report)

@@ -566,6 +566,7 @@ async fn a_send_that_would_pass_a_history_bound_keeps_nothing_and_asks_no_node()
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Kept::stored(&alice, &bob, node, clock).await;
     fill_to_the_conversation_bound(&alice, &bob);
+    let held = texts_of(&alice, &bob).len();
     run.down();
     let requests = run.requests();
 
@@ -577,7 +578,7 @@ async fn a_send_that_would_pass_a_history_bound_keeps_nothing_and_asks_no_node()
     );
     assert_eq!(run.pending_names().len(), 0);
     assert_eq!(run.requests(), requests);
-    assert_eq!(texts_of(&alice, &bob).len(), 5, "nothing was written");
+    assert_eq!(texts_of(&alice, &bob).len(), held, "nothing was written");
 }
 
 #[tokio::test]

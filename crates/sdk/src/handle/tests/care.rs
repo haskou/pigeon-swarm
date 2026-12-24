@@ -8,7 +8,7 @@ use pigeon_crypto::clock::{Timer as _, timeout};
 use pigeon_platform::timer::TokioTimer;
 
 use super::{
-    fixture::{Home, PASSWORD, network, roles, start, until, within},
+    fixture::{Home, PASSWORD, network, no_unsent, roles, start, until, within},
     net::{Net, Script},
 };
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
         OwnDeviceChangeId, PreviewLength, TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
         deletion::{self, DeletionRequest, Deletions},
-        interrupts::{Care, Interrupts, Recheck},
+        interrupts::{Care, Interrupts},
         lifecycle::lifecycle,
         linking::OfferId,
         receivers::{ReceiverId, ReceiverIds, Receivers},
@@ -597,6 +597,21 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             Care::Whole,
         ),
         (
+            "UnsentTexts",
+            Command::UnsentTexts {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "AccountsWithUnsent",
+            Command::AccountsWithUnsent {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
             "ResendQueued",
             Command::ResendQueued {
                 receiver: Slot::new(receiver()),
@@ -815,7 +830,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 75, "one row per command");
+    assert_eq!(table.len(), 77, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -948,11 +963,11 @@ async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>
     let profile = (home.opener())().unwrap();
     let (shared, shutdown, _end) = lifecycle();
     let (ask, asked) = deletion::requests();
-    let mut interrupts = Interrupts {
-        recheck: Recheck::stopped(),
+    let mut interrupts = Interrupts::new(
         shutdown,
-        deletions: Deletions::new(asked, &profile),
-    };
+        Deletions::new(asked, &profile),
+        no_unsent(&profile),
+    );
     let (mut reply, answer) = Reply::<Duration>::channel();
     let (deletion_reply, _waiting) = Reply::<()>::channel();
     match reason {

@@ -3,7 +3,7 @@
 //! "Cost of the request list"). Every request of the fill is one that a stranger can make the
 //! device keep: an identity document of the most networks, each with the longest id, a device list
 //! of the most entries, a held profile at the largest size of every field, all really signed, and one
-//! text that fills the request.
+//! longest text with a second one that fills the request.
 //! Every page asserts that each of its requests has a row with a name, so no figure is the time of
 //! a request that was left out.
 
@@ -31,9 +31,16 @@ use crate::{handle::MessageRequestCursor, test_profile_net::webp};
 /// The requests a profile holds at most.
 const REQUESTS: usize = pigeon_core::message_requests::REQUEST_CAP;
 
-/// The longest text a request keeps: its bound without the 42 bytes of the header of a kept text and
-/// the 1 024 that a row is charged (ADR 0028 section 2.10).
-const LONGEST_TEXT: u64 = pigeon_core::message_requests::REQUEST_TEXT_BYTES - 42 - 1024;
+/// The longest text a message holds.
+const LONGEST_TEXT: usize = pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
+
+/// What one kept text takes of the bound of its request beside its own bytes: the 42 of its header
+/// and the 1 024 that a row is charged (ADR 0028 section 2.10).
+const TEXT_OVERHEAD: u64 = 42 + 1024;
+
+/// The bytes of the text that fills the request after one of [`LONGEST_TEXT`].
+const FILLING_TEXT: u64 =
+    pigeon_core::message_requests::REQUEST_TEXT_BYTES - 2 * TEXT_OVERHEAD - LONGEST_TEXT as u64;
 
 /// Revoked device keys for the lists of the fill: two accounts may list the same key, and one list
 /// never holds a key twice.
@@ -105,7 +112,8 @@ fn largest_profile(peer: &Peer) -> Vec<u8> {
 /// The profile file with `count` of the largest requests.
 fn home_of_the_largest(count: usize) -> Home {
     let revoked = revoked_keys();
-    let text = vec![b'x'; usize::try_from(LONGEST_TEXT).unwrap()];
+    let longest = vec![b'x'; LONGEST_TEXT];
+    let filling = vec![b'x'; usize::try_from(FILLING_TEXT).unwrap()];
     home_with(|profile| {
         for number in 0..count {
             let mut seed = [b'c'; 64];
@@ -124,7 +132,7 @@ fn home_of_the_largest(count: usize) -> Home {
             let kept = |text: &[u8]| {
                 profile.keep_request_text_for_a_test(&peer.account_id(), (first_seen, text), true)
             };
-            assert!(kept(&text));
+            assert!(kept(&longest) && kept(&filling));
             assert!(!kept(b"x"), "the request is full");
         }
     })

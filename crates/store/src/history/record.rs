@@ -13,7 +13,7 @@
 use pigeon_core::history::charge::{MAX_SEND_DEVICES, sent_row_bytes};
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::record::{LayoutError, RecordReader};
-use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
+use pigeon_proto::payload_envelope::{MAX_ENVELOPE_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
 use super::read_place::MessagePlace;
@@ -33,13 +33,14 @@ const ROW_ID_LEN: usize = 16;
 /// The shortest value a row has: the header and a text of one byte.
 pub(super) const SMALLEST_VALUE_LEN: u64 = HEADER_LEN as u64 + 1;
 
-/// The longest value a row has: the header and a text of `MAX_TEXT_BYTES` bytes.
-pub(super) const LARGEST_VALUE_LEN: u64 = HEADER_LEN as u64 + MAX_TEXT_BYTES as u64;
-
-/// The most one row adds to the value bytes of its scopes: a sent row of the longest text with
-/// the pointer of a send to the most devices ([`sent_row_bytes`]). A received row adds its value
-/// only, which is smaller.
-pub(super) const LARGEST_COUNTED_LEN: u64 = sent_row_bytes(LARGEST_VALUE_LEN, MAX_SEND_DEVICES);
+/// A bound on what one row adds to the value bytes of its scopes: the header, the bytes of the
+/// largest envelope and the pointer of a send to the most devices ([`sent_row_bytes`]). It is above
+/// what the longest text adds and does not hang on the limit of a text: a counter that does not
+/// read back stops the delete of its conversation, so a change of that limit must never make one.
+pub(super) const COUNTED_LEN_CEILING: u64 = sent_row_bytes(
+    HEADER_LEN as u64 + MAX_ENVELOPE_BYTES as u64,
+    MAX_SEND_DEVICES,
+);
 
 /// The stored value length of a message whose text is `text_len` bytes.
 #[must_use]

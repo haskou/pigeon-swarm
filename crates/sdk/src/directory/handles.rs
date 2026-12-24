@@ -10,7 +10,7 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::DirectoryClient;
 use crate::error::TransportError;
-use crate::port::DirectoryNode;
+use crate::port::{DirectoryNode, SendPermit};
 use crate::profile::username::{HandlesPage, UsernameNode};
 
 impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
@@ -20,6 +20,7 @@ impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
         network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
+        _permit: SendPermit<'_>,
     ) -> Result<HandlePublishOutcome, TransportError> {
         let request = DirectoryRequest::PublishHandle {
             index_kind: kind.into(),
@@ -127,8 +128,13 @@ mod tests {
             HandlePublishOutcome::Refused(HandleRefusedStep::Signature),
         ] {
             let mut directory = client(DirectoryResponse::PublishHandle(outcome));
-            let answer =
-                block_on(directory.publish_handle(IndexKind::Name, &network(), [7; 32], b"record"));
+            let answer = block_on(directory.publish_handle(
+                IndexKind::Name,
+                &network(),
+                [7; 32],
+                b"record",
+                SendPermit::for_test(),
+            ));
             assert_eq!(answer.unwrap(), outcome);
             assert!(matches!(
                 directory.node().last.as_ref(),
@@ -179,7 +185,13 @@ mod tests {
     fn an_answer_of_another_kind_is_an_unexpected_response() {
         let mut directory = client(DirectoryResponse::PublishRecord { version: 1 });
         assert!(matches!(
-            block_on(directory.publish_handle(IndexKind::FullHandle, &network(), [1; 32], b"r")),
+            block_on(directory.publish_handle(
+                IndexKind::FullHandle,
+                &network(),
+                [1; 32],
+                b"r",
+                SendPermit::for_test()
+            )),
             Err(TransportError::UnexpectedResponse)
         ));
         assert!(matches!(

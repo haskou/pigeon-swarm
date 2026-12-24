@@ -3,7 +3,8 @@
 //!
 //! The steps run in this order, and every refusal before the last costs no signature and sends
 //! nothing:
-//! 1. a removed device publishes nothing;
+//! 1. a removed device publishes nothing, nor does one that the first check of the own list finds
+//!    removed: the call waits for it, in every network it started in, before it signs;
 //! 2. the kept profile is read and verified again; an edit equal to an accepted one changes
 //!    nothing;
 //! 3. each thumbnail passes the received-picture check, then the record rules, then the profile is
@@ -120,6 +121,11 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         roles: &NodeRoles,
         edit: ProfileEdit,
     ) -> Result<OwnProfile, SdkError> {
+        let _ = self.profile.refuse_when_removed()?;
+        // The profile belongs to the account and to no network, so a removal seen in any counts.
+        self.own_list
+            .every_first_check_over(self.profile.timer())
+            .await;
         let _ = self.profile.refuse_when_removed()?;
         let keys = self.account.account().keys()?;
         let held = self.profile.kept_own_profile(keys)?;

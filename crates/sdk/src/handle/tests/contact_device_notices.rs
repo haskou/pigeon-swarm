@@ -26,29 +26,31 @@ use crate::{
 
 const SEED: &[u8; 64] = &[b'5'; 64];
 
-/// The signed list of `peer` of `version` that holds its first device and `listed` more, the first
-/// `revoked` of them revoked. The keys are the same for every list of one `keys`.
-fn list_of(
-    peer: &Peer,
-    version: u64,
-    keys: &[pigeon_crypto::device_auth::DeviceAuthPublicKey],
-    revoked: usize,
-) -> Vec<u8> {
-    let mut devices = peer.first_devices();
-    for (id, key) in (20..).zip(keys) {
-        devices.add(DeviceId::new(id).unwrap(), *key).unwrap();
-    }
-    for key in &keys[..revoked] {
-        devices.revoke(key).unwrap();
-    }
-    peer.device_list(version, &devices)
-}
-
-/// A contact with three more devices, and its records as a node serves them.
+/// A contact with three more devices and two that it adds later, and its records as a node serves
+/// them.
 struct Contact {
     peer: Peer,
     keys: [pigeon_crypto::device_auth::DeviceAuthPublicKey; 3],
+    later: [pigeon_crypto::device_auth::DeviceAuthPublicKey; 2],
     doc: Vec<u8>,
+}
+
+/// How a later list of a contact differs from its first one: the first `revoked` of its three
+/// devices are revoked and the first `added` of the later ones are listed.
+#[derive(Clone, Copy)]
+struct Changed {
+    revoked: usize,
+    added: usize,
+}
+
+/// A list that revokes `revoked` devices and adds none.
+const fn revoking(revoked: usize) -> Changed {
+    Changed { revoked, added: 0 }
+}
+
+/// A list that adds `added` devices and revokes none.
+const fn adding(added: usize) -> Changed {
+    Changed { revoked: 0, added }
 }
 
 impl Contact {
@@ -58,32 +60,47 @@ impl Contact {
         Self {
             peer,
             keys: std::array::from_fn(|_| mothers::device_auth_public_key()),
+            later: std::array::from_fn(|_| mothers::device_auth_public_key()),
             doc,
         }
+    }
+
+    /// The signed list of `version` that differs from the first one by `changed`. The keys are the
+    /// same for every list of one contact.
+    fn list(&self, version: u64, changed: Changed) -> Vec<u8> {
+        let mut devices = self.peer.first_devices();
+        let listed = self.keys.iter().chain(&self.later[..changed.added]);
+        for (id, key) in (20..).zip(listed) {
+            devices.add(DeviceId::new(id).unwrap(), *key).unwrap();
+        }
+        for key in &self.keys[..changed.revoked] {
+            devices.revoke(key).unwrap();
+        }
+        self.peer.device_list(version, &devices)
     }
 
     fn id(&self) -> AccountId {
         AccountId::from_crypto(self.peer.account_id())
     }
 
-    /// The profile learned that the first `revoked` devices were removed.
-    fn learned(&self, profile: &Profile, revoked: usize) {
-        for (version, revoked) in [(1, 0), (2, revoked)] {
+    /// The profile learned the first list of the contact, then the one that differs by `changed`.
+    fn learned(&self, profile: &Profile, changed: Changed) {
+        for (version, changed) in [(1, revoking(0)), (2, changed)] {
             profile
                 .accept_contact_crypto(
                     &self.peer.account_id(),
                     &self.doc,
-                    &list_of(&self.peer, version, &self.keys, revoked),
+                    &self.list(version, changed),
                 )
                 .unwrap();
         }
     }
 
     /// The running handle fetches the records of the contact again and meets the list of
-    /// `version`, which revokes the first `revoked` devices.
-    async fn fetched(&self, handle: &Handle, script: &Script, version: u64, revoked: usize) {
+    /// `version`, which differs from the first one by `changed`.
+    async fn fetched(&self, handle: &Handle, script: &Script, version: u64, changed: Changed) {
         script.serve_names();
-        let list = list_of(&self.peer, version, &self.keys, revoked);
+        let list = self.list(version, changed);
         for (kind, bytes) in [
             (RecordKind::IdentityDoc, self.doc.clone()),
             (RecordKind::DeviceList, list),
@@ -98,9 +115,9 @@ impl Contact {
             .unwrap();
     }
 
-    /// A profile file that learned the removal of `revoked` devices.
-    fn home(&self, revoked: usize) -> Home {
-        home_with(|profile| self.learned(profile, revoked))
+    /// A profile file that learned the list that differs from the first one by `changed`.
+    fn home(&self, changed: Changed) -> Home {
+        home_with(|profile| self.learned(profile, changed))
     }
 }
 
@@ -109,7 +126,7 @@ pub(super) fn a_line() -> ContactDeviceChange {
     let contact = Contact::new();
     let mut line = None;
     home_with(|profile| {
-        contact.learned(profile, 1);
+        contact.learned(profile, revoking(1));
         line = profile.contact_device_changes(contact.id()).unwrap().pop();
     });
     line.unwrap()
@@ -135,7 +152,7 @@ async fn one_line_counts_the_named_and_the_counted_removals_and_its_acknowledgem
     within(async {
         let contact = Contact::new();
         let home = home_with(|profile| {
-            contact.learned(profile, 2);
+            contact.learned(profile, revoking(2));
             profile.plant_counted_removals_for_a_test(&contact.peer.account_id(), 3);
         });
         let (handle, script) = running(&home).await;
@@ -160,7 +177,7 @@ async fn one_line_counts_the_named_and_the_counted_removals_and_its_acknowledgem
 #[tokio::test]
 async fn an_account_that_is_no_contact_has_no_line() {
     within(async {
-        let home = Contact::new().home(1);
+        let home = Contact::new().home(revoking(1));
         let (handle, _script) = running(&home).await;
         let stranger = AccountId::from_crypto(Peer::new(&[b'6'; 64]).account_id());
 
@@ -175,7 +192,7 @@ async fn an_account_that_is_no_contact_has_no_line() {
 async fn a_line_that_is_not_acknowledged_survives_a_close() {
     within(async {
         let contact = Contact::new();
-        let home = contact.home(1);
+        let home = contact.home(revoking(1));
         let (first, _) = running(&home).await;
         assert_eq!(counts(&first, &contact).await, [1]);
         first.close().await.unwrap();
@@ -191,14 +208,14 @@ async fn a_line_that_is_not_acknowledged_survives_a_close() {
 async fn a_removal_between_the_list_and_the_acknowledgement_stays_pending() {
     within(async {
         let contact = Contact::new();
-        let home = contact.home(1);
+        let home = contact.home(revoking(1));
         let (handle, script) = running(&home).await;
         let line = handle
             .contact_device_changes(contact.id())
             .await
             .unwrap()
             .remove(0);
-        contact.fetched(&handle, &script, 3, 2).await;
+        contact.fetched(&handle, &script, 3, revoking(2)).await;
         assert_eq!(counts(&handle, &contact).await, [2]);
 
         handle
@@ -211,13 +228,90 @@ async fn a_removal_between_the_list_and_the_acknowledgement_stays_pending() {
     .await;
 }
 
+/// The kind and the count of each line of `contact`, in the order of the list.
+async fn lines(handle: &Handle, contact: &Contact) -> Vec<(ContactDeviceChangeKind, u32)> {
+    let changes = handle.contact_device_changes(contact.id()).await.unwrap();
+    changes
+        .iter()
+        .map(|change| (change.kind(), change.count()))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_added_devices_are_a_line_of_their_own_after_the_removed_ones() {
+    within(async {
+        let contact = Contact::new();
+        let home = contact.home(Changed {
+            revoked: 2,
+            added: 1,
+        });
+        let (handle, script) = running(&home).await;
+
+        let mut changes = handle.contact_device_changes(contact.id()).await.unwrap();
+
+        assert_eq!(
+            lines(&handle, &contact).await,
+            [
+                (ContactDeviceChangeKind::Removed, 2),
+                (ContactDeviceChangeKind::Added, 1)
+            ]
+        );
+        let added = changes.pop().unwrap();
+        assert!(added.last_seen().is_some());
+        handle
+            .acknowledge_contact_device_change(added)
+            .await
+            .unwrap();
+        assert_eq!(
+            lines(&handle, &contact).await,
+            [(ContactDeviceChangeKind::Removed, 2)],
+            "the other kind stays"
+        );
+        assert_eq!(connections(&script), [0, 0, 0], "no node was asked");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_addition_between_the_list_and_the_acknowledgement_stays_and_each_commit_wakes() {
+    within(async {
+        let contact = Contact::new();
+        let home = contact.home(adding(1));
+        let (handle, script) = running(&home).await;
+        let mut wake = handle.contact_device_notice_wake();
+        assert!(wake.next().await.is_some(), "born ready");
+        let line = handle
+            .contact_device_changes(contact.id())
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(line.kind(), ContactDeviceChangeKind::Added);
+        contact.fetched(&handle, &script, 3, adding(2)).await;
+        assert!(wake.next().await.is_some(), "the addition woke the app");
+        assert_eq!(counts(&handle, &contact).await, [2]);
+
+        handle
+            .acknowledge_contact_device_change(line)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            lines(&handle, &contact).await,
+            [(ContactDeviceChangeKind::Added, 1)],
+            "the user saw one"
+        );
+        assert!(wake.next().await.is_some(), "another view lists again");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_line_of_another_handle_is_refused_before_any_read() {
     within(async {
         let contact = Contact::new();
-        let first_home = contact.home(1);
+        let first_home = contact.home(revoking(1));
         let (first, _) = running(&first_home).await;
-        let home = contact.home(1);
+        let home = contact.home(revoking(1));
         let (second, _) = running(&home).await;
         let own = second
             .contact_device_changes(contact.id())
@@ -250,7 +344,7 @@ async fn a_line_of_another_handle_is_refused_before_any_read() {
 async fn a_record_that_does_not_decode_is_an_error_and_never_an_empty_list() {
     within(async {
         let contact = Contact::new();
-        let home = contact.home(1);
+        let home = contact.home(revoking(1));
         let opener = home.opener();
         let (id, account) = (contact.id(), contact.peer.account_id());
         // The open refuses such a record, so it is damaged after the open and before the first
@@ -287,15 +381,15 @@ async fn a_record_that_does_not_decode_is_an_error_and_never_an_empty_list() {
 async fn the_wake_fires_after_a_commit_that_raised_a_notice_and_after_an_acknowledgement() {
     within(async {
         let contact = Contact::new();
-        let home = contact.home(0);
+        let home = contact.home(revoking(0));
         let (handle, script) = running(&home).await;
         let mut wake = handle.contact_device_notice_wake();
         assert!(wake.next().await.is_some(), "a new wake is ready at once");
         // Control: a commit that raises nothing does not wake.
-        contact.fetched(&handle, &script, 3, 0).await;
+        contact.fetched(&handle, &script, 3, revoking(0)).await;
         assert!(is_quiet(&mut wake).await);
 
-        contact.fetched(&handle, &script, 4, 2).await;
+        contact.fetched(&handle, &script, 4, revoking(2)).await;
 
         assert!(wake.next().await.is_some(), "the removal woke the app");
         assert!(is_quiet(&mut wake).await, "one commit is one wake");
@@ -319,12 +413,12 @@ async fn the_wake_fires_after_a_commit_that_raised_a_notice_and_after_an_acknowl
 async fn a_change_of_the_contacts_does_not_wake_the_list_of_the_own_devices() {
     within(async {
         let contact = Contact::new();
-        let home = contact.home(0);
+        let home = contact.home(revoking(0));
         let (handle, script) = running(&home).await;
         let mut own = handle.own_device_notice_wake();
         assert!(own.next().await.is_some(), "born ready");
 
-        contact.fetched(&handle, &script, 3, 1).await;
+        contact.fetched(&handle, &script, 3, revoking(1)).await;
 
         assert_eq!(counts(&handle, &contact).await, [1], "premise");
         tokio::select! {

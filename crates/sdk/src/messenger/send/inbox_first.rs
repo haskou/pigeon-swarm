@@ -63,15 +63,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(contact) = self.profile.contact_crypto(peer)? else {
             return Ok(false);
         };
-        let settings = self.profile.outbox_settings();
         let now = self.profile.outbox_now()?;
         for device in contact.active_holders() {
             let address = SessionRecordAddress::of(&device)?;
-            let awaiting = self.profile.awaiting_copies(&address)?;
-            if awaiting
-                .iter()
-                .any(|copy| settings.is_reseal_due(copy.sent_at(), now))
-            {
+            if self.profile.holds_due_copy(&address, now)? {
                 return Ok(true);
             }
         }

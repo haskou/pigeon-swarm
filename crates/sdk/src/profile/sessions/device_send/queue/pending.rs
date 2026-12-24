@@ -21,7 +21,6 @@ use pigeon_store::{
     error::{ContactError, StoreError},
     history,
     outbox::{self, PendingCopy},
-    own_device_notices,
 };
 
 use super::{EnqueueError, SentRow, refusal_of};
@@ -135,8 +134,7 @@ impl Profile {
         let committed = self.commit_on_unchanged_contact(basis, |transaction| {
             // The removal may have been stored since the send began, and its drop is over: a text
             // kept now would wait for ever.
-            removed = own_device_notices::load_raw_observation_in(transaction, self.account_id())?
-                .is_some_and(|observed| observed.is_revoked(&own_key));
+            removed = self.own_device_is_removed_in(transaction, &own_key)?;
             if removed {
                 return Ok(());
             }

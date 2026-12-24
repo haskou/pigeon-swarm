@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removed devices of a contact that the user has not seen: the lines `receive` prints about
-//! the account that sent the message, and `contact-devices`, which prints the lines of one account
-//! and ends one when the user gives its kind and its printed number. Printing ends nothing.
+//! The removed and the added devices of a contact that the user has not seen: the lines `receive`
+//! prints about the account that sent the message, and `contact-devices`, which prints the lines of
+//! one account and ends one when the user gives its kind and its printed number. Printing ends
+//! nothing.
 //!
 //! `contact-devices` is local: no node is asked and nothing is sent.
 
@@ -13,12 +14,12 @@ use pigeon_sdk::{
 };
 
 use super::CommandError;
-use crate::args::{ContactDevicesArgs, GOT_IT_REMOVED, SeenChange};
+use crate::args::{ContactDevicesArgs, GOT_IT_ADDED, GOT_IT_REMOVED, SeenChange};
 
 /// The line `receive` writes when the changes of the sender could not be read: silence would say
 /// that there is none.
 const UNREADABLE_WARNING: &str = "warning: the changes of the devices of this account could not \
-     be read, so whether one was removed is not known";
+     be read, so whether one was added or removed is not known";
 
 /// `contact-devices`: the lines about the contact `--account`, or, with `--got-it` and `--count`,
 /// the end of the line of that kind. The account is looked up in the profile, never believed.
@@ -65,7 +66,10 @@ fn end_line(
     }
     profile.acknowledge_contact_device_change(change)?;
     tracing::info!("contact device change seen");
-    Ok(vec![format!("seen: {}", counted(stored))])
+    Ok(word(seen.kind)
+        .map(|word| format!("seen: {}", counted(word, stored)))
+        .into_iter()
+        .collect())
 }
 
 /// The lines about `account` that `receive` prints beside a message of it, or the one that says
@@ -97,26 +101,39 @@ fn lines(account: &AccountId, changes: &[ContactDeviceChange]) -> Vec<String> {
     let account = pigeon_sdk::lowercase_hex(account.as_bytes());
     changes
         .iter()
-        .filter(|change| change.kind() == ContactDeviceChangeKind::Removed)
-        .map(|change| removed_line(&account, change.count()))
+        .filter_map(|change| {
+            let word = word(change.kind());
+            if word.is_none() {
+                tracing::warn!("the profile listed a device change this build cannot show");
+            }
+            Some(line(&account, word?, change.count()))
+        })
         .collect()
 }
 
-/// The line for `count` removed devices of the account written as `account`.
-fn removed_line(account: &str, count: u32) -> String {
+/// What `--got-it` and the lines call `kind`, or none for a kind this build does not know.
+const fn word(kind: ContactDeviceChangeKind) -> Option<&'static str> {
+    match kind {
+        ContactDeviceChangeKind::Removed => Some(GOT_IT_REMOVED),
+        ContactDeviceChangeKind::Added => Some(GOT_IT_ADDED),
+        _ => None,
+    }
+}
+
+/// The line for `count` devices of the account written as `account`, of the kind `word`.
+fn line(account: &str, word: &str, count: u32) -> String {
     format!(
         "contact-device notice: account {account}: {}. To mark it as seen: pigeon-cli \
-         contact-devices --profile <PROFILE> --account {account} --got-it {GOT_IT_REMOVED} \
-         --count {count}",
-        counted(count)
+         contact-devices --profile <PROFILE> --account {account} --got-it {word} --count {count}",
+        counted(word, count)
     )
 }
 
-/// How many devices were removed, in words.
-fn counted(count: u32) -> String {
+/// How many devices of the kind `word`.
+fn counted(word: &str, count: u32) -> String {
     match count {
-        1 => "1 device removed".to_owned(),
-        count => format!("{count} devices removed"),
+        1 => format!("1 device {word}"),
+        count => format!("{count} devices {word}"),
     }
 }
 

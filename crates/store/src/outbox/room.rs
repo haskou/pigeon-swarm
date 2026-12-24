@@ -8,25 +8,31 @@
 //! names of the copies awaiting their acknowledgement, and for an
 //! acknowledgement copy the queued and pending names against half the total cap (ADR 0021
 //! section 2.6.2). A pending text holds the place of the copy it becomes, so it counts as one.
-//! The bytes are a sum of stored value lengths over the queued and the pending range,
+//! An unsent text counts as one against the per-account and the total cap, for every later store,
+//! copy and keep, but never against the per-device cap, for it has no device yet, and never in the
+//! acknowledgement share. Unsent texts alone take at most half of each cap they count in, because
+//! nothing ends them by age.
+//! The bytes are a sum of stored value lengths over the queued, the pending and the unsent range,
 //! asked of the backend inside the commit transaction, so two opens of one
 //! profile cannot drift past the cap.
 
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{SessionRecordAddress, StoredAddressKey};
 
-use super::names::{NameRange, PENDING_PREFIX, QUEUED_PREFIX};
+use super::names::{NameRange, PENDING_PREFIX, QUEUED_PREFIX, UNSENT_PREFIX};
 use crate::error::{OutboxError, StoreError};
 
 /// Refuses when one more copy for `address` would pass the per-device, the
 /// per-account or the total cap, in that order. `queued_names` is every name
-/// of the queued range and of the pending range.
+/// of the queued range and of the pending range, `unsent_names` every name of the unsent range.
 ///
 /// # Errors
 /// [`OutboxError::OutboxFull`]; [`OutboxError::AddressInvalid`] for an address
 /// that is not canonical.
 pub(super) fn check_counts(
     queued_names: &[String],
+    unsent_names: &[String],
     address: &SessionRecordAddress,
     settings: &OutboxSettings,
 ) -> Result<(), StoreError> {
@@ -35,26 +41,68 @@ pub(super) fn check_counts(
         NameRange::queued_address(address).first,
         NameRange::pending_address(address).first,
     ];
-    let account_prefixes = [
-        format!("{QUEUED_PREFIX}{}.", key.account_part()),
-        format!("{PENDING_PREFIX}{}.", key.account_part()),
-    ];
-    let under = |prefixes: &[String; 2]| {
-        queued_names
-            .iter()
-            .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
-            .count()
-    };
-    if under(&device_prefixes) >= settings.per_device() as usize {
+    if under(queued_names, &device_prefixes) >= settings.per_device() as usize {
         return Err(OutboxError::OutboxFull(CapKind::Device).into());
     }
-    if under(&account_prefixes) >= settings.per_account() as usize {
+    let account = key.account_part();
+    let of_account = copies_of(queued_names, account) + unsent_of(unsent_names, account);
+    if of_account >= settings.per_account() as usize {
         return Err(OutboxError::OutboxFull(CapKind::Account).into());
     }
-    if queued_names.len() >= settings.total() as usize {
+    if queued_names.len() + unsent_names.len() >= settings.total() as usize {
         return Err(OutboxError::OutboxFull(CapKind::Total).into());
     }
     Ok(())
+}
+
+/// Refuses when one more unsent text of `account` would pass the per-account or the total cap,
+/// alone (the half that unsent texts may take) or together with the copies, in that order.
+/// `queued_names` and `unsent_names` are those of [`check_counts`].
+///
+/// # Errors
+/// [`OutboxError::OutboxFull`] with [`CapKind::Account`] or [`CapKind::Total`].
+pub(super) fn check_unsent_counts(
+    queued_names: &[String],
+    unsent_names: &[String],
+    account: &AccountId,
+    settings: &OutboxSettings,
+) -> Result<(), StoreError> {
+    let account = StoredAddressKey::account_part_of(account);
+    let unsent_of_account = unsent_of(unsent_names, &account);
+    let of_account = unsent_of_account + copies_of(queued_names, &account);
+    if unsent_of_account >= settings.unsent_per_account() as usize
+        || of_account >= settings.per_account() as usize
+    {
+        return Err(OutboxError::OutboxFull(CapKind::Account).into());
+    }
+    let total = unsent_names.len() + queued_names.len();
+    if unsent_names.len() >= settings.unsent_total() as usize || total >= settings.total() as usize
+    {
+        return Err(OutboxError::OutboxFull(CapKind::Total).into());
+    }
+    Ok(())
+}
+
+/// How many of `names` start with one of `prefixes`.
+fn under(names: &[String], prefixes: &[String]) -> usize {
+    names
+        .iter()
+        .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+        .count()
+}
+
+/// How many queued copies and pending texts of `queued_names` go to the account of
+/// `account_part`.
+fn copies_of(queued_names: &[String], account_part: &str) -> usize {
+    under(
+        queued_names,
+        &[QUEUED_PREFIX, PENDING_PREFIX].map(|prefix| format!("{prefix}{account_part}.")),
+    )
+}
+
+/// How many unsent texts of `unsent_names` go to the account of `account_part`.
+fn unsent_of(unsent_names: &[String], account_part: &str) -> usize {
+    under(unsent_names, &[format!("{UNSENT_PREFIX}{account_part}.")])
 }
 
 /// Refuses a new message copy for `address` while the copies awaiting their
@@ -101,18 +149,35 @@ pub(super) fn check_acknowledgement_share(
     Ok(())
 }
 
-/// Refuses when `queued_bytes`, the stored lengths already queued or pending, plus the
+/// Refuses when `counted_bytes`, the stored lengths already queued, pending or unsent, plus the
 /// `incoming` value would pass the byte cap.
 ///
 /// # Errors
 /// [`OutboxError::OutboxFull`] with [`CapKind::Bytes`].
 pub(super) fn check_bytes(
-    queued_bytes: u64,
+    counted_bytes: u64,
     incoming: usize,
     settings: &OutboxSettings,
 ) -> Result<(), StoreError> {
-    let after = queued_bytes.saturating_add(incoming as u64);
-    if after > settings.bytes() {
+    within(counted_bytes, incoming, settings.bytes())
+}
+
+/// Refuses when `unsent_bytes`, the stored lengths of the unsent texts, plus the `incoming` value
+/// would pass the half of the byte cap that unsent texts may take.
+///
+/// # Errors
+/// [`OutboxError::OutboxFull`] with [`CapKind::Bytes`].
+pub(super) fn check_unsent_bytes(
+    unsent_bytes: u64,
+    incoming: usize,
+    settings: &OutboxSettings,
+) -> Result<(), StoreError> {
+    within(unsent_bytes, incoming, settings.unsent_bytes())
+}
+
+/// Refuses when `incoming` more bytes beside `held` would pass `cap`.
+fn within(held: u64, incoming: usize, cap: u64) -> Result<(), StoreError> {
+    if held.saturating_add(incoming as u64) > cap {
         Err(OutboxError::OutboxFull(CapKind::Bytes).into())
     } else {
         Ok(())

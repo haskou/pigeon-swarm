@@ -221,11 +221,11 @@ impl DeliveryState {
 pub enum OutboxCap {
     /// Copies queued for one device.
     Device,
-    /// Copies queued for one account.
+    /// Queued copies, pending texts and unsent texts of one account.
     Account,
-    /// Copies queued in total.
+    /// Queued copies, pending texts and unsent texts in total.
     Total,
-    /// Bytes queued in total.
+    /// Stored bytes of the queued copies, pending texts and unsent texts in total.
     Bytes,
     /// Texts of one account sent and awaiting their acknowledgement.
     AwaitingAccount,

@@ -112,8 +112,8 @@ pub(super) fn recover() -> Command {
                 .help(
                     "Give up the profile that an earlier recovery left at `--profile`: revoke \
                      this device's key and remove the profile. A profile whose publication is \
-                     stuck beyond the re-sign window is shown first and given up only with \
-                     `--accept-data-loss`",
+                     stuck beyond the re-sign window, or whose device was removed from the \
+                     account, is shown first and removed only with `--accept-data-loss`",
                 )
                 .action(ArgAction::SetTrue)
                 // `requires` on the accept flag is satisfied by the default `false`
@@ -126,8 +126,10 @@ pub(super) fn recover() -> Command {
             Arg::new(id::ACCEPT_DATA_LOSS)
                 .long("accept-data-loss")
                 .help(
-                    "With `--give-up`: accept that the profile shown is removed with what it \
-                     holds, and give it up",
+                    "Only with `--give-up`: accept that the profile that was shown (its \
+                     publication is stuck beyond the re-sign window, or its device was removed \
+                     from the account) is removed with the data it holds. Without it the command \
+                     prints what would be removed and stops with nothing signed or sent",
                 )
                 .action(ArgAction::SetTrue),
         )

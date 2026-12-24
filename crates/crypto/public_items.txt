@@ -1404,6 +1404,7 @@ fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
 fn seed::SeedGroups::indexes(self)->impl Iterator<Item=usize>
 fn seed::paper_check::check_paper_seed(typed:Zeroizing<String>,account:&AccountId)->Result<PaperCheck,SeedError>
+fn session::Session::current_base_key(&self)->Result<[u8;BASE_KEY_BYTES],CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>

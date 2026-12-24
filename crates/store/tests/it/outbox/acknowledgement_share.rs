@@ -11,7 +11,7 @@ use pigeon_core::outbox::state::Admission;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
-use pigeon_store::outbox::{QueuedCopy, Route, check_room, reseal_in};
+use pigeon_store::outbox::{QueuedCopy, Route, SealedBlob, check_room, reseal_in};
 
 use super::support::{
     NOW, SEED_A, SEED_B, SEED_C, address, awaiting_first, copy, enqueue, enqueue_admitted, id, key,
@@ -58,7 +58,7 @@ fn text(copy_id: MessageId) -> QueuedCopy {
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 0 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }

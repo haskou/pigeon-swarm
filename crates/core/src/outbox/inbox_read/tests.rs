@@ -29,7 +29,10 @@ fn waits(
     waits_for_inbox(
         &OutboxSettings::default(),
         verdict,
-        SENT_AT,
+        AckWait {
+            sent_at: SENT_AT,
+            due_at: DUE_AT,
+        },
         now,
         &OwnMailboxes {
             looked,
@@ -103,6 +106,30 @@ fn a_read_before_due_after_now_or_older_than_the_longest_delay_is_no_proof() {
             waits(ResealVerdict::Reseal, now, Some(EMPTY), &[Some(began)]),
             !proof,
             "{what}"
+        );
+    }
+}
+
+#[test]
+fn the_read_must_begin_at_the_stored_due_time_whatever_the_setting_says() {
+    let late = AckWait {
+        sent_at: SENT_AT,
+        due_at: DUE_AT + 60,
+    };
+    for (began, proof) in [(DUE_AT, false), (DUE_AT + 59, false), (DUE_AT + 60, true)] {
+        assert_eq!(
+            waits_for_inbox(
+                &OutboxSettings::default(),
+                ResealVerdict::GiveUp,
+                late,
+                DUE_AT + 60,
+                &OwnMailboxes {
+                    looked: Some(EMPTY),
+                    others: vec![Some(began)],
+                },
+            ),
+            !proof,
+            "{began}"
         );
     }
 }

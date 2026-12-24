@@ -307,15 +307,18 @@ fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractEr
 /// other is a miss of the definition.
 fn contact_devices(matches: &mut ArgMatches) -> Result<ContactDevicesArgs, ExtractError> {
     let count = optional::<u32>(matches, id::COUNT)?;
-    let got_it = match (optional::<String>(matches, id::GOT_IT)?.as_deref(), count) {
+    let kind = match optional::<String>(matches, id::GOT_IT)?.as_deref() {
+        None => None,
+        Some(definition::GOT_IT_REMOVED) => Some(ContactDeviceChangeKind::Removed),
+        Some(definition::GOT_IT_ADDED) => Some(ContactDeviceChangeKind::Added),
+        // The value parser admits the words above and no other.
+        Some(_) => return Err(ExtractError::Missing(id::GOT_IT)),
+    };
+    let got_it = match (kind, count) {
         (None, None) => None,
-        (Some(definition::GOT_IT_REMOVED), Some(count)) => Some(SeenChange {
-            kind: ContactDeviceChangeKind::Removed,
-            count,
-        }),
-        (_, None) => return Err(ExtractError::Missing(id::COUNT)),
-        // The value parser admits the word above and no other.
-        (_, Some(_)) => return Err(ExtractError::Missing(id::GOT_IT)),
+        (Some(kind), Some(count)) => Some(SeenChange { kind, count }),
+        (Some(_), None) => return Err(ExtractError::Missing(id::COUNT)),
+        (None, Some(_)) => return Err(ExtractError::Missing(id::GOT_IT)),
     };
     Ok(ContactDevicesArgs {
         profile: profile(matches)?,

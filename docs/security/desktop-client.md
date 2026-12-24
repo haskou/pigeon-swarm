@@ -1629,7 +1629,8 @@ and in `apps/client/tests/sdk_backend.rs`
 34. **The own-list re-check runs for the whole unlocked life.** Right after unlock the client calls
     `Handle::start_own_list_recheck` once, with every network it uses and with `RecheckSettings`, and never stops it:
     the close at a lock or at a quit ends it (rule 30). The first check of each network runs at that start, and a
-    message, an acceptance or a resend waits for it, 10 seconds at most from its start. After it the
+    message, an acceptance, a resend, a publication, withdrawal or rename of the username, a renewal of it that is
+    due, and a publication of the own profile wait for it, 10 seconds at most from its start. After it the
     default interval is uniform between 15 and 45 minutes for each network, and the floor is 5 minutes ([ADR 0027 section 8, O1](../adr/0027-own-device-list-change-notice.md#8-open-points);
     `crates/sdk/src/own_recheck.rs`). Nothing runs while the profile is locked, nor on a
     removed device (rule 23b).
@@ -2138,7 +2139,8 @@ Every screen of the client meets all of these:
     or the deletion (`replaced` in `src/backend/chat/requests.rs`). An answer that comes late, or after a lock, claims
     nothing: the lists are read again from the store. A message that arrives during a read of the list never drops
     the answer of that read, so messages from outside cannot keep the list away. "All requests deleted" is not said
-    while a request is left or cannot be read.
+    while a request is left or cannot be read. A lock or a quit while "Delete all" runs can take it back: then
+    nothing was deleted, and the list shows every request after the next unlock.
     The comparison of the number names the sender nowhere. Its note says where they find the number in their app, and
     that the place is there once they added the user or accepted a request; it shows the user's own name.
     With no open inbox (rule 35c) the stored requests show, and comparing a number and deleting work, because they ask

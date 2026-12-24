@@ -196,8 +196,8 @@ pub struct Profile {
     admission_in_flight: Arc<tokio::sync::Mutex<()>>,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
-    /// The number and the wake of the notices of removed contact devices (ADR 0011 section 2.6,
-    /// point 6.6).
+    /// The number and the wake of the notices about the devices of the contacts (ADR 0011 section
+    /// 2.6, point 6.6).
     contact_device_notices: ContactDeviceNotices,
     /// Tells the owned handle which contact may have another name to show.
     name_changes: NameChanges,
@@ -333,6 +333,7 @@ pub(crate) mod test_mailboxes;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transaction;
+mod unsent;
 pub mod username;
 mod vault;
 mod wall_clock;

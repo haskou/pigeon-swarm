@@ -28,7 +28,7 @@ use crate::{
         wire::{Slot, Wire},
     },
     mailbox_vault::MailboxVault as _,
-    messenger::AddedContact,
+    messenger::{AddedContact, Messenger},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{
         Profile,
@@ -79,16 +79,28 @@ impl Wish {
     }
 }
 
-/// What one username operation works with: the profile, the username configuration the handle
-/// was spawned with, and the way to the directory node of its roles.
-struct UsernameCall<'a, C> {
+/// What one username operation works with: the profile, the messenger that knows the first check of
+/// the own list, the username configuration the handle was spawned with, and the way to the
+/// directory node of its roles.
+struct UsernameCall<'a, C: NodeConnector + DirectoryConnector> {
     profile: &'a Profile,
+    messenger: &'a Messenger<'a, C>,
     usernames: &'a UsernameConfig,
     connector: &'a C,
     roles: NodeRoles,
 }
 
-impl<C: DirectoryConnector> UsernameCall<'_, C> {
+impl<C: NodeConnector + DirectoryConnector> UsernameCall<'_, C> {
+    /// Waits for the first check of the own list in `network` and asks again whether this device
+    /// was removed, so a removal that the check finds refuses this command before it signs or dials.
+    async fn still_in_the_account(&self, network: &NetworkId) -> Result<(), HandleError> {
+        self.messenger
+            .first_own_check_over(network.as_proto())
+            .await;
+        let _ = self.profile.refuse_when_removed()?;
+        Ok(())
+    }
+
     /// The directory of the node the roles name for class N.
     async fn directory(
         &self,
@@ -186,6 +198,7 @@ where
     {
         let operation = call(UsernameCall {
             profile: self.profile,
+            messenger: self.messenger,
             usernames: &self.usernames,
             connector: &self.connector,
             roles,
@@ -196,7 +209,9 @@ where
 
     /// Makes `network` hold what `wish` asks: [`Profile::publish_username`]. A removed device
     /// signs and sends nothing, and no node is dialled; a withdrawal of a network with no
-    /// username, and a rename with no published name, dial none either. What the wish takes back
+    /// username, and a rename with no published name, wait for nothing and dial none either. Any
+    /// other wish waits for the first check of the own list, and a removal found by it or stored
+    /// later stops the command before the next record is signed or sent. What the wish takes back
     /// is signed and kept before the dial ([`Profile::keep_withdrawal`]), so it holds when no node
     /// answers. Any other refusal of the library (a reserved name, a rename too soon) or an
     /// unchanged choice comes after the dial.
@@ -216,6 +231,7 @@ where
             let Some(wanted) = wish.wanted(call.profile, &network)? else {
                 return Ok(UsernameOutcome::Unchanged);
             };
+            call.still_in_the_account(&network).await?;
             let account = call
                 .profile
                 .device_account()
@@ -244,7 +260,9 @@ where
 
     /// Renews the username of `network` when it is due: [`Profile::renew_username_if_due`]. A
     /// removed device signs and sends nothing, and when no step is kept and no renewal is due
-    /// (or no name is published) no node is dialled.
+    /// (or no name is published) the call waits for nothing and dials no node. One that has
+    /// something to send waits for the first check of the own list, and a removal found by it or
+    /// stored later stops it before the next record is signed or sent.
     ///
     /// [`Profile::renew_username_if_due`]: crate::Profile::renew_username_if_due
     pub(super) async fn renew_username(
@@ -263,6 +281,7 @@ where
             {
                 return Ok(UsernameOutcome::Unchanged);
             }
+            call.still_in_the_account(&network).await?;
             let account = call
                 .profile
                 .device_account()
@@ -294,11 +313,13 @@ where
 
     /// The store record of `network` as a view, with the rename time that
     /// [`Profile::publish_username`] enforces ([`Profile::rename_available_at`]) and the time
-    /// from which the name is renewed ([`Profile::renewal_due_at`]).
+    /// from which the name is renewed ([`Profile::renewal_due_at`]). A removed device is told so: a
+    /// step that its removal stopped would read as one that still goes on.
     pub(in crate::handle) fn read_username_status(
         &self,
         network: &NetworkId,
     ) -> Result<Option<UsernameStatus>, HandleError> {
+        let _ = self.profile.refuse_when_removed()?;
         let Some(own) = self
             .profile
             .own_username(network.as_proto())

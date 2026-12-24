@@ -35,7 +35,7 @@ pub use self::accept::{move_texts_in, room};
 pub use self::codec::{HEAD_LEN, RequestHead};
 pub use self::evict::evict_in;
 pub use self::listing::{REQUEST_PAGE_ROWS, RequestPage, RequestRow, open_accounts_in, page_in};
-pub use self::remove::{DeletedRequests, delete_all_in, delete_in};
+pub use self::remove::{DeleteAllError, DeletedRequests, delete_all_in, delete_in};
 #[cfg(any(test, feature = "test-support"))]
 pub use self::setting::plant_stranger_setting_for_a_test;
 pub use self::setting::{

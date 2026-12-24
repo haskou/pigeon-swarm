@@ -127,6 +127,9 @@ impl Profile {
     /// step, all of the one version. Returns the kept record. A name that is
     /// new starts the rename clock here, so an answer lost on the wire still
     /// counts; a refusal gives the time back ([`Profile::fold_answer`]).
+    ///
+    /// The one function that signs a username record: it asks first whether this
+    /// device was removed from the account, and a removed one signs nothing.
     pub(super) fn keep_step(
         &self,
         account: &Account,
@@ -136,6 +139,9 @@ impl Profile {
         now: u64,
         rules: &HandleEntryRules,
     ) -> Result<OwnHandle, UsernameError> {
+        let _ = self
+            .refuse_sending_when_removed()
+            .map_err(UsernameError::NotPermitted)?;
         let version = own
             .map_or(0, OwnHandle::last_version)
             .checked_add(1)
@@ -185,7 +191,8 @@ impl Profile {
     /// for that key, and writes what each answer comes to into the store at
     /// once ([`Profile::fold_answer`]). A withdrawal whose entry the node still
     /// serves stops here and stays kept, as signed; so does any step whose
-    /// request fails.
+    /// request fails, and any step under way when this device is removed from
+    /// the account: each record takes a permit of its own right before it goes.
     pub(super) async fn send_pending<N: UsernameNode>(
         &self,
         account: &Account,
@@ -202,7 +209,12 @@ impl Profile {
             };
             let name = held.current().map(HeldName::name).ok_or_else(malformed)?;
             let key = index_key(account, name, kind)?;
-            let outcome = node.publish_handle(kind, network, key, record).await?;
+            let permit = self
+                .refuse_sending_when_removed()
+                .map_err(UsernameError::NotPermitted)?;
+            let outcome = node
+                .publish_handle(kind, network, key, record, permit)
+                .await?;
             let answer = if outcome.is_held() {
                 Answer::Held
             } else if pending.kind() == HandleKind::Withdrawal

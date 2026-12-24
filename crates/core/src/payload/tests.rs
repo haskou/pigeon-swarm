@@ -5,16 +5,25 @@
 
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
+    session::binding::SessionBinding,
     write_grant::{GrantNode, MAX_WRITE_GRANT_LEN, WriteGrant, WriteGrantError},
 };
 use pigeon_proto::{
-    identity_records::NetworkId,
+    identity_records::{MAX_RECORD_BYTES, NetworkId},
     mailbox_id::MailboxId,
-    payload_envelope::{MAX_TEXT_BYTES, MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError},
+    payload_envelope::{
+        ENTRY_HEADER_BYTES, MAX_TEXT_BYTES, MAX_TEXT_ENVELOPE_BYTES, MAX_WRITE_GRANT_BODY_BYTES,
+        PayloadEnvelopeError,
+    },
 };
 
 use super::{OpenedPayload, OutgoingPayload, PayloadOrigin, SizeClass};
-use crate::{error::CoreError, outbox::MessageId, padding};
+use crate::{
+    error::CoreError,
+    frame::{self, FrameLayout},
+    outbox::MessageId,
+    padding,
+};
 
 /// A grant record as `pigeon_crypto::write_grant` lays it out, for the network
 /// `public`, mailbox `mailbox` and registration version 3.
@@ -249,7 +258,7 @@ fn a_text_over_the_text_room_is_refused_before_anything_is_written() {
         OutgoingPayload::text(&largest, &ID, SENT_MS)
             .envelope_length()
             .unwrap(),
-        pigeon_proto::payload_envelope::MAX_ENVELOPE_BYTES
+        MAX_TEXT_ENVELOPE_BYTES - ENTRY_HEADER_BYTES - MAX_WRITE_GRANT_BODY_BYTES
     );
     assert!(matches!(
         OutgoingPayload::text(&one_more, &ID, SENT_MS).envelope_length(),
@@ -263,6 +272,56 @@ fn a_text_over_the_text_room_is_refused_before_anything_is_written() {
             PayloadEnvelopeError::TextTooLarge
         ))
     ));
+}
+
+/// The largest first message a sender may have to write: both records at their cap, which no real
+/// record reaches, so they are filler here.
+#[test]
+fn a_first_message_frame_with_both_records_at_their_cap_carries_the_longest_text_and_grant() {
+    let (doc, list) = (vec![1; MAX_RECORD_BYTES], vec![2; MAX_RECORD_BYTES]);
+    let binding = SessionBinding::from_bytes(&[0x42; 64]).unwrap();
+    let text = vec![b'x'; MAX_TEXT_BYTES];
+    let grant = WriteGrant::new(
+        NetworkId::new(vec![b'n'; 255]).unwrap(),
+        MailboxId::new([7; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+        GrantNode::new(&[b'a'; 255]).unwrap(),
+    );
+    let outgoing = OutgoingPayload::text(&text, &ID, SENT_MS).with_grant(&grant);
+    assert_eq!(outgoing.envelope_length().unwrap(), MAX_TEXT_ENVELOPE_BYTES);
+    assert!(
+        outgoing
+            .session_start_plaintext(&binding, &doc, &list)
+            .is_ok()
+    );
+
+    let mut text_body = vec![0x01];
+    text_body.extend_from_slice(&text);
+    let mut record = vec![1, 255];
+    record.extend_from_slice(&[b'n'; 255]);
+    record.extend_from_slice(&[7; 32]);
+    record.extend_from_slice(&[0x5a; 32]);
+    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.push(255);
+    record.extend_from_slice(&[b'a'; 255]);
+    let payload = envelope(&[
+        (0x01, &text_body),
+        (0x0C, &record),
+        (0x0E, ID_BODY),
+        (0x10, TIME_BODY),
+    ]);
+    assert_eq!(payload.len(), MAX_TEXT_ENVELOPE_BYTES);
+    let frame = frame::encode(&binding, &doc, &list, &payload).unwrap();
+    let padded = padding::pad_session_start(&frame).unwrap();
+
+    let read_back = padding::unpad_session_start(&padded).unwrap();
+    let layout = FrameLayout::locate(read_back).unwrap();
+    assert_eq!(layout.identity_doc(read_back), doc.as_slice());
+    assert_eq!(layout.device_list(read_back), list.as_slice());
+    let opened = read(layout.payload(read_back)).unwrap();
+    assert_eq!(opened.text(), Some(text.as_slice()));
+    assert!(opened.carries_grant());
 }
 
 #[test]

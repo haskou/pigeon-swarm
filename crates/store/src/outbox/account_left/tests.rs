@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What an account still holds, read from the rows: the queued copies and the kept texts for each
-//! address, the copies awaiting their acknowledgement with their sent time, and nothing of a
+//! address, the copies awaiting their acknowledgement with their sent and due time, and nothing of a
 //! finished copy, another account or a row that is not canonical.
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::outbox::state::{Admission, Trigger};
+use pigeon_core::outbox::timing::AckWait;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::mothers;
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -13,7 +14,9 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use super::{AccountLeft, AddressCopies, AwaitingCopyRow, left_of_account};
 use crate::database::{Database, RawRecords};
 use crate::outbox::test_support::{Profile, account, address_of, id};
-use crate::outbox::{PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in};
+use crate::outbox::{
+    PendingCopy, QueuedCopy, Route, SealedBlob, enqueue_in, finish_in, keep_pending_in,
+};
 
 const NOW: u64 = 1_800_000_000;
 
@@ -23,7 +26,7 @@ fn queued_copy(byte: u8, attempt: Attempt) -> QueuedCopy {
         NOW,
         Route::Mailbox { network: vec![1] },
         attempt,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -147,7 +150,7 @@ fn a_kept_text_alone_makes_its_address_hold_a_copy_to_send() {
 }
 
 #[test]
-fn a_copy_a_node_took_is_awaiting_with_its_sent_time_and_is_no_copy_to_send() {
+fn a_copy_a_node_took_is_awaiting_with_its_sent_and_due_time_and_is_no_copy_to_send() {
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     take(&profile.database, &device, 1, NOW + 7);
@@ -156,8 +159,14 @@ fn a_copy_a_node_took_is_awaiting_with_its_sent_time_and_is_no_copy_to_send() {
     let left = left_of_account(&profile.database, &account()).unwrap();
 
     assert_eq!(left.to_send, Vec::<AddressCopies>::new());
-    let sent_at: Vec<u64> = left.awaiting.iter().map(|row| row.sent_at).collect();
-    assert_eq!(sent_at, [NOW + 7, NOW + 9]);
+    let waits: Vec<AckWait> = left.awaiting.iter().map(|row| row.wait).collect();
+    assert_eq!(
+        waits,
+        [7, 9].map(|after| AckWait {
+            sent_at: NOW + after,
+            due_at: NOW + after + 72 * 3600,
+        })
+    );
     assert!(
         left.awaiting
             .iter()

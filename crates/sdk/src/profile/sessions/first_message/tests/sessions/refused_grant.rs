@@ -14,7 +14,7 @@ use pigeon_core::{
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::outbox::{QueuedCopy, Route, enqueue_in};
+use pigeon_store::outbox::{QueuedCopy, Route, SealedBlob, enqueue_in};
 
 use super::{
     grants::{grant_only_through, may_grant},
@@ -347,7 +347,7 @@ fn plant_text_with_no_row(alice: &Party, bob: &Party, route: Route) -> CoreMessa
     let id = CoreMessageId::from_bytes([0xEE; 16]);
     let now = alice.profile.outbox_now().unwrap();
     let attempt = Attempt::First { history_index: 99 };
-    let copy = QueuedCopy::new(id, now, route, attempt, vec![1, 2, 3]).unwrap();
+    let copy = QueuedCopy::new(id, now, route, attempt, SealedBlob::for_tests(&[1, 2, 3])).unwrap();
     let settings = alice.profile.outbox_settings();
     alice
         .profile

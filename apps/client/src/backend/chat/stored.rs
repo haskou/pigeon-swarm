@@ -2,20 +2,27 @@
 //! The calls of the chat port that serve an account with no node: the person
 //! and whether message requests are stored. They read the profile only.
 
-use pigeon_sdk::MessageRequestPageSize;
+use pigeon_sdk::{HandleError, MessageRequestPageSize, error::SdkError};
 
 use super::super::connector;
 use super::calls::stored;
-use super::open::me;
-use super::session::SharedState;
+use super::open::person;
+use super::session::{LastRenewal, SharedState};
+use super::username;
 use crate::port::chat::{Me, StoredRequests};
 
-/// The port call `own_person`.
+/// The port call `own_person`. The library gives a removed device no username,
+/// so its person is shown without one; any other error gives no person.
 pub(super) async fn own_person(shared: &SharedState) -> Option<Me> {
     let handle = stored(shared)?;
     let own = shared.borrow().session.as_ref()?.own;
     let network = connector::public_network()?;
-    me(&handle, &network, own).await.ok()
+    let username = match username::read(&handle, &network, LastRenewal::KeysKept).await {
+        Ok(username) => username,
+        Err(HandleError::Sdk(SdkError::OwnDeviceRemoved)) => None,
+        Err(_) => return None,
+    };
+    person(&handle, own, username).await.ok()
 }
 
 /// The port call `stored_requests`. A list that cannot be read, or that leaves

@@ -8,6 +8,7 @@ use pigeon_core::history::settings::{HistorySettings, HistoryValues};
 use pigeon_core::message_requests::{REQUEST_TEXT_BYTES, RequestCap, admit};
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::device::DeviceId;
+use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
 use super::super::texts::HEADER_LEN;
 use super::fixtures::{NOW, Stranger, every_row_naming, plant_request};
@@ -24,8 +25,8 @@ use crate::test_fixture::Profile;
 
 const KEY: [u8; 32] = [7; 32];
 
-/// The most bytes of text that fit an empty request in one row.
-const LONGEST: usize = 65_536 - 1_024 - HEADER_LEN;
+/// The text that fills a request to its bound next to one of `MAX_TEXT_BYTES` bytes.
+const REST: usize = 65_536 - 2 * (1_024 + HEADER_LEN) - MAX_TEXT_BYTES;
 
 fn arrived(text: &[u8], device: u8, time_ms: u64) -> ArrivedText<'_> {
     ArrivedText {
@@ -268,11 +269,19 @@ fn a_text_that_fills_the_request_is_kept_and_one_byte_more_is_not() {
     let database = &profile.database;
     let (fits, over) = (requested(database, 1), requested(database, 2));
 
-    assert!(keep(database, &fits, &vec![b'a'; LONGEST]).unwrap());
-    assert!(!keep(database, &over, &vec![b'a'; LONGEST + 1]).unwrap());
+    let longest = vec![b'a'; MAX_TEXT_BYTES];
+    for stranger in [&fits, &over] {
+        assert!(keep(database, stranger, &longest).unwrap());
+    }
 
-    assert_eq!(read(database, &fits), (vec![vec![b'a'; LONGEST]], false));
-    assert_eq!(read(database, &over), (Vec::new(), true));
+    assert!(keep(database, &fits, &[b'b'; REST]).unwrap());
+    assert!(!keep(database, &over, &[b'b'; REST + 1]).unwrap());
+
+    assert_eq!(
+        read(database, &fits),
+        (vec![longest.clone(), vec![b'b'; REST]], false)
+    );
+    assert_eq!(read(database, &over), (vec![longest], true));
 }
 
 #[test]
@@ -368,7 +377,9 @@ fn the_delete_of_all_requests_takes_every_text_also_one_that_does_not_read_back(
         .unwrap();
 
     let deleted = database
-        .transaction(|transaction| delete_all_in(transaction, &OutboxSettings::default(), NOW))
+        .transaction(|transaction| {
+            delete_all_in(transaction, &OutboxSettings::default(), NOW, || false)
+        })
         .unwrap();
 
     assert_eq!((deleted.removed().len(), deleted.unreadable()), (2, 0));
@@ -498,7 +509,7 @@ fn smallest_history() -> HistorySettings {
 fn fill_conversation(database: &Database, stranger: &Stranger, left: u64) {
     let mut free = 1024 * 1024 - left;
     while free > 0 {
-        let row = if free > 200_000 { 100_000 } else { free };
+        let row = if free > 60_000 { 30_000 } else { free };
         let text = vec![b'x'; usize::try_from(row - ROW_OVERHEAD - history::value_len(0)).unwrap()];
         let filler = requested_text(&text);
         database

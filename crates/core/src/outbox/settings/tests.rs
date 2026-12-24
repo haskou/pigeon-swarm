@@ -41,6 +41,24 @@ fn the_acknowledgement_share_is_half_the_total_cap_rounded_down() {
 }
 
 #[test]
+fn unsent_texts_take_half_of_each_cap_they_count_in_rounded_down() {
+    let defaults = OutboxSettings::default();
+    assert_eq!(defaults.unsent_per_account(), 256);
+    assert_eq!(defaults.unsent_total(), 2048);
+    assert_eq!(defaults.unsent_bytes(), 16 * 1024 * 1024);
+
+    let odd = settings(|values| {
+        values.per_account = 513;
+        values.total = 4097;
+        values.bytes = 32 * 1024 * 1024 - 1;
+    })
+    .unwrap();
+    assert_eq!(odd.unsent_per_account(), 256);
+    assert_eq!(odd.unsent_total(), 2048);
+    assert_eq!(odd.unsent_bytes(), 16 * 1024 * 1024 - 1);
+}
+
+#[test]
 fn the_first_delay_is_between_5_seconds_and_10_minutes() {
     assert!(settings(|v| v.first_delay = Duration::from_secs(5)).is_ok());
     assert!(settings(|v| v.first_delay = Duration::from_mins(10)).is_ok());
@@ -157,9 +175,9 @@ fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
 fn the_byte_cap_is_between_sixteen_largest_copies_and_32_mib() {
-    assert!(settings(|v| v.bytes = 4_199_152).is_ok());
+    assert!(settings(|v| v.bytes = 4_199_680).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 4_199_151),
+        settings(|v| v.bytes = 4_199_679),
         out_of_range(OutboxValue::Bytes)
     );
     assert!(settings(|v| v.bytes = 32 * 1024 * 1024).is_ok());

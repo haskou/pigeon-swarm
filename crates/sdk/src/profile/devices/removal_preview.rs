@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the exit of a stuck publication would remove, counted from the profile
-//! and shown before the exit runs (ADR 0014 section 2.9 and section 8, row
-//! "Exit of a publication stuck beyond the re-sign window").
+//! What an exit of a recovery would remove, counted from the profile and shown
+//! before the exit runs: that of a stuck publication (ADR 0014 section 2.9) and
+//! that of a removed device (ADR 0025 section 9.9, recovery, point 6).
 //!
-//! The exit gives up a key and removes its profile
-//! ([`RecoveryCandidate::give_up_stuck_publication`](crate::recovery::RecoveryCandidate::give_up_stuck_publication)).
 //! A recovery does not rebuild this device's data, so the user confirms what
 //! goes: a [`RemovalPreview`] holds the account, the key and id, and one count
 //! per family a recovery does not rebuild (contacts, accepted correspondents,
 //! write grants, contacts with a session row, registered mailboxes). The
 //! session count is a lower bound (a session with a non-contact is not
 //! counted), never a silent zero. Only [`Profile::removal_preview`] makes one
-//! (probe `removal_preview_is_not_made_by_hand`). The exit refuses a preview of
+//! (probe `removal_preview_is_not_made_by_hand`). Both exits refuse a preview of
 //! another profile or key, or with counts below the profile's now. It has
 //! public data only and no `Serialize`.
 
@@ -47,11 +45,12 @@ impl HeldData {
     }
 }
 
-/// What giving up a stuck profile removes, for the user to confirm. It names
+/// What an exit of a recovery removes, for the user to confirm. It names
 /// the profile it was read from (account, device key and device id) and counts
 /// the data of each family a recovery does not rebuild. No `Serialize`, `Clone`
-/// or `Default`; it can be made only by
-/// [`RecoveryCandidate::preview_stuck_publication`](crate::recovery::RecoveryCandidate::preview_stuck_publication).
+/// or `Default`; only the previews of the two exits make one:
+/// [`RecoveryCandidate::preview_stuck_publication`](crate::recovery::RecoveryCandidate::preview_stuck_publication)
+/// and [`RecoveryCandidate::preview_removed_device`](crate::recovery::RecoveryCandidate::preview_removed_device).
 pub struct RemovalPreview {
     account_id: AccountId,
     /// The full key, for the binding of the exit to this profile. Never shown:
@@ -68,7 +67,7 @@ impl RemovalPreview {
         SdkAccountId::from_crypto(self.account_id)
     }
 
-    /// The fingerprint of the device key the exit would revoke.
+    /// The fingerprint of the device key of the profile.
     #[must_use]
     pub fn device_fingerprint(&self) -> DeviceFingerprint {
         DeviceFingerprint::of(&self.device_key)

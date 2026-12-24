@@ -15,8 +15,8 @@ use pigeon_crypto::mothers;
 use super::names::{NameRange, queued_name, terminal_name};
 use super::test_support::{Profile, account, address_of, id};
 use super::{
-    QueuedCopy, Route, delivery_state, drop_address_in, drop_history_gone_in, enqueue_in,
-    expire_account_in, finish_in, head_of_line, prune_terminal_in, queued_accounts,
+    QueuedCopy, Route, SealedBlob, delivery_state, drop_address_in, drop_history_gone_in,
+    enqueue_in, expire_account_in, finish_in, head_of_line, prune_terminal_in, queued_accounts,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
@@ -33,7 +33,7 @@ fn enqueue(
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     database
@@ -67,9 +67,12 @@ type Damage = fn(Vec<u8>) -> Vec<u8>;
 /// enqueue time, the route, the length 1 and the network id.
 const ATTEMPT_AT: usize = 1 + 16 + 8 + 8 + 1 + 1 + 1;
 
+/// Where the state of a text copy is, after the attempt byte and the history index.
+const STATE_AT: usize = ATTEMPT_AT + 1 + 8;
+
 const DAMAGES: [(&str, Damage); 10] = [
     ("the format byte of the layout before", |mut value| {
-        value[0] = 1;
+        value[0] = 2;
         value
     }),
     ("an attempt byte no copy has", |mut value| {
@@ -80,6 +83,8 @@ const DAMAGES: [(&str, Damage); 10] = [
         "an attempt of another kind than the letter of the name",
         |mut value| {
             value[ATTEMPT_AT] = 0x01;
+            let state = SealedBlob::for_tests(&[]).state;
+            value.splice(STATE_AT..STATE_AT, *state.as_bytes());
             value
         },
     ),
@@ -218,6 +223,8 @@ fn a_queued_value_is_read_only_under_the_letter_of_its_own_kind() {
         .unwrap()
         .to_vec();
     value[ATTEMPT_AT] = 0x01;
+    let state = SealedBlob::for_tests(&[]).state;
+    value.splice(STATE_AT..STATE_AT, *state.as_bytes());
     plant(&profile.database, &control_name, &value);
 
     let under_another_letter = delivery_state(&profile.database, &device, &id(1));
@@ -389,7 +396,7 @@ fn plant_copy(
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     plant(
@@ -408,7 +415,7 @@ fn text_copy(byte: u8, index: u64) -> QueuedCopy {
         Attempt::First {
             history_index: index,
         },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -463,7 +470,7 @@ fn the_largest_sequence_refuses_the_next_copy_with_a_rollback_and_heals_when_it_
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1],
+        SealedBlob::for_tests(&[1]),
     )
     .unwrap();
 
@@ -518,7 +525,7 @@ fn the_sequence_one_below_the_largest_is_still_taken_and_the_one_after_is_refuse
             NOW,
             Route::Mailbox { network: vec![1] },
             Attempt::Control,
-            vec![1],
+            SealedBlob::for_tests(&[1]),
         )
         .unwrap();
         enqueue_in(

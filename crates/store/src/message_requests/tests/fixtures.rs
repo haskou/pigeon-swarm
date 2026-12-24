@@ -4,6 +4,7 @@
 //! records of every family that an account has, and the rows that name them.
 
 use pigeon_core::base_key_list::{AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room};
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::message_requests::AccountBytes;
 use pigeon_core::outbox::MessageId;
@@ -27,7 +28,7 @@ use crate::contacts::{ContactRecord, SignedRecord};
 use crate::database::{Database, RawRecords};
 use crate::kept_nodes::{self, KeptNodes};
 use crate::message_requests::{self, ArrivedText, RequestHead, keep_text_in};
-use crate::outbox::{QueuedCopy, Route, enqueue_in};
+use crate::outbox::{NewUnsentText, QueuedCopy, Route, SealedBlob, enqueue_in, store_unsent_in};
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
 use crate::seen_messages::{self, Insert, OwedAck, Seen};
 use crate::test_fixture::{Profile, remote_device};
@@ -37,7 +38,7 @@ use crate::{contacts, correspondents, grant_fanout, history, public_profiles, se
 pub(super) const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-pub(super) const FAMILIES: [&str; 18] = [
+pub(super) const FAMILIES: [&str; 19] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
@@ -52,6 +53,7 @@ pub(super) const FAMILIES: [&str; 18] = [
     "outbox.q.v1.",
     "outbox.s.v1.",
     "outbox.t.v1.",
+    "outbox.u.v1.",
     "session.v1.",
     "message-request.v1.a.",
     "message-request.v1.t.",
@@ -229,7 +231,7 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
                 NOW,
                 Route::Mailbox { network: vec![1] },
                 Attempt::Control,
-                vec![1, 2, 3],
+                SealedBlob::for_tests(&[1, 2, 3]),
             )
             .unwrap();
             enqueue_in(
@@ -238,6 +240,19 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
                 &address,
                 &copy,
                 Admission::Control,
+            )?;
+            let unsent = NewUnsentText {
+                id: RowId::from_bytes([tag; 16]),
+                time_ms: NOW * 1_000,
+                network: b"public",
+                text: b"not sent yet",
+            };
+            store_unsent_in(
+                transaction,
+                &OutboxSettings::default(),
+                &stranger.account,
+                &unsent,
+                None,
             )
         })
         .unwrap();

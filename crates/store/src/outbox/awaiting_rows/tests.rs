@@ -1,33 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rows only the unit tests can plant: an awaiting name or value that is not canonical is
-//! never returned and is deleted by the read of its address, an awaiting name that no account
+//! never returned and is deleted by the read of its address, but a value whose only fault is the
+//! form of its key is deleted there only once its copy is due; an awaiting name that no account
 //! owns is deleted by the account listing, and an account drop deletes it with no finished
 //! record.
 
 use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_core::outbox::state::{Admission, DropReason, Trigger};
+use pigeon_core::outbox::state::{Admission, DeliveryState, DropReason, Trigger};
+use pigeon_core::outbox::timing::AckWait;
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::mothers;
 use pigeon_crypto::session::record::SessionRecordAddress;
+use pigeon_crypto::work_count;
 
-use super::awaiting_of_address;
+use super::{AwaitingOfAddress, awaiting_of_address, holds_due_awaiting};
 use crate::database::{Database, RawRecords};
+use crate::error::{OutboxError, StoreError};
+use crate::outbox::history_hold::{HistoryHold, history_hold_in};
 use crate::outbox::names::awaiting_name;
 use crate::outbox::test_support::{Profile, account, address_of, id};
 use crate::outbox::{
-    QueuedCopy, Route, drop_queued_for_account, enqueue_in, finish_in, queued_accounts,
+    PruneRun, QueuedCopy, Route, SealedBlob, awaiting_record, drop_history_gone_in,
+    drop_queued_for_account, enqueue_in, finish_in, left_of_account, queued_accounts,
+    states_of_copies,
 };
 
 const NOW: u64 = 1_800_000_000;
 
+/// When a copy of [`awaiting`] is due: the wait of 72 hours after a node took it.
+const DUE: u64 = NOW + 1 + 72 * 3600;
+
+fn due_at(database: &Database, address: &SessionRecordAddress, now: u64) -> AwaitingOfAddress {
+    awaiting_of_address(database, address, &OutboxSettings::default(), now).unwrap()
+}
+
+fn holds_due_at(database: &Database, address: &SessionRecordAddress, now: u64) -> bool {
+    holds_due_awaiting(database, address, &OutboxSettings::default(), now).unwrap()
+}
+
 /// Queues message copy `byte` for `address` and has a node take it: one awaiting row.
 fn awaiting(database: &Database, address: &SessionRecordAddress, byte: u8) {
+    awaiting_taken_at(database, address, byte, NOW + 1);
+}
+
+/// [`awaiting`] for a copy that a node takes at `at`.
+fn awaiting_taken_at(database: &Database, address: &SessionRecordAddress, byte: u8, at: u64) {
     let copy = QueuedCopy::new(
         id(byte),
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 3 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     let settings = OutboxSettings::default();
@@ -40,7 +64,7 @@ fn awaiting(database: &Database, address: &SessionRecordAddress, byte: u8) {
                 address,
                 &id(byte),
                 Trigger::NodeAccepted,
-                NOW + 1,
+                at,
             )
         })
         .unwrap();
@@ -51,7 +75,7 @@ fn awaiting_names(database: &Database) -> Vec<String> {
 }
 
 #[test]
-fn the_read_of_an_address_returns_its_canonical_records_in_name_order() {
+fn the_read_of_an_address_returns_its_due_canonical_records_in_name_order() {
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     let other = address_of(2, mothers::device_auth_public_key());
@@ -60,7 +84,7 @@ fn the_read_of_an_address_returns_its_canonical_records_in_name_order() {
     }
     awaiting(&profile.database, &other, 5);
 
-    let read = awaiting_of_address(&profile.database, &device).unwrap();
+    let read = due_at(&profile.database, &device, DUE);
 
     let ids: Vec<_> = read.records.iter().map(|record| *record.id()).collect();
     assert_eq!(ids, [id(2), id(9)]);
@@ -69,7 +93,7 @@ fn the_read_of_an_address_returns_its_canonical_records_in_name_order() {
 }
 
 #[test]
-fn a_row_that_is_not_the_record_its_name_says_is_deleted_by_the_read_of_its_address() {
+fn a_row_that_is_not_the_record_its_name_says_is_deleted_by_the_read_of_its_address_due_or_not() {
     let profile = Profile::new();
     let device = address_of(1, mothers::device_auth_public_key());
     awaiting(&profile.database, &device, 1);
@@ -82,12 +106,109 @@ fn a_row_that_is_not_the_record_its_name_says_is_deleted_by_the_read_of_its_addr
     RawRecords::put(&profile.database, &short, &value[..20]).unwrap();
     RawRecords::put(&profile.database, &not_hex, &value).unwrap();
 
-    let read = awaiting_of_address(&profile.database, &device).unwrap();
+    let read = due_at(&profile.database, &device, NOW);
+    assert_eq!((read.records.len(), read.malformed_deleted), (0, 3));
+    RawRecords::put(&profile.database, &short, &value[..20]).unwrap();
+    let read = due_at(&profile.database, &device, DUE);
 
     assert_eq!(read.records.len(), 1);
     assert_eq!(read.records[0].id(), &id(1));
-    assert_eq!(read.malformed_deleted, 3);
+    assert_eq!(read.malformed_deleted, 1);
     assert_eq!(awaiting_names(&profile.database), [honest]);
+}
+
+/// The copy `byte` of `address`, whose stored key becomes a second encoding of the same point:
+/// only a writer that holds the database key makes such a row.
+fn damage_the_key(database: &Database, address: &SessionRecordAddress, byte: u8) {
+    let name = awaiting_name(address, &id(byte));
+    let mut value = database.get(&name).unwrap().unwrap().to_vec();
+    *value.last_mut().unwrap() |= 0x80;
+    RawRecords::put(database, &name, &value).unwrap();
+}
+
+/// What the four reads of the awaiting rows of an account that give out no key say of copies 1 to
+/// 3, the last one the drop of the conversation, rolled back so that the rows stay: the states, the
+/// times what is left holds, the hold of the history, and the finished rows of the drop.
+type WithoutKey = (Vec<Option<DeliveryState>>, Vec<AckWait>, HistoryHold, usize);
+
+fn reads_without_a_key(database: &Database, account: &AccountId) -> WithoutKey {
+    let states = states_of_copies(database, &[id(1), id(2), id(3)]).unwrap();
+    let left = left_of_account(database, account).unwrap();
+    let mut run = PruneRun::new(OutboxSettings::default(), NOW);
+    let hold = history_hold_in(database, account, &mut run).unwrap();
+    let mut dropped = 0;
+    let rolled_back = database.transaction(|transaction| {
+        drop_history_gone_in(transaction, &OutboxSettings::default(), account, NOW)?;
+        dropped = RawRecords::names_with_prefix(transaction, "outbox.t.v1.")?.len();
+        Err::<(), _>(StoreError::StorageMissingOrPresent)
+    });
+    assert_eq!(rolled_back, Err(StoreError::StorageMissingOrPresent));
+    (
+        states.into_iter().map(Result::unwrap).collect(),
+        left.awaiting.iter().map(|copy| copy.wait).collect(),
+        hold,
+        dropped,
+    )
+}
+
+#[test]
+fn only_a_read_that_gives_out_the_state_of_a_copy_checks_its_key_and_only_of_a_due_copy() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let device = address_of(1, mothers::device_auth_public_key());
+    for (byte, at) in [(1, NOW), (2, NOW), (3, NOW + 1)] {
+        awaiting_taken_at(database, &device, byte, at);
+    }
+    let due_of_two = NOW + 72 * 3600;
+    // Made before the count starts: the keys of the account are checked too.
+    let account = account();
+
+    work_count::reset();
+    let (states, left, hold, dropped) = reads_without_a_key(database, &account);
+    assert!(holds_due_at(database, &device, due_of_two));
+    let without = work_count::take().canonical_key_checks;
+    let none_due = due_at(database, &device, due_of_two - 1).records.len();
+    let checks_of_none = work_count::take().canonical_key_checks;
+    let due = due_at(database, &device, due_of_two).records.len();
+    let checks_of_due = work_count::take().canonical_key_checks;
+
+    assert_eq!((states.len(), left.len(), dropped), (3, 3, 3));
+    assert_eq!((hold.unfinished_copy, hold.floor), (false, Some(3)));
+    assert_eq!(without, 0);
+    assert_eq!((none_due, checks_of_none), (0, 0));
+    assert_eq!((due, checks_of_due), (2, 2));
+}
+
+#[test]
+fn a_record_whose_key_is_not_canonical_reads_as_a_good_one_until_it_is_due_and_is_then_deleted() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let device = address_of(1, mothers::device_auth_public_key());
+    for byte in [1, 2, 3] {
+        awaiting(database, &device, byte);
+    }
+    let good = reads_without_a_key(database, &account());
+
+    damage_the_key(database, &device, 2);
+
+    assert_eq!(reads_without_a_key(database, &account()), good);
+    assert_eq!(
+        awaiting_record(database, &device, &id(2)),
+        Err(OutboxError::RecordMalformed.into())
+    );
+    let early = due_at(database, &device, DUE - 1);
+    assert_eq!((early.records.len(), early.malformed_deleted), (0, 0));
+    assert!(!holds_due_at(database, &device, DUE - 1));
+    assert_eq!(
+        awaiting_names(database).len(),
+        3,
+        "it stays until it is due"
+    );
+    assert!(holds_due_at(database, &device, DUE));
+    let due = due_at(database, &device, DUE);
+    let ids: Vec<_> = due.records.iter().map(|record| *record.id()).collect();
+    assert_eq!((ids, due.malformed_deleted), (vec![id(1), id(3)], 1));
+    assert_eq!(awaiting_names(database).len(), 2);
 }
 
 #[test]

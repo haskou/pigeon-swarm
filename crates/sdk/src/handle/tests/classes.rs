@@ -7,6 +7,7 @@
 use std::fmt::{Debug, Display};
 
 use pigeon_core::history::retention::RetentionSetting;
+use pigeon_store::outbox::{NewUnsentText, UnsentOfAccount, UnsentText as StoreUnsentText};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -14,13 +15,14 @@ use crate::{
     MessageRequestTexts, NameKey, NoticeAnswer, ResendReport,
     error::SdkError,
     handle::{
-        ContactListCursor, ContactListPage, ContactListPageSize, ContactNames, ContactRow,
-        ContactTrustState, ConversationListCursor, ConversationListPageSize, ConversationPage,
-        ConversationRow, DeletedMessageRequests, GatePassword, HandleError, HistoryMessage,
-        HistoryPage, LinkingCodeText, LocalContactName, MessagePlace, MessageRequestCursor,
-        MessageRequestPage, MessageRequestPageSize, MessageRequestRow, NewPassword, OutgoingText,
-        OwnDeviceChange, OwnDeviceChangeId, PaperSeedCheck, PreviewLength, ToSendPage, ToSendRow,
-        TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        AccountsWithUnsent, ContactListCursor, ContactListPage, ContactListPageSize, ContactNames,
+        ContactRow, ContactTrustState, ConversationListCursor, ConversationListPageSize,
+        ConversationPage, ConversationRow, DeletedMessageRequests, GatePassword, HandleError,
+        HistoryMessage, HistoryPage, LinkingCodeText, LocalContactName, MessagePlace,
+        MessageRequestCursor, MessageRequestPage, MessageRequestPageSize, MessageRequestRow,
+        NewPassword, OutgoingText, OwnDeviceChange, OwnDeviceChangeId, PaperSeedCheck,
+        PreviewLength, StoredUnsentText, ToSendPage, ToSendRow, TypedSafetyNumber,
+        TypedSafetyNumberError, TypedSeed, TypedSeedError, UnsentTextList,
         typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
@@ -42,6 +44,34 @@ fn an_outgoing_text_is_not_debug_display_or_serde() {
     assert!(!implements!(OutgoingText: Display));
     assert!(!implements!(OutgoingText: Serialize));
     assert!(!implements!(OutgoingText: DeserializeOwned));
+}
+
+#[test]
+fn an_unsent_text_and_the_lists_that_hold_or_name_one_are_not_debug_display_or_serde() {
+    assert!(!implements!(StoredUnsentText: Debug));
+    assert!(!implements!(StoredUnsentText: Display));
+    assert!(!implements!(StoredUnsentText: Serialize));
+    assert!(!implements!(StoredUnsentText: DeserializeOwned));
+    assert!(!implements!(StoredUnsentText: Clone));
+    assert!(!implements!(UnsentTextList: Debug));
+    assert!(!implements!(UnsentTextList: Display));
+    assert!(!implements!(UnsentTextList: Serialize));
+    assert!(!implements!(UnsentTextList: DeserializeOwned));
+    assert!(!implements!(AccountsWithUnsent: Debug));
+    assert!(!implements!(AccountsWithUnsent: Display));
+    assert!(!implements!(AccountsWithUnsent: Serialize));
+    assert!(!implements!(AccountsWithUnsent: DeserializeOwned));
+    // The types of the store that carry the text to and from these.
+    assert!(!implements!(NewUnsentText<'static>: Debug));
+    assert!(!implements!(NewUnsentText<'static>: Display));
+    assert!(!implements!(NewUnsentText<'static>: Serialize));
+    assert!(!implements!(StoreUnsentText: Debug));
+    assert!(!implements!(StoreUnsentText: Display));
+    assert!(!implements!(StoreUnsentText: Serialize));
+    assert!(!implements!(StoreUnsentText: Clone));
+    assert!(!implements!(UnsentOfAccount: Debug));
+    assert!(!implements!(UnsentOfAccount: Display));
+    assert!(!implements!(UnsentOfAccount: Serialize));
 }
 
 #[test]

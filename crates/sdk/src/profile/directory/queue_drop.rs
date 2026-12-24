@@ -11,7 +11,7 @@ use pigeon_store::{
     contact_removal,
     database::Transaction,
     error::StoreError,
-    message_requests::{self, DeletedRequests},
+    message_requests::{self, DeleteAllError, DeletedRequests},
     outbox,
 };
 
@@ -59,12 +59,14 @@ impl QueueDrop {
     }
 
     /// Deletes every message request the profile holds that can be deleted, in the caller's
-    /// transaction, as [`QueueDrop::deleted_request`] deletes one.
+    /// transaction, as [`QueueDrop::deleted_request`] deletes one. `stops` is asked before each
+    /// request: a stop is an error, so the caller's transaction rolls back.
     pub(in crate::profile) fn deleted_requests(
         &self,
         transaction: &Transaction<'_>,
-    ) -> Result<DeletedRequests, StoreError> {
-        message_requests::delete_all_in(transaction, &self.settings, self.now)
+        stops: impl FnMut() -> bool,
+    ) -> Result<DeletedRequests, DeleteAllError> {
+        message_requests::delete_all_in(transaction, &self.settings, self.now, stops)
     }
 
     /// Drops every queued copy of each of `keys` of `account`, under any

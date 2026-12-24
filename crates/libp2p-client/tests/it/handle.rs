@@ -24,6 +24,7 @@ mod gated;
 mod linking;
 mod lock_bound;
 mod strangers;
+mod unsent;
 
 use crate::support::username::roles_of;
 use crate::support::{

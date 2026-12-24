@@ -112,7 +112,7 @@ pub enum StoreError {
     /// The used prekey ids, the private prekeys and the held one-time prekeys.
     #[error(transparent)]
     Prekey(#[from] PrekeyError),
-    /// The contact records, the notices of removed contact devices, the accepted
+    /// The contact records, the notices about the devices of a contact, the accepted
     /// correspondents and the contact trust.
     #[error(transparent)]
     Contact(#[from] ContactError),

@@ -50,6 +50,7 @@ mod trust_calls;
 mod typed_number;
 mod typed_seed;
 mod typed_text;
+mod unsent;
 mod username_calls;
 mod username_command;
 mod username_status;
@@ -98,6 +99,7 @@ pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;
 pub use self::typed_number::{TypedSafetyNumber, TypedSafetyNumberError};
 pub use self::typed_seed::{TypedSeed, TypedSeedError};
+pub use self::unsent::{AccountsWithUnsent, StoredUnsentText, UnsentText, UnsentTextList};
 pub use self::username_status::UsernameStatus;
 use self::{
     call::{Back, Call, Taking},
@@ -106,6 +108,7 @@ use self::{
     delivery::{Handed, Returned, unnamed, unnamed_offer},
     lifecycle::{Shared, lifecycle},
     owner::{OwnerParts, Signals},
+    unsent::UnsentRequest,
     wire::{Slot, Wire},
 };
 use crate::{
@@ -139,6 +142,8 @@ pub struct Handle {
     returns: mpsc::UnboundedSender<Returned>,
     /// The requests to delete the profile, which do not wait behind the commands.
     deletions: mpsc::Sender<DeletionRequest>,
+    /// The requests to store and to delete an unsent text, which wait behind no command.
+    unsent: mpsc::Sender<UnsentRequest>,
     shared: Arc<Shared>,
     /// The wake of the own-device notices (module `own_device_notices`): it holds no part of the
     /// owner thread, which it outlives only as a closed signal.
@@ -232,6 +237,7 @@ impl Handle {
         let (commands, queue) = mpsc::channel(limits.queue_depth());
         let (returns, returned) = mpsc::unbounded_channel();
         let (deletions, asked) = deletion::requests();
+        let (unsent, unsent_requests) = unsent::requests();
         let (shared, shutdown, end) = lifecycle();
         // A test of this crate waits, at the end of its `within`, until every owner thread it
         // started was joined, the thread of a spawn it dropped before the answer included.
@@ -245,6 +251,7 @@ impl Handle {
             returned,
             shutdown,
             deletions: asked,
+            unsent: unsent_requests,
             opened,
             usernames,
         };
@@ -266,6 +273,7 @@ impl Handle {
                 commands,
                 returns,
                 deletions,
+                unsent,
                 shared,
                 wake: own_device_notices,
                 contact_wake: contact_device_notices,
@@ -295,7 +303,9 @@ impl Handle {
     /// account: then the contact is stored whole. A text for an accepted contact that no node took waits in the outbox
     /// when the answer of the send says so
     /// ([`Delivery::Queued`](crate::messenger::Delivery::Queued)); a send that answers an error
-    /// stored no text. A queued command never runs.
+    /// stored no text. A queued command never runs. A request to store or delete an unsent text
+    /// that is waiting still runs. A running delete of all message requests is taken back whole,
+    /// unless it had reached its last request.
     ///
     /// What remains is work on this device, a running change of the password with its two key
     /// derivations included. At most 5 s, and 20 s more for a [`Handle::link_send`] that waits after
@@ -326,15 +336,7 @@ impl Handle {
             returns: self.returns.clone(),
             undo,
         });
-        match self.commands.try_send(build(reply)) {
-            Ok(()) => Call::Queued(answer, back),
-            Err(mpsc::error::TrySendError::Full(_dropped)) => {
-                Call::Refused(Some(HandleError::Busy))
-            }
-            Err(mpsc::error::TrySendError::Closed(_dropped)) => {
-                Call::Refused(Some(HandleError::Closed))
-            }
-        }
+        Call::queue(&self.commands, build(reply), answer, back)
     }
 
     /// Queues a read whose answer is a message: its reading is told to the owner, and so is its

@@ -71,6 +71,7 @@ use crate::{
 };
 
 mod local_walks;
+mod long_text;
 mod settle;
 mod strangers;
 

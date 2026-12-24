@@ -17,8 +17,8 @@ pub const MAX_RECEIVE_WAIT: Duration = Duration::from_secs(60);
 /// The smallest queue depth a [`HandleLimits`] accepts: `tokio`'s bounded channel panics at 0.
 pub const MIN_QUEUE_DEPTH: usize = 1;
 
-/// The largest queue depth a [`HandleLimits`] accepts: 256 commands of at most 257 991 bytes of
-/// plaintext each hold about 66 MB.
+/// The largest queue depth a [`HandleLimits`] accepts: 256 commands of at most 60 000 bytes of
+/// plaintext each hold about 15 MB.
 pub const MAX_QUEUE_DEPTH: usize = 256;
 
 /// The page size of a [`HistoryPageSize::default`]: 50 messages (ADR 0028 section 2.9, "Values").
@@ -29,7 +29,7 @@ pub const MIN_HISTORY_PAGE_SIZE: usize = 1;
 
 /// The largest page size a [`HistoryPageSize`] accepts: the page maximum of the store, 100
 /// messages, which is also the width of one delete chunk. A page then holds at most 100 times the
-/// largest text, about 25.8 MB.
+/// largest text, about 6 MB.
 pub const MAX_HISTORY_PAGE_SIZE: usize = pigeon_store::history::MAX_PAGE_ROWS;
 
 /// The page size of a [`ContactListPageSize::default`]: 50 contacts (ADR 0028 section 2.9,
@@ -54,7 +54,7 @@ pub const MIN_CONVERSATION_LIST_PAGE_SIZE: usize = 1;
 
 /// The largest page size a [`ConversationListPageSize`] accepts: 16 conversations. The page reads
 /// the contact, the newest message and the delivery of each one, at most 16 times the largest
-/// text (about 4.1 MB, held only while the previews are cut). It is the size that was measured: its
+/// text (about 1 MB, held only while the previews are cut). It is the size that was measured: its
 /// read, added to the open of a full profile and to the larger send, stays under 1 000 ms for
 /// contacts with the usual key list; a contact with a long key list costs more and is outside that
 /// figure (ADR 0028 section 2.10, "Cost of the conversation list").
@@ -369,8 +369,7 @@ mod tests {
     #[test]
     fn the_queue_of_the_largest_depth_holds_the_stated_amount_of_plaintext() {
         let largest_text = pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
-        assert_eq!(largest_text, 257_991);
-        assert_eq!(MAX_QUEUE_DEPTH * largest_text, 66_045_696);
+        assert_eq!(MAX_QUEUE_DEPTH * largest_text, 15_360_000);
     }
 
     #[test]

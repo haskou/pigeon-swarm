@@ -20,6 +20,9 @@ use crate::{
 
 const MIB: u64 = 1024 * 1024;
 
+/// How many of the longest texts take more than 4 MiB of one conversation.
+const LONG_ROWS: usize = 70;
+
 fn account_a() -> CryptoAccountId {
     *mothers::account_keys_a().unwrap().account_id()
 }
@@ -63,8 +66,7 @@ fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_n
     let folder = tempfile::tempdir().unwrap();
     let profile = profile_in(&folder);
     let text = "x".repeat(MAX_TEXT_BYTES);
-    // 17 rows of the longest text fill 4.2 MiB of one conversation under the default bounds.
-    for _ in 0..17 {
+    for _ in 0..LONG_ROWS {
         assert_eq!(
             profile.record_sent_text(&account_a(), text.as_bytes()),
             None
@@ -92,7 +94,7 @@ fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_n
     assert_eq!(usage.conversation_charged(), held.conversation_charged());
     assert_eq!(usage.profile_charged(), held.profile_charged());
     let page = profile.history_page(&account_a(), None, 100).unwrap();
-    assert_eq!(page.messages().len(), 17, "every row is still there");
+    assert_eq!(page.messages().len(), LONG_ROWS, "every row is still there");
 }
 
 #[test]
@@ -144,7 +146,7 @@ fn deleting_a_full_conversation_makes_room_for_a_send_again() {
     let folder = tempfile::tempdir().unwrap();
     let profile = profile_in(&folder);
     let text = "x".repeat(MAX_TEXT_BYTES);
-    for _ in 0..17 {
+    for _ in 0..LONG_ROWS {
         assert_eq!(
             profile.record_sent_text(&account_a(), text.as_bytes()),
             None

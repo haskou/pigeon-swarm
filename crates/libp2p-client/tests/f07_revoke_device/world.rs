@@ -48,7 +48,7 @@ use pigeon_test_support::files;
 use zeroize::Zeroizing;
 
 use super::{
-    Device, Devices, linking, logs,
+    Device, Devices, canary, linking, logs,
     node_store::{self, Registration},
     oracle,
     relay::Relay,
@@ -204,20 +204,27 @@ pub fn contact_roles(addresses: &[String]) -> NodeRoles {
     .unwrap()
 }
 
-/// A new account whose derived keys are not their own clamping (the oracle would
-/// answer one value for two secrets, and the scan could not tell a plant of one
-/// from a plant of the other).
+/// The most seeds [`fresh_identity`] draws. It refuses 3.2 percent of them (1 in
+/// 32 has a key that is its own clamping, 1 in 1024 a list form that holds the
+/// other), so 16 refusals in a row are a broken draw and not bad luck.
+const MAX_SEED_DRAWS: usize = 16;
+
+/// A new account whose identity key before and after clamping are two secrets for
+/// the scan: a copy of one is never found as a copy of the other, in any form.
 fn fresh_identity() -> (
     Box<pigeon_sdk::ConfirmedIdentity>,
     support::displayed_seed::SeedTexts,
 ) {
-    loop {
+    for _ in 0..MAX_SEED_DRAWS {
         let (confirmed, texts) = confirm_new_identity();
         let derived = oracle::derive(&texts.canonical);
-        if derived.identity_okm != derived.identity_clamped {
+        if !canary::is_mistaken_for(&derived.identity_okm, &derived.identity_clamped) {
             return (confirmed, texts);
         }
     }
+    panic!(
+        "{MAX_SEED_DRAWS} new seeds in a row had an identity key that the scan mistakes for its clamping"
+    );
 }
 
 /// A directory connection to `address`.

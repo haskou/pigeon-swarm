@@ -19,14 +19,14 @@ use super::*;
 const LOCK_BOUND: Duration = Duration::from_secs(5);
 
 /// An address whose connections are taken and never answered.
-struct SilentNode {
+pub(super) struct SilentNode {
     listener: TcpListener,
     address: String,
 }
 
 impl SilentNode {
     /// Before the handles of the test, whose connectors take the typed nodes when they start.
-    async fn listening() -> Self {
+    pub(super) async fn listening() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let peer = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -36,12 +36,12 @@ impl SilentNode {
     }
 
     /// The card of `account` that names this node alone.
-    fn card_of(&self, account: &AccountId) -> ContactCard {
+    pub(super) fn card_of(&self, account: &AccountId) -> ContactCard {
         ContactCard::new(account, std::slice::from_ref(&self.address)).unwrap()
     }
 
     /// Waits until a dial connected, and keeps its connection open.
-    async fn dialled(&self) -> TcpStream {
+    pub(super) async fn dialled(&self) -> TcpStream {
         timeout(&TokioTimer, WAIT, self.listener.accept())
             .await
             .expect("the command dials the node")
@@ -51,7 +51,7 @@ impl SilentNode {
 }
 
 /// Closes `handle` while `command` runs, and says how long it took.
-async fn closes_in_time(handle: &Handle, command: &str) {
+pub(super) async fn closes_in_time(handle: &Handle, command: &str) {
     let clock = SuspendCountingClock::process();
     let asked = clock.now();
     timeout(&TokioTimer, LOCK_BOUND, handle.close())

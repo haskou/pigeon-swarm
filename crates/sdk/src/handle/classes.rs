@@ -31,6 +31,7 @@ use super::{
     trust_calls::ClaimedAccount,
     typed_number::TypedSafetyNumber,
     typed_seed::TypedSeed,
+    unsent::{AccountsWithUnsent, UnsentText, UnsentTextList},
     username_status::UsernameStatus,
     wire::{wire_public, wire_secret},
 };
@@ -116,6 +117,7 @@ wire_public!(SendReport);
 wire_public!(StoredNode);
 wire_public!(ToSendCursor);
 wire_public!(TransportError);
+wire_public!(UnsentText);
 wire_public!(UsernameOutcome);
 wire_public!(UsernameStatus);
 wire_public!(WantedUsername);
@@ -126,8 +128,10 @@ wire_public!(bool);
 // offer, the new password of a password change, the number a user typed, the seed a user typed, the
 // contacts of the user (a page of the contact list, the row of one, or all of them), the names the
 // user gave them, the contacts that have something to send, the contacts with a part of their newest
-// message (a page of the conversation list) and the strangers that wrote to the user (a page of the
-// message requests). None has `Debug` or `Display`, which `wire_secret!` asserts.
+// message (a page of the conversation list), the strangers that wrote to the user (a page of the
+// message requests), the texts that no send took yet and the contacts that have one.
+// None has `Debug` or `Display`, which `wire_secret!` asserts.
+wire_secret!(AccountsWithUnsent);
 wire_secret!(ClaimedAccount);
 wire_secret!(ContactListPage);
 wire_secret!(ContactNames);
@@ -147,3 +151,4 @@ wire_secret!(Ticket);
 wire_secret!(ToSendPage);
 wire_secret!(TypedSafetyNumber);
 wire_secret!(TypedSeed);
+wire_secret!(UnsentTextList);

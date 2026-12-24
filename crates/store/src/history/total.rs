@@ -7,7 +7,7 @@
 //!
 //! Layout: format `0x01`, the row count as `u64` big endian, then the sum of the stored value
 //! lengths as `u64` big endian, 17 bytes in all. The reader refuses every other length and format
-//! byte, a row count of 0 and a sum outside `rows x 27` to `rows x 261 243`. A malformed total is
+//! byte, a row count of 0 and a sum outside `rows x 27` to `rows x 261 284`. A malformed total is
 //! refused by every reader and only a delete of a conversation repairs it; a malformed counter
 //! fails a rebuild closed, so nothing is written over it (a counter cannot be planted from
 //! outside, its tag and the keyed set sum are checked at every open).
@@ -127,14 +127,14 @@ mod tests {
     }
 
     #[test]
-    fn the_value_sum_must_lie_between_27_and_261_243_bytes_a_row() {
+    fn the_value_sum_must_lie_between_27_and_261_284_bytes_a_row() {
         assert_eq!(decode(&value(0x01, 4, 108)), Ok(Usage::new(4, 108)));
         assert_eq!(decode(&value(0x01, 4, 107)), Err(malformed()));
         assert_eq!(
-            decode(&value(0x01, 4, 4 * 261_243)),
-            Ok(Usage::new(4, 4 * 261_243))
+            decode(&value(0x01, 4, 4 * 261_284)),
+            Ok(Usage::new(4, 4 * 261_284))
         );
-        assert_eq!(decode(&value(0x01, 4, 4 * 261_243 + 1)), Err(malformed()));
+        assert_eq!(decode(&value(0x01, 4, 4 * 261_284 + 1)), Err(malformed()));
     }
 
     #[test]

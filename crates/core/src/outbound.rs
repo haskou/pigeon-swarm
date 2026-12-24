@@ -28,7 +28,7 @@ use pigeon_crypto::{
     identity_records::device_list::{RemoteDevice, VerifiedDeviceList},
     session::{
         Session, binding::BindingError, provenance::SessionProvenance, record::SessionRecordStore,
-        send_ready::SendReadyConfirmation,
+        seen_base_key::BASE_KEY_BYTES, send_ready::SendReadyConfirmation,
     },
 };
 use pigeon_proto::directory::OneTimePrekey;
@@ -313,6 +313,15 @@ impl OutboundConversation {
     pub fn commit(&mut self, store: &mut dyn SessionRecordStore) -> Result<(), CoreError> {
         self.session.commit_record(store)?;
         Ok(())
+    }
+
+    /// The base key of the current session state, which is the state the last seal used: public
+    /// data that names the state ([`Session::current_base_key`]).
+    ///
+    /// # Errors
+    /// [`CoreError::Crypto`] when the session holds no state or its base key is not canonical.
+    pub fn current_base_key(&self) -> Result<[u8; BASE_KEY_BYTES], CoreError> {
+        Ok(self.session.current_base_key()?)
     }
 
     /// Rule R4: no message goes out on a session that is not `0x02`. The first

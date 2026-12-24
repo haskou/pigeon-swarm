@@ -27,7 +27,9 @@ use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use super::names::QUEUED_PREFIX;
 use super::queue::counted_bytes;
 use super::test_support::{Profile, address_of};
-use super::{QueuedCopy, Route, check_room, enqueue_in, state_of_copy, states_of_copies};
+use super::{
+    QueuedCopy, Route, SealedBlob, check_room, enqueue_in, state_of_copy, states_of_copies,
+};
 use crate::database::{Database, RawRecords};
 use crate::error::{HistoryError, StoreError};
 use crate::history;
@@ -87,7 +89,7 @@ fn measure_the_reads_of_a_send_and_a_page_over_large_queued_copies() {
             1_800_000_000,
             Route::Mailbox { network: vec![1] },
             Attempt::Control,
-            vec![0x5A; blob],
+            SealedBlob::for_tests(&vec![0x5A; blob]),
         )
         .unwrap();
         let device = &devices[usize::from(number) % devices.len()];
@@ -134,8 +136,8 @@ fn measure_the_reads_of_a_send_and_a_page_over_large_queued_copies() {
 }
 
 /// The devices each kept text is kept for in the drain measurement: sixteen
-/// texts' worth of rows per text, about 4 096 kept rows for a full history of
-/// the longest texts (the total cap of the queued and pending rows).
+/// rows for each text, about 17 000 for a full history of the longest texts, which is
+/// more than the caps of the outbox let a profile hold.
 const KEPT_DEVICES: usize = 16;
 
 /// Appends texts of the longest length to the conversation with `account` until

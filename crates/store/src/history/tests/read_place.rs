@@ -6,7 +6,7 @@ use pigeon_core::outbox::attempt::Attempt;
 use pigeon_core::outbox::state::Admission;
 
 use super::*;
-use crate::outbox::{QueuedCopy, Route, enqueue_in};
+use crate::outbox::{QueuedCopy, Route, SealedBlob, enqueue_in};
 use crate::seen_messages::{OwedAck, insert_owed_in, insert_shown_in};
 
 /// Writes one row for each letter of `ways` to the conversation with `person`, oldest first: `s`
@@ -242,7 +242,7 @@ fn a_mark_changes_the_counter_of_its_chat_and_no_other_record() {
         5,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 1 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     let address = SessionRecordAddress::of(&device_of(&person)).unwrap();

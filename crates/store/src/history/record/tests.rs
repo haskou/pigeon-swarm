@@ -37,10 +37,15 @@ fn a_value_is_the_format_the_direction_the_big_endian_time_the_id_and_the_text()
         smallest
     );
     assert_eq!(HEADER_LEN, 26);
-    assert_eq!(
-        (SMALLEST_VALUE_LEN, LARGEST_VALUE_LEN),
-        (27, 26 + MAX_TEXT_BYTES as u64)
-    );
+    assert_eq!(SMALLEST_VALUE_LEN, 27);
+}
+
+/// The ceiling is a number of the envelope: it stays above every row when the limit of a text
+/// changes.
+#[test]
+fn the_ceiling_of_a_counted_row_is_that_of_the_largest_envelope() {
+    assert_eq!(COUNTED_LEN_CEILING, 261_284);
+    assert!(sent_row_bytes(value_len(MAX_TEXT_BYTES), MAX_SEND_DEVICES) < COUNTED_LEN_CEILING);
 }
 
 #[test]

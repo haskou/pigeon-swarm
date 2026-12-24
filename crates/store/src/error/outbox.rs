@@ -44,4 +44,14 @@ pub enum OutboxError {
     /// nothing is read.
     #[error("more delivery states were asked at once than a page holds")]
     TooManyIds,
+    /// No unsent text has the id: it was deleted, or never stored. Nothing is changed.
+    #[error("no unsent text has this id")]
+    UnsentNotThere,
+    /// The unsent text to replace belongs to another account. Nothing is changed.
+    #[error("the unsent text belongs to another account")]
+    UnsentOfAnotherAccount,
+    /// The id of the unsent text to replace is the one of a sent message: its text is not stored a
+    /// second time.
+    #[error("the text is already a sent message")]
+    UnsentAlreadySent,
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removed devices of a contact, shown until the user says they were seen (ADR 0011 section
-//! 2.6, merge point 6.6; ADR 0028 section 2.9). The safety number stays and sending to the other
-//! devices goes on, so this is the only signal of the removal.
+//! The devices a contact removed and those it added, shown until the user says they were seen (ADR
+//! 0011 section 2.6, merge point 6.6; ADR 0028 section 2.9). The safety number stays and sending
+//! goes on, so this is the only signal of either. An added device is one that a verified list of
+//! the contact names and this device did not hold: the line does not say who added it.
 //!
-//! The store keeps the notices, written in the transaction that stores the revocation, so a front
+//! The store keeps the notices, written in the transaction that stores the list, so a front
 //! end that never listens loses nothing. A front end lists the lines of one contact, shows them
 //! and gives a line back once the user saw it. A line is taken by value and is not `Clone`: one
-//! list gives one acknowledgement, and a removal that came after that list stays. Limit: a program
-//! that lists one contact twice and takes both lines back can end as many unseen removals as the
+//! list gives one acknowledgement, and a change that came after that list stays. Limit: a program
+//! that lists one contact twice and takes both lines back can end as many unseen changes as the
 //! second line counts without a name, so a program keeps one list of a contact and lists again
 //! after each acknowledgement. No call lists the lines of all contacts.
 
@@ -16,8 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
-    contact_device_notices::{self, RemovedDevices},
-    contacts::{ContactRecord, RevokedKey},
+    contact_device_notices::{self, AddedDevices, RemovedDevices},
+    contacts::RevokedKey,
     database::Transaction,
     error::StoreError,
 };
@@ -26,7 +27,7 @@ use tokio::sync::watch;
 use crate::{
     error::SdkError,
     identifiers::AccountId as SdkAccountId,
-    profile::{Profile, wall_clock::seconds_or_zero},
+    profile::{Profile, directory::stored_contacts::ReadContact, wall_clock::seconds_or_zero},
 };
 
 /// What happened to the devices a [`ContactDeviceChange`] counts. Public data.
@@ -35,6 +36,15 @@ use crate::{
 pub enum ContactDeviceChangeKind {
     /// The contact removed the devices from its list.
     Removed,
+    /// A verified list of the contact names devices that this device did not know. It does not say
+    /// who added them.
+    Added,
+}
+
+/// The devices one line counts, as the store listed them.
+enum Counted {
+    Removed(RemovedDevices),
+    Added(AddedDevices),
 }
 
 /// One line about the devices of a contact that the user has not seen yet, of one kind. Made by
@@ -44,27 +54,37 @@ pub enum ContactDeviceChangeKind {
 pub struct ContactDeviceChange {
     /// The open of the profile that made the line.
     opened: u64,
-    removed: RemovedDevices,
+    counted: Counted,
 }
 
 impl ContactDeviceChange {
     /// What happened to the devices.
     #[must_use]
     pub const fn kind(&self) -> ContactDeviceChangeKind {
-        ContactDeviceChangeKind::Removed
+        match &self.counted {
+            Counted::Removed(_) => ContactDeviceChangeKind::Removed,
+            Counted::Added(_) => ContactDeviceChangeKind::Added,
+        }
     }
 
     /// How many devices the line counts, at least 1; it saturates at `u32::MAX`.
     #[must_use]
     pub fn count(&self) -> u32 {
-        self.removed.count()
+        match &self.counted {
+            Counted::Removed(removed) => removed.count(),
+            Counted::Added(added) => added.count(),
+        }
     }
 
     /// When this device learned of the last one, in Unix seconds, or `None` when the clock could
-    /// not be read for one of them. For display only, never used for a decision.
+    /// not be read for it or for another one with a time of its own. For display only, never used
+    /// for a decision.
     #[must_use]
-    pub const fn last_seen(&self) -> Option<u64> {
-        self.removed.last_seen_unix_seconds()
+    pub fn last_seen(&self) -> Option<u64> {
+        match &self.counted {
+            Counted::Removed(removed) => removed.last_seen_unix_seconds(),
+            Counted::Added(added) => added.last_seen_unix_seconds(),
+        }
     }
 }
 
@@ -119,33 +139,35 @@ impl ContactDeviceNotices {
     }
 }
 
-/// Raises, inside `transaction`, the notices of the `entries` that `record`, replacing `held`,
-/// newly revokes, and counts every notice of a key `record` does not hold as revoked; nothing
-/// when no contact was stored before (first sight, the list is the baseline). Whether it raised
-/// one: the caller wakes the front end after the commit.
+/// Raises, inside `transaction`, the notices of the `entries` that `new`, replacing `held`, newly
+/// revokes, counts every notice of a key `new` does not hold as revoked, and counts the devices
+/// `new` adds; nothing when no contact was stored before (first sight, the list is the baseline).
+/// Whether it raised one: the caller wakes the front end after the commit.
 pub(in crate::profile) fn raise(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
-    held: Option<&ContactRecord>,
-    record: &ContactRecord,
+    held: Option<&ReadContact>,
+    new: &ReadContact,
     entries: &[RevokedKey],
 ) -> Result<bool, StoreError> {
-    if held.is_none() {
+    let Some(held) = held else {
         return Ok(false);
-    }
+    };
     contact_device_notices::raise_in(
         transaction,
         account_id,
-        record,
+        new.record(),
         entries,
+        new.contact().devices_added_since(held.contact()),
         seconds_or_zero(&SystemClock),
     )
 }
 
 impl Profile {
-    /// The lines about the devices of the contact `account` that the user has not seen: one for
-    /// the devices it removed, or none. Read from the profile file with no network request; no
-    /// device key is checked. An account that is no contact has none.
+    /// The lines about the devices of the contact `account` that the user has not seen: at most one
+    /// for the devices it removed, then at most one for the devices it added. Read from the profile
+    /// file with no network request; no device key is checked. An account that is no contact has
+    /// none.
     ///
     /// # Errors
     /// `Store` (`ContactDeviceNoticesMalformed`) for a record that does not decode: never an empty
@@ -154,21 +176,27 @@ impl Profile {
         &self,
         account: SdkAccountId,
     ) -> Result<Vec<ContactDeviceChange>, SdkError> {
-        let removed = contact_device_notices::removed_devices(&self.database, account.as_crypto())?;
-        Ok(removed
-            .map(|removed| ContactDeviceChange {
-                opened: self.contact_device_notices.opened,
-                removed,
-            })
+        let unseen = contact_device_notices::device_changes(&self.database, account.as_crypto())?;
+        let lines = [
+            unseen.removed.map(Counted::Removed),
+            unseen.added.map(Counted::Added),
+        ];
+        Ok(lines
             .into_iter()
+            .flatten()
+            .map(|counted| ContactDeviceChange {
+                opened: self.contact_device_notices.opened,
+                counted,
+            })
             .collect())
     }
 
     /// Ends `change`: the user saw the devices it counts. It takes back what the line showed and
-    /// nothing more, so a removal that came after the list stays and is listed again. A second line
-    /// of the same contact, listed before this one was taken back, can end as many unseen removals
-    /// as it counts without a name: list again after each acknowledgement. Local only: nothing is
-    /// signed or sent, and the contact keeps the devices as revoked.
+    /// nothing more, so the line of the other kind and a change that came after the list stay and
+    /// are listed again. A second line of the same kind and contact, listed before this one was
+    /// taken back, can end as many unseen changes as it counts without a name: list again after
+    /// each acknowledgement. Local only: nothing is signed or sent, and the contact keeps its
+    /// devices as they are.
     ///
     /// # Errors
     /// [`ContactDeviceChangeError::OfAnotherHandle`] for a line this open of the profile did not
@@ -178,11 +206,19 @@ impl Profile {
         &self,
         change: ContactDeviceChange,
     ) -> Result<(), ContactDeviceChangeError> {
-        let ContactDeviceChange { opened, removed } = change;
+        let ContactDeviceChange { opened, counted } = change;
         if opened != self.contact_device_notices.opened {
             return Err(ContactDeviceChangeError::OfAnotherHandle);
         }
-        contact_device_notices::acknowledge(&self.database, removed).map_err(SdkError::from)?;
+        match counted {
+            Counted::Removed(removed) => {
+                contact_device_notices::acknowledge_removed(&self.database, removed)
+            }
+            Counted::Added(added) => {
+                contact_device_notices::acknowledge_added(&self.database, added)
+            }
+        }
+        .map_err(SdkError::from)?;
         self.contact_device_notices.wake();
         Ok(())
     }
@@ -196,7 +232,7 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
-    /// Adds to the stored notices of `account`, which hold one that names a device, `count`
+    /// Adds to the stored notices of `account`, which name a device and count none, `count`
     /// removals that no notice names, as the store writes them after a list dropped the keys.
     pub(crate) fn plant_counted_removals_for_a_test(&self, account: &AccountId, count: u32) {
         let digits = crate::lowercase_hex(account.as_bytes());

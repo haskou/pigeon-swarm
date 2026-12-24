@@ -33,6 +33,7 @@ use super::names::{
     pending_account_part, queued_account_part, queued_name,
 };
 use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
+use super::unsent::unsent_names;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, OutboxError, StoreError};
 
@@ -56,7 +57,9 @@ pub fn check_room(
     check_admission(database, &names, settings, address, admission)
 }
 
-/// Every name that holds a place in the queue: the queued range and the pending range.
+/// Every name that holds a place in the queue: the queued range and the pending range. An unsent
+/// text is no copy and holds its place in the caps by [`unsent_names`], so it never counts in the
+/// acknowledgement share.
 pub(super) fn counted_names(reader: &impl RawRecords) -> Result<Vec<String>, StoreError> {
     let mut names = reader.names_with_prefix(QUEUED_PREFIX)?;
     names.extend(reader.names_with_prefix(PENDING_PREFIX)?);
@@ -79,7 +82,9 @@ fn check_admission(
         Admission::Message
         | Admission::Control
         | Admission::Acknowledgement
-        | Admission::Continuation => check_counts(names, address, settings)?,
+        | Admission::Continuation => {
+            check_counts(names, &unsent_names(reader)?, address, settings)?;
+        }
     }
     match admission {
         Admission::Control | Admission::Continuation => Ok(()),
@@ -191,15 +196,24 @@ pub(super) fn put_queued(
     )
 }
 
-/// The stored value lengths of every queued copy and pending text: what the byte cap counts.
+/// The stored value lengths of every queued copy, pending text and unsent text: what the byte cap
+/// counts.
 pub(super) fn counted_bytes(reader: &impl RawRecords) -> Result<u64, StoreError> {
-    let queued = NameRange::all_queued();
-    let pending = NameRange::all_pending();
-    Ok(
-        RawRecords::sum_value_lengths(reader, &queued.first, &queued.end)?.saturating_add(
-            RawRecords::sum_value_lengths(reader, &pending.first, &pending.end)?,
-        ),
-    )
+    let queued = bytes_in(reader, &NameRange::all_queued())?;
+    let pending = bytes_in(reader, &NameRange::all_pending())?;
+    Ok(queued
+        .saturating_add(pending)
+        .saturating_add(unsent_bytes(reader)?))
+}
+
+/// The stored value lengths of every unsent text.
+pub(super) fn unsent_bytes(reader: &impl RawRecords) -> Result<u64, StoreError> {
+    bytes_in(reader, &NameRange::all_unsent())
+}
+
+/// The stored value lengths of the rows of `range`.
+fn bytes_in(reader: &impl RawRecords, range: &NameRange) -> Result<u64, StoreError> {
+    RawRecords::sum_value_lengths(reader, &range.first, &range.end)
 }
 
 /// The queued copy of exactly one device address with the lowest sequence, and

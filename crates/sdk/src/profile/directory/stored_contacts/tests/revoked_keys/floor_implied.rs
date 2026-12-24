@@ -20,10 +20,10 @@ use pigeon_store::{contacts, received_grants};
 use super::{
     super::{Disk, PUBLIC, Person, alice, fixture::device},
     device_notices::unix_seconds,
-    stored_notices::{listed, stored, woke},
+    stored_notices::{lines, listed, stored, woke},
 };
 use crate::{
-    StoredContact,
+    ContactDeviceChangeKind, StoredContact,
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
     test_network::network,
@@ -41,7 +41,7 @@ pub(super) fn new_key() -> DeviceAuthPublicKey {
 
 pub(crate) struct Story {
     pub(crate) alice: Person,
-    doc: Vec<u8>,
+    pub(super) doc: Vec<u8>,
     first: DeviceAuthPublicKey,
     pub(crate) k: DeviceAuthPublicKey,
     pub(crate) l: DeviceAuthPublicKey,
@@ -218,8 +218,14 @@ fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
             story.alice.account_id(),
         ))
         .unwrap();
-    assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].count(), 1);
+    // The same list names M for the first time: a line of its own.
+    assert_eq!(
+        lines(&profile, &story.alice.account_id()),
+        [
+            (ContactDeviceChangeKind::Removed, 1),
+            (ContactDeviceChangeKind::Added, 1)
+        ]
+    );
     assert!((before..=unix_seconds()).contains(&changes[0].last_seen().unwrap()));
 }
 

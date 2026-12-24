@@ -441,13 +441,18 @@ fn small_bounds() -> HistorySettings {
     .unwrap()
 }
 
-/// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
-/// the longest texts (260 125 bytes charged each, the pointer of the row included) and one text
-/// that takes what is left (for an empty conversation 5 942 bytes, 8 076 charged).
+/// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: the longest
+/// texts that fit (62 134 bytes charged each, the pointer of the row included; 16 in an empty
+/// conversation) and one text that takes what is left.
 pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
     owner.profile.set_history_bounds_for_test(small_bounds());
     let longest = "x".repeat(MAX_TEXT_BYTES);
-    for _ in 0..4 {
+    let left = || {
+        let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
+        usage.conversation_bound() - usage.conversation_charged()
+    };
+    let charge = |text_len| ROW_OVERHEAD + pointer_charge(1) + value_len(text_len);
+    while left() > charge(MAX_TEXT_BYTES) {
         assert_eq!(
             owner
                 .profile
@@ -455,10 +460,7 @@ pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
             None
         );
     }
-    let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
-    let left = usage.conversation_bound() - usage.conversation_charged();
-    let rest = "x"
-        .repeat(usize::try_from(left - ROW_OVERHEAD - pointer_charge(1) - value_len(0)).unwrap());
+    let rest = "x".repeat(usize::try_from(left() - charge(0)).unwrap());
     assert_eq!(
         owner
             .profile
@@ -518,7 +520,7 @@ async fn a_send_that_would_pass_a_bound_is_refused_before_any_node_is_asked_or_a
     );
     assert_eq!(
         conversation(&alice, &bob).len(),
-        5,
+        17,
         "nothing was deleted to make room"
     );
 }

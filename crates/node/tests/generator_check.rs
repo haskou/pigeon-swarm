@@ -34,8 +34,6 @@ use tempfile::TempDir;
 const FIXED_LINE: &str = "the operating-system random generator failed\n";
 /// The signal of `std::process::abort` on Linux (shell status 128 + 6 = 134).
 const SIGABRT: i32 = 6;
-/// A value that must never appear in the output.
-const KEY_LOG_PATH: &str = "/tmp/pigeon-node-generator-check-keys.log";
 /// The plant, built into the binary of this test. A copy of the plant of
 /// `crates/cli/tests/generator_check/`: the `source-scope` guard refuses an
 /// `include_str!` outside the crate directory.
@@ -193,8 +191,10 @@ fn the_generator_check_runs_before_the_key_log_guard() {
     }
     let plant = build_plant();
     let (workspace, data_dir) = workspace();
+    // Inside the workspace, so that the last assertion covers the key log too.
+    let key_log = workspace.path().join("keys.log");
     let mut command = node(&plant, "zero", &data_dir);
-    command.env("SSLKEYLOGFILE", KEY_LOG_PATH);
+    command.env("SSLKEYLOGFILE", &key_log);
 
     let output = run(command);
 
@@ -203,7 +203,10 @@ fn the_generator_check_runs_before_the_key_log_guard() {
     assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
     log_forms::assert_no_leaks(
         &stderr,
-        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+        &[Watched::text(
+            "the SSLKEYLOGFILE value",
+            key_log.to_str().unwrap(),
+        )],
     );
     assert_nothing_written(&workspace, &data_dir, "zero with a key log");
 }

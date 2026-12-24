@@ -114,8 +114,9 @@ pub enum RecoveryError {
     NotARecoveryLeftover,
     /// The profile kept no `DeviceList` of its own, but the list a node serves
     /// lists its key. Nothing it kept explains that, so it is not removed. A
-    /// copy of the files made before the first list was kept can cause it: the
-    /// way out is a recovery on another path, which revokes the listed key.
+    /// copy of the files made before the first list was kept can cause it. The
+    /// way out is a recovery on another path, which revokes the listed key;
+    /// `delete_removed_device_profile` then removes this copy.
     #[error("the node lists the key of a profile that kept no list; it is not removed")]
     LeftoverIsListed,
     /// The profile's listing is not unconfirmed: the node already showed the
@@ -135,6 +136,25 @@ pub enum RecoveryError {
     /// profile is the gated operation of ADR 0025.
     #[error("the node's device list does not list this device under its id; nothing was sent")]
     ListingNotConfirmed,
+    /// A resume found that the `DeviceList` the node serves revokes the key of
+    /// the profile, by its tombstone or by its floor: the device was removed from
+    /// the account. Only a resume gives it.
+    /// [`delete_removed_device_profile`](super::RecoveryCandidate::delete_removed_device_profile)
+    /// is the way out.
+    #[error(
+        "this device was removed from the account, so this recovery cannot be finished; nothing \
+         was sent and the profile is kept until you delete it"
+    )]
+    DeviceRemoved,
+    /// The deletion of the profile of a removed device, or its preview, found
+    /// that the `DeviceList` of the candidate does not revoke the key of the
+    /// profile. It is no proof that the device is still in the account: the node
+    /// can serve an older list. Nothing was removed.
+    #[error(
+        "the device list this node serves does not show that this device was removed; the \
+         profile is kept: try another node of the account"
+    )]
+    RemovalNotShown,
     /// A publication of the bundle and the one-time prekeys was started for
     /// another node than the one the resume reached: its batch is signed for
     /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was signed

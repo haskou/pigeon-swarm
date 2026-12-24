@@ -48,17 +48,25 @@ pub const ENTRY_HEADER_BYTES: usize = 5;
 /// `pigeon-crypto` is tested where the grant kind is built, not here.
 pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 585;
 
-/// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
-/// the version byte, the text entry header and the message id and sender time
-/// entries every text carries (ADR 0021 section 2.6.2). The text itself has one byte less
-/// ([`MAX_TEXT_BYTES`]); its rule is [`read_text_body`].
-pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES
-    - VERSION_BYTES
-    - ENTRY_HEADER_BYTES
-    - ENTRY_HEADER_BYTES
-    - MESSAGE_ID_BODY_BYTES
-    - ENTRY_HEADER_BYTES
-    - SENDER_TIME_BODY_BYTES;
+/// The most bytes of a text body: the longest text ([`MAX_TEXT_BYTES`]) and its version byte. The
+/// rule of the text is [`read_text_body`].
+pub const MAX_TEXT_BODY_BYTES: usize = text::TEXT_VERSION_BYTES + MAX_TEXT_BYTES;
+
+/// The bytes of the envelope of the longest text with every entry that may go beside it: the
+/// message id and the sender time that every text carries, and the largest write grant (ADR 0021
+/// section 2.5.3). `pigeon-core` holds it to the room of every kind of message.
+pub const MAX_TEXT_ENVELOPE_BYTES: usize = VERSION_BYTES
+    + ENTRY_HEADER_BYTES
+    + MAX_TEXT_BODY_BYTES
+    + ENTRY_HEADER_BYTES
+    + MAX_WRITE_GRANT_BODY_BYTES
+    + ENTRY_HEADER_BYTES
+    + MESSAGE_ID_BODY_BYTES
+    + ENTRY_HEADER_BYTES
+    + SENDER_TIME_BODY_BYTES;
+
+// The largest envelope has room for the longest text and all that goes beside it.
+const _: () = assert!(MAX_TEXT_ENVELOPE_BYTES <= MAX_ENVELOPE_BYTES);
 
 /// The most bytes of an own-device grant batch body: the whole room of the
 /// envelope after the version byte and one entry header (spec §3.8.11). The

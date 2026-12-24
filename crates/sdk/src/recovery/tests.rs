@@ -28,6 +28,7 @@ mod leftover;
 mod listing;
 mod over_cap;
 mod removed;
+mod removed_device;
 mod resend;
 mod room;
 mod seed;

@@ -6,7 +6,7 @@
 //! [`super::sessions`] (the order is in the [`profile`](super) module
 //! documentation).
 //!
-//! [`contact_device_notices`] holds the notices of removed contact devices;
+//! [`contact_device_notices`] holds the notices about the devices of a contact;
 //! `revoked_rows` the deletion of the session rows and received grants of a
 //! revoked key (rows D19 and G11), called by the contact transaction and by the
 //! own-account paths of `devices`; `contact_sweep` when the left-over rows of a

@@ -37,6 +37,7 @@ use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
     AccountHex, AccountKey, ListFault, Me, NodeAnswer, StartFault, StartReport, drawn_name,
 };
+use crate::port::username::OwnName;
 
 /// The port call `start`.
 pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFault> {
@@ -61,8 +62,9 @@ fn place_of(node: String) -> Option<Place> {
     })
 }
 
-/// The start of the account `handle` at `place`.
-async fn start_at(
+/// The start of the account `handle` at `place`. A device that was removed from
+/// the account does not start, also when the open itself found the removal.
+pub(super) async fn start_at(
     shared: &SharedState,
     handle: &Handle,
     place: &Place,
@@ -187,17 +189,24 @@ async fn open_inbox<A: Account>(
     Ok(rid)
 }
 
-/// The person who uses this device, whose account is `own`, from the store.
-pub(super) async fn me(
+/// The person who uses this device, whose account is `own`, from the store. The
+/// library gives a removed device no username, and that ends the start: without
+/// it the app would say that nothing is published while a node may hold the name.
+async fn me(handle: &Handle, network: &NetworkId, own: AccountKey) -> Result<Me, StartFault> {
+    let username = username::read(handle, network, LastRenewal::KeysKept)
+        .await
+        .map_err(|error| start_fault(&error))?;
+    person(handle, own, username).await
+}
+
+/// The person whose account is `own`, from the store, shown with `username`.
+pub(super) async fn person(
     handle: &Handle,
-    network: &NetworkId,
     own: AccountKey,
+    username: Option<OwnName>,
 ) -> Result<Me, StartFault> {
     let profile = handle
         .own_profile()
-        .await
-        .map_err(|error| start_fault(&error))?;
-    let username = username::read(handle, network, LastRenewal::KeysKept)
         .await
         .map_err(|error| start_fault(&error))?;
     let name = profile.and_then(|own| drawn_name(own.profile().display_name()));

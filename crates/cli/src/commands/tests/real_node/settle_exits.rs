@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover --give-up` through the CLI, against a real `pigeon-node`: the giving up
 //! of an unconfirmed recovery leftover, and of a profile whose publication is
-//! stuck, which loses data and so needs `--accept-data-loss`. Seeds, keys,
-//! lists, signatures and profiles are real; every state is made with public
-//! calls of the `sdk` against the node.
+//! stuck or whose device was removed from the account, which loses data and so
+//! needs `--accept-data-loss`. Seeds, keys, lists, signatures and profiles are
+//! real; every state is made with public calls of the `sdk` against the node.
 
 use pigeon_crypto::log_forms::{self, Watched};
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_sdk::{
+    DeviceId, PublishRequest, directory::DirectoryClient, error::TransportError,
+    port::DirectoryConnector,
+};
 
 use super::*;
 use crate::notice_support::observe_served_list;
@@ -156,8 +159,13 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
     );
 }
 
+/// The first line of what `recover --give-up` shows for a removed device.
+const REMOVED_HEADING: &str = "This device was removed from the account. Deleting removes this \
+    profile and everything stored in it, messages included. Your account, your other devices and \
+    your recovery seed stay as they are.\n";
+
 #[test]
-fn a_stuck_profile_is_not_given_up_without_accept_data_loss_and_nothing_is_changed() {
+fn a_stuck_profile_whose_key_the_node_serves_revoked_is_kept_without_accept_data_loss() {
     let account = account_with_one_device();
     let (directory, profile) = stuck_profile(&account);
     let before = files_in(&directory);
@@ -172,13 +180,13 @@ fn a_stuck_profile_is_not_given_up_without_accept_data_loss_and_nothing_is_chang
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::StuckNeedsAcceptance),
+        matches!(error, CommandError::RemovedNeedsAcceptance),
         "{error}"
     );
     let shown = String::from_utf8(notes).unwrap();
     assert!(
-        shown.contains("Giving up this device revokes its key for good"),
-        "the user reads what the exit removes first: {shown}"
+        shown.contains(REMOVED_HEADING),
+        "the user reads what the deletion removes first: {shown}"
     );
     assert!(!shown.contains("The profile was removed"), "{shown}");
     assert_eq!(files_in(&directory), before, "the profile is untouched");
@@ -209,10 +217,7 @@ fn a_stuck_profile_whose_key_the_node_serves_revoked_is_removed_with_accept_data
     .unwrap();
 
     let shown = String::from_utf8(notes).unwrap();
-    assert!(
-        shown.contains("Giving up this device revokes its key"),
-        "{shown}"
-    );
+    assert!(shown.contains(REMOVED_HEADING), "{shown}");
     assert!(
         shown.contains("The profile was removed."),
         "the removal is told: {shown}"
@@ -222,4 +227,279 @@ fn a_stuck_profile_whose_key_the_node_serves_revoked_is_removed_with_accept_data
         Vec::<String>::new(),
         "the profile was removed"
     );
+}
+
+/// Reaches another node than the one that was asked for.
+struct AnotherNode(String);
+
+impl DirectoryConnector for AnotherNode {
+    type Node = <pigeon_libp2p_client::Libp2pConnector as DirectoryConnector>::Node;
+
+    async fn connect_directory(&self, _address: &str) -> Result<Self::Node, TransportError> {
+        crate::notice_support::connector()
+            .connect_directory(&self.0)
+            .await
+    }
+}
+
+/// A profile whose publication is in progress and whose key the node lists: the
+/// signed bundle reached only a node that does not know the account.
+fn stuck_and_still_listed(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    recovery_that_stopped_at_the_bundle_step(account, &profile);
+    let (_stranger, address) = crate::notice_support::identity_node_with(&[]);
+    let refused = block_on(async {
+        crate::notice_support::recovery_of(&account.address, &account.seed)
+            .await
+            .resume(
+                &AnotherNode(address),
+                &profile,
+                NEW_PASSWORD,
+                2,
+                &SystemClock,
+            )
+            .await
+            .err()
+            .unwrap()
+    });
+    assert!(
+        matches!(refused, RecoveryError::Sdk(SdkError::Transport(_))),
+        "{refused}"
+    );
+    (directory, profile)
+}
+
+#[test]
+fn a_stuck_profile_whose_key_is_still_listed_shows_the_revocation_and_nothing_is_changed() {
+    let account = account_with_one_device();
+    let (directory, profile) = stuck_and_still_listed(&account);
+    let before = files_in(&directory);
+    let mut notes = Vec::new();
+
+    let error = block_on(give_up(
+        &args(&account, profile.clone(), RecoverMode::GiveUp),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(error, CommandError::StuckNeedsAcceptance),
+        "{error}"
+    );
+    let shown = String::from_utf8(notes).unwrap();
+    assert!(
+        shown.contains("Giving up this device revokes its key for good"),
+        "{shown}"
+    );
+    assert!(!shown.contains(REMOVED_HEADING), "{shown}");
+    assert_eq!(files_in(&directory), before, "the profile is untouched");
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
+}
+
+/// The first device of `account` removes the device of the profile at `profile`.
+fn remove_from_the_first_device(account: &OneDevice, profile: &Path) {
+    let key = crate::notice_support::reopen(profile, NEW_PASSWORD)
+        .device_public_key()
+        .unwrap();
+    let first = crate::notice_support::reopen(&account.first_profile, PASSWORD.as_bytes());
+    let authorization = first.authorize(PASSWORD.as_bytes()).unwrap();
+    let revoked = block_on(async {
+        let node = crate::notice_support::connector()
+            .connect_directory(&account.address)
+            .await
+            .unwrap();
+        first
+            .publish_device_revocation(authorization, &mut DirectoryClient::new(node), &key)
+            .await
+            .unwrap()
+    });
+    assert!(revoked.published);
+}
+
+/// As `account_with_one_device`, on a node that answers every request of a test whose commands
+/// together ask more than the default burst of one source.
+fn account_on_a_busy_node() -> OneDevice {
+    let (node, address) = crate::notice_support::identity_node_with(&[
+        "--requests-per-second",
+        "200",
+        "--request-burst",
+        "200",
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let first_profile = directory.path().join("first.db");
+    let (mut identity, seed) = crate::notice_support::new_identity(&first_profile);
+    let request = PublishRequest {
+        node_address: address.clone(),
+        networks: vec![b"public".to_vec()],
+        one_time_prekeys: 3,
+    };
+    block_on(identity.publish(&crate::notice_support::connector(), &request, &SystemClock))
+        .unwrap();
+    drop(identity);
+    OneDevice {
+        node,
+        address,
+        seed: seed.canonical,
+        checked_seed: seed.checked,
+        first_profile,
+        directory,
+    }
+}
+
+/// The way of a person: `--resume` names `--give-up`, which shows what goes and stops, goes on
+/// with the flag, and leaves the path free for a new recovery.
+#[test]
+fn a_removed_device_is_led_from_resume_to_give_up_and_its_path_takes_a_new_recovery() {
+    let account = account_on_a_busy_node();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    recovery_that_stopped_at_the_bundle_step(&account, &profile);
+    remove_from_the_first_device(&account, &profile);
+    let before = files_in(&directory);
+    let mut notes = Vec::new();
+
+    let resumed = block_on(resume(
+        &args(&account, profile.clone(), RecoverMode::Resume),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+    let kept = block_on(give_up(
+        &args(&account, profile.clone(), RecoverMode::GiveUp),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(resumed, CommandError::RecoveredDeviceRemoved),
+        "{resumed}"
+    );
+    assert!(
+        resumed.to_string().contains("`recover --give-up`"),
+        "{resumed}"
+    );
+    assert!(
+        matches!(kept, CommandError::RemovedNeedsAcceptance),
+        "{kept}"
+    );
+    assert!(kept.to_string().contains("`--accept-data-loss`"), "{kept}");
+    assert_eq!(
+        files_in(&directory),
+        before,
+        "nothing went without the flag"
+    );
+    let mut accepting = args(&account, profile.clone(), RecoverMode::GiveUp);
+    accepting.accept_data_loss = true;
+    block_on(give_up(
+        &accepting,
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap();
+    assert_eq!(profile_files_in(&directory), Vec::<String>::new());
+    let shown = String::from_utf8(notes).unwrap();
+    assert_eq!(shown.matches(REMOVED_HEADING).count(), 2, "{shown}");
+    for line in [
+        "  device 2 (fingerprint ",
+        "  stored contacts: 0\n",
+        "  accepted correspondents: 0\n",
+        "  write grants: 0\n",
+        "  contacts with a stored session: 0\n",
+        "  mailboxes: 0\n",
+    ] {
+        assert!(shown.contains(line), "{line:?} is missing: {shown}");
+    }
+    assert!(
+        shown.contains(
+            "This device was given up: a list the node serves revokes this device's key. \
+             The profile was removed."
+        ),
+        "{shown}"
+    );
+    log_forms::assert_no_leaks(
+        &format!("{shown}{resumed}{kept}"),
+        &[
+            Watched::text("the seed", &account.seed),
+            Watched::text("the password", std::str::from_utf8(NEW_PASSWORD).unwrap()),
+        ],
+    );
+    block_on(recover(
+        &args(&account, profile.clone(), RecoverMode::Recover),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap();
+}
+
+#[test]
+fn giving_up_a_confirmed_profile_whose_removal_is_not_shown_names_resume_and_another_node() {
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    recovery_that_stopped_at_the_bundle_step(&account, &profile);
+    let before = files_in(&directory);
+    let mut notes = Vec::new();
+
+    let error = block_on(give_up(
+        &args(&account, profile.clone(), RecoverMode::GiveUp),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(error, CommandError::ConfirmedAndRemovalNotShown),
+        "{error}"
+    );
+    let text = error.to_string();
+    assert!(text.contains("`recover --resume`"), "{text}");
+    assert!(text.contains("another node of the account"), "{text}");
+    let shown = String::from_utf8(notes).unwrap();
+    assert!(!shown.contains(REMOVED_HEADING), "{shown}");
+    assert_eq!(files_in(&directory), before);
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
+}
+
+/// No recovery made this profile, so neither exit of a recovery removes it.
+#[test]
+fn giving_up_the_profile_of_a_linked_device_is_refused_and_keeps_it() {
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    drop(
+        pigeon_sdk::Profile::open_or_create_as_device_in(
+            &profile,
+            NEW_PASSWORD,
+            account.seed.as_bytes(),
+            DeviceId::new(2).unwrap(),
+            &crate::profile::profile_environment(),
+        )
+        .unwrap(),
+    );
+
+    let error = block_on(give_up(
+        &args(&account, profile.clone(), RecoverMode::GiveUp),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            CommandError::Recovery(RecoveryError::NotARecoveryLeftover)
+        ),
+        "{error}"
+    );
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }

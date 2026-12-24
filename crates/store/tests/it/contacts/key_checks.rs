@@ -10,7 +10,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::work_count;
 use pigeon_store::contact_device_notices::{
-    self, acknowledge, check_notices_layout, removed_devices,
+    self, acknowledge_added, acknowledge_removed, check_notices_layout, device_changes,
 };
 use pigeon_store::contacts::{
     ContactIdentity, MAX_REVOKED_KEYS, RevokedKey, delete_in, held_account_of_claim,
@@ -44,13 +44,14 @@ fn hold(database: &Database, keys: &[RevokedKey]) -> AccountId {
     alice
 }
 
-/// Holds Alice's contact with `keys` revoked and one notice for each of them.
+/// Holds Alice's contact with `keys` revoked, one notice for each of them and a count of three
+/// added devices.
 fn hold_with_notices(database: &Database, keys: &[RevokedKey]) -> AccountId {
     let alice = hold(database, keys);
     let record = stored(database, &alice);
     database
         .transaction(|transaction| {
-            contact_device_notices::raise_in(transaction, &alice, &record, keys, 1)
+            contact_device_notices::raise_in(transaction, &alice, &record, keys, 3, 1)
         })
         .unwrap();
     alice
@@ -317,19 +318,23 @@ fn the_open_check_of_full_contact_notices_checks_no_key() {
 }
 
 #[test]
-fn the_line_of_a_full_contact_checks_no_key_and_its_acknowledgement_checks_each() {
+fn the_lines_of_a_full_contact_check_no_key_and_their_acknowledgements_check_each() {
     let profile = Profile::new();
     let alice = hold_with_notices(&profile.database, &revoked(MAX_REVOKED_KEYS));
     // Another contact in the store: no read of Alice's line meets it.
     store(&profile.database, BOB_SEED, identity_doc(BOB_SEED));
     let every_key = u32::try_from(MAX_REVOKED_KEYS).unwrap();
 
-    let (line, checks) = key_checks(|| removed_devices(&profile.database, &alice));
+    let (lines, checks) = key_checks(|| device_changes(&profile.database, &alice));
 
-    let line = line.unwrap().expect("a line");
-    assert_eq!((line.count(), checks), (every_key, 0));
-    // Control: the acknowledgement rewrites the record, so it reads each key.
-    let (taken, checks) = key_checks(|| acknowledge(&profile.database, line));
+    let lines = lines.unwrap();
+    let (removed, added) = (lines.removed.unwrap(), lines.added.unwrap());
+    assert_eq!((removed.count(), added.count()), (every_key, 3));
+    assert_eq!(checks, 0);
+    // Control: an acknowledgement rewrites the record, so it reads each key it holds.
+    let (taken, checks) = key_checks(|| acknowledge_added(&profile.database, added));
+    assert_eq!((taken, checks), (Ok(()), every_key));
+    let (taken, checks) = key_checks(|| acknowledge_removed(&profile.database, removed));
     assert_eq!((taken, checks), (Ok(()), every_key));
 }
 
@@ -379,9 +384,17 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
     // writes nothing.
     profile.database.put(&name, &bad_key).unwrap();
     assert_eq!(check_notices_layout(&profile.database), Ok(()));
-    let line = removed_devices(&profile.database, &alice).unwrap().unwrap();
-    assert_eq!(line.count(), 2);
-    assert_eq!(acknowledge(&profile.database, line), Err(NOTICES_MALFORMED));
+    let lines = device_changes(&profile.database, &alice).unwrap();
+    let removed = lines.removed.unwrap();
+    assert_eq!(removed.count(), 2);
+    assert_eq!(
+        acknowledge_removed(&profile.database, removed),
+        Err(NOTICES_MALFORMED)
+    );
+    assert_eq!(
+        acknowledge_added(&profile.database, lines.added.unwrap()),
+        Err(NOTICES_MALFORMED)
+    );
     assert_eq!(
         profile.database.get(&name).unwrap().unwrap().to_vec(),
         bad_key
@@ -396,7 +409,7 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
             "{what}"
         );
         assert_eq!(
-            removed_devices(&profile.database, &alice),
+            device_changes(&profile.database, &alice),
             Err(NOTICES_MALFORMED),
             "{what}: an error, never no line"
         );

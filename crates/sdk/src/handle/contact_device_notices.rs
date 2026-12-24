@@ -34,10 +34,10 @@ impl ContactDeviceNoticeWake {
 }
 
 impl Handle {
-    /// The lines about the devices of the contact `account` that the user has not seen, one for
-    /// each kind, as [`Profile::contact_device_changes`](crate::Profile::contact_device_changes)
-    /// lists them: read from the profile file, with no node asked. It waits for the command that
-    /// runs.
+    /// The lines about the devices of the contact `account` that the user has not seen, at most one
+    /// for each kind and the removed devices first, as
+    /// [`Profile::contact_device_changes`](crate::Profile::contact_device_changes) lists them: read
+    /// from the profile file, with no node asked. It waits for the command that runs.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] for a stored record that does not decode: never an
@@ -52,11 +52,11 @@ impl Handle {
         })
     }
 
-    /// Ends `change`, which this handle listed: the user saw the devices it counts. A removal that
-    /// came after the list stays and is listed again. The line is taken by value, so after a
-    /// failure the caller lists the lines again. Keep one list of a contact and list again after
-    /// each acknowledgement: a second line, listed before this one was taken back, can end as many
-    /// unseen removals as it counts without a name.
+    /// Ends `change`, which this handle listed: the user saw the devices it counts. The line of the
+    /// other kind and a change that came after the list stay and are listed again. The line is
+    /// taken by value, so after a failure the caller lists the lines again. Keep one list of a
+    /// contact and list again after each acknowledgement: a second line of the same kind, listed
+    /// before this one was taken back, can end as many unseen changes as it counts without a name.
     ///
     /// # Errors
     /// The future gives [`HandleError::ContactDeviceChange`] for a line that another handle listed,

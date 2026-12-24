@@ -35,7 +35,7 @@ use super::{ReadContact, TransactionWrites};
 use crate::{
     contacts::StoredContact,
     error::SdkError,
-    profile::{HistoryWriteError, Profile, directory::revoked_rows},
+    profile::{HistoryWriteError, Profile},
 };
 
 /// What the user added an account from, as the caller of an acceptance knows it. It is kept with
@@ -170,23 +170,16 @@ impl Profile {
         let account = basis.contact.account_id_crypto();
         let settings = self.history_settings();
         let mut ended_request = None;
-        self.store_record_with(
-            account,
-            Some(&basis.record),
-            &next.record,
-            &revoked_rows::newly_revoked_by_store(Some(&basis), next),
-            |writes, _| {
-                accept_in(writes, account, from, |writes| {
-                    let moves = |text: &RequestText| self.moves_text(&basis.contact, text);
-                    let deleted =
-                        message_requests::move_texts_in(writes, &settings, account, moves)?;
-                    ended_request = message_requests::has_head_in(writes, account.as_bytes())?
-                        .then_some(deleted);
-                    Ok(())
-                })?;
-                Ok::<_, SdkError>(also(writes, &next.contact)?)
-            },
-        )?;
+        self.store_record_with(account, Some(&basis), next, |writes, _| {
+            accept_in(writes, account, from, |writes| {
+                let moves = |text: &RequestText| self.moves_text(&basis.contact, text);
+                let deleted = message_requests::move_texts_in(writes, &settings, account, moves)?;
+                ended_request =
+                    message_requests::has_head_in(writes, account.as_bytes())?.then_some(deleted);
+                Ok(())
+            })?;
+            Ok::<_, SdkError>(also(writes, &next.contact)?)
+        })?;
         self.name_changes.tell(account);
         Ok(Accepted {
             contact: relabelled.unwrap_or(basis).contact,

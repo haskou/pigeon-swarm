@@ -150,6 +150,7 @@ impl UsernameNode for HonestNode {
         network: &NetworkId,
         index_key: [u8; 32],
         record: &[u8],
+        _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<HandlePublishOutcome, TransportError>> + Send {
         let answer = match self.script.pop_front() {
             Some(None) => Err(TransportError::UnexpectedResponse),

@@ -18,6 +18,7 @@ use super::names::{NameRange, canonical_pending, pending_name};
 use super::pending::PendingCopy;
 use super::queue::{counted_bytes, counted_names};
 use super::room::{check_bytes, check_counts};
+use super::unsent::unsent_names;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
@@ -37,13 +38,14 @@ pub fn keep_pending_in(
     items: &[(SessionRecordAddress, PendingCopy)],
 ) -> Result<(), StoreError> {
     let mut names = counted_names(transaction)?;
+    let unsent = unsent_names(transaction)?;
     let mut bytes = counted_bytes(transaction)?;
     let mut writes = Vec::with_capacity(items.len());
     for (address, copy) in items {
         let rows = read_address_rows(transaction, address)?;
         let held = held_copy(transaction, &rows, address, copy.id())?;
         transition(held.as_ref().map(Held::state), Trigger::Kept).map_err(OutboxError::from)?;
-        check_counts(&names, address, settings)?;
+        check_counts(&names, &unsent, address, settings)?;
         let sequence = rows.next_pending_sequence()?;
         let value = copy.encode_at(sequence);
         check_bytes(bytes, value.len(), settings)?;

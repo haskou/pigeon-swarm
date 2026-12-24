@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use pigeon_core::outbox::{MessageId, state::DeliveryState};
 
-use super::awaiting::AwaitingRecord;
+use super::awaiting::AwaitingFacts;
 use super::names::{
     AWAITING_PREFIX, NameRange, PENDING_PREFIX, QUEUED_PREFIX, TERMINAL_PREFIX, account_part,
     awaiting_identity, pending_identity, queued_identity, terminal_identity, trailing_id,
@@ -172,7 +172,7 @@ type StateOfRecord = fn(&[u8], &MessageId) -> Option<DeliveryState>;
 /// Where the state of a copy of a family is read.
 #[derive(Clone, Copy)]
 enum StateIn {
-    /// In the name: `None` for a name that is not canonical. The value, up to 262 447 bytes for
+    /// In the name: `None` for a name that is not canonical. The value, up to 262 480 bytes for
     /// a queued copy, is never read, so a page costs the same for a copy of any size.
     Name(fn(&str) -> Option<DeliveryState>),
     /// In the record under a canonical name.
@@ -203,8 +203,8 @@ const FAMILIES: [Family; 4] = [
         state: StateIn::Record {
             is_canonical: |name| awaiting_identity(name).is_some(),
             state_of: |value, id| {
-                let record = AwaitingRecord::decode(value).filter(|record| record.id() == id)?;
-                Some(DeliveryState::AwaitingAck(record.round()))
+                let facts = AwaitingFacts::decode(value).filter(|facts| facts.id() == id)?;
+                Some(DeliveryState::AwaitingAck(facts.round()))
             },
         },
     },

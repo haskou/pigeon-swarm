@@ -2,7 +2,7 @@
 //! How much of a message is drawn: a bounded piece at a time.
 //!
 //! The page has one element for each line of a message, and one message holds
-//! up to 257 991 bytes, which can all be line feeds. Without a bound one
+//! up to 60 000 bytes, which can all be line feeds. Without a bound one
 //! message of a contact stops the window each time its chat opens. So a message
 //! is cut into pieces, and the person asks for each one after the first.
 //!

@@ -15,7 +15,7 @@ use super::fixtures::{
 use crate::contact_removal::delete_contact_in;
 use crate::database::{Database, RawRecords};
 use crate::error::{HistoryError, MessageRequestError, StoreError};
-use crate::message_requests::{DeletedRequests, delete_all_in, delete_in, names};
+use crate::message_requests::{DeleteAllError, DeletedRequests, delete_all_in, delete_in, names};
 use crate::seen_messages::Seen;
 use crate::test_fixture::Profile;
 use crate::{contacts, seen_messages};
@@ -34,8 +34,27 @@ fn delete(database: &Database, account: &Stranger) -> Result<(), StoreError> {
 }
 
 fn delete_all(database: &Database) -> Result<DeletedRequests, StoreError> {
-    database
-        .transaction(|transaction| delete_all_in(transaction, &OutboxSettings::default(), LATER))
+    match delete_all_asking(database, |_| false) {
+        (Ok(report), _) => Ok(report),
+        (Err(DeleteAllError::Store(error)), _) => Err(error),
+        (Err(DeleteAllError::Stopped), _) => panic!("nothing asked for a stop"),
+    }
+}
+
+/// The delete of all requests that stops when `stops` says so of the number of the question, from
+/// 1 on: what it came to, and how many questions it asked.
+fn delete_all_asking(
+    database: &Database,
+    mut stops: impl FnMut(usize) -> bool,
+) -> (Result<DeletedRequests, DeleteAllError>, usize) {
+    let mut asked = 0;
+    let result = database.transaction(|transaction| {
+        delete_all_in(transaction, &OutboxSettings::default(), LATER, || {
+            asked += 1;
+            stops(asked)
+        })
+    });
+    (result, asked)
 }
 
 fn refused_with(result: Result<(), StoreError>, error: MessageRequestError) -> bool {
@@ -510,15 +529,55 @@ fn a_failure_after_delete_all_rolls_every_removal_back() {
     let database = &profile.database;
     let before = everything(database);
 
-    let failed: Result<(), StoreError> = database.transaction(|transaction| {
-        let report = delete_all_in(transaction, &OutboxSettings::default(), LATER)?;
+    let failed: Result<(), DeleteAllError> = database.transaction(|transaction| {
+        let report = delete_all_in(transaction, &OutboxSettings::default(), LATER, || false)?;
         assert_eq!(report.removed().len(), 2);
-        Err(StoreError::ReservedRecordName)
+        Err(StoreError::ReservedRecordName.into())
     });
 
     assert!(failed.is_err());
     assert_eq!(everything(database), before, "all or none");
     assert_eq!(delete_all(database).unwrap().removed().len(), 2);
+}
+
+#[test]
+fn delete_all_asks_before_each_request_and_a_stop_at_any_question_leaves_every_row() {
+    let (profile, _strangers) = requests(&[1, 2, 3]);
+    let database = &profile.database;
+    let before = everything(database);
+
+    for stop_at in 1..=3 {
+        let (stopped, asked) = delete_all_asking(database, |question| question == stop_at);
+
+        assert_eq!(stopped, Err(DeleteAllError::Stopped), "stop at {stop_at}");
+        assert_eq!(asked, stop_at, "no request is reached after the stop");
+        assert_eq!(everything(database), before, "stop at {stop_at}");
+    }
+
+    let (deleted, asked) = delete_all_asking(database, |_| false);
+    assert_eq!(deleted.unwrap().removed().len(), 3);
+    assert_eq!(asked, 3, "not asked after the last request");
+    let (none, asked) = delete_all_asking(database, |_| true);
+    assert_eq!(none.unwrap().removed().len(), 0);
+    assert_eq!(asked, 0, "with no request there is nothing to stop");
+}
+
+#[test]
+fn delete_all_asks_before_a_request_that_it_skips_too() {
+    let (profile, strangers) = requests(&[1, 2]);
+    let database = &profile.database;
+    accepted_with_its_head_kept(database, &strangers[0]);
+    database
+        .transaction(|transaction| {
+            RawRecords::put(transaction, "message-request.v1.a.NOT-AN-ACCOUNT", &[1; 10])
+        })
+        .unwrap();
+
+    let (deleted, asked) = delete_all_asking(database, |_| false);
+
+    let deleted = deleted.unwrap();
+    assert_eq!((deleted.removed().len(), deleted.unreadable()), (1, 1));
+    assert_eq!(asked, 3, "the accepted one, the bad name and the request");
 }
 
 /// The three removals of an account, by the body each one runs.

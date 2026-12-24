@@ -14,7 +14,7 @@ use super::*;
 /// The state of a recovery whose `DeviceList` the node took and whose answer
 /// never arrived: the profile is on disk, the list is at the node, no bundle
 /// and no prekeys were sent.
-async fn recovery_whose_list_answer_was_lost(
+pub(super) async fn recovery_whose_list_answer_was_lost(
     address: &str,
     first: &FirstDevice,
     directory: &tempfile::TempDir,

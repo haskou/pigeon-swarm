@@ -6,7 +6,7 @@
 //! moves `low`, never `next`, so an index is never used twice; no prune and no mark moves the time.
 //!
 //! The reader refuses every other length and format byte, `low >= next` (a conversation with no
-//! row has no counter), a sum that the rows cannot have (27 to 261 243 bytes a row), a `read`
+//! row has no counter), a sum that the rows cannot have (27 to 261 284 bytes a row), a `read`
 //! outside `low..=next` and an `unread` above `next - read`, so one tally has one encoding. The
 //! name of a counter is computed from the account it holds and compared with the name it was read
 //! under, never parsed ([`decode_named`]). The total has its own layout (`total.rs`).
@@ -15,7 +15,7 @@ use pigeon_core::history::charge::Usage;
 use pigeon_core::record::{LayoutError, RecordReader};
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
 
-use super::record::{LARGEST_COUNTED_LEN, SMALLEST_VALUE_LEN};
+use super::record::{COUNTED_LEN_CEILING, SMALLEST_VALUE_LEN};
 use super::{Direction, names};
 use crate::database::RawRecords;
 use crate::error::{HistoryError, StoreError};
@@ -36,12 +36,12 @@ pub(super) fn layout(_: LayoutError) -> StoreError {
     malformed()
 }
 
-/// Whether `value_bytes` can be what `rows` rows add: 27 to 261 243 bytes each (a received row of
-/// one byte, and a sent row of the longest text with the pointer of a send to 127 devices). The
-/// one test of every reader of a tally, counter and total alike.
+/// Whether `value_bytes` can be what `rows` rows add: 27 bytes each (a received row of one byte) to
+/// 261 284 (a ceiling above every row, `COUNTED_LEN_CEILING`). The one test of every reader of a
+/// tally, counter and total alike.
 pub(super) fn value_bytes_fit(rows: u64, value_bytes: u64) -> bool {
     let smallest = u128::from(rows) * u128::from(SMALLEST_VALUE_LEN);
-    let largest = u128::from(rows) * u128::from(LARGEST_COUNTED_LEN);
+    let largest = u128::from(rows) * u128::from(COUNTED_LEN_CEILING);
     (smallest..=largest).contains(&u128::from(value_bytes))
 }
 
@@ -367,15 +367,15 @@ mod tests {
     }
 
     #[test]
-    fn the_value_sum_must_lie_between_27_and_261_243_bytes_a_row() {
+    fn the_value_sum_must_lie_between_27_and_261_284_bytes_a_row() {
         assert_eq!(Counter::decode(&stored(0, 4, 108)), Ok(counter(0, 4, 108)));
         assert_eq!(Counter::decode(&stored(0, 4, 107)), Err(malformed()));
         assert_eq!(
-            Counter::decode(&stored(0, 4, 4 * 261_243)),
-            Ok(counter(0, 4, 4 * 261_243))
+            Counter::decode(&stored(0, 4, 4 * 261_284)),
+            Ok(counter(0, 4, 4 * 261_284))
         );
         assert_eq!(
-            Counter::decode(&stored(0, 4, 4 * 261_243 + 1)),
+            Counter::decode(&stored(0, 4, 4 * 261_284 + 1)),
             Err(malformed())
         );
         assert_eq!(
@@ -384,7 +384,7 @@ mod tests {
             "the rows are next - low, not next"
         );
         assert_eq!(
-            Counter::decode(&stored(6, 10, 4 * 261_243 + 1)),
+            Counter::decode(&stored(6, 10, 4 * 261_284 + 1)),
             Err(malformed())
         );
     }
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(
             before.without_rows_below(4, 0, 0),
             after(4, 300),
-            "6 rows of 50 bytes are within 27 to 261 243"
+            "6 rows of 50 bytes are within 27 to 261 284"
         );
         assert_eq!(
             before.without_rows_below(9, 299, 0),

@@ -6,6 +6,14 @@ use super::*;
 
 const ID: [u8; 16] = [0x11; 16];
 
+/// The base key of the state of [`SealedBlob::for_tests`]: the type byte, then the base point.
+const STATE: [u8; BASE_KEY_BYTES] = {
+    let mut key = [0; BASE_KEY_BYTES];
+    key[0] = 0x05;
+    key[1] = 0x09;
+    key
+};
+
 fn mailbox_copy() -> QueuedCopy {
     QueuedCopy::new(
         MessageId::from_bytes(ID),
@@ -16,7 +24,7 @@ fn mailbox_copy() -> QueuedCopy {
         Attempt::First {
             history_index: 0x0B0C_0D0E_0F10_1112,
         },
-        vec![9, 8, 7],
+        SealedBlob::for_tests(&[9, 8, 7]),
     )
     .unwrap()
 }
@@ -29,7 +37,7 @@ fn intro_copy() -> QueuedCopy {
             custodian: vec![0xC0, 0xC1],
         },
         Attempt::Control,
-        vec![1],
+        SealedBlob::for_tests(&[1]),
     )
     .unwrap()
 }
@@ -38,25 +46,29 @@ fn intro_copy() -> QueuedCopy {
 /// route is: format, id, sequence, time, route byte, length, two bytes.
 const ATTEMPT_AT: usize = 1 + 16 + 8 + 8 + 1 + 1 + 2;
 
-/// Where the four-byte blob length of such a copy is.
-const BLOB_LENGTH_AT: usize = ATTEMPT_AT + 1 + 8;
+/// Where the base key of the state of such a text copy is, and the blob length of a control copy.
+const AFTER_INDEX_AT: usize = ATTEMPT_AT + 1 + 8;
+
+/// Where the four-byte blob length of such a text copy is.
+const BLOB_LENGTH_AT: usize = AFTER_INDEX_AT + 33;
 
 #[test]
-fn a_mailbox_copy_carries_its_network_its_attempt_and_its_history_index_in_format_two() {
-    let mut expected = vec![2];
+fn a_text_copy_carries_its_network_its_attempt_its_history_index_and_its_state_in_format_three() {
+    let mut expected = vec![3];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&[0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8]);
     expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
     expected.extend_from_slice(&[0x01, 2, 0xAB, 0xCD]);
     expected.push(0x01);
     expected.extend_from_slice(&[0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12]);
+    expected.extend_from_slice(&STATE);
     expected.extend_from_slice(&[0, 0, 0, 3, 9, 8, 7]);
     assert_eq!(mailbox_copy().encode_at(0xA1A2_A3A4_A5A6_A7A8), expected);
 }
 
 #[test]
-fn an_intro_control_copy_carries_its_custodian_and_the_control_attempt_with_index_zero() {
-    let mut expected = vec![2];
+fn an_intro_control_copy_carries_its_custodian_and_the_control_attempt_with_no_state() {
+    let mut expected = vec![3];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&5_u64.to_be_bytes());
@@ -74,11 +86,12 @@ fn a_reseal_copy_reads_back_with_its_attempt_and_history_index() {
         1,
         Route::Mailbox { network: vec![1] },
         Attempt::Reseal { history_index: 42 },
-        vec![1],
+        SealedBlob::for_tests(&[1]),
     )
     .unwrap();
     let read = QueuedCopy::decode(&copy.encode_at(0)).expect("reads");
     assert_eq!(read.attempt(), Attempt::Reseal { history_index: 42 });
+    assert_eq!(read.state(), Some(SealedBlob::for_tests(&[]).state));
 }
 
 #[test]
@@ -113,6 +126,7 @@ fn the_accessors_give_back_what_the_copy_was_made_with_and_what_was_read() {
                 }
         );
         assert_eq!(copy.blob(), [9, 8, 7]);
+        assert_eq!(copy.state().unwrap().as_bytes(), &STATE);
         assert_eq!(
             copy.attempt(),
             Attempt::First {
@@ -121,6 +135,7 @@ fn the_accessors_give_back_what_the_copy_was_made_with_and_what_was_read() {
         );
     }
     let intro = intro_copy();
+    assert_eq!(intro.state(), None, "a control copy keeps no state");
     assert_eq!(intro.enqueued_at(), 5);
     assert_eq!(intro.blob(), [1]);
     assert!(
@@ -142,7 +157,7 @@ fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
         Attempt::Reseal {
             history_index: u64::MAX,
         },
-        vec![0; MAX_BLOB_BYTES],
+        SealedBlob::for_tests(&vec![0; MAX_BLOB_BYTES]),
     )
     .unwrap();
     let value = copy.encode_at(u64::MAX);
@@ -155,8 +170,15 @@ fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
 
 #[test]
 fn a_copy_that_no_reader_would_accept_is_not_made() {
-    let invalid = |route, blob| {
-        QueuedCopy::new(MessageId::from_bytes(ID), 1, route, Attempt::Control, blob).err()
+    let invalid = |route, blob: Vec<u8>| {
+        QueuedCopy::new(
+            MessageId::from_bytes(ID),
+            1,
+            route,
+            Attempt::Control,
+            SealedBlob::for_tests(&blob),
+        )
+        .err()
             == Some(OutboxError::CopyInvalid.into())
     };
     let mailbox = |network| Route::Mailbox { network };
@@ -182,10 +204,13 @@ fn a_copy_that_no_reader_would_accept_is_not_made() {
 fn every_malformed_form_reads_as_no_copy() {
     let good = mailbox_copy().encode_at(0);
     let mut forms: Vec<(&str, Vec<u8>)> = vec![("empty", Vec::new())];
-    for format in [0_u8, 1, 3] {
+    for format in [0_u8, 1, 2, 4] {
         let mut bad_format = good.clone();
         bad_format[0] = format;
-        forms.push(("another format byte, the first format included", bad_format));
+        forms.push((
+            "another format byte, the older formats included",
+            bad_format,
+        ));
     }
     for byte in [0x03_u8, 0xFF] {
         let mut bad_attempt = good.clone();
@@ -195,6 +220,38 @@ fn every_malformed_form_reads_as_no_copy() {
     let mut indexed_control = intro_copy().encode_at(0);
     indexed_control[ATTEMPT_AT + 8] = 1;
     forms.push(("a control copy with a history index", indexed_control));
+    let mut control_with_state = intro_copy().encode_at(0);
+    control_with_state.splice(AFTER_INDEX_AT..AFTER_INDEX_AT, STATE);
+    forms.push(("a control copy with a state", control_with_state));
+    let mut text_without_state = good.clone();
+    text_without_state.drain(AFTER_INDEX_AT..BLOB_LENGTH_AT);
+    forms.push(("a text copy with no state", text_without_state));
+    let long_blob = vec![0x05; 64];
+    let mut long_text_without_state = QueuedCopy::new(
+        MessageId::from_bytes(ID),
+        1,
+        Route::Mailbox {
+            network: vec![0xAB, 0xCD],
+        },
+        Attempt::Reseal { history_index: 1 },
+        SealedBlob::for_tests(&long_blob),
+    )
+    .unwrap()
+    .encode_at(0);
+    long_text_without_state.drain(AFTER_INDEX_AT..BLOB_LENGTH_AT);
+    forms.push((
+        "a text copy with no state and a blob longer than one",
+        long_text_without_state,
+    ));
+    let mut other_type = good.clone();
+    other_type[AFTER_INDEX_AT] = 0x06;
+    forms.push(("a state of another type byte", other_type));
+    let mut second_encoding = good.clone();
+    second_encoding[AFTER_INDEX_AT + 32] |= 0x80;
+    forms.push(("a second encoding of the same state", second_encoding));
+    let mut zero_state = good.clone();
+    zero_state[AFTER_INDEX_AT..BLOB_LENGTH_AT].fill(0);
+    forms.push(("a state of zero bytes", zero_state));
     let mut trailing = good.clone();
     trailing.push(0);
     forms.push(("a trailing byte", trailing));
@@ -239,6 +296,8 @@ fn the_copy_has_no_debug_display_or_clone() {
     assert!(!implements!(QueuedCopy: std::fmt::Display));
     assert!(!implements!(QueuedCopy: Clone));
     assert!(!implements!(Route: std::fmt::Debug));
+    assert!(!implements!(SealedBlob<'static>: std::fmt::Debug));
+    assert!(!implements!(SealedBlob<'static>: std::fmt::Display));
     // The positive control: the probe sees a bound that a type holds.
     assert!(implements!(MessageId: std::fmt::Debug));
     assert!(implements!(MessageId: Clone));

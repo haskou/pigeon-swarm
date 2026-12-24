@@ -33,6 +33,7 @@ use super::{
     trust_calls::ClaimedAccount,
     typed_number::TypedSafetyNumber,
     typed_seed::TypedSeed,
+    unsent::{AccountsWithUnsent, UnsentTextList},
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
@@ -204,6 +205,8 @@ commands! {
             cursor: Option<ToSendCursor>,
             size: ContactListPageSize,
         } -> ToSendPage,
+        UnsentTexts { account: AccountId } -> UnsentTextList,
+        AccountsWithUnsent {} -> AccountsWithUnsent,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
@@ -294,6 +297,8 @@ impl Command {
             | Self::OutboxStates { .. }
             | Self::DeliveryOfRows { .. }
             | Self::ContactsToSend { .. }
+            | Self::UnsentTexts { .. }
+            | Self::AccountsWithUnsent { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }
     }

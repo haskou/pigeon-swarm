@@ -20,7 +20,7 @@ use crate::history::{PruneStep, SentRow, prune_chunk_in, record_sent, set_retent
 use crate::outbox::names::{awaiting_name, queued_name};
 use crate::outbox::test_support::{Profile, account, address_of, id};
 use crate::outbox::{
-    PendingCopy, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in, reseal_in,
+    PendingCopy, QueuedCopy, Route, SealedBlob, enqueue_in, finish_in, keep_pending_in, reseal_in,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -44,7 +44,7 @@ fn queue(database: &Database, address: &SessionRecordAddress, byte: u8, history_
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     database
@@ -225,7 +225,7 @@ fn resealed(database: &Database, address: &SessionRecordAddress, byte: u8, histo
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Reseal { history_index },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     let settings = OutboxSettings::default();
@@ -252,7 +252,7 @@ fn queued_again(database: &Database, address: &SessionRecordAddress, byte: u8, h
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Reseal { history_index },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     database

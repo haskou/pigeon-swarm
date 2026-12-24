@@ -10,7 +10,7 @@ use pigeon_core::outbox::state::{
 };
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
-    PendingCopy, QueuedCopy, Route, check_room, delivery_state, drop_address_in,
+    PendingCopy, QueuedCopy, Route, SealedBlob, check_room, delivery_state, drop_address_in,
     drop_every_copy_in, drop_key_in, drop_outside_in, drop_queued_for_account, finish_in,
     head_of_line, keep_pending_in, pending_of_address, queued_accounts, reseal_in, state_of_copy,
     terminal_record,
@@ -345,13 +345,13 @@ fn the_byte_cap_counts_the_stored_length_of_a_pending_row() {
         )
         .unwrap();
     }
-    // 4064 bytes are left; a mailbox value is its blob and 49 bytes, a pending value with a
-    // one-byte network id is 43 bytes: a filler of 3 972 bytes leaves exactly one pending row.
+    // 4592 bytes are left; the value of a control copy is its blob and 49 bytes, a pending value
+    // with a one-byte network id is 43 bytes: a filler of 4 500 bytes leaves exactly one pending row.
     enqueue(
         &profile.database,
         &sixteen,
         &device,
-        &copy_of_len(id(1, 99), NOW, 3972),
+        &copy_of_len(id(1, 99), NOW, 4500),
     )
     .unwrap();
     let other = address(SEED_A, 2, key());
@@ -710,13 +710,13 @@ fn a_move_refused_by_the_byte_cap_rolls_back_with_the_pending_text_in_place() {
         )
         .unwrap();
     }
-    // 4064 left minus the 43 bytes of the pending row; a filler leaves 8 bytes: the move frees 43
-    // and needs 52 (a mailbox value with a three-byte blob), a net 9.
+    // 4592 left minus the 43 bytes of the pending row; a filler leaves 41 bytes: the move frees 43
+    // and needs 85 (the value of a text with a three-byte blob), a net 42.
     enqueue(
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4064 - 43 - 8 - 49),
+        &copy_of_len(id(2, 99), NOW, 4592 - 43 - 41 - 49),
     )
     .unwrap();
 
@@ -769,7 +769,7 @@ fn a_move_that_fits_by_one_byte_is_stored() {
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4064 - 43 - 9 - 49),
+        &copy_of_len(id(2, 99), NOW, 4592 - 43 - 42 - 49),
     )
     .unwrap();
 
@@ -1195,7 +1195,7 @@ fn a_pending_text_is_sealed_over_the_route_the_seal_chose_and_not_one_it_was_kep
             custodian: vec![7, 7],
         },
         Attempt::First { history_index: 3 },
-        vec![9],
+        SealedBlob::for_tests(&[9]),
     )
     .unwrap();
 

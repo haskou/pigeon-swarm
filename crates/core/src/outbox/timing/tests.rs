@@ -11,6 +11,11 @@ fn settings(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings {
     OutboxSettings::new(values).expect("valid settings")
 }
 
+/// The wait of a first copy that a node took at `sent_at`.
+fn first(settings: &OutboxSettings, sent_at: u64) -> AckWait {
+    settings.ack_wait(Round::First, sent_at, sent_at)
+}
+
 /// The draw that always answers the top of its range.
 fn top(bound: u64) -> u64 {
     bound - 1
@@ -151,32 +156,32 @@ fn the_age_limit_is_the_setting_and_not_a_fixed_week() {
 fn the_wait_before_a_reseal_ends_at_exactly_the_setting() {
     let defaults = OutboxSettings::default();
     let wait = 72 * 3600;
-    assert!(!defaults.is_reseal_due(1000, 1000 + wait - 1));
-    assert!(defaults.is_reseal_due(1000, 1000 + wait));
-    assert!(defaults.is_reseal_due(1000, 1000 + wait + 1));
+    assert!(!defaults.is_reseal_due(first(&defaults, 1000), 1000 + wait - 1));
+    assert!(defaults.is_reseal_due(first(&defaults, 1000), 1000 + wait));
+    assert!(defaults.is_reseal_due(first(&defaults, 1000), 1000 + wait + 1));
 }
 
 #[test]
 fn the_reseal_wait_is_the_setting_and_not_a_fixed_three_days() {
     let hour = settings(|v| v.reseal_wait = Duration::from_hours(1));
-    assert!(!hour.is_reseal_due(0, 3599));
-    assert!(hour.is_reseal_due(0, 3600));
+    assert!(!hour.is_reseal_due(first(&hour, 0), 3599));
+    assert!(hour.is_reseal_due(first(&hour, 0), 3600));
 }
 
 #[test]
 fn a_copy_taken_in_the_future_within_the_longest_delay_still_waits() {
     let defaults = OutboxSettings::default();
     let reach = defaults.max_delay().as_secs();
-    assert!(!defaults.is_reseal_due(5000 + reach, 5000));
-    assert!(!defaults.is_reseal_due(5001, 5000));
+    assert!(!defaults.is_reseal_due(first(&defaults, 5000 + reach), 5000));
+    assert!(!defaults.is_reseal_due(first(&defaults, 5001), 5000));
 }
 
 #[test]
 fn a_copy_taken_beyond_the_clock_plus_the_longest_delay_counts_as_waited() {
     let defaults = OutboxSettings::default();
     let reach = defaults.max_delay().as_secs();
-    assert!(defaults.is_reseal_due(5000 + reach + 1, 5000));
-    assert!(defaults.is_reseal_due(u64::MAX, 0));
+    assert!(defaults.is_reseal_due(first(&defaults, 5000 + reach + 1), 5000));
+    assert!(defaults.is_reseal_due(first(&defaults, u64::MAX), 0));
 }
 
 #[test]
@@ -184,8 +189,14 @@ fn a_reseal_is_due_at_the_sent_time_plus_the_wait_in_milliseconds() {
     let defaults = OutboxSettings::default();
     let wait_ms = 72 * 3600 * 1000;
     // Sent at second 1000, a moment after it: the wait runs to second 1000 + 72 h.
-    assert_eq!(defaults.reseal_due_ms(1000, 1_000_500), 1_000_000 + wait_ms);
-    assert_eq!(defaults.reseal_due_ms(1000, 1_000_000), 1_000_000 + wait_ms);
+    assert_eq!(
+        defaults.reseal_due_ms(first(&defaults, 1000), 1_000_500),
+        1_000_000 + wait_ms
+    );
+    assert_eq!(
+        defaults.reseal_due_ms(first(&defaults, 1000), 1_000_000),
+        1_000_000 + wait_ms
+    );
 }
 
 #[test]
@@ -193,9 +204,12 @@ fn a_reseal_whose_wait_is_over_is_due_now() {
     let defaults = OutboxSettings::default();
     let wait = 72 * 3600;
     let now_ms = (1000 + wait) * 1000 + 250;
-    assert_eq!(defaults.reseal_due_ms(1000, now_ms), now_ms);
     assert_eq!(
-        defaults.reseal_due_ms(1000, now_ms - 251),
+        defaults.reseal_due_ms(first(&defaults, 1000), now_ms),
+        now_ms
+    );
+    assert_eq!(
+        defaults.reseal_due_ms(first(&defaults, 1000), now_ms - 251),
         (1000 + wait) * 1000,
         "one second short: the wait still runs"
     );
@@ -206,20 +220,120 @@ fn a_reseal_of_a_copy_taken_beyond_the_clock_is_due_now() {
     let defaults = OutboxSettings::default();
     let reach = defaults.max_delay().as_secs();
     assert_eq!(
-        defaults.reseal_due_ms(5000 + reach + 1, 5_000_000),
+        defaults.reseal_due_ms(first(&defaults, 5000 + reach + 1), 5_000_000),
         5_000_000
     );
-    assert_eq!(defaults.reseal_due_ms(u64::MAX, 0), 0);
+    assert_eq!(defaults.reseal_due_ms(first(&defaults, u64::MAX), 0), 0);
 }
 
 #[test]
 fn the_reseal_time_follows_the_wait_setting_and_never_overflows() {
+    let defaults = OutboxSettings::default();
     let hour = settings(|v| v.reseal_wait = Duration::from_hours(1));
-    assert_eq!(hour.reseal_due_ms(10, 10_000), 10_000 + 3_600_000);
     assert_eq!(
-        OutboxSettings::default().reseal_due_ms(u64::MAX / 1000, u64::MAX),
+        hour.reseal_due_ms(first(&hour, 10), 10_000),
+        10_000 + 3_600_000
+    );
+    assert_eq!(
+        defaults.reseal_due_ms(first(&defaults, u64::MAX / 1000), u64::MAX),
         u64::MAX,
         "a time past the largest one is the largest one"
+    );
+}
+
+#[test]
+fn the_due_time_of_a_copy_is_one_wait_after_it_was_taken_and_of_a_reseal_two_after_the_text() {
+    let defaults = OutboxSettings::default();
+    let wait = 72 * 3600;
+    let written = 1_800_000_000;
+    for (what, round, sent_at, due_at) in [
+        (
+            "a first copy taken with its text",
+            Round::First,
+            written,
+            written + wait,
+        ),
+        (
+            "a first copy taken late counts from the take",
+            Round::First,
+            written + wait,
+            written + 2 * wait,
+        ),
+        (
+            "a first copy never waits for two waits after the text",
+            Round::First,
+            written - 5,
+            written - 5 + wait,
+        ),
+        (
+            "a reseal taken one second before one wait after the text",
+            Round::Reseal,
+            written + wait - 1,
+            written + 2 * wait,
+        ),
+        (
+            "a reseal taken at one wait after the text",
+            Round::Reseal,
+            written + wait,
+            written + 2 * wait,
+        ),
+        (
+            "a reseal taken one second after one wait after the text",
+            Round::Reseal,
+            written + wait + 1,
+            written + 2 * wait + 1,
+        ),
+        (
+            "a reseal taken with the clock set back before the text",
+            Round::Reseal,
+            written - 100,
+            written + 2 * wait,
+        ),
+        (
+            "a time past the largest one is the largest one",
+            Round::Reseal,
+            u64::MAX,
+            u64::MAX,
+        ),
+    ] {
+        let copy = defaults.ack_wait(round, written, sent_at);
+
+        assert_eq!(copy, AckWait { sent_at, due_at }, "{what}");
+        if due_at < u64::MAX {
+            assert!(!defaults.is_reseal_due(copy, due_at - 1), "{what}");
+            assert!(defaults.is_reseal_due(copy, due_at), "{what}");
+            assert!(defaults.is_reseal_due(copy, due_at + 1), "{what}");
+        }
+    }
+}
+
+#[test]
+fn the_due_time_of_a_copy_a_node_took_does_not_move_with_the_setting() {
+    let taken = first(&OutboxSettings::default(), 1000);
+    let hour = settings(|v| v.reseal_wait = Duration::from_hours(1));
+
+    assert!(!hour.is_reseal_due(taken, 1000 + 3600));
+    assert!(!hour.is_reseal_due(taken, 1000 + 72 * 3600 - 1));
+    assert!(hour.is_reseal_due(taken, 1000 + 72 * 3600));
+    assert_eq!(
+        hour.reseal_due_ms(taken, 1_000_000),
+        (1000 + 72 * 3600) * 1000
+    );
+}
+
+#[test]
+fn a_reseal_waits_two_waits_after_its_text_until_the_clock_is_set_back_beyond_the_longest_delay() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    let wait = 72 * 3600;
+    let written = 1_800_000_000;
+    let taken = defaults.ack_wait(Round::Reseal, written, written + wait - 1);
+
+    assert!(!defaults.is_reseal_due(taken, taken.sent_at - reach));
+    assert!(defaults.is_reseal_due(taken, taken.sent_at - reach - 1));
+    assert_eq!(
+        defaults.reseal_due_ms(taken, (written + wait) * 1000),
+        (written + 2 * wait) * 1000
     );
 }
 

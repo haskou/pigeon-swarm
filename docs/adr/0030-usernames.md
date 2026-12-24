@@ -261,6 +261,15 @@ decoder refuses any other shape.
   another name or the old one again, each a new publication. The kept entry of a rename ends it the same way when a later
   call resumes it and a key refuses it. A refused entry does not start the 24-hour clock (the time of
   the earlier name is put back when no key holds the entry); an entry whose answer was lost does.
+- **A removed device.** A device that was removed from the account stops at once from the moment it has stored the device
+  list that removes it, also in the middle of a step: at most the one record already on its way still arrives. Until then
+  it does not know of the removal and goes on: it still signs, publishes, renews and withdraws. That lasts until the list
+  reaches it: with a node that answers, at the latest at the next check (15 to 45 minutes after the last one by default,
+  ADR 0027 section 10), and longer while it reaches no node, or a node answers late or withholds the list (ADR 0027,
+  residual R2). A step stopped half way stays as the nodes hold it. Until the devices of an account share the state of
+  the username (milestone M2.10), a device that never published this name cannot withdraw it directly: it first publishes
+  the same name, is refused as `Stale`, and then withdraws until its version passes the held one. Otherwise the entry
+  ends 90 days after its `published_at` plus the clock skew.
 - **The own record** (`pigeon_store::own_handles`, `own.handle.v1.<network id in hex>`; the layout of the stored bytes is
   the codec documentation in [`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs)) holds the last name, the
   choice of the person and the keys a node may hold (one byte, eight values),

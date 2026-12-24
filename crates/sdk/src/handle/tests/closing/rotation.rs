@@ -10,10 +10,10 @@ use tokio::sync::watch;
 use super::super::{
     super::{
         command::Reply,
-        interrupts::{Care, Interrupts, Recheck},
+        interrupts::{Care, Interrupts},
         shared::SharedConnector,
     },
-    fixture::{network, no_deletions, roles},
+    fixture::{network, no_deletions, no_unsent, roles},
 };
 use crate::{
     closing::Closing,
@@ -86,11 +86,11 @@ async fn run_closed_at(dial: Dial) -> (Option<RotationRunReport>, usize) {
     let messenger = Messenger::new(connector, &scene.profile, clock)
         .unwrap()
         .ending_at(closing.clone());
-    let mut interrupts = Interrupts {
-        recheck: Recheck::stopped(),
-        shutdown: closing,
-        deletions: no_deletions(&scene.profile),
-    };
+    let mut interrupts = Interrupts::new(
+        closing,
+        no_deletions(&scene.profile),
+        no_unsent(&scene.profile),
+    );
     let (mut reply, _answer) = Reply::<RotationRunReport>::channel();
     let (network, roles) = (network(b"public"), roles());
     let queue = RotationGrantDelivery::new(&messenger, &roles);

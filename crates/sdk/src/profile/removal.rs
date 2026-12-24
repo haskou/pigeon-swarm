@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Removing the files of a profile under the lock it holds.
 //!
-//! A profile that is given up (`recovery::discard`) or deleted by its device
-//! (`own_exit`) closes its database and hands its own lock to the store's
+//! A profile that is given up (`recovery::discard`), deleted by its device
+//! (`own_exit`) or deleted by a recovery whose device was removed
+//! (`recovery::removed`) closes its database and hands its own lock to the store's
 //! `KeyFiles::remove_profile`: the database, sidecars, key file and every
 //! locator go while the lock is held, released after the last removal.
 //! Releasing it first would let another process (the desktop client and `pigeon

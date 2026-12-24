@@ -20,7 +20,7 @@ use pigeon_core::message_requests::{AccountBytes, request_text_fits};
 use pigeon_core::record::{LayoutError, RecordReader};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
-use pigeon_proto::payload_envelope::text_body_length;
+use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
 #[cfg(doc)]
@@ -34,6 +34,13 @@ const FORMAT: u8 = 0x01;
 
 /// The bytes before the text: the format, the time, the key hash and the device id.
 pub(super) const HEADER_LEN: usize = 1 + 8 + DEVICE_ADDRESS_HASH_LEN + 1;
+
+// A request that holds no text yet has room for the longest text, so the first text to a person
+// who does not know the sender can be kept.
+const _: () = assert!(request_text_fits(
+    Usage::new(0, 0),
+    (HEADER_LEN + MAX_TEXT_BYTES) as u64
+));
 
 /// One text of a request: when this device opened it (display only, never an order), the device
 /// whose session it opened on and the text, wiped on drop. No `Debug`, `Display`, `Clone` or

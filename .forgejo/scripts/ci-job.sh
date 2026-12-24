@@ -226,8 +226,8 @@ group_run() {
     : >"$log" || verdict REFUSED "cannot truncate $log"
     { DEV_VOL_TARGET=pigeon-target-$ps DEV_DOCKER_ARGS="-v $scratch/advisory-db-$ps:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
     && date -u +%s > "$scratch/advisory-db-$ps/fetched-at" \
-    && MUTANTS_JOBS=1 DEV_WASM=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
-    DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $scratch/group-runs:/runs -v $scratch/advisory-db-$ps:/advisory-db:ro" \
+    && DEV_WASM=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-$ps DEV_SCRATCH="$scratch/mutants" \
+    DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -v $scratch/group-runs:/runs -v $scratch/advisory-db-$ps:/advisory-db:ro" \
       ./dev just group-run "${cards[@]}"; } >"$log" 2>&1 &
     run_pid=$!
 

@@ -7,6 +7,7 @@
 //! no call may reach. How a first message becomes a request is in
 //! `profile/sessions/first_message/tests/sessions/message_requests`.
 
+mod close;
 mod cost;
 mod pages;
 

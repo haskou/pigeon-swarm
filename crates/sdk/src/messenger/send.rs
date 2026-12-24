@@ -63,10 +63,7 @@ mod withheld;
 use std::sync::Arc;
 
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::RecordError,
-    identity_records::identity_doc::account_of_doc,
-};
+use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_proto::identity_records::NetworkId;
 
 use self::accepted::Delivered;
@@ -82,7 +79,7 @@ use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     contact_card::{CardNodes, ContactCard},
     contacts::{StoredContact, block_or},
-    directory::{DirectoryClient, FetchKind},
+    directory::{DirectoryClient, FetchKind, claim::account_of_claim},
     error::SdkError,
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
@@ -333,8 +330,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
         // The removal that the first check of this open may find refuses this send.
-        let timer = self.profile.timer();
-        self.own_list.first_check_over(network, timer).await;
+        self.first_own_check_over(network).await;
         // A removed device seals and connects nothing, and its copies are dropped; each put and
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;
@@ -587,10 +583,7 @@ pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     let document = directory
         .fetch_record(FetchKind::IdentityDoc, claimed)
         .await?;
-    let account = account_of_doc(&document)?;
-    if account.as_bytes() != &claimed {
-        return Err(RecordError::WrongAccount.into());
-    }
+    let account = account_of_claim(&document, &claimed)?;
     Ok((account, document))
 }
 

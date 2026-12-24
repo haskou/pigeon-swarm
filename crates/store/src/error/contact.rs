@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact records and their tombstones, the notices of removed contact devices, the accepted
-//! correspondents, the contact trust, the marks of the contacts that wrote, the local names of
-//! contacts and the nodes kept with them.
+//! The contact records and their tombstones, the notices about the devices of a contact, the
+//! accepted correspondents, the contact trust, the marks of the contacts that wrote, the local
+//! names of contacts and the nodes kept with them.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no key, record content or path.
 
 use thiserror::Error;
 
-/// The contact records, the notices of removed contact devices, the accepted
+/// The contact records, the notices about the devices of a contact, the accepted
 /// correspondents and the contact trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ContactError {
@@ -39,11 +39,12 @@ pub enum ContactError {
     /// module notes of `contacts.rs`, "The tombstone").
     #[error("the contact tombstone is malformed")]
     ContactTombstoneMalformed,
-    /// The stored notices of removed contact devices are not canonical, or one
-    /// belongs to no stored contact (ADR 0011 section 2.6, point 6.6).
+    /// The stored notices about the devices of a contact are not canonical, or
+    /// belong to no stored contact (ADR 0011 section 2.6, point 6.6).
     #[error("the stored contact device notices are malformed")]
     ContactDeviceNoticesMalformed,
-    /// A contact would hold more notices than `MAX_REVOKED_KEYS`. Nothing was written.
+    /// A contact would hold more notices that name a device than `MAX_REVOKED_KEYS`. Nothing was
+    /// written.
     #[error("the contact would hold more device notices than the cap allows")]
     ContactDeviceNoticesFull,
     /// The stored notices changed since they were read. Nothing was written.

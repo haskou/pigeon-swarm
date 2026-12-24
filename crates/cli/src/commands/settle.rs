@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover --finish` and `recover --give-up`: settle the unconfirmed profile
 //! that a recovery left behind (ADR 0025 section 2.8.4, the recovery paragraph,
-//! points 2 and 3; for the operations, for the commands).
+//! points 2 and 3), or, with `--give-up`, delete the profile of a device that was
+//! removed from the account (ADR 0025 section 9.9, recovery, point 6).
 //!
-//! Both operations sign a `DeviceList`, so the SDK takes the result of the gate
+//! Both settling operations sign a `DeviceList`, so the SDK takes the result of the gate
 //! in front of the signature. Here the gate is the password the user typed (or
 //! the password file): the commands run only after a password was read, and the
 //! SDK unlocks the profile with it again, so a wrong password signs nothing.
@@ -12,8 +13,9 @@
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    RecoveryError,
-    recovery::{Finish, GateResult, Removal, StuckExit},
+    OwnExitError, ProfileError, RecoveryError,
+    error::SdkError,
+    recovery::{Finish, GateResult, ProfileRemoved, Removal, RemovalPreview, StuckExit},
 };
 use zeroize::Zeroizing;
 
@@ -101,7 +103,11 @@ pub async fn finish(
 /// `recover --give-up`: finds the account of `typed_seed`, shows it, and gives up
 /// the profile at `args.profile`.
 ///
-/// An unconfirmed profile is given up as before: a list that revokes its key is
+/// A profile whose device the node's list shows as removed is deleted, with
+/// nothing signed: what goes is printed first, and only `--accept-data-loss` goes
+/// on. Any other state takes one of the two exits below.
+///
+/// An unconfirmed profile is given up with its key: a list that revokes its key is
 /// signed and published, and the profile is removed only after a list the node
 /// serves shows the key revoked. A confirmed or linked profile whose
 /// publication is in progress is the exit of a publication stuck beyond the
@@ -112,9 +118,12 @@ pub async fn finish(
 /// output gets the account id and the word that says what happened.
 ///
 /// # Errors
-/// As [`finish`], without the bundle; [`CommandError::StuckNeedsAcceptance`]
-/// for a stuck profile and no `--accept-data-loss`; the profile is kept on every
-/// error.
+/// As [`finish`], without the bundle; [`CommandError::RemovedNeedsAcceptance`]
+/// for the profile of a removed device and [`CommandError::StuckNeedsAcceptance`]
+/// for a stuck one, with no `--accept-data-loss`;
+/// [`CommandError::ConfirmedAndRemovalNotShown`] when no exit applies at this
+/// node. The profile is kept on every error, except a file that the deletion could
+/// not remove and [`CommandError::ProfileNotWhollyRemoved`], which name what is left.
 pub async fn give_up(
     args: &RecoverArgs,
     password: &[u8],
@@ -122,12 +131,36 @@ pub async fn give_up(
     notes: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
+    let path = &args.profile.profile;
+    let removal_not_shown = match candidate.preview_removed_device(path, password) {
+        Ok(preview) => {
+            notes.write_all(removed_device_note(&preview).as_bytes())?;
+            if !args.accept_data_loss {
+                return Err(CommandError::RemovedNeedsAcceptance);
+            }
+            let removed = candidate.delete_removed_device_profile(
+                path,
+                password,
+                GateResult::PasswordVerified,
+                preview,
+            )?;
+            wholly_removed(removed)?;
+            return report_removal(notes, &account_id, Removal::KeyRevoked);
+        }
+        Err(error) => other_exit_applies(error)?,
+    };
+    let refused = |error| match error {
+        RecoveryError::ListingAlreadyConfirmed if removal_not_shown => {
+            CommandError::ConfirmedAndRemovalNotShown
+        }
+        other => settle_refused(other),
+    };
     let stuck = match candidate.preview_stuck_publication(&args.profile.profile, password) {
         Ok(preview) => Some(preview),
         // Any other state is the giving up of an unconfirmed recovery, which
         // keeps every refusal of its own.
         Err(RecoveryError::PublicationNotStuck) => None,
-        Err(other) => return Err(settle_refused(other)),
+        Err(other) => return Err(refused(other)),
     };
     let Some(preview) = stuck else {
         let removal = candidate
@@ -138,7 +171,7 @@ pub async fn give_up(
                 GateResult::PasswordVerified,
             )
             .await
-            .map_err(settle_refused)?;
+            .map_err(refused)?;
         return report_removal(notes, &account_id, removal);
     };
     writeln!(notes, "{preview}")?;
@@ -165,6 +198,57 @@ pub async fn give_up(
                 .map_err(CommandError::Output)
         }
     }
+}
+
+/// Whether an error of the preview of a removed device leaves the other exits of
+/// `--give-up` to try: `Ok` says that one of them may apply, and holds `true` when
+/// the node's list did not show the removal.
+///
+/// # Errors
+/// Any other error, which ends the command.
+fn other_exit_applies(error: RecoveryError) -> Result<bool, CommandError> {
+    match error {
+        RecoveryError::RemovalNotShown => Ok(true),
+        // `Store` is a profile that published its keys, whose cause the SDK keeps opaque. A store
+        // that cannot be read gives the same error to the next exit, which reports it.
+        RecoveryError::Profile(ProfileError::ListingUnconfirmed)
+        | RecoveryError::NotARecoveryLeftover
+        | RecoveryError::Sdk(SdkError::Store(_)) => Ok(false),
+        other => Err(other.into()),
+    }
+}
+
+/// What the deletion of a removed device's profile takes with it, counted, for the
+/// user to read first.
+fn removed_device_note(preview: &RemovalPreview) -> String {
+    format!(
+        "This device was removed from the account. Deleting removes this profile and everything \
+         stored in it, messages included. Your account, your other devices and your recovery seed \
+         stay as they are.\n  device {} (fingerprint {})\n  stored contacts: {}\n  accepted \
+         correspondents: {}\n  write grants: {}\n  contacts with a stored session: {}\n  \
+         mailboxes: {}\n",
+        preview.device_id().get(),
+        preview.device_fingerprint(),
+        preview.stored_contacts(),
+        preview.accepted_correspondents(),
+        preview.write_grants(),
+        preview.contacts_with_a_session(),
+        preview.mailboxes(),
+    )
+}
+
+/// Accepts only a removal that left nothing, so no other end is called done.
+///
+/// # Errors
+/// [`CommandError::ProfileNotWhollyRemoved`] with what is still there.
+fn wholly_removed(removed: ProfileRemoved) -> Result<(), CommandError> {
+    let kept = match removed {
+        ProfileRemoved::Complete => return Ok(()),
+        ProfileRemoved::T1ItemKept => OwnExitError::KeyStoreItemKept,
+        ProfileRemoved::UnusableT1LocatorKept => OwnExitError::UnusableLocatorKept,
+        ProfileRemoved::LocatorKept => OwnExitError::LocatorKept,
+    };
+    Err(CommandError::ProfileNotWhollyRemoved(kept))
 }
 
 /// What the exit says when the resend it makes first was taken by the node: the
@@ -283,6 +367,51 @@ mod tests {
                 CommandError::Recovery(RecoveryError::Profile(_))
             ),
             "another cause is passed on as it is"
+        );
+    }
+
+    #[test]
+    fn only_a_removal_that_left_nothing_is_called_done() {
+        wholly_removed(ProfileRemoved::Complete).unwrap();
+
+        for (removed, left) in [
+            (
+                ProfileRemoved::T1ItemKept,
+                "its key store item could not be removed yet",
+            ),
+            (
+                ProfileRemoved::UnusableT1LocatorKept,
+                "an unusable key store locator was kept",
+            ),
+            (
+                ProfileRemoved::LocatorKept,
+                "a locator file could not be removed",
+            ),
+        ] {
+            let error = wholly_removed(removed).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!("the profile is removed, but {left}")
+            );
+        }
+    }
+
+    #[test]
+    fn an_exit_that_cannot_tell_the_removal_leaves_the_other_exits_and_any_other_error_ends() {
+        assert!(other_exit_applies(RecoveryError::RemovalNotShown).unwrap());
+        for error in [
+            RecoveryError::Profile(ProfileError::ListingUnconfirmed),
+            RecoveryError::NotARecoveryLeftover,
+        ] {
+            assert!(!other_exit_applies(error).unwrap());
+        }
+
+        let ended = other_exit_applies(RecoveryError::GateRefused).unwrap_err();
+
+        assert!(
+            matches!(ended, CommandError::Recovery(RecoveryError::GateRefused)),
+            "{ended}"
         );
     }
 

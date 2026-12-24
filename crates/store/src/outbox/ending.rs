@@ -40,7 +40,8 @@ pub(super) fn ending_of(trigger: Trigger) -> Result<DeliveryState, StoreError> {
 /// A move to a terminal state deletes the queued or awaiting row and writes the
 /// finished record, then prunes the finished records when they are over their
 /// cap (the retention is applied only by [`super::prune_terminal_in`]); a node that
-/// took a message copy replaces its queued row by its awaiting record. The re-seal of
+/// took a message copy replaces its queued row by its awaiting record, which keeps the state the
+/// copy was sealed on and the time it is due by `settings`. The re-seal of
 /// a copy awaiting its acknowledgement is [`super::reseal_in`], not this move.
 ///
 /// # Errors
@@ -72,7 +73,7 @@ pub fn finish_in(
         DeliveryState::Pending | DeliveryState::Queued(_) => Err(OutboxError::NotAnEnding.into()),
         DeliveryState::AwaitingAck(_) => match held {
             Held::Queued { name, copy } => {
-                let record = AwaitingRecord::new(*id, copy.attempt(), copy.route().byte(), now)
+                let record = AwaitingRecord::of_taken(&copy, settings, now)
                     .ok_or(OutboxError::NotAnEnding)?;
                 RawRecords::delete(transaction, &name)?;
                 RawRecords::put(transaction, &awaiting_name(address, id), &record.encode())

@@ -52,17 +52,20 @@ pub use self::served::verify_served;
 use self::steps::{Sent, UsableTimes};
 use super::{Profile, wall_clock::unix_seconds};
 use crate::error::TransportError;
+use crate::port::SendPermit;
 
 /// The way to a node's handle store.
 pub trait UsernameNode: Send {
     /// Publishes the signed `record` under `index_key` of `kind` in `network`;
-    /// returns what the node did with it.
+    /// returns what the node did with it. `permit` is the witness that this
+    /// device was not removed, asked for this one record.
     fn publish_handle(
         &mut self,
         kind: IndexKind,
         network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<HandlePublishOutcome, TransportError>> + MaybeSend;
 
     /// The records under a full-handle key: at most one page.

@@ -156,4 +156,12 @@ impl StoredContact {
     pub(crate) fn floor_revoked_since(&self, held: &Self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         revoked::dropped_live(&held.device_list, &self.device_list)
     }
+
+    /// How many device keys this contact's joined list holds live (active,
+    /// standby or pinned) that `held`, the contact this one replaces, holds in
+    /// no state: the devices the contact added since (ADR 0011 section 2.6,
+    /// merge list, point 6.6).
+    pub(crate) fn devices_added_since(&self, held: &Self) -> u32 {
+        revoked::newly_listed(&held.device_list, &self.device_list)
+    }
 }

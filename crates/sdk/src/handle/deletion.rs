@@ -168,15 +168,7 @@ impl Handle {
             password: Slot::new(password),
             reply,
         };
-        let call = match self.deletions.try_send(request) {
-            Ok(()) => Call::Queued(answer, None),
-            Err(mpsc::error::TrySendError::Full(_dropped)) => {
-                Call::Refused(Some(HandleError::Busy))
-            }
-            Err(mpsc::error::TrySendError::Closed(_dropped)) => {
-                Call::Refused(Some(HandleError::Closed))
-            }
-        };
+        let call = Call::queue(&self.deletions, request, answer, None);
         let ended = self.shared.wait_ended();
         async move {
             match call.await {

@@ -15,7 +15,7 @@
 //! least once: a crash after a node took the copy and before the state is
 //! stored sends it again, and the receiver drops the replay.
 
-use pigeon_crypto::random::message_id::message_id_bytes;
+use pigeon_crypto::{random::message_id::message_id_bytes, session::seen_base_key::BASE_KEY_BYTES};
 use pigeon_proto::{challenge::MAX_NODE_PEER_ID_BYTES, mailbox_v1::limits::MAX_BLOB_BYTES};
 
 pub mod attempt;
@@ -32,9 +32,10 @@ pub use pigeon_crypto::random::message_id::MESSAGE_ID_LEN;
 /// The fixed part of a stored queued copy, in bytes, with the longest node
 /// peer id: format byte, message id, sequence, enqueue time, route byte,
 /// the length byte and up to 255 bytes of custodian peer id (intro) or network
-/// id (`Put`), the attempt byte, the history index, blob length.
+/// id (`Put`), the attempt byte, the history index, the base key of the session state of a text
+/// copy, blob length.
 pub const MAX_QUEUED_HEADER_BYTES: usize =
-    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 1 + 8 + 4;
+    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 1 + 8 + BASE_KEY_BYTES + 4;
 
 /// The longest stored queued copy: the fixed part and the largest blob a node
 /// takes. A value above it is refused before any field is read.
@@ -77,15 +78,15 @@ mod tests {
 
     /// 1 format byte, 16 id, 8 sequence, 8 time, route byte, custodian length
     /// byte, up to 255 custodian bytes, the attempt byte, the 8 byte history
-    /// index and the 4 byte blob length: written out as a number.
+    /// index, the 33 byte base key and the 4 byte blob length: written out as a number.
     #[test]
-    fn the_largest_stored_header_is_303_bytes() {
-        assert_eq!(MAX_QUEUED_HEADER_BYTES, 303);
+    fn the_largest_stored_header_is_336_bytes() {
+        assert_eq!(MAX_QUEUED_HEADER_BYTES, 336);
     }
 
     #[test]
     fn the_largest_stored_copy_is_the_header_and_the_largest_blob() {
-        assert_eq!(MAX_QUEUED_VALUE_BYTES, 262_447);
+        assert_eq!(MAX_QUEUED_VALUE_BYTES, 262_480);
     }
 
     #[test]

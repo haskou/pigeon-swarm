@@ -1560,8 +1560,8 @@ mkdir -p "$SCRATCH/advisory-db-<name>" "$SCRATCH/group-runs" "$SCRATCH/mutants"
 # run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
 DEV_VOL_TARGET=pigeon-target-<name> DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db-<name>:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
 && date -u +%s > "$SCRATCH/advisory-db-<name>/fetched-at" \
-&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
-DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-<name>:/advisory-db:ro" \
+&& DEV_WASM=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
+DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-<name>:/advisory-db:ro" \
   ./dev just group-run PS-<number>
 ```
 
@@ -1571,8 +1571,7 @@ before (chained in the same line, so a run never reuses an old database; the fol
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1`: the `wasm` and `secret-service` stages need the derived image.
-`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` ("Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
-keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
+`-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the input of each change ("Per-card input"), read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
 container with a network, a compiler wrapper, no whole-number `DEV_MIN_FREE_GB`, no `/runs`, no advisory database, no wasm image, a
@@ -1671,7 +1670,7 @@ script writes the file on the host before the run; its self-test is `tools/dev/c
 
 Grammar (closed, the regexes of the recipe; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `pkgs` a comma list of `pigeon-<dir>`; `filter` one nextest
 filterset without whitespace. Any other row, a change with both `none` and `daemon` (or neither), and a second `daemon` row are refused at the preflight, one line each, before any stage.
-The daemon pass of a scope is a literal in the recipe, never per change: `MUTANTS_RUN_IGNORED=only`, `MUTANTS_JOBS=1`, the test set of the Secret Service stage
+The daemon pass of a scope is a literal in the recipe, never per change: `MUTANTS_RUN_IGNORED=only`, the test set of the Secret Service stage
 (`ms_daemon_filter` reads the one `SS_FILTER` of `tools/dev/secret-service/run.sh`) and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; its one
 test at a time is the `daemon` row of the thread table ("Test threads of a gate run" below). The daemon pass adds to the default pass, it never replaces it: both run on
 the same diff and a mutant is red only when neither pass killed it (`ms_join`, "Group-run mutants"), so a plain test still kills what it reaches and a daemon test kills
@@ -1714,7 +1713,7 @@ and answers for a mode (the justfile holds no thread number). The table has two 
 
 16 is the thread count of the host. The thread probe ran five crates at 8 and at 16 and the sets of caught, missed, timeout and unviable mutants
 were identical, so the value changes no verdict for a scope that runs alone. A test with a time bound that fails only under load would print a `FAIL` line on a live mutant and count as a kill,
-so the load stays the probed one: scopes that run beside each other ("Scopes beside each other" in "Group-run mutants") each get the value divided by the number of scopes in their batch, never below 1 (16 for one scope, 8 for two,
+so the load stays the probed one: scopes that run beside each other ("Scopes beside each other" in "Group-run mutants") each get the value divided by the number of scopes that may run at once, never below 1 (16 for one scope, 8 for two,
 5 for three); a serial pass keeps the table value. The `test-threads = 8` of `.config/nextest.toml` is the default of a bare `cargo nextest run` only: a gate stage always passes the value of this table, and
 the memory-heavy tests stay capped by the test groups of that file. One value for every crate, so no scope waits on the
 lowest value of its crates and a change of the value is one line.
@@ -1872,7 +1871,7 @@ green, whatever its summary says), `ev2` (the run name), `gr1` (every refusal be
 ### Where the time goes
 
 The profile of a gate run on one tree: a diff of 10 files in `crates/cli` and `crates/sdk` (two generated mutant scopes, `pigeon-cli` and
-`pigeon-sdk` selected), on a warm volume, `MUTANTS_JOBS=1`, with the stage logs stamped from the host.
+`pigeon-sdk` selected), on a warm volume, with the stage logs stamped from the host.
 
 Serial order (the stages one after the other; seconds). The first column is an instrumented run at a host load average of 22 to 25 (every number is
 about 1.3 times a quiet run), the second a runner run of 2026-11-23 (stage seconds only):
@@ -1959,7 +1958,7 @@ values must be equal, and the same call after a `docker kill` in the middle of a
 The scope is computed, never chosen. The gate run lists the packages that own a changed
 `.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only. A row that
 only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry (its reason, "no test can tell this mutant apart", would be false). A change cannot
-shrink it: it has no path list, package list or filter, and `tools/dev/mutants.toml` is the one place of exclusions.
+shrink it: it has no path list, package list or filter. `ms_scope_packages` leaves out `apps/client/`, and `tools/dev/mutants.toml` is the one place of every other exclusion.
 
 ```sh
 DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-<name> ./dev just mutants-scopes
@@ -1995,10 +1994,10 @@ list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `f
 the gate run uses it, and a count of 0 is a plain line there (the gate run gives that package no mutant stage):
 
 ```sh
-TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
+TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 \
   /opt/cargo-mutants/bin/cargo-mutants mutants \
   --config tools/dev/mutants.toml --in-diff /target/mut/<package>.diff --package <package> \
-  --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false --output /target/mut/<package>/<mode> \
+  --test-tool nextest -j 1 --copy-target=false --copy-vcs=false --output /target/mut/<package>/<mode> \
   -- -E 'not (binary(/_ui$/))' --tool-config-file pigeon-mutants:/target/mut/<package>/<mode>/priority.toml --no-tests=fail --fail-fast
                                         # node removed: -E 'not (binary(/_ui$/) | <node set>)'; daemon mode: -E '(<daemon filter>) & not (...)' and, at the end, --run-ignored only
 ```
@@ -2049,81 +2048,54 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
 - Test temp files on the tmpfs. `./dev` mounts a tmpfs at `/tmp-tests` (6 GiB). When it exists the recipe first refuses (exit 2, no cargo-mutants call) unless `/tmp-tests` is a tmpfs mount point, not a symlink, owned by root with mode 1777 (`ms_tmp_mount_check`: a folder of the recipe user in it would be an ancestor that the data-directory test of `pigeon-platform` refuses in any mode), then empties its contents (`find /tmp-tests -mindepth 1 -delete`; a failing empty is exit 2),
   exports `TMPDIR=/tmp-tests`, and so the test processes of cargo-mutants' baseline and of every mutant run write their files there, not on the container disk (fsync on the disk was most of the
   test time of a pass: the same 2281 `pigeon-sdk` lib tests took 382.6 test-s on the tmpfs in the crate tier and 3451.8 on the disk in one gate run). The copy of cargo-mutants lives there
-  too (it is made in `TMPDIR`; about 55 MB of source, `/target` is not copied), so a second job is refused (exit 2): each job of more would build its own target under `TMPDIR`. The recipe
+  too (it is made in `TMPDIR`; about 55 MB of source, `/target` is not copied). The recipe
   prints the free bytes of `/tmp-tests` and the bytes of the regular files of that directory before and after cargo-mutants (file bytes, not `du -sb`: tmpfs counts 20 bytes per directory entry,
   and tests keep empty lock files by design, `pigeon-cli-argon2-slot-<n>.lock`). More file bytes after than before, with a cargo-mutants status of 0, is exit 28 `DISK-FULL-RISK`: tests keep
   files, and a full tmpfs reads as a kill when the error is not printed; run again after a cleanup, never a kill. With a non-zero cargo-mutants status that status stays and the growth is
   printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays. With `MUTANTS_TMP_SHARED=1` (empty or 1, else exit 2; set by `group-run` for scopes that run beside each other, "Scopes beside each other" below) the call keeps the mount check and `TMPDIR=/tmp-tests` but neither empties nor counts: the stages around the scopes do.
-- Scopes beside each other. In a gate run the scopes with no daemon pass run at the same time, in groups of at most `scopes_parallel` (3, a literal of `_group-body`), instead of one after another. Each runs
+- Scopes beside each other. In a gate run the scopes with no daemon pass run at the same time, at most `scopes_parallel` (3, a literal of `_group-body`) at once. The scope with the most
+  listed mutants starts first (a tie goes by name), and as soon as one ends the next largest starts, so no slot stays free while a scope waits. Each runs
   in a target directory of its own, `/target/mut-<package>`: its first stage `seed-<package>` is `cp -a --reflink=always /target/debug` into it (a copy-on-write clone on btrfs, so it costs no space until a file is
   written), and the sweep, the node build, cargo-mutants and the incremental cache of that scope all work there (`CARGO_TARGET_DIR` is in the environment of its stages) and it is removed at the end of the scope, so a scope
   beside others writes nothing of a mutant build into `/target`. What a scope writes of its verdict stays per package in `/target/mut/<package>*`, so the evidence, the join and the tar are the stages of a serial run, with the same names
-  in the same ledger (their order in it follows the clock). Each scope keeps one job (`MUTANTS_JOBS` 1) and the thread value of its mode divided by the number of scopes of its batch (at least 1; "Test threads of a gate run"), so the three together run as many test threads as one alone. They share `/tmp-tests`: the stage `tmp-tests-before` empties it (and removes the `/target/mut-*` folders that a killed run left), each pass runs with
+  in the same ledger (their order in it follows the clock). Each scope runs one job and gets the thread value of its mode divided by the number of scopes that may run at once: 2 for two scopes, 3 for three or more (at least 1; "Test threads of a gate run"). That share is fixed before the first scope starts and
+  stays when fewer are left, so the scopes together never run more test threads than one alone, and the share of a scope never changes inside its pass. They share `/tmp-tests`: the stage `tmp-tests-before` empties it (and removes the `/target/mut-*` folders that a killed run left), each pass runs with
   `MUTANTS_TMP_SHARED=1`, and the stage `tmp-tests-after` lists the regular files with bytes that stayed, empties it, and is exit 28 `DISK-FULL-RISK` when there were any (the same rule as the one per call, for the group). A scope
   with a daemon pass runs after them, alone, in `/target`: the daemon tests of the Secret Service run one at a time in a container. Every scope runs alone, one after another in `/target` as before, when fewer than two scopes qualify,
   when a gate is red (the stages are then `SKIPPED` rows) or when the reflink copy fails (it is probed once, on the `CACHEDIR.TAG` of `/target`, so a filesystem without reflinks never copies 10 GB). A stage that ends red with no verdict
-  stops the later stages of its own scope only; the other scopes of the group go on, so one run shows every scope. A scope that dies (a `die` in its shell) is a red `<package>:process` row. The `oom_kill` counter is the one of the container:
+  stops the later stages of its own scope only; the other scopes of the group go on, so one run shows every scope. A scope that exits non-zero or dies of a signal is a red `<package>:process` row, also when it ended before the recipe waited for it. The `oom_kill` counter is the one of the container:
   a kill while the scopes run is exit 28 for each pass that was running; run again. Measured on the three scopes of one diff (`pigeon-core` 24 mutants, `pigeon-sdk` 37, `pigeon-store` 86; a machine with a load average of 12 to
   35 from other jobs): the mutant phase took 886 s (core 251 s, store 598 s, sdk 878 s), against about 1850 s for the same scopes one after another with `CARGO_INCREMENTAL=0` and 8 threads (135, 589 and 1114 s plus the sweeps); caught and
   unviable counts were identical (23 and 1, 63 and 23, 22 and 15). The container peaked at 4.3 GB of memory (`memory.peak`, page cache included) and the volume lost 4.3 GB at most; the three seeds took 1 s each once the volume was warm.
   The pass of the longest scope is slower beside the others (878 s against 754 s alone), so a long scope sets the wall time of the phase.
 - OOM kills. The container is one cgroup. The recipe reads the `oom_kill` line of `/sys/fs/cgroup/memory.events` (`ms_oom_kills`: anchored, exactly one such line) before a pass (not for `list`, which stops earlier and reads no counter) and again after cargo-mutants, the node check and the test-file check above. A counter that cannot be read is exit 28, before the pass (no cargo-mutants call is made) as after it (fail closed, never skipped). Any change of the counter over the pass is exit 28 `OOM-KILL` whatever the cargo-mutants status: a test process that the OOM killer ended fails like a killer and no mutant caused it, so the pass has no verdict; run again. Without a cgroup namespace of its own (or without cgroup v2) the file cannot be read, so every pass is exit 28 by design.
-- Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the integration tests that the diff changes, then the rest of the mutated package, then the heavy tests (production-cost Argon2, nested cargo); the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
+- Order of the tests of a mutant pass. Under `--fail-fast` a mutant costs the time until its first killer fails, so the likely killers start first. nextest (0.9.149) starts a higher priority first, the default is 0, and
+  for each setting the first override that matches a test decides. `ms_node_priority <set file> <package> [<modules> [<tests>]]` writes the overrides of the default profile, in this order:
+
+  | Priority | Tests | Why |
+  | --- | --- | --- |
+  | -100 | the tests that drive the node (`tools/dev/mutants-node-tests.txt`) | the slowest, and the last hope of a kill |
+  | -50 | the `argon2-heavy` and `nested-cargo` filters of `.config/nextest.toml`, also those of a changed module | one of them holds a thread for many seconds |
+  | 100 | the tests directly in a changed module or in its `tests` module (`test(/^a::(tests::)?[^:]+$/)`) | they call the mutated code itself |
+  | 95 | the other tests below a changed module | a parent module such as `client` holds hundreds of them |
+  | 90 | the integration tests that the diff changes | written with the mutated code |
+
+  Every other test keeps 0. The two rows of a changed module are written only when there is one, the last one only when an integration test changed.
   `ms_mutated_modules <diff> <package dir>` reads the changed `.rs` files of `/target/mut/<package>.diff` under `<package dir>/src/` and prints
   `test(/^a::b::/)` for `a/b.rs` and `a/b/mod.rs` (no term for `lib.rs` and `main.rs`). `ms_changed_tests <diff> <package dir>` does the same for `<package dir>/tests/`:
-  `binary(=x)` for `x.rs`, and `binary(=b) & test(/^a::/)` for `b/a.rs` when `b/main.rs` exists (no term for a folder without `main.rs`). `ms_node_priority <set file> <package> [<modules> [<tests>]]` writes
-  `/target/mut/<package>/<mode>/priority.toml` (the output folder of the pass, so the tar of the pass holds it), overrides of the default profile in this order (nextest applies, per setting, the first override
-  that matches): the node set with `priority = -100`; `package(=<package>) & (<modules>)` with `priority = 100`, only when there are modules;
-  the `argon2-heavy` and `nested-cargo` filters of `.config/nextest.toml` with `priority = -50`; `package(=<package>) & (<tests>)` with `priority = 90`, only when there
-  are changed tests (nextest 0.9.149: a higher priority starts first and the default is 0, so a node-driving test stays last and a changed heavy test stays late). The recipe passes the file to nextest as `--tool-config-file pigeon-mutants:<file>` after the `--`, so the baseline of cargo-mutants and every mutant run order the tests alike
-  (lower than `.config/nextest.toml`, so the groups and the time bounds of that file still apply). With this order the killer of a mutant of the `pigeon-store` probe started among the first 17 of 831 tests in every one of 19 caught rows. The tests are only ordered, never excluded (the exclusion of a removed node is the other use
+  `binary(=x)` for `x.rs`, and `binary(=b) & test(/^a::/)` for `b/a.rs` when `b/main.rs` exists (no term for a folder without `main.rs`). The file is
+  `/target/mut/<package>/<mode>/priority.toml` (the output folder of the pass, so the tar of the pass holds it), passed to nextest as `--tool-config-file pigeon-mutants:<file>` after the `--`, so the baseline of cargo-mutants and every mutant run order the tests alike
+  (lower than `.config/nextest.toml`, so the groups and the time bounds of that file still apply). The tests are only ordered, never excluded (the exclusion of a removed node is the other use
   of the set, above). Under `--fail-fast` (nextest waits for the tests already running, so a `FAIL` that runs beside a `SIGABRT` is logged) a `FAIL`
   of a test of the mutated module ends the mutant before a test that aborts in-process (a `SIGABRT` line is no kill) or hangs (a `TIMEOUT` line)
   starts.
   Every argument is checked and enters the script once, through `quote()`.
-- Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
-  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1. The test timeout
-  of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
-  a second run of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
-  keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run"). A value above 1 is refused (exit 2) while `/tmp-tests`
-  exists, which is every `./dev` container (the tmpfs rule above).
-- Shared target and jobs (cargo-mutants 27.1.0, measured; probe `pigeon-net` `directory/` files, 52 mutants, 2 builds
-  of the same tree). With `--copy-target=false` and `CARGO_TARGET_DIR=/target`, every job builds its own copy of the tree into the
-  same `/target`. cargo hashes a workspace member by its path inside the workspace, so the copies produce the same artifact names:
-  the jobs overwrite each other's test binaries and the verdicts are wrong, with no error and no lock message. At `-j 6` on the
-  shared `/target` the run took 23 s and reported 48 caught, 2 missed, 2 unviable, against 40 caught, 3 missed, 9 unviable at `-j
-  1`: seven `Ok(Default::default())` mutants that do not compile (`DirectoryRequest` has no `Default`) were "caught" or "missed"
-  by the binary of another job. So the recipe runs one job on the shared `/target` (the warm volume), and with 2 to 6 jobs it
-  starts cargo-mutants without `CARGO_TARGET_DIR` (`env -u CARGO_TARGET_DIR`), so each copy builds into its own `target` folder in
-  the container `/tmp` (the `--copy-target=false` flag stays: there is no `/w/target` to copy). The baseline, the `--list` and
-  the sweeps still use `/target`; nothing of a mutant build is left in `/target`, and the copies die with cargo-mutants.
-  Cost of that setup: each job builds the dependency graph once, cold (about 55 s for `pigeon-net` with 6 jobs at once; more
-  for crates with more dependencies), and holds one `target` of its own in `/tmp` (up to 6 at once). Size of one such target, measured
-  with a cold `cargo nextest run --no-run` on an empty volume: 0.6 GB for `pigeon-net`, 1.6 GB for `pigeon-node` (the largest dependency
-  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the copies of one scope only: a scope that
-  runs beside others uses one job, so it has no copies). Measured, same tree, same counts at every job count (the sets of caught,
-  missed and unviable mutants are identical, 0 timeouts), on a machine that other jobs loaded (load average 30 to 47 during the
-  `-j 6` runs):
-
-  | Scope (mutants) | `-j 1`, shared `/target` | `-j 6`, shared `/target` | `-j 6`, own target per job |
-  | --- | --- | --- | --- |
-  | `request.rs`, `caps.rs` (52) | 104 s recipe, 82 s mutants: 40 caught, 3 missed, 0 timeout, 9 unviable | 46 s: 48/2/0/2, wrong | 277 s: 40/3/0/9 |
-  | plus `codec.rs`, `response.rs` (82) | 132 s: 51 caught, 10 missed, 0 timeout, 21 unviable | not run | 292 s: 51/10/0/21 |
-
-  Reason for the default of 1: on the two scopes above (52 and 82 mutants) `-j 6` with an own target per job was slower than `-j 1`
-  (277 s against 104 s, and 292 s against 132 s). So `-j 6` pays only when the scope is long: a mutant here costs 1 to 2 s, the cold build per job costs a minute or more, and the
-  break-even is a scope of about 5 minutes at `-j 1` (estimated, not measured). A scope of a few dozen cheap mutants runs faster at 1.
-  The rule for 6: only for a crate on which a measured `-j 1` against `-j 6` probe showed identical sets of caught, missed, timeout
-  and unviable mutants; every other crate stays at 1. One probe on `pigeon-net` proves nothing for the others: parallel jobs share the
-  container, so a test that depends on its neighbours (the `argon2-heavy` `max-threads` and the `RamPolicy` memory budget, timing
-  bounds, memory-budget waits, the hang guard) can change its verdict when six mutants run at once.
-- Daemon passes: `mutants <package> daemon` (it needs `MUTANTS_RUN_IGNORED=only`, except for `list`) always runs one job. The daemon tests assume one test at a time per container
-  (`session.sh` `ss_kill_keyrings` kills every `gnome-keyring-d*`, and `/tmp/pigeon-foreign-uid/bytes` is one global counter), so
-  parallel jobs would give false kills. `just group-run` puts `MUTANTS_JOBS=1` in the daemon settings (it wins over the kept
-  name) and `just mutants` refuses `MUTANTS_JOBS` above 1 in the daemon mode, exit 2.
-  Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: run that scope again with `MUTANTS_JOBS=1`
-  and give the security reviewer both results.
-- Copy mode, `--copy-target=false` (the target is `/target` on the volume of the run at one job, not a copy) and `--copy-vcs=false` (the copy takes no `.git`, so no test in the copy can
+- One job. The recipe passes `-j 1`, a literal, and refuses `CARGO_MUTANTS_JOBS` with every other `CARGO_MUTANTS_*` variable. With `--copy-target=false` and one `CARGO_TARGET_DIR` every job builds its own copy of the tree into the
+  same folder. cargo hashes a workspace member by its path inside the workspace, so the copies produce the same artifact names: the jobs overwrite each other's test binaries and the verdicts are wrong, with no error and no lock message
+  (measured with cargo-mutants 27.1.0 on 52 mutants of `pigeon-net`: 48 caught, 2 missed and 2 unviable with six jobs, against 40, 3 and 9 with one). Six jobs with a target folder each gave the right verdicts and took 277 s against 104 s: each
+  job builds the dependencies cold. Speed comes from the scopes beside each other, each in a target directory of its own. A daemon pass needs one job for a second reason: its tests assume one test at a time per container
+  (`session.sh` `ss_kill_keyrings` kills every `gnome-keyring-d*`, and `/tmp/pigeon-foreign-uid/bytes` is one global counter). `mutants <package> daemon` needs `MUTANTS_RUN_IGNORED=only`, except for `list`.
+- Copy mode, `--copy-target=false` (the target is a folder on the volume of the run, not a copy) and `--copy-vcs=false` (the copy takes no `.git`, so no test in the copy can
   write into the real repository, and a test that needs `.git` fails the baseline of cargo-mutants). `--gitignore` stays at its default: cargo-mutants 27.1.0 refuses it together with
   `--copy-target` (exit 1), so the pair fails closed. The recipe passes no timeout flag and never passes `--in-place`, `--timeout`, `-t`, `--timeout-multiplier`, `--minimum-test-timeout`,
   `--build-timeout`, `--build-timeout-multiplier`, `--test-package`, `--test-workspace`, `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls`, `--no-config`, `--config-file`
@@ -2145,13 +2117,11 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   `/target/prebuilt` (`rm -rfv`) and then decides, from `cargo tree --locked --offline -p pigeon-node -e normal,build --all-features
   --target all --prefix none --format '{p}'` read from the swept tree (today the local part of the closure is `pigeon-crypto`, `pigeon-net`,
   `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32` and `vendor/yamux`):
-  the scope KEEPS a node only when all three hold, else it has none. (a) The mutated package, never a test package, is not a package of the closure
+  the scope KEEPS a node only when both hold, else it has none. (a) The mutated package, never a test package, is not a package of the closure
   (exact name, so a `pigeon-cli`, `pigeon-sdk`, `pigeon-core` or `pigeon-store` scope passes). (b) No file of the scope diff (`+++ b/<path>`)
   is in the dependency information cargo wrote for the node just built (`/target/debug/pigeon-node.d`): a `#[path]` or `include!` in a closure
-  crate can put a file of another crate into the node, and the package list does not show it. (c) `MUTANTS_JOBS` is empty or 1: at 2 to 6 the
-  recipe runs cargo-mutants without `CARGO_TARGET_DIR`, the test helpers that find the node panic, and every mutant would fail and count as a
-  false kill. The log prints, per scope, `mutants: node closure: <packages>`, `mutants: scope pkgs <package>: <none | X> inside; diff files in the
-  node dep-info: <none | files | not read>; jobs <n>` and `prebuilt node: KEEP` or `prebuilt node: REMOVE (<reason>)`. A scope that keeps the
+  crate can put a file of another crate into the node, and the package list does not show it. The log prints, per scope, `mutants: node closure: <packages>`, `mutants: scope <package>: <inside | outside>; diff files in the
+  node dep-info: <none | files | not read>` and `prebuilt node: KEEP` or `prebuilt node: REMOVE (<reason>)`. A scope that keeps the
   node builds it there with `just node-prebuild` from the swept tree (never a node already on the volume: a killed pass or an earlier run
   could have left a mutant one) and prints `prebuilt node kept: sha256 <hash>`; the hash lives in the recipe, never in a file. It is checked before
   and again after cargo-mutants (`prebuilt node unchanged after ...: sha256 <hash>`), on a regular file with one link in a real
@@ -2159,7 +2129,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   status, so no evidence is written and the stage is red. cargo-mutants writes only its output folder and its copy under `TMPDIR` (`/tmp-tests` inside `./dev`), and cargo
   writes only its own layout in the target directory, so the hash is the proof and not this argument. A cargo tree that fails or lists no
   `pigeon-node`, an empty or missing dep-info, or a node that does not build is exit 66 before cargo-mutants (a refusal: never 0, 2, 3 or 4,
-  which the gate run reads as evidence). A scope that removes the node (its package inside the closure, or more than one job) leaves the node-driving tests out: the baseline of cargo-mutants and every mutant run of that scope use `-E 'not (binary(/_ui$/) | <set>)'` (with the daemon filter in front for a daemon pass), the set being the one expression of `tools/dev/mutants-node-tests.txt` (read by `ms_node_filter`; a gate file, defined once), and the scope check of the gate run lists the same tests. The recipe prints `mutants: node removed: <n> node-driving tests of <package> are left out`. Why a set and not the unmutated node: against an unmutated node, a killer of a mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill. Both errors fail closed: a node-driving test missing from the set fails the baseline of cargo-mutants (exit 4, a red stage; the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`, a red stage) and an extra test only removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
+  which the gate run reads as evidence). A scope that removes the node (its package inside the closure) leaves the node-driving tests out: the baseline of cargo-mutants and every mutant run of that scope use `-E 'not (binary(/_ui$/) | <set>)'` (with the daemon filter in front for a daemon pass), the set being the one expression of `tools/dev/mutants-node-tests.txt` (read by `ms_node_filter`; a gate file, defined once), and the scope check of the gate run lists the same tests. The recipe prints `mutants: node removed: <n> node-driving tests of <package> are left out`. Why a set and not the unmutated node: against an unmutated node, a killer of a mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill. Both errors fail closed: a node-driving test missing from the set fails the baseline of cargo-mutants (exit 4, a red stage; the nextest output shows `no pigeon-node at /target/prebuilt/pigeon-node`, a red stage) and an extra test only removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
   mutated code that does not drive the node. A scope that keeps the node runs every test, and a generated scope outside the closure runs its node-driving killers in the generated row, and a
   survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the change that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline of cargo-mutants
@@ -2189,7 +2159,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   the old diff).
 
 **Daemon killers** (the Secret Service rows: ignored tests, one test thread, the session of
-`tools/dev/secret-service/session.sh` as the cargo target runner). Three settings (and `MUTANTS_JOBS=1`, which `just group-run` adds and `just mutants` demands: more than one job with `MUTANTS_RUN_IGNORED=only` is refused), all in the container environment of one call:
+`tools/dev/secret-service/session.sh` as the cargo target runner). Three settings, all in the container environment of one call:
 
 - `MUTANTS_RUN_IGNORED=only`: the one opt-in of this tooling. It must be empty or exactly `only`, else `just mutants`
   refuses (exit 2); it appends `--run-ignored only` after the `--`. nextest has no environment variable for this flag.

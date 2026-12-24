@@ -6,8 +6,9 @@
 use super::{
     DELIVERY_ACK_BODY_BYTES, ENTRY_HEADER_BYTES, ENVELOPE_VERSION, EnvelopeLayout,
     MAX_ENVELOPE_BYTES, MAX_OWN_GRANT_BATCH_BODY_BYTES, MAX_TEXT_BODY_BYTES,
-    MAX_WRITE_GRANT_BODY_BYTES, MESSAGE_ID_BODY_BYTES, PayloadEnvelopeError, PayloadKind,
-    RESERVED_PAYLOAD_KINDS, SENDER_TIME_BODY_BYTES, check_plan, entry_header,
+    MAX_TEXT_ENVELOPE_BYTES, MAX_WRITE_GRANT_BODY_BYTES, MESSAGE_ID_BODY_BYTES,
+    PayloadEnvelopeError, PayloadKind, RESERVED_PAYLOAD_KINDS, SENDER_TIME_BODY_BYTES, check_plan,
+    entry_header,
 };
 
 const TEXT: u8 = 0x01;
@@ -318,30 +319,29 @@ fn an_oversize_envelope_is_refused_before_its_version_is_read() {
 
 #[test]
 fn an_envelope_at_the_size_limit_is_accepted() {
-    let body = body_of(MAX_TEXT_BODY_BYTES);
-    let bytes = envelope(&[(TEXT, &body), (ID, &[0x01; 16]), (TIME, &[0x02; 8])]);
+    let body = body_of(MAX_OWN_GRANT_BATCH_BODY_BYTES);
+    let bytes = envelope(&[(BATCH, &body)]);
     assert_eq!(bytes.len(), 258_032);
     let layout = locate(&bytes).unwrap();
     assert_eq!(
-        layout.body(PayloadKind::Text, &bytes).map(<[u8]>::len),
-        Some(257_992)
+        layout
+            .body(PayloadKind::OwnGrantBatch, &bytes)
+            .map(<[u8]>::len),
+        Some(258_026)
     );
 }
 
 #[test]
-fn the_text_body_room_leaves_room_for_the_message_id_and_sender_time_entries() {
-    assert_eq!(
-        MAX_TEXT_BODY_BYTES,
-        MAX_ENVELOPE_BYTES - 1 - 5 - 5 - 16 - 5 - 8
-    );
-    assert_eq!(MAX_TEXT_BODY_BYTES, 257_992);
+fn the_envelope_of_the_longest_text_has_room_for_the_largest_grant_the_id_and_the_time() {
+    assert_eq!(MAX_TEXT_ENVELOPE_BYTES, 60_631);
     assert_eq!(
         check_plan(&[
             (PayloadKind::Text, MAX_TEXT_BODY_BYTES),
+            (PayloadKind::WriteGrant, MAX_WRITE_GRANT_BODY_BYTES),
             (PayloadKind::MessageId, 16),
             (PayloadKind::SenderTime, 8),
         ]),
-        Ok(MAX_ENVELOPE_BYTES)
+        Ok(MAX_TEXT_ENVELOPE_BYTES)
     );
     assert_eq!(
         entry_header(PayloadKind::Text, MAX_TEXT_BODY_BYTES + 1),
@@ -364,6 +364,18 @@ fn a_grant_body_over_its_cap_is_refused() {
     assert_eq!(body.len(), 586);
     assert_eq!(
         refusal(&envelope(&[(GRANT, &body)])),
+        PayloadEnvelopeError::BodyTooLarge
+    );
+}
+
+#[test]
+fn a_text_body_over_its_cap_is_refused_at_its_header() {
+    let longest = body_of(MAX_TEXT_BODY_BYTES);
+    let one_more = body_of(MAX_TEXT_BODY_BYTES + 1);
+
+    assert!(locate(&envelope(&[(TEXT, &longest)])).is_ok());
+    assert_eq!(
+        refusal(&envelope(&[(TEXT, &one_more), (GRANT, b"grant")])),
         PayloadEnvelopeError::BodyTooLarge
     );
 }
@@ -439,10 +451,8 @@ fn the_plan_refuses_an_envelope_over_the_limit_and_out_of_order() {
     );
     assert_eq!(
         check_plan(&[
-            (PayloadKind::Text, MAX_TEXT_BODY_BYTES - 5),
-            (PayloadKind::WriteGrant, 100),
-            (PayloadKind::MessageId, 16),
-            (PayloadKind::SenderTime, 8),
+            (PayloadKind::Text, 1),
+            (PayloadKind::OwnGrantBatch, MAX_OWN_GRANT_BATCH_BODY_BYTES),
         ]),
         Err(PayloadEnvelopeError::TooLarge)
     );

@@ -396,3 +396,45 @@ async fn a_check_uses_the_only_node() {
         assert_eq!(directory.asked(), addresses(&nodes[..1]));
     }
 }
+
+/// Two first checks started; the one of `quick` ended and the one of `silent` runs on.
+#[tokio::test(start_paused = true)]
+async fn the_wait_for_every_first_check_lasts_until_the_last_of_them_is_over() {
+    let (scene, _added, list) = scene_with_a_newer_list();
+    let directory = OneSilentNode {
+        list,
+        silent: "silent",
+        asked: Mutex::new(Vec::new()),
+    };
+    let clock = ManualMonotonicClock::stopped();
+    let open = Arc::new(OpenChecks::new());
+    let networks = vec![
+        NetworkNodes::new(network(b"a"), addresses(&["quick"])),
+        NetworkNodes::new(network(b"b"), addresses(&["silent"])),
+    ];
+    let every = open.every_first_check_over(&TokioTimer);
+    timeout(&TokioTimer, Duration::from_millis(1), every)
+        .await
+        .expect("no check was started, so nothing is waited for");
+
+    while_running((&scene, &directory, &clock), &open, networks, async {
+        until(|| directory.asked.lock().unwrap().len() == 2).await;
+        clock.advance(Duration::from_secs(6));
+        let step = Duration::from_millis(100);
+        let mut waited = Duration::ZERO;
+        let mut every = pin!(open.every_first_check_over(&TokioTimer));
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut every => break,
+                () = TokioTimer.sleep(step) => waited += step,
+            }
+        }
+
+        assert!(
+            waited.abs_diff(Duration::from_secs(4)) <= step,
+            "the rest of ten seconds: {waited:?}"
+        );
+    })
+    .await;
+}

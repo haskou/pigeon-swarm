@@ -14,14 +14,33 @@ use pigeon_store::{
 use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
-    /// The copies awaiting their acknowledgement under exactly `address`, in name order. A row
-    /// that is not canonical is deleted by the read.
-    pub(crate) fn awaiting_copies(
+    /// The copies awaiting their acknowledgement under exactly `address` that are due at `now`
+    /// (unix seconds), in name order. A row that is not canonical is deleted by the read.
+    pub(crate) fn due_copies(
         &self,
         address: &SessionRecordAddress,
+        now: u64,
     ) -> Result<Vec<AwaitingRecord>, SdkError> {
         self.sweep_contact_of(address)?;
-        Ok(outbox::awaiting_of_address(&self.database, address)?.records)
+        let settings = self.outbox_settings();
+        Ok(outbox::awaiting_of_address(&self.database, address, &settings, now)?.records)
+    }
+
+    /// Whether a copy awaiting its acknowledgement under exactly `address` is due at `now` (unix
+    /// seconds).
+    pub(crate) fn holds_due_copy(
+        &self,
+        address: &SessionRecordAddress,
+        now: u64,
+    ) -> Result<bool, SdkError> {
+        self.sweep_contact_of(address)?;
+        let settings = self.outbox_settings();
+        Ok(outbox::holds_due_awaiting(
+            &self.database,
+            address,
+            &settings,
+            now,
+        )?)
     }
 
     /// Drops, as `DeviceNotActive`, the pending texts and the copies of `account` that await

@@ -8,17 +8,21 @@
 //! compare-and-swap alone would pass. [`pin_holder`] keeps the holder the same in every round: a
 //! list that gives the id to another key is not followed, the caller decides what a new holder
 //! gets. The same transaction reads the trust record again (spec section 3.2, `trust.rs`): an
-//! identity change marked while the message was sealed blocks a verified contact, and a text kept as
-//! a pending row (ADR 0021 section 2.6.2, "Pending") whether the contact is verified or not. A
-//! failed commit
-//! drops the blob with nothing written and the caller reads again (`SWAP_ROUNDS` rounds).
+//! identity change marked while the message was sealed blocks a verified contact, and a text kept
+//! as a pending row (ADR 0021 section 2.6.2, "Pending") whether the contact is verified or not. A
+//! failed commit drops the blob with nothing written and the caller reads again (`SWAP_ROUNDS`
+//! rounds).
 //!
-//! A kept send (`queue.rs`) writes its copy in the same transaction: the blob is the only copy
-//! once the ratchet moved, so both are stored or none, and a cap of the outbox rolls both back.
+//! A kept send (`queue.rs`) writes its copy in the same transaction, a text with the base key of
+//! the session state it was sealed on: the blob is the only copy once the ratchet moved, so both
+//! are stored or none, and a cap of the outbox rolls both back.
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
-use pigeon_store::sessions::SessionRows;
+use pigeon_store::{
+    outbox::{SealedBlob, StateBaseKey},
+    sessions::SessionRows,
+};
 
 use super::{
     Profile, before_send_commit,
@@ -92,6 +96,12 @@ impl Profile {
         // before the ratchet moves.
         let now = queue.map(|_| self.outbox_now()).transpose()?.unwrap_or(0);
         let blob = self.seal_content(conversation, content, own_records, target)?;
+        // Read after the seal, so it names the state the blob was sealed on, and stored with it.
+        let state = queue
+            .map(|_| {
+                StateBaseKey::from_bytes(&conversation.current_base_key()?).map_err(SdkError::from)
+            })
+            .transpose()?;
         before_send_commit();
         let mut blocked = None;
         let mut written = None;
@@ -114,14 +124,18 @@ impl Profile {
             conversation
                 .commit(&mut SessionRows::new(transaction))
                 .map_err(session_commit_error)?;
-            let Some(queue) = queue else {
+            let Some((queue, state)) = queue.zip(state) else {
                 return Ok(());
             };
             let entry = Entry {
                 admission: content.admission(),
                 text: content.text_bytes(),
             };
-            match self.enqueue_in(transaction, device, queue, entry, &blob, now) {
+            let sealed = SealedBlob {
+                bytes: &blob,
+                state,
+            };
+            match self.enqueue_in(transaction, device, queue, entry, sealed, now) {
                 Ok(index) => {
                     written = index;
                     Ok(())

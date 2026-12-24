@@ -99,6 +99,7 @@ impl UsernameNode for Node {
         _network: &NetworkId,
         index_key: [u8; 32],
         record: &[u8],
+        _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<HandlePublishOutcome, TransportError>> + Send {
         self.calls += 1;
         let answer = if self.fail_on == Some(self.calls) {
@@ -771,6 +772,7 @@ fn a_record_signed_for_the_other_key_is_dropped_by_a_lookup_and_by_a_search() {
 
 mod far_future;
 mod outcomes;
+mod removed;
 mod renewal;
 mod withdrawal;
 

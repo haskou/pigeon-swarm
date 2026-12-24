@@ -15,11 +15,11 @@ use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_core::outbox::inbox_read::OwnMailboxes;
 use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
-use pigeon_crypto::session::record::SessionRecordAddress;
+use pigeon_crypto::session::{Session, peer::SessionPeer, record::SessionRecordAddress};
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::private_prekeys::HeldPrekeys;
-use pigeon_store::sessions::{plant_row_for_a_test, row_name};
+use pigeon_store::sessions::{SessionTable, plant_row_for_a_test, row_name};
 
 use super::*;
 use crate::linking::InboxOutcome;
@@ -830,4 +830,20 @@ pub(super) fn wipe_the_held_pair(receiver: &Receiver) -> usize {
 /// place the tests of the sessions write a row, whatever its name.
 pub(super) fn plant_row_in(profile: &Profile, name: &str, value: &[u8]) {
     plant_row_for_a_test(&profile.database, name, value).unwrap();
+}
+
+/// The conversation of `from` on the session it holds with the device of the contact `to`.
+fn conversation_with(from: &Party, to: &Party) -> OutboundConversation {
+    let session = Session::import_stored(
+        &SessionTable::new(&from.profile.database),
+        &from.account.identity().unwrap(),
+        from.account.keys().unwrap(),
+        from.account.device_id(),
+        from.account.registration_id(),
+        &SessionPeer::new(to.account.keys().unwrap(), &to.remote()).unwrap(),
+        clock(),
+    )
+    .unwrap()
+    .expect("a session row");
+    OutboundConversation::resume(&from.account, session).unwrap()
 }

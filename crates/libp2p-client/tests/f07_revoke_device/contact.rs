@@ -20,7 +20,7 @@ use std::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
-    ContactDeviceChange, InboxOutcome, Messenger,
+    ContactDeviceChange, ContactDeviceChangeKind, InboxOutcome, Messenger,
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
 
@@ -179,6 +179,7 @@ impl World {
             .contact_device_changes(self.first.account_id)
             .unwrap()
             .iter()
+            .filter(|change| change.kind() == ContactDeviceChangeKind::Removed)
             .map(ContactDeviceChange::count)
             .sum()
     }

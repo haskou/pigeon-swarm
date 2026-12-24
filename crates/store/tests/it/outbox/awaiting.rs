@@ -13,8 +13,8 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
-    QueuedCopy, Route, acknowledge_in, awaiting_record, check_room, delivery_state, finish_in,
-    prune_terminal_in, state_of_copy,
+    QueuedCopy, Route, SealedBlob, acknowledge_in, awaiting_record, check_room, delivery_state,
+    finish_in, prune_terminal_in, state_of_copy,
 };
 
 use super::support::{
@@ -32,7 +32,7 @@ fn message(id: pigeon_core::outbox::MessageId, at: u64, index: u64) -> QueuedCop
         Attempt::First {
             history_index: index,
         },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -116,13 +116,15 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
         Some(DeliveryState::Sent)
     );
     let name = profile.database.names_with_prefix("outbox.s.v1.").unwrap();
-    assert_eq!(profile.database.get(&name[0]).unwrap().unwrap().len(), 35);
+    assert_eq!(profile.database.get(&name[0]).unwrap().unwrap().len(), 76);
     let record = awaiting_record(&profile.database, &device, &id(1, 0))
         .unwrap()
         .unwrap();
     assert_eq!(record.id(), &id(1, 0));
     assert_eq!(record.attempt(), Attempt::First { history_index: 7 });
-    assert_eq!(record.sent_at(), NOW + 5);
+    assert_eq!(record.wait().sent_at, NOW + 5);
+    assert_eq!(record.wait().due_at, NOW + 5 + all.reseal_wait().as_secs());
+    assert_eq!(record.state(), SealedBlob::for_tests(&[]).state);
     assert!(!record.went_by_intro());
 }
 

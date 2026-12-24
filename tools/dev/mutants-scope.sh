@@ -323,24 +323,26 @@ ms_changed_tests() {
 }
 
 # ms_node_priority <file> <package> [<modules> [<tests>]]: prints the nextest overrides (`--tool-config-file`) that order a mutant pass; nextest 0.9.149 applies the first match,
-# priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; the tests of
-# <modules> (`ms_mutated_modules`) of <package> at 100; when `.config/nextest.toml` is in the working directory (the recipe runs at the repository root, the self-test
-# plants have none) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50; the other tests of <tests> (`ms_changed_tests`) of <package> at 90 (why: docs/dev.md,
-# "Order of the tests of a mutant pass"). Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
+# priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; when `.config/nextest.toml` is in the
+# working directory (the recipe runs at the repository root) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50, also those of a changed module; of <package>, the tests directly
+# in <modules> (`ms_mutated_modules`) or in their `tests` module at 100, the others below <modules> at 95 and <tests> (`ms_changed_tests`) at 90 (why: docs/dev.md, "Order of the tests of a
+# mutant pass"). Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
 ms_node_priority() {
-    local expression heavy='' package=${2:-} modules=${3:-} tests=${4:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
+    local expression direct heavy='' row rows package=${2:-} modules=${3:-} tests=${4:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
     [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
     [[ $package =~ ^[A-Za-z0-9_-]+$ ]] || { echo "mutants-scope: the package '$package' is not a plain package name" >&2; return 1; }
     [[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] || { echo "mutants-scope: the modules '$modules' are not a list of test(/^a::b::/) terms" >&2; return 1; }
     [[ $tests != *"'"* ]] || { echo "mutants-scope: the changed tests hold a single quote: $tests" >&2; return 1; }
+    direct=${modules//'::/)'/'::(tests::)?[^:]+$/)'}
     if [[ -e .config/nextest.toml ]]; then
         heavy=$(python3 -I -B -c 'import sys, tomllib; o = tomllib.load(open(sys.argv[1], "rb"))["profile"]["default"]["overrides"]
 print(" | ".join("(" + " ".join(x["filter"].split()) + ")" for x in o if x.get("test-group") in ("argon2-heavy", "nested-cargo")))' .config/nextest.toml) || return 1
         [[ -n $heavy && $heavy != *"'"* ]] || { echo "mutants-scope: .config/nextest.toml has no heavy-test filter or one holds a single quote" >&2; return 1; }
     fi
-    printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
-    [[ -z $modules ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
-    [[ -z $heavy ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = '$heavy'" 'priority = -50'
-    [[ -z $tests ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($tests)'" 'priority = 90'
+    rows=("-100 $expression")
+    [[ -z $heavy ]] || rows+=("-50 $heavy")
+    [[ -z $modules ]] || rows+=("100 package(=$package) & ($direct)" "95 package(=$package) & ($modules)")
+    [[ -z $tests ]] || rows+=("90 package(=$package) & ($tests)")
+    for row in "${rows[@]}"; do printf "[[profile.default.overrides]]\nfilter = '%s'\npriority = %s\n" "${row#* }" "${row%% *}"; done
 }

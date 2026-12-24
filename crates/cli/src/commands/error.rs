@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use pigeon_sdk::{
-    AnswerError, ContactDeviceChangeError, ProfileError, RecoveryError,
+    AnswerError, ContactDeviceChangeError, OutgoingTextError, OwnExitError, ProfileError,
+    RecoveryError,
     error::{SdkError, TrustError},
     profile::NodeFaultCause,
 };
@@ -35,6 +36,11 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
+    /// `send`: standard input holds a text that no message can carry. No node was dialled and the
+    /// profile is as it was. What is wrong with the text is the `source`; no byte of it is in the
+    /// error.
+    #[error("the text cannot be sent; no node was asked and nothing was sent")]
+    TextNotSendable(#[source] OutgoingTextError),
     /// No node took the message for every device of the recipient: a node refused
     /// it, or no node of the card took it. Nothing says why (a node answers one
     /// way for every refusal). The message is in the profile: a copy that is queued
@@ -239,6 +245,36 @@ pub enum CommandError {
          same command again with `--accept-data-loss`, then run `recover` again"
     )]
     StuckNeedsAcceptance,
+    /// `recover --resume` found that the node's list revokes this device's key: the
+    /// device was removed from the account before its keys went out. The profile
+    /// is kept.
+    #[error(
+        "this device was removed from the account, so this recovery cannot be finished; nothing \
+         was sent. Delete its profile with `recover --give-up`, with the same --profile and \
+         --node, the password and the seed, then run `recover` again"
+    )]
+    RecoveredDeviceRemoved,
+    /// `recover --give-up` found the profile of a device that was removed from the
+    /// account and was not given `--accept-data-loss`. What the deletion removes
+    /// was printed.
+    #[error(
+        "nothing was changed: if you accept that loss, run the same command again with \
+         `--accept-data-loss`, then run `recover` again"
+    )]
+    RemovedNeedsAcceptance,
+    /// `recover --give-up` found a profile whose listing is confirmed, and the
+    /// node's list does not revoke its key: the node may serve an older list.
+    #[error(
+        "the listing of this profile is confirmed already and this node does not show that the \
+         device was removed; nothing was changed. If its keys are missing, publish them with \
+         `recover --resume`. If you removed this device, run `recover --give-up` with another \
+         node of the account"
+    )]
+    ConfirmedAndRemovalNotShown,
+    /// `recover --give-up` deleted the profile of a removed device, and something
+    /// of it is still there: the source names what.
+    #[error(transparent)]
+    ProfileNotWhollyRemoved(OwnExitError),
     /// `recover --finish` ended with the profile removed: the node's list
     /// revokes this device's key, or the profile never sent anything. The
     /// device is not recovered; a plain `recover` on the same path makes a new

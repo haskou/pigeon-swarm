@@ -21,6 +21,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod account_at_node;
 mod client_redial;
 mod client_transport_limits;
 mod f29_add_contact_by_handle;

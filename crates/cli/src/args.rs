@@ -2,7 +2,7 @@
 //! The command line.
 
 mod definition;
-pub use definition::GOT_IT_REMOVED;
+pub use definition::{GOT_IT_ADDED, GOT_IT_REMOVED};
 mod extract;
 #[cfg(test)]
 mod tests;
@@ -155,8 +155,8 @@ pub enum Command {
     ChangePassword(ChangePasswordArgs),
     /// List the devices of the account.
     Devices(DevicesArgs),
-    /// Show the removed devices of a contact that the user has not seen, or end
-    /// that line.
+    /// Show the removed and the added devices of a contact that the user has not
+    /// seen, or end one line.
     ContactDevices(ContactDevicesArgs),
     /// Revoke one device of the account by its device id.
     RevokeDevice(RevokeDeviceArgs),
@@ -381,7 +381,8 @@ pub enum RecoverMode {
     Finish,
     /// `--give-up`: revoke the device of an unconfirmed profile and remove the
     /// profile; also the exit of a confirmed or linked profile whose
-    /// publication is stuck beyond the re-sign window, behind
+    /// publication is stuck beyond the re-sign window, and of a recovery whose
+    /// device was removed from the account, behind
     /// [`RecoverArgs::accept_data_loss`].
     GiveUp,
     /// `--resume`: publish the bundle and the one-time prekeys of a profile
@@ -410,9 +411,9 @@ pub struct RecoverArgs {
     /// What to do with the profile.
     pub mode: RecoverMode,
     /// `--accept-data-loss`, which only `--give-up` takes: the user accepts that
-    /// a profile whose publication is stuck beyond the re-sign window is removed
-    /// with the data it holds, which `--give-up` shows first and otherwise stops
-    /// without signing anything.
+    /// a profile whose publication is stuck beyond the re-sign window, or whose
+    /// device was removed from the account, is removed with the data it holds,
+    /// which `--give-up` shows first and otherwise stops without signing anything.
     pub accept_data_loss: bool,
     /// The first-run choice of the profile a plain recovery makes:
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],

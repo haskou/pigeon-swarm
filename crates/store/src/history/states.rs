@@ -125,6 +125,15 @@ pub(super) fn deliveries_of(
         .collect())
 }
 
+/// Whether a sent row holds `id`: the rule by which [`states_of_rows`] knows an id.
+///
+/// # Errors
+/// [`HistoryError::HistoryMalformed`] for a pointer or a row the writer would not write;
+/// [`StoreError::BackendFault`] and the authentication errors of the store.
+pub(crate) fn holds_sent_row(reader: &impl RawRecords, id: &RowId) -> Result<bool, StoreError> {
+    Ok(copies_of_row(reader, id)?.is_some())
+}
+
 /// The send the pointer of `id` lists, when its row still holds `id`; none for an id that
 /// answers for nothing.
 fn copies_of_row(reader: &impl RawRecords, id: &RowId) -> CopiesOfRow {

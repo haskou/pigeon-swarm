@@ -691,14 +691,13 @@ fn contact_devices_reads_the_account_and_the_line_to_end() {
     assert_eq!(shown.got_it, None);
     assert_eq!(shown.profile.profile, PathBuf::from("p"));
 
-    let seen = contact_devices(&["--got-it", "removed", "--count", "3"]);
-    assert_eq!(
-        seen.got_it,
-        Some(SeenChange {
-            kind: ContactDeviceChangeKind::Removed,
-            count: 3
-        })
-    );
+    for (word, kind) in [
+        ("removed", ContactDeviceChangeKind::Removed),
+        ("added", ContactDeviceChangeKind::Added),
+    ] {
+        let seen = contact_devices(&["--got-it", word, "--count", "3"]);
+        assert_eq!(seen.got_it, Some(SeenChange { kind, count: 3 }), "{word}");
+    }
 }
 
 #[test]

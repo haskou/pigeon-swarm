@@ -22,7 +22,7 @@ use pigeon_proto::session_binding::{
 };
 use thiserror::Error;
 
-use super::{MAX_PLAINTEXT_BYTES, Session};
+use super::{MAX_PLAINTEXT_BYTES, Session, base_key_of};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
@@ -289,11 +289,7 @@ impl Session {
         }
         // The record's own base key is canonical when libsignal generated it;
         // the same check as V2 (ADR 0001 section 2.9) guards the signed value.
-        let base_key = record
-            .alice_base_key()
-            .map_err(internal)?
-            .ok_or(CryptoError::Internal)?
-            .serialize();
+        let base_key = base_key_of(&record)?;
         let bytes = statement(&Parties {
             initiator_account: &initiation.own_account,
             initiator_device: initiation.own_device,

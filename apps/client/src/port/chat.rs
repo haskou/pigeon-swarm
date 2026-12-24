@@ -278,6 +278,8 @@ pub struct Me {
     /// The display name this device signed last, if any.
     pub name: Option<ContactName>,
     /// The username this device published last in the public network, if any.
+    /// Also `None` on a device that was removed from the account, where it does
+    /// not say that no node holds a username.
     pub username: Option<OwnName>,
 }
 
@@ -562,7 +564,7 @@ pub enum ChatEvent {
 
 /// The largest message the account library sends, in UTF-8 bytes. A backend
 /// test checks it against the library.
-pub const MAX_MESSAGE_BYTES: usize = 257_991;
+pub const MAX_MESSAGE_BYTES: usize = 60_000;
 
 /// The place of a message in the history of one conversation: 0 is the
 /// oldest. Only a backend (and a test double) makes one.

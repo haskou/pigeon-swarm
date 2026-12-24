@@ -11,10 +11,11 @@ impl Handle {
     /// its sessions with every device, its device notices, its cached public profile (name, bio
     /// and avatar), its correspondent record, its trust record, the write grants received from
     /// it, its fan-out record, every queued copy for it (each ends as dropped, with the contact
-    /// gone as the reason) and the local chat history of the conversation. What it keeps is a
-    /// tombstone: the version floors of its records, its revoked device keys and the checkpoint
-    /// floor. The account added again, by the user or by a first message of it, is checked against the
-    /// tombstone (ADR 0011 section 2.6.7) and brings back none of what this call removed.
+    /// gone as the reason), every unsent text for it and the local chat history of the
+    /// conversation. What it keeps is a tombstone: the version floors of its records, its revoked
+    /// device keys and the checkpoint floor. The account added again, by the user or by a first
+    /// message of it, is checked against the tombstone (ADR 0011 section 2.6.7) and brings back none
+    /// of what this call removed.
     ///
     /// What stays out of reach of this call: the write grant the contact holds at the node of the
     /// user, which stays valid until the write key is rotated (blocking the account rotates it);

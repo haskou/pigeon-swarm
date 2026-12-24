@@ -19,7 +19,7 @@ use pigeon_store::database::Database;
 use pigeon_store::error::{HistoryError, StoreError};
 use pigeon_store::history::{self, Cursor, PruneStep};
 use pigeon_store::outbox::{
-    PendingCopy, PruneRun, QueuedCopy, Route, enqueue_in, finish_in, keep_pending_in,
+    PendingCopy, PruneRun, QueuedCopy, Route, SealedBlob, enqueue_in, finish_in, keep_pending_in,
 };
 use pigeon_store::seen_messages::{Insert, insert_shown_in, sweep};
 
@@ -122,7 +122,7 @@ fn message_copy(byte: u8, history_index: u64) -> QueuedCopy {
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }

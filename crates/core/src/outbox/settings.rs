@@ -60,16 +60,16 @@ pub enum OutboxValue {
     ResealWait,
 }
 
-/// Which cap refuses a new queued copy.
+/// Which cap refuses a new queued copy or a new unsent text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapKind {
     /// Copies queued for one peer device address.
     Device,
-    /// Copies queued for one account.
+    /// Queued copies, pending texts and unsent texts of one account.
     Account,
-    /// Copies queued in total.
+    /// Queued copies, pending texts and unsent texts in total.
     Total,
-    /// Bytes queued in total.
+    /// Stored bytes of the queued copies, pending texts and unsent texts in total.
     Bytes,
     /// Message copies awaiting their acknowledgement for one account.
     AwaitingAccount,
@@ -126,15 +126,15 @@ pub struct OutboxValues {
     pub jitter_percent: u8,
     /// Queued copies per peer device address. Default 256, allowed 16 to 1024.
     pub per_device: u32,
-    /// Queued copies per account. Default 512, allowed the per-device cap to
-    /// half the total, at most 4096, so that the open of a full profile stays within the
-    /// whole-open threshold (ADR 0028 section 2.10).
+    /// Queued copies, pending texts and unsent texts per account. Default 512, allowed the
+    /// per-device cap to half the total, at most 4096, so that the open of a full profile stays
+    /// within the whole-open threshold (ADR 0028 section 2.10).
     pub per_account: u32,
-    /// Queued copies in total. Default 4096, allowed twice the per-account cap
-    /// to 8192 (the same reason).
+    /// Queued copies, pending texts and unsent texts in total. Default 4096, allowed twice the
+    /// per-account cap to 8192 (the same reason).
     pub total: u32,
-    /// Queued bytes in total, counted as stored value lengths of the queued
-    /// and pending copies. Default 32 MiB, allowed sixteen of the largest stored copies
+    /// Queued bytes in total, counted as stored value lengths of the queued copies, the pending
+    /// texts and the unsent texts. Default 32 MiB, allowed sixteen of the largest stored copies
     /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 32 MiB, so the open of a full profile
     /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
@@ -233,13 +233,13 @@ impl OutboxSettings {
         self.values.per_device
     }
 
-    /// The most queued copies of one account.
+    /// The most queued copies, pending texts and unsent texts of one account.
     #[must_use]
     pub const fn per_account(&self) -> u32 {
         self.values.per_account
     }
 
-    /// The most queued copies in total.
+    /// The most queued copies, pending texts and unsent texts in total.
     #[must_use]
     pub const fn total(&self) -> u32 {
         self.values.total
@@ -254,10 +254,33 @@ impl OutboxSettings {
         self.values.total / 2
     }
 
-    /// The most queued bytes in total, as stored value lengths.
+    /// The most bytes of queued copies, pending texts and unsent texts in total, as stored value
+    /// lengths.
     #[must_use]
     pub const fn bytes(&self) -> u64 {
         self.values.bytes
+    }
+
+    /// The most unsent texts of one account: half the per-account cap, rounded down. An unsent
+    /// text has no age limit, so unsent texts never take the half that the copies on their way
+    /// need, which end within the age limit (ADR 0021 section 2.6.2, "Unsent").
+    #[must_use]
+    pub const fn unsent_per_account(&self) -> u32 {
+        self.values.per_account / 2
+    }
+
+    /// The most unsent texts in total: half the total cap, rounded down, for the reason of
+    /// [`OutboxSettings::unsent_per_account`].
+    #[must_use]
+    pub const fn unsent_total(&self) -> u32 {
+        self.values.total / 2
+    }
+
+    /// The most stored bytes of all unsent texts: half the byte cap, rounded down, for the reason
+    /// of [`OutboxSettings::unsent_per_account`].
+    #[must_use]
+    pub const fn unsent_bytes(&self) -> u64 {
+        self.values.bytes / 2
     }
 
     /// The most terminal records in total.

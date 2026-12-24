@@ -136,6 +136,13 @@ impl Handle {
     /// [`Profile::own_username`]. Reads the store only; no node is asked and the seed is not
     /// unsealed.
     ///
+    /// # Errors
+    /// [`HandleError::Sdk`] with `OwnDeviceRemoved` when this device was removed from the account:
+    /// no status is given, because a step that the removal stopped would read as one that still
+    /// goes on. [`HandleError::Sdk`] with another error
+    /// when the store cannot be read, [`HandleError::Username`] when the clock is before 1970, and
+    /// [`HandleError::Busy`] or [`HandleError::Closed`] when the command did not run.
+    ///
     /// [`Profile::own_username`]: crate::Profile::own_username
     pub fn username_status(
         &self,

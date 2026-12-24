@@ -184,7 +184,7 @@ fn read_notices_and_sweep(
     // pending notices are read when the stream is taken or listed, from the
     // store only (ADR 0027 section 2.4).
     own_device_notices::check_notices_layout(database)?;
-    // The notices of removed contact devices too: a stranger can fill them, and
+    // The notices about contact devices too: a stranger can fill them, and
     // no key of theirs is checked here. A record of no contact refuses the open.
     contact_device_notices::check_notices_layout(database)?;
     // The sessions and grants of every key the own lists hold as revoked go

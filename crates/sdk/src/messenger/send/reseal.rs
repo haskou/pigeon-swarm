@@ -91,10 +91,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut rows = BTreeMap::new();
         let mut point = self.closing.rows();
         for (device, address) in holders.iter().zip(&addresses) {
-            for record in self.profile.awaiting_copies(address)? {
-                if !settings.is_reseal_due(record.sent_at(), now) {
-                    continue;
-                }
+            for record in self.profile.due_copies(address, now)? {
                 if point.stops().await {
                     return Ok(due);
                 }
@@ -105,14 +102,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 };
                 let facts = ResealFacts {
                     round: record.round(),
-                    sent_at: record.sent_at(),
+                    wait: record.wait(),
                     now,
                     history,
                     gate,
                 };
                 let id = *record.id();
                 let verdict = verdict(&settings, &facts);
-                if waits_for_inbox(&settings, verdict, record.sent_at(), now, mailboxes) {
+                if waits_for_inbox(&settings, verdict, record.wait(), now, mailboxes) {
                     report.waiting_for_inbox += 1;
                     continue;
                 }

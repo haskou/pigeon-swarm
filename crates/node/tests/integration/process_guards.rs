@@ -29,8 +29,6 @@ use pigeon_node::status::STATUS_FILE;
 
 const TEMPORARY_STATUS_FILE: &str = "node-status.txt.tmp";
 const DB_FILE: &str = "mailboxes.db";
-/// A value that must never appear in the node's output.
-const KEY_LOG_PATH: &str = "/tmp/pigeon-node-process-guards-keys.log";
 
 /// What a node run that was expected to stop by itself left behind.
 struct Stopped {
@@ -103,8 +101,12 @@ fn plant_previous_status(data_dir: &Path) {
 fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
     let data_dir = private_tempdir().unwrap();
     plant_previous_status(data_dir.path());
+    // A path of this test alone, so a key log that another run left behind
+    // cannot decide the last assertion.
+    let key_log = data_dir.path().join("keys.log");
+    let key_log_value = key_log.to_str().unwrap();
 
-    let output = run_node(data_dir.path(), Some(KEY_LOG_PATH));
+    let output = run_node(data_dir.path(), Some(key_log_value));
 
     let stderr = &output.stderr;
     assert!(!output.status.success(), "the node must not start");
@@ -112,14 +114,14 @@ fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
     assert!(stderr.contains("refusing to start"), "{stderr}");
     log_forms::assert_no_leaks(
         stderr,
-        &[Watched::text("the SSLKEYLOGFILE value", KEY_LOG_PATH)],
+        &[Watched::text("the SSLKEYLOGFILE value", key_log_value)],
     );
     // Nothing ran: no listener reported, no store created, the previous
     // status untouched (the start-up path would have removed it).
     assert!(output.stdout.is_empty(), "no LISTEN line");
     assert!(!data_dir.path().join(DB_FILE).exists(), "no store opened");
     assert!(data_dir.path().join(STATUS_FILE).exists());
-    assert!(!Path::new(KEY_LOG_PATH).exists(), "no key log written");
+    assert!(!key_log.exists(), "no key log written");
 }
 
 #[test]

@@ -9,13 +9,11 @@
 #
 # Why a scope may keep the node. A killer that starts the node runs the node binary built from the unmutated tree. That
 # is sound only when no mutant can reach that binary, so the node is kept only when
-#   K1a no package of the scope's `pkgs` (never `testpkgs`, which are not mutated) is a package of the dependency closure of
-#       `pigeon-node` (normal and build edges, all features, all targets): the node does not link the mutated code;
+#   K1a the mutated package is no package of the dependency closure of `pigeon-node` (normal and build edges, all features,
+#       all targets): the node does not link the mutated code;
 #   K1b no file of the scope's diff is in the dependency information cargo wrote for the node just built: a `#[path]` or
 #       `include!` in a closure crate can pull a file of a crate outside the closure into the node, and the package list
-#       does not show it;
-#   K1c one cargo-mutants job: with more jobs the recipe runs cargo-mutants without `CARGO_TARGET_DIR` and the test helpers that
-#       find the node panic, so every mutant would "fail" and count as a false kill.
+#       does not show it.
 # Otherwise the recipe removes the node, and a killer that drives it fails the baseline, a red stage and never a false kill.
 # The kept node is built here from the swept tree, never inherited from the volume, and its sha256 is compared after the
 # node step and after cargo-mutants (exit 67): proof that nothing replaced it.
@@ -78,37 +76,30 @@ pn_depinfo_hits() {
     done < <(pn_diff_files "$1")
 }
 
-# pn_decide <pkgs> <jobs> <tree status> <tree file> <diff file> <dep-info file> <workspace root> <build function>
-# Prints the log lines `mutants: node closure`, `mutants: scope pkgs`, `prebuilt node: KEEP | REMOVE (<reason>)`. Returns 0 keep,
+# pn_decide <package> <tree status> <tree file> <diff file> <dep-info file> <workspace root> <build function>
+# Prints the log lines `mutants: node closure`, `mutants: scope`, `prebuilt node: KEEP | REMOVE (<reason>)`. Returns 0 keep,
 # 1 remove, 66 refuse. `<tree file>` is the output of `cargo tree -p pigeon-node` read before the node is built and
 # `<tree status>` its exit status. The `<build function>` builds and installs the node from the swept tree; it runs only when the
-# closure and the jobs allow the node to stay, because the dep-info (K1b) exists only after that build.
+# closure allows the node to stay, because the dep-info (K1b) exists only after that build.
 pn_decide() {
-    local pkgs=$1 jobs=$2 tree_status=$3 tree_file=$4 diff=$5 depinfo=$6 root=$7 build=$8
-    local name package scope names=() inside=() listing count hits reason=""
+    local package=$1 tree_status=$2 tree_file=$3 diff=$4 depinfo=$5 root=$6 build=$7
+    local name names=() listing count hits
     local -A closure=()
     if [[ $tree_status -ne 0 ]]; then pn_refuse "cargo tree of $pn_node_package exited $tree_status"; return 66; fi
     while IFS= read -r name; do closure[$name]=1; names+=("$name"); done < <(pn_closure_names "$tree_file")
     if [[ -z ${closure[$pn_node_package]:-} ]]; then pn_refuse "the closure holds no $pn_node_package line"; return 66; fi
     # Only the names that a scope can hold (`pigeon-<dir>`) are listed; the test reads every name of the closure.
     echo "mutants: node closure: $(printf '%s\n' "${names[@]}" | grep '^pigeon-' | paste -sd' ' -) (${#names[@]} packages, third-party included)"
-    IFS=, read -r -a scope <<<"$pkgs"
-    for package in "${scope[@]}"; do
-        if [[ -n ${closure[$package]:-} ]]; then inside+=("$package"); fi
-    done
-    if [[ ${#inside[@]} -gt 0 ]]; then reason="${inside[*]} inside"
-    elif [[ -n $jobs && $jobs != 1 ]]; then reason="jobs $jobs"
-    fi
-    if [[ -n $reason ]]; then
-        echo "mutants: scope pkgs $pkgs: ${inside[*]:-none} inside; diff files in the node dep-info: not read (the node is not built); jobs ${jobs:-1}"
-        echo "prebuilt node: REMOVE ($reason)"
+    if [[ -n ${closure[$package]:-} ]]; then
+        echo "mutants: scope $package: inside; diff files in the node dep-info: not read (the node is not built)"
+        echo "prebuilt node: REMOVE ($package inside)"
         return 1
     fi
     "$build" || { pn_refuse "the node did not build from the swept tree"; return 66; }
     listing=$(pn_depinfo_hits "$diff" "$depinfo" "$root") || return 66
     count=${listing%%$'\n'*}
     hits=""; [[ $listing != *$'\n'* ]] || hits=${listing#*$'\n'}
-    echo "mutants: scope pkgs $pkgs: none inside; diff files in the node dep-info: ${hits:-none} ($count workspace files read); jobs ${jobs:-1}"
+    echo "mutants: scope $package: outside; diff files in the node dep-info: ${hits:-none} ($count workspace files read)"
     if [[ -n $hits ]]; then
         echo "prebuilt node: REMOVE (diff file in the node dep-info: ${hits//$'\n'/ })"
         return 1

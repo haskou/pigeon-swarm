@@ -13,20 +13,27 @@ use std::{
     time::Duration,
 };
 
+use pigeon_core::handle_publication::PublicationState;
 use pigeon_crypto::clock::{Timer as _, timeout};
-use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock, timer::TokioTimer};
+use pigeon_platform::{
+    clock::{ManualClock, SystemClock},
+    monotonic::ManualMonotonicClock,
+    timer::TokioTimer,
+};
 
 use super::{
     fixture::{network, roles, runtime, until, within},
     net::{Net, Script},
-    recheck::{Removal, removal},
+    recheck::{Removal, SCENE_PASSWORD, removal},
 };
 use crate::{
-    AccountId, Messenger, NetworkId, Profile, Receiver, RecheckSettings,
+    AccountId, Messenger, NetworkId, Profile, ProfileEdit, Receiver, RecheckSettings,
     error::SdkError,
     handle::{Handle, HandleError, HandleLimits, OutgoingText},
+    new_device_draft::ProfileEnvironment,
     own_recheck::NetworkNodes,
     port::NodeConnector,
+    profile::{own_observation::tests::NOW_SECONDS, username::UsernameOutcome},
     test_profile_net::ADDRESS_TWO,
 };
 
@@ -306,6 +313,228 @@ async fn the_handle_runs_the_check_beside_a_waiting_send_and_a_read_does_not_wai
             sending.await,
             Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))
         ));
+    })
+    .await;
+}
+
+/// The commands that sign or send a username.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsernameCall {
+    Publish,
+    Withdraw,
+    Rename,
+    Renew,
+}
+
+/// A handle on a profile with a wall clock that the test moves, whose first check waits at the
+/// gate of the directory once [`HeldCheck::start`] ran.
+struct HeldCheck {
+    removal: Removal,
+    script: Arc<Script>,
+    clock: ManualClock,
+    handle: Handle,
+}
+
+impl HeldCheck {
+    async fn new() -> Self {
+        let (removal, script) = (removal(), Script::new());
+        let clock = ManualClock::at_unix_secs(NOW_SECONDS);
+        let (path, wall_clock) = (removal.path.clone(), clock.wall_clock());
+        let handle = Handle::spawn_on(
+            runtime(),
+            HandleLimits::default(),
+            Arc::new(SystemClock),
+            Net(Arc::clone(&script)),
+            move || {
+                Profile::open_or_create_in(
+                    &path,
+                    SCENE_PASSWORD,
+                    pigeon_crypto::mothers::provisioning_a(),
+                    &ProfileEnvironment::for_open().with_wall_clock(wall_clock),
+                )
+            },
+        )
+        .await
+        .unwrap();
+        Self {
+            removal,
+            script,
+            clock,
+            handle,
+        }
+    }
+
+    /// As [`HeldCheck::new`], with the name `alice` published.
+    async fn with_a_name() -> Self {
+        let held = Self::new().await;
+        held.script.serve_names();
+        held.call(UsernameCall::Publish).await.unwrap();
+        held.script.refuse_directory();
+        held
+    }
+
+    /// Starts the re-check: its first check is at the gate, and finds the removal when it opens.
+    async fn start(&self) {
+        self.removal.serve_on(&self.script);
+        self.script.hold_directory();
+        let asked = self.directory_connects();
+        self.handle
+            .start_own_list_recheck(public_at_node_a(), RecheckSettings::default())
+            .await
+            .unwrap();
+        until(|| self.directory_connects() > asked).await;
+    }
+
+    fn directory_connects(&self) -> usize {
+        Script::count(&self.script.directory_connects)
+    }
+
+    async fn call(&self, call: UsernameCall) -> Result<UsernameOutcome, HandleError> {
+        let (public, roles) = (network(b"public"), roles());
+        match call {
+            UsernameCall::Publish => {
+                self.handle
+                    .publish_username(&public, &roles, "alice", PublicationState::FindableByName)
+                    .await
+            }
+            UsernameCall::Withdraw => self.handle.withdraw_username(&public, &roles).await,
+            UsernameCall::Rename => self.handle.rename_username(&public, &roles, "alicia").await,
+            UsernameCall::Renew => self.handle.renew_username_if_due(&public, &roles).await,
+        }
+    }
+
+    /// `call` waits while the check does and is refused by the removal that the check finds, with
+    /// no node asked.
+    async fn waits_and_is_refused<T: std::fmt::Debug>(
+        &self,
+        name: &str,
+        call: impl Future<Output = Result<T, HandleError>>,
+    ) {
+        let asked = self.directory_connects();
+        let mut calling = pin!(call);
+        tokio::select! {
+            biased;
+            ended = &mut calling => panic!("{name} did not wait for the check: {ended:?}"),
+            () = TokioTimer.sleep(Duration::from_millis(200)) => {}
+        }
+        assert_eq!(self.directory_connects(), asked, "{name} dialled a node");
+
+        self.script.directory_gate.open();
+        let ended = calling.await;
+
+        assert!(
+            matches!(ended, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
+            "{name}: {ended:?}"
+        );
+        assert_eq!(self.directory_connects(), asked, "{name} dialled a node");
+    }
+
+    /// The version of the last username record that this device signed; 0 when it signed none.
+    async fn last_version_signed(self) -> u64 {
+        self.handle.close().await.unwrap();
+        let profile = Profile::open_existing_in(
+            &self.removal.path,
+            SCENE_PASSWORD,
+            &ProfileEnvironment::for_open(),
+        )
+        .unwrap();
+        profile
+            .own_username(network(b"public").as_proto())
+            .unwrap()
+            .map_or(0, |own| own.last_version())
+    }
+}
+
+#[tokio::test]
+async fn a_username_command_waits_for_the_first_own_check_and_is_refused_by_the_removal_it_finds() {
+    within(async {
+        for (call, signed_before) in [
+            (UsernameCall::Publish, 0),
+            (UsernameCall::Withdraw, 1),
+            (UsernameCall::Rename, 1),
+            (UsernameCall::Renew, 1),
+        ] {
+            let held = if signed_before == 0 {
+                HeldCheck::new().await
+            } else {
+                HeldCheck::with_a_name().await
+            };
+            // A rename is allowed after a day and a renewal is due after 60.
+            held.clock.advance(Duration::from_hours(60 * 24));
+            held.start().await;
+
+            held.waits_and_is_refused(&format!("{call:?}"), held.call(call))
+                .await;
+
+            assert_eq!(
+                held.last_version_signed().await,
+                signed_before,
+                "{call:?} signed a record"
+            );
+        }
+    })
+    .await;
+}
+
+/// The own profile belongs to the account and to no network, so it waits for the first check of
+/// each network.
+#[tokio::test]
+async fn an_own_profile_waits_for_the_first_own_check() {
+    within(async {
+        let held = HeldCheck::new().await;
+        held.start().await;
+        let edit = ProfileEdit {
+            display_name: "Alice".to_owned(),
+            ..ProfileEdit::default()
+        };
+
+        held.waits_and_is_refused(
+            "the own profile",
+            held.handle.publish_own_profile(&roles(), edit),
+        )
+        .await;
+
+        assert!(
+            matches!(held.handle.own_profile().await, Ok(None)),
+            "no profile was signed"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_username_command_with_nothing_to_do_waits_for_no_check_and_dials_no_node() {
+    within(async {
+        let (nameless, named) = (HeldCheck::new().await, HeldCheck::with_a_name().await);
+        nameless.start().await;
+        named.start().await;
+        for (held, call, unchanged) in [
+            (&nameless, UsernameCall::Withdraw, true),
+            (&nameless, UsernameCall::Rename, false),
+            (&nameless, UsernameCall::Renew, true),
+            (&named, UsernameCall::Renew, true),
+        ] {
+            let asked = held.directory_connects();
+
+            let ended = timeout(&TokioTimer, Duration::from_secs(5), held.call(call))
+                .await
+                .unwrap_or_else(|_| panic!("{call:?} waited for the check"));
+
+            if unchanged {
+                assert!(
+                    matches!(ended, Ok(UsernameOutcome::Unchanged)),
+                    "{call:?}: {ended:?}"
+                );
+            } else {
+                assert!(
+                    matches!(ended, Err(HandleError::NoUsername)),
+                    "{call:?}: {ended:?}"
+                );
+            }
+            assert_eq!(held.directory_connects(), asked, "{call:?} dialled a node");
+        }
+        nameless.script.directory_gate.open();
+        named.script.directory_gate.open();
     })
     .await;
 }

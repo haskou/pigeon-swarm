@@ -5,6 +5,7 @@
 //! planted through the module that writes it, except the grant, the notices and the trust record,
 //! which are planted by their documented names because the delete removes them without reading.
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::attempt::Attempt;
@@ -19,7 +20,8 @@ use pigeon_store::contacts::{held_account_of_claim, load, load_tombstone, replac
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 use pigeon_store::outbox::{
-    QueuedCopy, Route, delivery_state, drop_for_deleted_contact_in, enqueue_in, finish_in,
+    NewUnsentText, QueuedCopy, Route, SealedBlob, delivery_state, drop_for_deleted_contact_in,
+    enqueue_in, finish_in, store_unsent_in,
 };
 use pigeon_store::{correspondents, grant_fanout, heard_from, history, public_profiles};
 
@@ -32,7 +34,7 @@ use crate::shared::plant_contact_row;
 const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 14] = [
+const FAMILIES: [&str; 15] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
@@ -47,6 +49,7 @@ const FAMILIES: [&str; 14] = [
     "outbox.q.v1.",
     "outbox.s.v1.",
     "outbox.t.v1.",
+    "outbox.u.v1.",
 ];
 
 /// The device ids planted for each account.
@@ -68,7 +71,7 @@ fn message_id(account_byte: u8, number: u8) -> MessageId {
 
 fn copy(id: MessageId, attempt: Attempt) -> QueuedCopy {
     let route = Route::Mailbox { network: vec![1] };
-    QueuedCopy::new(id, NOW, route, attempt, vec![1, 2, 3]).unwrap()
+    QueuedCopy::new(id, NOW, route, attempt, SealedBlob::for_tests(&[1, 2, 3])).unwrap()
 }
 
 /// The copies planted for one account: per device a control copy still queued and a text that a
@@ -81,8 +84,8 @@ struct Planted {
 
 /// Plants a row of every family for the account of `seed`: the contact (with a revoked key),
 /// notices, a profile, a correspondent, the mark that it wrote, a trust record, kept nodes, a
-/// grant, a fan-out record, a conversation and, per device, one queued control copy and one text
-/// a node took.
+/// grant, a fan-out record, a conversation, an unsent text and, per device, one queued control copy
+/// and one text a node took.
 fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
     let database = &profile.database;
     let settings = OutboxSettings::default();
@@ -161,6 +164,15 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
                 &pigeon_store::history::SentRow::to_one_device(),
             )
         })
+        .unwrap();
+    let unsent = NewUnsentText {
+        id: RowId::from_bytes([tag; 16]),
+        time_ms: NOW * 1_000,
+        network: &[1],
+        text: b"not sent yet",
+    };
+    database
+        .transaction(|transaction| store_unsent_in(transaction, &settings, &account, &unsent, None))
         .unwrap();
     Planted {
         account,

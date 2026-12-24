@@ -1116,6 +1116,7 @@ mod device_list_reconcile;
 mod finish;
 mod publication_exits;
 mod publication_move;
+mod removed_device;
 mod restored_beyond_window;
 mod resume;
 mod resume_publication;

@@ -126,14 +126,14 @@ pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
 pub use handle::{
-    CheckCodeText, CheckCodeTextError, ContactAddedBy, ContactHasWritten, ContactListCursor,
-    ContactListPage, ContactListPageSize, ContactNameChange, ContactNameChanges, ContactNames,
-    ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword, GatePasswordError, Handle,
-    HandleError, HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
-    LinkingStatus, LocalContactName, LocalContactNameError, MessageRequestCursor,
-    MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
-    NewPassword, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
-    TypedSafetyNumber, draws_nothing,
+    AccountsWithUnsent, CheckCodeText, CheckCodeTextError, ContactAddedBy, ContactHasWritten,
+    ContactListCursor, ContactListPage, ContactListPageSize, ContactNameChange, ContactNameChanges,
+    ContactNames, ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword,
+    GatePasswordError, Handle, HandleError, HandleLimits, LinkConfirmation, LinkedView,
+    LinkingCodeText, LinkingCodeTextError, LinkingStatus, LocalContactName, LocalContactNameError,
+    MessageRequestCursor, MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError,
+    MessageRequestRow, NewPassword, OfferId, OfferStarted, OutgoingText, OutgoingTextError,
+    ReceiverId, StoredUnsentText, TypedSafetyNumber, UnsentText, UnsentTextList, draws_nothing,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,

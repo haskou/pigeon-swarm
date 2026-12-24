@@ -19,7 +19,7 @@ use pigeon_core::error::CoreError;
 use pigeon_crypto::{error::CryptoError, session::record::SessionRecordError};
 
 use crate::{
-    error::{CoreCause, CryptoCause, SdkError, StoreCause},
+    error::{CoreCause, CryptoCause, NotKept, SdkError, StoreCause, UnsentRefused},
     profile::{InboxError, ReceiveError},
 };
 
@@ -165,7 +165,12 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::ProfileStale
         | SdkError::ProfileAccountUnknown
         | SdkError::ProfileNotAContact
-        | SdkError::UnknownContact => Refusal::Retryable,
+        | SdkError::UnknownContact
+        // The unsent texts: calls of the user, which no blob byte reaches.
+        | SdkError::NotKept(NotKept::NotAccepted)
+        | SdkError::UnsentRefused(
+            UnsentRefused::NotThere | UnsentRefused::OtherAccount | UnsentRefused::AlreadyStored,
+        ) => Refusal::Retryable,
     }
 }
 

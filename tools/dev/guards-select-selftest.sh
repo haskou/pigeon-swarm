@@ -371,7 +371,7 @@ case_23_repository_configuration_does_not_change_the_changed_set() {
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
     run_selector
-    local plain=$OUT
+    local plain; plain=$(grep -v '^guards-card: seconds ' <<<"$OUT")
     expect_families "23 plain" "scan"
     g config core.ignoreStat true
     g config diff.relative true
@@ -380,7 +380,7 @@ case_23_repository_configuration_does_not_change_the_changed_set() {
     g config core.untrackedCache true
     g config diff.ignoreSubmodules all
     run_selector
-    [[ $OUT == "$plain" ]] || fail "23: configuration changed the report: $OUT"
+    [[ $(grep -v '^guards-card: seconds ' <<<"$OUT") == "$plain" ]] || fail "23: configuration changed the report: $OUT"
     expect_families "23 configured" "scan"
     new_repo
     printf 'more\n' >>"$REPO/crates/crypto/src/a.rs"
@@ -1681,7 +1681,6 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
     refused "no disk floor" "DEV_MIN_FREE_GB" DEV_MIN_FREE_GB= -- PS-1
     refused "a compiler wrapper" "compiler wrapper" RUSTC_WRAPPER=sccache -- PS-1
     refused "a build wrapper" "compiler wrapper" CARGO_BUILD_RUSTC_WRAPPER=sccache -- PS-1
-    refused "nine mutant jobs" "MUTANTS_JOBS" MUTANTS_JOBS=9 -- PS-1
     return 0
 }
 
@@ -2551,8 +2550,6 @@ planted_run_evidence_controls() {
         $'[[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || refuse' $'[[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || true || refuse'
     planted_justfile group-run-skips-the-disk-floor-refusal "$gr1" \
         $'[[ ${DEV_MIN_FREE_GB:-} =~ ^[0-9]+$ ]] || refuse' $'[[ ${DEV_MIN_FREE_GB:-} =~ ^[0-9]+$ ]] || true || refuse'
-    planted_justfile group-run-skips-the-jobs-refusal "$gr1" \
-        $'[[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || refuse' $'[[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || true || refuse'
 }
 planted_run_evidence_controls
 

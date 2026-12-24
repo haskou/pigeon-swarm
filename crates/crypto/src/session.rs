@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 use crate::address::device_address;
 use crate::clock::Clock;
-use crate::error::{CryptoError, keys_error};
+use crate::error::{CryptoError, internal, keys_error};
 use crate::framing;
 #[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
@@ -33,12 +33,14 @@ use crate::{device::DeviceId, registration_id::RegistrationId};
 use binding::Initiation;
 use pigeon_keys::message::SignalPreKeyMessage;
 use pigeon_keys::session_cipher;
+use pigeon_keys::session_record::SignalSessionRecord;
 use pigeon_keys::session_store::{
     GuardedSessionStore, SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
 };
 use pigeon_keys::store::LocalIdentityStore;
 use provenance::Provenance;
 use record::StoredSnapshot;
+use seen_base_key::BASE_KEY_BYTES;
 
 /// The largest stored mailbox blob of ADR 0021 section 2.0
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
@@ -196,6 +198,33 @@ impl Session {
         Self::refuse_unbound_prekey(message.starts_session())?;
         pigeon_keys::decrypt::decrypt(&message, &mut self.stores()).map_err(keys_error)
     }
+
+    /// The base key of the current state in its one canonical encoding (ADR 0001 section 2.9):
+    /// public data that names the state. Right after an encryption it is the key of the state the
+    /// message was sealed on.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if the session holds no record, its record has no current state
+    /// or the stored key is not in canonical form.
+    pub fn current_base_key(&self) -> Result<[u8; BASE_KEY_BYTES], CryptoError> {
+        let record = self
+            .sessions
+            .load_record(&self.remote)
+            .map_err(keys_error)?
+            .ok_or(CryptoError::Internal)?;
+        base_key_of(&record)
+    }
+}
+
+/// The base key of the current state of `record`, through the canonical parser. No current state
+/// and a key that is not canonical are errors.
+fn base_key_of(record: &SignalSessionRecord) -> Result<[u8; BASE_KEY_BYTES], CryptoError> {
+    let base_key = record
+        .alice_base_key()
+        .map_err(internal)?
+        .ok_or(CryptoError::Internal)?;
+    Ok(base_key.serialize())
 }
 
 /// Whether a framed ciphertext is a session-starting message (a

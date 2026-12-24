@@ -98,7 +98,7 @@ fn charged(database: &Database, account: &AccountId) -> (u64, u64) {
 }
 
 #[test]
-fn a_one_byte_text_is_charged_2135_bytes_and_the_longest_text_260125() {
+fn a_one_byte_text_is_charged_2135_bytes_and_the_longest_text_62134() {
     let profile = Profile::new();
     let database = &profile.database;
     let defaults = HistorySettings::default();
@@ -119,7 +119,7 @@ fn a_one_byte_text_is_charged_2135_bytes_and_the_longest_text_260125() {
         })
         .unwrap();
 
-    assert_eq!(charged(database, &account_b()), (260_125, 2_135 + 260_125));
+    assert_eq!(charged(database, &account_b()), (62_134, 2_135 + 62_134));
 }
 
 #[test]

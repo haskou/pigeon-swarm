@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use pigeon_crypto::account::AccountId;
 use tokio::sync::watch;
 
-use crate::{identifiers::AccountId as SdkAccountId, profile::Profile};
+use crate::{ContactDeviceChangeKind, identifiers::AccountId as SdkAccountId, profile::Profile};
 
 /// The name prefix of the notices records, pinned here so a rename is a visible format change.
 pub(super) const NOTICE_PREFIX: &str = "contact.device_notices.v1.";
@@ -31,6 +31,21 @@ pub(super) struct Stored {
     pub(super) named: Vec<Named>,
     /// The count and the time of the removals that no notice names.
     pub(super) counted: Option<(u32, u64)>,
+    /// The count and the time of the added devices.
+    pub(super) added: Option<(u32, u64)>,
+}
+
+/// Takes the aggregate after `subject` off the front of `rest`, if it is there.
+fn take_aggregate(rest: &mut &[u8], subject: u8) -> Option<(u32, u64)> {
+    if rest.first() != Some(&subject) {
+        return None;
+    }
+    let (aggregate, left) = rest.split_at(1 + 4 + 8);
+    *rest = left;
+    Some((
+        u32::from_be_bytes(aggregate[1..5].try_into().unwrap()),
+        u64::from_be_bytes(aggregate[5..].try_into().unwrap()),
+    ))
 }
 
 /// The name of the notices record of `account`.
@@ -47,7 +62,7 @@ pub(super) fn stored(profile: &Profile, account: &AccountId) -> Stored {
     let Some(record) = profile.database.get(&record_name(account)).unwrap() else {
         return Stored::default();
     };
-    assert_eq!(record[0], 0x02, "the format byte");
+    assert_eq!(record[0], 0x03, "the format byte");
     let mut rest = &record[3..];
     let mut stored = Stored::default();
     while let [0x01, ..] = rest {
@@ -59,25 +74,40 @@ pub(super) fn stored(profile: &Profile, account: &AccountId) -> Stored {
         });
         rest = left;
     }
-    if let [0x02, aggregate @ ..] = rest {
-        let (count, time) = aggregate.split_at(4);
-        stored.counted = Some((
-            u32::from_be_bytes(count.try_into().unwrap()),
-            u64::from_be_bytes(time.try_into().unwrap()),
-        ));
-    } else {
-        assert!(rest.is_empty(), "an entry of another subject");
-    }
+    stored.counted = take_aggregate(&mut rest, 0x02);
+    stored.added = take_aggregate(&mut rest, 0x03);
+    assert!(rest.is_empty(), "an entry of another subject");
     stored
 }
 
-/// The count of the one line about the devices of `account`, or none.
-pub(super) fn listed(profile: &Profile, account: &AccountId) -> Option<u32> {
+/// The lines about the devices of `account`, each kind with its count, as they are listed.
+pub(super) fn lines(profile: &Profile, account: &AccountId) -> Vec<(ContactDeviceChangeKind, u32)> {
     let changes = profile
         .contact_device_changes(SdkAccountId::from_crypto(*account))
         .unwrap();
-    assert!(changes.len() <= 1, "one line of one kind");
-    changes.first().map(crate::ContactDeviceChange::count)
+    changes
+        .iter()
+        .map(|change| (change.kind(), change.count()))
+        .collect()
+}
+
+/// The count of the one line about the removed devices of `account`, or none.
+pub(super) fn listed(profile: &Profile, account: &AccountId) -> Option<u32> {
+    count_of(profile, account, ContactDeviceChangeKind::Removed)
+}
+
+/// The count of the one line about the added devices of `account`, or none.
+pub(super) fn listed_added(profile: &Profile, account: &AccountId) -> Option<u32> {
+    count_of(profile, account, ContactDeviceChangeKind::Added)
+}
+
+fn count_of(profile: &Profile, account: &AccountId, kind: ContactDeviceChangeKind) -> Option<u32> {
+    let mut counts = lines(profile, account)
+        .into_iter()
+        .filter(|(listed, _)| *listed == kind);
+    let count = counts.next().map(|(_, count)| count);
+    assert_eq!(counts.next(), None, "one line of one kind");
+    count
 }
 
 /// Whether `wake` fired since the last call.

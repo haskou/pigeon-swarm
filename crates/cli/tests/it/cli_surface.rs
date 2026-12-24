@@ -498,7 +498,7 @@ fn contact_devices_refusals() -> Vec<Vec<&'static str>> {
     vec![
         vec!["contact-devices", "--profile", "p"],
         vec!["contact-devices", "--profile", "p", "--account", "a1a1"],
-        with(&["--got-it", "added", "--count", "1"]),
+        with(&["--got-it", "renamed", "--count", "1"]),
         with(&["--got-it", "removed"]),
         with(&["--count", "1"]),
         with(&["--got-it", "removed", "--count", "one"]),

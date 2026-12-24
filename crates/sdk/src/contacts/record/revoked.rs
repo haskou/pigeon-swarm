@@ -57,6 +57,26 @@ pub(super) fn dropped_live(
         .collect()
 }
 
+/// How many keys `joined` holds live (active, standby or pinned) that `held`
+/// holds in no state: the devices the contact added since. A key `held` holds
+/// in any state, a pinned or a revoked one included, is known. A key a floor
+/// dropped is forgotten, so a list that names it again adds it (spec §3.10.4
+/// point 7.8). The count saturates.
+pub(super) fn newly_listed(held: &VerifiedDeviceList, joined: &VerifiedDeviceList) -> u32 {
+    let added = joined
+        .devices()
+        .statuses()
+        .into_iter()
+        .filter(|(key, status)| match status {
+            DeviceStatus::Active(_) | DeviceStatus::Standby(_) => {
+                held.devices().status(key).is_none()
+            }
+            DeviceStatus::Revoked(_) => false,
+        })
+        .count();
+    u32::try_from(added).unwrap_or(u32::MAX)
+}
+
 /// `newest` with the revoked entries of a deleted contact applied as tombstones, the list of a
 /// contact added again: a key the profile held as revoked is never active in it (ADR 0011 section
 /// 2.6.7, "The re-add of a deleted account"). **No signature is checked**: the entries are the

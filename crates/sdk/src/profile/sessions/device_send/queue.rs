@@ -48,7 +48,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     database::Transaction,
     error::{OutboxError, SeenMessageError, StoreError},
-    outbox::{self, AccountLeft, QueuedCopy},
+    outbox::{self, AccountLeft, QueuedCopy, SealedBlob},
     seen_messages,
 };
 
@@ -129,8 +129,8 @@ impl Profile {
             .map_err(outbox_refusal)
     }
 
-    /// Queues `blob`, the seal of `queue.id` admitted as `admission`, for
-    /// `device` inside the transaction `transaction` that stores the session
+    /// Queues `sealed`, the seal of `queue.id` admitted as `admission` with the state it was made
+    /// on, for `device` inside the transaction `transaction` that stores the session
     /// row it belongs to (`commit.rs`). The caps are checked again there
     /// against the rows of the transaction; a refusal rolls the transaction
     /// back, so the ratchet does not move and no copy exists.
@@ -147,7 +147,7 @@ impl Profile {
         device: &RemoteDevice,
         queue: &QueueCopy,
         entry: Entry<'_>,
-        blob: &[u8],
+        sealed: SealedBlob<'_>,
         now: u64,
     ) -> Result<Option<u64>, EnqueueError> {
         let address = SessionRecordAddress::of(device)
@@ -162,7 +162,7 @@ impl Profile {
                     &address,
                     &queue.id,
                     queue.route.to_store(),
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 Ok(None)
             }
@@ -174,7 +174,7 @@ impl Profile {
                     Attempt::Reseal {
                         history_index: *history_index,
                     },
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::reseal_in(transaction, &settings, &address, &copy)?;
                 Ok(None)
@@ -187,7 +187,7 @@ impl Profile {
                     Attempt::First {
                         history_index: *history_index,
                     },
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::enqueue_in(transaction, &settings, &address, &copy, Admission::Kept)?;
                 Ok(None)
@@ -205,7 +205,7 @@ impl Profile {
                     enqueued_at,
                     queue.route.to_store(),
                     attempt,
-                    blob.to_vec(),
+                    sealed,
                 )?;
                 outbox::enqueue_in(transaction, &settings, &address, &copy, entry.admission)?;
                 // A copy that settles an owed entry carries its acknowledgement only while the
@@ -470,9 +470,16 @@ impl Profile {
             text: None,
         };
         Ok(self.database.transaction(|transaction| {
-            self.enqueue_in(transaction, device, queue, entry, blob, queued_at)
-                .map(drop)
-                .map_err(EnqueueError::into_store)
+            self.enqueue_in(
+                transaction,
+                device,
+                queue,
+                entry,
+                SealedBlob::for_tests(blob),
+                queued_at,
+            )
+            .map(drop)
+            .map_err(EnqueueError::into_store)
         })?)
     }
 
@@ -492,7 +499,7 @@ impl Profile {
             queued_at,
             outbox::Route::Mailbox { network: vec![1] },
             Attempt::First { history_index: 1 },
-            vec![1, 2, 3],
+            SealedBlob::for_tests(&[1, 2, 3]),
         )
         .unwrap();
         self.database

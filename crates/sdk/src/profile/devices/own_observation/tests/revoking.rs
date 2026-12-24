@@ -16,8 +16,9 @@ use pigeon_crypto::{
         DeviceSet, DeviceStatus,
         observation::{notice::OwnDeviceNoticeKind, observed_set::ObservedKeyState},
     },
+    mothers,
 };
-use pigeon_store::error::StoreError;
+use pigeon_store::{error::StoreError, outbox::UnsentText};
 
 use super::{super::rotation_join::drop_fault, Scene, device, new_key};
 use crate::{
@@ -25,6 +26,8 @@ use crate::{
     linking::OfferedListing,
     own_list::RevocationWitness,
     profile::{CopyRoute, QueueCopy},
+    test_network::sdk_network,
+    test_profile_net::Peer,
 };
 
 /// A profile that kept version 2 of its account: this device and a sibling. The
@@ -384,4 +387,43 @@ fn a_fault_in_the_drop_rolls_the_removal_back_and_the_next_check_learns_and_drop
         profile.copy_state(&copy.id).unwrap(),
         Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued))
     );
+}
+
+/// The wipe of a removed device ends the copies and leaves the unsent texts: they are the words of
+/// the person, no copy of them is on its way, and the person still reads them. No new one is taken.
+#[test]
+fn a_removed_device_keeps_its_unsent_texts_and_takes_no_new_one() {
+    let scene = Scene::new();
+    let profile = &scene.profile;
+    let peer = Peer::new(mothers::provisioning_b());
+    let (doc, list) = (
+        peer.identity_doc(),
+        peer.device_list(1, &peer.first_devices()),
+    );
+    let account = peer.account_id();
+    profile
+        .add_contact_from_answers(&account, &[(doc.as_slice(), list.as_slice())])
+        .unwrap();
+    let network = sdk_network(b"public");
+    let row = profile
+        .store_unsent(&account, &network, b"still mine", None)
+        .unwrap();
+
+    scene.remove_this_device();
+
+    let read = profile.unsent_texts(&account).unwrap();
+    assert_eq!(read.unreadable, 0);
+    let rows: Vec<_> = read.texts.iter().map(UnsentText::id).collect();
+    assert_eq!(rows, [row]);
+    let before = Scene::every_record(profile);
+    for replaces in [None, Some(&row)] {
+        let refused = profile.store_unsent(&account, &network, b"one more", replaces);
+        assert!(
+            matches!(refused, Err(SdkError::OwnDeviceRemoved)),
+            "{refused:?}"
+        );
+    }
+    assert!(Scene::every_record(profile) == before, "nothing is written");
+    profile.delete_unsent(&row).unwrap();
+    assert!(profile.unsent_texts(&account).unwrap().texts.is_empty());
 }

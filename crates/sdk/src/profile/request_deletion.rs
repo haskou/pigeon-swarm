@@ -6,6 +6,8 @@
 //! one with a damaged list of seen base keys is deleted without the rows the list named; one whose
 //! contact does not read back is refused or skipped. A malformed history counter is a fault of the
 //! whole profile: every delete that removes another account fails with the error of the store.
+//! A close of the handle ends the delete of all before its next request: the transaction rolls
+//! back, so every request stays, and nothing is forgotten.
 //!
 //! The rows are `pigeon_store::message_requests`; this module joins them to the profile: the
 //! transaction helper, the outbox settings and the wall clock. After the commit, and only then, the
@@ -16,12 +18,13 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     error::{MessageRequestError, StoreError},
-    message_requests::{self, DeletedRequests, RequestPage},
+    message_requests::{self, DeleteAllError, DeletedRequests, RequestPage},
 };
 
 use super::Profile;
 #[cfg(test)]
 use super::contact_deletion::fault_hook;
+use crate::closing::Closing;
 use crate::error::{DeleteRequestError, SdkError};
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::messenger::MessageRequestTexts;
@@ -100,15 +103,21 @@ impl Profile {
 
     /// Deletes every message request the profile holds, in one transaction. An accepted account
     /// is skipped, and a request that the delete of one refuses as unreadable is skipped and
-    /// counted in the result.
+    /// counted in the result. Before each request it asks `closing`, with no await, whether the
+    /// handle closes; from the last request on, the delete goes to its commit.
     ///
     /// # Errors
-    /// [`SdkError::Store`] for a failure of the database, and for a malformed history counter of
-    /// any conversation when another request is to be removed. No request is deleted then.
-    pub(crate) fn delete_all_message_requests(&self) -> Result<DeletedRequests, SdkError> {
+    /// [`DeleteAllError::Stopped`] when the handle closes before the last request is reached.
+    /// [`DeleteAllError::Store`] for a failure of the database, and for a malformed history
+    /// counter of any conversation when another request is to be removed. No request is deleted in
+    /// any of these, and nothing is forgotten.
+    pub(crate) fn delete_all_message_requests(
+        &self,
+        closing: &Closing,
+    ) -> Result<DeletedRequests, DeleteAllError> {
         let drop = self.queue_drop();
-        let deleted = self.transact_with::<_, StoreError>(|transaction| {
-            let deleted = drop.deleted_requests(transaction)?;
+        let deleted = self.transact_with::<_, DeleteAllError>(|transaction| {
+            let deleted = drop.deleted_requests(transaction, || closing.is_requested())?;
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
             Ok(deleted)
@@ -134,6 +143,15 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
+    /// This profile with `clock` as its wall clock, which a delete reads before its transaction.
+    pub(crate) fn on_wall_clock_for_a_test(
+        mut self,
+        clock: std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
+    ) -> Self {
+        self.wall_clock = clock;
+        self
+    }
+
     /// Writes the head of a request for `account` first seen at `first_seen`, as a first message
     /// leaves it.
     pub(crate) fn write_request_head_for_a_test(

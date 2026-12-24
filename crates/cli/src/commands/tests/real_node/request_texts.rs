@@ -3,18 +3,29 @@
 //! real `pigeon-node`s: a thief with the second device of Alice writes to Bob, Alice revokes that
 //! device and writes herself. `receive --expect-sender` prints neither text, because no list of the
 //! run vouches for a text that waits with a request; and each command that accepts Alice says on
-//! standard error that a text was deleted.
+//! standard error that a text was deleted. A `send` of a text that no message can carry accepts
+//! nobody: it ends before it dials.
 
-use std::path::{Path, PathBuf};
+use std::{
+    error::Error as _,
+    path::{Path, PathBuf},
+};
 
-use pigeon_sdk::{ContactCard, DeviceAccount, DeviceId, Profile, RegistrationId, error::SdkError};
+use pigeon_sdk::{
+    ContactCard, DeviceAccount, DeviceId, OutgoingText, OutgoingTextError, Profile, RegistrationId,
+    error::SdkError,
+};
 
 use super::{
     super::{
-        CommandError, contacts::add_contact_through, messaging::send_through, receive,
-        request_texts::DELETED_TEXTS, revoke_device,
+        CommandError,
+        contacts::add_contact_through,
+        messaging::{send, send_through},
+        receive,
+        request_texts::DELETED_TEXTS,
+        revoke_device,
     },
-    resend_queued::{NETWORK, card_file, profile_args},
+    resend_queued::{DEAD_NODE, NETWORK, card_file, profile_args},
     send_to_a_card::card_of,
     *,
 };
@@ -42,14 +53,19 @@ struct Scene {
 }
 
 impl Scene {
-    /// Bob holds the request of Alice with the text of her second device, which she revoked after
-    /// it wrote.
-    fn with_the_text_of_a_revoked_device() -> Self {
-        let scene = Self {
+    /// Alice and Bob, who have never written to each other.
+    fn new() -> Self {
+        Self {
             alice: account_with_a_second_device(),
             bob: account_with_one_device(),
             folder: tempfile::tempdir().unwrap(),
-        };
+        }
+    }
+
+    /// Bob holds the request of Alice with the text of her second device, which she revoked after
+    /// it wrote.
+    fn with_the_text_of_a_revoked_device() -> Self {
+        let scene = Self::new();
         scene.alice_writes(&scene.alice.second_profile, OF_THE_THIEF);
         scene.bob_receives(OF_THE_THIEF, None).unwrap();
         scene.alice_revokes_the_second_device();
@@ -57,11 +73,16 @@ impl Scene {
     }
 
     fn alice_card(&self) -> ContactCard {
+        self.alice_card_naming(&self.alice.address)
+    }
+
+    /// The card of Alice with `node` as its one node.
+    fn alice_card_naming(&self, node: &String) -> ContactCard {
         let account =
             DeviceAccount::from_seed_bytes(self.alice.seed.as_bytes(), RegistrationId::generate())
                 .unwrap();
         let id = account.account_id().unwrap();
-        ContactCard::new(&id, std::slice::from_ref(&self.alice.address)).unwrap()
+        ContactCard::new(&id, std::slice::from_ref(node)).unwrap()
     }
 
     fn alice_card_file(&self) -> PathBuf {
@@ -173,6 +194,23 @@ impl Scene {
         (sent, String::from_utf8(notes).unwrap())
     }
 
+    /// Bob runs the command `send` itself with `text` on its standard input, to a card of Alice and
+    /// with an own node that nobody listens on.
+    fn bob_writes_where_no_node_listens(&self, text: &[u8]) -> Result<(), CommandError> {
+        let dead = DEAD_NODE.to_owned();
+        let card = self.alice_card_naming(&dead);
+        let args = SendArgs {
+            dial: DialArgs::default(),
+            profile: profile_args(&self.bob),
+            node: vec![dead],
+            network: NetworkIdBytes(NETWORK.to_vec()),
+            to: card_file(self.folder.path(), "dead.card", &card),
+            card_out: None,
+        };
+        let input = read_input(text, false).unwrap();
+        block_on(send(&args, &input, self.bob_opens()))
+    }
+
     /// The texts that wait in the request of Alice, oldest first.
     fn waiting(&self) -> Vec<Vec<u8>> {
         let profile = self.bob_opens();
@@ -241,4 +279,45 @@ fn a_first_send_that_goes_out_says_how_many_texts_of_the_request_it_deleted() {
 
     assert!(sent.is_ok(), "{sent:?}");
     assert_eq!(notes, one_deleted());
+}
+
+#[test]
+fn a_text_that_no_message_can_carry_is_refused_before_any_dial() {
+    let scene = Scene::new();
+    scene.alice_writes(&scene.alice.first_profile, OF_ALICE);
+    scene.bob_receives(OF_ALICE, None).unwrap();
+    let longest = vec![b'x'; OutgoingText::MAX_BYTES];
+    let refused: [(Vec<u8>, OutgoingTextError); 3] = [
+        (
+            [longest.as_slice(), b"x"].concat(),
+            OutgoingTextError::TooLong,
+        ),
+        (Vec::new(), OutgoingTextError::Empty),
+        (b"xxxx\xFF".to_vec(), OutgoingTextError::NotUtf8),
+    ];
+
+    for (text, expected) in refused {
+        let error = scene.bob_writes_where_no_node_listens(&text).unwrap_err();
+
+        assert!(
+            matches!(&error, CommandError::TextNotSendable(cause) if *cause == expected),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the text cannot be sent; no node was asked and nothing was sent"
+        );
+        let cause = error
+            .source()
+            .expect("the refusal of the text is the source");
+        assert_eq!(cause.to_string(), expected.to_string());
+        assert!(!format!("{error:?}{error}").contains("xxxx"), "{expected}");
+        assert_eq!(scene.waiting(), [OF_ALICE], "{expected}");
+    }
+
+    let not_reached = scene.bob_writes_where_no_node_listens(&longest);
+    assert!(
+        matches!(not_reached, Err(CommandError::Sdk(SdkError::Transport(_)))),
+        "a text of the limit goes as far as the node: {not_reached:?}"
+    );
 }

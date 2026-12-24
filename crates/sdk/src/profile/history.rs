@@ -312,11 +312,11 @@ impl Profile {
         history::sent_message(&self.database, account, index)
     }
 
-    /// Removes the whole conversation with `account` in one transaction, and every copy of the
-    /// outbox that carries one of its texts. The conversation of an account that is no contact,
-    /// or has no row, is already empty: nothing is removed and the call succeeds. Nothing else
-    /// is touched: the contact, its trust state and the other conversations stay, and so does the
-    /// retention setting.
+    /// Removes the whole conversation with `account` in one transaction, every copy of the outbox
+    /// that carries one of its texts and every unsent text of the account. The conversation of an
+    /// account that is no contact, or has no row, is already empty: the call succeeds, and the
+    /// unsent texts of the account go all the same. Nothing else is touched: the contact, its trust
+    /// state and the other conversations stay, and so does the retention setting.
     ///
     /// # Errors
     /// [`SdkError::Store`] for the errors of [`history::delete_conversation`]; nothing is

@@ -22,6 +22,7 @@ use super::copy::{QueuedCopy, Route};
 use super::held::{Held, held_copy};
 use super::names::awaiting_name;
 use super::queue::put_queued;
+use super::state_key::SealedBlob;
 use crate::database::{RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
@@ -66,10 +67,11 @@ pub fn reseal_in(
     )
 }
 
-/// Stores `blob`, sealed for the next route `route` of the queued copy `id` of `address`, in the
-/// place of that copy: the old queued row is deleted and the new one has the same id, attempt,
+/// Stores `sealed`, the seal for the next route `route` of the queued copy `id` of `address`, in
+/// the place of that copy: the old queued row is deleted and the new one has the same id, attempt,
 /// history index, enqueue time and sequence, so the message keeps its turn before the copies that
-/// were queued after it. It keeps one live copy and one id, so the receiver shows it once.
+/// were queued after it. A text names the state of the new seal, never that of the old one. It
+/// keeps one live copy and one id, so the receiver shows it once.
 ///
 /// # Errors
 /// [`OutboxError::Transition`] when the copy is not queued (a node took it, it ended or it is
@@ -83,7 +85,7 @@ pub fn reroute_in(
     address: &SessionRecordAddress,
     id: &MessageId,
     route: Route,
-    blob: Vec<u8>,
+    sealed: SealedBlob<'_>,
 ) -> Result<(), StoreError> {
     let rows = read_address_rows(transaction, address)?;
     let held = held_copy(transaction, &rows, address, id)?;
@@ -91,7 +93,7 @@ pub fn reroute_in(
     let Some(Held::Queued { name, copy: old }) = held else {
         return Err(OutboxError::NotAnEnding.into());
     };
-    let replacement = QueuedCopy::new(*id, old.enqueued_at(), route, old.attempt(), blob)?;
+    let replacement = QueuedCopy::new(*id, old.enqueued_at(), route, old.attempt(), sealed)?;
     RawRecords::delete(transaction, &name)?;
     put_queued(
         transaction,

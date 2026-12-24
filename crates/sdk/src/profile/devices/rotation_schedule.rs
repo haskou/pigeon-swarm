@@ -28,7 +28,6 @@ use pigeon_platform::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, OwnDeviceError, StoreError},
-    own_device_notices,
     own_mailboxes::{self, OwnMailbox},
     rotation_mark,
 };
@@ -131,10 +130,10 @@ impl Profile {
         let maximum = self.stored_rotation_delay().maximum_seconds();
         let own_key = self.signer.public_key()?;
         self.transact(|transaction| {
-            let observed =
-                own_device_notices::load_raw_observation_in(transaction, &self.account_id)
-                    .map_err(own_store_error)?;
-            if observed.is_some_and(|observed| observed.is_revoked(&own_key)) {
+            if self
+                .own_device_is_removed_in(transaction, &own_key)
+                .map_err(own_store_error)?
+            {
                 return Ok(Vec::new());
             }
             let mailboxes: Vec<NetworkId> =

@@ -19,7 +19,7 @@ use super::{
     stored_notices::{listed, woke},
 };
 use crate::{
-    ContactDeviceChange,
+    ContactDeviceChange, ContactDeviceChangeKind,
     identifiers::AccountId as SdkAccountId,
     profile::Profile,
     test_support::signing::{CheckpointEntry, live, tombstone},
@@ -82,11 +82,12 @@ fn named(profile: &Profile, story: &Story) -> Vec<[u8; 33]> {
     keys
 }
 
-/// The one line about the devices of Alice.
+/// The one line about the removed devices of Alice.
 fn line_of(profile: &Profile, story: &Story) -> ContactDeviceChange {
     let mut changes = profile
         .contact_device_changes(SdkAccountId::from_crypto(story.alice.account_id()))
         .unwrap();
+    changes.retain(|change| change.kind() == ContactDeviceChangeKind::Removed);
     assert_eq!(changes.len(), 1, "named and counted removals are one line");
     changes.remove(0)
 }

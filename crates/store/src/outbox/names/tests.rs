@@ -339,3 +339,42 @@ fn the_pending_ranges_hold_exactly_the_pending_names_of_their_address_key_and_ac
         &name
     ));
 }
+
+#[test]
+fn an_unsent_name_is_the_prefix_the_account_the_sequence_and_the_row_id_in_lower_hex() {
+    let account = crate::outbox::test_support::account();
+    let name = unsent_name(&account, 0xAB_CDEF, &RowId::from_bytes([0xAB; 16]));
+
+    assert_eq!(
+        name,
+        format!(
+            "outbox.u.v1.{}.0000000000abcdef.{}",
+            hex::encode(account.as_bytes()),
+            "ab".repeat(16)
+        )
+    );
+    let identity = unsent_identity(&name).unwrap();
+    assert_eq!(identity.id, RowId::from_bytes([0xAB; 16]));
+    assert_eq!(identity.sequence, 0xAB_CDEF);
+    let range = NameRange::unsent_account(&account);
+    assert!(range.first <= name && name < range.end);
+}
+
+#[test]
+fn a_name_that_is_not_exactly_an_unsent_name_has_no_identity() {
+    let (account, sequence, id) = ("cd".repeat(32), "0".repeat(16), "ab".repeat(16));
+    assert!(unsent_identity(&format!("outbox.u.v1.{account}.{sequence}.{id}")).is_some());
+    for name in [
+        format!("outbox.q.v1.{account}.{sequence}.{id}"),
+        format!("outbox.u.v1.{}.{sequence}.{id}", "CD".repeat(32)),
+        format!("outbox.u.v1.{}.{sequence}.{id}", "cd".repeat(31)),
+        format!("outbox.u.v1.{}.{sequence}.{id}", "cd".repeat(33)),
+        format!("outbox.u.v1.{account}.{}.{id}", "0".repeat(14)),
+        format!("outbox.u.v1.{account}.{sequence}.{}", "ab".repeat(15)),
+        format!("outbox.u.v1.{account}.{sequence}.{}", "AB".repeat(16)),
+        format!("outbox.u.v1.{account}.{sequence}.{id}.x"),
+        format!("outbox.u.v1.{account}.{id}"),
+    ] {
+        assert!(unsent_identity(&name).is_none(), "{name}");
+    }
+}

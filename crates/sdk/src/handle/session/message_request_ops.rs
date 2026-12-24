@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands on the message requests and on the setting that refuses strangers: one read or one
 //! transaction of the profile in the owner thread, with no await and no node, so none is cut short
-//! half way and none sends anything.
+//! half way and none sends anything. The delete of all asks for the close before each request and
+//! rolls back whole.
 
 use super::Session;
 use crate::{
@@ -15,7 +16,10 @@ use crate::{
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
 
-use pigeon_store::error::{MessageRequestError, StoreError};
+use pigeon_store::{
+    error::{MessageRequestError, StoreError},
+    message_requests::DeleteAllError,
+};
 
 /// The error of the setting as the caller sees it: a damaged record has a name of its own.
 fn setting_error(error: StoreError) -> HandleError {
@@ -47,6 +51,15 @@ pub(super) fn acceptance_error(error: SdkError) -> HandleError {
             MessageRequestError::RequestMalformed,
         ))) => HandleError::MessageRequestDamaged,
         other => HandleError::Sdk(other),
+    }
+}
+
+/// The error of the delete of all as the caller sees it: only the stop that the close asked for is
+/// `Closed`. A failure of the store stays one, also while the handle closes.
+fn delete_all_error(error: DeleteAllError) -> HandleError {
+    match error {
+        DeleteAllError::Stopped => HandleError::Closed,
+        DeleteAllError::Store(error) => HandleError::Sdk(SdkError::from(error)),
     }
 }
 
@@ -98,15 +111,16 @@ where
         );
     }
 
-    /// Deletes every request that can be deleted, in one transaction.
+    /// Deletes every request that can be deleted, in one transaction, or none when the handle
+    /// closes before the last one is reached.
     pub(super) fn delete_all_message_requests(&mut self, reply: Reply<DeletedMessageRequests>) {
         reply.send(
             self.profile
-                .delete_all_message_requests()
+                .delete_all_message_requests(&self.interrupts.shutdown)
                 .map(|deleted| {
                     DeletedMessageRequests::new(deleted.removed().len(), deleted.unreadable())
                 })
-                .map_err(HandleError::Sdk),
+                .map_err(delete_all_error),
         );
     }
 

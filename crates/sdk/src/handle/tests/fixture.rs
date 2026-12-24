@@ -26,6 +26,7 @@ use crate::{
     handle::{
         Handle, HandleError, HandleLimits,
         deletion::{Deletions, requests},
+        unsent::{self, UnsentServer},
     },
     new_device_draft::ProfileEnvironment,
     node_address::KnownNode,
@@ -90,6 +91,11 @@ impl Home {
 /// The requests of nobody to delete `profile`, for a test of the signals of the owner thread.
 pub(super) fn no_deletions(profile: &Profile) -> Deletions<'_> {
     Deletions::new(requests().1, profile)
+}
+
+/// The requests of nobody on an unsent text of `profile`, as [`no_deletions`].
+pub(super) fn no_unsent(profile: &Profile) -> UnsentServer<'_> {
+    UnsentServer::new(unsent::requests().1, profile)
 }
 
 /// The builder of the runtime of a normal owner thread.

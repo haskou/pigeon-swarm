@@ -18,10 +18,12 @@ use pigeon_crypto::{
 use super::{
     candidate::{RecoveryCandidate, identity_doc_error},
     error::RecoveryError,
-    fetch::{fetch_if_held, fetch_list_if_held},
 };
 use crate::{
-    directory::{DirectoryClient, FetchKind},
+    directory::{
+        DirectoryClient, FetchKind,
+        if_held::{fetch_if_held, fetch_list_if_held},
+    },
     error::{RecordCause, SdkError, SeedCause},
     identifiers::AccountId as SdkAccountId,
     linking_code::MAX_CODE_INPUT_BYTES,

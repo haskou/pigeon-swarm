@@ -27,8 +27,10 @@ use super::{
     deletion::{AllowedDeletion, DeletionRequest, Deletions},
     delivery::Returned,
     error::HandleError,
+    interrupts::Interrupts,
     session::Session,
     shared::SharedConnector,
+    unsent::{UnsentRequest, UnsentServer},
 };
 use crate::{
     closing::Closing,
@@ -59,6 +61,8 @@ pub(super) struct OwnerParts<C> {
     pub(super) shutdown: Closing,
     /// The requests to delete the profile, which do not wait behind the commands.
     pub(super) deletions: mpsc::Receiver<DeletionRequest>,
+    /// The requests to store and to delete an unsent text, which wait behind no command.
+    pub(super) unsent: mpsc::Receiver<UnsentRequest>,
     /// Told once whether the profile opened.
     pub(super) opened: oneshot::Sender<Result<Signals, HandleError>>,
     /// The username configuration of the username commands, validated at spawn.
@@ -78,6 +82,7 @@ where
         returned,
         shutdown,
         deletions,
+        unsent,
         opened,
         usernames,
     } = parts;
@@ -100,6 +105,7 @@ where
         returned,
         shutdown,
         deletions,
+        unsent,
         usernames,
     };
     let allowed = runtime.block_on(serve(&profile, connector, clock, serving, opened));
@@ -138,6 +144,7 @@ struct Serving {
     returned: mpsc::UnboundedReceiver<Returned>,
     shutdown: Closing,
     deletions: mpsc::Receiver<DeletionRequest>,
+    unsent: mpsc::Receiver<UnsentRequest>,
     usernames: UsernameConfig,
 }
 
@@ -175,12 +182,15 @@ where
         returned,
         shutdown,
         deletions,
+        unsent,
         usernames,
     } = serving;
-    let deletions = Deletions::new(deletions, profile);
-    Session::new(
-        &messenger, profile, connector, shutdown, deletions, usernames,
-    )
-    .run(commands, returned)
-    .await
+    let interrupts = Interrupts::new(
+        shutdown,
+        Deletions::new(deletions, profile),
+        UnsentServer::new(unsent, profile),
+    );
+    Session::new(&messenger, profile, connector, interrupts, usernames)
+        .run(commands, returned)
+        .await
 }

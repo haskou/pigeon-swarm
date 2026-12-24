@@ -9,10 +9,15 @@ const WAIT: u64 = 72 * 3600;
 const AFTER_THE_WAIT: u64 = SENT_AT + WAIT;
 const WEEK: u64 = 7 * 24 * 3600;
 
+/// The wait of a first copy that a node took at `sent_at`.
+fn first(sent_at: u64) -> AckWait {
+    OutboxSettings::default().ack_wait(Round::First, sent_at, sent_at)
+}
+
 fn facts() -> ResealFacts {
     ResealFacts {
         round: Round::First,
-        sent_at: SENT_AT,
+        wait: first(SENT_AT),
         now: AFTER_THE_WAIT,
         history: HistoryRow::Written {
             written_at: SENT_AT - 10,
@@ -50,11 +55,33 @@ fn a_copy_taken_beyond_the_clock_plus_the_longest_delay_is_due_at_once() {
     assert_eq!(
         verdict_of(|facts| {
             facts.now = 5000;
-            facts.sent_at = 5000 + beyond;
+            facts.wait = first(5000 + beyond);
             facts.history = HistoryRow::Written { written_at: 5000 };
         }),
         ResealVerdict::Reseal
     );
+}
+
+#[test]
+fn a_resealed_copy_is_due_at_its_stored_due_time_and_not_one_wait_after_it_was_taken() {
+    for (now, verdict) in [
+        (AFTER_THE_WAIT, ResealVerdict::NotDue),
+        (AFTER_THE_WAIT + 9, ResealVerdict::NotDue),
+        (AFTER_THE_WAIT + 10, ResealVerdict::GiveUp),
+    ] {
+        assert_eq!(
+            verdict_of(|facts| {
+                facts.round = Round::Reseal;
+                facts.wait = AckWait {
+                    sent_at: SENT_AT,
+                    due_at: AFTER_THE_WAIT + 10,
+                };
+                facts.now = now;
+            }),
+            verdict,
+            "{now}"
+        );
+    }
 }
 
 #[test]
@@ -181,6 +208,7 @@ fn the_wait_and_the_age_limit_are_the_settings_and_not_fixed_values() {
     })
     .unwrap();
     let mut facts = facts();
+    facts.wait = short.ack_wait(Round::First, SENT_AT, SENT_AT);
     facts.now = SENT_AT + 3600;
     facts.history = HistoryRow::Written {
         written_at: facts.now - 7199,

@@ -21,8 +21,8 @@ use crate::error::OutboxError;
 use crate::outbox::names::{awaiting_name, pending_name, queued_name, terminal_name};
 use crate::outbox::test_support::{Profile, address_of, id};
 use crate::outbox::{
-    PendingCopy, QueuedCopy, Route, acknowledge_in, awaiting_record, delivery_state, enqueue_in,
-    finish_in, keep_pending_in,
+    PendingCopy, QueuedCopy, Route, SealedBlob, acknowledge_in, awaiting_record, delivery_state,
+    enqueue_in, finish_in, keep_pending_in,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -35,7 +35,7 @@ fn finished_sent(profile: &Profile, byte: u8) -> String {
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     profile
@@ -120,7 +120,7 @@ fn an_awaiting_record_that_is_not_the_canonical_one_of_its_name_is_an_error_in_e
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 4 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     let profile = Profile::new();
@@ -249,7 +249,7 @@ fn control(byte: u8) -> QueuedCopy {
         NOW,
         Route::Mailbox { network: vec![1] },
         Attempt::Control,
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }
@@ -262,7 +262,7 @@ fn text(byte: u8) -> QueuedCopy {
         Attempt::First {
             history_index: u64::from(byte),
         },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap()
 }

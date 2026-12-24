@@ -293,10 +293,11 @@ impl Handle {
         self.call(|reply| Command::HistoryRetention { reply })
     }
 
-    /// Deletes the whole conversation with `account` from the history, in one transaction; a
-    /// conversation with no row at all is left as it is. It removes whatever rows exist, so it also
-    /// clears a damaged conversation (a missing row, a stray row at the end). The messages of the
-    /// contact are not touched at any node.
+    /// Deletes the whole conversation with `account` from the history, in one transaction, and with
+    /// it every unsent text of the account ([`Handle::store_unsent`]), also when the history has no
+    /// row at all: a front end that calls it on an empty chat deletes what the person typed there.
+    /// It removes whatever rows exist, so it also clears a damaged conversation (a missing row, a
+    /// stray row at the end). The messages of the contact are not touched at any node.
     ///
     /// # Errors
     /// The future gives [`HandleError::HistoryDamaged`] for a counter that is not in the shape the

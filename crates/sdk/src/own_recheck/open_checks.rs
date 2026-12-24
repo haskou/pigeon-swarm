@@ -161,4 +161,14 @@ impl OpenChecks {
             () = timer.sleep(left) => {}
         }
     }
+
+    /// Completes when no first check that was started is waited for any more
+    /// ([`OpenChecks::first_check_over`]): what a send for the account that belongs to no network
+    /// waits for. The first checks of one open start together, so the waits run out together too.
+    pub(crate) async fn every_first_check_over(&self, timer: &dyn Timer) {
+        let asked: Vec<ProtoNetworkId> = self.networks().keys().cloned().collect();
+        for network in &asked {
+            self.first_check_over(network, timer).await;
+        }
+    }
 }

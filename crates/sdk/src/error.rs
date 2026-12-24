@@ -415,6 +415,42 @@ pub enum SdkError {
     /// added, or it was deleted already and only its tombstone is left. Nothing was changed.
     #[error("the profile holds no contact for this account")]
     UnknownContact,
+    /// A text was not kept in the profile: nothing was stored.
+    #[error(transparent)]
+    NotKept(#[from] NotKept),
+    /// A call that names an unsent text changed nothing.
+    #[error(transparent)]
+    UnsentRefused(#[from] UnsentRefused),
+}
+
+/// Why a text was not kept in the profile ([`SdkError::NotKept`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NotKept {
+    /// The user did not accept the account as a correspondent: a contact that was only confirmed,
+    /// or a stranger with an open message request.
+    #[error("the account is not an accepted correspondent")]
+    NotAccepted,
+}
+
+/// Why a call that names an unsent text by its row changed nothing
+/// ([`SdkError::UnsentRefused`]). It says nothing about the text or its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three answers a named row can have besides being an unsent text of the account; a front end decides what each one shows"
+)]
+pub enum UnsentRefused {
+    /// The profile has no unsent text of this row: it was deleted, with its conversation for
+    /// example, or it was never one.
+    #[error("there is no unsent text of this row")]
+    NotThere,
+    /// The unsent text of this row belongs to another account.
+    #[error("the unsent text belongs to another account")]
+    OtherAccount,
+    /// The row is a sent message already, so the text is not stored a second time.
+    #[error("the text is a sent message already")]
+    AlreadyStored,
 }
 
 /// Why a send that accepted a message request committed no copy of its text

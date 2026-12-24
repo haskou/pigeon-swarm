@@ -13,6 +13,7 @@
 //! reads a seed.
 
 use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::RecoveryError;
 use zeroize::Zeroizing;
 
 use super::{CommandError, find_account, recovery_connector, settle::write_finished};
@@ -31,6 +32,8 @@ use crate::args::RecoverArgs;
 ///
 /// # Errors
 /// [`CommandError::SeedNotText`], and the errors of `find_account`;
+/// [`CommandError::RecoveredDeviceRemoved`] when the node's list shows that this
+/// device was removed from the account, with nothing sent;
 /// [`CommandError::Recovery`] when the profile cannot be opened with the password
 /// and the seed, was not made by a recovery, is not listed by the list the node
 /// serves, holds a publication signed for another node less than 24 hours after
@@ -53,7 +56,8 @@ pub async fn resume(
             args.one_time_prekeys,
             &SystemClock,
         )
-        .await?;
+        .await
+        .map_err(resume_refused)?;
     tracing::info!(
         device_list_version = recovered.device_list_version,
         one_time_prekeys = recovered.published.one_time_prekeys_stored,
@@ -69,6 +73,15 @@ pub async fn resume(
         recovered.device_list_version,
     )
     .map_err(CommandError::Output)
+}
+
+/// What a refused `--resume` is to the user: a removed device is told about
+/// `recover --give-up`; any other error is passed on as it is.
+fn resume_refused(error: RecoveryError) -> CommandError {
+    match error {
+        RecoveryError::DeviceRemoved => CommandError::RecoveredDeviceRemoved,
+        other => other.into(),
+    }
 }
 
 /// The note line of a publication that replaced a batch: the node it now

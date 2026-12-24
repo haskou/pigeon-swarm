@@ -12,8 +12,8 @@ use pigeon_core::outbox::state::{
 };
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
-    QueuedCopy, Route, acknowledge_in, awaiting_record, delivery_state, enqueue_in, finish_in,
-    head_of_line, reroute_in, reseal_in, state_of_copy, terminal_record,
+    QueuedCopy, Route, SealedBlob, StateBaseKey, acknowledge_in, awaiting_record, delivery_state,
+    enqueue_in, finish_in, head_of_line, reroute_in, reseal_in, state_of_copy, terminal_record,
 };
 
 use super::support::{
@@ -124,7 +124,7 @@ fn a_copy_that_a_node_takes_again_awaits_in_the_re_sealed_round() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        (record.attempt(), record.round(), record.sent_at()),
+        (record.attempt(), record.round(), record.wait().sent_at),
         (Attempt::Reseal { history_index: 7 }, Round::Reseal, NOW + 9)
     );
 }
@@ -466,7 +466,14 @@ fn the_copy_of_the_next_route_takes_the_place_and_the_turn_of_the_queued_copy_un
     profile
         .database
         .transaction(|transaction| {
-            reroute_in(transaction, &all, &device, &id(1, 0), route(3), vec![7, 7])
+            reroute_in(
+                transaction,
+                &all,
+                &device,
+                &id(1, 0),
+                route(3),
+                SealedBlob::for_tests(&[7, 7]),
+            )
         })
         .unwrap();
 
@@ -480,7 +487,7 @@ fn the_copy_of_the_next_route_takes_the_place_and_the_turn_of_the_queued_copy_un
         NOW - 30,
         route(3),
         Attempt::First { history_index: 7 },
-        vec![7, 7],
+        SealedBlob::for_tests(&[7, 7]),
     )
     .unwrap();
     let next = head_of_line(&profile.database, &device, |_| false)
@@ -499,6 +506,101 @@ fn the_copy_of_the_next_route_takes_the_place_and_the_turn_of_the_queued_copy_un
          and blob"
     );
     assert!(next.route() == replaced.route());
+}
+
+/// The base key of a state that no other copy of the test names.
+fn new_state() -> StateBaseKey {
+    StateBaseKey::from_bytes(&key().serialize()).unwrap()
+}
+
+#[test]
+fn the_copy_of_the_next_route_names_the_state_of_its_own_seal_until_a_node_takes_it() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let all = settings(|_| {});
+    let text = message_copy(id(1, 0), NOW - 30, 7);
+    enqueue(&profile.database, &all, &device, &text).unwrap();
+    enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
+    let state = new_state();
+    assert_ne!(text.state(), Some(state));
+
+    profile
+        .database
+        .transaction(|transaction| {
+            let sealed = SealedBlob { bytes: &[7], state };
+            reroute_in(transaction, &all, &device, &id(1, 0), route(3), sealed)
+        })
+        .unwrap();
+
+    let next = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy
+        .unwrap();
+    assert_eq!(
+        (next.id(), next.state()),
+        (&id(1, 0), Some(state)),
+        "it keeps its turn and names the state of the new seal"
+    );
+    take(&profile.database, &all, &device, &id(1, 0), NOW);
+    let taken = awaiting_record(&profile.database, &device, &id(1, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.state(), state);
+}
+
+#[test]
+fn a_control_copy_on_the_next_route_still_names_no_state() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let all = settings(|_| {});
+    enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
+
+    profile
+        .database
+        .transaction(|transaction| {
+            let sealed = SealedBlob::for_tests(&[7]);
+            reroute_in(transaction, &all, &device, &id(1, 1), route(3), sealed)
+        })
+        .unwrap();
+
+    let next = head_of_line(&profile.database, &device, |_| false)
+        .unwrap()
+        .copy
+        .unwrap();
+    assert_eq!((next.blob(), next.state()), ([7].as_slice(), None));
+}
+
+#[test]
+fn a_resealed_copy_awaits_with_the_state_of_its_new_seal_and_two_waits_after_its_text() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let all = settings(|_| {});
+    let wait = all.reseal_wait().as_secs();
+    awaiting_first(&profile.database, &all, &device, id(1, 0), NOW, 7);
+    let state = new_state();
+    let again = QueuedCopy::new(
+        id(1, 0),
+        NOW,
+        route(3),
+        Attempt::Reseal { history_index: 7 },
+        SealedBlob { bytes: &[7], state },
+    )
+    .unwrap();
+
+    profile
+        .database
+        .transaction(|transaction| reseal_in(transaction, &all, &device, &again))
+        .unwrap();
+    take(&profile.database, &all, &device, &id(1, 0), NOW + wait - 1);
+
+    let taken = awaiting_record(&profile.database, &device, &id(1, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.state(), state);
+    assert_eq!(
+        (taken.wait().sent_at, taken.wait().due_at),
+        (NOW + wait - 1, NOW + 2 * wait)
+    );
 }
 
 #[test]
@@ -524,7 +626,14 @@ fn a_copy_on_the_next_route_is_admitted_while_the_queue_is_full() {
     profile
         .database
         .transaction(|transaction| {
-            reroute_in(transaction, &small, &device, &id(1, 0), route(3), vec![7])
+            reroute_in(
+                transaction,
+                &small,
+                &device,
+                &id(1, 0),
+                route(3),
+                SealedBlob::for_tests(&[7]),
+            )
         })
         .unwrap();
 
@@ -550,7 +659,14 @@ fn a_failed_transaction_leaves_the_old_copy_live() {
     let before = profile.database.names_with_prefix("outbox.q.v1.").unwrap();
 
     let result = profile.database.transaction(|transaction| {
-        reroute_in(transaction, &all, &device, &id(1, 0), route(3), vec![7])?;
+        reroute_in(
+            transaction,
+            &all,
+            &device,
+            &id(1, 0),
+            route(3),
+            SealedBlob::for_tests(&[7]),
+        )?;
         Err::<(), _>(StoreError::StorageMissingOrPresent)
     });
 
@@ -577,7 +693,14 @@ fn only_a_queued_copy_goes_on_to_a_next_route() {
     awaiting_first(&profile.database, &all, &device, id(1, 0), NOW + 5, 7);
     let reroute = |message| {
         profile.database.transaction(|transaction| {
-            reroute_in(transaction, &all, &device, &message, route(3), vec![7])
+            reroute_in(
+                transaction,
+                &all,
+                &device,
+                &message,
+                route(3),
+                SealedBlob::for_tests(&[7]),
+            )
         })
     };
 

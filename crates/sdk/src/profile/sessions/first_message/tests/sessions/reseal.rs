@@ -28,7 +28,7 @@ use pigeon_proto::directory::DirectoryRequest;
 use pigeon_store::{
     error::StoreError,
     history::Direction,
-    outbox::{QueuedCopy, Route, enqueue_in, finish_in},
+    outbox::{QueuedCopy, Route, SealedBlob, enqueue_in, finish_in},
 };
 
 use super::{
@@ -546,7 +546,7 @@ fn queue_text_copy(
                 device,
                 &queue,
                 entry,
-                &[1; 8],
+                SealedBlob::for_tests(&[1; 8]),
                 1_800_000_000,
             ) {
                 Ok(index) => {
@@ -946,7 +946,7 @@ async fn a_copy_whose_history_row_is_missing_is_dropped_and_the_next_one_is_seal
         now,
         Route::Mailbox { network: vec![1] },
         Attempt::First { history_index: 99 },
-        vec![1, 2, 3],
+        SealedBlob::for_tests(&[1, 2, 3]),
     )
     .unwrap();
     alice
@@ -1323,4 +1323,5 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
 mod inbox_first;
 mod queued_again;
 mod request_settle;
+mod sealed_state;
 mod sender_time;

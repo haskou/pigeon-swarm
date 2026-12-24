@@ -13,14 +13,13 @@ use super::{
     command::Command,
     contact_list::Revisions,
     conversations::Order,
-    deletion::{AllowedDeletion, Deletions},
+    deletion::AllowedDeletion,
     delivery::Returned,
-    interrupts::{Interrupts, Recheck},
+    interrupts::Interrupts,
     linking::offers::Offers,
     receivers::{ReceiverIds, Receivers},
 };
 use crate::{
-    closing::Closing,
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, username::UsernameConfig},
@@ -39,6 +38,7 @@ mod paper_check_ops;
 mod password_ops;
 mod receiver_ops;
 mod trust_ops;
+mod unsent_ops;
 mod username_ops;
 
 /// What the owner thread holds while it serves commands. `C` is the connector the messenger holds
@@ -76,25 +76,20 @@ impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// A session over `messenger` and its `profile`, ending when `shutdown` fires or when one of
-    /// `deletions` is allowed. `connector` is the one `messenger` was built with.
+    /// A session over `messenger` and its `profile`, ending when the shutdown of `interrupts` fires
+    /// or when one of its deletions is allowed. `connector` is the one `messenger` was built with.
     pub(super) fn new(
         messenger: &'messenger Messenger<'profile, C>,
         profile: &'profile Profile,
         connector: C,
-        shutdown: Closing,
-        deletions: Deletions<'messenger>,
+        interrupts: Interrupts<'messenger>,
         usernames: UsernameConfig,
     ) -> Self {
         let ids = ReceiverIds::of_a_new_owner();
         let owner = ids.owner();
         Self {
             receivers: Receivers::new(ids),
-            interrupts: Interrupts {
-                recheck: Recheck::stopped(),
-                shutdown,
-                deletions,
-            },
+            interrupts,
             messenger,
             profile,
             connector,
@@ -111,7 +106,9 @@ where
 
     /// Serves `commands` until shutdown is requested, every handle is gone or a deletion of the
     /// profile was allowed, which it returns for the owner thread to run. A command that is still
-    /// queued then never runs: its caller gets `Closed` as its reply drops with it.
+    /// queued then never runs: its caller gets `Closed` as its reply drops with it. A request on an
+    /// unsent text that is in its channel at a shutdown is served before this returns; after an
+    /// allowed deletion it is dropped as a command is, for the profile goes.
     pub(super) async fn run(
         mut self,
         mut commands: mpsc::Receiver<Command>,
@@ -121,14 +118,19 @@ where
             self.execute(command).await;
         }
         drop(commands);
-        self.interrupts.deletions.take_allowed()
+        let allowed = self.interrupts.deletions.take_allowed();
+        if allowed.is_none() {
+            self.interrupts.unsent.serve_the_last().await;
+        }
+        allowed
     }
 
     /// The next command, or `None` at shutdown and once a deletion was allowed. The shutdown comes
-    /// first in the order of the branches and a request to delete the profile before the queue, so
-    /// a queued command never starts once either was seen. What callers left unread comes before
-    /// the next command, so a call that read its answer has said so before its next call runs. With
-    /// nothing to do, the rows that revoked keys of contacts left are swept, one contact at a time.
+    /// first in the order of the branches, then a request on an unsent text, and a request to
+    /// delete the profile comes before the queue, so a queued command never starts once a shutdown
+    /// or such a request was seen. What callers left unread comes before the next command, so a
+    /// call that read its answer has said so before its next call runs. With nothing to do, the
+    /// rows that revoked keys of contacts left are swept, one contact at a time.
     async fn next_command(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -139,6 +141,9 @@ where
                 biased;
                 never = self.interrupts.recheck.advance() => match never {},
                 () = self.interrupts.shutdown.fired() => return None,
+                request = self.interrupts.unsent.asked() => {
+                    self.interrupts.unsent.serve_one(request).await;
+                }
                 request = self.interrupts.deletions.asked() => self.interrupts.decide(request),
                 Some(told) = returned.recv() => self.take_back(told),
                 command = commands.recv() => return command,
@@ -349,6 +354,8 @@ where
                 size,
                 reply,
             } => self.contacts_to_send(cursor, size, reply),
+            Command::UnsentTexts { account, reply } => self.unsent_texts(account, reply),
+            Command::AccountsWithUnsent { reply } => self.accounts_with_unsent(reply),
             Command::ResendQueued {
                 receiver,
                 account,

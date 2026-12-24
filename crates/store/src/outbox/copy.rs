@@ -1,29 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The queued copy and its stored value.
 //!
-//! Format 2, exact, no trailing byte: the format byte, the message id (16), the
+//! Format 3, exact, no trailing byte: the format byte, the message id (16), the
 //! sequence (`u64` big-endian: the place of the copy in the queue of its
 //! address, assigned only by `enqueue_in`), the enqueue time (`u64` big-endian,
 //! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro), then
 //! behind a one-byte length (1 to 255) the network id of a mailbox put or the
 //! custodian node peer id of an intro, the attempt byte (`0x00` control,
 //! `0x01` first, `0x02` re-seal) and the history index (`u64` big-endian, 0
-//! for a control copy), then the blob behind a four-byte length (1 to
-//! `MAX_BLOB_BYTES`). Format 1 has no reader. A value longer than
+//! for a control copy), for a text copy only the base key of the session state
+//! the blob was sealed on (33, canonical), then the blob behind a four-byte
+//! length (1 to `MAX_BLOB_BYTES`). An older format has no reader. A value longer than
 //! `MAX_QUEUED_VALUE_BYTES` is refused before a field is read. The blob is
 //! ciphertext, but it names a contact's device: the type has no `Debug`,
 //! `Display`, `Clone` or serialization. Layout: ADR 0021 section 2.6.2.
 
-use pigeon_core::outbox::{MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId, attempt::Attempt};
+use pigeon_core::outbox::{
+    MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId, attempt::Attempt, state::CopyKind,
+};
 use pigeon_core::record::{RecordReader, RecordWriter, require_canonical};
+use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
 use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
 use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 
+use super::state_key::{SealedBlob, StateBaseKey};
 use crate::error::{OutboxError, StoreError};
 
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
 /// The route byte of a mailbox put.
 pub(super) const ROUTE_MAILBOX: u8 = 0x01;
@@ -59,7 +64,7 @@ impl Route {
 }
 
 /// One sealed copy, ready to be sent: its identity, the time it was queued,
-/// its route, its attempt and the blob.
+/// its route, its attempt, the state a text was sealed on and the blob.
 #[derive(PartialEq, Eq)]
 pub struct QueuedCopy {
     id: MessageId,
@@ -67,12 +72,15 @@ pub struct QueuedCopy {
     enqueued_at: u64,
     route: Route,
     attempt: Attempt,
+    /// The base key of the state the blob was sealed on: a text copy has one, a control copy none.
+    state: Option<StateBaseKey>,
     blob: Vec<u8>,
 }
 
 impl QueuedCopy {
-    /// The copy `blob` of message `id`, queued at `enqueued_at` (unix seconds),
-    /// as `attempt` of its message.
+    /// The copy `sealed` of message `id`, queued at `enqueued_at` (unix seconds),
+    /// as `attempt` of its message. A text copy keeps the state it was sealed on;
+    /// a control copy is never sealed again and keeps none.
     ///
     /// # Errors
     /// [`OutboxError::CopyInvalid`] for an empty blob, a blob above
@@ -84,21 +92,44 @@ impl QueuedCopy {
         enqueued_at: u64,
         route: Route,
         attempt: Attempt,
-        blob: Vec<u8>,
+        sealed: SealedBlob<'_>,
     ) -> Result<Self, StoreError> {
+        let state = match attempt.kind() {
+            CopyKind::Control => None,
+            CopyKind::Message(_) => Some(sealed.state),
+        };
+        Self::of_parts(
+            id,
+            enqueued_at,
+            route,
+            attempt,
+            state,
+            sealed.bytes.to_vec(),
+        )
+        .ok_or_else(|| OutboxError::CopyInvalid.into())
+    }
+
+    /// The copy of these parts, or `None` for a blob or a route that the layout refuses.
+    fn of_parts(
+        id: MessageId,
+        enqueued_at: u64,
+        route: Route,
+        attempt: Attempt,
+        state: Option<StateBaseKey>,
+        blob: Vec<u8>,
+    ) -> Option<Self> {
         let route_fits = match &route {
             Route::Mailbox { network } => (1..=MAX_NETWORK_ID_BYTES).contains(&network.len()),
             Route::Intro { custodian } => (1..=MAX_NODE_PEER_ID_BYTES).contains(&custodian.len()),
         };
-        if !route_fits || blob.is_empty() || blob.len() > MAX_BLOB_BYTES {
-            return Err(OutboxError::CopyInvalid.into());
-        }
-        Ok(Self {
+        let blob_fits = (1..=MAX_BLOB_BYTES).contains(&blob.len());
+        (route_fits && blob_fits).then_some(Self {
             id,
             sequence: 0,
             enqueued_at,
             route,
             attempt,
+            state,
             blob,
         })
     }
@@ -138,6 +169,12 @@ impl QueuedCopy {
         self.attempt
     }
 
+    /// The base key of the session state a text copy was sealed on; `None` for a control copy.
+    #[must_use]
+    pub const fn state(&self) -> Option<StateBaseKey> {
+        self.state
+    }
+
     /// The sealed blob.
     #[must_use]
     pub fn blob(&self) -> &[u8] {
@@ -161,6 +198,9 @@ impl QueuedCopy {
         out.put(bound);
         out.put_u8(self.attempt.as_byte());
         out.put_u64(self.attempt.history_index());
+        if let Some(state) = &self.state {
+            out.put(state.as_bytes());
+        }
         out.put_u32(u32::try_from(self.blob.len()).unwrap_or(u32::MAX));
         out.put(&self.blob);
         out.finish()
@@ -187,11 +227,17 @@ impl QueuedCopy {
         };
         let attempt_byte = reader.u8().ok()?;
         let attempt = Attempt::from_parts(attempt_byte, reader.u64().ok()?)?;
+        let state = match attempt.kind() {
+            CopyKind::Control => None,
+            CopyKind::Message(_) => {
+                Some(StateBaseKey::from_bytes(&reader.array::<BASE_KEY_BYTES>().ok()?).ok()?)
+            }
+        };
         let blob = reader.prefixed_u32().ok()?.to_vec();
         reader.finish().ok()?;
         let copy = Self {
             sequence,
-            ..Self::new(id, enqueued_at, route, attempt, blob).ok()?
+            ..Self::of_parts(id, enqueued_at, route, attempt, state, blob)?
         };
         require_canonical(value, &copy.encode_at(sequence)).ok()?;
         Some(copy)
@@ -202,7 +248,17 @@ impl QueuedCopy {
 // largest value from.
 const _: () = assert!(MAX_NETWORK_ID_BYTES == MAX_NODE_PEER_ID_BYTES);
 const _: () = assert!(
-    1 + MESSAGE_ID_LEN + 8 + 8 + 1 + 1 + MAX_NODE_PEER_ID_BYTES + 1 + 8 + 4 + MAX_BLOB_BYTES
+    1 + MESSAGE_ID_LEN
+        + 8
+        + 8
+        + 1
+        + 1
+        + MAX_NODE_PEER_ID_BYTES
+        + 1
+        + 8
+        + BASE_KEY_BYTES
+        + 4
+        + MAX_BLOB_BYTES
         == MAX_QUEUED_VALUE_BYTES
 );
 

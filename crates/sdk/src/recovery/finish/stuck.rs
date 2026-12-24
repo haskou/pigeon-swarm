@@ -72,7 +72,9 @@ impl RecoveryCandidate {
     /// the profile with the seed of this candidate and reads it; nothing is
     /// signed or sent. The preview does not say the publication is stuck beyond
     /// the window, which only a node's answer shows: it says the profile has a
-    /// publication in progress, which is the state the exit applies to.
+    /// publication in progress, which is the state the exit applies to. Ask
+    /// [`preview_removed_device`](Self::preview_removed_device) first: a key that
+    /// the fetched list revokes needs no exit that signs.
     ///
     /// # Errors
     /// [`RecoveryError::PublicationNotStuck`] when the profile has no publication
@@ -245,8 +247,8 @@ impl RecoveryCandidate {
         Ok(())
     }
 
-    /// The resend of a linked device's profile: the same call the restart of
-    /// the linking tail makes, at the address the record keeps.
+    /// The resend of a linked device's profile, at the address the record keeps.
+    /// This exit is the only caller of that function.
     async fn resend_of_a_linked_device<C: DirectoryConnector>(
         &self,
         connector: &C,

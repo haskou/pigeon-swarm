@@ -10,7 +10,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
 use pigeon_store::{
-    contacts::{self, ContactRecord, RevokedKey},
+    contacts::{self, ContactRecord},
     database::Transaction,
     error::{ContactError, StoreError},
     kept_nodes as stored_kept_nodes,
@@ -138,7 +138,8 @@ impl Profile {
     /// makes: stored together or not at all (ADR 0011 section 2.6, step 6). The
     /// same transaction deletes the session rows of every key `contact` newly
     /// revokes (point 6.5) after `also` wrote, and raises one removed-device
-    /// notice for each unless no contact was stored before.
+    /// notice for each and counts the devices `contact` adds, unless no contact
+    /// was stored before (point 6.6).
     pub(in crate::profile) fn store_contact_with(
         &self,
         account_id: &AccountId,
@@ -167,14 +168,7 @@ impl Profile {
             record: contact.to_record()?,
             contact: contact.clone(),
         };
-        let newly_revoked = revoked_rows::newly_revoked_by_store(read, &stored);
-        self.store_record_with(
-            account_id,
-            read.map(ReadContact::record),
-            &stored.record,
-            &newly_revoked,
-            also,
-        )?;
+        self.store_record_with(account_id, read, &stored, also)?;
         Ok(stored)
     }
 
@@ -188,30 +182,29 @@ impl Profile {
         basis: &ReadContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<(), SdkError> {
-        let newly_revoked = revoked_rows::newly_revoked_by_store(Some(basis), basis);
         self.store_record_with(
             basis.contact.account_id_crypto(),
-            Some(&basis.record),
-            &basis.record,
-            &newly_revoked,
+            Some(basis),
+            basis,
             |writes, _| also(writes),
         )
         .map_err(SdkError::from)
     }
 
-    /// The transaction behind both: the swap of the contact, `also`, the
-    /// deletion of the rows of the keys `record` newly revokes and, when a
-    /// contact was stored before, one notice for each of those keys (those
-    /// `record` does not hold as revoked are counted in the aggregate); the
-    /// wake fires after the commit.
+    /// The transaction behind every write of a contact: the swap of `held` for
+    /// `new`, `also`, the deletion of the rows of the keys `new` newly revokes
+    /// and, when a contact was stored before, one notice for each of those keys
+    /// (those `new` does not hold as revoked are counted in the aggregate) and
+    /// the count of the devices `new` adds; the wake fires after the commit.
     fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
-        expected: Option<&ContactRecord>,
-        record: &ContactRecord,
-        newly_revoked: &[RevokedKey],
+        held: Option<&ReadContact>,
+        new: &ReadContact,
         also: impl FnOnce(&Transaction<'_>, bool) -> Result<(), E>,
     ) -> Result<(), E> {
+        let (expected, record) = (held.map(ReadContact::record), new.record());
+        let newly_revoked = revoked_rows::newly_revoked_by_store(held, new);
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let queue = self.queue_drop();
         let raised = self.database.transaction::<_, E>(|writes| {
@@ -223,14 +216,14 @@ impl Profile {
             also(writes, tombstone_removed)?;
             revoked_rows::delete_rows(writes, account_id, &keys, &queue)?;
             // The notices come from the same diff, in the same transaction:
-            // the revocation and its notice are stored together or not at all
+            // the list and its notices are stored together or not at all
             // (ADR 0011 section 2.6, merge list, point 6.6).
             Ok(contact_device_notices::raise(
                 writes,
                 account_id,
-                expected,
-                record,
-                newly_revoked,
+                held,
+                new,
+                &newly_revoked,
             )?)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.

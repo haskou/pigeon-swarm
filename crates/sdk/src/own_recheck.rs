@@ -11,7 +11,9 @@
 //!
 //! The first check of a network is due when the re-check starts, once in one open of the profile
 //! (`OpenChecks`). Until a check of the network worked in this open, the next one comes a fixed
-//! wait after the last; a message waits for the first check, for a bounded time.
+//! wait after the last. A message, a username command that has something to sign or send, and a
+//! publication of the own profile (for the check of each network) wait for the first check, for a
+//! bounded time.
 //!
 //! The bounds are a validated setting ([`RecheckSettings`]) with a fixed protocol floor of 5
 //! minutes ([`RECHECK_FLOOR`]): a setting below it is refused and a draw outside the bounds is

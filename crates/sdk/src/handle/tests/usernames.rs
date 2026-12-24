@@ -26,7 +26,9 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{Home, PASSWORD, network, no_deletions, roles, runtime, start, start_with, within},
+    fixture::{
+        Home, PASSWORD, network, no_deletions, no_unsent, roles, runtime, start, start_with, within,
+    },
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
@@ -35,8 +37,8 @@ use crate::{
     closing::Closing,
     error::SdkError,
     handle::{
-        Handle, HandleError, HandleLimits, UsernameStatus, lifecycle::lifecycle, session::Session,
-        shared::SharedConnector,
+        Handle, HandleError, HandleLimits, UsernameStatus, interrupts::Interrupts,
+        lifecycle::lifecycle, session::Session, shared::SharedConnector,
     },
     identifiers::AccountId,
     new_device_draft::ProfileEnvironment,
@@ -489,8 +491,7 @@ async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
             &messenger,
             &profile,
             connector,
-            shutdown,
-            no_deletions(&profile),
+            Interrupts::new(shutdown, no_deletions(&profile), no_unsent(&profile)),
             UsernameConfig::standard().unwrap(),
         );
 
@@ -850,6 +851,24 @@ async fn a_removed_device_renews_nothing_and_dials_no_node() {
         assert!(
             matches!(renewed, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
             "{renewed:?}"
+        );
+        assert_eq!(Script::count(&scene.script.directory_connects), 0);
+    }))
+    .await;
+}
+
+/// The answer of a node to a command that the removal stopped is unknown, so the store alone would
+/// say less than the truth.
+#[tokio::test]
+async fn the_status_of_a_username_on_a_removed_device_says_that_it_was_removed() {
+    Box::pin(within(async {
+        let scene = LinkScene::of(Device::Removed, std::time::Duration::ZERO).await;
+
+        let status = within(scene.handle.username_status(&network(b"public"))).await;
+
+        assert!(
+            matches!(status, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
+            "{status:?}"
         );
         assert_eq!(Script::count(&scene.script.directory_connects), 0);
     }))

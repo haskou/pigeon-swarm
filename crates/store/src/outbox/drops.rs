@@ -10,7 +10,9 @@
 //! ciphertext of a revoked device is not kept at rest, and a full outbox never blocks a drop. A
 //! drop ends its whole range in one state, by its reason; the drop of a removed device takes no
 //! reason and ends each copy as what this device knows of it. A history that was deleted drops the
-//! copies that carry a text of it and keeps the control copies, which hold none.
+//! copies that carry a text of it and keeps the control copies, which hold none; it also deletes
+//! the unsent texts of the account, which are no copies and leave no finished record. No other drop
+//! touches an unsent text.
 
 use pigeon_core::outbox::{
     MessageId,
@@ -287,7 +289,8 @@ pub fn expire_account_in(
 
 /// Drops every copy of `account` that carries a text of its history, at `now`, as
 /// `Dropped(HistoryGone)`: a pending text, a queued text copy (first seal or re-seal) and every
-/// copy awaiting its acknowledgement. A control copy holds no text and stays. Run by the
+/// copy awaiting its acknowledgement. A control copy holds no text and stays. The unsent texts of
+/// the account are deleted by their range, whatever their rows hold, with no record. Run by the
 /// deletion of the conversation in its own transaction, so a history index that restarts at 0 is
 /// never read under a live copy of another message.
 ///
@@ -352,6 +355,8 @@ pub fn drop_history_gone_in(
             )?;
         }
     }
+    let unsent = NameRange::unsent_account(account);
+    transaction.delete_name_range(&unsent.first, &unsent.end)?;
     prune_over_cap(transaction, settings, now)?;
     Ok(())
 }

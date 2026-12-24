@@ -23,7 +23,7 @@ const CONTACTS_VARIABLE: &str = "OPEN_COST_CONTACTS";
 const MORE_CONTACTS: usize = 64;
 
 /// The first account number of the accepted contacts, above every number of a request.
-const CONTACT_ACCOUNT_BASE: u32 = 1 << 16;
+pub(super) const CONTACT_ACCOUNT_BASE: u32 = 1 << 16;
 
 /// How many accepted contacts at the largest record a fill holds.
 pub(super) fn accepted_contacts_in_fill() -> usize {
@@ -83,8 +83,9 @@ fn timed_rows(rows: usize, read: impl Fn() -> usize) -> Duration {
 
 /// The removed devices that the line about `account` counts.
 fn removed_of(database: &Database, account: &AccountId) -> usize {
-    let line = contact_device_notices::removed_devices(database, account).unwrap();
-    line.map_or(0, |line| usize::try_from(line.count()).unwrap())
+    let lines = contact_device_notices::device_changes(database, account).unwrap();
+    let removed = lines.removed;
+    removed.map_or(0, |line| usize::try_from(line.count()).unwrap())
 }
 
 /// The reads of the sweep of revoked keys: the contact of every account that holds a session, its
@@ -258,6 +259,12 @@ fn the_fill_reads_back_every_row() {
             MAX_REVOKED_KEYS + 1,
             "each revoked key and the one that no notice names"
         );
+    }
+    for name in database
+        .names_with_prefix("contact.device_notices.v1.")
+        .unwrap()
+    {
+        assert_eq!(value_len(database, &name), 44_061, "the largest record");
     }
     assert_eq!(read_as_the_sweep(database), 5);
 }

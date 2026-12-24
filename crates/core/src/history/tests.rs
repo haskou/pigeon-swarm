@@ -98,9 +98,9 @@ fn a_range_error_is_reported_before_the_relation_and_the_profile_before_the_conv
 #[test]
 fn the_overhead_is_1024_and_a_row_is_charged_its_value_plus_it() {
     assert_eq!(ROW_OVERHEAD, 1024);
-    // A one-byte text is a 11-byte value (10 header bytes), the largest text a 258 001-byte one.
-    assert_eq!(row_charge(11), 1_035);
-    assert_eq!(row_charge(258_001), 259_025);
+    // A one-byte text is a 27-byte value (26 header bytes), the longest text a 60 026-byte one.
+    assert_eq!(row_charge(27), 1_051);
+    assert_eq!(row_charge(60_026), 61_050);
     assert_eq!(row_charge(u64::MAX), u64::MAX);
 }
 
@@ -237,6 +237,6 @@ fn the_pointer_of_a_sent_row_is_43_bytes_and_17_for_each_device_and_a_row_of_its
 #[test]
 fn a_sent_row_adds_its_value_and_its_pointer_and_a_received_row_only_its_value() {
     assert_eq!(sent_row_bytes(100, 2), 100 + pointer_charge(2));
-    assert_eq!(sent_row_bytes(258_017, 127), 261_243);
+    assert_eq!(sent_row_bytes(60_026, 127), 63_252);
     assert_eq!(sent_row_bytes(u64::MAX, 1), u64::MAX);
 }

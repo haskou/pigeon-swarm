@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cost of opening a profile whose capped families are all full (ADR 0028 section 2.10,
-//! "Cost of the whole open"): the chat history, the outbox (queued, pending, awaiting and
+//! "Cost of the whole open"): the chat history, the outbox (unsent, queued, pending, awaiting and
 //! finished records), the seen message ids with their counters, total, watermarks and floor,
 //! the message requests of strangers with their texts and the one accepted account that holds the
 //! most seen base keys, and accepted contacts at the largest record, one for each row of a conversation page
@@ -13,9 +13,15 @@
 //! pages of the history (`states_of_rows`) and of the conversation list in the shapes of
 //! `page_shapes`: rows that list queued copies, whose state is in their names, and rows that list
 //! 127 copies each that a node took, whose state is in a record of each. Printed, never asserted
-//! (a wall clock is not a test oracle). Each test fills for about 40 minutes, so it runs by hand
-//! with the profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the
-//! command is in ADR 0028 section 2.10. The asserts are on what the fill built.
+//! (a wall clock is not a test oracle). A fill takes about 40 minutes, so it runs by hand with the
+//! profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the command is in
+//! ADR 0028 section 2.10. The asserts are on what the fill built.
+//!
+//! The fill and the measurement of a full profile are two tests: `fill_a_profile_to_*` keeps the
+//! filled profile in the folder that `OPEN_COST_KEPT` names, and `measure_the_open_of_*` measures a
+//! copy of it in a few minutes, as often as wanted. The keys of a kept profile are random and lie
+//! beside it, wrapped under a password that is in this file: the profile holds only made-up rows, and
+//! the folder is deleted after the figures were read.
 //!
 //! The fill of the two full-profile rows holds the own account at its maximum too (`own_reads.rs`):
 //! the observed set of 1 024 keys with its anchor, the own-device notices (ADR 0027 section 2.4)
@@ -29,9 +35,13 @@ mod contact_reads;
 mod own_reads;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use self::contact_reads::{accepted_contacts_in_fill, fill_accepted_contacts, print_contact_reads};
+use self::contact_reads::{
+    CONTACT_ACCOUNT_BASE, accepted_contacts_in_fill, fill_accepted_contacts, print_contact_reads,
+};
 use self::own_reads::{fill_own_account, print_own_reads};
 use crate::own_records::own_device_notices::planted::{Planted, Subject, record as planted_record};
 use pigeon_core::base_key_list::{
@@ -60,10 +70,17 @@ use pigeon_crypto::identity_records::device_list::observation::{
     transition::ObservedTransition,
 };
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
+use pigeon_crypto::kdf::RamPolicy;
+use pigeon_crypto::kdf::cost::test_cost;
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::local_protection::{WrappedRootKey, unlock_password_only_for_tests};
 use pigeon_crypto::mothers;
+use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
 use pigeon_crypto::session::seen_base_key::SeenBaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
+use pigeon_platform::key_files::create_new_private;
 use pigeon_proto::identity_records::{
     DEVICE_AUTH_PUBLIC_KEY_BYTES, Extension, IdentityDoc, IdentityRecordFields as _,
     MAX_CAPABILITIES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_EXTENSION_BYTES, MAX_EXTENSIONS,
@@ -78,12 +95,14 @@ use pigeon_store::contacts::{
 use pigeon_store::database::{Database, Transaction};
 use pigeon_store::error::{HistoryError, SessionError, StoreError};
 use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS};
+use pigeon_store::key_files::KeyFile;
 use pigeon_store::message_requests::{
-    self, ArrivedText, REQUEST_PAGE_ROWS, RequestHead, keep_text_in, write_head_in,
+    self, ArrivedText, DeleteAllError, DeletedRequests, REQUEST_PAGE_ROWS, RequestHead,
+    keep_text_in, write_head_in,
 };
 use pigeon_store::outbox::{
-    PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
-    states_of_copies,
+    NewUnsentText, PendingCopy, QueuedCopy, Route, SealedBlob, check_room, enqueue_in, finish_in,
+    keep_pending_in, states_of_copies, store_unsent_in,
 };
 use pigeon_store::own_device_notices::{self, ChangeId, StoredNotice};
 use pigeon_store::seen_base_keys::{BaseKeyEntry, ENTRY_LEN, insert_listed_in, read_list_in};
@@ -92,7 +111,9 @@ use pigeon_store::sessions::{SessionRows, account_bytes_in};
 use pigeon_store::{contact_device_notices, contacts, correspondents};
 
 use crate::history::support::{account_number, seed_bytes, store_real_contact};
-use crate::shared::{Holding, Profile, remote_device};
+use crate::shared::{
+    Holding, Profile, new_database, real_key_file, remote_device, reopen, with_environment,
+};
 
 /// How many times the profile is reopened; the median of the opens is the figure.
 const REOPENS: usize = 5;
@@ -150,6 +171,12 @@ fn id_of(number: u64) -> MessageId {
 
 fn count(database: &Database, prefix: &str) -> usize {
     database.names_with_prefix(prefix).unwrap().len()
+}
+
+/// The bytes of the stored values whose name begins with `prefix`.
+fn stored_bytes(database: &Database, prefix: &str) -> usize {
+    let names = database.names_with_prefix(prefix).unwrap();
+    names.iter().map(|name| value_len(database, name)).sum()
 }
 
 fn settings_with(change: impl FnOnce(&mut OutboxValues)) -> OutboxSettings {
@@ -334,6 +361,8 @@ fn fill_seen(database: &Database) {
 /// per-device and per-account cap fills evenly.
 struct Outbox {
     settings: OutboxSettings,
+    /// The accounts of `devices`.
+    accounts: Vec<AccountId>,
     devices: Vec<SessionRecordAddress>,
     next_id: u64,
     turn: usize,
@@ -349,13 +378,16 @@ struct Outbox {
 }
 
 impl Outbox {
-    /// The writers for `settings`, whose message ids start at `first_id`.
-    fn new(settings: OutboxSettings, first_id: u64) -> Self {
-        let key = mothers::device_auth_public_key();
+    /// The writers for `settings` over devices that all hold `key`, whose message ids start at
+    /// `first_id`.
+    fn new(settings: OutboxSettings, key: DeviceAuthPublicKey, first_id: u64) -> Self {
         let address = |account: u32, device: u8| {
             let seed = seed_bytes(b'o', account);
             SessionRecordAddress::of(&remote_device(&seed, device, key)).unwrap()
         };
+        let accounts = (0..OUTBOX_ACCOUNTS)
+            .map(|account| *remote_device(&seed_bytes(b'o', account), 1, key).account_id())
+            .collect();
         let devices = (0..OUTBOX_ACCOUNTS)
             .flat_map(|account| (1..=DEVICES_PER_ACCOUNT).map(move |device| (account, device)))
             .map(|(account, device)| address(account, device))
@@ -365,6 +397,7 @@ impl Outbox {
             .collect();
         Self {
             settings,
+            accounts,
             devices,
             next_id: first_id,
             turn: 0,
@@ -395,7 +428,7 @@ impl Outbox {
                 network: vec![1; network_bytes],
             },
             Attempt::Control,
-            vec![0x5A; blob_bytes],
+            SealedBlob::for_tests(&vec![0x5A; blob_bytes]),
         )
         .unwrap()
     }
@@ -410,7 +443,7 @@ impl Outbox {
             Attempt::First {
                 history_index: self.next_id,
             },
-            vec![1, 2, 3],
+            SealedBlob::for_tests(&[1, 2, 3]),
         )
         .unwrap()
     }
@@ -530,11 +563,37 @@ impl Outbox {
         );
     }
 
-    /// Fills the queued and pending rows: large copies up to the byte cap, small copies and
-    /// pending texts up to the count cap, less the slot kept for a send.
-    fn fill_queue(&mut self, database: &Database) {
-        let rows = self.settings.total() as usize - 1;
-        let bytes = usize::try_from(self.settings.bytes()).unwrap();
+    /// Fills the unsent texts to the half of the total and of the byte cap that they may take:
+    /// texts of the largest size up to the bytes, one-byte texts up to the count. Returns the
+    /// bytes they store.
+    fn fill_unsent(&mut self, database: &Database) -> usize {
+        let rows = self.settings.unsent_total() as usize;
+        let bytes = usize::try_from(self.settings.unsent_bytes()).unwrap();
+        let large =
+            (bytes - SMALL_ROW_ALLOWANCE_BYTES * rows) / (MAX_NETWORK_ID_BYTES + MAX_TEXT_BYTES);
+        let (longest, network) = (vec![b'a'; MAX_TEXT_BYTES], vec![1; MAX_NETWORK_ID_BYTES]);
+        let mut stored = 0;
+        self.batches(database, rows, |outbox, transaction| {
+            let account = outbox.accounts[stored % outbox.accounts.len()];
+            let new = NewUnsentText {
+                id: RowId::from_bytes(*outbox.next_id().as_bytes()),
+                time_ms: NOW * 1_000,
+                network: if stored < large { &network } else { &[1] },
+                text: if stored < large { &longest } else { b"a" },
+            };
+            store_unsent_in(transaction, &outbox.settings, &account, &new, None).unwrap();
+            stored += 1;
+        });
+        assert_eq!(count(database, "outbox.u.v1."), rows);
+        stored_bytes(database, "outbox.u.v1.")
+    }
+
+    /// Fills the queued and pending rows in the room that the unsent texts of `unsent_bytes` bytes
+    /// leave: large copies up to the byte cap, small copies and pending texts up to the count cap,
+    /// less the slot kept for a send.
+    fn fill_queue(&mut self, database: &Database, unsent_bytes: usize) {
+        let rows = (self.settings.total() - self.settings.unsent_total()) as usize - 1;
+        let bytes = usize::try_from(self.settings.bytes()).unwrap() - unsent_bytes;
         let large = (bytes - SMALL_ROW_ALLOWANCE_BYTES * rows - 1024)
             / (MAX_QUEUED_VALUE_BYTES - SMALL_ROW_ALLOWANCE_BYTES);
         let pending = (rows - large) / 4;
@@ -599,7 +658,9 @@ impl Outbox {
         println!("outbox: wide sends filled at {:?}", started.elapsed());
         self.fill_awaiting(database);
         println!("outbox: awaiting records filled at {:?}", started.elapsed());
-        self.fill_queue(database);
+        let unsent_bytes = self.fill_unsent(database);
+        println!("outbox: unsent texts filled at {:?}", started.elapsed());
+        self.fill_queue(database, unsent_bytes);
         println!(
             "outbox: queued and pending rows filled at {:?}",
             started.elapsed()
@@ -681,6 +742,7 @@ fn timed_opens(profile: &mut Profile) -> Vec<Duration> {
 fn rows_of_families(database: &Database) -> String {
     [
         ("history", "history.v1."),
+        ("unsent", "outbox.u.v1."),
         ("queued", "outbox.q.v1."),
         ("pending", "outbox.p.v1."),
         ("awaiting", "outbox.s.v1."),
@@ -1288,8 +1350,8 @@ fn contact_revoking(stranger: &Stranger, revoked: Vec<ReloadPair>) -> ContactRec
 }
 
 /// Raises the notices of a contact at their maximum: one for each of `MAX_REVOKED_KEYS` revoked
-/// keys, then one more revoked key whose arrival folds the oldest into the aggregate, so the
-/// record holds `MAX_REVOKED_KEYS` device notices and the aggregate.
+/// keys, then one more revoked key whose arrival folds the oldest into the aggregate, with an added
+/// device, so the record holds `MAX_REVOKED_KEYS` device notices and both aggregates.
 fn raise_worst_notices(
     transaction: &Transaction<'_>,
     stranger: &Stranger,
@@ -1297,10 +1359,10 @@ fn raise_worst_notices(
 ) -> Result<(), StoreError> {
     let first = keys.pairs(0..MAX_REVOKED_KEYS);
     let record = contact_revoking(stranger, first.clone());
-    contact_device_notices::raise_in(transaction, &stranger.id, &record, &first, NOW)?;
+    contact_device_notices::raise_in(transaction, &stranger.id, &record, &first, 0, NOW)?;
     let last = keys.pairs(MAX_REVOKED_KEYS..MAX_REVOKED_KEYS + 1);
     let shifted = contact_revoking(stranger, keys.pairs(1..MAX_REVOKED_KEYS + 1));
-    contact_device_notices::raise_in(transaction, &stranger.id, &shifted, &last, NOW)?;
+    contact_device_notices::raise_in(transaction, &stranger.id, &shifted, &last, 1, NOW)?;
     Ok(())
 }
 
@@ -1472,43 +1534,213 @@ fn print_predictions(per_request_ms: f64) {
     println!("measure from candidate {start}; every larger candidate is skipped");
 }
 
-/// A profile with the history and the seen message ids full, the message requests
-/// (`requests_in_fill`) and one accepted account at its cap added, and the outbox full to
-/// `settings`; prints the open of the history and the seen ids alone, with the requests, and of
-/// the whole, then the calls and the send.
-fn measure_full_profile(label: &str, settings: OutboxSettings) {
-    let total = Instant::now();
-    let mut profile = Profile::new();
-    fill_history(&profile.database);
-    println!("{label}: history filled at {:?}", total.elapsed());
-    fill_seen(&profile.database);
-    let alone = timed_opens(&mut profile);
-    println!(
-        "{label}: open of the history and the seen ids alone, median {:?}",
-        alone[REOPENS / 2]
-    );
-    let requests = requests_in_fill();
-    let keys = SharedKeys::new();
-    fill_requests(&profile.database, requests, &keys);
-    let [_, (_, longest_text)] = full_request_texts();
-    fill_request_texts(&profile.database, requests, &keys, &longest_text);
-    fill_accepted(&profile.database);
-    let contacts = fill_accepted_contacts(&profile.database, accepted_contacts_in_fill(), &keys);
-    assert_request_rows(&profile.database, requests, contacts.len());
-    let own = fill_own_account(&profile.database);
-    let with_requests = timed_opens(&mut profile);
-    println!(
-        "{label}: open with {requests} worst message requests and their texts, the own account, one accepted account and {} accepted \
-         contacts at the largest record added, median {:?}",
-        contacts.len(),
-        with_requests[REOPENS / 2]
-    );
-    let mut outbox = Outbox::new(settings, 0);
-    outbox.fill(&profile.database);
-    outbox.next_id = 1 << 40;
-    measure(label, &mut profile, &mut outbox, &contacts, &own);
-    print_notice_calls(label, &profile.database);
-    println!("{label}: total {:?}", total.elapsed());
+/// The variable that names the folder of the kept profiles.
+const KEPT_VARIABLE: &str = "OPEN_COST_KEPT";
+
+/// The password of the kept root keys: it protects made-up rows only.
+const KEPT_PASSWORD: &str = "open cost test password";
+
+/// The files of a kept profile: the database, its two wrapped keys, the key of the devices of the
+/// outbox, and the numbers of the message ids that the measurement asks for, one list in a line.
+const KEPT_DATABASE: &str = "profile.db";
+const KEPT_ROOT_KEY: &str = "root-key";
+const KEPT_DATABASE_KEY: &str = "database-key";
+const KEPT_DEVICE_KEY: &str = "device-key";
+const KEPT_IDS: &str = "ids";
+
+/// The first message id of the calls that are measured, above every id of a fill.
+const FIRST_MEASURED_ID: u64 = 1 << 40;
+
+/// One of the full profiles: how its figures are named, the folder it is kept in, and the caps it
+/// is filled to.
+struct FullProfile {
+    label: &'static str,
+    folder: &'static str,
+    settings: OutboxSettings,
+}
+
+impl FullProfile {
+    fn at_the_default_caps() -> Self {
+        Self {
+            label: "default caps",
+            folder: "default",
+            settings: OutboxSettings::default(),
+        }
+    }
+
+    fn at_the_range_maximum() -> Self {
+        Self {
+            label: "range maximum of every outbox cap",
+            folder: "range-maximum",
+            settings: range_maxima(),
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        let kept = std::env::var_os(KEPT_VARIABLE).expect("OPEN_COST_KEPT names a folder");
+        Path::new(&kept).join(self.folder)
+    }
+
+    /// Fills a profile with the history and the seen message ids, the message requests
+    /// (`requests_in_fill`), one accepted account at its cap, the accepted contacts, the own account
+    /// and the outbox full to the settings, and keeps it. Prints the open of the history and the
+    /// seen ids alone, and with the requests and the accounts.
+    fn fill(&self) {
+        let Self {
+            label, settings, ..
+        } = self;
+        // The folder comes first: one that is there already ends the test before the long fill.
+        pigeon_test_support::files::create_dir(self.folder()).unwrap();
+        let total = Instant::now();
+        let (root_key, database_key, key_file) = real_key_file(KEPT_PASSWORD, test_cost::policy());
+        let directory = tempfile::tempdir().unwrap();
+        let (path, database) = new_database(&directory, &database_key);
+        let mut profile = Profile {
+            _directory: directory,
+            path,
+            root_key,
+            wrapped: key_file.database_key.clone(),
+            database,
+        };
+        fill_history(&profile.database);
+        println!("{label}: history filled at {:?}", total.elapsed());
+        fill_seen(&profile.database);
+        let alone = timed_opens(&mut profile);
+        println!(
+            "{label}: open of the history and the seen ids alone, median {:?}",
+            alone[REOPENS / 2]
+        );
+        let requests = requests_in_fill();
+        let keys = SharedKeys::new();
+        fill_requests(&profile.database, requests, &keys);
+        let [_, (_, most_bytes)] = full_request_texts();
+        fill_request_texts(&profile.database, requests, &keys, &most_bytes);
+        fill_accepted(&profile.database);
+        let contacts =
+            fill_accepted_contacts(&profile.database, accepted_contacts_in_fill(), &keys);
+        assert_eq!(contacts, accounts_of_accepted_contacts());
+        assert_request_rows(&profile.database, requests, contacts.len());
+        let own = fill_own_account(&profile.database);
+        assert_eq!(own, OwnAccount::new().account_id());
+        let with_requests = timed_opens(&mut profile);
+        println!(
+            "{label}: open with {requests} worst message requests and their texts, the own account, one accepted account and {} accepted \
+             contacts at the largest record added, median {:?}",
+            contacts.len(),
+            with_requests[REOPENS / 2]
+        );
+        let device_key = mothers::device_auth_public_key();
+        let mut outbox = Outbox::new(*settings, device_key, 0);
+        outbox.fill(&profile.database);
+        self.keep(profile, &key_file, &device_key, &outbox);
+        println!("{label}: total {:?}", total.elapsed());
+    }
+
+    /// Closes `profile` and writes its files into the folder of this profile.
+    fn keep(
+        &self,
+        profile: Profile,
+        keys: &KeyFile,
+        device_key: &DeviceAuthPublicKey,
+        outbox: &Outbox,
+    ) {
+        let Profile {
+            _directory,
+            path,
+            database,
+            ..
+        } = profile;
+        drop(database);
+        let lists = [&outbox.large_ids, &outbox.wide_ids]
+            .into_iter()
+            .chain(&outbox.awaiting_ids);
+        let ids: Vec<String> = lists.map(|ids| line_of(ids)).collect();
+        for (name, bytes) in [
+            (KEPT_DATABASE, std::fs::read(path).unwrap()),
+            (KEPT_ROOT_KEY, keys.root_key.to_bytes()),
+            (KEPT_DATABASE_KEY, keys.database_key.to_bytes().to_vec()),
+            (KEPT_DEVICE_KEY, device_key.serialize().to_vec()),
+            (KEPT_IDS, ids.join("\n").into_bytes()),
+        ] {
+            write_new(&self.folder().join(name), &bytes);
+        }
+    }
+
+    /// A copy of the kept profile and the writers of its outbox. The measurement writes into the
+    /// copy, so the kept one stays as it was filled.
+    fn copy_of_the_kept(&self) -> (Profile, Outbox) {
+        let read = |name: &str| std::fs::read(self.folder().join(name)).unwrap();
+        let root = read(KEPT_ROOT_KEY);
+        let root = WrappedRootKey::from_bytes_with_cost(&root, test_cost::policy()).unwrap();
+        let password = Password::for_unlock(KEPT_PASSWORD).unwrap();
+        let (root_key, _) = with_environment(|environment| {
+            unlock_password_only_for_tests(&root, &password, RamPolicy::Checked, environment)
+                .unwrap()
+        })
+        .into_parts(&KeyProtectionCharter::mint());
+        let wrapped = WrappedDatabaseKey::from_bytes(&read(KEPT_DATABASE_KEY)).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(KEPT_DATABASE);
+        write_new(&path, &read(KEPT_DATABASE));
+        let database = reopen(&path, &root_key, &wrapped);
+        let profile = Profile {
+            _directory: directory,
+            path,
+            root_key,
+            wrapped,
+            database,
+        };
+        let device_key = DeviceAuthPublicKey::from_serialized(&read(KEPT_DEVICE_KEY)).unwrap();
+        let mut outbox = Outbox::new(self.settings, device_key, FIRST_MEASURED_ID);
+        let ids = String::from_utf8(read(KEPT_IDS)).unwrap();
+        let mut lists = ids.split('\n').map(ids_of);
+        outbox.large_ids = lists.next().unwrap();
+        outbox.wide_ids = lists.next().unwrap();
+        outbox.awaiting_ids = lists.collect();
+        assert_eq!(outbox.awaiting_ids.len(), outbox.accounts.len());
+        (profile, outbox)
+    }
+
+    /// Prints the open of the kept profile, then the calls and the send.
+    fn measure(&self) {
+        let (mut profile, mut outbox) = self.copy_of_the_kept();
+        let contacts = accounts_of_accepted_contacts();
+        let own = OwnAccount::new().account_id();
+        measure(self.label, &mut profile, &mut outbox, &contacts, &own);
+        print_notice_calls(self.label, &profile.database);
+    }
+}
+
+/// The accounts of the accepted contacts of a fill, which follow from their numbers.
+fn accounts_of_accepted_contacts() -> Vec<AccountId> {
+    let key = mothers::device_auth_public_key();
+    (CONTACT_ACCOUNT_BASE..)
+        .take(accepted_contacts_in_fill())
+        .map(|number| *remote_device(&seed_bytes(REQUEST_SEED_PREFIX, number), 1, key).account_id())
+        .collect()
+}
+
+/// The numbers of `ids`, the inverse of [`ids_of`].
+fn line_of(ids: &[MessageId]) -> String {
+    let number = |id: &MessageId| {
+        let (number, _) = id.as_bytes().split_first_chunk().unwrap();
+        u64::from_be_bytes(*number).to_string()
+    };
+    ids.iter().map(number).collect::<Vec<_>>().join(" ")
+}
+
+/// The message ids whose numbers are in `line`.
+fn ids_of(line: &str) -> Vec<MessageId> {
+    line.split_ascii_whitespace()
+        .map(|number| id_of(number.parse().unwrap()))
+        .collect()
+}
+
+/// Writes `bytes` to a file at `path` that is not there yet.
+fn write_new(path: &Path, bytes: &[u8]) {
+    create_new_private(path)
+        .and_then(|file| file.into_file().write_all(bytes))
+        .unwrap();
 }
 
 /// The bytes of the value of record `name`.
@@ -1550,10 +1782,12 @@ fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() 
 /// The bytes one worst message request stores in record names and values (`W`, ADR 0028 section
 /// 2.10, "Values"), and the bytes of the stored list of an account at `ACCOUNT_BASE_KEY_CAP`
 /// (`2 + 254 x 41`). The open cost of the message requests and of the accepted account was
-/// measured at these figures: a red test below means a codec maximum (the contact record, the
-/// signed record, `SESSION_BYTES_BOUND`, the device notices) changed, so measure the open cost
-/// again with the ignored tests and update the ADR before changing the figure here.
-const WORST_REQUEST_BYTES: usize = 473_267;
+/// measured at these figures, but for the 13 bytes of the count of added devices in each request,
+/// which that measurement did not hold (under 0.01 % of a request). A red test below means a codec
+/// maximum (the contact record, the signed record, `SESSION_BYTES_BOUND`, the device notices)
+/// changed, so measure the open cost again with the ignored tests and update the ADR before
+/// changing the figure here.
+const WORST_REQUEST_BYTES: usize = 473_280;
 const FULL_LIST_BYTES: usize = 10_416;
 
 /// The bytes of the names and the bytes of the values of the rows `names` of `database`.
@@ -1592,15 +1826,27 @@ fn one_worst_request_and_one_full_list_store_the_bytes_the_open_cost_was_measure
 }
 
 #[test]
+#[ignore = "fill of about 40 minutes for the measurement of the open time, run by hand in the release profile"]
+fn fill_a_profile_to_the_default_caps() {
+    FullProfile::at_the_default_caps().fill();
+}
+
+#[test]
+#[ignore = "fill of about 40 minutes for the measurement of the open time, run by hand in the release profile"]
+fn fill_a_profile_to_the_range_maximum_of_every_cap() {
+    FullProfile::at_the_range_maximum().fill();
+}
+
+#[test]
 #[ignore = "measurement of the open time of a full profile, run by hand in the release profile"]
 fn measure_the_open_of_a_full_profile_at_the_default_caps() {
-    measure_full_profile("default caps", OutboxSettings::default());
+    FullProfile::at_the_default_caps().measure();
 }
 
 #[test]
 #[ignore = "measurement of the open time of a full profile, run by hand in the release profile"]
 fn measure_the_open_of_a_full_profile_at_the_range_maximum_of_every_cap() {
-    measure_full_profile("range maximum of every outbox cap", range_maxima());
+    FullProfile::at_the_range_maximum().measure();
 }
 
 #[test]
@@ -1645,13 +1891,19 @@ fn measure_the_open_cost_of_a_message_request_and_of_an_accepted_account() {
 const TEXT_CHARGE_BYTES: u64 = 42 + 1024;
 
 /// The two shapes of the texts that fill one request to `REQUEST_TEXT_BYTES`: the most rows, each
-/// a text of one byte, and the most bytes, one text.
+/// a text of one byte, and the most bytes, the longest text and one that takes what is left.
 fn full_request_texts() -> [(&'static str, Vec<Vec<u8>>); 2] {
     let rows = usize::try_from(REQUEST_TEXT_BYTES / (TEXT_CHARGE_BYTES + 1)).unwrap();
-    let longest = usize::try_from(REQUEST_TEXT_BYTES - TEXT_CHARGE_BYTES).unwrap();
+    let bytes = usize::try_from(REQUEST_TEXT_BYTES - 2 * TEXT_CHARGE_BYTES).unwrap();
     [
         ("the shortest texts", vec![vec![b'x'; 1]; rows]),
-        ("one longest text", vec![vec![b'x'; longest]]),
+        (
+            "the most bytes",
+            vec![
+                vec![b'x'; MAX_TEXT_BYTES],
+                vec![b'x'; bytes - MAX_TEXT_BYTES],
+            ],
+        ),
     ]
 }
 
@@ -1686,7 +1938,7 @@ fn each_shape_of_the_request_texts_fills_a_request_to_its_bound() {
     let keys = SharedKeys::new();
     for ((shape, texts), (rows, value_bytes)) in full_request_texts()
         .iter()
-        .zip([(61, 61 * 43), (1, 64_512)])
+        .zip([(61, 61 * 43), (2, 63_488)])
     {
         let profile = Profile::new();
         fill_requests(&profile.database, 1, &keys);
@@ -1703,7 +1955,7 @@ fn each_shape_of_the_request_texts_fills_a_request_to_its_bound() {
 }
 
 /// The open of the profile with `REQUEST_CAP` worst requests, without and with their texts at the
-/// bound, in both shapes: the longest text costs the open more, so the full fill holds that one.
+/// bound, in both shapes: the most bytes cost the open more, so the full fill holds that shape.
 #[test]
 #[ignore = "measurement of the open time of the request texts, run by hand in the release profile"]
 fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
@@ -1725,7 +1977,12 @@ fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
             profile
                 .database
                 .transaction(|transaction| {
-                    message_requests::delete_all_in(transaction, &OutboxSettings::default(), NOW)
+                    message_requests::delete_all_in(
+                        transaction,
+                        &OutboxSettings::default(),
+                        NOW,
+                        || false,
+                    )
                 })
                 .unwrap()
         });
@@ -1734,6 +1991,153 @@ fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
             (REQUEST_CAP, 0)
         );
         println!("request texts, {shape}: delete of the {REQUEST_CAP} requests {elapsed:?}");
+    }
+}
+
+/// The times of one delete of every request: from its start to the end of its transaction, the
+/// longest between two questions whether to stop, and from the last question to that end.
+struct DeleteTimes {
+    whole: Duration,
+    between: Duration,
+    after_last: Duration,
+}
+
+/// Deletes every request of `database`, or stops at question number `stop_at`.
+fn timed_delete_of_all(
+    database: &Database,
+    stop_at: Option<usize>,
+) -> (Result<DeletedRequests, DeleteAllError>, DeleteTimes) {
+    let mut asked = Vec::with_capacity(REQUEST_CAP);
+    let started = Instant::now();
+    let result = database.transaction(|transaction| {
+        message_requests::delete_all_in(transaction, &OutboxSettings::default(), NOW, || {
+            asked.push(started.elapsed());
+            stop_at == Some(asked.len())
+        })
+    });
+    let whole = started.elapsed();
+    let between = asked.windows(2).map(|pair| pair[1].abs_diff(pair[0])).max();
+    let times = DeleteTimes {
+        whole,
+        between: between.unwrap(),
+        after_last: whole.abs_diff(*asked.last().unwrap()),
+    };
+    (result, times)
+}
+
+/// How often each delete of `measure_the_delete_of_all_requests_and_its_rollback` runs.
+const DELETE_RUNS: usize = 3;
+
+/// Prints the delete of every request of `filled` and the rollback of one that stops with a single
+/// request left, `DELETE_RUNS` of each. Every run is on a copy of the file, opened anew.
+fn print_deletes_of_all(label: &str, filled: &Profile) {
+    let (mut runs, mut rollbacks) = (Vec::new(), Vec::new());
+    for _ in 0..DELETE_RUNS {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        pigeon_test_support::files::write(&path, std::fs::read(&filled.path).unwrap()).unwrap();
+        // Synced here, so the commit under test pays for its own pages alone.
+        std::fs::File::open(&path).unwrap().sync_all().unwrap();
+        let open = || reopen(&path, &filled.root_key, &filled.wrapped);
+
+        let (stopped, times) = timed_delete_of_all(&open(), Some(REQUEST_CAP));
+        assert_eq!(stopped, Err(DeleteAllError::Stopped));
+        rollbacks.push(times.after_last);
+
+        let (finished, times) = timed_delete_of_all(&open(), None);
+        let report = finished.unwrap();
+        assert_eq!(
+            (report.removed().len(), report.unreadable()),
+            (REQUEST_CAP, 0)
+        );
+        runs.push(times);
+    }
+    for (what, mut times) in [
+        ("whole call", times_of(&runs, |times| times.whole)),
+        (
+            "longest between two questions",
+            times_of(&runs, |times| times.between),
+        ),
+        (
+            "from the last question to the end of the commit",
+            times_of(&runs, |times| times.after_last),
+        ),
+        ("rollback after all but one request", rollbacks),
+    ] {
+        times.sort();
+        println!(
+            "delete of all, {label}: {what}: median {:?} of {times:?}",
+            times[DELETE_RUNS / 2]
+        );
+    }
+}
+
+fn times_of(runs: &[DeleteTimes], time: impl Fn(&DeleteTimes) -> Duration) -> Vec<Duration> {
+    runs.iter().map(time).collect()
+}
+
+/// The finished records and the owed ids of the third fill of the delete of all requests.
+const DELETE_FILL_ROWS: u32 = 4_096;
+/// The conversations of accepted contacts in that fill.
+const DELETE_FILL_CONVERSATIONS: u32 = 1_000;
+
+/// Adds what makes one removal long whatever its request holds: `DELETE_FILL_ROWS` owed ids of
+/// the first request, as many finished records and `DELETE_FILL_CONVERSATIONS` conversations.
+fn fill_around_the_requests(database: &Database, keys: &SharedKeys) {
+    let owing = Stranger::new(0, keys).id;
+    let owed = (0..DELETE_FILL_ROWS).map(|number| SeenEntry {
+        account: &owing,
+        number,
+        first_seen: NOW,
+        sender_time_ms: NOW * 1_000,
+    });
+    insert_seen_entries(database, owed, 1_000);
+    let rows = usize::try_from(DELETE_FILL_ROWS).unwrap();
+    let device_key = mothers::device_auth_public_key();
+    let mut outbox = Outbox::new(OutboxSettings::default(), device_key, 1 << 32);
+    outbox.batches(database, rows, |outbox, transaction| {
+        let address = outbox.next_device();
+        outbox.queue_and_take(transaction, &address, false);
+    });
+    for number in 0..DELETE_FILL_CONVERSATIONS {
+        let account = store_real_contact(database, number);
+        database
+            .transaction(|transaction| {
+                history::record_sent(
+                    transaction,
+                    &HistorySettings::default(),
+                    &account,
+                    1,
+                    b"a",
+                    &history::SentRow::to_one_device(),
+                )
+            })
+            .unwrap();
+    }
+    assert_eq!(count(database, "seen-message.v1.o."), rows);
+    assert_eq!(count(database, "outbox.t.v1."), rows);
+    assert_eq!(
+        count(database, "history.v1.n."),
+        usize::try_from(DELETE_FILL_CONVERSATIONS).unwrap()
+    );
+}
+
+/// The delete of all requests at the cap, in three fills, and its rollback when the handle closes
+/// (ADR 0028 section 2.9, the table of the close). `TMPDIR` must be on a disk: in memory neither the
+/// sync nor the spill of the journal shows.
+#[test]
+#[ignore = "measurement of the delete of all message requests, run by hand in the release profile"]
+fn measure_the_delete_of_all_requests_and_its_rollback() {
+    let keys = SharedKeys::new();
+    for (shape, texts) in full_request_texts() {
+        let filled = Profile::new();
+        fill_requests(&filled.database, REQUEST_CAP, &keys);
+        fill_request_texts(&filled.database, REQUEST_CAP, &keys, &texts);
+        print_deletes_of_all(shape, &filled);
+        if texts.len() == 1 {
+            fill_around_the_requests(&filled.database, &keys);
+            print_deletes_of_all("one longest text and the other families", &filled);
+        }
     }
 }
 

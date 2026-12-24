@@ -456,7 +456,7 @@ async fn a_list_that_revokes_the_key_during_the_stop_resends_nothing_and_keeps_t
     )
     .await;
 
-    assert!(matches!(outcome, Err(RecoveryError::ListingNotConfirmed)));
+    assert!(matches!(outcome, Err(RecoveryError::DeviceRemoved)));
     assert_eq!(connector.requests_sent(), 0);
     assert!(recovered_path(&scene.directory).exists());
 }

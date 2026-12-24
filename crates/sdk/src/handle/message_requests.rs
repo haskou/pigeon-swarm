@@ -351,7 +351,8 @@ impl Handle {
     /// # Errors
     /// The future gives [`HandleError::Sdk`] when the database fails, and when a request is to be
     /// deleted while the history counter of any other conversation does not read back; no request
-    /// is deleted then.
+    /// is deleted then. [`HandleError::Closed`] when a close came before the last request was
+    /// reached: no request is deleted then either.
     pub fn delete_all_message_requests(
         &self,
     ) -> impl Future<Output = Result<DeletedMessageRequests, HandleError>> + Send + use<> {

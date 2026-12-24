@@ -604,7 +604,7 @@ fn two_contacts_that_share_a_classical_key_each_get_only_their_own_notice() {
 fn planted_record(keys: &[DeviceAuthPublicKey]) -> Vec<u8> {
     let mut sorted: Vec<[u8; 33]> = keys.iter().map(DeviceAuthPublicKey::serialize).collect();
     sorted.sort_unstable();
-    let mut record = vec![0x02];
+    let mut record = vec![0x03];
     record.extend_from_slice(&u16::try_from(keys.len()).unwrap().to_be_bytes());
     for key in sorted {
         record.push(0x01);

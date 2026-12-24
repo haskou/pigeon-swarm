@@ -23,7 +23,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
-  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
+  contact-devices            Show the device changes of a contact that you have not seen, or end one line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -64,7 +64,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
-  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
+  contact-devices            Show the device changes of a contact that you have not seen, or end one line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -112,7 +112,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
-  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
+  contact-devices            Show the device changes of a contact that you have not seen, or end one line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -171,7 +171,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
-  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
+  contact-devices            Show the device changes of a contact that you have not seen, or end one line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -768,10 +768,10 @@ Options:
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
 
       --give-up
-          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window, or whose device was removed from the account, is shown first and removed only with `--accept-data-loss`
 
       --accept-data-loss
-          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
+          Only with `--give-up`: accept that the profile that was shown (its publication is stuck beyond the re-sign window, or its device was removed from the account) is removed with the data it holds. Without it the command prints what would be removed and stops with nothing signed or sent
 
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
@@ -806,9 +806,9 @@ Options:
       --finish
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
       --give-up
-          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window, or whose device was removed from the account, is shown first and removed only with `--accept-data-loss`
       --accept-data-loss
-          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
+          Only with `--give-up`: accept that the profile that was shown (its publication is stuck beyond the re-sign window, or its device was removed from the account) is removed with the data it holds. Without it the command prints what would be removed and stops with nothing signed or sent
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
       --password-only
@@ -856,10 +856,10 @@ Options:
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
 
       --give-up
-          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window, or whose device was removed from the account, is shown first and removed only with `--accept-data-loss`
 
       --accept-data-loss
-          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
+          Only with `--give-up`: accept that the profile that was shown (its publication is stuck beyond the re-sign window, or its device was removed from the account) is removed with the data it holds. Without it the command prints what would be removed and stops with nothing signed or sent
 
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
@@ -1296,9 +1296,9 @@ For more information, try '--help'.
 === pigeon-cli contact-devices --help
 exit: 0
 --- stdout ---
-Show the removed devices of a contact that you have not seen, or end that line.
+Show the device changes of a contact that you have not seen, or end one line.
 
-Without `--got-it` it prints one line with the number of devices of the account that were removed, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a removal that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
+Without `--got-it` it prints one line with the number of devices that were removed from the account and one with the number that were added, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a change that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
 
 Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
 
@@ -1320,7 +1320,7 @@ Options:
       --got-it <KIND>
           You saw the line of this kind: end it
           
-          [possible values: removed]
+          [possible values: removed, added]
 
       --count <N>
           The number of devices the line you saw was printed with
@@ -1334,7 +1334,7 @@ Options:
 === pigeon-cli contact-devices -h
 exit: 0
 --- stdout ---
-Show the removed devices of a contact that you have not seen, or end that line
+Show the device changes of a contact that you have not seen, or end one line
 
 Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
 
@@ -1343,7 +1343,7 @@ Options:
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --account <ACCOUNT>              The account id of the contact, 64 hexadecimal digits, as `receive` prints it
-      --got-it <KIND>                  You saw the line of this kind: end it [possible values: removed]
+      --got-it <KIND>                  You saw the line of this kind: end it [possible values: removed, added]
       --count <N>                      The number of devices the line you saw was printed with
   -h, --help                           Print help (see more with '--help')
 
@@ -1353,9 +1353,9 @@ Options:
 === pigeon-cli help contact-devices
 exit: 0
 --- stdout ---
-Show the removed devices of a contact that you have not seen, or end that line.
+Show the device changes of a contact that you have not seen, or end one line.
 
-Without `--got-it` it prints one line with the number of devices of the account that were removed, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a removal that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
+Without `--got-it` it prints one line with the number of devices that were removed from the account and one with the number that were added, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a change that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
 
 Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
 
@@ -1377,7 +1377,7 @@ Options:
       --got-it <KIND>
           You saw the line of this kind: end it
           
-          [possible values: removed]
+          [possible values: removed, added]
 
       --count <N>
           The number of devices the line you saw was printed with
@@ -2868,13 +2868,15 @@ error: invalid value 'a1a1' for '--account <ACCOUNT>': an account id has 64 hexa
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --got-it added --count 1
+=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --got-it renamed --count 1
 exit: 2
 --- stdout ---
 
 --- stderr ---
-error: invalid value 'added' for '--got-it <KIND>'
-  [possible values: removed]
+error: invalid value 'renamed' for '--got-it <KIND>'
+  [possible values: removed, added]
+
+  tip: a similar value exists: 'removed'
 
 For more information, try '--help'.
 

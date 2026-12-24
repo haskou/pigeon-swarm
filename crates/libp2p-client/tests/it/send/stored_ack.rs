@@ -12,6 +12,7 @@ use pigeon_core::history::settings::{
     HistorySettings, HistoryValues, MIN_CONVERSATION_BYTES, MIN_PROFILE_BYTES,
 };
 use pigeon_crypto::clock::Clock;
+use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use pigeon_sdk::{DeliveryState, FailedReason, InboxOutcome, profile::HistoryWriteError};
 
 use super::{
@@ -23,10 +24,9 @@ use crate::support::{
     node_process::NodeProcess, recording_connector::Recording, username::roles_of,
 };
 
-/// The texts that fill the smallest conversation bound: six of 150 000 bytes (151 034 charged
-/// each) leave 142 372 bytes, so the next text of the same size passes the bound.
-const FILLERS: usize = 6;
-const TEXT_BYTES: usize = 150_000;
+/// How many of the longest texts the smallest conversation bound holds: 17 (61 050 bytes charged
+/// each) leave 10 726 bytes, so the next one passes the bound.
+const FILLERS: usize = 17;
 
 /// The next text `from` sent to `to`, read in an open that fetched the list of the sender, with
 /// the reason its history row was not written.
@@ -88,7 +88,7 @@ async fn the_history_refuses_a_text<'a>(
         })
         .unwrap(),
     );
-    let filler = vec![b'x'; TEXT_BYTES];
+    let filler = vec![b'x'; MAX_TEXT_BYTES];
     for _ in 0..FILLERS {
         let report = alice_device.send(&bob_device.card, &filler).await;
         assert!(report.taken_for_every_device(), "{report:?}");
@@ -97,10 +97,10 @@ async fn the_history_refuses_a_text<'a>(
     }
 
     let lost = alice_device
-        .send(&bob_device.card, &vec![b'y'; TEXT_BYTES])
+        .send(&bob_device.card, &vec![b'y'; MAX_TEXT_BYTES])
         .await;
     let (text, refused) = read_confirmed(&mut bob_device, &alice_device).await;
-    assert_eq!(text.len(), TEXT_BYTES, "the text is handed out once");
+    assert_eq!(text.len(), MAX_TEXT_BYTES, "the text is handed out once");
     assert_eq!(refused, Some(HistoryWriteError::ConversationFull));
 
     // Bob answers what he stored: every acknowledgement is due, none is for the lost text.
@@ -126,7 +126,7 @@ async fn the_history_refuses_a_text<'a>(
 #[tokio::test(flavor = "multi_thread")]
 async fn the_second_copy_of_a_text_the_full_history_refused_is_stored_and_acknowledged_once_there_is_room()
  {
-    // Seven texts and their acknowledgements pass in a blink on a fast disk: the busy node raises
+    // The texts and their acknowledgements pass in a blink on a fast disk: the busy node raises
     // the default request bucket (10 a second, burst 20), which would drop the late ones.
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
@@ -141,7 +141,7 @@ async fn the_second_copy_of_a_text_the_full_history_refused_is_stored_and_acknow
     assert_eq!(report.sent(), 1, "{report:?}");
     let (text, refused) = read_confirmed(&mut scene.bob, &scene.alice).await;
 
-    assert_eq!(text.len(), TEXT_BYTES, "shown a second time");
+    assert_eq!(text.len(), MAX_TEXT_BYTES, "shown a second time");
     assert_eq!(refused, None, "and stored this time");
     scene.bobs_clock.move_ahead(2 * PAST_THE_FIRST_DELAY);
     assert_eq!(
@@ -156,7 +156,7 @@ async fn the_second_copy_of_a_text_the_full_history_refused_is_stored_and_acknow
 #[tokio::test(flavor = "multi_thread")]
 async fn the_second_copy_of_a_text_the_history_refuses_again_is_shown_again_and_ends_as_unacknowledged()
  {
-    // Seven texts and their acknowledgements pass in a blink on a fast disk: the busy node raises
+    // The texts and their acknowledgements pass in a blink on a fast disk: the busy node raises
     // the default request bucket (10 a second, burst 20), which would drop the late ones.
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
@@ -170,7 +170,7 @@ async fn the_second_copy_of_a_text_the_history_refuses_again_is_shown_again_and_
     assert_eq!(report.sent(), 1, "{report:?}");
     let (text, refused) = read_confirmed(&mut scene.bob, &scene.alice).await;
 
-    assert_eq!(text.len(), TEXT_BYTES, "shown a second time");
+    assert_eq!(text.len(), MAX_TEXT_BYTES, "shown a second time");
     assert_eq!(refused, Some(HistoryWriteError::ConversationFull));
     scene.bobs_clock.move_ahead(2 * PAST_THE_FIRST_DELAY);
     assert_eq!(scene.bob.resend(&alice, &scene.alice.card).await.sent(), 0);

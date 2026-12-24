@@ -168,6 +168,7 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
 }
 
 pub(super) mod held_grant_confirmation;
+mod text_limit;
 
 // The receive gate.
 

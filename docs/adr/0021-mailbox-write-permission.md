@@ -1418,9 +1418,17 @@ acknowledgement is never switchable, so it has its own kind.
 
 **Text body (`text.rs`).**
 The body of kind `0x01` is `TEXT_BODY_VERSION` (`0x01`), then UTF-8 text of
-1 to `MAX_TEXT_BYTES` bytes (257 991: the 257 992 of `MAX_TEXT_BODY_BYTES` minus the
-version byte; `MAX_TEXT_BODY_BYTES` leaves room for the message id entry and the
-sender time entry that every text carries, section 2.6.2). The message id is its own entry of kind
+1 to `MAX_TEXT_BYTES` bytes (60 000; `MAX_TEXT_BODY_BYTES` is one more, the version byte). The limit
+is one number for every kind of send, so a text that the app takes can always be sent, and the first
+text to a person who does not know the sender can be kept. The envelope of the longest text, with
+its message id, its sender time and the largest write grant, has 60 631 bytes. That is below the
+room of a plain ratchet message (258 032), of a first message with both records at their cap
+(126 930) and of a plain ratchet message in the 64 KiB bucket (62 448), with 1 817 bytes left there for a
+later entry; and a request that holds no text yet keeps a text of up to 64 470 bytes. Compile-time
+checks hold the limit to each of these. The reader has the same limit: a message with a longer text
+is refused whole, a write grant beside it included, the session does not move, the blob is confirmed
+as one that can never open, and nothing is acknowledged. A larger limit therefore needs readers that
+take it before any sender uses it. The message id is its own entry of kind
 `0x0E`, not part of the text body; a later text body (a reply reference) is a
 new text version, not a new kind. `read_text_body` checks in this order: size
 (`TextTooLarge`), version (`UnknownTextVersion`), empty (`EmptyText`), then one
@@ -1644,21 +1652,22 @@ defaults and no other constant holds a value. Tests inject the draw and never us
 | max delay | 16 min | first delay to 1 h | the commit-bucket refill (2.3) and the register retry cap |
 | jitter | 50 % | 10 % to 50 % | each wait is uniform in `[d x (1 - j), d]`, so clients do not retry together after a node returns; the draw is `UniformUse::OutboxRetryJitter` of `pigeon-crypto` (ADR 0013 row 36), a wait under 5 s is raised to 5 s |
 | queued copies per peer device address | 256 | 16 to 1024 | a busy day to one offline device; more is stale backlog |
-| queued copies per account | 512 | per-device cap to total / 2, at most 4096 | one contact, or the own account, never holds more than half of the outbox. The maximum follows the total: the sum of the open and the calls of a full profile at the range maximum took 1 017 ms with it at 8192 and the total at 16384, and 945 ms with the two at 4096 and 8192 (ADR 0028 section 2.10, "Lowered maximum") |
-| queued copies in total | 4096 | 2 x per-account cap to 8192 | bounds the open-time read and the name scans. The maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 017 ms; at 8192 it took 945 ms (ADR 0028 section 2.10, "Lowered maximum") |
-| queued bytes in total | 32 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 152 to 32 MiB | the sum of the STORED value lengths (header plus blob) over the queued and pending ranges; accepted at queued + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB; at 64 MiB the open plus the delivery of the worst page by row id plus a send took 1 029 ms (ADR 0028 section 2.10, "Lowered maximum") |
+| queued copies, pending texts and unsent texts per account | 512 | per-device cap to total / 2, at most 4096 | one contact, or the own account, never holds more than half of the outbox. The maximum follows the total: the sum of the open and the calls of a full profile at the range maximum took 1 017 ms with it at 8192 and the total at 16384, and 945 ms with the two at 4096 and 8192 (ADR 0028 section 2.10, "Lowered maximum") |
+| queued copies, pending texts and unsent texts in total | 4096 | 2 x per-account cap to 8192 | bounds the open-time read and the name scans. The maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 017 ms; at 8192 it took 945 ms (ADR 0028 section 2.10, "Lowered maximum") |
+| bytes of queued copies, pending texts and unsent texts in total | 32 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 680 to 32 MiB | the sum of the STORED value lengths (header plus blob) over the queued, pending and unsent ranges; accepted at stored + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB; at 64 MiB the open plus the delivery of the worst page by row id plus a send took 1 029 ms (ADR 0028 section 2.10, "Lowered maximum") |
 | terminal records in total | 4096 | 256 to 4096 | status only; the oldest finished is pruned first. The maximum is the default: the maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 044 ms; it took 1 022 ms at 8192 and 1 017 ms at 4096, and 945 ms once the total and the per-account cap were lowered too (ADR 0028 section 2.10, "Lowered maximum") |
 | terminal record retention | 7 days | 1 h to 30 days | status only; pruning loses no message |
 | maximum age of a queued copy | 7 days | 1 h to 30 days | a message delivered a week late misleads, and a sealed copy should not sit at rest long; 30 days is the libsignal unacknowledged session age and the node's intro expiry |
 | texts awaiting their acknowledgement per account | 4096 | per-account queued cap to awaiting total / 2 | the awaiting records are never pruned, so they need their own bound; one contact never holds more than half of it. The cap refuses a new text copy; a queued text copy that a node takes is never refused, so the records of one account reach at most this cap - 1 + the per-account queued cap (4607 by default) |
 | texts awaiting their acknowledgement in total | 16384 | 2 x awaiting per-account cap to 16384 | bounds the name scans of the awaiting family; four times the queued total, because a text waits there for days while its receiver is offline. As above, the records reach at most this cap - 1 + the queued total (20479 by default, 24575 at the range maximum). The maximum was 65536 until the sum of the open and the calls of a full profile at the range maximum took 1 061 ms, then 32768 until the same sum took 1 095 ms with the message requests of the profile added (ADR 0028 section 2.10, "Cost of the whole open"); the awaiting per-account maximum is 8192, half of it |
+| unsent texts | half of the per-account, the total and the byte cap (256, 2048, 16 MiB) | derived, not a setting | an unsent text has no age limit, so it never takes the half that the copies on their way need |
 | queued copies an acknowledgement may join | total / 2 (2048) | derived, not a setting | an acknowledgement copy is queued only while the queued copies are fewer; a remote party decides when acknowledgements are due, so they never take the half of the outbox that stays for the user's own sends |
 | wait before a re-seal | 72 h | 1 h to 7 days | how long a copy a node took waits for its acknowledgement before it is sealed again, and again before it fails after that seal; an offline receiver comes back inside three days far more often than not, and a wait above a week would outlast the age limit of the text. No relation to another value: the age limit ends the first round only |
 
 `new` also refuses per-device above per-account, twice per-account above total, awaiting per-account below per-account,
 twice awaiting per-account above awaiting total, and first delay above max delay. The wait before a re-seal is one validated field with its range and no relation; a value outside the range is refused at `new`. The byte floor is one range check, not a
-second relation. `MAX_QUEUED_HEADER_BYTES` is 303 (format 1, id 16, sequence 8, enqueue time 8, route 1, length 1, up to 255
-bytes of custodian or network, attempt 1, history index 8, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 303 plus the largest blob.
+second relation. `MAX_QUEUED_HEADER_BYTES` is 336 (format 1, id 16, sequence 8, enqueue time 8, route 1, length 1, up to 255
+bytes of custodian or network, attempt 1, history index 8, base key of the session state 33, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 336 plus the largest blob.
 Age is the injected wall clock minus the enqueue time; a copy enqueued after now plus the max delay (the clock moved back, the
 age cannot be proven) ends as `Failed(Expired)`: fail closed, never kept forever.
 
@@ -1674,13 +1683,14 @@ refused by design: its ratchet step is committed, so it would be a silent loss, 
 away messages to everyone. A full outbox never blocks a drop.
 
 **Rows** (`crates/store/src/outbox.rs`, `outbox/`). The name prefix `outbox.` is reserved: the generic writers of `Database` and
-`Transaction` refuse it (as `session.v1.`), and only the outbox module writes it. Four families, so a count never reads a value:
+`Transaction` refuse it (as `session.v1.`), and only the outbox module writes it. Five families, so a count never reads a value:
 
 | Record | Name and value |
 |---|---|
-| queued copy | `outbox.q.v1.<session address>.<sequence>.<kind>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the kind is one lower-case letter that repeats the attempt of the value (`c` a control copy, `f` the first seal of a text, `r` a new seal), so the delivery state of a queued copy is read from its name and its value is not; the message id is 32 lower-case hex. Value, format `0x02` (no reader of format `0x01`), no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, attempt (1), history index (8, big endian), blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the custodian the copy was sealed at, which is the node asked first (1 to 255). Attempt `0x00`: a control copy (a grant-only answer, an acknowledgement), history index 0; `0x01`: the first seal of a text; `0x02`: a new seal of a text; for `0x01` and `0x02` the history index is the row of the text in the history of the conversation. Any other attempt, and a control copy with an index, is malformed |
+| queued copy | `outbox.q.v1.<session address>.<sequence>.<kind>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the kind is one lower-case letter that repeats the attempt of the value (`c` a control copy, `f` the first seal of a text, `r` a new seal), so the delivery state of a queued copy is read from its name and its value is not; the message id is 32 lower-case hex. Value, format `0x03` (no reader of an older format), no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, attempt (1), history index (8, big endian), for attempts `0x01` and `0x02` only the base key of the session state the blob was sealed on (33 bytes, canonical, `0x05` then 32), blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the custodian the copy was sealed at, which is the node asked first (1 to 255). Attempt `0x00`: a control copy (a grant-only answer, an acknowledgement), history index 0; `0x01`: the first seal of a text; `0x02`: a new seal of a text; for `0x01` and `0x02` the history index is the row of the text in the history of the conversation. Any other attempt, a control copy with an index or with a base key, and a text copy without a base key, is malformed. The base key is read from the session after the seal and stored in the commit of the seal; the copy of the next route stores the key of its own seal |
+| unsent text | `outbox.u.v1.<account>.<sequence>.<row id>`: a text that no send took yet ("Unsent"). The sequence is assigned per account in the transaction of the store. Value, format `0x01`, no trailing byte: row id (16), sequence (8, big endian), time of the press (8, big endian, milliseconds), a one-byte length (1 to 255) and the network id, text length (4, big endian), text (1 to 60 000 bytes, UTF-8) |
 | pending text | `outbox.p.v1.<session address>.<sequence>.<message id>`: the sequence is 16 lower-case hex digits, assigned in the transaction of the keep (1 plus the largest pending sequence of the address, 0 for none; `u64::MAX` is refused as `SequenceExhausted`). Value, format `0x01`, no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds: the time of the history row of the text), history index (8, big endian), a one-byte length (1 to 255) and the network id of the send, 43 to 297 bytes. It holds no text and no blob: the text lives only in the history row (ADR 0028 section 2.10) and the row is read at the seal. The address is the one of the device the text is kept for, so a key that is revoked or a holder that changes takes its pending rows with it |
-| awaiting record | `outbox.s.v1.<session address>.<message id>`: a copy of a text a node took, awaiting its acknowledgement. Exactly 35 bytes, format `0x01`, id (16), attempt (1: the round of the copy, `0x01` for the first seal, `0x02` for the one re-seal), route byte (1), sent time (8, unix seconds), history index (8); never a blob. Never pruned: it ends only by a move of the state table |
+| awaiting record | `outbox.s.v1.<session address>.<message id>`: a copy of a text a node took, awaiting its acknowledgement. Exactly 76 bytes, format `0x02` (no reader of an older format), id (16), attempt (1: the round of the copy, `0x01` for the first seal, `0x02` for the one re-seal), route byte (1), sent time (8, unix seconds), due time (8, unix seconds), history index (8), base key of the session state of the copy (33, canonical); never a blob. The due time of a first copy is its sent time plus the re-seal wait. The due time of a re-sealed copy is the later of that and two waits after the text was written. It is fixed when a node takes the copy: a later change of the setting does not move it. The base key moves here from the queued row and is never read again from the session. A read that gives out the base key or compares it checks its canonical form first. The reads that give out none (the delivery state of a copy by its message id, what is left of an account, the history retention, the drop of a deleted conversation) apply every other rule of the layout and check no key: the check is a curve operation of about 32 microseconds and one page reads the records of up to 6 350 copies. A resend checks the keys of the due copies only; a due record whose key is not canonical is deleted there, like every record that breaks the layout. Never pruned: it ends only by a move of the state table |
 | terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01`, Unreachable `0x02`, Unacknowledged `0x04` or Unanswered `0x05` (reason `0x03` is retired: a record that carries it is malformed); Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03`, ContactGone `0x04`, HistoryGone `0x05`, OwnDeviceRemovedUnsent `0x06` or OwnDeviceRemovedQueued `0x07`; Acknowledged `0x05 0x00` |
 
 The sequence is assigned only inside the seal transaction (1 plus the largest of the address, 0 for none; `u64::MAX` is refused as
@@ -1694,7 +1704,7 @@ transaction (`sum_value_lengths`, ADR 0028 section 2.1), never an in-memory tall
 
 **How the caps and the delivery states are read.** The counts and the byte sum of a send and the delivery states of a history
 page read the names of the outbox ranges, the stored length of each value and, for copies that await their acknowledgement or
-are finished, small records of 35 and 27 bytes; the state of a queued or pending copy comes from its name (the kind letter of a
+are finished, small records of 76 and 27 bytes; the state of a queued or pending copy comes from its name (the kind letter of a
 queued name) and no value of a queued or pending copy is read, so their cost grows with the rows of the ranges (bounded by the
 count caps) and with the copies a page names (up to 127 for each row), and not with the queued bytes. They are derived from the rows: no counter and no index is stored. The records table has no rowid, so the b-tree that
 holds a row holds its whole value, and a comparison of a key with a row whose value has overflow pages loads that row with
@@ -1857,7 +1867,9 @@ The drop ranges above cover the p rows of their names too (`outbox.p.v1.`), and 
 `HistoryGone`. A p row is not in the range of `expire_account_in`, which reads q only: it ages out by the verdict of the
 Pending pass ("Pending" below). A device that learns that its own account removed it ends every pending row, queued copy and
 awaiting record of the profile in the transaction that stores what it learned (`drop_every_copy_in`, the trigger
-`OwnDeviceRemoved`; the history rows stay): none of them can be sent from a removed device. Each ends as what this device knows of
+`OwnDeviceRemoved`; the history rows stay): none of them can be sent from a removed device.
+An unsent text stays, because it is no copy. The deletion of a conversation removes the unsent texts of its account.
+Each copy ends as what this device knows of
 it. A pending text ends as `Dropped(OwnDeviceRemovedUnsent)`: it was never sealed, so no node ever had it. A queued control copy or
 first copy ends as `Dropped(OwnDeviceRemovedQueued)`: no node said that it took the copy, and one may have, because an answer can be
 lost, or can come after the removal, when it moves nothing. A copy that a node took ends as `Sent`, and so does a queued copy of the
@@ -1886,7 +1898,8 @@ envelope (`OutgoingPayload::envelope_length`), so a payload the reader would ref
 of the history row of the send: every copy of the send carries it (each device copy, the new seal of a copy, the copy of the next
 route). The receiver never displays it and keeps it only in its seen message ids, for the eviction watermark ("Seen message ids
 (receiver)" below). An acknowledgement-only payload is padded as every payload of its size
-class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 991.
+class. The id and time entries count in the room of a text: `MAX_TEXT_BYTES` is 60 000 (section
+2.5.3, "Text body").
 
 - **Acknowledged means stored.** An acknowledgement says that the receiving device stored the text: the history row of the
   text committed, in the transaction that records its id. A text whose row the history refuses (the conversation is full, the
@@ -2117,7 +2130,7 @@ again after a restart) and `.../sessions/watermark.rs` (both refusals on real pr
 **Re-seal** (`crates/core/src/outbox/reseal.rs` for the verdict, `crates/sdk/src/messenger/send/reseal.rs` for the pass,
 `crates/store/src/outbox/` for the rows). Sending the same sealed bytes again cannot recover a message the receiver lost after a
 node took it: its ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent). A copy that a node took and that
-no acknowledgement answered within the re-seal wait of its sent time is therefore sealed once more, as a new copy of the same message:
+no acknowledgement answered by its due time ("Rows" above; `OutboxSettings::is_reseal_due` decides it everywhere) is therefore sealed once more, as a new copy of the same message:
 the same message id and history index, a new ratchet step, a new blob, and a new route (a `Put` where a grant is held, else the intro
 queue of any node of the card; the session is the stored one, so no bundle is fetched). The network of a re-seal is the network of the
 drain that runs it, as for a fresh send (the awaiting record keeps none): a copy first sent by `Put` in one network is sealed again by
@@ -2238,7 +2251,7 @@ a send that may be tried again, a report is a message that is in the profile and
 of its run, what is left for the account after the run, read from the stored rows and not from the run: `to_send` (the queued copies and
 the kept texts), `awaiting_ack` (the copies a node took that no device acknowledged yet) and `next_attempt` (the earliest time at which a
 run tries anything again). The time of a copy to send is the wait of its address (`OutboxPacing`, in memory); the time of a copy that
-awaits its acknowledgement is the later of its re-seal due time (`OutboxSettings::reseal_due_ms`, the send time plus the re-seal wait) and
+awaits its acknowledgement is the later of its re-seal due time (`OutboxSettings::reseal_due_ms`, the stored due time) and
 the wait of its address. The counts of the run are zero while an address waits, so a caller never reads "nothing left" from them: it reads
 `ResendReport::nothing_left`. After a reopen the rows give the same counts; the wait of an address is in memory, so every address is due
 and `next_attempt` of the copies to send is the time of the call. A copy of an ended send is in neither number. A time that
@@ -2276,6 +2289,19 @@ time with a revision-checked cursor like the other lists. The list is read from 
 that holds a name, so no outbox value is read and no node is asked; an account with outbox rows and no stored contact is not listed (its
 copies are dropped as `ContactGone` at the next resend). The list is a question of the owner of the profile and
 leaves the device in no form.
+
+**Unsent.** A front end stores the text of a message at the press of Send (`Handle::store_unsent`), before it waits for
+anything. The row (`outbox.u.v1.`) holds the text, the network, the time of the press and the id that the history row will
+have. It is no copy: it has no message id, no device and no delivery state, no pass reads it, it does not expire, and nothing
+is sealed or signed for it. It is stored only for an accepted correspondent (section 2.5): any other account can become a
+message request, and the eviction of a request, which strangers can cause, removes every record of its account. It ends only
+by a deletion or a replacement that the user asks for, or by the deletion of its conversation or contact. It counts in the
+caps of the outbox: one row for its account and in total, and its stored length in bytes, which is less than the padded copy
+it becomes. Because it never ends by itself, unsent texts take at most half of the per-account, the total and the byte cap;
+the other half holds copies that end within the age limit, so an acknowledgement or a kept text finds room again; a new seal
+that meets a full outbox ends its copy as failed (the state table above), and unsent texts alone never fill it. The room of
+the history is checked at the send, not at the store. A row that does not read back is counted and shown as such, never
+deleted by a read.
 
 **Pending** (`crates/core/src/outbox/pending.rs` for the verdict, `crates/store/src/outbox/pending.rs` and `keep.rs` for the rows,
 `crates/sdk/src/messenger/send/pending.rs` for the keep and the drain, `crates/sdk/src/profile/sessions/device_send/queue/pending.rs`
@@ -2811,7 +2837,7 @@ texts of one request in one answer, oldest first.
 - **Stored.** The text, its owed id and the ratchet step are one transaction. A crash before it leaves nothing and the blob opens
   again; a crash after it leaves the text in the request, and the blob is refused as a replay and confirmed.
 - **Bound.** The texts of one request are charged at most `REQUEST_TEXT_BYTES` (65 536 bytes: the stored value and 1 024 bytes for each),
-  so at most 61 texts, and 4 MiB in the 64 requests. A text that does not fit is not kept and the older ones stay: the session
+  so at most 61 texts, and 4 MiB in the 64 requests. A request that holds no text yet always has room for one, because a text is at most 60 000 bytes. A text that does not fit is not kept and the older ones stay: the session
   step commits, the head says that a text was not kept, the blob is confirmed, and the id is not recorded, so the one new seal of
   the sender is judged again and is stored when the user accepted by then.
 - **What may be shown beside a text.** The account, that the sender is not confirmed, the trust state, a held profile as the

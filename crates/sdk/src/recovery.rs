@@ -14,7 +14,8 @@
 //! A recovery whose own `DeviceList` may have reached a node keeps its profile **unconfirmed** (ADR
 //! 0025 section 2.8.4): `resume` sends the same signed bytes again, `finish` and `give_up` settle
 //! it behind the [`GateResult`]. A publication stuck beyond the re-sign window leaves by
-//! [`RecoveryCandidate::give_up_stuck_publication`] (spec section 3.8.9; ADR 0014 section 2.13).
+//! [`RecoveryCandidate::give_up_stuck_publication`] (ADR 0014 section 2.13), and a device that was
+//! removed before its keys went out by [`RecoveryCandidate::delete_removed_device_profile`].
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
@@ -26,11 +27,11 @@ mod activate;
 mod candidate;
 pub(crate) mod discard;
 mod error;
-mod fetch;
 mod finish;
 mod gate;
 mod listing;
 mod publication;
+mod removed;
 mod resume;
 mod seed;
 
@@ -67,8 +68,8 @@ impl TypedSeedProof {
     }
 }
 
-pub use crate::profile::RemovalPreview;
 pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
+pub use crate::profile::{ProfileRemoved, RemovalPreview};
 pub use activate::Recovered;
 pub use candidate::{RecoveryCandidate, begin_recovery, begin_recovery_in};
 pub use error::RecoveryError;

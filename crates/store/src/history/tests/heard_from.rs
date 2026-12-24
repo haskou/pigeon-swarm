@@ -108,7 +108,9 @@ fn a_deleted_request_leaves_no_mark() {
     plant_text(database, &person);
 
     database
-        .transaction(|transaction| delete_all_in(transaction, &OutboxSettings::default(), 5_000))
+        .transaction(|transaction| {
+            delete_all_in(transaction, &OutboxSettings::default(), 5_000, || false)
+        })
         .unwrap();
 
     assert_eq!(contains(database, &person.account), Ok(false));

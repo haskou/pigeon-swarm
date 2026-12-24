@@ -166,7 +166,10 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OutboxError::Transition(_)
             | OutboxError::NotAnEnding
             | OutboxError::TooManyIds
-            | OutboxError::SequenceExhausted,
+            | OutboxError::SequenceExhausted
+            | OutboxError::UnsentNotThere
+            | OutboxError::UnsentOfAnotherAccount
+            | OutboxError::UnsentAlreadySent,
         )
         // A stored seen id that does not read back is local state, never a blob byte: the blob
         // stays and opens again once the row is repaired. `SeenMessageNotOwed` is local state too:

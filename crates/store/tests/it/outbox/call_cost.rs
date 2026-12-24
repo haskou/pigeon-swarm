@@ -23,8 +23,8 @@ use pigeon_sqlcipher::PAGE_SIZE;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
-    QueuedCopy, Route, check_room, enqueue_in, finish_in, head_of_line, keep_pending_in,
-    state_of_copy, states_of_copies,
+    QueuedCopy, Route, SealedBlob, check_room, enqueue_in, finish_in, head_of_line,
+    keep_pending_in, state_of_copy, states_of_copies,
 };
 
 use super::support::{
@@ -258,7 +258,7 @@ fn a_send_reads_no_value_of_another_queued_copy() {
         Attempt::First {
             history_index: pending_index(0, 0),
         },
-        vec![7, 8, 9],
+        SealedBlob::for_tests(&[7, 8, 9]),
     )
     .unwrap();
     let sends = [

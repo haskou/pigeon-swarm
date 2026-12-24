@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The aggregate rule of the notices (spec section 3.10.4 point 6.6) on a real
+//! The aggregate rules of the notices (spec section 3.10.4 point 6.6) on a real
 //! `SQLCipher` file with a real key: a notice names a device only while the
-//! stored contact holds its key as revoked, the others are counted in the one
-//! aggregate, a contact never passes 1 024 + 1 notices, a full set of notices
-//! never refuses a revocation, and an acknowledge subtracts what was shown.
+//! stored contact holds its key as revoked, the other removed devices are
+//! counted in one aggregate and the added ones in another, a contact never
+//! passes 1 024 + 2 entries, a full set of notices never refuses a list, and an
+//! acknowledge subtracts what was shown, of its own kind only.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::mothers::{self, Account};
 
-use super::codec::{self, MAX_ENTRIES, Notices};
+use super::codec::{self, Aggregate, Notices};
 use super::{
-    MAX_REVOKED_KEYS, NAME_PREFIX, RemovedDevices, acknowledge, raise_in, removed_devices,
+    AddedDevices, MAX_REVOKED_KEYS, NAME_PREFIX, RemovedDevices, acknowledge_added,
+    acknowledge_removed, device_changes, raise_in,
 };
 use crate::contacts::{self, ContactRecord, RevokedKey, SignedRecord};
 use crate::database::Database;
@@ -83,10 +85,22 @@ impl Profile {
         record: &ContactRecord,
         revoked: &[RevokedKey],
     ) -> bool {
+        self.store_adding(held, record, revoked, (0, AT))
+    }
+
+    /// As [`Profile::store`], for a record that also adds devices: how many, and
+    /// the local time of the raise.
+    fn store_adding(
+        &self,
+        held: Option<&ContactRecord>,
+        record: &ContactRecord,
+        revoked: &[RevokedKey],
+        (added, at): (u32, u64),
+    ) -> bool {
         self.database
             .transaction(|transaction| {
                 contacts::replace_in(transaction, self.account_id(), held, record)?;
-                raise_in(transaction, self.account_id(), record, revoked, AT)
+                raise_in(transaction, self.account_id(), record, revoked, added, at)
             })
             .unwrap()
     }
@@ -106,19 +120,34 @@ impl Profile {
         devices.iter().map(|entry| entry.key.serialize()).collect()
     }
 
-    /// The count of the pending aggregate, if there is one.
+    /// The count of the removed devices that no notice names, if there is one.
     fn removed(&self) -> Option<u32> {
-        self.pending().aggregate.map(|aggregate| aggregate.count)
+        self.pending().removed.map(|aggregate| aggregate.count)
     }
 
-    /// The line a user is shown now, if there is one.
+    /// The count and the time of the added devices, if there is one.
+    fn added(&self) -> Option<(u32, u64)> {
+        let added = self.pending().added;
+        added.map(|aggregate| (aggregate.count, aggregate.raised_at_unix_seconds))
+    }
+
+    /// The line about removed devices a user is shown now, if there is one.
     fn line(&self) -> Option<RemovedDevices> {
-        removed_devices(&self.database, self.account_id()).unwrap()
+        device_changes(&self.database, self.account_id())
+            .unwrap()
+            .removed
     }
 
-    /// Takes the line shown now back.
+    /// The line about added devices a user is shown now, if there is one.
+    fn added_line(&self) -> Option<AddedDevices> {
+        device_changes(&self.database, self.account_id())
+            .unwrap()
+            .added
+    }
+
+    /// Takes the line about removed devices shown now back.
     fn acknowledge_what_is_shown(&self) {
-        acknowledge(&self.database, self.line().unwrap()).unwrap();
+        acknowledge_removed(&self.database, self.line().unwrap()).unwrap();
     }
 }
 
@@ -185,7 +214,7 @@ fn a_contact_at_1024_pending_notices_still_commits_a_floor_that_drops_tombstones
     assert_eq!(profile.removed(), Some(3), "the three dropped keys");
     assert_eq!(
         profile.line().map(|line| line.count()),
-        Some(u32::try_from(MAX_ENTRIES).unwrap() - 1 + 3),
+        Some(u32::try_from(MAX_REVOKED_KEYS).unwrap() + 3),
         "one line counts the 1 024 and the three"
     );
 }
@@ -273,7 +302,7 @@ fn the_aggregate_count_saturates() {
     // A stored aggregate one below the top, laid out by hand.
     let names = profile.database.names_with_prefix(NAME_PREFIX).unwrap();
     let mut notices = codec::decode(&profile.database.get(&names[0]).unwrap().unwrap()).unwrap();
-    notices.aggregate = Some(codec::Aggregate {
+    notices.removed = Some(Aggregate {
         count: u32::MAX - 1,
         raised_at_unix_seconds: 7,
     });
@@ -330,7 +359,7 @@ fn a_removal_counted_after_the_list_stays_pending() {
     count_more(&profile, &compacted, 21, 2);
     assert_eq!(profile.removed(), Some(5));
 
-    acknowledge(&profile.database, shown).unwrap();
+    acknowledge_removed(&profile.database, shown).unwrap();
 
     assert_eq!(profile.removed(), Some(2));
 }
@@ -340,12 +369,12 @@ fn a_count_above_the_stored_one_is_stale_and_removes_no_removal_that_came_after_
     let profile = Profile::new();
     let compacted = with_aggregate(&profile, 3);
     let (first, second) = (profile.line().unwrap(), profile.line().unwrap());
-    acknowledge(&profile.database, first).unwrap();
+    acknowledge_removed(&profile.database, first).unwrap();
     assert_eq!(profile.removed(), None, "the three were seen");
     count_more(&profile, &compacted, 21, 1);
     assert_eq!(profile.removed(), Some(1), "one new removal");
 
-    acknowledge(&profile.database, second).unwrap();
+    acknowledge_removed(&profile.database, second).unwrap();
 
     assert_eq!(profile.removed(), Some(1), "nobody saw the new one");
     // Control: the count that is stored now ends it.
@@ -380,7 +409,7 @@ fn a_stale_count_still_takes_back_the_notices_the_line_names() {
     let profile = Profile::new();
     let (contact, kept) = with_both(&profile);
     let (first, second) = (profile.line().unwrap(), profile.line().unwrap());
-    acknowledge(&profile.database, first).unwrap();
+    acknowledge_removed(&profile.database, first).unwrap();
     // The notice of one of the two keys is raised again beside an aggregate of 1, so the second
     // line names it and shows a count of 2 that is stale.
     let newer = profile.record(21, (FLOOR, 2), &kept);
@@ -390,7 +419,7 @@ fn a_stale_count_still_takes_back_the_notices_the_line_names() {
     assert_eq!(profile.pending_keys(), sorted_keys(&kept[..1]));
     assert_eq!(profile.removed(), Some(1));
 
-    acknowledge(&profile.database, second).unwrap();
+    acknowledge_removed(&profile.database, second).unwrap();
 
     assert_eq!(profile.pending_keys(), Vec::<[u8; 33]>::new());
     assert_eq!(profile.removed(), Some(1), "the stale count takes nothing");
@@ -406,7 +435,7 @@ fn a_named_removal_that_came_after_the_list_stays_named() {
     let newer = profile.record(21, (FLOOR, 2), &all);
     profile.store(Some(&contact), &newer, &revoked_of(&late));
 
-    acknowledge(&profile.database, shown).unwrap();
+    acknowledge_removed(&profile.database, shown).unwrap();
 
     assert_eq!(profile.pending_keys(), sorted_keys(&late));
     assert_eq!(profile.removed(), None);
@@ -418,8 +447,8 @@ fn acknowledging_a_line_that_is_gone_changes_nothing() {
     with_both(&profile);
     let (first, second) = (profile.line().unwrap(), profile.line().unwrap());
 
-    acknowledge(&profile.database, first).unwrap();
-    acknowledge(&profile.database, second).unwrap();
+    acknowledge_removed(&profile.database, first).unwrap();
+    acknowledge_removed(&profile.database, second).unwrap();
 
     assert_eq!(profile.line(), None);
 }
@@ -434,7 +463,7 @@ fn the_time_of_a_line_is_the_last_one_and_none_when_one_is_unknown() {
         for (entry, time) in notices.devices.iter_mut().zip(named) {
             entry.raised_at_unix_seconds = time;
         }
-        if let Some(aggregate) = notices.aggregate.as_mut() {
+        if let Some(aggregate) = notices.removed.as_mut() {
             aggregate.raised_at_unix_seconds = counted;
         }
         profile
@@ -456,7 +485,7 @@ fn the_count_of_a_line_saturates() {
     with_both(&profile);
     let name = profile.database.names_with_prefix(NAME_PREFIX).unwrap()[0].clone();
     let mut notices = profile.pending();
-    notices.aggregate = Some(codec::Aggregate {
+    notices.removed = Some(Aggregate {
         count: u32::MAX - 1,
         raised_at_unix_seconds: 7,
     });
@@ -466,4 +495,167 @@ fn the_count_of_a_line_saturates() {
         .unwrap();
 
     assert_eq!(profile.line().unwrap().count(), u32::MAX);
+}
+
+/// A profile whose contact has no pending notice, with the contact as stored.
+fn with_no_notice(profile: &Profile) -> ContactRecord {
+    let base = profile.record(10, (0, 0), &[]);
+    profile.store(None, &base, &[]);
+    base
+}
+
+#[test]
+fn added_devices_are_one_count_with_the_time_of_the_last_one() {
+    let profile = Profile::new();
+    let base = with_no_notice(&profile);
+    let first = profile.record(11, (0, 0), &[]);
+
+    assert!(profile.store_adding(Some(&base), &first, &[], (2, AT)));
+
+    assert_eq!(profile.added(), Some((2, AT)));
+    let line = profile.added_line().unwrap();
+    assert_eq!((line.count(), line.last_seen_unix_seconds()), (2, Some(AT)));
+    assert_eq!(profile.line(), None, "no device was removed");
+
+    let second = profile.record(12, (0, 0), &[]);
+    assert!(profile.store_adding(Some(&first), &second, &[], (1, AT + 7)));
+    assert_eq!(profile.added(), Some((3, AT + 7)));
+
+    // A clock that could not be read then: the count stays right and the line has no time.
+    let third = profile.record(13, (0, 0), &[]);
+    assert!(profile.store_adding(Some(&second), &third, &[], (1, 0)));
+    let line = profile.added_line().unwrap();
+    assert_eq!((line.count(), line.last_seen_unix_seconds()), (4, None));
+}
+
+#[test]
+fn a_store_that_adds_and_removes_nothing_writes_nothing_beside_a_pending_addition() {
+    let profile = Profile::new();
+    let base = with_no_notice(&profile);
+    let adding = profile.record(11, (0, 0), &[]);
+    profile.store_adding(Some(&base), &adding, &[], (1, AT));
+
+    let raised = profile.store_adding(Some(&adding), &adding, &[], (0, AT + 7));
+
+    assert!(!raised);
+    assert_eq!(profile.added(), Some((1, AT)), "the time stays too");
+}
+
+#[test]
+fn an_addition_at_1024_named_removals_pushes_out_none() {
+    let profile = Profile::new();
+    let kept = held(MAX_REVOKED_KEYS, FLOOR);
+    let holding = notified(&profile, &[], &kept);
+    let every_key = sorted_keys(&kept);
+    // Control: the same store without an addition.
+    let same = profile.record(12, (0, 0), &kept);
+    assert!(!profile.store(Some(&holding), &same, &[]));
+    assert_eq!(profile.pending_keys(), every_key);
+
+    let adding = profile.record(13, (0, 0), &kept);
+    let raised = profile.store_adding(Some(&same), &adding, &[], (1, AT));
+
+    assert!(raised);
+    assert_eq!(profile.pending_keys(), every_key, "each keeps its name");
+    assert_eq!((profile.removed(), profile.added()), (None, Some((1, AT))));
+}
+
+#[test]
+fn a_loop_of_adds_and_removals_past_the_bound_never_passes_the_largest_record() {
+    let profile = Profile::new();
+    let named = held(MAX_REVOKED_KEYS, FLOOR);
+    let mut stored = notified(&profile, &[], &named);
+    for turn in 1..=3_u32 {
+        // Every turn adds one device and removes one that a floor dropped, so no notice names it.
+        let next = profile.record(20 + u64::from(turn), (0, 0), &named);
+        let removed = revoked_of(&held(1, DROPPED_AT));
+        assert!(profile.store_adding(Some(&stored), &next, &removed, (1, AT)));
+        stored = next;
+
+        assert_eq!(
+            (profile.removed(), profile.added()),
+            (Some(turn), Some((turn, AT)))
+        );
+        let rows = profile.database.names_with_prefix(NAME_PREFIX).unwrap();
+        let record = profile.database.get(&rows[0]).unwrap().unwrap();
+        assert_eq!(record.len(), 44_061, "turn {turn}");
+    }
+    assert_eq!(profile.pending_keys(), sorted_keys(&named));
+}
+
+#[test]
+fn the_added_count_saturates() {
+    let profile = Profile::new();
+    let base = with_no_notice(&profile);
+    let first = profile.record(11, (0, 0), &[]);
+    profile.store_adding(Some(&base), &first, &[], (u32::MAX - 1, AT));
+    let second = profile.record(12, (0, 0), &[]);
+
+    profile.store_adding(Some(&first), &second, &[], (2, AT));
+
+    assert_eq!(profile.added(), Some((u32::MAX, AT)));
+}
+
+/// Stores over `held` a newer contact that adds `count` devices.
+fn add_more(profile: &Profile, held: &ContactRecord, version: u64, count: u32) -> ContactRecord {
+    let newer = profile.record(version, (0, 0), &[]);
+    assert!(profile.store_adding(Some(held), &newer, &[], (count, AT)));
+    newer
+}
+
+#[test]
+fn an_addition_counted_after_the_list_stays_pending() {
+    let profile = Profile::new();
+    let base = with_no_notice(&profile);
+    let adding = add_more(&profile, &base, 11, 3);
+    let shown = profile.added_line().unwrap();
+    add_more(&profile, &adding, 12, 2);
+    assert_eq!(profile.added(), Some((5, AT)));
+
+    acknowledge_added(&profile.database, shown).unwrap();
+
+    assert_eq!(profile.added(), Some((2, AT)));
+}
+
+#[test]
+fn a_stale_count_of_added_devices_removes_nothing_and_a_fresh_one_deletes_the_record() {
+    let profile = Profile::new();
+    let base = with_no_notice(&profile);
+    let adding = add_more(&profile, &base, 11, 3);
+    let (first, second) = (profile.added_line().unwrap(), profile.added_line().unwrap());
+    acknowledge_added(&profile.database, first).unwrap();
+    assert_eq!(profile.added(), None, "the three were seen");
+    add_more(&profile, &adding, 12, 1);
+
+    acknowledge_added(&profile.database, second).unwrap();
+
+    assert_eq!(profile.added(), Some((1, AT)), "nobody saw the new one");
+    let fresh = profile.added_line().unwrap();
+    acknowledge_added(&profile.database, fresh).unwrap();
+    assert_eq!(
+        profile.database.names_with_prefix(NAME_PREFIX).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_acknowledgement_of_one_kind_keeps_the_other() {
+    let profile = Profile::new();
+    let (contact, kept) = with_both(&profile);
+    let adding = profile.record(21, (FLOOR, 2), &kept);
+    profile.store_adding(Some(&contact), &adding, &[], (3, AT));
+    let (removed, added) = (profile.line().unwrap(), profile.added_line().unwrap());
+    assert_eq!((removed.count(), added.count()), (4, 3));
+
+    acknowledge_added(&profile.database, added).unwrap();
+
+    assert_eq!(profile.added_line(), None);
+    assert_eq!(profile.line().map(|line| line.count()), Some(4));
+
+    let next = profile.record(22, (FLOOR, 2), &kept);
+    profile.store_adding(Some(&adding), &next, &[], (3, AT));
+    acknowledge_removed(&profile.database, removed).unwrap();
+
+    assert_eq!(profile.line(), None);
+    assert_eq!(profile.added(), Some((3, AT)));
 }

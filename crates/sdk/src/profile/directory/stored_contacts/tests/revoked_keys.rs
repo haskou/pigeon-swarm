@@ -278,6 +278,7 @@ fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     assert!(alone.active_device(device(2)).is_some());
 }
 
+mod added_devices;
 mod cap;
 mod device_notices;
 pub(super) mod floor_implied;

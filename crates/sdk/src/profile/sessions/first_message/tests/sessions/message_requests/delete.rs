@@ -9,7 +9,7 @@ use pigeon_core::{error::CoreError, outbound::OutboundConversation};
 use pigeon_crypto::error::CryptoError;
 
 use super::*;
-use crate::error::CoreCause;
+use crate::{closing::Closing, error::CoreCause};
 
 /// The profile clock moves forward to `seconds` after the first second.
 fn at_time(bob: &Bob, seconds: u64) {
@@ -197,14 +197,17 @@ fn a_fault_inside_the_delete_of_one_or_of_all_leaves_every_row_and_the_next_dele
         });
 
         let one = bob.profile.delete_message_request(&first.account_id());
-        let all = bob.profile.delete_all_message_requests();
+        let all = bob.profile.delete_all_message_requests(&Closing::never());
 
         assert!(matches!(one, Err(crate::error::DeleteRequestError::Sdk(_))));
         assert!(all.is_err());
         assert_eq!(every_row(&bob), before, "a crash before the commit");
     }
 
-    let deleted = bob.profile.delete_all_message_requests().unwrap();
+    let deleted = bob
+        .profile
+        .delete_all_message_requests(&Closing::never())
+        .unwrap();
 
     assert_eq!(deleted.removed().len(), 2);
     assert_eq!(request_count(&bob), 0, "a delete that returned is durable");

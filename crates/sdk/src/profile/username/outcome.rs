@@ -12,7 +12,7 @@ use pigeon_crypto::handle::name::HandleName;
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_store::error::StoreError;
 
-use crate::error::TransportError;
+use crate::error::{SdkError, TransportError};
 
 /// What the node answered for one key of a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,13 @@ pub enum UsernameError {
     /// again, as signed.
     #[error("the request to the node did not complete")]
     Transport(#[from] TransportError),
+    /// This device was removed from the account
+    /// ([`SdkError::OwnDeviceRemoved`]), or the list that says so does not
+    /// read: nothing more was signed or sent. A step that was kept stays as
+    /// signed. A [`Handle`](crate::Handle) gives the inner error as
+    /// [`HandleError::Sdk`](crate::HandleError::Sdk).
+    #[error("this device may not sign or send for the account")]
+    NotPermitted(#[source] SdkError),
     /// The network has used every version.
     #[error("the account has no version left in this network")]
     VersionExhausted,
@@ -152,6 +159,9 @@ impl fmt::Debug for UsernameError {
             Self::Core(error) => formatter.debug_tuple("Core").field(error).finish(),
             Self::Clock(error) => formatter.debug_tuple("Clock").field(error).finish(),
             Self::Transport(error) => formatter.debug_tuple("Transport").field(error).finish(),
+            Self::NotPermitted(error) => {
+                formatter.debug_tuple("NotPermitted").field(error).finish()
+            }
             Self::VersionExhausted => formatter.write_str("VersionExhausted"),
         }
     }

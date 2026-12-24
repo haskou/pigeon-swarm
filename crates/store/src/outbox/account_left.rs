@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the outbox holds for one account that is not finished, read from the rows after a send or
 //! a resend: for each device address the queued copies and the kept texts, and each copy a node
-//! took that awaits its acknowledgement with the time it was taken.
+//! took that awaits its acknowledgement with the time it was taken and the time it is due.
 //!
 //! Read only: a row that is not canonical is left for the pass that deletes it. The queued and the
 //! kept rows are counted by their canonical name alone, so no blob is loaded; an awaiting record
-//! counts only when its name and its 35 byte value are both canonical.
+//! counts only when its name and its 76 byte value are both canonical, but for the form of the key
+//! of its session state, which this read does not give out and does not check.
 
 use std::collections::BTreeMap;
 
+use pigeon_core::outbox::timing::AckWait;
 use pigeon_crypto::account::AccountId;
 
 use super::names::{NameRange, canonical_awaiting, pending_identity, queued_identity};
@@ -30,8 +32,8 @@ pub struct AddressCopies {
 pub struct AwaitingCopyRow {
     /// The address text, as for [`AddressCopies`].
     pub address: String,
-    /// When a node took the copy, in unix seconds.
-    pub sent_at: u64,
+    /// When a node took the copy and when it is due.
+    pub wait: AckWait,
 }
 
 /// What an account still holds in the outbox, read by [`left_of_account`].
@@ -72,7 +74,7 @@ pub fn left_of_account(
         .filter_map(|(name, value)| canonical_awaiting(&name, &value))
         .map(|(identity, record)| AwaitingCopyRow {
             address: identity.address,
-            sent_at: record.sent_at(),
+            wait: record.wait(),
         })
         .collect();
     Ok(AccountLeft {

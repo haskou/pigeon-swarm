@@ -443,7 +443,8 @@ thread opens the profile, so the profile never leaves it, and keeps the messenge
 receiver. The caller sends one command of a closed list over a bounded queue and waits for the
 reply. The handle gives out no profile, no key and no closure to run on the profile, so what a
 caller can do is the list of commands. Commands run one at a time, in the order they arrive. A
-full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
+text that the person sent is stored beside the running command, so a silent node does not hold it
+up. A full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
 a send: a message that was read is confirmed to the node only after the caller has it. Only the
 tests of `pigeon-libp2p-client` use the handle today; `pigeon-cli` calls the messenger itself, and
 the front ends that need the handle are not built (section 8).
@@ -1096,8 +1097,19 @@ keeps a join of every `DeviceList` it accepted, refuses a
 list that would make a revoked key active again, and deletes a device's bundle and one-time
 prekeys in the same transaction as soon as its key is no longer the active holder of its id.
 
+A client can ask one node whether it holds an account (`directory::account_at_node`), so that a node
+without the account is told apart from a node that did not answer. It fetches the `IdentityDoc` and
+nothing else, on a connection of its own, and stores nothing. The node **holds** the account when the
+document it serves verifies and names that account, also when it is an older one; it does **not hold**
+it when it answers that it has no such record or account. Every other case (another refusal, no
+answer, a time-out, bytes that do not verify, the document of another account) is an error and says
+nothing about the account. The node learns that this account was asked for, from this internet
+address, at this time. That a node holds the document is no proof that it serves the account: the
+records are public, and a node can lie.
+
 Source: `pigeon-node` `records`, `records::device_list`, `records::identity_doc`,
 `records::bundle`, `records::prekeys`; `pigeon-crypto` `identity_records::device_join`;
+`pigeon-sdk` `directory`;
 [ADR 0014](../adr/0014-identity-record-transport.md) sections 2.4 and 2.9.
 
 ### 4.4 What a device signs
@@ -1773,6 +1785,7 @@ finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-us
   The desktop client calls it when an account opens and every 24 hours while it stays open; a name
   whose device does not open the client lapses 90 days (plus the clock skew) after its last signed
   `published_at` that a node holds.
+  A removed device publishes, renews and withdraws no username.
   A found entry names an account and no node; `add_contact_from_entry` then runs the add of a contact
   card, and the keys served for the account must hash to the account of the entry.
 - **Not a credential.** A username is an alias. The contact is pinned by account id and the safety
@@ -1893,7 +1906,10 @@ that another list was published meanwhile, it joins that list and signs again ab
 
 A recovery that stops after its list may have reached a node keeps its profile, marked
 **unconfirmed**, because its key may already be listed. `--finish`, `--give-up` (which
-publishes a list that revokes the key) and `--resume` settle it. Recovery brings back the
+publishes a list that revokes the key) and `--resume` settle it.
+If the device was removed from the account before its keys went out, `--resume` says so and
+`--give-up` deletes the profile, only when the node serves a list that revokes the key.
+Recovery brings back the
 identity only: the local chat history is not carried over ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-sdk` `recovery`, `recovery::activate`, `recovery::finish`,
@@ -1911,8 +1927,7 @@ set, full at 1 024 entries, cannot hold. A notice is stored in the profile and p
 by every command that opens the profile, until the user answers it with `answer-change`. A notice that names a key shows the device by
 its id and its short fingerprint and says that, if the user did not make the change, someone
 else holds the seed. A device that sees its own key removed signs and sends nothing more for
-the account. When a verified list of a contact gains a revoked key, the profile keeps a notice
-about that too; the SDK exposes it, and no command prints it yet.
+the account.
 
 An app that holds the owned handle of the SDK lists the pending notices grouped by change
 (`Handle::own_device_notices`), answers one change as "mine" or "not mine"
@@ -1921,13 +1936,20 @@ An app that holds the owned handle of the SDK lists the pending notices grouped 
 answer is local: it signs, revokes and sends nothing. A device that was removed still lists and answers
 its notices and shows its history, and refuses every send.
 
-When a contact removes a device, the app gets one line for that contact with the number of devices
-removed since the user last said "got it" (`Handle::contact_device_changes`), a call that gives that
-line back (`Handle::acknowledge_contact_device_change`) and a wake
-(`Handle::contact_device_notice_wake`). Showing the line does not end it, and a removal that came after
+When a contact removes or adds a device, the app gets one line for each kind for that contact, with
+the number of devices removed or added since the user last said "got it"
+(`Handle::contact_device_changes`), a call that gives one line back
+(`Handle::acknowledge_contact_device_change`) and a wake
+(`Handle::contact_device_notice_wake`). Showing a line does not end it, and a change that came after
 it was shown stays to be seen while the app keeps one list of a contact and lists again after each
-answer. In the CLI, `receive` prints the line beside a message of that account and `contact-devices`
-shows it and ends it.
+answer. The first list of a contact raises nothing: there is nothing to compare it with. A line does
+not say who made the change, and it blocks no send. In the CLI, `receive` prints the lines beside a
+message of that account and `contact-devices` shows them and ends one.
+
+Each device of the user raises its own lines about a contact, and none is synchronised. So a line that
+was closed on one device still waits on the other, and it can have another time or another number there.
+A newly linked device receives the account ids of the contacts and not their lists, so the first list it
+fetches is its baseline and it shows no earlier change.
 
 Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-store`
 `own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`,

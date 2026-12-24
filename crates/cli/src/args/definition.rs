@@ -81,6 +81,8 @@ pub(super) const ANSWER_MINE: &str = "mine";
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 /// The kind `removed` of `--got-it`.
 pub const GOT_IT_REMOVED: &str = "removed";
+/// The kind `added` of `--got-it`.
+pub const GOT_IT_ADDED: &str = "added";
 
 /// The whole program: `pigeon-cli` and its commands.
 pub(super) fn cli() -> Command {

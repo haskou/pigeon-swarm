@@ -17,22 +17,37 @@
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    runtime::Runtime,
+    sync::{broadcast, mpsc, oneshot, watch},
+};
 
 use super::{
     command::Command,
     deletion::{AllowedDeletion, DeletionRequest, Deletions},
     delivery::Returned,
     error::HandleError,
-    lifecycle::Shutdown,
     session::Session,
     shared::SharedConnector,
 };
 use crate::{
+    closing::Closing,
+    identifiers::AccountId,
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, ProfileError, username::UsernameConfig},
 };
+
+/// What the profile tells the handle beside the answers of the commands. Each ends when the owner
+/// thread drops the profile.
+pub(super) struct Signals {
+    /// The own-device notices changed.
+    pub(super) own_device_notices: watch::Receiver<()>,
+    /// The notices about the devices of a contact changed.
+    pub(super) contact_device_notices: watch::Receiver<()>,
+    /// The names of the contact with this account may have changed.
+    pub(super) name_changes: broadcast::Receiver<AccountId>,
+}
 
 /// What the caller of `spawn` hands to the owner thread besides the opener of the profile.
 pub(super) struct OwnerParts<C> {
@@ -41,11 +56,11 @@ pub(super) struct OwnerParts<C> {
     pub(super) commands: mpsc::Receiver<Command>,
     /// What callers left unread, told to the owner before every command.
     pub(super) returned: mpsc::UnboundedReceiver<Returned>,
-    pub(super) shutdown: Shutdown,
+    pub(super) shutdown: Closing,
     /// The requests to delete the profile, which do not wait behind the commands.
     pub(super) deletions: mpsc::Receiver<DeletionRequest>,
     /// Told once whether the profile opened.
-    pub(super) opened: oneshot::Sender<Result<watch::Receiver<()>, HandleError>>,
+    pub(super) opened: oneshot::Sender<Result<Signals, HandleError>>,
     /// The username configuration of the username commands, validated at spawn.
     pub(super) usernames: UsernameConfig,
 }
@@ -67,7 +82,7 @@ where
         usernames,
     } = parts;
     let runtime = match runtime.build() {
-        Ok(runtime) => runtime,
+        Ok(runtime) => OwnerRuntime(Some(runtime)),
         Err(error) => {
             let _ = opened.send(Err(HandleError::Spawn(error)));
             return;
@@ -93,11 +108,35 @@ where
     }
 }
 
+/// The runtime the owner thread blocks on. Its end waits for no blocking thread: the one blocking
+/// task of our code there is the lookup of a node name, which nothing can cancel and which holds
+/// no key and no connection (ADR 0028 section 2.9, "Shutdown and drop order"). The profile, a local
+/// declared after it, is gone by then.
+struct OwnerRuntime(Option<Runtime>);
+
+impl OwnerRuntime {
+    /// Runs `serving` to its end: the deletion it ended for, if it did.
+    fn block_on(
+        &self,
+        serving: impl Future<Output = Option<AllowedDeletion>>,
+    ) -> Option<AllowedDeletion> {
+        self.0.as_ref()?.block_on(serving)
+    }
+}
+
+impl Drop for OwnerRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
 /// What the session serves with once the profile is open.
 struct Serving {
     commands: mpsc::Receiver<Command>,
     returned: mpsc::UnboundedReceiver<Returned>,
-    shutdown: Shutdown,
+    shutdown: Closing,
     deletions: mpsc::Receiver<DeletionRequest>,
     usernames: UsernameConfig,
 }
@@ -109,21 +148,26 @@ async fn serve<C>(
     connector: C,
     clock: Arc<dyn Clock>,
     serving: Serving,
-    opened: oneshot::Sender<Result<watch::Receiver<()>, HandleError>>,
+    opened: oneshot::Sender<Result<Signals, HandleError>>,
 ) -> Option<AllowedDeletion>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    let connector = SharedConnector::new(connector);
+    let connector = SharedConnector::new(connector, serving.shutdown.clone());
     let messenger = match Messenger::new(connector.clone(), profile, clock) {
-        Ok(messenger) => messenger,
+        Ok(messenger) => messenger.ending_at(serving.shutdown.clone()),
         Err(error) => {
             let _ = opened.send(Err(HandleError::Sdk(error)));
             return None;
         }
     };
     // A caller that stopped waiting for the open leaves nobody to serve.
-    if opened.send(Ok(profile.own_device_notice_wake())).is_err() {
+    let signals = Signals {
+        own_device_notices: profile.own_device_notice_wake(),
+        contact_device_notices: profile.contact_device_notice_wake(),
+        name_changes: profile.contact_name_changes(),
+    };
+    if opened.send(Ok(signals)).is_err() {
         return None;
     }
     let Serving {

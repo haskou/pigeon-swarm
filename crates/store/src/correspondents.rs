@@ -10,12 +10,16 @@
 //! account ([`delete_in`]); blocking is not this record, ADR 0021 section 2.7. An account that
 //! becomes a correspondent stops being a message request: adding it removes its request head in
 //! the same transaction and keeps its list of seen base keys (ADR 0014 section 2.6.2). Record
-//! `correspondent.v1.<account id>`, one format byte `1`; anything else is refused whole
+//! `correspondent.v1.<account id>`, the format byte `2` and one byte that says how the account was
+//! accepted ([`AcceptedBy`]); anything else is refused whole
 //! ([`ContactError::CorrespondentMalformed`]), never read as "not a correspondent", so damage
-//! fails closed. The trust state is a record of its own ([`trust`]). A linked device starts with
-//! the carried set (ADR 0025 section 2.8.2), written by [`add_carried_in`] because an
-//! [`AccountId`] has no constructor from bytes. The record names an account, so it is not logged;
-//! it holds no secret. Notes: ADR 0021 section 2.5.3, `correspondents.rs`.
+//! fails closed. How the account was accepted is what the user did first: a later add does not
+//! change it. It is shown to the user and never read by an authorization rule, which asks only
+//! whether the account is here ([`contains`]). The trust state is a record of its own
+//! ([`trust`]). A linked device starts with the carried set (ADR 0025 section 2.8.2), written by
+//! [`add_carried_in`] because an [`AccountId`] has no constructor from bytes. The record names an
+//! account, so it is not logged; it holds no secret. Notes: ADR 0021 section 2.5.3,
+//! `correspondents.rs`.
 
 pub mod trust;
 
@@ -26,16 +30,73 @@ use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, MessageRequestError, StoreError};
 use crate::{contacts, message_requests};
 
-/// The prefix of a correspondent record name; the account id in lower-case
-/// hex follows.
-const NAME_PREFIX: &str = "correspondent.v1.";
+/// The prefix of a correspondent record name, closed to the generic writers of the database; the
+/// account id in lower-case hex follows.
+pub(crate) const NAME_PREFIX: &str = "correspondent.v1.";
 
 /// The format byte of an accepted correspondent, the only one this version
 /// writes and reads.
-const FORMAT_ACCEPTED: u8 = 1;
+const FORMAT: u8 = 2;
 
-/// The whole value of an accepted correspondent's record.
-const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
+/// The whole value of an accepted correspondent's record: the format byte and the way.
+type Record = [u8; 2];
+
+/// What the user did when an account was first accepted on this device. A front end shows it; no
+/// rule of sending, granting or trust reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptedBy {
+    /// The user added it from a contact card.
+    Card,
+    /// The user added it from an entry of a username lookup.
+    Username,
+    /// The user accepted its message request, or answered it.
+    Request,
+    /// This device does not know: the user wrote to it first, or the linking carried it.
+    NotKnown,
+}
+
+/// What the user added an account from. The other two ways of [`AcceptedBy`] come from this module
+/// alone, so no caller states them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddedFrom {
+    /// A contact card.
+    Card,
+    /// An entry of a username lookup.
+    Username,
+}
+
+impl AcceptedBy {
+    /// The stored form.
+    const fn encode(self) -> Record {
+        let way = match self {
+            Self::Card => 1,
+            Self::Username => 2,
+            Self::Request => 3,
+            Self::NotKnown => 4,
+        };
+        [FORMAT, way]
+    }
+
+    /// Reads the stored form back: exactly the values this module writes.
+    fn decode(stored: &[u8]) -> Result<Self, StoreError> {
+        match stored {
+            [FORMAT, 1] => Ok(Self::Card),
+            [FORMAT, 2] => Ok(Self::Username),
+            [FORMAT, 3] => Ok(Self::Request),
+            [FORMAT, 4] => Ok(Self::NotKnown),
+            _ => Err(StoreError::Contact(ContactError::CorrespondentMalformed)),
+        }
+    }
+}
+
+impl From<AddedFrom> for AcceptedBy {
+    fn from(from: AddedFrom) -> Self {
+        match from {
+            AddedFrom::Card => Self::Card,
+            AddedFrom::Username => Self::Username,
+        }
+    }
+}
 
 /// As [`add_in`], in a transaction of its own and with no check of the trust record: for tests
 /// only, because a user action accepts an account through the rule of the SDK.
@@ -52,7 +113,9 @@ pub fn add_for_a_test(database: &Database, account_id: &AccountId) -> Result<(),
 /// Adds `account_id` to the accepted correspondents with the other writes of the
 /// [`Transaction`], or not at all. Adding an account that is already in the set changes nothing
 /// and succeeds. It reads no trust record: the caller applies the rule of an acceptance in the
-/// same transaction (ADR 0021 section 2.5).
+/// same transaction (ADR 0021 section 2.5). An account with an open message request, also one whose
+/// head does not read back, is accepted [`AcceptedBy::Request`]; any other is
+/// [`AcceptedBy::NotKnown`].
 ///
 /// # Errors
 ///
@@ -61,7 +124,28 @@ pub fn add_for_a_test(database: &Database, account_id: &AccountId) -> Result<(),
 /// [`MessageRequestError::RequestTextsLeft`] while the message request of the account holds a
 /// text, which the caller moves or deletes first; [`StoreError::BackendFault`].
 pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    add_with_requests_removed(transaction, account_id.as_bytes())
+    let account = account_id.as_bytes();
+    // Read before the head goes with the add, and by presence: a damaged head is a request too.
+    let by = if message_requests::has_head_in(transaction, account)? {
+        AcceptedBy::Request
+    } else {
+        AcceptedBy::NotKnown
+    };
+    add_with_requests_removed(transaction, account, by)
+}
+
+/// As [`add_in`], for an account the user added from a card or from an entry of a username lookup:
+/// that is the way kept with it, also when it has an open message request.
+///
+/// # Errors
+///
+/// As [`add_in`].
+pub fn add_from_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+    from: AddedFrom,
+) -> Result<(), StoreError> {
+    add_with_requests_removed(transaction, account_id.as_bytes(), from.into())
 }
 
 /// As [`add_in`], for an account that came as bytes in the set the linking
@@ -69,7 +153,8 @@ pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(
 /// activation of a linked device in its transaction; no receive path and no user
 /// action calls it, because bytes that no verified key produced are only safe
 /// from the own device the provisioning proved (checks N1 to N6, the seed binding
-/// it to the account). It writes the record [`add_in`] writes.
+/// it to the account). How the user accepted it on the other device did not come with it, so it is
+/// [`AcceptedBy::NotKnown`], whatever this profile holds.
 ///
 /// # Errors
 ///
@@ -78,7 +163,19 @@ pub fn add_carried_in(
     transaction: &Transaction<'_>,
     account_id: &[u8; ACCOUNT_ID_LEN],
 ) -> Result<(), StoreError> {
-    add_with_requests_removed(transaction, account_id)
+    add_with_requests_removed(transaction, account_id, AcceptedBy::NotKnown)
+}
+
+/// How `account_id` was accepted, or `None` for an account that is no accepted correspondent.
+///
+/// # Errors
+///
+/// As [`contains`].
+pub fn accepted_by(
+    database: &Database,
+    account_id: &AccountId,
+) -> Result<Option<AcceptedBy>, StoreError> {
+    accepted_by_named(database, &record_name(account_id))
 }
 
 /// Whether `account_id` is an accepted correspondent.
@@ -114,14 +211,21 @@ pub(crate) fn contains_bytes_in(
     contains_named(transaction, &record_name_of(account_id))
 }
 
-/// The one read of the accepted predicate: whether the record `name` is stored, refusing a record
-/// that is not the one this module writes.
+/// The accepted predicate: whether the record `name` is stored, whatever way it holds, refusing a
+/// record that is not one this module writes.
 fn contains_named(reader: &impl RawRecords, name: &str) -> Result<bool, StoreError> {
+    accepted_by_named(reader, name).map(|accepted| accepted.is_some())
+}
+
+/// The one read of the record `name`.
+fn accepted_by_named(
+    reader: &impl RawRecords,
+    name: &str,
+) -> Result<Option<AcceptedBy>, StoreError> {
     reader
         .get(name)?
-        .map(|stored| check_record(&stored))
+        .map(|stored| AcceptedBy::decode(&stored))
         .transpose()
-        .map(|accepted| accepted.is_some())
 }
 
 /// The accepted correspondents that this profile holds a contact of, and how many records could
@@ -169,7 +273,7 @@ fn accepted_in_rows(rows: &impl RawRecords) -> Result<AcceptedAccounts, StoreErr
             continue;
         };
         match rows.get(&name)? {
-            Some(stored) if check_record(&stored).is_ok() => {}
+            Some(stored) if AcceptedBy::decode(&stored).is_ok() => {}
             Some(_) => {
                 skipped += 1;
                 continue;
@@ -194,50 +298,54 @@ fn accepted_in_rows(rows: &impl RawRecords) -> Result<AcceptedAccounts, StoreErr
 ///
 /// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    transaction.delete(&record_name(account_id))?;
+    RawRecords::delete(transaction, &record_name(account_id))?;
     Ok(())
 }
 
-/// Adds the account and removes its request head, in `transaction`: an account holds a
-/// correspondent record or the head of a request, never both. Its list of seen base keys and the
-/// rows stay. A text of the request that is still there refuses it with
+/// Stores `value` as the correspondent record of `account_id` with no check, for a test of a
+/// damaged one: the generic writers refuse the name. It exists under the `test-support` feature,
+/// which only a dev-dependency turns on.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    account_id: &AccountId,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    RawRecords::put(database, &record_name(account_id), value)
+}
+
+/// Adds the account, accepted `by`, and removes its request head, in `transaction`: an account
+/// holds a correspondent record or the head of a request, never both. Its list of seen base keys
+/// and the rows stay. A text of the request that is still there refuses it with
 /// [`MessageRequestError::RequestTextsLeft`], so no path accepts an account and forgets what it
 /// wrote: the acceptance moves the texts first (`message_requests/accept.rs`).
 fn add_with_requests_removed(
     transaction: &Transaction<'_>,
     account_id: &[u8; ACCOUNT_ID_LEN],
+    by: AcceptedBy,
 ) -> Result<(), StoreError> {
     if message_requests::has_texts_in(transaction, account_id)? {
         return Err(MessageRequestError::RequestTextsLeft.into());
     }
-    add_named(transaction, &record_name_of(account_id))?;
+    add_named(transaction, &record_name_of(account_id), by)?;
     message_requests::remove_head_in(transaction, account_id)
 }
 
-/// Writes the record `name` unless one is stored; a stored one must be the
-/// record of an accepted correspondent.
-fn add_named(writer: &impl RawRecords, name: &str) -> Result<(), StoreError> {
-    if let Some(stored) = writer.get(name)? {
-        return check_record(&stored);
-    }
-    if writer.put_if_absent(name, &ACCEPTED_RECORD)? {
+/// Writes the record `name`, accepted `by`, unless one is stored: the first way stays. A stored one
+/// must be the record of an accepted correspondent.
+fn add_named(writer: &impl RawRecords, name: &str, by: AcceptedBy) -> Result<(), StoreError> {
+    if writer.put_if_absent(name, &by.encode())? {
         return Ok(());
     }
-    // Another handle added it between the read and the write: what it wrote
-    // must be the same record.
     let stored = writer
         .get(name)?
         .ok_or(StoreError::Contact(ContactError::CorrespondentMalformed))?;
-    check_record(&stored)
-}
-
-/// Accepts exactly the value this module writes: one byte, format 1.
-fn check_record(stored: &[u8]) -> Result<(), StoreError> {
-    if stored == ACCEPTED_RECORD {
-        Ok(())
-    } else {
-        Err(StoreError::Contact(ContactError::CorrespondentMalformed))
-    }
+    AcceptedBy::decode(&stored).map(drop)
 }
 
 /// The name of the record of `account_id`. Public so that a test of a caller that

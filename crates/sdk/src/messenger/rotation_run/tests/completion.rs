@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The completion of a round (spec section 4.5.7, "The mark is cleared when the
-//! node accepted version + 1 and the grant-only messages are queued"; rows W5
-//! and W8): a round completes only when a node accepted version + 1 and the
-//! grant-only messages are queued; a node that cannot be reached leaves it
-//! pending; a restart between the registration and the queueing resumes without
-//! signing a second version.
+//! The completion of a round (ADR 0021 section 2.6.1; rows W5 and W8): a round
+//! completes only when a node accepted version + 1 and every grant-only message
+//! had its turn; a node that cannot be reached leaves it pending; a restart
+//! between the registration and the messages resumes without signing a second
+//! version.
 
 use super::{due_scene, outcomes, queue::Queue, scene::two_node_roles};
 use crate::messenger::{PendingStep, RoundOutcome, RoundReport};

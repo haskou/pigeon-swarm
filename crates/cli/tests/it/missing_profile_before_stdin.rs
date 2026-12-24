@@ -28,6 +28,7 @@ const POLL: Duration = Duration::from_millis(20);
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 const NETWORK: &str = "7075626c6963";
+const ACCOUNT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const CARD: &str = "/nonexistent/missing-profile.card";
 
 /// Every run that opens a profile: the command and the flags that follow
@@ -63,6 +64,7 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
     ("delete-history", &["--to", CARD]),
     ("history-retention", &["--off"]),
     ("devices", &[]),
+    ("contact-devices", &["--account", ACCOUNT]),
     ("revoke-device", &["--node", NODE_ADDRESS, "--device", "2"]),
     ("publish-device-list", &["--node", NODE_ADDRESS]),
     ("resend-first-publication", &[]),

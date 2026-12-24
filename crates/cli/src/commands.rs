@@ -21,11 +21,13 @@ use pigeon_sdk::{
 
 use crate::args::RecoverArgs;
 
+mod contact_devices;
 mod contacts;
 mod error;
 mod forget_attempts;
 mod history;
 mod invitation;
+pub use contact_devices::contact_devices;
 pub use contacts::{add_contact, reconfirm, verify};
 pub use invitation::accept_invitation;
 mod devices;

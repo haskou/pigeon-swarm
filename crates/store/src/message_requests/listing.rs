@@ -1,66 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The list of the open message requests, read in one transaction (ADR 0021 section 2.7): the
-//! heads that read back, the account each one names and when it was first seen. A request is an
-//! account with a head and no correspondent record; an account that has both is accepted and is
-//! no request. The account of a request is the one its stored contact names, as for a removal. A
-//! record that does not read back is counted, never read as "no request".
+//! The list of the open message requests, one page of it in one transaction (ADR 0021 section 2.7):
+//! the order of every request by the time it was first seen, and who the requests of one page are.
+//! A request is an account with a head and no correspondent record; an account that has both is
+//! accepted and is no request.
+//!
+//! The order needs the heads alone, so a contact is read for the requests of the page and for no
+//! other, and no device key of it is checked. A record that does not read back is counted, never
+//! read as "no request": a damaged head or correspondent record has no place in the order and is
+//! counted for the whole list, and a damaged contact keeps its place and is counted on its page.
+
+use std::cmp::Ordering;
 
 use pigeon_core::message_requests::AccountBytes;
-use pigeon_crypto::account::AccountId;
 
 use super::{RequestHead, names};
+use crate::contacts::{self, ContactIdentity};
+use crate::correspondents;
 use crate::database::{RawRecords, Transaction};
-use crate::error::{ContactError, StoreError};
-use crate::{contacts, correspondents};
+use crate::error::{ContactError, MessageRequestError, StoreError};
 
-/// One open request: the account and its head.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ListedRequest {
-    account: AccountId,
+/// The most requests one page of the list holds: the size that was measured (ADR 0028 section
+/// 2.10).
+pub const REQUEST_PAGE_ROWS: usize = 16;
+
+/// One open request of a page: its head and who its contact is. No `Debug`: it names a stranger
+/// of the user.
+pub struct RequestRow {
     head: RequestHead,
+    contact: ContactIdentity,
 }
 
-impl ListedRequest {
-    /// The account of the request.
-    #[must_use]
-    pub const fn account(&self) -> &AccountId {
-        &self.account
-    }
-
+impl RequestRow {
     /// The head of the request.
     #[must_use]
     pub const fn head(&self) -> &RequestHead {
         &self.head
     }
+
+    /// Who the stored contact of the request is, read with no signature check.
+    #[must_use]
+    pub const fn contact(&self) -> &ContactIdentity {
+        &self.contact
+    }
 }
 
-/// The open requests of the profile, in the order of their head names, and how many heads could
-/// not be listed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RequestListing {
-    requests: Vec<ListedRequest>,
+/// The requests of one page, the order of the whole list and what does not read back. No `Debug`:
+/// it names strangers of the user.
+pub struct RequestPage {
+    order: Vec<AccountBytes>,
+    rows: Vec<RequestRow>,
+    left_out: usize,
     unreadable: usize,
 }
 
-impl RequestListing {
-    /// The open requests, ascending by the bytes of their account.
+impl RequestPage {
+    /// The requests of the page, in the order of the list.
     #[must_use]
-    pub fn requests(&self) -> &[ListedRequest] {
-        &self.requests
+    pub fn rows(&self) -> &[RequestRow] {
+        &self.rows
     }
 
-    /// The requests moved out, ascending by the bytes of their account.
+    /// How many requests of this page have a place in the order and no row, because their contact
+    /// is missing, does not read back or stands beside a tombstone.
     #[must_use]
-    pub fn into_requests(self) -> Vec<ListedRequest> {
-        self.requests
+    pub const fn left_out(&self) -> usize {
+        self.left_out
     }
 
-    /// How many heads were left out: a name that is not the one computed from an account, a head
-    /// that is not canonical, a contact that is missing or does not read back, or an account whose
-    /// correspondent record does not read back.
+    /// How many heads of the whole list have no place in the order: a name that is not the one
+    /// computed from an account, a head that is not canonical, or an account whose correspondent
+    /// record does not read back.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
+    }
+
+    /// The accounts of every open request, in the order of the list, moved out: what tells a
+    /// caller that two reads saw one order.
+    #[must_use]
+    pub fn into_order(self) -> Vec<AccountBytes> {
+        self.order
     }
 }
 
@@ -101,8 +120,7 @@ fn open_heads_in(transaction: &Transaction<'_>) -> Result<OpenHeads, StoreError>
 
 /// The accounts of the open requests, as their head names give them, ascending, with no contact
 /// read: a head that reads back, no correspondent record. The cheap read that the order of the
-/// conversations needs; a request whose contact does not read back is in it, and
-/// [`listing_in`] counts that one as unreadable.
+/// conversations needs; a request whose contact does not read back is in it.
 ///
 /// # Errors
 ///
@@ -115,26 +133,59 @@ pub fn open_accounts_in(transaction: &Transaction<'_>) -> Result<Vec<AccountByte
         .collect())
 }
 
-/// Lists the open requests inside `transaction`: every head name is read, an account with a
-/// correspondent record is left out (it is accepted), and a head or a record that does not read
-/// back is counted in [`RequestListing::unreadable`].
+/// The order of the list: the request first seen last comes first, the account bytes among equal
+/// times. Total, because no two heads name one account.
+fn by_newest_first(
+    (first, first_head): &(AccountBytes, RequestHead),
+    (second, second_head): &(AccountBytes, RequestHead),
+) -> Ordering {
+    second_head
+        .first_seen()
+        .cmp(&first_head.first_seen())
+        .then_with(|| first.cmp(second))
+}
+
+/// The open requests, newest first, and the rows of the page that starts at position `start` and
+/// holds at most `size` of them. A `start` past the end is an empty page. The contacts of the
+/// other pages are not read. A row shows no device key, so a contact whose only fault is one that
+/// is not canonical is listed; accepting it refuses it.
 ///
 /// # Errors
 ///
-/// [`StoreError::BackendFault`] and the authentication errors of a row.
-pub fn listing_in(transaction: &Transaction<'_>) -> Result<RequestListing, StoreError> {
-    let open = open_heads_in(transaction)?;
-    let mut unreadable = open.unreadable;
-    let mut requests = Vec::new();
-    for (account, head) in open.heads {
-        match contacts::account_of_claim_in(transaction, &account) {
-            Ok(Some(account)) => requests.push(ListedRequest { account, head }),
-            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => unreadable += 1,
+/// [`MessageRequestError::PageSizeOutOfRange`] for a `size` of 0 or above [`REQUEST_PAGE_ROWS`],
+/// before anything is read; [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn page_in(
+    transaction: &Transaction<'_>,
+    start: usize,
+    size: usize,
+) -> Result<RequestPage, StoreError> {
+    if size == 0 || size > REQUEST_PAGE_ROWS {
+        return Err(MessageRequestError::PageSizeOutOfRange.into());
+    }
+    let OpenHeads {
+        mut heads,
+        unreadable,
+    } = open_heads_in(transaction)?;
+    heads.sort_unstable_by(by_newest_first);
+    let mut rows = Vec::new();
+    let mut left_out = 0;
+    for (account, head) in heads.iter().skip(start).take(size) {
+        match contacts::identity_of_claim_in(transaction, account) {
+            Ok(Some(contact)) => rows.push(RequestRow {
+                head: *head,
+                contact,
+            }),
+            Ok(None)
+            | Err(StoreError::Contact(
+                ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed,
+            )) => left_out += 1,
             Err(other) => return Err(other),
         }
     }
-    Ok(RequestListing {
-        requests,
+    Ok(RequestPage {
+        order: heads.into_iter().map(|(account, _)| account).collect(),
+        rows,
+        left_out,
         unreadable,
     })
 }

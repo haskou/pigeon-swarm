@@ -633,7 +633,9 @@ through one function (`crates/sdk/src/profile/directory/stored_contacts/accept.r
 
 After a refusal only the contact and its mark may have changed: there is no correspondent record, no grant, no history row,
 no queued or kept copy and no acknowledgement, and a waiting request still waits. The way out is the reconfirmation of the
-safety number, which needs no accepted account. An account with other keys has another `AccountId` (a person who starts again
+safety number, which needs no accepted account. A front end that has only a card or an entry of a username lookup, and no
+request to show, gets the held account from `Handle::held_account_of_claim`: the account comes from the stored contact,
+never from the claim, and that it is held says neither that it is accepted nor that it is verified. An account with other keys has another `AccountId` (a person who starts again
 from a new seed, for example), so it is neither marked nor refused. The records that linking carries are written by the new
 device as they come; a contact marked changed is not among them (ADR 0025 section 9.7).
 
@@ -883,14 +885,22 @@ answer").
 
 ```text
 correspondent.v1.<account id, 64 lower-case hex digits>
-  format (1) = 1                                                     1 byte
+  format (1) = 2                                                     1 byte
+  way (1)          1 card, 2 username, 3 accepted request, 4 not known 1 byte
 ```
 
 The name is computed from the typed `AccountId` and never parsed back. The
-value is exactly format byte 1, "accepted"; anything else is refused whole
+value is exactly these two bytes; anything else is refused whole
 (`ContactError::CorrespondentMalformed`), never read as "not a
 correspondent" and never written over, so damage fails closed (no grant is
-sent) and stays visible. The trust state is a record of its own (`trust`):
+sent) and stays visible. The way is what the user did when the account was
+first accepted on this device; a later add does not change it. It is shown and
+never read by an authorization rule. An account the linking carried is
+`not known`, and so is one the user wrote to first. The add of a card and the
+add of an entry of a username lookup name their way; the store alone gives the
+other two, from the head of a message request that the accepting transaction
+still finds, by presence. The name prefix is closed to the generic writers and
+deleters of the store (ADR 0028 section 2.1, rule 1). The trust state is a record of its own (`trust`):
 it is written for contacts that are not correspondents, and this record stays
 the one authorization reads. It names an account, so it is not logged; it
 holds no secret.
@@ -1560,8 +1570,8 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   open, or at the next app open if the deadline passed while it was closed. It never runs before the deadline.
 - A further revocation learned before the deadline joins the same mark and does not draw a new delay (a new draw
   would let a stream of revocations postpone the rotation for ever). One rotation covers every revocation pending at
-  its deadline. The mark is cleared when the node accepted version + 1 and every grant-only message was taken by a node
-  or refused by one. A round that does not get that far is tried again on the schedule of section 2.3.1 (60 s, doubling
+  its deadline. The mark is cleared when the node accepted version + 1 and
+  every grant-only message of the round had its turn: a node took it or refused it, or this device could not seal it. A round that does not get that far is tried again on the schedule of section 2.3.1 (60 s, doubling
   up to 16 min, no cap) while the app stays open, and at once at the next open; each step has its own schedule. The
   registration waits for each mailbox and holds the later rounds of that mailbox; the messages wait for each round and
   hold no other round. While the app stays open the device remembers, in memory and for one registration version, the
@@ -1580,7 +1590,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   channel of §3.8.11: the rotating device sends the grant of its own mailbox as the payload of an ordinary own-device
   session (option B3: provenance `0x02`, started from a verified bundle of a sibling that the verified `DeviceList` lists
   active) and writes it into the **sibling's intro queue** (option C4: `ReserveIntro` and `PutIntro`, padded to the intro
-  bucket, section 2.7.1), never into the sibling's mailbox. The sibling step runs in the run of the rotation, after version + 1 was accepted and after the grant-only messages of the correspondents, with at most one blob per sibling and network in each run. A sibling the step could not reach is tried again by the next run while the round is pending; the completion of the round does not wait for the siblings. The sibling accepts it by the own-device accept rule of section 2.5.1 and stores it under store rules 1 to 5, which do not change. **Fallback (Not built yet; it comes with own-device sync, in the sibling-fallback work of milestone PV):** a sibling whose `Put` into the rotated
+  bucket, section 2.7.1), never into the sibling's mailbox. The sibling step runs in the run of the rotation, after version + 1 was accepted and after the grant-only messages of the correspondents, with at most one blob per sibling and network in each run. The round completes right after the sibling step, whatever the step reached, so a sibling it missed gets nothing more from that round; only a run that stops before the completion tries it again. The sibling accepts it by the own-device accept rule of section 2.5.1 and stores it under store rules 1 to 5, which do not change. **Fallback (Not built yet; it comes with own-device sync, in the sibling-fallback work of milestone PV):** a sibling whose `Put` into the rotated
   mailbox is `DENIED` asks through the rotating device's intro queue, as a contact that lost its grant does (section 2.7.1), and gets the
   grant back through its own intro queue. Intro blobs are not replicated and expire after 30 days (section 2.7.1), so the fallback covers a
   grant that was lost with its node or expired unread. In v1 no device writes into a sibling's mailbox (§3.8.11, Kind), so the fallback and its 30-day expiry recovery are built with own-device sync. **This is a custom construction (CW1):** it needs a security review of
@@ -1997,8 +2007,9 @@ original the receiver already opened, or a message request read and not yet acce
   never open. **One exception, the first message of an account that has no request and no correspondent record** (a stranger
   whose request was evicted or deleted, or a new one): a hit, or a sender-time refusal, rolls back the whole commit of the step,
   so no request, session, base key list or contact is built from a text that was already shown, and the blob is confirmed as
-  the same permanent refusal with no acknowledgement. A message with no text
-  (a grant-only message) has no id and is not covered: it can bring back an empty request, the limit stated in section 2.7. Two
+  the same permanent refusal with no acknowledgement. A first message
+  of such an account that carries no text (a grant-only message) is refused the same way, and nothing of it is stored
+  (`ReceiveError::RequestWithoutText`, section 2.7). Two
   consequences are accepted. A text refused for a sender time ahead of the clock leaves nothing for such an account, so a node
   that kept the blob can deliver it again later, and it then shows once, for the first time. And a copy of such a message on a
   one-time prekey that is refused costs one open and one rebuild of the inbox at each delivery, because the refusal spends
@@ -2775,8 +2786,10 @@ the spent prekey and stores nothing; and a text that starts the session again on
 it until it has had a reply) opens as a fresh text and makes a new request, unless its id was shown. (2) If the user adds the
 person again after a delete, the acceptance sends no acknowledgement for the deleted texts, but the one new seal of a deleted
 text that the sender sends later (within the seven days of the resend) gets the one acknowledgement that a text already shown
-gets from an accepted account, and shows nothing. (3) A message that carries no text (a grant-only message) can bring back an
-empty request after a delete. (4) A first message whose text was never shown can build the request again. If the user accepts, the device sends a grant-only message to every active device of the
+gets from an accepted account, and shows nothing. (3) A first message that carries no text is refused for an
+account with no request and no correspondent record, and nothing of it is stored (`ReceiveError::RequestWithoutText`, a
+permanent refusal); as for every refused message, a revocation or an identity change that its records prove is still kept
+(ADR 0011 section 2.6): it makes no empty request, brings none back after a delete and evicts none at the cap. (4) A first message whose text was never shown can build the request again. If the user accepts, the device sends a grant-only message to every active device of the
 sender (section 2.5.1) and the sender becomes a correspondent who writes to the contact mailbox; a reply on the bound session
 carries the grant as well. The sender's own first message carries the sender's grant, since the sender chose the
 recipient. A recipient that holds no send-ready session with the sender opens that message on a `0x01` record. From a
@@ -4135,9 +4148,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   grant for a sibling travels through its intro queue, which is not replicated and expires after 30 days. The `DENIED`
   fallback that covers this gap (Q13; row G14 of ADR 0025, section 2.6.1, "Fallback") is **not built yet**: it is built with
   own-device sync. What holds today: no device writes into a sibling's mailbox (ADR 0025 section 9.11, "Kind"), so no sibling `Put`
-  into a rotated mailbox is `DENIED` and the missing fallback blocks no traffic; a sibling that the push did not reach is
-  tried again by the next run while the round is pending; a sibling that stays closed past 30 days, or whose custodian node
-  is gone, has no recovery path yet; and a thief who
+  into a rotated mailbox is `DENIED` and the missing fallback blocks no traffic; a sibling that the push did not reach gets
+  nothing more from that round (only a run that stops before the completion tries it again); a sibling that stays closed
+  past 30 days, or whose custodian node is gone, has no recovery path yet; and a thief who
   holds the seed unlocked is stopped only by a new account (ADR 0001 section 2.5.2, threat model §2.6).
 - **Late duplicates.** A confirmed blob that reaches a node by replication more than `max(3 W, H)` after its confirm is
   stored again and read as a duplicate (2.8); bounded by the per-mailbox blob and byte cap. The node side is built: the set keeps each digest from the signed `confirm_ts`, within the mailbox's byte cap, pinned by

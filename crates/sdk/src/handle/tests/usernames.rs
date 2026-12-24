@@ -32,6 +32,7 @@ use super::{
 };
 use crate::{
     Messenger, Profile,
+    closing::Closing,
     error::SdkError,
     handle::{
         Handle, HandleError, HandleLimits, UsernameStatus, lifecycle::lifecycle, session::Session,
@@ -481,7 +482,7 @@ async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
             .unwrap();
         handle.close().await.unwrap();
         let profile = home.reopened().await;
-        let connector = SharedConnector::new(Net(Arc::clone(&script)));
+        let connector = SharedConnector::new(Net(Arc::clone(&script)), Closing::never());
         let messenger = Messenger::new(connector.clone(), &profile, Arc::new(SystemClock)).unwrap();
         let (_shared, shutdown, _end) = lifecycle();
         let session = Session::new(

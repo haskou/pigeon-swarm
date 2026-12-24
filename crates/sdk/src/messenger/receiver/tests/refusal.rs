@@ -65,6 +65,7 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::RequestSessionTooLarge, PERMANENT);
     receive_row(&ReceiveError::BaseKeysFull, PERMANENT);
     receive_row(&ReceiveError::StrangerRefused, PERMANENT);
+    receive_row(&ReceiveError::RequestWithoutText, PERMANENT);
 }
 
 #[test]
@@ -291,6 +292,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::MessageRequest(MessageRequestError::NotARequest),
     StoreError::MessageRequest(MessageRequestError::RequestTextsLeft),
     StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed),
+    StoreError::MessageRequest(MessageRequestError::PageSizeOutOfRange),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),
@@ -339,6 +341,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Mailbox(MailboxError::ReceivedGrantConflict),
     StoreError::Mailbox(MailboxError::ReceivedGrantChanged),
     StoreError::Contact(ContactError::CorrespondentMalformed),
+    StoreError::Contact(ContactError::HeardFromMalformed),
     StoreError::Contact(ContactError::TrustMalformed),
     StoreError::Contact(ContactError::TrustChanged),
     StoreError::Session(SessionError::SeenBaseKeyMalformed),

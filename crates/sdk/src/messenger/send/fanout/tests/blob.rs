@@ -50,6 +50,8 @@ use crate::{
 struct ServesBlobs {
     blobs: Vec<Vec<u8>>,
     address: String,
+    /// How many blobs each confirm named.
+    confirmed: Arc<Mutex<Vec<usize>>>,
 }
 
 impl OwnMailboxNode for ServesBlobs {
@@ -76,8 +78,9 @@ impl OwnMailboxNode for ServesBlobs {
         &mut self,
         _mailbox_key: &MailboxKey,
         _confirm_ts_ms: u64,
-        _digests: &MailboxBlobDigests,
+        digests: &MailboxBlobDigests,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.confirmed.lock().unwrap().push(digests.len());
         ready(Ok(()))
     }
 }
@@ -90,6 +93,8 @@ struct Wiring {
     mesh: Mesh,
     mailbox: Vec<Vec<u8>>,
     directory_dials: Arc<Mutex<Vec<String>>>,
+    /// How many blobs of the own mailbox each confirm named.
+    confirmed: Arc<Mutex<Vec<usize>>>,
     /// Every directory connection fails.
     directory_down: bool,
 }
@@ -102,6 +107,7 @@ impl Wiring {
             mesh: mesh.clone(),
             mailbox,
             directory_dials: Arc::default(),
+            confirmed: Arc::default(),
             directory_down: false,
         }
     }
@@ -121,6 +127,7 @@ impl NodeConnector for Wiring {
         Ok(ServesBlobs {
             blobs: self.mailbox.clone(),
             address: address.to_owned(),
+            confirmed: Arc::clone(&self.confirmed),
         })
     }
 
@@ -322,9 +329,11 @@ async fn a_stranger_causes_no_fetch_at_the_receiver() {
 
     let polled = receiver.poll().await.unwrap();
 
-    assert!(
-        matches!(polled, Some(InboxOutcome::MessageRequest { .. })),
-        "delivered"
+    assert!(polled.is_none(), "no request is handed out");
+    assert_eq!(
+        *wiring.confirmed.lock().unwrap(),
+        [1],
+        "the refusal is for good: the node deletes the blob"
     );
     assert!(!fanned.correspondent_holds_the_grant());
     assert_eq!(

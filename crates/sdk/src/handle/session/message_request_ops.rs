@@ -54,7 +54,7 @@ impl<C> Session<'_, '_, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
 {
-    /// Reads the open requests and gives the page of them that `cursor` and `size` name, or
+    /// Reads the order of the open requests and gives the page of them that `cursor` and `size` name, or
     /// refuses a cursor that was made at another order of the list.
     pub(super) fn message_requests(
         &mut self,
@@ -63,9 +63,10 @@ where
         reply: Reply<MessageRequestPage>,
     ) {
         let (cursor, size) = (cursor.into_inner(), size.into_inner());
+        let start = cursor.map_or(0, MessageRequestCursor::position);
         let page = self
             .messenger
-            .listed_message_requests()
+            .listed_message_requests(start, size.rows())
             .map_err(HandleError::Sdk)
             .and_then(|listing| {
                 MessageRequestPage::of(listing, cursor, size, &mut self.message_requests)

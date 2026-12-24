@@ -9,17 +9,22 @@ use std::sync::Arc;
 use pigeon_crypto::{
     account::AccountId, error::RecordError, handle::name::HandleName, mothers, work_count,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{
+    clock::SystemClock,
+    monotonic::{MonotonicClock as _, SuspendCountingClock},
+};
 use pigeon_store::{
     contacts::SignedRecord,
+    correspondents::AcceptedBy,
     error::{ContactError, HistoryError, StoreError},
+    local_names::LocalName,
 };
 
-use super::{ContactListing, is_database_failure, listing_of, of_one_contact};
+use super::{ContactListing, contact_from, is_database_failure, listing_of, of_one_contact};
 use crate::{
     error::{RecordCause, SdkError, StoreCause},
     messenger::Messenger,
-    profile::{ContactTrust, own_observation::tests::Scene},
+    profile::{ContactTrust, directory::AcceptedContact, own_observation::tests::Scene},
     test_profile_net::{Peer, ProfileNet},
 };
 
@@ -272,6 +277,46 @@ fn a_contact_with_a_held_profile_costs_the_checks_of_its_two_stored_records_and_
 }
 
 #[test]
+fn the_read_of_one_contact_costs_the_work_of_a_list_with_that_contact_alone() {
+    for with_a_profile in [false, true] {
+        let net = ProfileNet::default();
+        let (alone, among_others) = (scene(), scene());
+        for seed in [mothers::provisioning_c(), mothers::provisioning_d()] {
+            let other = added(&among_others, seed);
+            hold_profile(&among_others, &other, "Other");
+        }
+        let mut bob = None;
+        for scene in [&alone, &among_others] {
+            let peer = added_by_username(scene, mothers::provisioning_b(), "bob.b");
+            if with_a_profile {
+                hold_profile(scene, &peer, "Bob");
+            }
+            bob = Some(peer.account_id());
+        }
+        let bob = bob.unwrap();
+        work_count::reset();
+        assert_eq!(listing(&alone, &net).contacts.len(), 1);
+        let of_the_list = work_count::take();
+
+        let read = Messenger::new(net.clone(), &among_others.profile, Arc::new(SystemClock))
+            .unwrap()
+            .listed_contact(&bob)
+            .unwrap()
+            .unwrap();
+        let of_one = work_count::take();
+
+        assert_eq!(read.account_id, bob);
+        assert_eq!(read.display_name.is_some(), with_a_profile);
+        assert_eq!(of_one, of_the_list, "with a profile: {with_a_profile}");
+        assert!(of_one.canonical_key_checks > 0, "the account of the record");
+        assert_eq!(of_one.classical_signature_checks > 0, with_a_profile);
+        assert_eq!(listing(&among_others, &net).contacts.len(), 3);
+        let of_all = work_count::take();
+        assert!(of_all.canonical_key_checks > of_one.canonical_key_checks);
+    }
+}
+
+#[test]
 fn a_damaged_trust_record_leaves_its_contact_out_and_is_never_read_as_not_verified() {
     let (scene, net) = (scene(), ProfileNet::default());
     let bob = added(&scene, mothers::provisioning_b());
@@ -365,6 +410,7 @@ fn only_a_store_error_outside_the_contact_records_is_a_failure_of_the_database()
         ContactError::ContactMalformed,
         ContactError::ContactProfileMalformed,
         ContactError::CorrespondentMalformed,
+        ContactError::HeardFromMalformed,
     ] {
         assert!(
             !is_database_failure(&store(StoreError::Contact(damage))),
@@ -409,6 +455,81 @@ fn two_accounts() -> Vec<AccountId> {
     accounts
 }
 
+/// An acceptance that reads back, for a listing whose test is about another read.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the shape of a read of the listing"
+)]
+const fn accepted_plainly(_: &AccountId) -> Result<Option<AcceptedContact>, SdkError> {
+    Ok(Some(AcceptedContact {
+        by: AcceptedBy::Card,
+        heard_from: false,
+    }))
+}
+
+/// The listing of `accounts` whose contacts are made of the five reads.
+fn listing_of_reads(
+    accounts: Vec<AccountId>,
+    skipped: usize,
+    mut trust_of: impl FnMut(&AccountId) -> Result<ContactTrust, SdkError>,
+    mut name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut local_name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut username_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut accepted_of: impl FnMut(&AccountId) -> Result<Option<AcceptedContact>, SdkError>,
+) -> Result<ContactListing, SdkError> {
+    listing_of(accounts, skipped, |account_id| {
+        contact_from(
+            account_id,
+            &mut trust_of,
+            &mut name_of,
+            &mut local_name_of,
+            &mut username_of,
+            &mut accepted_of,
+        )
+    })
+}
+
+/// What a listing of [`two_accounts`] comes to when the acceptance of the second one reads as
+/// `second`: the number of rows and the count of the contacts left out.
+fn listed_with_acceptance(
+    second: &Result<Option<AcceptedContact>, SdkError>,
+) -> Result<(usize, usize), SdkError> {
+    let accounts = two_accounts();
+    let damaged = accounts[1];
+    listing_of_reads(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
+        |_| Ok(None),
+        |_| Ok(None),
+        |account| {
+            if *account == damaged {
+                second.clone()
+            } else {
+                accepted_plainly(account)
+            }
+        },
+    )
+    .map(|listed| (listed.contacts.len(), listed.unreadable))
+}
+
+#[test]
+fn an_acceptance_that_is_damaged_is_counted_and_one_that_is_gone_is_not() {
+    for damage in [
+        ContactError::CorrespondentMalformed,
+        ContactError::HeardFromMalformed,
+    ] {
+        let read = Err(store(StoreError::Contact(damage)));
+        assert_eq!(listed_with_acceptance(&read), Ok((1, 1)), "{damage:?}");
+    }
+    assert_eq!(listed_with_acceptance(&Ok(None)), Ok((1, 0)), "gone");
+    assert_eq!(
+        listed_with_acceptance(&Err(backend_fault())),
+        Err(backend_fault())
+    );
+}
+
 fn backend_fault() -> SdkError {
     store(StoreError::BackendFault(None))
 }
@@ -419,7 +540,7 @@ fn a_failure_of_the_database_in_the_read_of_a_trust_state_is_the_error_of_the_li
     let second = accounts[1];
 
     // The first contact reads well: a list that stopped here would be one contact short.
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |account| {
@@ -432,6 +553,7 @@ fn a_failure_of_the_database_in_the_read_of_a_trust_state_is_the_error_of_the_li
         |_| Ok(None),
         |_| Ok(None),
         |_| Ok(None),
+        accepted_plainly,
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -442,7 +564,7 @@ fn a_failure_of_the_database_in_the_read_of_a_name_is_the_error_of_the_list() {
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -455,6 +577,7 @@ fn a_failure_of_the_database_in_the_read_of_a_name_is_the_error_of_the_list() {
         },
         |_| Ok(None),
         |_| Ok(None),
+        accepted_plainly,
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -465,7 +588,7 @@ fn a_failure_of_the_database_in_the_read_of_a_local_name_is_the_error_of_the_lis
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -478,6 +601,7 @@ fn a_failure_of_the_database_in_the_read_of_a_local_name_is_the_error_of_the_lis
             }
         },
         |_| Ok(None),
+        accepted_plainly,
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -488,7 +612,7 @@ fn a_local_name_that_does_not_read_back_leaves_the_row_with_no_local_name_and_is
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -501,6 +625,7 @@ fn a_local_name_that_does_not_read_back_leaves_the_row_with_no_local_name_and_is
             }
         },
         |_| Ok(None),
+        accepted_plainly,
     )
     .unwrap();
 
@@ -521,13 +646,14 @@ fn a_local_name_that_does_not_read_back_leaves_the_row_with_no_local_name_and_is
 
 #[test]
 fn the_contacts_that_were_left_out_before_the_reads_stay_in_the_count() {
-    let listed = listing_of(
+    let listed = listing_of_reads(
         two_accounts(),
         3,
         |_| Ok(ContactTrust::default()),
         |_| Ok(None),
         |_| Ok(None),
         |_| Ok(None),
+        accepted_plainly,
     )
     .unwrap();
 
@@ -540,7 +666,7 @@ fn a_failure_of_the_database_in_the_read_of_a_username_is_the_error_of_the_list(
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -553,6 +679,7 @@ fn a_failure_of_the_database_in_the_read_of_a_username_is_the_error_of_the_list(
                 Ok(Some("alice".to_owned()))
             }
         },
+        accepted_plainly,
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -563,7 +690,7 @@ fn a_username_that_does_not_read_back_leaves_the_contact_out_and_counts_it() {
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -576,6 +703,7 @@ fn a_username_that_does_not_read_back_leaves_the_contact_out_and_counts_it() {
                 Ok(Some("alice".to_owned()))
             }
         },
+        accepted_plainly,
     )
     .unwrap();
 
@@ -593,7 +721,7 @@ fn a_contact_held_beside_its_tombstone_is_left_out_and_counted_not_listed_withou
     let accounts = two_accounts();
     let second = accounts[1];
 
-    let listed = listing_of(
+    let listed = listing_of_reads(
         accounts,
         0,
         |_| Ok(ContactTrust::default()),
@@ -608,9 +736,83 @@ fn a_contact_held_beside_its_tombstone_is_left_out_and_counted_not_listed_withou
                 Ok(None)
             }
         },
+        accepted_plainly,
     )
     .unwrap();
 
     assert_eq!(listed.contacts.len(), 1);
     assert_eq!(listed.unreadable, 1);
+}
+
+/// The median time of five runs of `read`, in microseconds.
+fn median_us(mut read: impl FnMut()) -> u128 {
+    let clock = SuspendCountingClock::process();
+    let mut times: Vec<u128> = (0..5)
+        .map(|_| {
+            let start = clock.now();
+            read();
+            clock.now().saturating_sub(start).as_micros()
+        })
+        .collect();
+    times.sort_unstable();
+    times[2]
+}
+
+/// The figures of ADR 0028 section 2.9 for one read of 40 contacts, without and with the two reads
+/// that say how a contact was added and whether it wrote. No limit is set, so nothing is compared
+/// but the signature checks, which must be the same.
+#[test]
+#[ignore = "measures the cost of the contact list, run by hand"]
+fn the_cost_of_a_list_of_40_contacts_with_and_without_the_facts_of_the_acceptance() {
+    for with_a_profile in [false, true] {
+        let (scene, net) = (scene(), ProfileNet::default());
+        for number in 0..40_u8 {
+            let mut seed = [b'a'; 64];
+            seed[0] = b'a' + number / 26;
+            seed[1] = b'a' + number % 26;
+            seed[2] = b'z';
+            let peer = added(&scene, &seed);
+            if with_a_profile {
+                hold_profile(&scene, &peer, "a name");
+            }
+            scene.profile.mark_heard_from_for_a_test(&peer.account_id());
+        }
+        let messenger = Messenger::new(net, &scene.profile, Arc::new(SystemClock)).unwrap();
+        let without = || {
+            let accepted = scene.profile.grantees().unwrap();
+            let listed = listing_of_reads(
+                accepted.accounts,
+                accepted.skipped,
+                |account| scene.profile.contact_trust_crypto(account),
+                |account| messenger.listed_name(account),
+                |account| {
+                    let name = scene.profile.contact_local_name(account)?;
+                    Ok(name.map(LocalName::into_string))
+                },
+                |account| {
+                    let name = scene.profile.contact_username(account)?;
+                    Ok(name.map(|name| name.as_str().to_owned()))
+                },
+                accepted_plainly,
+            );
+            assert_eq!(listed.unwrap().contacts.len(), 40);
+        };
+        let with = || {
+            assert_eq!(messenger.listed_contacts().unwrap().contacts.len(), 40);
+        };
+        let checks_of = |read: &dyn Fn()| {
+            work_count::reset();
+            read();
+            let work = work_count::take();
+            (
+                work.classical_signature_checks,
+                work.post_quantum_signature_checks,
+            )
+        };
+        assert_eq!(checks_of(&without), checks_of(&with));
+
+        let (without, with) = (median_us(without), median_us(with));
+
+        println!("40 contacts, profile {with_a_profile}: {without} us without, {with} us with");
+    }
 }

@@ -113,6 +113,12 @@ pub enum ReceiveError {
     /// is stored.
     #[error("the profile refuses first messages from strangers")]
     StrangerRefused,
+    /// The first message of an account that the user did not accept and that has no open request
+    /// carries no text (a write grant alone): it would make a request with nothing to read. It is
+    /// refused for good and nothing of it was stored: no contact, session, base key or request,
+    /// no prekey was spent and no other request was evicted.
+    #[error("a first message with no text makes no message request")]
+    RequestWithoutText,
 }
 
 impl From<RequestRefusal> for ReceiveError {

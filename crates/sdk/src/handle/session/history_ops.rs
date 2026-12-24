@@ -92,7 +92,7 @@ where
     }
 
     /// Stores the retention setting (`None`: off); a setting that turns retention on or lowers
-    /// the count prunes at once.
+    /// the count prunes at once, until the handle closes.
     pub(super) fn set_history_retention(
         &mut self,
         retention: Slot<Option<RetentionSetting>>,
@@ -100,7 +100,7 @@ where
     ) {
         reply.send(
             self.profile
-                .write_history_retention(retention.into_inner())
+                .write_history_retention(retention.into_inner(), &self.interrupts.shutdown)
                 .map_err(read_error),
         );
     }

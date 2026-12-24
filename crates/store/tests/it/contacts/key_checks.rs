@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::work_count;
-use pigeon_store::contact_device_notices::{self, check_notices_layout, pending};
+use pigeon_store::contact_device_notices::{
+    self, acknowledge, check_notices_layout, removed_devices,
+};
 use pigeon_store::contacts::{
     ContactIdentity, MAX_REVOKED_KEYS, RevokedKey, delete_in, held_account_of_claim,
     identity_of_claim_in, load, replace, revoked_keys_held_in, stored_account_ids, username_of,
@@ -17,9 +19,9 @@ use pigeon_store::contacts::{
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
 
-use super::stored_account_ids::{identity_doc, store};
+use super::stored_account_ids::{identity_doc, store, store_under_another_name};
 use super::support::{
-    ALICE_SEED, BOB_SEED, Profile, account_of, damage_key, edited, record_name, revoked,
+    ALICE_SEED, BOB_SEED, Edit, Profile, account_of, damage_key, edited, record_name, revoked,
     revoked_key, stored, with_revoked,
 };
 use crate::shared::plant_contact_row;
@@ -130,6 +132,73 @@ fn the_identity_of_a_contact_is_the_one_its_record_holds() {
     assert!(identity_of(&profile.database, &nobody).is_none());
 }
 
+/// The account that the identity read of `account` names, or the refusal of the read.
+fn identity_account(
+    database: &Database,
+    account: &AccountId,
+) -> Result<Option<AccountId>, StoreError> {
+    database
+        .transaction(|transaction| identity_of_claim_in(transaction, account.as_bytes()))
+        .map(|identity| identity.map(|identity| *identity.account_id()))
+}
+
+#[test]
+fn the_identity_read_refuses_each_layout_fault() {
+    let edits: [(&str, Edit); 5] = [
+        ("an unknown format", |record| record[0] = 7),
+        ("an earlier format", |record| record[0] = 5),
+        ("a truncated record", |record| {
+            record.pop();
+        }),
+        ("a trailing byte", |record| record.push(0)),
+        ("an empty record", Vec::clear),
+    ];
+    for (what, edit) in edits {
+        let profile = Profile::new();
+        let alice = hold(&profile.database, &revoked(1));
+        assert_eq!(identity_account(&profile.database, &alice), Ok(Some(alice)));
+
+        edited(&profile, &alice, edit);
+
+        assert_eq!(
+            identity_account(&profile.database, &alice),
+            Err(MALFORMED),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn it_refuses_a_doc_that_is_not_the_pin_or_names_another_account() {
+    let another_pin = Profile::new();
+    let alice = hold(&another_pin.database, &[]);
+    let pin = stored(&another_pin.database, &alice)
+        .identity_pq()
+        .as_bytes()
+        .to_vec();
+    let name = record_name(&alice);
+    let mut record = another_pin.database.get(&name).unwrap().unwrap().to_vec();
+    let at = record
+        .windows(pin.len())
+        .position(|window| window == pin)
+        .expect("the record holds the pin");
+    record[at] ^= 1;
+    plant_contact_row(&another_pin.database, &name, &record);
+    assert_eq!(
+        identity_account(&another_pin.database, &alice),
+        Err(MALFORMED)
+    );
+
+    let another_account = Profile::new();
+    let alice = store_under_another_name(&another_account.database, ALICE_SEED, BOB_SEED);
+    let (bob, _) = account_of(BOB_SEED);
+    assert_eq!(
+        identity_account(&another_account.database, &alice),
+        Err(MALFORMED)
+    );
+    assert_eq!(identity_account(&another_account.database, &bob), Ok(None));
+}
+
 /// The account a read of held revoked keys names and the bytes of the keys it returns.
 type RevokedHeld = Result<Option<(AccountId, Vec<[u8; 33]>)>, StoreError>;
 
@@ -223,12 +292,7 @@ fn the_identity_and_the_username_of_a_contact_beside_a_tombstone_are_refused() {
         .database
         .transaction(|transaction| delete_in(transaction, &alice))
         .unwrap();
-    let identity = || {
-        profile
-            .database
-            .transaction(|transaction| identity_of_claim_in(transaction, alice.as_bytes()))
-            .map(|identity| identity.map(|identity| *identity.account_id()))
-    };
+    let identity = || identity_account(&profile.database, &alice);
     assert_eq!(identity(), Ok(None), "a deleted contact is none");
     assert_eq!(username_of(&profile.database, &alice), Ok(None));
 
@@ -250,10 +314,23 @@ fn the_open_check_of_full_contact_notices_checks_no_key() {
 
     assert_eq!(checked, Ok(()));
     assert_eq!(checks, 0);
-    // Control: the read that returns the notices checks each key, and the identity key.
-    let (listed, checks) = key_checks(|| pending(&profile.database).unwrap());
-    assert_eq!(listed.devices().len(), MAX_REVOKED_KEYS);
-    assert_eq!(checks, u32::try_from(MAX_REVOKED_KEYS).unwrap() + 1);
+}
+
+#[test]
+fn the_line_of_a_full_contact_checks_no_key_and_its_acknowledgement_checks_each() {
+    let profile = Profile::new();
+    let alice = hold_with_notices(&profile.database, &revoked(MAX_REVOKED_KEYS));
+    // Another contact in the store: no read of Alice's line meets it.
+    store(&profile.database, BOB_SEED, identity_doc(BOB_SEED));
+    let every_key = u32::try_from(MAX_REVOKED_KEYS).unwrap();
+
+    let (line, checks) = key_checks(|| removed_devices(&profile.database, &alice));
+
+    let line = line.unwrap().expect("a line");
+    assert_eq!((line.count(), checks), (every_key, 0));
+    // Control: the acknowledgement rewrites the record, so it reads each key.
+    let (taken, checks) = key_checks(|| acknowledge(&profile.database, line));
+    assert_eq!((taken, checks), (Ok(()), every_key));
 }
 
 /// The name of the notices record of `account`.
@@ -298,10 +375,17 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
     longer.push(0);
     let mut bad_key = record;
     bad_key[key_at + 32] |= 0x80;
-    // The one fault the layout does not see is refused by the read that returns the key.
+    // The one fault the layout does not see is refused by the call that reads the keys, which
+    // writes nothing.
     profile.database.put(&name, &bad_key).unwrap();
     assert_eq!(check_notices_layout(&profile.database), Ok(()));
-    assert_eq!(pending(&profile.database).err(), Some(NOTICES_MALFORMED));
+    let line = removed_devices(&profile.database, &alice).unwrap().unwrap();
+    assert_eq!(line.count(), 2);
+    assert_eq!(acknowledge(&profile.database, line), Err(NOTICES_MALFORMED));
+    assert_eq!(
+        profile.database.get(&name).unwrap().unwrap().to_vec(),
+        bad_key
+    );
     plant_contact_row(&profile.database, &record_name(&alice), b"not a contact");
 
     for (what, bytes) in [("another key type", other_type), ("a byte over", longer)] {
@@ -310,6 +394,11 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
             check_notices_layout(&profile.database),
             Err(NOTICES_MALFORMED),
             "{what}"
+        );
+        assert_eq!(
+            removed_devices(&profile.database, &alice),
+            Err(NOTICES_MALFORMED),
+            "{what}: an error, never no line"
         );
     }
 }

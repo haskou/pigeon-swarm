@@ -10,7 +10,10 @@ use pigeon_crypto::clock::Timer as _;
 use pigeon_platform::timer::TokioTimer;
 
 use super::{fixture::within, link_scene::LinkScene};
-use crate::handle::HandleError;
+use crate::{
+    handle::HandleError,
+    linking::{LinkingError, SendError},
+};
 
 /// Long enough for the owner thread to take the command and be inside the gate.
 const INSIDE_THE_GATE: Duration = Duration::from_millis(100);
@@ -26,12 +29,16 @@ async fn close_during_the_gate_returns_after_the_kdf_run() {
         let (sent, closed) = tokio::join!(sending, scene.handle.close());
 
         // The close returned with the profile released. Where it fell decides the answer, never
-        // a half: the send began and the account left whole, or nothing was put.
+        // a half: the send began and the account left whole, or nothing was put, because the send
+        // did not begin or because the close ended its first request.
         closed.unwrap();
         let puts = scene.node.put_blobs().len();
         match sent {
             Ok(_) => assert_eq!(puts, 1, "the send began before the close was seen"),
             Err(HandleError::Closed) => assert_eq!(puts, 0, "nothing left after the close"),
+            Err(HandleError::Send(SendError::Linking(LinkingError::Transport(_)))) => {
+                assert_eq!(puts, 0, "its request ended at the close");
+            }
             Err(other) => panic!("neither sent nor closed: {other:?}"),
         }
     }))

@@ -2,6 +2,7 @@
 //! The command line.
 
 mod definition;
+pub use definition::GOT_IT_REMOVED;
 mod extract;
 #[cfg(test)]
 mod tests;
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use pigeon_sdk::{
-    DeviceId, NoticeAnswer, RetentionSetting,
+    ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
@@ -154,6 +155,9 @@ pub enum Command {
     ChangePassword(ChangePasswordArgs),
     /// List the devices of the account.
     Devices(DevicesArgs),
+    /// Show the removed devices of a contact that the user has not seen, or end
+    /// that line.
+    ContactDevices(ContactDevicesArgs),
     /// Revoke one device of the account by its device id.
     RevokeDevice(RevokeDeviceArgs),
     /// Publish the device list this device kept when no node serves it (spec
@@ -452,6 +456,30 @@ pub struct ChangePasswordArgs {
 pub struct DevicesArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
+}
+
+/// The 32 bytes of an account id, as typed: a claim until the profile holds a contact of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountIdBytes(pub [u8; 32]);
+
+/// The line that `contact-devices --got-it` ends: its kind and the number it was printed with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeenChange {
+    /// What happened to the devices the line counts.
+    pub kind: ContactDeviceChangeKind,
+    /// The number of devices the line was printed with.
+    pub count: u32,
+}
+
+/// Arguments of `contact-devices`.
+#[derive(Debug)]
+pub struct ContactDevicesArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The account of the contact.
+    pub account: AccountIdBytes,
+    /// The line to end; `None` shows the lines.
+    pub got_it: Option<SeenChange>,
 }
 
 /// Arguments of `revoke-device`.

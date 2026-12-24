@@ -4,6 +4,8 @@
 //! delete them, and a kept node that is silent leaves a text queued with no other node asked. Every
 //! state is read after the profile is opened again.
 
+use pigeon_store::correspondents::{self, AcceptedBy};
+
 use super::*;
 
 /// The nodes kept with `peer` in the profile of `owner`; empty for none.
@@ -127,6 +129,37 @@ async fn a_fan_out_add_writes_and_deletes_no_kept_nodes() {
         .unwrap();
     alice.restart();
     assert_eq!(kept(&alice, &bob), [node_address(3)]);
+}
+
+/// How `owner` accepted `peer`, as its profile file says it.
+fn accepted_by(owner: &Party, peer: &Party) -> AcceptedBy {
+    let accepted = owner.profile.accepted_contact(&peer.account_id());
+    accepted.unwrap().expect("an accepted contact").by
+}
+
+#[tokio::test]
+async fn a_fan_out_add_stays_not_known() {
+    let mut alice = party("alice", 3).await;
+    let (mut bob, carol) = (party("bob", 3).await, party("carol", 3).await);
+    let (bob_id, document) = (bob.account_id(), bob.identity_doc.clone());
+    alice
+        .profile
+        .database
+        .transaction(|writes| correspondents::add_carried_in(writes, bob_id.as_bytes()))
+        .unwrap();
+
+    alice
+        .profile
+        .fetch_and_add_contact(&mut bob.served, &bob_id, &document)
+        .await
+        .unwrap();
+    add_by_card(&alice, &bob, 3).await;
+    // The control: the add by card of an account that was not carried.
+    add_by_card(&alice, &carol, 4).await;
+    alice.restart();
+
+    assert_eq!(accepted_by(&alice, &bob), AcceptedBy::NotKnown);
+    assert_eq!(accepted_by(&alice, &carol), AcceptedBy::Card);
 }
 
 /// Alice accepts and writes to Bob by a card he issued that names node 4.

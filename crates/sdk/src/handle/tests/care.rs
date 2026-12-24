@@ -23,6 +23,7 @@ use crate::{
         lifecycle::lifecycle,
         linking::OfferId,
         receivers::{ReceiverId, ReceiverIds, Receivers},
+        trust_calls::ClaimedAccount,
         username_command::UsernameCommand,
         wire::Slot,
     },
@@ -313,6 +314,14 @@ fn trust_rows() -> Vec<Row> {
     let typed = || Slot::new(TypedSafetyNumber::new("0").unwrap());
     vec![
         (
+            "HeldAccountOfClaim",
+            Command::HeldAccountOfClaim {
+                claim: Slot::new(ClaimedAccount::new(&[7; 32])),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
             "ContactTrust",
             Command::ContactTrust {
                 peer: account(),
@@ -350,9 +359,26 @@ fn trust_rows() -> Vec<Row> {
 }
 
 /// The commands on one stored contact: the delete is one store transaction, which must not stop
-/// half way; the name the user gave it and the username it was added by are one store call each.
+/// half way; the name the user gave it is one store call, and its row is a run of store reads and
+/// signature checks with no await.
 fn contact_rows(account: &AccountId) -> Vec<Row> {
     vec![
+        (
+            "ContactDeviceChanges",
+            Command::ContactDeviceChanges {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "AcknowledgeContactDeviceChange",
+            Command::AcknowledgeContactDeviceChange {
+                change: Slot::new(super::contact_device_notices::a_line()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
         (
             "DeleteContact",
             Command::DeleteContact {
@@ -379,8 +405,8 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "ContactUsername",
-            Command::ContactUsername {
+            "ContactRow",
+            Command::ContactRow {
                 account: Slot::new(*account),
                 reply: Reply::channel().0,
             },
@@ -389,18 +415,27 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
     ]
 }
 
-/// The read of the contact list: store reads and signature checks on the owner thread, with no
+/// The reads of the contact list: store reads and signature checks on the owner thread, with no
 /// await and no node, so nothing could cut it.
 fn contact_list_rows() -> Vec<Row> {
-    vec![(
-        "ContactList",
-        Command::ContactList {
-            cursor: Slot::new(None),
-            size: Slot::new(ContactListPageSize::default()),
-            reply: Reply::channel().0,
-        },
-        Care::Whole,
-    )]
+    vec![
+        (
+            "ContactList",
+            Command::ContactList {
+                cursor: Slot::new(None),
+                size: Slot::new(ContactListPageSize::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ContactNames",
+            Command::ContactNames {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
 }
 
 /// The commands of the message requests: two reads, two deletes and the setting that refuses
@@ -780,7 +815,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 71, "one row per command");
+    assert_eq!(table.len(), 75, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

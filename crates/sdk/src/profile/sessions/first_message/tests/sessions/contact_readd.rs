@@ -199,6 +199,7 @@ async fn an_account_that_returns_brings_none_of_the_state_the_delete_removed() {
         "contact.profile.v1.",
         "contact.device_notices.v1.",
         "correspondent.v1.",
+        "heard-from.v1.",
         "trust.v1.",
         "local-name.v1.",
         "kept-nodes.v1.",

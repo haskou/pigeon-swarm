@@ -14,6 +14,7 @@ use pigeon_store::{
     contacts::{held_account_of_claim, load_tombstone},
     correspondents,
     error::StoreError,
+    heard_from,
     kept_nodes::{self, KeptNodes},
     local_names::LocalName,
     public_profiles,
@@ -30,12 +31,13 @@ use crate::{
 };
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 15] = [
+const FAMILIES: [&str; 16] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
+    "heard-from.v1.",
     "trust.v1.",
     "local-name.v1.",
     "kept-nodes.v1.",
@@ -67,7 +69,8 @@ pub(super) fn rows_of(owner: &Party, account: &AccountId) -> Rows {
 
 /// `owner` holds `contact` and has a row of every family for it: the session and the contact of a
 /// seal, a queued text, a text a node took, the history, the notices, a cached profile, a
-/// correspondent record, a trust record, a local name, a received grant and a fan-out record.
+/// correspondent record, the mark that it wrote, a trust record, a local name, a received grant
+/// and a fan-out record.
 pub(super) async fn hold_everything_of(
     owner: &Party,
     contact: &mut Party,
@@ -87,6 +90,7 @@ pub(super) async fn hold_everything_of(
         .unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
     correspondents::add_for_a_test(database, &account).unwrap();
+    heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
     database
         .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
         .unwrap();

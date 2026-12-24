@@ -3,7 +3,7 @@
 //! 6.6): the notices of tombstones a floor drops are counted in the one
 //! aggregate, so a contact whose unacknowledged removals pass 1 024 still
 //! stores every later revocation, a replay counts nothing twice, and an
-//! acknowledge of a count read before more removals leaves those pending.
+//! acknowledgement of a line listed before more removals leaves those pending.
 //!
 //! Alice's v11 revokes 1 022 keys (first listed at v11) beside her first
 //! device; v20 has the floor 15, which drops them all, and lists K (id 2,
@@ -15,10 +15,12 @@ use pigeon_crypto::{
 
 use super::{
     super::{Disk, fixture::device},
-    floor_implied::{Story, new_key, removal},
+    floor_implied::{Story, new_key},
+    stored_notices::{listed, woke},
 };
 use crate::{
-    ContactDeviceEvents,
+    ContactDeviceChange,
+    identifiers::AccountId as SdkAccountId,
     profile::Profile,
     test_support::signing::{CheckpointEntry, live, tombstone},
 };
@@ -80,9 +82,13 @@ fn named(profile: &Profile, story: &Story) -> Vec<[u8; 33]> {
     keys
 }
 
-/// Reads every event the stream has queued, so the next one is new.
-fn drained(events: &mut ContactDeviceEvents) {
-    while events.try_next().is_some() {}
+/// The one line about the devices of Alice.
+fn line_of(profile: &Profile, story: &Story) -> ContactDeviceChange {
+    let mut changes = profile
+        .contact_device_changes(SdkAccountId::from_crypto(story.alice.account_id()))
+        .unwrap();
+    assert_eq!(changes.len(), 1, "named and counted removals are one line");
+    changes.remove(0)
 }
 
 fn sorted(keys: &[DeviceAuthPublicKey]) -> Vec<[u8; 33]> {
@@ -133,11 +139,10 @@ fn a_replay_past_the_bound_deletes_nothing_raises_nothing_and_counts_nothing() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
     past_a_floor(&profile, &story);
-    let mut events = profile.contact_device_events().unwrap();
     let (v21, _) = revoking_k(&story);
     story.accept(&profile, &v21).unwrap();
     let before = named(&profile, &story);
-    drained(&mut events);
+    let mut wake = profile.contact_device_notice_wake();
     // A grant that appears under K after its revocation is not the replay's
     // business: the diff is against the stored contact.
     story.plant_grant(&profile, &story.k);
@@ -151,36 +156,72 @@ fn a_replay_past_the_bound_deletes_nothing_raises_nothing_and_counts_nothing() {
         Some(DROPPED_COUNT),
         "n is unchanged"
     );
-    assert!(events.try_next().is_none(), "no event");
+    assert!(!woke(&mut wake), "no wake");
 }
 
 #[test]
-fn acknowledging_a_count_read_before_a_later_floor_leaves_the_removals_counted_since() {
+fn a_removal_that_a_later_floor_counts_stays_after_the_acknowledgement_of_the_line_shown_before_it()
+{
     let (_disk, profile) = Disk::new();
     let story = Story::new();
     past_a_floor(&profile, &story);
-    let mut events = profile.contact_device_events().unwrap();
+    let account = story.alice.account_id();
+    let shown = line_of(&profile, &story);
+    assert_eq!(shown.count(), DROPPED_COUNT);
     let (v21, _) = revoking_k(&story);
     story.accept(&profile, &v21).unwrap();
-    let read = profile.pending_contact_devices_removed().unwrap();
-    drained(&mut events);
+    assert_eq!(
+        listed(&profile, &account),
+        Some(DROPPED_COUNT + 3),
+        "three named and the counted ones"
+    );
     // v30 has the floor 25: it drops the three tombstones of v21.
     let v30 = story.list(30, 25, DROPPED_COUNT + 3, &[story.first_device()]);
     story.accept(&profile, &v30).unwrap();
-    let (notices, removed) = removal(&mut events);
-    assert_eq!(notices, []);
-    assert_eq!(
-        removed[0].count(),
-        DROPPED_COUNT + 3,
-        "the event shows the total"
-    );
-
-    profile.acknowledge_contact_devices_removed(&read).unwrap();
-
     assert_eq!(story.pending(&profile), [], "no notice names a device");
-    assert_eq!(
-        story.removed(&profile),
-        Some(3),
-        "the three counted since stay"
-    );
+
+    profile.acknowledge_contact_device_change(shown).unwrap();
+
+    assert_eq!(story.removed(&profile), Some(3), "the three after the list");
+    assert_eq!(listed(&profile, &account), Some(3));
+}
+
+#[test]
+fn a_named_removal_that_a_floor_counts_after_the_list_is_shown_again_and_never_lost() {
+    let (_disk, profile) = Disk::new();
+    let story = Story::new();
+    past_a_floor(&profile, &story);
+    let (v21, _) = revoking_k(&story);
+    story.accept(&profile, &v21).unwrap();
+    let shown = line_of(&profile, &story);
+    assert_eq!(shown.count(), DROPPED_COUNT + 3);
+    let v30 = story.list(30, 25, DROPPED_COUNT + 3, &[story.first_device()]);
+    story.accept(&profile, &v30).unwrap();
+
+    profile.acknowledge_contact_device_change(shown).unwrap();
+
+    assert_eq!(listed(&profile, &story.alice.account_id()), Some(3));
+}
+
+#[test]
+fn a_line_taken_back_twice_is_stale_while_its_count_is_above_the_stored_one() {
+    let (_disk, profile) = Disk::new();
+    let story = Story::new();
+    past_a_floor(&profile, &story);
+    let (first, second) = (line_of(&profile, &story), line_of(&profile, &story));
+    profile.acknowledge_contact_device_change(first).unwrap();
+    assert_eq!(listed(&profile, &story.alice.account_id()), None);
+    let (v21, _) = revoking_k(&story);
+    story.accept(&profile, &v21).unwrap();
+    let v30 = story.list(30, 25, DROPPED_COUNT + 3, &[story.first_device()]);
+    story.accept(&profile, &v30).unwrap();
+    assert_eq!(story.removed(&profile), Some(3), "three new removals");
+
+    profile.acknowledge_contact_device_change(second).unwrap();
+
+    assert_eq!(story.removed(&profile), Some(3), "nobody saw the three");
+    // Control: a line listed now ends them.
+    let fresh = line_of(&profile, &story);
+    profile.acknowledge_contact_device_change(fresh).unwrap();
+    assert_eq!(listed(&profile, &story.alice.account_id()), None);
 }

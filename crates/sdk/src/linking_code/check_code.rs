@@ -23,9 +23,6 @@ pub const CHECK_CODE_BYTES: usize = 10;
 /// The symbols of the check code: `ceil(8 * 10 / 5)`, with no padding bit.
 pub const CHECK_CODE_SYMBOLS: usize = 16;
 
-/// The symbols per group of the display form.
-const GROUP_SYMBOLS: usize = 4;
-
 /// The check code of one linking bundle, or the account number of one account.
 /// Public data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,10 +67,19 @@ impl CheckCode {
     pub fn to_display_text(&self) -> String {
         let groups: Vec<&str> = self
             .0
-            .chunks(GROUP_SYMBOLS)
+            .chunks(crockford::GROUP_SYMBOLS)
             .filter_map(|group| std::str::from_utf8(group).ok())
             .collect();
         groups.join(" ")
+    }
+
+    /// Whether the code starts with `symbols`, letters in either case.
+    pub(crate) fn starts_with(&self, symbols: impl IntoIterator<Item = char>) -> bool {
+        let mut own = self.0.iter();
+        symbols.into_iter().all(|symbol| {
+            own.next()
+                .is_some_and(|byte| char::from(*byte) == symbol.to_ascii_uppercase())
+        })
     }
 
     /// Whether `typed` is this code: the 16 symbols in either case, with

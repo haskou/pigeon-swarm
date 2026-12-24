@@ -257,7 +257,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(false);
         }
         let mut report = ResendReport::default();
-        let due = self.settle_pending(target.peer, slice::from_ref(device), &mut report)?;
+        let due = self
+            .settle_pending(target.peer, slice::from_ref(device), &mut report)
+            .await?;
         let mut pass = ResealPass {
             directory,
             nodes,
@@ -272,8 +274,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// Applies the local rules of a kept text to every one kept under the address of one of
     /// `holders` (active holders of the stored contact `peer`) and ends the ones they end: a text
     /// that is gone, a text past its age limit. Reads the profile only. Returns the texts that
-    /// may move; a text the send gate holds back stays kept and counts as still queued.
-    pub(super) fn settle_pending(
+    /// may move; a text the send gate holds back stays kept and counts as still queued. A close of
+    /// the handle ends it before the next text, which stays kept.
+    pub(super) async fn settle_pending(
         &self,
         peer: &AccountId,
         holders: &[RemoteDevice],
@@ -294,8 +297,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         let written = self.written_indexes(peer, kept.iter().flat_map(|(_, _, copies)| copies))?;
         let mut due = Vec::new();
+        let mut point = self.closing.rows();
         for (device, address, copies) in kept {
             for copy in copies {
+                if point.stops().await {
+                    return Ok(due);
+                }
                 let history = history_row_of(&written, &copy);
                 let facts = PendingFacts { now, history, gate };
                 match verdict(&settings, &facts) {
@@ -341,7 +348,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// A text that cannot be sealed now (no node answered, a record not confirmed, a cap of the
     /// queue is full) stays kept, the address waits, and the texts behind it stay kept too.
     /// Returns whether that happened: the flush of the address that follows would clear the
-    /// wait, so the caller skips it.
+    /// wait, so the caller skips it. A close of the handle ends the pass the same way before the
+    /// next text, and never as an error: a new text of a send behind it would be lost.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
@@ -362,7 +370,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
         let mine: Vec<&DuePending> = due.iter().filter(|copy| copy.address == address).collect();
+        let mut point = self.closing.rows();
         for (done, copy) in mine.iter().enumerate() {
+            if point.stops().await {
+                return self.leave_kept(device, mine.len() - done, report);
+            }
             if self.profile.queue_state(&address, &copy.id)? != Some(CoreState::Pending) {
                 continue;
             }
@@ -398,12 +410,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Err(other) => return Err(other),
             };
             if stays {
-                report.still_queued += mine.iter().skip(done).count();
-                self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
-                return Ok(true);
+                return self.leave_kept(device, mine.len() - done, report);
             }
         }
         Ok(false)
+    }
+
+    /// The end of a pass that leaves `left` texts of `device` kept: they are counted and the
+    /// address waits. The answer of [`Messenger::move_pending`] then.
+    fn leave_kept(
+        &self,
+        device: &RemoteDevice,
+        left: usize,
+        report: &mut ResendReport,
+    ) -> Result<bool, SdkError> {
+        report.still_queued += left;
+        self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        Ok(true)
     }
 
     /// What one move of a kept text came to, in the counts of the report. Returns whether the

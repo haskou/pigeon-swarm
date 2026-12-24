@@ -30,7 +30,7 @@ use crate::{
 pub(in crate::profile) mod accept;
 mod kept_nodes;
 
-use self::accept::Accepted;
+use self::accept::{Accepted, AcceptedFrom};
 
 /// The writes of a caller that go in the transaction of the contact they belong to, given that
 /// contact as the transaction leaves it.
@@ -203,7 +203,7 @@ impl Profile {
     /// deletion of the rows of the keys `record` newly revokes and, when a
     /// contact was stored before, one notice for each of those keys (those
     /// `record` does not hold as revoked are counted in the aggregate); the
-    /// event goes out after the commit.
+    /// wake fires after the commit.
     fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
@@ -214,7 +214,7 @@ impl Profile {
     ) -> Result<(), E> {
         let keys: Vec<_> = newly_revoked.iter().map(|(_, key)| *key).collect();
         let queue = self.queue_drop();
-        let removed = self.database.transaction::<_, E>(|writes| {
+        let raised = self.database.transaction::<_, E>(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
@@ -234,7 +234,13 @@ impl Profile {
             )?)
         })?;
         // After the commit only: a rolled-back transaction announces nothing.
-        self.contact_events.removed(removed);
+        if raised {
+            self.contact_device_notices.wake();
+        }
+        // Other keys can end the check of the held profile, and with it the name.
+        if expected.is_some_and(|held| held != record) {
+            self.name_changes.tell(account_id);
+        }
         Ok(())
     }
 
@@ -290,7 +296,8 @@ impl Profile {
             .map(|stored| stored.contact)
     }
 
-    /// Adds the contact the answers of a card's nodes prove: as
+    /// Adds the contact that `answers` prove, for an account that came from no card and no entry
+    /// of a lookup (the first sight of an account the linking carried): as
     /// [`Profile::accept_contact_answers`], and then `account_id` joins the
     /// accepted correspondents (ADR 0021 section 2.5) in a transaction of its
     /// own ([`Profile::accept_on`]), only when the fold reports no refusal
@@ -307,7 +314,7 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<StoredContact, SdkError> {
-        self.add_contact_answered(account_id, answers, None, &|_, _| Ok(()))
+        self.add_contact_answered(account_id, answers, AcceptedFrom::Other, &|_, _| Ok(()))
             .map(|accepted| accepted.contact)
     }
 
@@ -324,11 +331,15 @@ impl Profile {
     ) -> Result<(Accepted, bool), SdkError> {
         // Read after the commit only: a transaction that rolls back is the error of the add.
         let removed = Cell::new(false);
-        let accepted =
-            self.add_contact_answered(account_id, answers, Some(username), &|writes, _| {
+        let accepted = self.add_contact_answered(
+            account_id,
+            answers,
+            AcceptedFrom::Entry(username),
+            &|writes, _| {
                 removed.set(stored_kept_nodes::delete_in(writes, account_id)?);
                 Ok(())
-            })?;
+            },
+        )?;
         Ok((accepted, removed.get()))
     }
 
@@ -339,14 +350,14 @@ impl Profile {
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
-        username: Option<&HandleName>,
+        from: AcceptedFrom<'_>,
         also: TransactionWrites<'_>,
     ) -> Result<Accepted, SdkError> {
         let basis = self
             .accept_answers_into_basis(Source::Served, account_id, answers)
             .map_err(|refused| self.refusal_of_records(account_id, refused))?;
         self.record_fetched_devices(basis.contact());
-        self.accept_on(basis, username, also)
+        self.accept_on(basis, from, also)
     }
 
     /// The username of the contact `account_id`, read from the contact record with no signature

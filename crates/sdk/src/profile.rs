@@ -84,7 +84,10 @@ use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
     devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
-    directory::{contact_device_notices::ContactEventHub, contact_sweep::ContactSweep},
+    directory::{
+        contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
+        name_changes::NameChanges,
+    },
     environment::{Environment, KeyStoreOf},
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
@@ -193,9 +196,11 @@ pub struct Profile {
     admission_in_flight: Arc<tokio::sync::Mutex<()>>,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
-    /// The events of the notice of a removed contact device (ADR 0011 section
-    /// 2.6, point 6.6).
-    contact_events: ContactEventHub,
+    /// The number and the wake of the notices of removed contact devices (ADR 0011 section 2.6,
+    /// point 6.6).
+    contact_device_notices: ContactDeviceNotices,
+    /// Tells the owned handle which contact may have another name to show.
+    name_changes: NameChanges,
     /// The root key and the operations that use it (spec section 3.13.10,
     /// "Records sealed under the root key"; ADR 0028 section 2.5.2). Declared
     /// after the database and before the lock, so the key drops after the

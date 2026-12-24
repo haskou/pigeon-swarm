@@ -6,6 +6,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod ways;
+
 use crate::history::support::store_contact;
 use crate::mailbox_common;
 use crate::shared::plant_contact_row;
@@ -17,7 +19,7 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::{
     accepted_account_ids, accepted_account_ids_in, add_carried_in, add_for_a_test, add_in,
-    contains, contains_in,
+    contains, contains_in, plant_row_for_a_test,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -57,8 +59,8 @@ fn a_correspondent_record_round_trips() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8].as_slice(),
-        "the record is the one format byte under the lower-case hex name"
+        [2_u8, 4].as_slice(),
+        "the record is the format byte and the way under the lower-case hex name"
     );
 }
 
@@ -98,7 +100,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let damaged = account_of(SEED_ONE);
-    database.put(&record_name(&damaged), &[1, 0]).unwrap();
+    plant_row_for_a_test(&database, &damaged, &[2, 1, 0]).unwrap();
 
     assert_eq!(
         contains(&database, &damaged),
@@ -115,7 +117,7 @@ fn a_correspondent_record_with_a_trailing_byte_is_refused_whole() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8, 0].as_slice(),
+        [2_u8, 1, 0].as_slice(),
         "nothing is written over a damaged record"
     );
 }
@@ -127,8 +129,8 @@ fn a_correspondent_record_of_an_unknown_format_is_refused() {
     let (_, database) = new_database(&directory, &database_key);
     let unknown = account_of(SEED_ONE);
     let empty = account_of(SEED_TWO);
-    database.put(&record_name(&unknown), &[2]).unwrap();
-    database.put(&record_name(&empty), &[]).unwrap();
+    plant_row_for_a_test(&database, &unknown, &[2]).unwrap();
+    plant_row_for_a_test(&database, &empty, &[]).unwrap();
 
     assert_eq!(
         contains(&database, &unknown),
@@ -184,7 +186,7 @@ fn a_carried_account_is_the_record_of_its_account() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8].as_slice(),
+        [2_u8, 4].as_slice(),
         "the same name and the same value as `add_in`"
     );
     assert!(!contains(&database, &account_of(SEED_TWO)).unwrap());
@@ -236,7 +238,7 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let damaged = account_of(SEED_ONE);
-    database.put(&record_name(&damaged), &[1, 0]).unwrap();
+    plant_row_for_a_test(&database, &damaged, &[2, 1, 0]).unwrap();
 
     let refused =
         database.transaction(|transaction| add_carried_in(transaction, damaged.as_bytes()));
@@ -251,7 +253,7 @@ fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        [1_u8, 0].as_slice(),
+        [2_u8, 1, 0].as_slice(),
         "nothing is written over a damaged record"
     );
 }
@@ -294,9 +296,7 @@ fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
         b"not a contact",
     );
     let damaged_record = store_contact(&database, mothers::provisioning_c());
-    database
-        .put(&record_name(&damaged_record), &[1, 0])
-        .unwrap();
+    plant_row_for_a_test(&database, &damaged_record, &[2, 1, 0]).unwrap();
 
     let listed = accepted_account_ids(&database).unwrap();
 
@@ -371,7 +371,7 @@ fn contains_in_refuses_a_record_that_does_not_read_back() {
     let (_, database) = new_database(&directory, &database_key);
     let accepted = account_of(SEED_ONE);
     add_for_a_test(&database, &accepted).unwrap();
-    database.put(&record_name(&accepted), &[1, 0]).unwrap();
+    plant_row_for_a_test(&database, &accepted, &[2, 1, 0]).unwrap();
 
     let read = database.transaction(|transaction| contains_in(transaction, &accepted));
 

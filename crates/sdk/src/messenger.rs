@@ -55,6 +55,7 @@ pub use self::send::{
     ReplyNotMade, ResendReport, RowDelivery, SendReport, ToSendKinds,
 };
 use crate::{
+    closing::Closing,
     contact_card::ContactCard,
     device_account::DeviceAccount,
     directory::DirectoryClient,
@@ -84,6 +85,9 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     /// What this open of the profile knows of the checks of its own list: a
     /// send waits on it for the first one.
     own_list: Arc<OpenChecks>,
+    /// The request to close the handle this messenger works for: a loop over stored rows stops
+    /// at it.
+    closing: Closing,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -116,7 +120,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             rotation: RotationPacing::new(),
             outbox: Arc::new(OutboxPacing::new()),
             own_list: Arc::new(OpenChecks::new()),
+            closing: Closing::never(),
         })
+    }
+
+    /// This messenger, and the receivers it makes, working for the handle whose close `closing`
+    /// tells.
+    #[must_use]
+    pub(crate) fn ending_at(mut self, closing: Closing) -> Self {
+        self.closing = closing;
+        self
     }
 
     /// The one linking state of this device: the profile's. `offer`, `send` and
@@ -314,6 +327,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             directory,
             pacing: Arc::clone(&self.outbox),
             class_u_node: roles.is_split().then(|| roles.own().to_owned()),
+            closing: self.closing.clone(),
         });
         // Whoever does not hold the grant of this mailbox yet is told now that it
         // is open: the correspondents of a linked device (spec section 4.5.5), and

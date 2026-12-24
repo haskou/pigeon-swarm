@@ -26,6 +26,7 @@ use pigeon_test_support::files;
 use tokio::sync::watch;
 
 use super::{
+    closing::is_a_lost_node,
     fixture::{Home, PASSWORD, network, roles, runtime, start, until, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
@@ -487,11 +488,10 @@ async fn a_deletion_that_a_close_overtakes_is_closed_and_deletes_nothing() {
         until(|| Script::count(&script.own_connects) == 1).await;
 
         let deletion = handle.delete_this_device_profile(password());
-        let closing = handle.close();
+        handle.close().await.unwrap();
         script.connect_gate.open();
-        closing.await.unwrap();
 
-        assert!(running.await.is_ok());
+        assert!(is_a_lost_node(&running.await));
         assert!(matches!(deletion.await, Err(HandleError::Closed)));
         drop(home.open_here().expect("the profile is there"));
     })

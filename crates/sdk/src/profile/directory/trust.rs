@@ -151,6 +151,21 @@ impl Profile {
             .map(SdkAccountId::from_crypto))
     }
 
+    /// The account of the contact this profile holds for the account bytes `claim`, or `None`, as
+    /// [`Profile::held_contact_account`] gives it for a card: the stored id, never the claim.
+    /// Writes nothing and reads no node.
+    ///
+    /// # Errors
+    /// `SdkError::Store`: `ContactMalformed` for a stored contact that gives no account.
+    pub fn held_account_of_claim(
+        &self,
+        claim: &[u8; 32],
+    ) -> Result<Option<SdkAccountId>, SdkError> {
+        Ok(self
+            .held_account_of_claim_crypto(claim)?
+            .map(SdkAccountId::from_crypto))
+    }
+
     /// The safety number of the own account and the contact `peer`, from the
     /// identity keys the profile holds for it: the string both users compare.
     /// It covers the post-quantum identity key of the contact through its

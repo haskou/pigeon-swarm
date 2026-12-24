@@ -4,6 +4,7 @@
 //! and real libsignal sessions. Only the nodes are scripted (`mesh`).
 
 mod blob;
+mod closing;
 mod happy;
 mod intro_path;
 mod mesh;
@@ -13,8 +14,7 @@ mod scene;
 mod size;
 
 use crate::identifiers::NetworkId as SdkNetworkId;
-use crate::linking::InboxOutcome;
-use scene::{Correspondent, Scene, clock, two_node_roles};
+use scene::{Correspondent, Scene, two_node_roles};
 
 /// The seeds of the correspondents: the test mothers B, C and D.
 const SEED_B: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -57,24 +57,4 @@ async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
         )
         .await
         .unwrap()
-}
-
-/// Whether the first device of `correspondent` opens `blob` as a message with no text: a
-/// message request that holds none, as the correspondent never accepted the account.
-async fn opens_with_no_text(correspondent: &Correspondent, blob: &[u8]) -> bool {
-    let handle = correspondent.profile.device_account().unwrap();
-    let outcome = correspondent
-        .profile
-        .inbox(clock())
-        .open_or_link(&handle, blob)
-        .await
-        .unwrap();
-    let InboxOutcome::MessageRequest { account } = outcome else {
-        return false;
-    };
-    let kept = correspondent
-        .profile
-        .message_request_texts(&account)
-        .unwrap();
-    kept.texts().is_empty() && !kept.text_not_kept()
 }

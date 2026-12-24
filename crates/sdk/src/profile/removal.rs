@@ -107,14 +107,22 @@ impl Profile {
             reading_nodes: _,
             empty_reads: _,
             history_retention_schedule: _,
-            contact_events,
+            contact_device_notices,
+            name_changes,
             vault,
             lock,
         } = self;
         // The database is closed first: an open database file cannot be
         // removed on every platform. The lock is not released here.
         drop(database);
-        drop((signer, linking, events, contact_events, vault));
+        drop((
+            signer,
+            linking,
+            events,
+            contact_device_notices,
+            name_changes,
+            vault,
+        ));
         let lock = lock
             .into_inner()
             .map_err(|_| ProfileError::LockPoisoned)?

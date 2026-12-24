@@ -9,19 +9,21 @@
 //! request wrote is read by a call of its own ([`Handle::message_request_texts`]). A name is
 //! untrusted text that the account chose, shown only from a held profile whose signatures verify; a
 //! request that has no such profile has no name, never a name the first message claimed. Which
-//! cursors still hold is the rule of `contact_list/revision.rs`, and the order of the rows is
-//! [`MessageRequestRow::order`].
+//! cursors still hold is the rule of `contact_list/revision.rs`, and the order of the rows is the
+//! one of `pigeon_store::message_requests::page_in`, which reads the contacts of one page only.
 
-use std::{cmp::Ordering, future::Future};
+use std::future::Future;
 
 use super::{
     Handle, HandleError, MessageRequestPageSize,
     command::Command,
-    contact_list::{ContactTrustState, Revision, Revisions, chosen_name},
+    contact_list::{ContactTrustState, Revision, Revisions, chosen_name, cut_page},
+    conversations::Order,
     wire::Slot,
 };
 use crate::{
     identifiers::AccountId,
+    linking_code::CheckCode,
     messenger::{ListedMessageRequest, MessageRequestListing, MessageRequestTexts},
 };
 
@@ -35,6 +37,13 @@ pub struct MessageRequestCursor {
     revision: Revision,
     /// The number of rows before the page.
     position: usize,
+}
+
+impl MessageRequestCursor {
+    /// The number of rows before the page: where the store starts reading.
+    pub(super) const fn position(self) -> usize {
+        self.position
+    }
 }
 
 /// One open request: the account, when it was first seen, its trust state and the name it chose,
@@ -52,6 +61,13 @@ impl MessageRequestRow {
     #[must_use]
     pub const fn account_id(&self) -> AccountId {
         self.account_id
+    }
+
+    /// The account number of the account, made as the one of a contact is
+    /// ([`ContactRow::account_number`](super::ContactRow::account_number)).
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of(&self.account_id)
     }
 
     /// The unix seconds the request was first seen at, by the clock of this device.
@@ -86,24 +102,17 @@ impl MessageRequestRow {
             name: chosen_name(listed.display_name),
         }
     }
-
-    /// The order of the list: the request first seen last comes first, and requests first seen at
-    /// the same second go by the bytes of their account. Total, because no two rows hold the same
-    /// account; the same on every call.
-    fn order(&self, other: &Self) -> Ordering {
-        other
-            .first_seen
-            .cmp(&self.first_seen)
-            .then_with(|| self.account_id.as_bytes().cmp(other.account_id.as_bytes()))
-    }
 }
 
-/// One page of the list of message requests. No `Debug`, `Display`, `Clone` or `Serialize`: it
-/// names strangers of the user.
+/// One page of the list of message requests. A page can hold fewer rows than were asked for, or
+/// none, and still have a next cursor: a request whose records do not read back keeps its place in
+/// the list and has no row ([`MessageRequestPage::left_out`]). Only a page with no cursor is the
+/// last one. No `Debug`, `Display`, `Clone` or `Serialize`: it names strangers of the user.
 pub struct MessageRequestPage {
     rows: Vec<MessageRequestRow>,
     next: Option<MessageRequestCursor>,
     total: usize,
+    left_out: usize,
     unreadable: usize,
 }
 
@@ -126,25 +135,36 @@ impl MessageRequestPage {
         self.next
     }
 
-    /// How many requests the whole list holds, as this page was made: the rows that can be shown,
-    /// not only the rows of this page.
+    /// How many requests the whole list holds, as this page was made: every place in its order,
+    /// those of the requests with no row ([`MessageRequestPage::left_out`]) included.
     #[must_use]
     pub const fn total(&self) -> usize {
         self.total
     }
 
-    /// How many requests the list left out because a record of theirs does not read back (the
-    /// head, the contact, the correspondent record or the trust record): the count of the whole
-    /// list when this page was made. This count is the list's own and differs from the one of
-    /// [`Handle::delete_all_message_requests`], which skips and does not count an account whose
-    /// correspondent record is damaged, and deletes a request whose trust record is damaged.
+    /// How many requests of this page have no row: their contact is missing, does not read back or
+    /// stands beside the tombstone of a deleted contact, or their trust record does not read back
+    /// (one that is missing is the normal state). The count of this page alone, because no other
+    /// contact is read: add those of every page for the whole list. Such a request keeps its place
+    /// in the list.
+    #[must_use]
+    pub const fn left_out(&self) -> usize {
+        self.left_out
+    }
+
+    /// How many requests of the whole list have no place in it, because their head or their
+    /// correspondent record does not read back, when this page was made. This count is the list's
+    /// own and differs from the one of [`Handle::delete_all_message_requests`], which deletes a
+    /// request with a damaged head and does not count an account whose correspondent record is
+    /// damaged.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
     }
 
-    /// The page of `listing` that starts at `cursor` and holds at most `size` rows. `revisions`
-    /// is what the owner thread remembers of the order of the list; this read becomes its last.
+    /// The page that `listing` holds, read at the position `cursor` names (`None`: the start) for
+    /// at most `size` rows. `revisions` is what the owner thread remembers of the order of the
+    /// list; this read becomes its last.
     ///
     /// # Errors
     /// [`HandleError::MessageRequestsChanged`] for a cursor that was made at another order of the
@@ -153,34 +173,27 @@ impl MessageRequestPage {
         listing: MessageRequestListing,
         cursor: Option<MessageRequestCursor>,
         size: MessageRequestPageSize,
-        revisions: &mut Revisions,
+        revisions: &mut Revisions<Order>,
     ) -> Result<Self, HandleError> {
-        let mut sorted: Vec<MessageRequestRow> = listing
-            .requests
-            .into_iter()
-            .map(MessageRequestRow::of)
-            .collect();
-        sorted.sort_unstable_by(MessageRequestRow::order);
-        let revision = revisions.of(sorted.iter().map(|row| row.account_id).collect());
-        let total = sorted.len();
-        let start = match cursor {
-            None => 0,
-            // A page gives a cursor only before the end of its order, so a position of this
-            // revision is inside the list. The cut to the end keeps the arithmetic below safe
-            // without trusting that.
-            Some(cursor) if cursor.revision == revision => cursor.position.min(total),
-            Some(_) => return Err(HandleError::MessageRequestsChanged),
-        };
-        let end = start.saturating_add(size.rows()).min(total);
-        let next = (end < total).then_some(MessageRequestCursor {
-            revision,
-            position: end,
-        });
-        let rows = sorted.into_iter().skip(start).take(end - start).collect();
+        let total = listing.order.len();
+        let cut = cut_page(
+            revisions,
+            listing.order,
+            cursor.map(|cursor| (cursor.revision, cursor.position)),
+            size.rows(),
+        )
+        .ok_or(HandleError::MessageRequestsChanged)?;
         Ok(Self {
-            rows,
-            next,
+            rows: listing
+                .requests
+                .into_iter()
+                .map(MessageRequestRow::of)
+                .collect(),
+            next: cut
+                .next
+                .map(|(revision, position)| MessageRequestCursor { revision, position }),
             total,
+            left_out: listing.left_out,
             unreadable: listing.unreadable,
         })
     }
@@ -212,8 +225,9 @@ impl DeletedMessageRequests {
     /// How many requests were skipped because their contact record does not read back, or their
     /// history counter when the call had no other request to delete; they are not deleted. A
     /// request with a damaged head or list of base keys is deleted. The list of requests counts a
-    /// damaged head, contact, correspondent or trust record as unreadable, and not the other two:
-    /// a request with a damaged list of base keys or history counter still shows there as open. An
+    /// damaged head or correspondent record in [`MessageRequestPage::unreadable`] and a damaged
+    /// contact or trust record in [`MessageRequestPage::left_out`], and not the other two: a
+    /// request with a damaged list of base keys or history counter still shows there as open. An
     /// account that has a correspondent record, damaged or not, is no request: it is skipped and
     /// not counted here.
     #[must_use]
@@ -239,16 +253,19 @@ impl Handle {
     /// and holds as long as that order does. When a request arrived, was accepted, deleted or
     /// evicted since the page that gave the cursor, the call is refused with
     /// [`HandleError::MessageRequestsChanged`] and gives no row: read from the first page again. A
-    /// cursor of another handle is refused the same way.
+    /// cursor of another handle is refused the same way. A page can be short, or empty, and still
+    /// have a next cursor ([`MessageRequestPage::left_out`]).
     ///
-    /// **Cost.** It asks no node and sends nothing. It reads the profile file only; a request with
-    /// a held profile costs the signature checks of that profile and its contact record.
+    /// **Cost.** It asks no node and sends nothing. It reads the profile file only: the heads of
+    /// all requests for the order, and the contacts of the page alone. No device key of a sender
+    /// is checked; a request with a held profile costs the signature checks of that profile and of
+    /// the identity document of its sender.
     ///
     /// # Errors
     /// The future gives [`HandleError::MessageRequestsChanged`] for a cursor that was made at
     /// another order of the list, and [`HandleError::Sdk`] when the database fails. A record of one
     /// request that does not read back is not an error: the page counts it
-    /// ([`MessageRequestPage::unreadable`]).
+    /// ([`MessageRequestPage::left_out`], [`MessageRequestPage::unreadable`]).
     pub fn message_requests(
         &self,
         cursor: Option<MessageRequestCursor>,

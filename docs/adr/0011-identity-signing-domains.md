@@ -297,9 +297,9 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
   is in an attacker's hands can name another device's address on a later message of a session it holds, which is the
   limit of ADR 0014 section 2.4 "What authorization does not give". Messages accepted before the commit stay, because a
   `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
-  notice per removed device says it. The notice is stored in the same transaction as the revoked key, one per key newly
+  notice per contact, with the number of removed devices, says it. A stored notice is written in the same transaction as the revoked key, one per key newly
   in the contact's revoked set (or held live and revoked by a floor) and none for a contact seen for the first time,
-  and it stays until the user acknowledges it, so a client that was closed, or a bot that never reads events, still
+  and it stays until the user acknowledges it, so a client that was closed, or a bot that never lists it, still
   shows it (the pattern of ADR 0027 §2.5). A notice names a device only while the contact record holds its key as
   revoked; the notices of keys the record no longer holds (a floor dropped them, [merge list](#devicelist-keys-ids-and-the-merge) point 7.7) are counted
   in one aggregate notice per contact, so a contact keeps at most 1 024 + 1 notices and a full store of notices never
@@ -733,7 +733,7 @@ This block holds the values and rules of the identity records of section 2.6. Th
    3. **A list that revives a key** (the `CONFLICT` list of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). A contact does not refuse it: point 4 joins, so a newer v6 that lists K (revoked in the held v4) and revokes J leaves K and J revoked, with v6's additions and version. The client keeps a `VerifiedDeviceList`, not the node's `DeviceListJoin`: `DeviceListJoin::accept` refuses such a list and keeps its floor, which a node needs (it serves the stored bytes, and its answer makes the publisher merge) and a contact does not (joining also gives it v6's new devices). **Exception at the cap:** the cap fallback of point 5 (`with_revocations_of`, `crates/crypto/src/identity_records/device_list/merge.rs`, called by `join_known`) applies the received list's tombstones by the rule of the stale step (2), so a revocation the contact has room for is never dropped, also one for a key the held list lacks. A fallback that marked revoked only the keys the held list has would drop that tombstone even with room for it, and a later newer list that lists that key, with a union under the cap, would then make it active for the contact although a verified list revoked it (reachable only near the 1 024 entries of a list, with a fork). The pins of the held list count for the cap decision and the room, and go through the same view as in the stale step (2): a tombstone of a pinned key revokes it, and the fallback never lifts a pin, even when the received list lists the key under its id. The fallback learns the revocations a floor implies as the stale step does (point 7.6).
    4. **Both orders** (v4 revokes K and lists J; v6 lists K, revokes J and never saw v4). v4 then v6: the join is v6 with K and J revoked. v6 then v4: the held list stays v6, K is learned from v4, K and J are revoked. The revoked set is the same in both orders, also when one of the lists carries a floor that implies a revocation (point 7.6; test `the_stale_step_learns_the_revocations_a_floor_implies`). The active set can differ only by the additions of the lower list, which the stale step does not take (a delay for a new device, never a revival); the merged v7 (ADR 0014 F6) closes it.
    5. **Sessions and messages of a key that becomes revoked.** In the same SQLCipher transaction that stores the updated list, the client deletes every libsignal session record under that key's address (`device_address(account, key)`, ["The device address"](#the-device-address)) and every write grant that key gave, in every network (`received_grants::delete_sender_in`, [ADR 0021 section 2.5.1](0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules)), and drops the outgoing copies queued for that device (they are not sent to another device). From that commit nothing is encrypted to the key (a send goes only to the `active_device` holders, and ["The device address"](#the-device-address) makes a new holder of the id a new address), and a message from it is refused: a message is accepted only from a device whose key is the active holder of its id in the held list (an address the held list does not name is accepted only from a session-starting message, judged by the records it carries with no node lookup, the [decrypt-then-bind list](#decrypt-then-bind) and the decision row "Sender records in the first message" of [2.6.6](#266-decision-rows-of-the-identity-records-and-the-first-message); any other message from it is refused; a message names its sender only once a `DeviceList` a node served in this open of the profile confirmed the device, [CB1 rule R4](#the-bound-reply-session-cb1)). The check uses the sender's address before decryption when the address is known, otherwise right after, and a session that the message created is deleted with it. So a `PreKeySignalMessage` that names the revoked address is refused too, although libsignal would accept it (it checks only the identity key, which every device shares). This refusal binds an honest or locked revoked device only: messages are not signed by the device key (except the CB1 binding of a session-starting message, the [CB1 rules](#the-bound-reply-session-cb1), which refuses a first message under another device's id) and every device shares the identity key, so a revoked device whose identity key is in an attacker's hands can name another device's address on a later message of a session it holds; that limit is [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write) "What authorization does not give". A refused message is not shown or acknowledged. Messages accepted before the commit stay as they are: a `DeviceList` carries no revocation time, so they cannot be judged after the fact. A row that a damaged or restored file holds under a revoked key is deleted by a sweep that runs once in each open of the profile. The own account is swept at the open. A contact is swept before the first use of a session, a queued copy or a received grant of that account; every contact is swept before the first receive and before the received grants are listed for a new device; and the rest are swept one account at a time while the profile has nothing else to do (`crates/sdk/src/profile/directory/contact_sweep.rs`). The unlock does not wait for the contacts, because the number of accepted contacts has no cap. A sweep that fails is the error of the send or the receive that asked for it, which then does nothing, and the next one tries again. So no stored row of a contact is used before the sweep of its account. The refusals of this point do not depend on the sweep: they read the held list.
-   6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not blocked and no verification warning appears. In the conversations with that contact, one system notice says that one of their devices was removed and that its messages are no longer accepted. The notice is the same whether the revocation came in a newer list or was learned from a stale one. **The notices a contact keeps:** a notice that names a device (its id and key) exists only for a key that the stored contact record holds as revoked, a tombstone of its revoked set. In every transaction that writes the record (a newer list, the stale step, the cap fallback, a commit on the unchanged contact), after the new notices are raised, every pending notice of a key that the new record no longer holds (a tombstone a floor dropped, row D22 of ADR 0025 Appendix A, or a live key a floor revoked, which leaves no tombstone, point 7.2, raised in that commit) leaves and is counted in **one aggregate notice** of that contact: a count n of removed devices (at least 1, saturating at the `u32` maximum), with no device id and no key; a contact has at most one. The notice does not name the device to the user, so the count loses nothing shown. Bound, by construction: at most 1 024 notices that name a device (`MAX_REVOKED_KEYS`, the cap of the revoked set) plus the aggregate, 1 025 per contact; `ContactDeviceNoticesFull` stays as a check that no write reaches, so the notices never refuse a revocation. Acknowledging the aggregate subtracts the count the user was shown (the largest one acknowledged for that contact) and deletes it at 0, so a removal counted between the read and the acknowledge stays pending. The wording belongs to the UX design. The refusal of a revoked key (points 5 and 8) applies to sessions and messages **labelled with that key**; it does not apply to a stale first message under an id that a new device now holds, which is labelled with the new holder's key; such a message fails the CB1 binding and is refused (["What a device id proves"](#what-a-device-id-proves)).
+   6. **What the user sees.** The safety number does not change (the identity key is the same), so sending is not blocked and no verification warning appears. In the conversations with that contact, one system notice says that one of their devices was removed and that its messages are no longer accepted. The notice is the same whether the revocation came in a newer list or was learned from a stale one. **The notices a contact keeps:** a notice that names a device (its id and key) exists only for a key that the stored contact record holds as revoked, a tombstone of its revoked set. In every transaction that writes the record (a newer list, the stale step, the cap fallback, a commit on the unchanged contact), after the new notices are raised, every pending notice of a key that the new record no longer holds (a tombstone a floor dropped, row D22 of ADR 0025 Appendix A, or a live key a floor revoked, which leaves no tombstone, point 7.2, raised in that commit) leaves and is counted in **one aggregate notice** of that contact: a count n of removed devices (at least 1, saturating at the `u32` maximum), with no device id and no key; a contact has at most one. The notice does not name the device to the user, so the count loses nothing shown. Bound, by construction: at most 1 024 notices that name a device (`MAX_REVOKED_KEYS`, the cap of the revoked set) plus the aggregate, 1 025 per contact; `ContactDeviceNoticesFull` stays as a check that no write reaches, so the notices never refuse a revocation. The user is shown one line per contact, with the number of the named notices and of the aggregate together. The line is taken back by value, once: the acknowledgement removes the notices it counted and subtracts the aggregate count it was shown, and the aggregate is deleted at 0, so a removal that came between the read and the acknowledgement stays pending. A shown aggregate count above the stored one is **stale** (an earlier acknowledgement took it) and removes nothing from the aggregate, so a count taken back a second time takes no newer removal while fewer than that count have come since. Limit: a program that lists one contact twice and takes both lines back can end as many unseen removals as the second line counts without a name; so a program keeps one list of a contact and lists again after each acknowledgement. Being shown is no acknowledgement. The wording belongs to the UX design. The refusal of a revoked key (points 5 and 8) applies to sessions and messages **labelled with that key**; it does not apply to a stale first message under an id that a new device now holds, which is labelled with the new holder's key; such a message fails the CB1 binding and is refused (["What a device id proves"](#what-a-device-id-proves)).
    7. **Cost.** No signature work when nothing is new. A list with a new tombstone costs at most one dual verification, once; after it is learned, every replay is nothing new. A forged tombstone costs one `XEdDSA` verification, as a forged newer list does. Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by the fetches the client itself makes.
    8. **Timing.** A client refuses a key from the commit of the **first verified list that revokes it to reach that client, whatever its version** (the client form of "refused throughout", [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). No client can refuse a key for a revocation it was never given; the merged list (ADR 0014 F6) and the reconciliation of ADR 0014 O7 bound how long that lasts.
 
@@ -1025,7 +1025,7 @@ version is a fork to every holder of the first, ADR 0014 section 2.9).
 **Module notes: `crates/store/src/contact_device_notices.rs`.**
 
 **Persisted, like the own-device notices** (ADR 0027 section 2.5): a client
-that is closed, a command line or a bot that never reads the event stream
+that is closed, a command line or a bot that never waits for a wake
 still finds the notice, and a revocation the profile has learned is never
 learned again, so a lost notice would never be raised again.
 `raise_in` writes the notices in the caller's `Transaction`, the one that
@@ -1035,6 +1035,14 @@ its key as revoked; every other pending one is counted in the one aggregate
 of the contact, so a contact holds at most `MAX_REVOKED_KEYS` + 1 notices
 and a store of notices never refuses a revocation. `acknowledge` is the one
 other write: it only removes.
+
+**One line, taken back once.** `removed_devices` reads the record of one contact
+and returns a `RemovedDevices`: the keys and the aggregate count it read, private,
+and to the caller only their number and the last time (none when one of the times is
+0, a clock that could not be read). It is not `Clone`, and `acknowledge` takes it by
+value: the named notices of the line go, and the aggregate loses the count of the
+line, unless that count is above the stored one: then it is stale and the aggregate
+stays as it is.
 
 One record per contact, `contact.device_notices.v1.<account id, 64 hex
 digits>` (the account digits of the record of the contact, see
@@ -1055,10 +1063,11 @@ rewritten.
 record but the canonical form of its keys, and that a contact row stands
 under the same account digits. A record of another layout, or of no contact,
 refuses the open. No key is checked, because a stranger can fill the records
-of 64 message requests with 1 024 keys each. The read that returns the notices
-(`pending`) and the two writers that read the record back, `raise_in` and
-`acknowledge`, check each key. So a record whose only fault is a key that is
-not canonical opens and is refused by all three: a later revocation in that
+of 64 message requests with 1 024 keys each. `removed_devices` returns no key, so
+it checks the layout alone too, and no call lists the contacts together. The two
+writers that read the record back, `raise_in` and `acknowledge`, check each key.
+So a record whose only fault is a key that is not canonical opens and is listed,
+and both writers refuse it: a later revocation in that
 contact's list fails with its whole transaction, with a typed error and with
 nothing stored, until the record goes with the contact.
 
@@ -1242,8 +1251,8 @@ first message as on a user add, so a deleted account costs a stranger no more th
 (an account that is no contact changes nothing); then, per account, it replaces the record by the
 tombstone and removes: every session row of every device address (`session.v1.<account>.`), the
 device notices (`contact.device_notices.v1.`), the cached public profile (`contact.profile.v1.`), the
-correspondent and trust records, the local name, the kept nodes (`kept-nodes.v1.`), the received
-write grants (`grant.v1.<account>.`), the fan-out
+correspondent and trust records, the mark that the contact wrote (`heard-from.v1.`), the local name,
+the kept nodes (`kept-nodes.v1.`), the received write grants (`grant.v1.<account>.`), the fan-out
 record, every queued copy and every copy awaiting its acknowledgement (ended as
 `Dropped(ContactGone)`, ADR 0021 section 2.6.2) and the local chat history. Each family is removed
 by the module that owns its names, and a row of a family that is not canonical is removed too: a
@@ -1350,7 +1359,7 @@ last acknowledged (ADR 0025 section 10, "Verification", and section 3.6.6 item
 The record lives beside the correspondent record of `super` and is not a new
 format byte of it: a mark must be written for a held contact that is not a
 correspondent (a stranger whose first message stored it), no receive path
-may write the correspondent record, and `super::contains` stays exactly format 1 and stays the record that the authorization reader of grants and of the linking carrier reads. It is also never the contact record (`contacts`): replacing a
+may write the correspondent record, and `super::contains` answers only whether the account is accepted and stays the record that the authorization reader of grants and of the linking carrier reads. It is also never the contact record (`contacts`): replacing a
 contact keeps its trust state.
 
 **Record name and layout.**
@@ -1418,6 +1427,17 @@ provisioning set of a linked device: it is a row of the profile file and nothing
 so no other device of the user and no contact learns it. It names a contact of the
 user, so the types have no `Debug`, `Display` or `Serialize` and an error carries no
 text of a name. It holds no key and no secret.
+
+**Module notes: `crates/store/src/heard_from.rs`.**
+
+`heard-from.v1.<account id>`, the byte 1: a text of this contact was stored in the chat on this
+device since the contact was added. No record: no text was stored. Written with the received row, in its transaction, by the one
+write path of the history, so a text of a message request counts once the acceptance moved it into
+the chat; a message that is refused, a duplicate, a control message and a text whose sender is not
+confirmed store no row and leave no mark. Kept when the history is deleted or pruned; removed with
+the account by `contact_removal::remove_account_in`. Any other value is
+`ContactError::HeardFromMalformed`; the writer does not read a stored value, so a damaged mark stops
+no receive. No authorization rule reads it. It says who wrote to the user, so it is not logged.
 
 **Module notes: `crates/store/src/kept_nodes.rs`.**
 

@@ -2,7 +2,7 @@
 //! What the contact B does and holds in the flow: the grants it holds, its next
 //! `Put` through the product's `Messenger`, its fetch of the `DeviceList`, the
 //! late messages of the second device that it opens through the product's inbox,
-//! and the notices it holds.
+//! and the removed devices it is shown.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -20,7 +20,7 @@ use std::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
-    InboxOutcome, Messenger,
+    ContactDeviceChange, InboxOutcome, Messenger,
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
 
@@ -172,12 +172,14 @@ impl World {
         }
     }
 
-    /// How many contact-device notices B holds pending.
-    pub fn contact_device_notices(&self) -> usize {
+    /// How many removed devices of the account A the lines of B count.
+    pub fn removed_devices_shown(&self) -> u32 {
         self.contact
             .profile
-            .pending_contact_device_notices()
+            .contact_device_changes(self.first.account_id)
             .unwrap()
-            .len()
+            .iter()
+            .map(ContactDeviceChange::count)
+            .sum()
     }
 }

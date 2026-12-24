@@ -5,14 +5,17 @@
 
 use pigeon_crypto::{account::AccountId as CryptoAccountId, mothers};
 use pigeon_proto::identity_records::is_control_character;
+use pigeon_store::correspondents::AcceptedBy;
 
 use super::{
-    ContactListCursor, ContactListPage, ContactRow, ContactTrustState, Revisions, draws_nothing,
+    ContactAddedBy, ContactHasWritten, ContactListCursor, ContactListPage, ContactRow,
+    ContactTrustState, Revisions, draws_nothing,
 };
 use crate::{
     ContactTrust,
     handle::{ContactListPageSize, HandleError, LocalContactName},
     messenger::{ContactListing, ListedContact},
+    profile::directory::AcceptedContact,
     text_display::lowercase_hex,
 };
 
@@ -39,6 +42,10 @@ fn listed(account_id: CryptoAccountId, name: Option<&str>) -> ListedContact {
         local_name: None,
         username: None,
         trust: ContactTrust::default(),
+        accepted: AcceptedContact {
+            by: AcceptedBy::NotKnown,
+            heard_from: false,
+        },
     }
 }
 
@@ -161,6 +168,45 @@ fn a_row_gives_the_username_the_contact_was_added_by_and_none_for_another_contac
     assert!(!by_username.has_display_name());
     assert_eq!(by_username.name(), lowercase_hex(first.as_bytes()));
     assert_eq!(ContactRow::of(listed(second, None)).username(), None);
+}
+
+#[test]
+fn a_row_says_how_the_contact_was_added_and_claims_no_silence_it_cannot_know() {
+    use ContactHasWritten::{NoneStored, NotKnown, Yes};
+    let cases = [
+        (true, AcceptedBy::Card, ContactAddedBy::Card, Yes),
+        (true, AcceptedBy::Username, ContactAddedBy::Username, Yes),
+        (true, AcceptedBy::Request, ContactAddedBy::Request, Yes),
+        (true, AcceptedBy::NotKnown, ContactAddedBy::NotKnown, Yes),
+        (false, AcceptedBy::Card, ContactAddedBy::Card, NoneStored),
+        (
+            false,
+            AcceptedBy::Username,
+            ContactAddedBy::Username,
+            NoneStored,
+        ),
+        (
+            false,
+            AcceptedBy::Request,
+            ContactAddedBy::Request,
+            NotKnown,
+        ),
+        (
+            false,
+            AcceptedBy::NotKnown,
+            ContactAddedBy::NotKnown,
+            NotKnown,
+        ),
+    ];
+    for (heard_from, by, added_by, has_written) in cases {
+        let row = ContactRow::of(ListedContact {
+            accepted: AcceptedContact { by, heard_from },
+            ..listed(accounts()[0], None)
+        });
+
+        assert_eq!(row.added_by(), added_by);
+        assert_eq!(row.has_written(), has_written, "{heard_from}, {by:?}");
+    }
 }
 
 #[test]

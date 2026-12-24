@@ -29,6 +29,8 @@ workspace = true
 #   tokio             the linking lock, the event channels, and the `select!`, `join!` and oneshot of the
 #                     own-list recheck driver and the rotation run
 #   tracing           the log events
+#   unicode-normalization the NFKC step of the fold of a shown name
+#   unicode-security  the UTS #39 skeleton of a shown name
 #   zeroize           the `Zeroizing` buffers of the linking code, the offer and the provisioning route, and
 #                     the `ZeroizeOnDrop` assertions of the secret-type tests
 [dependencies]
@@ -47,6 +49,8 @@ pigeon-store = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+unicode-normalization = { workspace = true }
+unicode-security = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]

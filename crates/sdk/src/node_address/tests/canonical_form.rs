@@ -9,19 +9,12 @@ use super::super::{
     KnownNode, MAX_NODE_ADDRESS_BYTES, NodeAddressError, NodeEndpoint, ReachError, reach_node,
 };
 use super::{Probe, endpoint, fixed_peer_id};
+use crate::test_network::host_length_of_the_longest_address;
 
 /// The binary length of the stored address of `host` with the id `id` and port 1.
 fn binary_length(host: &str, id: PeerId) -> usize {
     let address: Multiaddr = format!("/dns/{host}/tcp/1/p2p/{id}").parse().unwrap();
     address.len()
-}
-
-/// The longest host, in bytes, whose stored address with `id` is at most `cap` binary bytes.
-fn longest_host_within(cap: usize, id: PeerId) -> usize {
-    (1..=253)
-        .rev()
-        .find(|&length| binary_length(&"a".repeat(length), id) <= cap)
-        .expect("a short host fits")
 }
 
 #[test]
@@ -84,7 +77,7 @@ fn a_stored_address_of_255_bytes_is_kept_and_one_of_256_bytes_is_refused() {
     // The host lengths whose address is exactly at the cap and one byte over it. A host of a
     // length that makes the address 255 bytes exists because a length byte of 128 or more
     // takes two bytes, so the sizes step by one around the cap.
-    let fitting = longest_host_within(MAX_NODE_ADDRESS_BYTES, id);
+    let fitting = host_length_of_the_longest_address(id);
     assert_eq!(
         binary_length(&"a".repeat(fitting), id),
         MAX_NODE_ADDRESS_BYTES,
@@ -103,7 +96,7 @@ fn a_stored_address_of_255_bytes_is_kept_and_one_of_256_bytes_is_refused() {
 #[tokio::test]
 async fn a_reached_node_whose_address_is_over_the_cap_is_refused_and_not_pinned() {
     let id = fixed_peer_id(3);
-    let fitting = longest_host_within(MAX_NODE_ADDRESS_BYTES, id);
+    let fitting = host_length_of_the_longest_address(id);
     let at_cap = format!("{}:1", "a".repeat(fitting));
     let over = format!("{}:1", "a".repeat(fitting + 1));
 

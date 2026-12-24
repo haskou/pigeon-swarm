@@ -442,10 +442,10 @@ impl Scene {
         Box::pin(self.world.contact_opens_late(index)).await
     }
 
-    /// How many contact-device notices the contact holds pending for the second
-    /// device (spec section 3.10.4 point 6), read from the contact's store.
-    pub async fn contact_device_notices(&self) -> usize {
-        self.world.contact_device_notices()
+    /// How many removed devices of the account the contact is shown (spec section
+    /// 3.10.4 point 6), read from the contact's store.
+    pub async fn removed_devices_shown(&self) -> u32 {
+        self.world.removed_devices_shown()
     }
 
     /// The notice the second device raised about itself, read from its profile.

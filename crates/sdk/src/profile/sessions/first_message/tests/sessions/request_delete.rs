@@ -3,12 +3,11 @@
 //! 2.6.2 and 2.7): the acknowledgements owed for its texts are settled, so a later acceptance
 //! acknowledges no deleted text; a message of the session the delete removed finds no contact; a
 //! new seal of a text this device showed gets the one re-acknowledgement of an accepted account
-//! and shows nothing; and a first message with no text, which has no id to remember, can build an
-//! empty request again. Real `SQLCipher` files, real libsignal sessions; the only double is the
-//! directory connection.
+//! and shows nothing. A first message with no text builds no request again
+//! (`request_without_text.rs`). Real `SQLCipher` files, real libsignal sessions; the only double
+//! is the directory connection.
 
 use super::contact_deletion::{answer_key_of, fetched_and_answered};
-use super::grants::{grant_only, may_grant};
 use super::request_ack::{bob_read_a_request, settle};
 use super::revoked_support::learn;
 use super::seen_messages::{
@@ -16,7 +15,7 @@ use super::seen_messages::{
 };
 use super::*;
 use crate::profile::contact_deletion::fault_hook;
-use pigeon_store::seen_messages::Seen;
+use pigeon_store::{message_requests::REQUEST_PAGE_ROWS, seen_messages::Seen};
 
 /// Bob read the texts 7 and 8 of Alice's request; the user deletes it (or not), then adds Alice
 /// again, which restores her contact and her grant. Returns how many acknowledgements the settle
@@ -124,43 +123,15 @@ async fn a_new_seal_of_a_deleted_text_gets_one_acknowledgement_once_the_sender_i
     );
 }
 
-#[tokio::test]
-async fn a_first_message_with_no_text_builds_an_empty_request_again_after_a_delete() {
-    let alice = party("alice", 0).await;
-    let mut bob = party("bob", 0).await;
-    may_grant(&alice, &bob);
-    let control = grant_only(&alice, &mut bob).await.unwrap();
-    assert!(starts_session(&control));
-    open(&bob, &control).unwrap();
-    assert!(holds_request_of(&bob, &alice), "an empty request");
-    bob.profile
-        .delete_message_request(&alice.account_id())
-        .unwrap();
-    assert!(!holds_request_of(&bob, &alice));
-
-    let replayed = open(&bob, &control);
-
-    assert!(replayed.is_ok(), "{replayed:?}");
-    assert!(
-        holds_request_of(&bob, &alice),
-        "the stated limit: a message with no text leaves no id to remember"
-    );
-    assert_eq!(
-        texts(&bob, &alice),
-        Vec::<Vec<u8>>::new(),
-        "and it holds no text"
-    );
-}
-
 /// Whether `owner` holds a request of `from`.
 pub(super) fn holds_request_of(owner: &Party, from: &Party) -> bool {
     owner
         .profile
-        .listed_requests()
+        .request_page(0, REQUEST_PAGE_ROWS)
         .unwrap()
-        .requests()
+        .rows()
         .iter()
-        .any(|request| *request.account() == from.account_id())
+        .any(|request| *request.contact().account_id() == from.account_id())
 }
 
 /// Bob holds the requests of `alice` and of a second stranger, and the account of a third that he

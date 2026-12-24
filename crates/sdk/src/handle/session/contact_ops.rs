@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands on one held contact that touch the profile file only: the delete, the set, clear
-//! and read of its local name, and the read of the username it was added by. Each is one call of
-//! the profile in the owner thread, with no await, so none is cut short half way.
-
-use pigeon_crypto::handle::name::HandleName;
+//! The commands on one held contact that touch the profile file only: the delete, and the set,
+//! clear and read of its local name. Each is one call of the profile in the owner thread, with no
+//! await, so none is cut short half way.
 
 use super::Session;
 use crate::{
@@ -52,15 +50,5 @@ where
                 .contact_local_name(account.as_crypto())
                 .map(|name| name.map(LocalContactName::of_store)),
         );
-    }
-
-    /// The username the contact `account` was added by.
-    pub(super) fn contact_username(
-        &mut self,
-        account: Slot<AccountId>,
-        reply: Reply<Option<HandleName>>,
-    ) {
-        let account = account.into_inner();
-        reply.send_sdk(self.profile.contact_username(account.as_crypto()));
     }
 }

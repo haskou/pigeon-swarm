@@ -476,10 +476,25 @@ fn a_conflicting_attached_doc_marks_the_contact() {
     assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
 }
 
+/// Whether Bob accepted Alice, and whether she has the head of a message request.
+fn accepted_and_asking(bob: &Receiver, alice: &Sender) -> (bool, bool) {
+    let account = alice.account_id();
+    let head = bob.profile.transact_with::<_, StoreError>(|transaction| {
+        pigeon_store::message_requests::has_head_in(transaction, account.as_bytes())
+    });
+    (
+        bob.profile.is_correspondent_crypto(&account).unwrap(),
+        head.unwrap(),
+    )
+}
+
+/// The refused message leaves the mark on an account that no list shows: it is neither accepted
+/// nor a message request.
 #[test]
 fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
     let mut alice = sender("alice");
     let bob = bob_holding(&alice);
+    let honest = alice.device.doc_bytes.clone();
     alice.device.doc_bytes = conflicting_doc_of(&alice);
     let first = bob.first_message_from(&alice, 0, b"from a changed identity");
 
@@ -496,6 +511,18 @@ fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
         refused.map(|_| ())
     );
     assert!(changed(&bob, &alice));
+    assert_eq!(accepted_and_asking(&bob, &alice), (false, false));
+
+    // An honest first message of the same marked contact opens and is a message request.
+    alice.device.doc_bytes = honest;
+    let honest = bob.first_message_from(&alice, 1, b"from the same account");
+    let read = bob
+        .profile
+        .inbox(clock())
+        .read(&bob.device.account, &honest);
+    assert_eq!(read.unwrap().as_slice(), b"from the same account");
+    assert!(changed(&bob, &alice));
+    assert_eq!(accepted_and_asking(&bob, &alice), (false, true));
 }
 
 #[test]

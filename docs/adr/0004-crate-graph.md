@@ -869,7 +869,7 @@ The identity keys `IdentityPrivateKey` and `IdentityPublicKey` stay in `crypto` 
 ### 13.4 The `sdk` and `cli` crates
 
 - `sdk` is the public API. It exposes asynchronous operations (create identity, connect to a node, link, revoke, manage networks, administer the node) and a stream of typed events.
-- Its contract is stable and versioned with semver. Secret types are not serializable (ADR 0001 section 2.7.2). Not built yet: the contract is not stable (the workspace version is 0.0.0), and the SDK has no managing of networks, no administering of the node and no general stream of typed events (only the device-change event streams `OwnDeviceEvents` and `ContactDeviceEvents`).
+- Its contract is stable and versioned with semver. Secret types are not serializable (ADR 0001 section 2.7.2). Not built yet: the contract is not stable (the workspace version is 0.0.0), and the SDK has no managing of networks, no administering of the node and no general stream of typed events (only the stream of the own-device notices, `OwnDeviceEvents`).
 - `cli` is a headless client on top of `sdk`: it serves for scripts, for the e2e harness and as a bot runner.
 
 ### 13.5 Decision rows about the crate graph

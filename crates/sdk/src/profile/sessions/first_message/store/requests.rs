@@ -15,7 +15,7 @@
 //!
 //! The bookkeeping gives back the [`RequestStanding`] of the account, and the commit decides on it
 //! after the verdict of the seen ids: [`refuse_replayed_request`] is the one rule that a text this
-//! device showed (or whose time is refused) builds no new request.
+//! device showed (or whose time is refused), and a message with no text, build no new request.
 
 use pigeon_core::base_key_list::BaseKeysFull;
 use pigeon_core::message_requests::{
@@ -202,12 +202,14 @@ impl ProfileInbox<'_> {
     }
 }
 
-/// Refuses the first sight of a request whose text this device showed before, or whose sender time
-/// is refused: the commit rolls back whole, so a text that the user deleted, or that a node
-/// delivers again, builds no request. The error is what the open of such a copy gives when the
-/// request exists: [`ReceiveError::AlreadyShown`] or the refusal of the time, so the blob is done
-/// and nothing is acknowledged. A request that exists, an accepted account and a message with no
-/// text (a grant only) are not refused.
+/// Refuses the first sight of a request whose text this device showed before, whose sender time is
+/// refused, or that carries no text (`text` is false: a write grant alone). The commit rolls back
+/// whole, so a text that the user deleted, or that a node delivers again, builds no request, and a
+/// message with nothing to read makes no empty one and evicts no other. The error of a copy is what
+/// its open gives when the request exists: [`ReceiveError::AlreadyShown`] or the refusal of the
+/// time; that of a message with no text is [`ReceiveError::RequestWithoutText`]. Either way the
+/// blob is done and nothing is acknowledged. A request that exists and an accepted account are not
+/// refused.
 ///
 /// The rule runs after the base key, the session, [`ProfileInbox::keep_request_in`] and the
 /// verdict of the seen ids, in the transaction of step 6.
@@ -218,15 +220,19 @@ impl ProfileInbox<'_> {
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(in super::super) fn refuse_replayed_request(
     standing: RequestStanding,
+    text: bool,
     verdict: &SeenVerdict,
 ) -> Result<(), StepError> {
-    match (standing, verdict) {
-        (RequestStanding::New, SeenVerdict::Shown(_)) => Err(ReceiveError::AlreadyShown.into()),
-        (RequestStanding::New, SeenVerdict::Refused(refusal)) => {
+    match (standing, text, verdict) {
+        (RequestStanding::New, false, _) => Err(ReceiveError::RequestWithoutText.into()),
+        (RequestStanding::New, true, SeenVerdict::Shown(_)) => {
+            Err(ReceiveError::AlreadyShown.into())
+        }
+        (RequestStanding::New, true, SeenVerdict::Refused(refusal)) => {
             Err(ReceiveError::from(*refusal).into())
         }
-        (RequestStanding::New, SeenVerdict::Unseen)
-        | (RequestStanding::Open | RequestStanding::Accepted, _) => Ok(()),
+        (RequestStanding::New, true, SeenVerdict::Unseen)
+        | (RequestStanding::Open | RequestStanding::Accepted, _, _) => Ok(()),
     }
 }
 

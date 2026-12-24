@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contact records and their tombstones, the notices of removed contact devices, the accepted
-//! correspondents, the contact trust, the local names of contacts and the nodes kept with them.
+//! correspondents, the contact trust, the marks of the contacts that wrote, the local names of
+//! contacts and the nodes kept with them.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no key, record content or path.
@@ -60,10 +61,14 @@ pub enum ContactError {
     /// The held contact profile is no longer the one the caller read: nothing was written.
     #[error("the held contact profile changed since it was read")]
     ContactProfileChanged,
-    /// A stored accepted-correspondent record is not the one format byte the store writes. It is
+    /// A stored accepted-correspondent record is not one of the values the store writes. It is
     /// never read as "not a correspondent" nor overwritten: no grant goes out (ADR 0021 2.5).
     #[error("the accepted correspondent record is malformed")]
     CorrespondentMalformed,
+    /// The mark that a text of a contact was stored here is not the one value the store writes:
+    /// never read as "no text", and removed with the contact.
+    #[error("the mark that a contact wrote is malformed")]
+    HeardFromMalformed,
     /// A stored trust record is not canonical (spec section 3.2): never read as "unverified" nor
     /// overwritten.
     #[error("the contact trust record is malformed")]

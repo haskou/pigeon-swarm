@@ -5,10 +5,12 @@
 //! and the acknowledgements owed for the account are settled by the three removals alike.
 
 use pigeon_core::outbox::settings::OutboxSettings;
+use pigeon_crypto::work_count;
 
 use super::fixtures::{
     NOW, Stranger, accepted_with_its_head_kept, entry, every_row_naming, message_id,
-    plant_bad_device_key, plant_other_families, plant_owed, plant_request, seen_entry,
+    plant_bad_device_key, plant_other_families, plant_owed, plant_request, plant_revoked_keys,
+    revoked_key, seen_entry,
 };
 use crate::contact_removal::delete_contact_in;
 use crate::database::{Database, RawRecords};
@@ -260,6 +262,47 @@ fn a_request_with_a_bad_device_key_is_unreadable_where_its_delete_writes_a_tombs
     delete(&profile.database, &request).unwrap();
     let left = every_row_naming(&profile.database, &request.digits());
     assert!(left.iter().all(|(name, _)| may_stay(name)), "{left:?}");
+}
+
+/// Gives the stored contact of `stranger` the most revoked keys that a contact holds.
+fn revoke_the_most_keys(database: &Database, stranger: &Stranger) {
+    let mut revoked: Vec<_> = (1..=127_u8)
+        .cycle()
+        .take(contacts::MAX_REVOKED_KEYS)
+        .map(revoked_key)
+        .collect();
+    revoked.sort_by_key(|(_, key)| key.serialize());
+    plant_revoked_keys(database, stranger, revoked);
+}
+
+#[test]
+fn a_request_with_1024_revoked_keys_is_deleted_with_no_device_key_check() {
+    let checks_of_the_delete = |full: bool, tombstone_removed: bool| {
+        let profile = Profile::new();
+        let request = Stranger::new(1);
+        plant_request(&profile.database, &request, 10, tombstone_removed, &[]);
+        if full {
+            revoke_the_most_keys(&profile.database, &request);
+        }
+        work_count::reset();
+
+        delete(&profile.database, &request).unwrap();
+
+        let checks = work_count::take().canonical_key_checks;
+        assert!(
+            contacts::load(&profile.database, &request.account)
+                .unwrap()
+                .is_none(),
+            "the request is gone"
+        );
+        usize::try_from(checks).unwrap()
+    };
+
+    assert_eq!(contacts::MAX_REVOKED_KEYS, 1024);
+    assert_eq!(checks_of_the_delete(false, false), 1, "the identity key");
+    assert_eq!(checks_of_the_delete(true, false), 1, "and no revoked key");
+    // Control: a delete that writes a tombstone keeps the revoked keys, so it reads each one.
+    assert!(checks_of_the_delete(true, true) > contacts::MAX_REVOKED_KEYS);
 }
 
 #[test]

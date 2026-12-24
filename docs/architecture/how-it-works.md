@@ -452,7 +452,10 @@ Through the handle a front end shows the number of a held contact (`contact_safe
 its trust state (`contact_trust`) and takes the number the user typed (`verify_contact`,
 `reconfirm_contact`). The typed number crosses the queue in a type that prints no digit; the
 owner thread compares it with the number it computes from the keys the profile holds, a wrong
-number writes nothing, and the refusal carries no digit. None of the four asks a node.
+number writes nothing, and the refusal carries no digit. When an add is refused because the keys
+of the account changed, the front end may hold only a card or a search entry; it gets the account
+of the stored contact from `held_account_of_claim`, and that answer does not say that the contact
+is accepted or verified. None of the five asks a node.
 The paper-copy check (`check_paper_seed`) takes the seed the user typed in a type that prints
 nothing and answers only match, no match, which groups to retype, or that the text is not a
 seed; it compares the account the typed seed derives with the one of the profile and asks no
@@ -1206,9 +1209,10 @@ see the open requests in a list of their own, apart from the contacts, and delet
 everything kept for the request through the same body as the eviction, settles the acknowledgements owed for its texts and
 makes no network request. A text that was already shown builds no request again when it arrives again, and a message of
 the session that the delete removed is refused when it is a ratchet message or rests on a one-time prekey, and makes a new
-request when it is a text on the last-resort prekey. Two limits are known: a message with no text can bring back an empty
-request after a delete, and a delete is not synchronised to the other devices of the account, each of which keeps its own
-requests. A setting, off by default and of this device only, refuses the first messages of strangers: a message of an account
+request when it is a text on the last-resort prekey. A first message that carries no text is refused for an
+account with no request that the user did not accept, and nothing of it is stored: it makes no empty request and no
+other request is evicted for it. One limit is known: a delete is not synchronised to the other devices of the account, each of
+which keeps its own requests. A setting, off by default and of this device only, refuses the first messages of strangers: a message of an account
 that this device holds neither as a contact nor as a request is dropped before it is decrypted and is confirmed to the node.
 The node still stores such messages until the device reads them, and can tell a refused one from an opened one (ADR 0021
 section 4, "Refusing strangers"). A first message is refused for
@@ -1917,9 +1921,17 @@ An app that holds the owned handle of the SDK lists the pending notices grouped 
 answer is local: it signs, revokes and sends nothing. A device that was removed still lists and answers
 its notices and shows its history, and refuses every send.
 
+When a contact removes a device, the app gets one line for that contact with the number of devices
+removed since the user last said "got it" (`Handle::contact_device_changes`), a call that gives that
+line back (`Handle::acknowledge_contact_device_change`) and a wake
+(`Handle::contact_device_notice_wake`). Showing the line does not end it, and a removal that came after
+it was shown stays to be seen while the app keeps one list of a contact and lists again after each
+answer. In the CLI, `receive` prints the line beside a message of that account and `contact-devices`
+shows it and ends it.
+
 Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-store`
-`own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`;
-`pigeon-cli` `notices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
+`own_device_notices`, `contact_device_notices`; `pigeon-sdk` `profile::devices::own_observation`,
+`profile::contact_device_notices`; `pigeon-cli` `notices`, `commands::contact_devices`; [ADR 0027](../adr/0027-own-device-list-change-notice.md) sections 2.2 and 2.4.
 
 ### 7.4 Revoking a device
 

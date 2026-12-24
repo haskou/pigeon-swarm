@@ -51,8 +51,8 @@ pub use self::grant_queue::{GrantQueue, RotationGrantDelivery, RotationGrantMess
 pub enum PendingStep {
     /// No node accepted version + 1.
     Registration,
-    /// A node accepted version + 1, but the grant-only messages are not all
-    /// delivered.
+    /// A node accepted version + 1, but the grant-only messages have not all
+    /// had their turn.
     GrantMessages,
 }
 

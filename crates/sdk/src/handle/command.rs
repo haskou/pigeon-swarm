@@ -7,11 +7,11 @@
 use std::time::Duration;
 
 use pigeon_core::history::retention::RetentionSetting;
-use pigeon_crypto::handle::name::HandleName;
 use tokio::sync::oneshot;
 
 use super::{
-    contact_list::{ContactListCursor, ContactListPage},
+    contact_list::{ContactListCursor, ContactListPage, ContactRow},
+    contact_names::ContactNames,
     conversations::{ConversationListCursor, ConversationPage},
     delivery::Handed,
     error::HandleError,
@@ -30,15 +30,16 @@ use super::{
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
+    trust_calls::ClaimedAccount,
     typed_number::TypedSafetyNumber,
     typed_seed::TypedSeed,
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactProfileFetch, ContactTrust, MessagingTarget, NetworkId, NodeRoles,
-    NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile,
-    RecheckSettings, SafetyNumber, StoredNode,
+    ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, MessagingTarget,
+    NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit,
+    PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -133,17 +134,20 @@ commands! {
         OwnDevices {} -> Vec<OwnDeviceRow>,
         OwnDeviceNotices {} -> Vec<OwnDeviceChange>,
         AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
+        ContactDeviceChanges { account: AccountId } -> Vec<ContactDeviceChange>,
+        AcknowledgeContactDeviceChange { change: ContactDeviceChange } -> (),
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
         DeleteContact { account: AccountId } -> (),
         SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
         ContactLocalName { account: AccountId } -> Option<LocalContactName>,
-        ContactUsername { account: AccountId } -> Option<HandleName>,
+        ContactRow { account: AccountId } -> Option<ContactRow>,
         ContactList {
             cursor: Option<ContactListCursor>,
             size: ContactListPageSize,
         } -> ContactListPage,
+        ContactNames {} -> ContactNames,
         Conversations {
             cursor: Option<ConversationListCursor>,
             size: ConversationListPageSize,
@@ -158,6 +162,7 @@ commands! {
         DeleteAllMessageRequests {} -> DeletedMessageRequests,
         RefusesStrangers {} -> bool,
         SetRefuseStrangers { refuse: bool } -> (),
+        HeldAccountOfClaim { claim: ClaimedAccount } -> Option<AccountId>,
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -242,13 +247,16 @@ impl Command {
             | Self::OwnDevices { .. }
             | Self::OwnDeviceNotices { .. }
             | Self::AnswerOwnDeviceChange { .. }
+            | Self::ContactDeviceChanges { .. }
+            | Self::AcknowledgeContactDeviceChange { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }
             | Self::SetContactLocalName { .. }
             | Self::ContactLocalName { .. }
-            | Self::ContactUsername { .. }
+            | Self::ContactRow { .. }
             | Self::ContactList { .. }
+            | Self::ContactNames { .. }
             | Self::Conversations { .. }
             | Self::MessageRequests { .. }
             | Self::MessageRequestTexts { .. }
@@ -256,6 +264,7 @@ impl Command {
             | Self::DeleteAllMessageRequests { .. }
             | Self::RefusesStrangers { .. }
             | Self::SetRefuseStrangers { .. }
+            | Self::HeldAccountOfClaim { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }

@@ -13,15 +13,17 @@ use std::{
 use super::{
     command::Reply,
     deletion::{DeletionRequest, Deletions},
-    lifecycle::Shutdown,
     wire::Wire,
 };
+use crate::closing::Closing;
 
 /// How far a command may be cut short once it started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Care {
-    /// The command runs to its end: a half-sent message whose outcome nobody can learn is worse
-    /// than a late reply. It is bounded by the timeout of each dial and request, times the dials
+    /// The command runs to its end, also when its caller left: a half-sent message whose outcome
+    /// nobody can learn is worse than a late reply. A close does not cut it: it ends the node
+    /// requests of the command, which then ends as it does with a node that is gone. While the
+    /// handle runs it is bounded by the timeout of each dial and request, times the dials
     /// and requests it makes, for `link_send` by the retries of the send (nine puts, 20 s
     /// apart), and for `send`, `accept` and `resend_queued` by at most 10 s more, their wait for
     /// the first check of the own device list.
@@ -71,7 +73,7 @@ impl<'messenger> Recheck<'messenger> {
 /// The signals every command is driven under.
 pub(super) struct Interrupts<'messenger> {
     pub(super) recheck: Recheck<'messenger>,
-    pub(super) shutdown: Shutdown,
+    pub(super) shutdown: Closing,
     pub(super) deletions: Deletions<'messenger>,
 }
 
@@ -140,8 +142,10 @@ impl Interrupts<'_> {
             let request = tokio::select! {
                 biased;
                 never = self.recheck.advance() => match never {},
-                output = &mut operation => return Some(output),
+                // Before the operation: a command that may be cut never sees the wire error that
+                // the close gives its requests (`handle/shared.rs`).
                 () = cut_short(&mut self.shutdown, reply, care) => return None,
+                output = &mut operation => return Some(output),
                 request = self.deletions.asked(), if on_deletion != OnDeletion::Wait => request,
             };
             if on_deletion == OnDeletion::Refuse {
@@ -158,7 +162,7 @@ impl Interrupts<'_> {
 
 /// Completes when the command may be cut short and a reason holds; pends for ever for
 /// [`Care::Whole`].
-async fn cut_short<T: Wire>(shutdown: &mut Shutdown, reply: &mut Reply<T>, care: Care) {
+async fn cut_short<T: Wire>(shutdown: &mut Closing, reply: &mut Reply<T>, care: Care) {
     match care {
         Care::Whole => std::future::pending().await,
         Care::Interruptible => {

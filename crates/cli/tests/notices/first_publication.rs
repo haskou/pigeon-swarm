@@ -98,6 +98,9 @@ fn assert_refused(profile: &Path, arguments: &[&str], more: &str, way: &str) {
     assert!(!stderr.contains(PASSWORD), "{arguments:?}: {stderr}");
 }
 
+/// An account that no profile of these tests holds a contact of.
+const ACCOUNT_OF_NOBODY: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
 /// How a command that stays open ends on a profile whose first records no node confirmed.
 enum Ends {
     /// Exit code 0.
@@ -140,6 +143,11 @@ fn commands_that_stay_open() -> Vec<(Vec<&'static str>, &'static str, Ends)> {
             Ends::FailsWith(MISSING_CARD),
         ),
         (vec!["devices"], "", Ends::Succeeds),
+        (
+            vec!["contact-devices", "--account", ACCOUNT_OF_NOBODY],
+            "",
+            Ends::FailsWith("this profile holds no contact of this account"),
+        ),
         (
             vec![
                 "accept-invitation",

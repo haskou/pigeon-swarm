@@ -26,6 +26,7 @@ use self::cursor::{Digest, SourceCursor};
 use self::notice::Notices;
 use super::pacing::{GrantGiver, GrantedMailbox, OutboxPacing};
 use crate::{
+    closing::Closing,
     contact_card::CardNodes,
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
@@ -105,10 +106,11 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     last_errors: LastErrors,
     /// The prekey step ran (`prekeys`): it runs once per receiver.
     prekeys_kept: bool,
-    /// The owed acknowledgements were tried at a drain once (`ack`).
+    /// Every owed acknowledgement was tried since this receiver was made, or since a settle that
+    /// did not end (`ack`).
     owed_settled: bool,
     /// This receiver's place in the sweep state of the profile: the expired seen message ids are
-    /// swept once every receiver has caught up (`Profile::sweep_seen_ids`).
+    /// swept once every receiver has caught up (`Profile::sweep_seen_ids_until`).
     seat: SweepSeat<'profile>,
     /// The waits and the refused grants of the outbox of the messenger that made this receiver:
     /// an acknowledgement this receiver queues holds its address back (`ack`).
@@ -119,6 +121,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The notify streams of the two sources and the floor under every read
     /// (`notice`).
     notices: Notices,
+    /// The request to close the handle: the settle of what is owed (`ack`), the opening of an
+    /// answer read for a send (`open`), the sweep and the prune stop at it.
+    closing: Closing,
 }
 
 /// What a [`Receiver`] is made of, named: the profile, account and clock, the
@@ -135,6 +140,8 @@ pub(super) struct ReceiverParts<'profile, N, I> {
     pub(super) pacing: Arc<OutboxPacing>,
     /// The class U node when the roles are split, else `None`.
     pub(super) class_u_node: Option<String>,
+    /// The request to close the handle of the messenger that makes the receiver.
+    pub(super) closing: Closing,
 }
 
 /// An outcome that waits for the next [`Receiver::poll`], with the source and
@@ -226,6 +233,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             directory: None,
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
+            closing: Closing::never(),
         };
         Self::assemble(parts, opens, linking)
     }
@@ -251,6 +259,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             directory,
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
+            closing: Closing::never(),
         })
     }
 
@@ -271,6 +280,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             directory,
             pacing,
             class_u_node,
+            closing,
         } = parts;
         Self {
             mailbox_node,
@@ -292,6 +302,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             pacing,
             class_u_node,
             notices: Notices::new(),
+            closing,
         }
     }
 
@@ -460,9 +471,9 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             self.keep_prekeys_after_reads().await;
             if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
                 self.seat.caught_up();
-                self.profile.sweep_seen_ids();
+                self.profile.sweep_seen_ids_until(&self.closing);
             }
-            self.profile.prune_history_when_due();
+            self.profile.prune_history_until(&self.closing);
         }
         match (mailbox, intro) {
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),

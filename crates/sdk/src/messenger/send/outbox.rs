@@ -183,9 +183,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let before: Vec<RemoteDevice> = held.active_holders();
         // The copies a node took and nothing acknowledged: the local rules end the ones they end
         // before any other node is asked, and the rest wait for the list of the contact below.
-        let due_reseals = self.settle_awaiting(&claimed, &before, &mailboxes, &mut report)?;
+        let due_reseals = self
+            .settle_awaiting(&claimed, &before, &mailboxes, &mut report)
+            .await?;
         // The kept texts the local rules end or let move, before any other node is asked.
-        let due_pending = self.settle_pending(&claimed, &before, &mut report)?;
+        let due_pending = self.settle_pending(&claimed, &before, &mut report).await?;
         // Nothing to send and nothing to seal: no other node is asked. A copy that waits for the
         // inbox is queued and not sent.
         if due_reseals.is_empty()
@@ -301,7 +303,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is
     /// not counted (a resend ends the copies past the limit before it comes here); one that waits
     /// for the inbox, by what is known of the own mailboxes, is passed over and stays queued; the
-    /// send gate runs before every send.
+    /// send gate runs before every send. A close of the handle ends it before the next copy.
     pub(super) async fn flush_address<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -314,11 +316,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // One address holds at most `per_device` copies, so a flush that goes past that is
         // looking at a head whose end did not leave the queue: it stops instead of sending it
         // for ever.
+        let mut point = self.closing.rows();
         for _ in 0..settings.per_device() {
+            let stops = point.stops().await;
             let Some(copy) = self.profile.queue_head(&address, pass.mailboxes)? else {
                 self.outbox.cleared(address.as_str());
                 return Ok(flush);
             };
+            if stops {
+                flush.still_queued += 1;
+                return Ok(flush);
+            }
             let now = self.profile.outbox_now()?;
             match self.profile.age_at_send(&copy, now, pass.mailboxes) {
                 QueuedAge::Within => {}

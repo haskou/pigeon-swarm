@@ -7,15 +7,19 @@
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_store::{
     contacts,
-    correspondents::{self, trust},
+    correspondents::{self, AcceptedBy, trust},
     error::{ContactError, StoreError},
+    sessions::plant_row_for_a_test,
 };
 
 use super::{BOB_SEED, Disk, PUBLIC, alice, fixture::Person, held, signed_records};
 use crate::{
     contacts::StoredContact,
     error::{SdkError, StoreCause},
-    profile::{Profile, directory::stored_contacts::tests::set_before_accept_commit},
+    profile::{
+        Profile,
+        directory::stored_contacts::{accept::AcceptedFrom, tests::set_before_accept_commit},
+    },
 };
 
 const NODE: &str =
@@ -329,8 +333,7 @@ fn a_damaged_trust_or_correspondent_record_keeps_its_error_and_accepts_nobody() 
         let alice = alice();
         let (doc, list) = signed_records(&alice, 1, 1);
         holds_marked(&profile, &alice, (&doc, &list));
-        profile.database.delete(&name).unwrap();
-        profile.database.put(&name, &[9, 9]).unwrap();
+        plant_row_for_a_test(&profile.database, &name, &[9, 9]).unwrap();
         let error = || SdkError::Store(StoreCause(StoreError::Contact(cause)));
 
         let checked = profile.refuse_stored_change(alice.account_id().as_bytes());
@@ -509,7 +512,9 @@ fn a_failure_after_the_move_rolls_the_texts_back_into_the_request() {
     profile.note_lists_fetched_for_a_test(&contact);
     let basis = || profile.read_contact(&alice.account_id()).unwrap().unwrap();
 
-    let failed = profile.accept_on(basis(), None, &|_, _| Err(StoreError::BackendFault(None)));
+    let failed = profile.accept_on(basis(), AcceptedFrom::Other, &|_, _| {
+        Err(StoreError::BackendFault(None))
+    });
 
     assert_eq!(
         failed.err(),
@@ -518,7 +523,9 @@ fn a_failure_after_the_move_rolls_the_texts_back_into_the_request() {
     assert_eq!(chat_and_waiting(&profile, &alice), (Vec::new(), 2));
     assert!(!accepted(&profile, &alice));
     // The control: the same acceptance with no failure moves them.
-    profile.accept_on(basis(), None, &|_, _| Ok(())).unwrap();
+    profile
+        .accept_on(basis(), AcceptedFrom::Other, &|_, _| Ok(()))
+        .unwrap();
     assert_eq!(chat_and_waiting(&profile, &alice).0.len(), 2);
 }
 
@@ -548,7 +555,43 @@ fn an_acceptance_that_ends_a_request_with_a_damaged_head_counts_its_deleted_text
     profile.note_lists_fetched_for_a_test(&held(&profile, &alice));
     let basis = profile.read_contact(&alice.account_id()).unwrap().unwrap();
 
-    let ended = profile.accept_on(basis, None, &|_, _| Ok(())).unwrap();
+    let ended = profile
+        .accept_on(basis, AcceptedFrom::Other, &|_, _| Ok(()))
+        .unwrap();
 
     assert_eq!(ended.ended_request, Some(1));
+}
+
+/// How `person` was accepted, as the profile file says it.
+fn accepted_by(profile: &Profile, person: &Person) -> Option<AcceptedBy> {
+    let accepted = profile.accepted_contact(&person.account_id()).unwrap();
+    accepted.map(|accepted| accepted.by)
+}
+
+#[test]
+fn each_add_keeps_the_way_the_user_added_the_account_also_when_it_asked_first() {
+    for (add, with_a_request, without) in [
+        (Add::Card, AcceptedBy::Card, AcceptedBy::Card),
+        (Add::Entry, AcceptedBy::Username, AcceptedBy::Username),
+        (Add::Plain, AcceptedBy::Request, AcceptedBy::NotKnown),
+    ] {
+        for (asked, expected) in [(true, with_a_request), (false, without)] {
+            let (_disk, profile) = Disk::new();
+            let alice = alice();
+            let (doc, list) = if asked {
+                requested(&profile, &alice, &[("may I?", true)])
+            } else {
+                signed_records(&alice, 1, 1)
+            };
+            assert_eq!(accepted_by(&profile, &alice), None);
+
+            add.of(&profile, &alice, &[(&doc, &list)]).unwrap();
+            assert_eq!(accepted_by(&profile, &alice), Some(expected), "{add:?}");
+
+            for later in ADDS {
+                later.of(&profile, &alice, &[(&doc, &list)]).unwrap();
+                assert_eq!(accepted_by(&profile, &alice), Some(expected), "{add:?}");
+            }
+        }
+    }
 }

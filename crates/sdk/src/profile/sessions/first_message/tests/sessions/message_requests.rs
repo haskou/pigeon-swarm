@@ -170,16 +170,7 @@ fn head_of(bob: &Receiver, from: &Sender) -> Option<RequestHead> {
 /// Every row of the database, name and value: compared whole to prove that a refusal stored
 /// nothing.
 fn every_row(bob: &Receiver) -> Vec<(String, Vec<u8>)> {
-    let database = &bob.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
+    bob.profile.rows_for_a_test()
 }
 
 /// A profile that was not given a lowered cap holds the full one: the override is the only way

@@ -20,9 +20,10 @@ use pigeon_store::{contacts, received_grants};
 use super::{
     super::{Disk, PUBLIC, Person, alice, fixture::device},
     device_notices::unix_seconds,
+    stored_notices::{listed, stored, woke},
 };
 use crate::{
-    ContactDeviceEvent, ContactDeviceNotice, ContactDevicesRemoved, StoredContact,
+    StoredContact,
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
     test_network::network,
@@ -155,27 +156,23 @@ impl Story {
 
     /// The pending notices that name a device, as `(device id, key)` pairs.
     pub(super) fn pending(&self, profile: &Profile) -> Vec<(u8, DeviceAuthPublicKey)> {
-        let notices = profile.pending_contact_device_notices().unwrap();
-        assert!(
-            notices
-                .iter()
-                .all(|notice| notice.account_id().to_crypto() == self.alice.account_id()),
-            "every notice names Alice"
-        );
-        notices
+        stored(profile, &self.alice.account_id())
+            .named
             .iter()
-            .map(|notice| (notice.device_id().get(), notice.key().to_crypto()))
+            .map(|notice| {
+                (
+                    notice.device_id,
+                    DeviceAuthPublicKey::from_serialized(&notice.key).unwrap(),
+                )
+            })
             .collect()
     }
 
-    /// The count of Alice's pending aggregate notice, if there is one.
+    /// How many removals of Alice are counted with no notice that names the device.
     pub(super) fn removed(&self, profile: &Profile) -> Option<u32> {
-        let removed = profile.pending_contact_devices_removed().unwrap();
-        assert!(removed.len() <= 1, "one aggregate per contact");
-        removed.first().map(|aggregate| {
-            assert_eq!(aggregate.account_id().to_crypto(), self.alice.account_id());
-            aggregate.count()
-        })
+        stored(profile, &self.alice.account_id())
+            .counted
+            .map(|(count, _)| count)
     }
 
     /// The profile holds Alice's list of `version` with K and L live, and a
@@ -199,23 +196,12 @@ impl Story {
     }
 }
 
-/// The next event, which must be a removal: its notices that name a device and
-/// its aggregates.
-pub(super) fn removal(
-    events: &mut crate::ContactDeviceEvents,
-) -> (Vec<ContactDeviceNotice>, Vec<ContactDevicesRemoved>) {
-    match events.try_next() {
-        Some(ContactDeviceEvent::ContactDeviceRemoved { notices, removed }) => (notices, removed),
-        other => panic!("expected a removal event, got {other:?}"),
-    }
-}
-
 #[test]
 fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_in_the_aggregate() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
     story.holding_k_and_l(&profile, 10);
-    let mut events = profile.contact_device_events().unwrap();
+    let mut wake = profile.contact_device_notice_wake();
     let before = unix_seconds();
 
     let accepted = story.accept(&profile, &story.compacted(20)).unwrap();
@@ -226,12 +212,15 @@ fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
         "the newer-list join"
     );
     story.assert_k_revoked_by_the_floor(&profile, &accepted);
-    let (notices, removed) = removal(&mut events);
-    assert_eq!(notices, []);
-    assert_eq!(removed.len(), 1);
-    assert_eq!(removed[0].count(), 1);
-    assert!((before..=unix_seconds()).contains(&removed[0].raised_at_unix_seconds()));
-    assert!(events.try_next().is_none());
+    assert!(woke(&mut wake));
+    let changes = profile
+        .contact_device_changes(crate::identifiers::AccountId::from_crypto(
+            story.alice.account_id(),
+        ))
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].count(), 1);
+    assert!((before..=unix_seconds()).contains(&changes[0].last_seen().unwrap()));
 }
 
 #[test]
@@ -308,8 +297,8 @@ fn a_replay_of_the_list_whose_floor_revoked_a_key_deletes_nothing_and_raises_not
     story.holding_k_and_l(&profile, 10);
     let compacted = story.compacted(20);
     story.accept(&profile, &compacted).unwrap();
-    let mut events = profile.contact_device_events().unwrap();
-    assert_eq!(removal(&mut events).1.len(), 1, "the first store's notice");
+    let mut wake = profile.contact_device_notice_wake();
+    assert_eq!(listed(&profile, &story.alice.account_id()), Some(1));
     // A grant that appears under K after the revocation is not the replay's
     // business: the diff is against the stored contact.
     story.plant_grant(&profile, &story.k);
@@ -319,5 +308,5 @@ fn a_replay_of_the_list_whose_floor_revoked_a_key_deletes_nothing_and_raises_not
     assert!(story.holds_grant(&profile, &story.k), "nothing is deleted");
     assert_eq!(story.pending(&profile), []);
     assert_eq!(story.removed(&profile), Some(1), "no second count");
-    assert!(events.try_next().is_none(), "no event");
+    assert!(!woke(&mut wake), "no wake");
 }

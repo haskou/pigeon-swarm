@@ -5,16 +5,18 @@
 //! serves the blob, and once more at the node's time when the node refuses the
 //! time.
 
-use std::sync::Arc;
+use std::{slice, sync::Arc};
 
 use pigeon_core::payload::BlobSource;
 use pigeon_platform::clock::ManualClock;
+use tokio::sync::watch;
 
 use super::{
     super::cursor::{Digest, confirm_batches},
     doubles::{Class, Confirm, Fixture, Node, ScriptedOpens, Step, digest_of, text_of},
 };
 use crate::{
+    closing::Closing,
     error::{SdkError, TransportError},
     profile::ReceiveError,
 };
@@ -120,6 +122,38 @@ async fn a_message_opened_for_a_send_is_confirmed_only_after_poll_returns_it() {
 
     receiver.confirm_delivered().await.unwrap();
     assert_eq!(confirmed_digests(&node), vec![vec![digest_of(&blob)]]);
+}
+
+/// The answer that a send read after its `Put` was refused, when the handle closes behind its first
+/// blob: the error of a cut read, never an answer that was looked at whole.
+#[tokio::test]
+async fn a_close_between_two_blobs_read_for_a_send_is_a_lost_node_and_the_second_stays_there() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    let blobs = [b"first garbage".to_vec(), b"second garbage".to_vec()];
+    let opens = ScriptedOpens::default();
+    for blob in &blobs {
+        node.put(BlobSource::Mailbox, blob.clone());
+        opens.script(blob, &[Step::Refuses(|| ReceiveError::NoActiveHolder)]);
+    }
+    let [first, second] = blobs.map(|blob| vec![digest_of(&blob)]);
+    let mut receiver = fixture.receiver_opening(&node, Box::new(opens));
+    let (signal, requested) = watch::channel(false);
+    receiver.closing = Closing::of(requested);
+
+    // The read is polled first: the signal comes when it gives the thread back.
+    let (read, ()) = tokio::join!(receiver.take_grants_from_mailbox(), async {
+        signal.send(true).unwrap();
+    });
+
+    assert!(
+        matches!(read, Err(SdkError::Transport(TransportError::Request(_)))),
+        "{read:?}"
+    );
+    assert_eq!(confirmed_digests(&node), slice::from_ref(&first));
+    receiver.closing = Closing::never();
+    receiver.take_grants_from_mailbox().await.unwrap();
+    assert_eq!(confirmed_digests(&node), [first, second]);
 }
 
 #[tokio::test]

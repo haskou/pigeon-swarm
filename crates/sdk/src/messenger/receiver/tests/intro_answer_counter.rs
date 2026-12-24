@@ -398,6 +398,7 @@ fn receiver_of<'p>(
         directory: Some(directory),
         pacing: Arc::new(OutboxPacing::new()),
         class_u_node: None,
+        closing: crate::closing::Closing::never(),
     })
 }
 

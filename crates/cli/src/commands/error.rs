@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use pigeon_sdk::{
-    AnswerError, ProfileError, RecoveryError,
+    AnswerError, ContactDeviceChangeError, ProfileError, RecoveryError,
     error::{SdkError, TrustError},
     profile::NodeFaultCause,
 };
@@ -303,6 +303,25 @@ pub enum CommandError {
          `add-contact`"
     )]
     NotAContact,
+    /// `contact-devices` for an account the profile holds no contact of. Nothing changed.
+    #[error("this profile holds no contact of this account; nothing was changed")]
+    NoContactOfAccount,
+    /// `contact-devices --got-it` for a kind the contact has no line of. Nothing changed.
+    #[error("there is no such line for this account; nothing was changed")]
+    NoContactDeviceChange,
+    /// `contact-devices --got-it` with a number that is not the one of the line, which may count
+    /// devices the user has not seen. Nothing changed.
+    #[error(
+        "the line counts {stored} now, not the number you gave, so nothing was changed; read the \
+         line again"
+    )]
+    OtherContactDeviceCount {
+        /// The number of devices the line counts.
+        stored: u32,
+    },
+    /// The line about the devices of a contact was not ended.
+    #[error(transparent)]
+    ContactDeviceChange(#[from] ContactDeviceChangeError),
     /// The number did not match, the contact is not in the state the command
     /// needs, or the trust state moved meanwhile (`verify`, `reconfirm`).
     #[error(transparent)]

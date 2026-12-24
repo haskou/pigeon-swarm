@@ -35,7 +35,8 @@ use crate::profile::{
         rotation_schedule::CoreRotationDelay,
     },
     directory::{
-        contact_device_notices::ContactEventHub, contact_sweep::ContactSweep, queue_drop::QueueDrop,
+        contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
+        name_changes::NameChanges, queue_drop::QueueDrop,
     },
     environment::Environment,
     open::staging::{self, CreatedBy, StagedDevice},
@@ -134,7 +135,7 @@ impl Profile {
         // status records the drop leaves.
         let outbox_settings = OutboxSettings::default();
         let queue_drop = QueueDrop::at(outbox_settings, environment.wall_clock_handle().as_ref());
-        let (events, contact_events) = read_notices_and_sweep(&database, &account_id, &queue_drop)?;
+        read_notices_and_sweep(&database, &account_id, &queue_drop)?;
         clean_up_after_open(files, &mut *lock, token, &environment.ports());
         Ok(Self {
             signer: DeviceSigner::new(device),
@@ -152,7 +153,7 @@ impl Profile {
             history_settings: Mutex::new(HistorySettings::default()),
             database,
             admission_in_flight: Arc::default(),
-            events,
+            events: EventHub::new(),
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
             seen_sweep: SeenSweep::default(),
@@ -160,7 +161,8 @@ impl Profile {
             reading_nodes: ReadingNodes::default(),
             empty_reads: EmptyReads::default(),
             history_retention_schedule: RetentionSchedule::default(),
-            contact_events,
+            contact_device_notices: ContactDeviceNotices::of_a_new_open(),
+            name_changes: NameChanges::new(),
             vault,
             lock: Mutex::new(lock),
         })
@@ -169,31 +171,28 @@ impl Profile {
 
 /// The layout checks of the own-device notices and of the notices of the
 /// contacts, and the sweep of the rows of revoked own keys, from the store only,
-/// before the profile is returned and the key files are cleaned up; returns the
-/// two event hubs. The rows of the contacts are swept after the open
-/// (`directory/contact_sweep.rs`): their number has no cap. Errors: the store
-/// errors of a read or of the sweep.
+/// before the profile is returned and the key files are cleaned up. The rows of
+/// the contacts are swept after the open (`directory/contact_sweep.rs`): their
+/// number has no cap. Errors: the store errors of a read or of the sweep.
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
     queue_drop: &QueueDrop,
-) -> Result<(EventHub, ContactEventHub), ProfileError> {
+) -> Result<(), ProfileError> {
     // The open reads the layout of the notices record and no key (ADR 0028
     // section 2.10): a record whose layout does not decode refuses the open. The
     // pending notices are read when the stream is taken or listed, from the
     // store only (ADR 0027 section 2.4).
     own_device_notices::check_notices_layout(database)?;
-    let events = EventHub::new();
     // The notices of removed contact devices too: a stranger can fill them, and
     // no key of theirs is checked here. A record of no contact refuses the open.
     contact_device_notices::check_notices_layout(database)?;
-    let contact_events = ContactEventHub::new();
     // The sessions and grants of every key the own lists hold as revoked go
     // before the profile is returned: no send to a sibling and no receive from
     // one can meet one (ADR 0011 section 2.6 point 6.5; the transaction of an
     // observation covers the rest).
     own_revoked_rows::sweep_own(database, account_id, queue_drop)?;
-    Ok((events, contact_events))
+    Ok(())
 }
 
 /// The first half of an open: unlocks the key files that are there or, for a

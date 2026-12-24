@@ -875,6 +875,7 @@ fn the_page_types_name_no_debug_display_or_clone() {
 }
 
 mod conversations;
+mod heard_from;
 mod open_cost;
 mod read_place;
 mod rows;

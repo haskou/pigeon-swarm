@@ -21,6 +21,9 @@ use crate::{
     test_support::mesh::kind_key,
 };
 
+/// Code of a test that the node runs once while it answers.
+type Hook = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 struct State {
     /// Every record sent, in order, under the index and key it was sent.
@@ -31,6 +34,8 @@ struct State {
     records: HashMap<([u8; 32], u8), Vec<u8>>,
     /// The kinds of the requests received, in order.
     requests: Vec<&'static str>,
+    /// How many requests are left to the one that runs the hook, and the hook.
+    hook: Option<(usize, Hook)>,
 }
 
 /// What the node of one test keeps.
@@ -67,6 +72,25 @@ impl Names {
     /// The kinds of the requests received, in order: `publish`, `lookup`, `search`, `fetch`.
     pub(super) fn requests(&self) -> Vec<&'static str> {
         self.state().requests.clone()
+    }
+
+    /// The request number `number` from now on (1 is the next) is answered at once, after `hook` ran:
+    /// what the hook does is there at the same poll as the answer.
+    pub(super) fn before_the_answer(&self, number: usize, hook: impl FnOnce() + Send + 'static) {
+        self.state().hook = Some((number, Box::new(hook)));
+    }
+
+    fn run_the_hook(&self) {
+        let due = {
+            let mut state = self.state();
+            if let Some((left, _)) = &mut state.hook {
+                *left -= 1;
+            }
+            state.hook.take_if(|(left, _)| *left == 0)
+        };
+        if let Some((_, hook)) = due {
+            hook();
+        }
     }
 
     fn answer(&self, request: DirectoryRequest) -> DirectoryResponse {
@@ -152,7 +176,10 @@ impl DirectoryNode for Directory {
     ) -> Result<DirectoryResponse, TransportError> {
         match self {
             Self::List(node) => node.request(request, via).await,
-            Self::Names(names) => Ok(names.answer(request)),
+            Self::Names(names) => {
+                names.run_the_hook();
+                Ok(names.answer(request))
+            }
         }
     }
 }

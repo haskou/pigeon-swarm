@@ -13,9 +13,9 @@
 //! blob, the one-entry own grant batch in the intro-queue size class; the blob
 //! goes into its intro queue (`ReserveIntro`, `PutIntro`), at the next class N
 //! node after a refusal, and never by a `Put` into its mailbox. A sibling no
-//! node took a blob for is pending. The fan-out (`messenger/send/fanout.rs`)
-//! takes the same steps one sibling at a time ([`SiblingStep`]), because it
-//! records each one it told.
+//! node took a blob for is counted and gets nothing more from this round. The fan-out
+//! (`messenger/send/fanout.rs`) takes the same steps one sibling at a time ([`SiblingStep`]),
+//! because it records each one it told.
 
 use std::sync::Arc;
 
@@ -52,8 +52,9 @@ impl SiblingReport {
         self.sent
     }
 
-    /// The active siblings no node stored a blob for in this run: the next run
-    /// tries them again while the round is pending.
+    /// The active siblings no node stored a blob for in this run. The round
+    /// completes after this step whatever it reached, so it does not try them
+    /// again.
     #[must_use]
     pub const fn pending(&self) -> usize {
         self.pending

@@ -2,8 +2,8 @@
 //! A request the user deleted, and the copies of its sender that arrive later (ADR 0021 section
 //! 2.7): the delete removes every record the request made and keeps the ids of the texts shown, so
 //! a copy of a text that was shown builds no request again and stores nothing, while a fresh text
-//! on a new session builds a new one. A first message that has no text can build a request again:
-//! the limit the document states, pinned in `request_delete.rs`.
+//! on a new session builds a new one. A first message that has no text builds none
+//! (`request_without_text.rs`).
 
 use pigeon_core::{error::CoreError, outbound::OutboundConversation};
 use pigeon_crypto::error::CryptoError;

@@ -17,7 +17,9 @@ mod call;
 mod classes;
 mod command;
 mod contact_calls;
+mod contact_device_notices;
 mod contact_list;
+mod contact_names;
 mod conversations;
 mod deletion;
 mod delivery;
@@ -56,11 +58,14 @@ mod wire;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use pigeon_crypto::clock::Clock;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+pub use self::contact_device_notices::ContactDeviceNoticeWake;
 pub use self::contact_list::{
-    ContactListCursor, ContactListPage, ContactRow, ContactTrustState, draws_nothing,
+    ContactAddedBy, ContactHasWritten, ContactListCursor, ContactListPage, ContactRow,
+    ContactTrustState, draws_nothing,
 };
+pub use self::contact_names::{ContactNameChange, ContactNameChanges, ContactNames};
 pub use self::conversations::{ConversationListCursor, ConversationPage, ConversationRow};
 pub use self::error::HandleError;
 pub use self::history::{
@@ -100,7 +105,7 @@ use self::{
     deletion::DeletionRequest,
     delivery::{Handed, Returned, unnamed, unnamed_offer},
     lifecycle::{Shared, lifecycle},
-    owner::OwnerParts,
+    owner::{OwnerParts, Signals},
     wire::{Slot, Wire},
 };
 use crate::{
@@ -138,6 +143,11 @@ pub struct Handle {
     /// The wake of the own-device notices (module `own_device_notices`): it holds no part of the
     /// owner thread, which it outlives only as a closed signal.
     wake: watch::Receiver<()>,
+    /// The wake of the lines about the devices of contacts (module `contact_device_notices`).
+    contact_wake: watch::Receiver<()>,
+    /// The changes of the names of contacts (module `contact_names`), which nobody reads here:
+    /// each reader starts from it, and it ends as the wake does.
+    name_changes: Arc<broadcast::Receiver<AccountId>>,
 }
 
 impl Handle {
@@ -248,12 +258,18 @@ impl Handle {
         end.reap(owner).map_err(HandleError::Spawn)?;
         let shared = Arc::new(shared);
         match opening.await {
-            Ok(Ok(wake)) => Ok(Self {
+            Ok(Ok(Signals {
+                own_device_notices,
+                contact_device_notices,
+                name_changes,
+            })) => Ok(Self {
                 commands,
                 returns,
                 deletions,
                 shared,
-                wake,
+                wake: own_device_notices,
+                contact_wake: contact_device_notices,
+                name_changes: Arc::new(name_changes),
             }),
             // The thread is ending: wait for it, so "the profile is not open" is true when the
             // error arrives and a new open of the same file does not find the lock held.
@@ -269,14 +285,22 @@ impl Handle {
     }
 
     /// Ends the owner thread and waits until it did: the receivers, the messenger, the profile and
-    /// its file lock are gone when this completes. Shutdown is requested when this is called and
-    /// does not wait behind the queue: a read or a rotation run in progress is dropped (a message
-    /// it opened is handed to the waiting call, and with none waiting it is dropped with the receiver,
-    /// as the library does), a send in progress completes, and a queued command never runs. A
-    /// `link_send` whose send began completes too, and the close waits for it, about 12 minutes at
-    /// most (see [`Handle::link_send`]); a change of the password that started completes too, and
-    /// the close waits for its two key derivations. Every clone may call it; later calls complete
-    /// at once.
+    /// its file lock are gone when this completes. Shutdown is requested when this is called, not
+    /// when the future is polled, and does not wait behind the queue.
+    ///
+    /// It does not wait for a node: a read or a rotation run is dropped (a message it opened is
+    /// handed to the waiting call, and with none waiting it is dropped with the receiver, as the
+    /// library does), and the requests of any other running command end as if the node were gone.
+    /// An add stores nothing, unless a node of the card had already served the records of the
+    /// account: then the contact is stored whole. A text for an accepted contact that no node took waits in the outbox
+    /// when the answer of the send says so
+    /// ([`Delivery::Queued`](crate::messenger::Delivery::Queued)); a send that answers an error
+    /// stored no text. A queued command never runs.
+    ///
+    /// What remains is work on this device, a running change of the password with its two key
+    /// derivations included. At most 5 s, and 20 s more for a [`Handle::link_send`] that waits after
+    /// a full queue. The drop of the last handle ends the requests the same way. Every clone may
+    /// call this; later calls complete at once.
     ///
     /// # Errors
     /// [`HandleError::ActorPanicked`] when the thread ended by a panic.
@@ -520,7 +544,8 @@ impl Handle {
     /// before the send began (the check comes after the gate), puts nothing, ends the offer and
     /// answers `Closed`. Once the send began it runs to its end: it makes at most nine puts, 20 s
     /// apart, each with a reservation and a request of up to 30 s, so the bound is nine tries of
-    /// 60 s and eight waits of 20 s, about 12 minutes, and a `close` waits for it.
+    /// 60 s and eight waits of 20 s, about 12 minutes. A `close` ends its requests and waits for one
+    /// pause of 20 s at most.
     pub fn link_send(
         &self,
         offer: OfferId,

@@ -43,6 +43,7 @@ mod contact_readd;
 mod delivery_ack;
 mod first_send_after_open;
 mod grants;
+mod heard_from;
 mod history;
 mod identity_change;
 mod lazy_sweep;
@@ -70,6 +71,7 @@ mod refused_ticket;
 mod request_ack;
 mod request_delete;
 mod request_texts;
+mod request_without_text;
 mod reseal;
 mod retention;
 mod revoked_receive;
@@ -98,16 +100,7 @@ const BOUND_NOT_CONFIRMED: u8 = 0x01;
 /// Every row of the database of `party`, name and value: compared whole to prove that a refusal
 /// stored nothing.
 fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
-    let database = &party.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
+    party.profile.rows_for_a_test()
 }
 
 /// A real profile with its published records, and the directory that serves

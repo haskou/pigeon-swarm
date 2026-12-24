@@ -829,16 +829,7 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
 
 /// Every record of the profile of `party`, by name.
 fn stored(party: &Party) -> Vec<(String, Vec<u8>)> {
-    let database = &party.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().map(|bytes| bytes.to_vec());
-            (name, value.unwrap_or_default())
-        })
-        .collect()
+    party.profile.rows_for_a_test()
 }
 
 // The residual and the revocation.

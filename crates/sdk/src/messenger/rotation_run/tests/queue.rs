@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The queue the rotation tests hand to the run: it keeps what it was given, one
-//! batch per round, and can be told to refuse. It is the double of the outbox
-//! of spec section 4.5.7, which milestone M1 does not have.
+//! batch per round, and can be told to refuse. It is the double of the port that
+//! delivers the grant-only messages of a round (`GrantQueue`).
 
 use std::{
     future::Future,

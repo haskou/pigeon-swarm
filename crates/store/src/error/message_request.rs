@@ -40,4 +40,8 @@ pub enum MessageRequestError {
     /// it as on; the next write replaces it.
     #[error("the setting that refuses strangers is malformed")]
     StrangerSettingMalformed,
+    /// A page of the list of requests was asked with a size of 0 or above the most requests a page
+    /// holds. Nothing was read.
+    #[error("the page size of the message requests is out of range")]
+    PageSizeOutOfRange,
 }

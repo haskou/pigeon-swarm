@@ -18,6 +18,8 @@ fn every_closed_prefix_is_refused_to_a_writer() {
         "message-request.v1.a.x",
         "message-request.v1.k.x",
         "kept-nodes.v1.x",
+        "correspondent.v1.x",
+        "heard-from.v1.x",
     ] {
         assert_eq!(
             refuse(name, Access::Write),
@@ -41,6 +43,8 @@ fn the_closed_namespaces_are_refused_to_a_deleter_and_the_sessions_are_not() {
         "message-request.v1.a.x",
         "message-request.v1.k.x",
         "kept-nodes.v1.x",
+        "correspondent.v1.x",
+        "heard-from.v1.x",
     ] {
         assert_eq!(
             refuse(name, Access::Delete),
@@ -68,6 +72,10 @@ fn a_name_that_only_looks_like_a_prefix_is_not_refused() {
         "xmessage-request.v1.a.x",
         "kept-nodes.v1",
         "kept-nodes.v10.x",
+        "correspondent.v1",
+        "correspondent.v10.x",
+        "heard-from.v1",
+        "heard-from.v10.x",
     ] {
         assert_eq!(refuse(name, Access::Write), Ok(()), "{name}");
         assert_eq!(refuse(name, Access::Delete), Ok(()), "{name}");

@@ -3,17 +3,13 @@
 //! point 6.6): a contact whose revoked set
 //! gains a key raises one persisted notice in the transaction that stores the
 //! revocation, the safety number and the other devices stay, and the notice
-//! survives a restart and a stream nobody reads until the user acknowledges it.
+//! is listed, also after a restart, until the user acknowledges the line that
+//! counts it.
 //! The profile is a real `SQLCipher` file, the accounts and the lists are really
 //! signed, and a restart is the profile opened again from its file.
 
-use crate::identifiers::DeviceId as SdkDeviceId;
-use std::{
-    fmt::Write as _,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use pigeon_crypto::clock::timeout;
 use pigeon_crypto::work_count;
 use pigeon_crypto::{
     account::AccountId,
@@ -21,7 +17,6 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc},
 };
-use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     contacts,
@@ -34,59 +29,45 @@ use super::{
     },
     Story,
     key_set::revoking_many_keys,
+    stored_notices::{NOTICE_PREFIX, Named, listed, stored, woke},
 };
 use crate::{
-    ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice,
+    ContactDeviceChange, ContactDeviceChangeError, ContactDeviceChangeKind,
     contacts::StoredContact,
     error::{SdkError, StoreCause},
+    identifiers::AccountId as SdkAccountId,
     profile::{Profile, ProfileError, directory::revoked_rows::newly_revoked_entries},
 };
 
-/// The name prefix of the notices records, pinned here so a rename is a visible
-/// format change.
-const NOTICE_PREFIX: &str = "contact.device_notices.v1.";
+/// The lines about the devices of `account`.
+fn changes_of(
+    profile: &Profile,
+    account: &AccountId,
+) -> Result<Vec<ContactDeviceChange>, SdkError> {
+    profile.contact_device_changes(SdkAccountId::from_crypto(*account))
+}
 
-/// The notices pending in `profile`, which must be exactly one: that of `K`.
-fn the_notice_of_k(profile: &Profile, story: &Story) -> ContactDeviceNotice {
-    let mut pending = profile.pending_contact_device_notices().unwrap();
-    assert_eq!(pending.len(), 1);
-    let notice = pending.remove(0);
-    assert_eq!(notice.account_id().to_crypto(), story.alice.account_id());
-    assert_eq!(notice.device_id(), SdkDeviceId::from_crypto(device(2)));
+/// The one line about the devices of `account`.
+fn line_of(profile: &Profile, account: &AccountId) -> ContactDeviceChange {
+    let mut changes = changes_of(profile, account).unwrap();
+    assert_eq!(changes.len(), 1);
+    changes.remove(0)
+}
+
+/// The one notice of Alice pending in `profile`, which must be that of `K`, listed as one line.
+fn the_notice_of_k(profile: &Profile, story: &Story) -> Named {
+    let account = story.alice.account_id();
+    let mut pending = stored(profile, &account);
+    assert_eq!((pending.named.len(), pending.counted), (1, None));
+    let notice = pending.named.remove(0);
+    assert_eq!(notice.device_id, 2);
+    assert_eq!(notice.key, story.key.public_key().unwrap().serialize());
+    let line = line_of(profile, &account);
     assert_eq!(
-        notice.key().serialize(),
-        story.key.public_key().unwrap().serialize()
+        (line.kind(), line.count(), line.last_seen()),
+        (ContactDeviceChangeKind::Removed, 1, Some(notice.raised_at))
     );
     notice
-}
-
-fn events_of(profile: &Profile) -> ContactDeviceEvents {
-    profile.contact_device_events().unwrap()
-}
-
-/// The notices of the next event, which must be a removal that names its
-/// devices and counts none in an aggregate.
-fn removal_in(events: &mut ContactDeviceEvents) -> Vec<ContactDeviceNotice> {
-    match events.try_next() {
-        Some(ContactDeviceEvent::ContactDeviceRemoved { notices, removed })
-            if removed.is_empty() =>
-        {
-            notices
-        }
-        other => panic!("expected a removal event, got {other:?}"),
-    }
-}
-
-/// How long a test waits for an event that the profile must already have
-/// queued: the stream is a plain channel, so this is a failure bound, never a
-/// delay. A missing event fails the test at once instead of hanging it.
-const EVENT_DEADLINE: Duration = Duration::from_secs(5);
-
-/// The next event of `events`, awaited with a deadline.
-async fn next_event(events: &mut ContactDeviceEvents) -> Option<ContactDeviceEvent> {
-    timeout(&TokioTimer, EVENT_DEADLINE, events.next())
-        .await
-        .expect("the event was queued before the deadline")
 }
 
 /// The names of the notices records of `profile`.
@@ -102,8 +83,9 @@ pub(super) fn unix_seconds() -> u64 {
         .as_secs()
 }
 
+/// How many removed devices of Alice the user has not seen.
 fn pending_count(profile: &Profile) -> usize {
-    profile.pending_contact_device_notices().unwrap().len()
+    listed(profile, &alice().account_id()).map_or(0, |count| usize::try_from(count).unwrap())
 }
 
 /// What the safety number of the contact is made of, as stored: the account, the
@@ -126,7 +108,7 @@ fn a_learned_revocation_shows_one_notice_and_keeps_the_safety_number() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     let identity_before = identity_of(&profile, &story);
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     let before = unix_seconds();
 
     // Learned from an older list: the stale path.
@@ -134,9 +116,8 @@ fn a_learned_revocation_shows_one_notice_and_keeps_the_safety_number() {
 
     let notice = the_notice_of_k(&profile, &story);
     // The time is the local clock at the commit (display only).
-    assert!((before..=unix_seconds()).contains(&notice.raised_at_unix_seconds()));
-    assert_eq!(removal_in(&mut events), vec![notice]);
-    assert!(events.try_next().is_none());
+    assert!((before..=unix_seconds()).contains(&notice.raised_at));
+    assert!(woke(&mut wake), "the commit that raised it");
     assert_eq!(identity_of(&profile, &story), identity_before);
     assert_eq!(learned.account_id().to_crypto(), story.alice.account_id());
     // The contact's other device is not blocked.
@@ -154,15 +135,15 @@ fn a_revocation_learned_from_a_newer_list_shows_the_same_notice() {
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     let identity_before = identity_of(&profile, &story);
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     let revoking_v7 = story
         .alice
         .device_list(7, &super::super::revoked(&story.alice, &story.key));
 
     let learned = story.accept(&profile, &revoking_v7).unwrap();
 
-    let notice = the_notice_of_k(&profile, &story);
-    assert_eq!(removal_in(&mut events), vec![notice]);
+    the_notice_of_k(&profile, &story);
+    assert!(woke(&mut wake), "the commit that raised it");
     assert_eq!(identity_of(&profile, &story), identity_before);
     assert!(
         learned
@@ -179,10 +160,10 @@ fn a_replay_of_the_revocation_raises_no_second_notice() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     story.accept(&profile, &story.revoking_v4).unwrap();
     let notice = the_notice_of_k(&profile, &story);
-    assert_eq!(removal_in(&mut events), vec![notice.clone()]);
+    assert!(woke(&mut wake));
     let revoking_v7 = story
         .alice
         .device_list(7, &super::super::revoked(&story.alice, &story.key));
@@ -192,17 +173,14 @@ fn a_replay_of_the_revocation_raises_no_second_notice() {
     story.accept(&profile, &revoking_v7).unwrap();
 
     assert!(same_older_list.is_err());
-    assert_eq!(
-        profile.pending_contact_device_notices().unwrap(),
-        vec![notice]
-    );
-    assert!(events.try_next().is_none());
+    assert_eq!(the_notice_of_k(&profile, &story), notice);
+    assert!(!woke(&mut wake), "a replay raises nothing");
 }
 
 // D3
 
 #[test]
-fn two_removed_keys_raise_two_notices_in_one_event() {
+fn two_removed_keys_raise_two_notices_that_are_one_line() {
     let (_disk, profile) = Disk::new();
     let alice = alice();
     let doc = alice.identity_doc(1, &[PUBLIC]);
@@ -210,31 +188,23 @@ fn two_removed_keys_raise_two_notices_in_one_event() {
     profile
         .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     let (stale, revoked) = revoking_many_keys(&alice, 10, 2);
 
     profile
         .accept_contact_crypto(&alice.account_id(), &doc, &stale)
         .unwrap();
 
-    let mut expected: Vec<Vec<u8>> = revoked
+    let mut expected: Vec<[u8; 33]> = revoked.iter().map(|(_, key)| key.serialize()).collect();
+    expected.sort_unstable();
+    let named: Vec<[u8; 33]> = stored(&profile, &alice.account_id())
+        .named
         .iter()
-        .map(|(_, key)| key.serialize().to_vec())
+        .map(|notice| notice.key)
         .collect();
-    expected.sort();
-    let notified = removal_in(&mut events);
-    let keys = |notices: &[ContactDeviceNotice]| -> Vec<Vec<u8>> {
-        notices
-            .iter()
-            .map(|notice| notice.key().serialize().to_vec())
-            .collect()
-    };
-    assert_eq!(keys(&notified), expected);
-    assert_eq!(
-        keys(&profile.pending_contact_device_notices().unwrap()),
-        expected
-    );
-    assert!(events.try_next().is_none());
+    assert_eq!(named, expected);
+    assert!(woke(&mut wake));
+    assert_eq!(pending_count(&profile), 2);
 }
 
 #[test]
@@ -265,7 +235,7 @@ fn a_later_revocation_adds_its_notice_beside_the_pending_one() {
 fn the_first_sight_of_a_contact_whose_list_revokes_a_key_raises_no_notice() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     let revoking_v6 = story
         .alice
         .device_list(6, &super::super::revoked(&story.alice, &story.key));
@@ -274,68 +244,23 @@ fn the_first_sight_of_a_contact_whose_list_revokes_a_key_raises_no_notice() {
 
     assert!(story.is_revoked_in(&first));
     assert_eq!(pending_count(&profile), 0);
-    assert!(events.try_next().is_none());
+    assert!(!woke(&mut wake));
     assert_eq!(notice_record_names(&profile), Vec::<String>::new());
 }
 
 // D5, D6
 
 #[test]
-fn a_notice_raised_before_a_restart_is_still_pending_and_is_no_event_of_the_next_unlock() {
+fn a_notice_raised_before_a_restart_is_still_listed() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
-    // The stream is never taken: a command line or a bot.
+    // Nobody listens and nobody lists: a command line or a bot.
     story.accept(&profile, &story.revoking_v4).unwrap();
     let notice = the_notice_of_k(&profile, &story);
     drop(profile);
 
-    let reopened = disk.open();
-    let mut events = events_of(&reopened);
-
-    assert!(events.try_next().is_none(), "the open fills no stream");
-    assert!(reopened.contact_device_events().is_none());
-    assert_eq!(
-        reopened.pending_contact_device_notices().unwrap(),
-        vec![notice]
-    );
-}
-
-#[test]
-fn a_dropped_stream_loses_no_notice() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    drop(events_of(&profile));
-
-    story.accept(&profile, &story.revoking_v4).unwrap();
-
-    the_notice_of_k(&profile, &story);
-}
-
-#[tokio::test]
-async fn the_stream_yields_the_removal_a_commit_raised_and_ends_when_the_profile_is_gone() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    let mut events = events_of(&profile);
-    story.accept(&profile, &story.revoking_v4).unwrap();
-    let notice = the_notice_of_k(&profile, &story);
-    drop(profile);
-
-    assert_eq!(
-        next_event(&mut events).await,
-        Some(ContactDeviceEvent::ContactDeviceRemoved {
-            notices: vec![notice],
-            removed: Vec::new(),
-        }),
-        "a queued event is read before the end"
-    );
-    assert_eq!(
-        next_event(&mut events).await,
-        None,
-        "the profile that made it is gone"
-    );
+    assert_eq!(the_notice_of_k(&disk.open(), &story), notice);
 }
 
 /// The contact of Alice as the store holds it.
@@ -387,7 +312,7 @@ fn the_keys_newly_revoked_are_the_revoked_keys_the_held_contact_lacks() {
 // D7
 
 #[test]
-fn a_rolled_back_revocation_raises_no_notice_and_no_event() {
+fn a_rolled_back_revocation_raises_no_notice_and_no_wake() {
     let (_disk, profile) = Disk::new();
     let (_other_disk, other_profile) = Disk::new();
     let story = Story::new();
@@ -399,7 +324,7 @@ fn a_rolled_back_revocation_raises_no_notice_and_no_event() {
         .read_contact(&story.alice.account_id())
         .unwrap()
         .unwrap();
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
 
     let failed =
         profile.store_contact_with(&story.alice.account_id(), Some(&read), &learned, |_| {
@@ -413,15 +338,15 @@ fn a_rolled_back_revocation_raises_no_notice_and_no_event() {
         ))))
     );
     assert_eq!(pending_count(&profile), 0);
-    assert!(events.try_next().is_none());
+    assert!(!woke(&mut wake));
     assert!(!story.is_revoked_in(&story.contact(&profile)));
 
-    // Control: the same call that succeeds raises the notice and the event.
+    // Control: the same call that succeeds raises the notice and wakes.
     profile
         .store_contact_with(&story.alice.account_id(), Some(&read), &learned, |_| Ok(()))
         .unwrap();
-    let notice = the_notice_of_k(&profile, &story);
-    assert_eq!(removal_in(&mut events), vec![notice]);
+    the_notice_of_k(&profile, &story);
+    assert!(woke(&mut wake));
 }
 
 // D8
@@ -431,18 +356,17 @@ fn an_acknowledged_notice_is_gone_and_a_replay_raises_it_no_more() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
-    let mut events = events_of(&profile);
+    let mut wake = profile.contact_device_notice_wake();
     story.accept(&profile, &story.revoking_v4).unwrap();
-    let notice = the_notice_of_k(&profile, &story);
-    assert_eq!(removal_in(&mut events), vec![notice.clone()]);
+    assert!(woke(&mut wake));
+    let account = story.alice.account_id();
+    let (first, second) = (line_of(&profile, &account), line_of(&profile, &account));
 
-    profile
-        .acknowledge_contact_device_notices(std::slice::from_ref(&notice))
-        .unwrap();
-    // Twice is not an error: the notice is just not there.
-    profile
-        .acknowledge_contact_device_notices(&[notice])
-        .unwrap();
+    profile.acknowledge_contact_device_change(first).unwrap();
+    assert!(woke(&mut wake), "another view lists again");
+    // A second view that showed the same line gives it back too: there is nothing left to end.
+    profile.acknowledge_contact_device_change(second).unwrap();
+    assert!(woke(&mut wake));
     let replay = story.accept(&profile, &story.revoking_v4);
     story.accept(&profile, &story.listing_v6).unwrap();
     // A newer list that carries the revocation again is stored (it is newer), so
@@ -451,57 +375,149 @@ fn an_acknowledged_notice_is_gone_and_a_replay_raises_it_no_more() {
         .alice
         .device_list(7, &super::super::revoked(&story.alice, &story.key));
     story.accept(&profile, &revoking_v7).unwrap();
+    assert!(!woke(&mut wake), "nothing was raised again");
     drop(profile);
     let reopened = disk.open();
 
     assert!(replay.is_err());
     assert_eq!(pending_count(&reopened), 0);
-    assert!(events.try_next().is_none());
-    assert!(events_of(&reopened).try_next().is_none());
     assert_eq!(notice_record_names(&reopened), Vec::<String>::new());
     // Acknowledging changes no contact: the key stays revoked.
     assert!(story.is_revoked_in(&story.contact(&reopened)));
 }
 
-#[test]
-fn acknowledging_one_notice_keeps_the_others_of_the_contact_and_of_another_contact() {
-    let (_disk, profile) = Disk::new();
+/// Alice as a contact whose first `count` removed devices are pending; the list that revokes one
+/// more is the last value.
+fn alice_with_removals(profile: &Profile, count: usize) -> (Person, Vec<u8>, Vec<u8>) {
     let alice = alice();
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
-    profile
-        .accept_contact_crypto(&alice.account_id(), &doc, &main)
-        .unwrap();
-    let (stale, _) = revoking_many_keys(&alice, 10, 2);
-    profile
-        .accept_contact_crypto(&alice.account_id(), &doc, &stale)
-        .unwrap();
+    let (first, _) = revoking_many_keys(&alice, 10, count);
+    for list in [main, first] {
+        profile
+            .accept_contact_crypto(&alice.account_id(), &doc, &list)
+            .unwrap();
+    }
+    let (next, _) = revoking_many_keys(&alice, 9, 1);
+    (alice, doc, next)
+}
+
+#[test]
+fn acknowledging_the_line_of_one_contact_keeps_that_of_another() {
+    let (_disk, profile) = Disk::new();
+    let (alice, _, _) = alice_with_removals(&profile, 2);
     let bob = Story::of(Person::new(BOB_SEED));
     bob.accept(&profile, &bob.listing_v6).unwrap();
     bob.accept(&profile, &bob.revoking_v4).unwrap();
-    let all = profile.pending_contact_device_notices().unwrap();
-    assert_eq!(all.len(), 3);
-    let alices: Vec<&ContactDeviceNotice> = all
-        .iter()
-        .filter(|notice| notice.account_id().to_crypto() == alice.account_id())
-        .collect();
-    assert_eq!(alices.len(), 2);
+    let shown = line_of(&profile, &alice.account_id());
+    assert_eq!(shown.count(), 2);
 
+    profile.acknowledge_contact_device_change(shown).unwrap();
+
+    assert_eq!(listed(&profile, &alice.account_id()), None);
+    assert_eq!(listed(&profile, &bob.alice.account_id()), Some(1));
+}
+
+#[test]
+fn a_removal_between_the_list_and_the_acknowledgement_stays_pending() {
+    let (_disk, profile) = Disk::new();
+    let (alice, doc, next) = alice_with_removals(&profile, 2);
+    let shown = line_of(&profile, &alice.account_id());
     profile
-        .acknowledge_contact_device_notices(&[alices[0].clone()])
+        .accept_contact_crypto(&alice.account_id(), &doc, &next)
         .unwrap();
+    assert_eq!(listed(&profile, &alice.account_id()), Some(3));
 
-    let kept = profile.pending_contact_device_notices().unwrap();
-    assert_eq!(kept.len(), 2);
-    assert!(!kept.contains(alices[0]));
-    assert!(kept.contains(alices[1]));
+    profile.acknowledge_contact_device_change(shown).unwrap();
+
+    assert_eq!(listed(&profile, &alice.account_id()), Some(1));
+}
+
+#[test]
+fn a_line_of_an_earlier_open_is_refused_before_any_read() {
+    let (disk, profile) = Disk::new();
+    let story = Story::new();
+    story.accept(&profile, &story.listing_v6).unwrap();
+    story.accept(&profile, &story.revoking_v4).unwrap();
+    let account = story.alice.account_id();
+    let (shown, control) = (line_of(&profile, &account), line_of(&profile, &account));
+    let reopened = disk.open();
+    let mut wake = reopened.contact_device_notice_wake();
+    let (name, record) = stored_notices(&reopened);
+    // A record that does not decode, so a read would give another error.
+    reopened.database.put(&name, b"not a record").unwrap();
+
+    let refused = reopened.acknowledge_contact_device_change(shown);
+
+    assert_eq!(refused, Err(ContactDeviceChangeError::OfAnotherHandle));
+    assert!(!woke(&mut wake), "nothing changed");
+    // Control: the open that listed the line meets the record.
+    assert!(matches!(
+        profile.acknowledge_contact_device_change(control),
+        Err(ContactDeviceChangeError::Own(SdkError::Store(_)))
+    ));
+    reopened.database.put(&name, &record).unwrap();
+    assert_eq!(listed(&reopened, &account), Some(1));
+}
+
+#[test]
+fn a_line_whose_time_is_unknown_for_one_removal_gives_no_time() {
+    let (_disk, profile) = Disk::new();
+    let (alice, _, _) = alice_with_removals(&profile, 1);
     assert!(
-        kept.iter()
-            .any(|notice| notice.account_id().to_crypto() == bob.alice.account_id())
+        line_of(&profile, &alice.account_id()).last_seen().is_some(),
+        "control"
+    );
+    let (name, mut record) = stored_notices(&profile);
+    let time = record.len() - 8;
+    record[time..].fill(0);
+    profile.database.put(&name, &record).unwrap();
+
+    let line = line_of(&profile, &alice.account_id());
+
+    assert_eq!((line.count(), line.last_seen()), (1, None));
+}
+
+#[test]
+fn a_printed_line_shows_what_its_getters_give_and_names_nobody() {
+    let (_disk, profile) = Disk::new();
+    let (alice, _, _) = alice_with_removals(&profile, 1);
+    let line = line_of(&profile, &alice.account_id());
+
+    let printed = format!("{line:?}");
+
+    assert_eq!(
+        printed,
+        format!(
+            "ContactDeviceChange {{ kind: Removed, count: 1, last_seen: Some({}), .. }}",
+            line.last_seen().unwrap()
+        )
     );
 }
 
-// Attribution through the contact row (spec section 3.13.7)
+#[test]
+fn the_list_of_one_contact_checks_no_device_key_with_several_contacts_in_the_store() {
+    let (_disk, profile) = Disk::new();
+    let (alice, doc, next) = alice_with_removals(&profile, 30);
+    let bob = Story::of(Person::new(BOB_SEED));
+    bob.accept(&profile, &bob.listing_v6).unwrap();
+    bob.accept(&profile, &bob.revoking_v4).unwrap();
+    let account = SdkAccountId::from_crypto(alice.account_id());
+
+    work_count::reset();
+    let changes = profile.contact_device_changes(account).unwrap();
+    let checks = work_count::take().canonical_key_checks;
+
+    assert_eq!((changes[0].count(), checks), (30, 0));
+    // Control: the counter counts the keys of the raise, which reads the same record.
+    work_count::reset();
+    profile
+        .accept_contact_crypto(&alice.account_id(), &doc, &next)
+        .unwrap();
+    assert!(work_count::take().canonical_key_checks >= 30);
+}
+
+// Two accounts that share a classical key
 
 /// The account of Alice's classical identity key and Bob's ML-DSA-87 key: self
 /// consistent and another account than Alice's, with her classical key (the
@@ -547,16 +563,6 @@ impl SharedClassicalKey {
     }
 }
 
-/// The name of the contact row of `account_id`, pinned here like the prefix of
-/// the notices records.
-fn contact_row(account_id: &AccountId) -> String {
-    let mut name = String::from("contact.v1.");
-    for byte in account_id.as_bytes() {
-        write!(name, "{byte:02x}").unwrap();
-    }
-    name
-}
-
 /// Alice (the story) and the account that shares her classical key, each a
 /// contact whose list revoked a key of its own: `K` for Alice, the returned key
 /// for the other account.
@@ -580,50 +586,14 @@ fn two_contacts_that_share_a_classical_key_each_get_only_their_own_notice() {
     let (story, twin, twin_key) = two_accounts_with_one_classical_key(&profile);
 
     assert_ne!(twin.account_id(), story.alice.account_id());
-    let pending = profile.pending_contact_device_notices().unwrap();
-    assert_eq!(pending.len(), 2);
-    let key_of = |account: &AccountId| -> Vec<[u8; 33]> {
-        pending
-            .iter()
-            .filter(|notice| notice.account_id().to_crypto() == *account)
-            .map(|notice| notice.key().serialize())
-            .collect()
-    };
-    assert_eq!(
-        key_of(&story.alice.account_id()),
-        vec![story.key.public_key().unwrap().serialize()]
-    );
-    assert_eq!(key_of(&twin.account_id()), vec![twin_key.serialize()]);
-}
-
-#[test]
-fn the_notice_of_a_row_that_fails_the_account_check_is_left_out_and_shown_under_no_other_account() {
-    let (_disk, profile) = Disk::new();
-    let (story, twin, twin_key) = two_accounts_with_one_classical_key(&profile);
-    // The row of the other account now holds Alice's contact: the same
-    // classical key, but its document names the account of Alice's two keys,
-    // so the row name is not the account of the document.
-    let alices = profile
-        .database
-        .get(&contact_row(&story.alice.account_id()))
-        .unwrap()
-        .unwrap()
-        .to_vec();
-    pigeon_store::contacts::plant_bytes_for_a_test(
-        &profile.database,
-        &contact_row(&twin.account_id()),
-        &alices,
-    )
-    .unwrap();
-
-    let pending = profile.pending_contact_device_notices().unwrap();
-
-    assert_eq!(pending, vec![the_notice_of_k(&profile, &story)]);
-    assert!(
-        pending
-            .iter()
-            .all(|notice| notice.key().serialize() != twin_key.serialize())
-    );
+    the_notice_of_k(&profile, &story);
+    let twins = stored(&profile, &twin.account_id());
+    assert_eq!(twins.named.len(), 1);
+    assert_eq!(twins.named[0].key, twin_key.serialize());
+    let shown = line_of(&profile, &twin.account_id());
+    profile.acknowledge_contact_device_change(shown).unwrap();
+    assert_eq!(listed(&profile, &twin.account_id()), None);
+    the_notice_of_k(&profile, &story);
 }
 
 // D9
@@ -672,7 +642,7 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
     profile.database.put(&name, &record).unwrap();
     let (second, _) = revoking_many_keys(&alice, 9, 1);
 
-    let read = profile.pending_contact_device_notices();
+    let read = changes_of(&profile, &alice.account_id());
     let raised = profile.accept_contact_crypto(&alice.account_id(), &doc, &second);
 
     let refused = SdkError::Store(StoreCause(StoreError::Contact(
@@ -689,28 +659,6 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
             .revoked_keys()
             .len(),
         1
-    );
-}
-
-#[test]
-fn a_notices_record_of_a_contact_that_is_not_stored_is_refused() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    story.accept(&profile, &story.revoking_v4).unwrap();
-    let (name, record) = stored_notices(&profile);
-    // The same record under the name of an account the profile has no contact of.
-    let other = format!("{NOTICE_PREFIX}{}", "ab".repeat(32));
-    profile.database.put(&other, &record).unwrap();
-    profile.database.delete(&name).unwrap();
-
-    let read = profile.pending_contact_device_notices();
-
-    assert_eq!(
-        read.err(),
-        Some(SdkError::Store(StoreCause(StoreError::Contact(
-            ContactError::ContactDeviceNoticesMalformed
-        ))))
     );
 }
 
@@ -744,22 +692,21 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
         .accept_contact_crypto(&alice.account_id(), &doc, &second)
         .unwrap();
 
-    let named: Vec<[u8; 33]> = profile
-        .pending_contact_device_notices()
-        .unwrap()
-        .iter()
-        .map(|notice| notice.key().serialize())
-        .collect();
+    let pending = stored(&profile, &alice.account_id());
+    let named: Vec<[u8; 33]> = pending.named.iter().map(|notice| notice.key).collect();
     assert_eq!(
         named,
         [newly[0].1.serialize()],
         "only the key the contact holds as revoked keeps a notice"
     );
-    let removed = profile.pending_contact_devices_removed().unwrap();
-    assert_eq!(removed.len(), 1);
     assert_eq!(
-        removed[0].count(),
-        u32::try_from(contacts::MAX_REVOKED_KEYS).unwrap()
+        pending.counted.map(|(count, _)| count),
+        Some(u32::try_from(contacts::MAX_REVOKED_KEYS).unwrap())
+    );
+    assert_eq!(
+        pending_count(&profile),
+        contacts::MAX_REVOKED_KEYS + 1,
+        "one line counts both"
     );
     assert_eq!(
         contacts::load(&profile.database, &alice.account_id())

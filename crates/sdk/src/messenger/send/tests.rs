@@ -3,6 +3,8 @@
 //! need, so the pairs the old shape allowed (a text with no send row, a
 //! grant-only message with a row or a re-seal) are not values of the type.
 
+pub(super) mod kept_rows;
+
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};

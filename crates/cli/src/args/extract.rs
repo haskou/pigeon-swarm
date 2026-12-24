@@ -11,17 +11,18 @@ use std::{any::Any, path::PathBuf};
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    DeviceId, NoticeAnswer, RetentionSetting,
+    ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
 
 use super::{
-    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
-    Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, DialArgs,
-    ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs,
-    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    ResendFirstPublicationArgs, RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
+    ChangePasswordArgs, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
+    DevicesArgs, DialArgs, ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs,
+    NetworkIdBytes, NodeIdArgs, ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs,
+    RecoverMode, ResendArgs, ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs,
+    TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -106,6 +107,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "devices" => Ok(Command::Devices(DevicesArgs {
             profile: profile(&mut matches)?,
         })),
+        "contact-devices" => contact_devices(&mut matches).map(Command::ContactDevices),
         "revoke-device" => revoke_device(&mut matches).map(Command::RevokeDevice),
         "resend-first-publication" => Ok(Command::ResendFirstPublication(
             ResendFirstPublicationArgs {
@@ -298,6 +300,27 @@ fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractEr
         profile: profile(matches)?,
         change: required::<u64>(matches, id::CHANGE)?,
         answer,
+    })
+}
+
+/// `--got-it` and `--count` come together or not at all (the definition), so one without the
+/// other is a miss of the definition.
+fn contact_devices(matches: &mut ArgMatches) -> Result<ContactDevicesArgs, ExtractError> {
+    let count = optional::<u32>(matches, id::COUNT)?;
+    let got_it = match (optional::<String>(matches, id::GOT_IT)?.as_deref(), count) {
+        (None, None) => None,
+        (Some(definition::GOT_IT_REMOVED), Some(count)) => Some(SeenChange {
+            kind: ContactDeviceChangeKind::Removed,
+            count,
+        }),
+        (_, None) => return Err(ExtractError::Missing(id::COUNT)),
+        // The value parser admits the word above and no other.
+        (_, Some(_)) => return Err(ExtractError::Missing(id::GOT_IT)),
+    };
+    Ok(ContactDevicesArgs {
+        profile: profile(matches)?,
+        account: required::<AccountIdBytes>(matches, id::ACCOUNT)?,
+        got_it,
     })
 }
 

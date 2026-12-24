@@ -25,6 +25,7 @@ fn an_account_may_be_a_contact_when_it_is_listed_or_an_entry_cannot_be_read() {
         let all: Pages<u8, _> = Pages {
             rows: listed,
             unreadable,
+            left_out: 0,
             next: None,
         };
         assert_eq!(may_hold(&all, key(1)), may, "{unreadable}");
@@ -38,6 +39,7 @@ fn page(names: &[(u8, &str)], unreadable: usize, next: Option<u8>) -> Pages<u8> 
             .map(|(byte, name)| contact(*byte, name))
             .collect(),
         unreadable,
+        left_out: 0,
         next,
     }
 }
@@ -100,6 +102,19 @@ fn a_read_stops_where_the_list_ends_and_keeps_the_count_of_its_last_page() {
     // The count of unreadable contacts is one of the whole list, as of the last read.
     assert_eq!(read.unreadable, 3);
     assert_eq!(asked, [None, Some(1)]);
+}
+
+#[test]
+fn a_read_adds_what_each_page_left_out() {
+    let left_out = |count, next| Pages {
+        left_out: count,
+        ..page(&[], 1, next)
+    };
+    let (answer, asked) = walked(50, vec![Ok(left_out(2, Some(1))), Ok(left_out(3, None))]);
+    let read = answer.expect("pages");
+    // A page with no row is not the end of the list.
+    assert_eq!(asked, [None, Some(1)]);
+    assert_eq!((read.left_out, read.unreadable), (5, 1));
 }
 
 #[test]

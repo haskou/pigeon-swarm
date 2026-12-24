@@ -16,6 +16,7 @@ use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthKey, registration_id::RegistrationId,
 };
+use pigeon_store::{correspondents::plant_row_for_a_test, heard_from};
 
 use crate::profile::Profile;
 use crate::test_support::seed::account_id_of;
@@ -103,9 +104,23 @@ impl Profile {
     /// Test only: replaces the correspondent record of `peer` by a value the
     /// store never writes, as damage on disk would.
     pub(crate) fn damage_correspondent_record_for_tests(&self, peer: &AccountId) {
-        self.database
-            .put(&record_name("correspondent.v1.", peer), &[1, 0])
+        pigeon_store::correspondents::plant_row_for_a_test(&self.database, peer, &[2, 1, 0])
             .unwrap();
+    }
+
+    /// Test only: replaces the mark that `peer` wrote by a value the store never writes.
+    pub(crate) fn damage_heard_from_mark_for_tests(&self, peer: &AccountId) {
+        heard_from::plant_row_for_a_test(&self.database, peer, &[9]).unwrap();
+    }
+
+    /// Test only: stores the mark that `peer` wrote.
+    pub(crate) fn mark_heard_from_for_a_test(&self, peer: &AccountId) {
+        heard_from::plant_row_for_a_test(&self.database, peer, &[1]).unwrap();
+    }
+
+    /// Test only: whether the mark that `peer` wrote is stored.
+    pub(crate) fn heard_from_for_a_test(&self, peer: &AccountId) -> bool {
+        heard_from::contains(&self.database, peer).unwrap()
     }
 
     /// Test only: replaces the contact record of `peer` by bytes the store
@@ -146,6 +161,25 @@ fn a_contact_that_is_not_a_correspondent_is_not_carried() {
     assert_eq!(accounts, vec![*friend.as_bytes()]);
     assert!(!accounts.contains(stranger.as_bytes()));
     assert_eq!(skipped, 0, "a stranger is left out, not damaged");
+}
+
+/// How an account was accepted and whether it wrote stay on this device: the set that leaves it
+/// names the account and nothing else.
+#[test]
+fn the_provisioning_is_the_same_for_every_way() {
+    for way in 1..=4 {
+        for wrote in [false, true] {
+            let owner = Owner::new();
+            let friend = owner.contact(ALICE_SEED);
+            plant_row_for_a_test(&owner.profile.database, &friend, &[2, way]).unwrap();
+            if wrote {
+                owner.profile.mark_heard_from_for_a_test(&friend);
+            }
+            assert_eq!(owner.profile.heard_from_for_a_test(&friend), wrote);
+
+            assert_eq!(owner.carried(), (vec![*friend.as_bytes()], 0), "way {way}");
+        }
+    }
 }
 
 #[test]

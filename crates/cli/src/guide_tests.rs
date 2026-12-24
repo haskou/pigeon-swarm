@@ -178,6 +178,7 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "delete-history",
             "history-retention",
             "devices",
+            "contact-devices",
             "revoke-device",
             "publish-device-list",
             "link-device",
@@ -202,9 +203,9 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(sections[0].flags.contains("--version"));
     assert!(sections[0].flags.contains("--allow-internal-addresses"));
     assert!(!sections[1].flags.contains("--allow-internal-addresses"));
-    let link = &sections[18].flags;
+    let link = &sections[19].flags;
     assert!(link.contains("--password-only"), "{link:?}");
-    let approve = &sections[19].flags;
+    let approve = &sections[20].flags;
     assert!(approve.contains("--network"), "{approve:?}");
     assert!(!approve.contains("--password-only"), "{approve:?}");
     let retention = &sections[14].flags;

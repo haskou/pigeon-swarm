@@ -30,7 +30,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 
-pub use self::sweep::{SweepReport, sweep};
+pub use self::sweep::{SweepReport, sweep, sweep_while};
 pub use self::watermark::Marks;
 use self::{
     names::{AccountBytes, Form},

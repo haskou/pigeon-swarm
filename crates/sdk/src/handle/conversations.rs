@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use super::{
     ConversationListPageSize, Handle, HandleError, HistoryDirection, PreviewLength,
     command::Command,
-    contact_list::{ContactTrustState, Revision, Revisions},
+    contact_list::{ContactTrustState, PageCut, Revision, Revisions, cut_page},
     wire::Slot,
 };
 use crate::{error::SdkError, identifiers::AccountId, messenger::RowDelivery};
@@ -44,6 +44,11 @@ pub struct ConversationListCursor {
 }
 
 impl ConversationListCursor {
+    /// The cursor of the page that a cut says comes next.
+    const fn of((revision, position): (Revision, usize)) -> Self {
+        Self { revision, position }
+    }
+
     /// The number of rows before the page: where the store starts reading.
     pub(super) const fn position(self) -> usize {
         self.position
@@ -137,11 +142,15 @@ impl ConversationRow {
     }
 }
 
-/// One page of the list of conversations, newest first. No `Debug`, `Display`, `Clone` or
-/// `Serialize`: it holds contacts and messages of the user.
+/// One page of the list of conversations, newest first. A page can hold fewer rows than were asked
+/// for, or none, and still have a next cursor: a conversation whose contact does not read back
+/// keeps its place in the list and has no row ([`ConversationPage::left_out`]). Only a page with
+/// no cursor is the last one. No `Debug`, `Display`, `Clone` or `Serialize`: it holds contacts and
+/// messages of the user.
 pub struct ConversationPage {
     rows: Vec<ConversationRow>,
     next: Option<ConversationListCursor>,
+    left_out: usize,
 }
 
 impl ConversationPage {
@@ -163,6 +172,14 @@ impl ConversationPage {
         self.next
     }
 
+    /// How many conversations of this page have no row, because no accepted contact that reads
+    /// back is stored for them. The count of this page alone: add those of every page for the
+    /// whole list.
+    #[must_use]
+    pub const fn left_out(&self) -> usize {
+        self.left_out
+    }
+
     /// The page that `list` holds, read at the position `cursor` names (`None`: the start) for at
     /// most `size` rows. `revisions` is what the owner thread remembers of the order of the list;
     /// this read becomes its last. The delivery of the own newest messages is in the list already,
@@ -181,12 +198,17 @@ impl ConversationPage {
         revisions: &mut Revisions<Order>,
     ) -> Result<Self, HandleError> {
         let (order, stored) = list.into_parts();
-        let next = next_cursor(order, (cursor, size), revisions)?;
+        let cut = cut_of(order, (cursor, size), revisions)?;
+        let left_out = cut.positions.len().saturating_sub(stored.len());
         let rows = stored
             .into_iter()
             .map(|row| ConversationRow::of(row, preview))
             .collect();
-        Ok(Self { rows, next })
+        Ok(Self {
+            rows,
+            next: cut.next.map(ConversationListCursor::of),
+            left_out,
+        })
     }
 }
 
@@ -224,32 +246,25 @@ fn delivery_of(stored: Result<StoredDelivery, StoreError>) -> Result<RowDelivery
         .map_err(HandleError::Sdk)
 }
 
-/// The cursor of the page after the one that `cursor` and `size` name in the list whose order is
-/// `order`: `None` when that page reaches the end of the list. `revisions` is what the owner
-/// thread remembers of the order of the list; this read becomes its last.
+/// The page that `cursor` and `size` name in the list whose order is `order`: its positions, and
+/// where the next one starts. `revisions` is what the owner thread remembers of the order of the
+/// list; this read becomes its last.
 ///
 /// # Errors
 /// [`HandleError::ConversationListChanged`] for a cursor that was made at another order of the
 /// list, or by another owner thread.
-fn next_cursor(
+fn cut_of(
     order: Vec<Order>,
     (cursor, size): (Option<ConversationListCursor>, ConversationListPageSize),
     revisions: &mut Revisions<Order>,
-) -> Result<Option<ConversationListCursor>, HandleError> {
-    let total = order.len();
-    let revision = revisions.of(order);
-    let start = match cursor {
-        None => 0,
-        // A page gives a cursor only before the end of its order, so a position of this
-        // revision is inside the list; the cut keeps the arithmetic safe without trusting it.
-        Some(cursor) if cursor.revision == revision => cursor.position.min(total),
-        Some(_) => return Err(HandleError::ConversationListChanged),
-    };
-    let end = start.saturating_add(size.rows()).min(total);
-    Ok((end < total).then_some(ConversationListCursor {
-        revision,
-        position: end,
-    }))
+) -> Result<PageCut, HandleError> {
+    cut_page(
+        revisions,
+        order,
+        cursor.map(|cursor| (cursor.revision, cursor.position)),
+        size.rows(),
+    )
+    .ok_or(HandleError::ConversationListChanged)
 }
 
 /// The start of `text`, at most `preview` bytes of it, cut at the last character boundary that

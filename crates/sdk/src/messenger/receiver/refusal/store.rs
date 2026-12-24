@@ -97,6 +97,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::Contact(
             ContactError::ContactChanged
             | ContactError::CorrespondentMalformed
+            | ContactError::HeardFromMalformed
             | ContactError::TrustMalformed
             | ContactError::TrustChanged
             | ContactError::FanoutRecordMalformed
@@ -176,15 +177,16 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         )
         // The compare-and-swap of an eviction and the victims it skips are local state that the
         // commit handles itself, never a blob byte; so is the refusal of a delete the user asks
-        // for or of an acceptance that left a text, which no open meets, and the damaged setting,
-        // which an open reads as on. They are classed for the exhaustive match.
+        // for or of an acceptance that left a text and that of a page size, which no open meets, and
+        // the damaged setting, which an open reads as on. They are classed for the exhaustive match.
         | StoreError::MessageRequest(
             MessageRequestError::RequestChanged
             | MessageRequestError::RequestAccepted
             | MessageRequestError::RequestUnreadable
             | MessageRequestError::NotARequest
             | MessageRequestError::RequestTextsLeft
-            | MessageRequestError::StrangerSettingMalformed,
+            | MessageRequestError::StrangerSettingMalformed
+            | MessageRequestError::PageSizeOutOfRange,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

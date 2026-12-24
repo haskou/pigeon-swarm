@@ -13,8 +13,10 @@ use pigeon_store::{
 
 use super::{Disk, PUBLIC, alice, fixture::device, held, not_newer, revoked, signed_records};
 use crate::{
+    ContactDeviceChange,
     contacts::StoredContact,
     error::{SdkError, StoreCause},
+    identifiers::AccountId as SdkAccountId,
     profile::Profile,
 };
 
@@ -270,7 +272,11 @@ fn a_new_username_for_a_contact_with_a_revoked_key_and_a_guard_rewrites_only_the
         .unwrap();
     assert_eq!(before.revoked_keys().len(), 1, "the revoked key");
     assert!(before.reload_state().guard().is_some());
-    let notices = profile.pending_contact_device_notices().unwrap().len();
+    let removed = || {
+        let changes = profile.contact_device_changes(SdkAccountId::from_crypto(account));
+        changes.unwrap().first().map(ContactDeviceChange::count)
+    };
+    assert_eq!(removed(), Some(1), "the revoked key");
 
     add_by_username(&profile, &alice, (&doc, &list), "alice.b").unwrap();
 
@@ -286,9 +292,5 @@ fn a_new_username_for_a_contact_with_a_revoked_key_and_a_guard_rewrites_only_the
         assert_eq!(stored.version(), kept.version());
         assert_eq!(stored.bytes(), kept.bytes());
     }
-    assert_eq!(
-        profile.pending_contact_device_notices().unwrap().len(),
-        notices,
-        "a new label raises no device notice"
-    );
+    assert_eq!(removed(), Some(1), "a new label raises no device notice");
 }

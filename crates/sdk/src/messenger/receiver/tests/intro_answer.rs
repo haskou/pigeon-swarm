@@ -70,6 +70,8 @@ use crate::{
     test_support::signing,
 };
 
+mod local_walks;
+mod settle;
 mod strangers;
 
 /// The profile of `fixture` holds the contact of the account of `seed`, whose

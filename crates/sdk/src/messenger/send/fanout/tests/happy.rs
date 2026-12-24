@@ -9,10 +9,10 @@ use pigeon_proto::directory::RecordKind;
 use super::{
     SEED_B, SEED_C, SEED_D, Scene, in_16_kib_bucket,
     mesh::Answer,
-    opens_with_no_text, run,
-    scene::{NAMED_NODE, one_node_roles, two_node_roles},
+    run,
+    scene::{NAMED_NODE, clock, one_node_roles, two_node_roles},
 };
-use crate::error::SdkError;
+use crate::{error::SdkError, linking::InboxOutcome};
 
 #[tokio::test]
 async fn every_carried_correspondent_device_gets_exactly_one_grant_only_intro_and_no_put() {
@@ -58,14 +58,25 @@ async fn every_carried_correspondent_device_gets_exactly_one_grant_only_intro_an
 }
 
 #[tokio::test]
-async fn the_correspondent_device_opens_the_message_as_a_request_with_no_text() {
+async fn the_correspondent_device_opens_the_message_as_a_control_message() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     run(&scene).await;
     let correspondent = &scene.correspondents[0];
-
     let blob = scene.mesh.intro_blob_for(correspondent.bytes(), 1).unwrap();
+    correspondent
+        .profile
+        .add_correspondent_crypto(&scene.account.account_id().unwrap())
+        .unwrap();
 
-    assert!(opens_with_no_text(correspondent, &blob).await);
+    let handle = correspondent.profile.device_account().unwrap();
+    let outcome = correspondent
+        .profile
+        .inbox(clock())
+        .open_or_link(&handle, &blob)
+        .await
+        .unwrap();
+
+    assert!(matches!(outcome, InboxOutcome::Control));
 }
 
 #[tokio::test]

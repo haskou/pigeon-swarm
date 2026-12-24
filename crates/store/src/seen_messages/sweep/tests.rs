@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::cell::Cell;
+
 use pigeon_core::outbox::{MESSAGE_ID_LEN, MessageId};
 use pigeon_core::seen_messages::EXPIRY;
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
@@ -147,10 +149,55 @@ fn the_deletes_run_in_chunks_of_at_most_one_hundred() {
             deleted: 250,
             marks_deleted: 0,
             chunks: 3,
-            largest_chunk: 100
+            largest_chunk: 100,
+            stopped: false,
         }
     );
     assert_eq!(total(&database), None);
+}
+
+/// 250 expired entries and one old watermark: three chunks, the listing of the watermarks and one
+/// chunk of them, each asked for before it runs.
+#[test]
+fn a_sweep_that_its_caller_ends_stops_before_the_next_chunk_and_the_next_sweep_does_the_rest() {
+    let after = [(0, 0), (100, 0), (200, 0), (250, 0), (250, 0), (250, 1)];
+    for (allowed, (deleted, marks_deleted)) in after.into_iter().enumerate() {
+        let (_directory, database) = database();
+        database
+            .transaction(|transaction| {
+                for number in 0..250 {
+                    RawRecords::put(
+                        transaction,
+                        &names::entry_name(Form::Shown, &A, &id(number)),
+                        &record::encode_shown(times(0)),
+                    )?;
+                }
+                watermark::raise_account_in(transaction, &B, 1)?;
+                counters::rebuild_in(transaction, NOW_MS)
+            })
+            .expect("plant");
+        let asked = Cell::new(0);
+
+        let report = sweep_while(&database, NOW * 1_000, || {
+            asked.set(asked.get() + 1);
+            asked.get() <= allowed
+        })
+        .expect("sweep");
+
+        let stopped = allowed < after.len() - 1;
+        assert_eq!(
+            (report.deleted, report.marks_deleted, report.stopped),
+            (deleted, marks_deleted, stopped),
+            "{allowed} allowed"
+        );
+        assert_eq!(asked.get(), allowed + usize::from(stopped));
+        let rest = sweep_at(&database, NOW).expect("sweep");
+        assert_eq!(
+            (rest.deleted, rest.marks_deleted, rest.stopped),
+            (250 - deleted, 1 - marks_deleted, false),
+            "{allowed} allowed"
+        );
+    }
 }
 
 #[test]

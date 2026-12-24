@@ -25,7 +25,7 @@
 use pigeon_core::contacts::trust::{self as rules, ChangedIdentityNotAccepted, TrustRead};
 use pigeon_crypto::{account::AccountId, handle::name::HandleName};
 use pigeon_store::{
-    correspondents::{self, trust},
+    correspondents::{self, AddedFrom, trust},
     database::Transaction,
     error::{MessageRequestError, StoreError},
     message_requests::{self, RequestText},
@@ -37,6 +37,37 @@ use crate::{
     error::SdkError,
     profile::{HistoryWriteError, Profile, directory::revoked_rows},
 };
+
+/// What the user added an account from, as the caller of an acceptance knows it. It is kept with
+/// the account for the contact list and decides nothing.
+#[derive(Clone, Copy)]
+pub(super) enum AcceptedFrom<'a> {
+    /// A contact card.
+    Card,
+    /// An entry of a username lookup, with the name it showed: the label of the contact.
+    Entry(&'a HandleName),
+    /// Neither: the store tells the acceptance of a message request from any other.
+    Other,
+}
+
+impl<'a> AcceptedFrom<'a> {
+    /// The name the contact is labelled with, `None` to keep the label it has.
+    const fn username(self) -> Option<&'a HandleName> {
+        match self {
+            Self::Entry(username) => Some(username),
+            Self::Card | Self::Other => None,
+        }
+    }
+
+    /// Writes the correspondent record of `account`, with the way it was added.
+    fn add_in(self, writes: &Transaction<'_>, account: &AccountId) -> Result<(), StoreError> {
+        match self {
+            Self::Card => correspondents::add_from_in(writes, account, AddedFrom::Card),
+            Self::Entry(_) => correspondents::add_from_in(writes, account, AddedFrom::Username),
+            Self::Other => correspondents::add_in(writes, account),
+        }
+    }
+}
 
 /// What a committed acceptance left.
 pub(crate) struct Accepted {
@@ -88,7 +119,9 @@ impl Profile {
     /// account whose message request holds a text; nothing is written then.
     pub(in crate::profile) fn accept_account(&self, account: &AccountId) -> Result<(), SdkError> {
         self.database
-            .transaction(|writes| accept_in(writes, account, |_| Ok(())))
+            .transaction(|writes| accept_in(writes, account, AcceptedFrom::Other, |_| Ok(())))?;
+        self.name_changes.tell(account);
+        Ok(())
     }
 
     /// Makes the account of `basis`, the contact a send just fetched, an accepted correspondent.
@@ -103,13 +136,14 @@ impl Profile {
                 ended_request: None,
             });
         }
-        self.accept_on(basis, None, &|_, _| Ok(()))
+        self.accept_on(basis, AcceptedFrom::Other, &|_, _| Ok(()))
     }
 
-    /// Makes the account of `basis` an accepted correspondent, labels its contact with `username`
-    /// (`None` keeps the label it has), moves the texts of its message request into the chat
-    /// history and makes the writes of `also`, in one transaction that holds only while the stored
-    /// contact is still the one `basis` was read from.
+    /// Makes the account of `basis` an accepted correspondent, added `from`, labels its contact
+    /// with the username of an entry (any other way keeps the label it has), moves the texts of
+    /// its message request into the chat history and makes the writes of `also`, in one
+    /// transaction that holds only while the stored contact is still the one `basis` was read
+    /// from.
     ///
     /// # Errors
     /// As [`Profile::check_acceptance`]; [`SdkError::Store`] with `ContactChanged` when another
@@ -120,13 +154,13 @@ impl Profile {
     pub(super) fn accept_on(
         &self,
         basis: ReadContact,
-        username: Option<&HandleName>,
+        from: AcceptedFrom<'_>,
         also: TransactionWrites<'_>,
     ) -> Result<Accepted, SdkError> {
         before_accept_commit();
         let relabelled = basis
             .contact
-            .relabelled_by(username)
+            .relabelled_by(from.username())
             .map(|contact| {
                 let record = contact.to_record()?;
                 Ok::<_, SdkError>(ReadContact { record, contact })
@@ -142,7 +176,7 @@ impl Profile {
             &next.record,
             &revoked_rows::newly_revoked_by_store(Some(&basis), next),
             |writes, _| {
-                accept_in(writes, account, |writes| {
+                accept_in(writes, account, from, |writes| {
                     let moves = |text: &RequestText| self.moves_text(&basis.contact, text);
                     let deleted =
                         message_requests::move_texts_in(writes, &settings, account, moves)?;
@@ -153,6 +187,7 @@ impl Profile {
                 Ok::<_, SdkError>(also(writes, &next.contact)?)
             },
         )?;
+        self.name_changes.tell(account);
         Ok(Accepted {
             contact: relabelled.unwrap_or(basis).contact,
             ended_request,
@@ -180,10 +215,12 @@ impl Profile {
 }
 
 /// The body of every acceptance: the rule read in `writes`, the texts of the request moved by
-/// `texts`, then the correspondent record, which the store refuses while a text is left.
+/// `texts`, then the correspondent record with the way the account was added, which the store
+/// refuses while a text is left.
 fn accept_in(
     writes: &Transaction<'_>,
     account: &AccountId,
+    from: AcceptedFrom<'_>,
     texts: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
 ) -> Result<(), SdkError> {
     let correspondent = correspondents::contains_in(writes, account)?;
@@ -192,7 +229,7 @@ fn accept_in(
         StoreError::History(_) => HistoryWriteError::from(error).into(),
         other => SdkError::from(other),
     })?;
-    Ok(correspondents::add_in(writes, account)?)
+    Ok(from.add_in(writes, account)?)
 }
 
 /// The rule for `read`, its refusal as the SDK error.

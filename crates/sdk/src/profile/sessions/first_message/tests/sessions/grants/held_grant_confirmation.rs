@@ -13,7 +13,6 @@
 //! confirmation (`device_send/grant_confirm.rs`) decides.
 
 use crate::identifiers::NetworkId as SdkNetworkId;
-use std::fmt::Write as _;
 
 use crate::mailbox_vault::MailboxVault as _;
 use crate::profile::tests::log_capture::Capture;
@@ -149,6 +148,26 @@ async fn a_grant_from_a_correspondents_new_device_on_a_bound_record_is_kept_afte
     );
 }
 
+/// The user of the account did accept, so a message with no text of a device the profile never saw
+/// makes no request and is not refused as one: its grant is held and kept as that of a text.
+#[tokio::test]
+async fn a_grant_only_message_of_a_new_device_of_an_accepted_contact_is_still_kept() {
+    let Siblings { one, two: mut n } = siblings().await;
+    let mut bob = party("bob", 3).await;
+    learn(&bob, &n, &one.device_list).unwrap();
+    correspondent_with_a_mailbox(&bob, &n);
+    may_grant(&n, &bob);
+    let message = grant_only(&n, &mut bob).await.unwrap();
+    assert!(starts_session(&message));
+    assert!(bob.row_for(&n).is_none(), "bob never saw the device");
+
+    let (received, held) = opens_holding(&bob, &message);
+    confirms(&bob, &mut n.served, held.expect("the grant is held")).await;
+
+    assert!(matches!(*received, Received::Control), "no text");
+    assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
+}
+
 #[tokio::test]
 async fn a_stranger_causes_no_fetch() {
     let Linked { one, n, bob, first } = the_new_device_wrote_first().await;
@@ -236,15 +255,15 @@ async fn a_sender_that_is_no_correspondent_or_a_malformed_record_holds_no_grant(
     assert!(!holds_for(&bob, &sender, &networks, b"public"));
 
     // (e) A record that is not what the store writes is never read as one.
-    let mut name = String::from("correspondent.v1.");
-    for byte in alice.account_id().as_bytes() {
-        write!(name, "{byte:02x}").unwrap();
-    }
-    bob.profile.database.put(&name, &[2]).unwrap();
+    let plant = |value: &[u8]| {
+        correspondents::plant_row_for_a_test(&bob.profile.database, &alice.account_id(), value)
+            .unwrap();
+    };
+    plant(&[2]);
     assert!(!holds_for(&bob, &sender, &networks, b"public"));
 
     // The control: the store's own record.
-    bob.profile.database.put(&name, &[1]).unwrap();
+    plant(&[2, 1]);
     assert!(holds_for(&bob, &sender, &networks, b"public"));
 }
 

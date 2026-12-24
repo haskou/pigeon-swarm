@@ -221,9 +221,7 @@ fn a_correspondent_the_store_refuses_rolls_the_grants_back() {
     let accounts = [*friend.as_bytes()];
     let directory = tempfile::tempdir().unwrap();
     let (database, draft) = staging_database(&directory);
-    database
-        .put(&correspondents::record_name(&friend), &[7])
-        .unwrap();
+    correspondents::plant_row_for_a_test(&database, &friend, &[7]).unwrap();
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 

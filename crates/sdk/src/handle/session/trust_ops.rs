@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands that read and write the trust of a contact: each calls the one method of the
-//! [`Profile`](crate::Profile) it stands for, with the account of this device, which never leaves
-//! the thread. None asks a node, so none can be cut short.
+//! [`Profile`](crate::Profile) it stands for; the ones that compute a safety number do so with the
+//! account of this device, which never leaves the thread. None asks a node, so none can be cut
+//! short.
 
 use super::Session;
 use crate::{
     ContactTrust, SafetyNumber,
     device_account::DeviceAccount,
     error::{SdkError, TrustError},
-    handle::{TypedSafetyNumber, command::Reply, wire::Slot},
+    handle::{TypedSafetyNumber, command::Reply, trust_calls::ClaimedAccount, wire::Slot},
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
@@ -22,6 +23,17 @@ where
         self.profile
             .device_account()
             .map_err(|_| TrustError::Sdk(SdkError::SeedUnreadable))
+    }
+
+    pub(super) fn held_account_of_claim(
+        &mut self,
+        claim: Slot<ClaimedAccount>,
+        reply: Reply<Option<AccountId>>,
+    ) {
+        let held = self
+            .profile
+            .held_account_of_claim_crypto(claim.into_inner().as_bytes());
+        reply.send_sdk(held.map(|account| account.map(AccountId::from_crypto)));
     }
 
     pub(super) fn contact_trust(&mut self, peer: Slot<AccountId>, reply: Reply<ContactTrust>) {

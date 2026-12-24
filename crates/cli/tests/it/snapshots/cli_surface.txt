@@ -23,6 +23,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
+  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -63,6 +64,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
+  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -110,6 +112,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
+  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -168,6 +171,7 @@ Commands:
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
   history-retention          Keep only the newest rows of every conversation (`--keep`), or keep them all again (`--off`)
   devices                    List the devices of the account: id, fingerprint, state, and which one is this
+  contact-devices            Show the removed devices of a contact that you have not seen, or end that line
   revoke-device              Revoke one device of the account, by its device id
   publish-device-list        Publish the device list kept on this device, when no node serves it yet
   link-device                Link this device to an account: show a linking code and its check code, then confirm the account number the existing device shows
@@ -1271,6 +1275,127 @@ exit: 2
 error: unexpected argument '--unknown-flag' found
 
 Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --account <ACCOUNT>
+
+Usage: pigeon-cli contact-devices --profile <PROFILE> --account <ACCOUNT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --help
+exit: 0
+--- stdout ---
+Show the removed devices of a contact that you have not seen, or end that line.
+
+Without `--got-it` it prints one line with the number of devices of the account that were removed, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a removal that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
+
+Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --account <ACCOUNT>
+          The account id of the contact, 64 hexadecimal digits, as `receive` prints it
+
+      --got-it <KIND>
+          You saw the line of this kind: end it
+          
+          [possible values: removed]
+
+      --count <N>
+          The number of devices the line you saw was printed with
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli contact-devices -h
+exit: 0
+--- stdout ---
+Show the removed devices of a contact that you have not seen, or end that line
+
+Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --account <ACCOUNT>              The account id of the contact, 64 hexadecimal digits, as `receive` prints it
+      --got-it <KIND>                  You saw the line of this kind: end it [possible values: removed]
+      --count <N>                      The number of devices the line you saw was printed with
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help contact-devices
+exit: 0
+--- stdout ---
+Show the removed devices of a contact that you have not seen, or end that line.
+
+Without `--got-it` it prints one line with the number of devices of the account that were removed, and ends nothing. With `--got-it` and `--count` it ends the line of that kind, only when the number is the one the line has now: a removal that came after you read the line does not end with it. Give the number of the line you just read. Contacts no node and sends nothing.
+
+Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --account <ACCOUNT>
+          The account id of the contact, 64 hexadecimal digits, as `receive` prints it
+
+      --got-it <KIND>
+          You saw the line of this kind: end it
+          
+          [possible values: removed]
+
+      --count <N>
+          The number of devices the line you saw was printed with
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli contact-devices --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli contact-devices [OPTIONS] --profile <PROFILE> --account <ACCOUNT>
 
 For more information, try '--help'.
 
@@ -2716,6 +2841,76 @@ exit: 2
 error: the argument '--keep <ROWS>' cannot be used with '--off'
 
 Usage: pigeon-cli history-retention --profile <PROFILE> <--keep <ROWS>|--off>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --account <ACCOUNT>
+
+Usage: pigeon-cli contact-devices --profile <PROFILE> --account <ACCOUNT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p --account a1a1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'a1a1' for '--account <ACCOUNT>': an account id has 64 hexadecimal digits
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --got-it added --count 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'added' for '--got-it <KIND>'
+  [possible values: removed]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --got-it removed
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --count <N>
+
+Usage: pigeon-cli contact-devices --profile <PROFILE> --account <ACCOUNT> --got-it <KIND> --count <N>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --count 1
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --got-it <KIND>
+
+Usage: pigeon-cli contact-devices --profile <PROFILE> --account <ACCOUNT> --count <N> --got-it <KIND>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli contact-devices --profile p --account a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 --got-it removed --count one
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'one' for '--count <N>': invalid digit found in string
 
 For more information, try '--help'.
 

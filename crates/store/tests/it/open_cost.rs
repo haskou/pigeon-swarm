@@ -78,7 +78,9 @@ use pigeon_store::contacts::{
 use pigeon_store::database::{Database, Transaction};
 use pigeon_store::error::{HistoryError, SessionError, StoreError};
 use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS};
-use pigeon_store::message_requests::{self, ArrivedText, RequestHead, keep_text_in, write_head_in};
+use pigeon_store::message_requests::{
+    self, ArrivedText, REQUEST_PAGE_ROWS, RequestHead, keep_text_in, write_head_in,
+};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, enqueue_in, finish_in, keep_pending_in,
     states_of_copies,
@@ -972,23 +974,42 @@ fn time_pages(database: &Database, shapes: &[PageShape], contacts: &[AccountId])
         .collect()
 }
 
-/// Prints what the list of the open requests costs when it reads the contact of each (the list
-/// that a front end asks for) and when it reads the heads alone (what the order of the
-/// conversations needs). Every request of the fill reads back, so the list holds all of them.
-fn print_cost_of_the_request_list(database: &Database) {
-    let started = Instant::now();
-    let open = database
-        .transaction(message_requests::open_accounts_in)
+/// The rows of the largest page of the open requests at position `start`. Every request of the
+/// fill reads back, so none is left out.
+fn rows_of_the_request_page(database: &Database, start: usize) -> usize {
+    let page = database
+        .transaction(|transaction| message_requests::page_in(transaction, start, REQUEST_PAGE_ROWS))
         .unwrap();
-    let heads = started.elapsed();
-    let started = Instant::now();
-    let listing = database.transaction(message_requests::listing_in).unwrap();
-    let listed = started.elapsed();
-    assert_eq!(listing.requests().len(), open.len());
-    assert_eq!(listing.unreadable(), 0);
+    assert_eq!((page.left_out(), page.unreadable()), (0, 0));
+    page.rows().len()
+}
+
+/// Prints what the open requests cost by their heads alone (what the order of the conversations
+/// needs), the largest page of their list, which reads the contacts of that page, and the page at
+/// the last position.
+fn print_cost_of_the_request_list(label: &str, database: &Database) {
+    let open = || {
+        database
+            .transaction(message_requests::open_accounts_in)
+            .unwrap()
+            .len()
+    };
+    let requests = open();
+    let heads = median_of(|_| timed(open).1);
+    let page_at = |start: usize| {
+        let rows = REQUEST_PAGE_ROWS.min(requests - start);
+        median_of(|_| {
+            let (read, elapsed) = timed(|| rows_of_the_request_page(database, start));
+            assert_eq!(read, rows, "every request of the page is listed");
+            elapsed
+        })
+    };
     println!(
-        "{} open requests: by their heads {heads:?}, listed with their contacts {listed:?}",
-        open.len(),
+        "{label}: {requests} open requests: by their heads {heads:?}, a page of {} with their \
+         contacts {:?}, the page at the last position {:?}",
+        REQUEST_PAGE_ROWS.min(requests),
+        page_at(0),
+        page_at(requests.saturating_sub(1)),
     );
 }
 
@@ -1031,7 +1052,7 @@ fn measure(
     let finished: Vec<MessageId> = finished_ids().take(STATE_CALLS).collect();
     let cheap = time_states(&profile.database, &finished);
     let pages = time_pages(&profile.database, &page_shapes(outbox), contacts);
-    print_cost_of_the_request_list(&profile.database);
+    print_cost_of_the_request_list(label, &profile.database);
     let planted = plant_worst_rows(&profile.database, &page);
     let rows = median_of_five(|| time_rows(&profile.database, &planted));
     let (check, enqueue) = outbox.send(&profile.database);
@@ -1693,12 +1714,26 @@ fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
         let without = timed_opens(&mut profile);
         fill_request_texts(&profile.database, REQUEST_CAP, &keys, &texts);
         let with = timed_opens(&mut profile);
+        print_cost_of_the_request_list(shape, &profile.database);
         let delta = millis(with[REOPENS / 2]) - millis(without[REOPENS / 2]);
         println!(
             "request texts, {shape} ({} for each of {REQUEST_CAP} requests): opens without \
              {without:?}; with {with:?}; delta of the medians {delta:.3} ms",
             texts.len()
         );
+        let (deleted, elapsed) = timed(|| {
+            profile
+                .database
+                .transaction(|transaction| {
+                    message_requests::delete_all_in(transaction, &OutboxSettings::default(), NOW)
+                })
+                .unwrap()
+        });
+        assert_eq!(
+            (deleted.removed().len(), deleted.unreadable()),
+            (REQUEST_CAP, 0)
+        );
+        println!("request texts, {shape}: delete of the {REQUEST_CAP} requests {elapsed:?}");
     }
 }
 

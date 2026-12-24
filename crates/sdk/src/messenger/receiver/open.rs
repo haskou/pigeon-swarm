@@ -19,7 +19,8 @@ use super::{
     refusal::{Refusal, of_inbox_error},
 };
 use crate::{
-    error::SdkError,
+    closing::AccountCloses,
+    error::{SdkError, TransportError},
     linking::{InboxOutcome, answer_is_full},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
     profile::{
@@ -181,11 +182,17 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     }
 
     /// Handles every new blob of `served` and keeps what opened for the next
-    /// poll.
+    /// poll. A close of the handle ends it before the next blob, which stays at the node, with the
+    /// error of a read that the close cut: the answer was not looked at whole, so a grant in the
+    /// rest of it may be the one a refused send needs.
     async fn park_all(&mut self, served: Vec<Served>) -> Result<(), SdkError> {
+        let mut point = self.closing.rows();
         for entry in served {
             if self.mailbox_cursor.is_handled(&entry.digest) {
                 continue;
+            }
+            if point.stops().await {
+                return Err(TransportError::request(AccountCloses).into());
             }
             self.route(&entry, BlobSource::Mailbox, Take::Everything)
                 .await?;

@@ -284,6 +284,7 @@ pub(super) mod floor_implied;
 mod fork;
 mod key_set;
 mod notice_bound;
+mod stored_notices;
 
 #[test]
 fn a_contact_written_with_no_revoked_key_loads_with_none() {

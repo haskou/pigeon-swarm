@@ -10,7 +10,7 @@
 
 use super::super::{
     ContactListPageSize, HandleError,
-    contact_list::{Revision, Revisions},
+    contact_list::{Revision, Revisions, cut_page},
 };
 use crate::{identifiers::AccountId, messenger::ToSendKinds};
 
@@ -82,32 +82,28 @@ impl ToSendPage {
     /// [`HandleError::ToSendChanged`] for a cursor that was made at another order of the list, or
     /// by another owner thread.
     pub(in crate::handle) fn of(
-        listed: Vec<(AccountId, ToSendKinds)>,
+        mut listed: Vec<(AccountId, ToSendKinds)>,
         cursor: Option<ToSendCursor>,
         size: ContactListPageSize,
         revisions: &mut Revisions,
     ) -> Result<Self, HandleError> {
-        let revision = revisions.of(listed.iter().map(|(account, _)| *account).collect());
-        let total = listed.len();
-        let start = match cursor {
-            None => 0,
-            // A page gives a cursor only before the end of its order, so a position of this
-            // revision is inside the list; the cut keeps the arithmetic safe without trusting it.
-            Some(cursor) if cursor.revision == revision => cursor.position.min(total),
-            Some(_) => return Err(HandleError::ToSendChanged),
-        };
-        let end = start.saturating_add(size.rows()).min(total);
-        let next = (end < total).then_some(ToSendCursor {
-            revision,
-            position: end,
-        });
+        let cut = cut_page(
+            revisions,
+            listed.iter().map(|(account, _)| *account).collect(),
+            cursor.map(|cursor| (cursor.revision, cursor.position)),
+            size.rows(),
+        )
+        .ok_or(HandleError::ToSendChanged)?;
         let rows = listed
-            .into_iter()
-            .skip(start)
-            .take(end - start)
+            .drain(cut.positions)
             .map(|(account_id, kinds)| ToSendRow { account_id, kinds })
             .collect();
-        Ok(Self { rows, next })
+        Ok(Self {
+            rows,
+            next: cut
+                .next
+                .map(|(revision, position)| ToSendCursor { revision, position }),
+        })
     }
 }
 

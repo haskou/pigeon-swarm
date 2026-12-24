@@ -191,10 +191,15 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         // Another grant is one that the accounts before it do not have either.
         let start = stopped.filter(|(told, _)| *told == run.grant);
         let own = self.account.account_id_crypto()?;
+        let mut point = self.closing.rows();
         for listed in pending.records {
             let account = *listed.account();
             if start.as_ref().is_some_and(|(_, start)| account < *start) {
                 continue;
+            }
+            // A close ends the run between two accounts: the records left wait for the next open.
+            if point.stops().await {
+                break;
             }
             // A contact deleted while a node was asked about another one has no record now.
             let Some(record) = self.profile.pending_fanout(&account)? else {

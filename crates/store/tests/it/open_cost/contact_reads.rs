@@ -81,14 +81,10 @@ fn timed_rows(rows: usize, read: impl Fn() -> usize) -> Duration {
     })
 }
 
-/// The notices about devices of contacts, each read back; the contacts it read.
-fn read_contact_notices(database: &Database) -> usize {
-    let pending = contact_device_notices::pending(database).unwrap();
-    assert_eq!(
-        pending.devices().len(),
-        pending.removed().len() * MAX_REVOKED_KEYS
-    );
-    pending.removed().len()
+/// The removed devices that the line about `account` counts.
+fn removed_of(database: &Database, account: &AccountId) -> usize {
+    let line = contact_device_notices::removed_devices(database, account).unwrap();
+    line.map_or(0, |line| usize::try_from(line.count()).unwrap())
 }
 
 /// The reads of the sweep of revoked keys: the contact of every account that holds a session, its
@@ -139,10 +135,8 @@ pub(super) fn print_contact_reads(
         assert_eq!(listed.skipped, 0);
         listed.accounts.len()
     });
-    let requests_listed = timed_rows(requests, || {
-        let listing = database.transaction(message_requests::listing_in).unwrap();
-        assert_eq!(listing.unreadable(), 0);
-        listing.requests().len()
+    let requests_listed = timed_rows(requests.min(REQUEST_PAGE_ROWS), || {
+        rows_of_the_request_page(database, 0)
     });
     let contact_bytes = timed_rows(contacts, || read_bytes(database, &contact_rows));
     let notice_bytes = timed_rows(contacts, || read_bytes(database, &notice_rows));
@@ -155,7 +149,7 @@ pub(super) fn print_contact_reads(
          sessions; reads of the profile open: layout of the own notices {own_layout:?}, notices of \
          the contacts {notices:?}; before the first receive: sweep of the revoked keys {sweep:?}; \
          calls: accounts of the \
-         accepted contacts {accounts:?}, list of the requests {requests_listed:?}; bytes alone: \
+         accepted contacts {accounts:?}, page of the requests {requests_listed:?}; bytes alone: \
          contact records {contact_bytes:?}, notice records {notice_bytes:?}, session names \
          {name_walk:?} (parsed {held_keys:?}); an empty transaction {empty:?}"
     );
@@ -254,12 +248,17 @@ fn the_fill_reads_back_every_row() {
         assert_eq!(doc.network_ids().len(), MAX_NETWORKS);
         assert_eq!(doc.extras().extensions().len(), MAX_EXTENSIONS);
     }
-    let requests = database.transaction(message_requests::listing_in).unwrap();
-    assert_eq!((requests.requests().len(), requests.unreadable()), (2, 0));
+    assert_eq!(rows_of_the_request_page(database, 0), 2);
     let accepted = correspondents::accepted_account_ids(database).unwrap();
     assert_eq!((accepted.accounts.len(), accepted.skipped), (3, 0));
     assert_eq!(rows_of_the_first_page(database), 3);
-    assert_eq!(read_contact_notices(database), 5);
+    for account in contacts::stored_account_ids(database).unwrap() {
+        assert_eq!(
+            removed_of(database, &account.unwrap()),
+            MAX_REVOKED_KEYS + 1,
+            "each revoked key and the one that no notice names"
+        );
+    }
     assert_eq!(read_as_the_sweep(database), 5);
 }
 

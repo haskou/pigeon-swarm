@@ -34,6 +34,7 @@ impl Profile {
             Ok(())
         })?;
         self.forget_deleted(std::slice::from_ref(account));
+        self.name_changes.tell(account);
         Ok(())
     }
 }

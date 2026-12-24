@@ -66,7 +66,7 @@ fn is_the_refusal(result: &Result<(), HandleError>) -> bool {
 }
 
 /// How many requests wait and how many contacts are listed.
-async fn requests_and_contacts(handle: &Handle) -> (usize, usize) {
+pub(super) async fn requests_and_contacts(handle: &Handle) -> (usize, usize) {
     let requests = within(handle.message_requests(None, MessageRequestPageSize::new(10).unwrap()))
         .await
         .unwrap();
@@ -77,7 +77,7 @@ async fn requests_and_contacts(handle: &Handle) -> (usize, usize) {
 }
 
 /// The number `digits` with its last digit changed.
-fn wrong(digits: &str) -> TypedSafetyNumber {
+pub(super) fn wrong(digits: &str) -> TypedSafetyNumber {
     let (head, last) = digits.split_at(digits.len() - 1);
     let last = if last == "0" { '1' } else { '0' };
     TypedSafetyNumber::new(&format!("{head}{last}")).unwrap()

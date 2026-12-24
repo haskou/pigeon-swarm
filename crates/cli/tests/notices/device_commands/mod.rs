@@ -26,6 +26,7 @@
 mod counterexamples;
 mod kept;
 mod listing;
+mod other_node;
 mod refusals;
 mod revoke_flow;
 mod trace_logging;
@@ -317,11 +318,16 @@ async fn directory_of(
     )
 }
 
-/// The `DeviceList` the node serves now, verified under the account's keys.
+/// The `DeviceList` the node of the account serves now, verified under the account's keys.
 fn served_list(fixture: &Fixture) -> VerifiedDeviceList {
+    served_list_at(&fixture.address, fixture)
+}
+
+/// As [`served_list`], of the node at `address`.
+fn served_list_at(address: &str, fixture: &Fixture) -> VerifiedDeviceList {
     let keys = holder(fixture);
     runtime().block_on(async {
-        let bytes = directory_of(&fixture.address)
+        let bytes = directory_of(address)
             .await
             .fetch_device_list(*keys.account_id().as_bytes())
             .await

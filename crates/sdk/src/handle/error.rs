@@ -6,7 +6,7 @@ use pigeon_core::full_handle::FullHandleError;
 use pigeon_crypto::handle::name::HandleNameError;
 
 use crate::{
-    AnswerError,
+    AnswerError, ContactDeviceChangeError,
     error::{DeleteRequestError, SdkError, TrustError},
     linking::{LinkingError, SendError, StepFourError},
     profile::{
@@ -154,6 +154,11 @@ pub enum HandleError {
     /// [`HandleError::Sdk`], not this.
     #[error(transparent)]
     OwnDeviceAnswer(#[from] AnswerError),
+    /// The acknowledgement of a line about the devices of a contact was refused: another handle
+    /// listed it. Nothing was read or written; list the lines again. A record that does not read
+    /// or a store that fails is [`HandleError::Sdk`], not this.
+    #[error(transparent)]
+    ContactDeviceChange(#[from] ContactDeviceChangeError),
     /// The setting that refuses the first messages of strangers does not read back. Until it is
     /// set again it counts as on: this device drops those messages.
     #[error("the setting that refuses strangers is damaged and counts as on until it is set")]

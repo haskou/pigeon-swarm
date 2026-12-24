@@ -203,9 +203,9 @@ async fn the_contact_refuses_a_message_labelled_with_the_revoked_key() {
 async fn the_contact_holds_one_contact_device_notice_for_the_revoked_key() {
     let mut scene = Scene::start(Devices::Two).await;
     assert_eq!(
-        scene.contact_device_notices().await,
+        scene.removed_devices_shown().await,
         0,
-        "control: no notice before the revocation"
+        "control: nothing is shown before the revocation"
     );
     scene.revoke_the_second_device().await;
     scene.contact_fetches_the_device_list().await;
@@ -219,9 +219,9 @@ async fn the_contact_holds_one_contact_device_notice_for_the_revoked_key() {
         );
     }
     assert_eq!(
-        scene.contact_device_notices().await,
+        scene.removed_devices_shown().await,
         1,
-        "one pending contact-device notice, not one per refused message"
+        "one removed device, not one per refused message"
     );
 }
 

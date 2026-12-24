@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where the sibling step sits in the run (spec section 4.5.7, "The account's
 //! own remaining devices", Q13; row W9 of section 3.2.1): after version + 1 was
-//! accepted and after the grant-only messages of the correspondents are queued,
-//! once per round, and the completion of the round does not wait for it. What
+//! accepted and after the grant-only messages of the correspondents had their
+//! turn, once per round, and the round completes right after it, whatever it
+//! reached. What
 //! the step does for one sibling is out of scope here; these tests read only the
 //! order of what the nodes and the queue saw, and mark the step by its first
 //! request that names the own account (an own-list fetch or an intro send).

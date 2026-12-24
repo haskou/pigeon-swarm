@@ -51,6 +51,7 @@ pub mod database;
 pub mod device_state;
 pub mod error;
 pub mod grant_fanout;
+pub mod heard_from;
 pub mod history;
 pub mod kept_nodes;
 pub mod key_files;

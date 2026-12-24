@@ -8,7 +8,9 @@
 //! an open that hands out nothing, whether the node answered the reads or not, then every
 //! [`pigeon_core::history::retention::PRUNE_PERIOD`], and at once when the user turns retention on
 //! or lowers the count. It never fails its caller: a store that fails ends the run for that
-//! conversation and the next run tries again. Nothing it logs names an account, a row or a text.
+//! conversation and the next run tries again. A close of the handle ends the run before its next
+//! chunk, and the first run of the next open does the rest. Nothing it logs names an account, a row
+//! or a text.
 //! The match on a chunk's step lists every variant (`wildcard_enum_match_arm` is denied on the
 //! function).
 
@@ -26,6 +28,7 @@ use pigeon_store::{
 };
 
 use crate::{
+    closing::Closing,
     error::SdkError,
     profile::{Profile, wall_clock::unix_seconds},
 };
@@ -81,7 +84,7 @@ impl Profile {
     /// [`SdkError::Store`] for the store errors of the write of the setting; nothing changes
     /// then.
     pub fn set_history_retention(&self, setting: Option<RetentionSetting>) -> Result<(), SdkError> {
-        Ok(self.write_history_retention(setting)?)
+        Ok(self.write_history_retention(setting, &Closing::never())?)
     }
 
     /// [`Profile::history_retention`] with the store error as it is.
@@ -93,31 +96,34 @@ impl Profile {
         history::retention(&self.database)
     }
 
-    /// [`Profile::set_history_retention`] with the store error as it is.
+    /// [`Profile::set_history_retention`] with the store error as it is, for a handle whose close
+    /// `closing` tells: it ends the run, and the setting stays stored.
     ///
     /// # Errors
     /// The store errors of the write of the setting; nothing changes then.
     pub(crate) fn write_history_retention(
         &self,
         setting: Option<RetentionSetting>,
+        closing: &Closing,
     ) -> Result<(), StoreError> {
         let old = self.read_history_retention().unwrap_or(None);
         self.transact_with::<_, StoreError>(|transaction| {
             history::set_retention(transaction, setting)
         })?;
         if needs_run_now(old, setting) {
-            self.run_history_prune();
+            self.run_history_prune(closing);
         }
         Ok(())
     }
 
-    /// Runs the prune when the schedule of this open says one is due. Never fails the caller.
-    pub(crate) fn prune_history_when_due(&self) {
+    /// Runs the prune when the schedule of this open says one is due, until it ends or `closing`
+    /// is requested. Never fails the caller.
+    pub(crate) fn prune_history_until(&self, closing: &Closing) {
         let Ok(now) = unix_seconds(self.wall_clock.as_ref()) else {
             return;
         };
         if self.history_retention_schedule.due(now) {
-            self.run_history_prune();
+            self.run_history_prune(closing);
         }
     }
 
@@ -125,7 +131,7 @@ impl Profile {
     /// the time of the run. With retention off, or its record malformed, nothing is read of the
     /// contacts. A clock that gives no time runs nothing: whether a copy may still be sealed again
     /// cannot be said, and the next run with a time prunes.
-    fn run_history_prune(&self) {
+    fn run_history_prune(&self, closing: &Closing) {
         let Ok(now) = unix_seconds(self.wall_clock.as_ref()) else {
             return;
         };
@@ -144,17 +150,22 @@ impl Profile {
             }
         };
         for account in accounts.iter().flatten() {
-            self.prune_conversation(account, now);
+            self.prune_conversation(account, now, closing);
         }
     }
 
     /// One transaction per chunk of the conversation with `account`, until a chunk deletes
-    /// nothing. `now` is the time of the run in unix seconds. A store that fails ends the walk of
-    /// this conversation.
+    /// nothing or the handle closes. `now` is the time of the run in unix seconds. A store that
+    /// fails ends the walk of this conversation.
     #[deny(clippy::wildcard_enum_match_arm)] // step enum: list every variant, no `_`
-    fn prune_conversation(&self, account: &pigeon_crypto::account::AccountId, now: u64) {
+    fn prune_conversation(
+        &self,
+        account: &pigeon_crypto::account::AccountId,
+        now: u64,
+        closing: &Closing,
+    ) {
         let mut run = PruneRun::new(self.outbox_settings(), now);
-        loop {
+        while !closing.is_requested() {
             let step = self.transact_with::<_, StoreError>(|transaction| {
                 history::prune_chunk_in(transaction, account, &mut run)
             });
@@ -175,6 +186,11 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
+    /// The prune of a profile that no handle closes, when one is due.
+    pub(crate) fn prune_history_when_due(&self) {
+        self.prune_history_until(&Closing::never());
+    }
+
     /// When the prune last ran in this open (unix seconds), with retention on or off.
     pub(crate) fn history_prune_time_for_a_test(&self) -> Option<u64> {
         *self.history_retention_schedule.state()

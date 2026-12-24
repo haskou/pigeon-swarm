@@ -21,7 +21,9 @@ use crate::hex::{self, HexError};
 mod credentials;
 use credentials::{change_password, forget_key_store_attempts, unlock};
 mod devices;
-use devices::{devices, publish_device_list, resend_first_publication, revoke_device};
+use devices::{
+    contact_devices, devices, publish_device_list, resend_first_publication, revoke_device,
+};
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod linking;
@@ -63,6 +65,9 @@ pub(super) mod id {
     pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
     pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";
     pub(in super::super) const DEVICE: &str = "device";
+    pub(in super::super) const ACCOUNT: &str = "account";
+    pub(in super::super) const GOT_IT: &str = "got_it";
+    pub(in super::super) const COUNT: &str = "count";
     pub(in super::super) const KEEP: &str = "keep";
     pub(in super::super) const OFF: &str = "off";
     pub(in super::super) const ADDRESS: &str = "address";
@@ -74,6 +79,8 @@ pub(super) mod id {
 pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
+/// The kind `removed` of `--got-it`.
+pub const GOT_IT_REMOVED: &str = "removed";
 
 /// The whole program: `pigeon-cli` and its commands.
 pub(super) fn cli() -> Command {
@@ -109,6 +116,7 @@ pub(super) fn cli() -> Command {
         .subcommand(delete_history())
         .subcommand(history_retention())
         .subcommand(devices())
+        .subcommand(contact_devices())
         .subcommand(revoke_device())
         .subcommand(publish_device_list())
         .subcommand(link_device())

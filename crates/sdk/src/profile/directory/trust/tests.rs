@@ -547,6 +547,26 @@ fn a_card_of_an_account_the_profile_does_not_hold_finds_nothing_and_writes_nothi
 }
 
 #[test]
+fn a_claim_of_a_held_account_gives_that_account_and_an_unknown_claim_gives_none() {
+    let scene = Scene::new();
+    scene.contact(ALICE_SEED);
+    let bob = scene.contact(BOB_SEED);
+    let stranger = Peer::new(CAROL_SEED);
+    let claimed = |peer: &Peer| {
+        scene
+            .profile
+            .held_account_of_claim(peer.account_id().as_bytes())
+            .unwrap()
+    };
+
+    assert_eq!(
+        claimed(&bob),
+        Some(SdkAccountId::from_crypto(bob.account_id()))
+    );
+    assert_eq!(claimed(&stranger), None);
+}
+
+#[test]
 fn the_sdk_names_of_the_contact_entries_read_and_write_what_the_lower_ones_do() {
     let scene = Scene::new();
     let alice = scene.contact(ALICE_SEED);

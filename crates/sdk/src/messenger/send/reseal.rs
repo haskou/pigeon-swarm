@@ -65,8 +65,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// is never sent to a new holder of its device id. A copy that `mailboxes` does not prove
     /// unanswered stays and is counted. Reads the profile only, and each row of the conversation
     /// once, however many devices hold a copy of its text. Returns the copies that are due for a
-    /// new seal.
-    pub(super) fn settle_awaiting(
+    /// new seal; a close of the handle ends it before the next due copy, which stays as it is.
+    pub(super) async fn settle_awaiting(
         &self,
         peer: &AccountId,
         holders: &[RemoteDevice],
@@ -89,10 +89,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // What the row of each history index said, for the other copies of the same text; never
         // the text.
         let mut rows = BTreeMap::new();
+        let mut point = self.closing.rows();
         for (device, address) in holders.iter().zip(&addresses) {
             for record in self.profile.awaiting_copies(address)? {
                 if !settings.is_reseal_due(record.sent_at(), now) {
                     continue;
+                }
+                if point.stops().await {
+                    return Ok(due);
                 }
                 let history_index = record.attempt().history_index();
                 let history = match rows.entry(history_index) {
@@ -206,7 +210,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// behind older ones with the rest of the queue of the device.
     ///
     /// Returns whether a new seal failed before its commit and the address waits now: the flush of
-    /// the address that follows would clear that wait, so the caller skips it.
+    /// the address that follows would clear that wait, so the caller skips it. So does a close of
+    /// the handle, which ends the pass before the next copy: the copies left stay awaiting.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
@@ -227,7 +232,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
         let mut waits = false;
+        let mut point = self.closing.rows();
         for copy in due.iter().filter(|copy| copy.address == address) {
+            if point.stops().await {
+                return Ok(true);
+            }
             // A holder the fetched list changed, or a revoked key, ended the copy meanwhile.
             let state = self.profile.queue_state(&address, &copy.id)?;
             if state != Some(CoreState::AwaitingAck(Round::First)) {
@@ -317,3 +326,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(waits)
     }
 }
+
+#[cfg(test)]
+mod tests;

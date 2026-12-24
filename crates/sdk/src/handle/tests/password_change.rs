@@ -11,6 +11,7 @@ use std::{
 use pigeon_platform::{clock::SystemClock, keystore::Availability};
 
 use super::{
+    closing::is_a_lost_node,
     fixture::{Home, PASSWORD, network, roles, runtime, start, until, within},
     link_scene::{LinkScene, is_gate_refusal},
     net::{Net, Script},
@@ -306,11 +307,10 @@ async fn a_change_that_a_close_overtakes_is_closed_and_changes_nothing() {
         until(|| Script::count(&script.own_connects) == 1).await;
         let change = handle.change_password(current(), new(NEW));
 
-        let closing = handle.close();
+        handle.close().await.unwrap();
         script.connect_gate.open();
-        closing.await.unwrap();
 
-        assert!(running.await.is_ok());
+        assert!(is_a_lost_node(&running.await));
         assert!(matches!(change.await, Err(HandleError::Closed)));
         assert_eq!(key_file(&home), before);
     })

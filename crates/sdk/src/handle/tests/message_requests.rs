@@ -7,6 +7,9 @@
 //! no call may reach. How a first message becomes a request is in
 //! `profile/sessions/first_message/tests/sessions/message_requests`.
 
+mod cost;
+mod pages;
+
 use pigeon_crypto::mothers;
 use pigeon_store::contacts::SignedRecord;
 
@@ -334,11 +337,11 @@ async fn a_cursor_of_another_handle_is_refused() {
 }
 
 #[test]
-fn a_page_size_is_one_to_sixty_four_requests() {
-    assert_eq!(MAX_MESSAGE_REQUEST_PAGE_SIZE, 64);
+fn a_page_size_is_one_to_sixteen_requests() {
+    assert_eq!(MAX_MESSAGE_REQUEST_PAGE_SIZE, 16);
     assert_eq!(MessageRequestPageSize::new(1).unwrap().rows(), 1);
-    assert_eq!(MessageRequestPageSize::new(64).unwrap().rows(), 64);
-    for rows in [0, 65, usize::MAX] {
+    assert_eq!(MessageRequestPageSize::new(16).unwrap().rows(), 16);
+    for rows in [0, 17, usize::MAX] {
         assert_eq!(
             MessageRequestPageSize::new(rows),
             Err(MessageRequestPageSizeError::OutOfRange),
@@ -360,7 +363,10 @@ async fn a_request_whose_trust_record_is_malformed_is_counted_and_not_listed() {
         let page = handle.message_requests(None, size(10)).await.unwrap();
 
         assert_eq!(page.rows().len(), 1);
-        assert_eq!((page.total(), page.unreadable()), (1, 1));
+        assert_eq!(
+            (page.total(), page.left_out(), page.unreadable()),
+            (2, 1, 0)
+        );
     })
     .await;
 }
@@ -404,7 +410,10 @@ async fn a_request_whose_record_does_not_read_back_is_counted_and_not_listed() {
         let page = handle.message_requests(None, size(10)).await.unwrap();
 
         assert_eq!(page.rows().len(), 1);
-        assert_eq!((page.total(), page.unreadable()), (1, 1));
+        assert_eq!(
+            (page.total(), page.left_out(), page.unreadable()),
+            (2, 1, 0)
+        );
         let skipped = handle.delete_all_message_requests().await.unwrap();
         assert_eq!((skipped.deleted(), skipped.unreadable()), (1, 1));
         let account = of(&damaged.unwrap());

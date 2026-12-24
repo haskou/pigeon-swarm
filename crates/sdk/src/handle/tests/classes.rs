@@ -10,17 +10,18 @@ use pigeon_core::history::retention::RetentionSetting;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    DeliveryState, InboxOutcome, MessageId, MessageRequestText, MessageRequestTexts, NoticeAnswer,
-    ResendReport,
+    ContactDeviceChange, DeliveryState, InboxOutcome, MessageId, MessageRequestText,
+    MessageRequestTexts, NameKey, NoticeAnswer, ResendReport,
     error::SdkError,
     handle::{
-        ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
-        ConversationListCursor, ConversationListPageSize, ConversationPage, ConversationRow,
-        DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
-        LinkingCodeText, LocalContactName, MessagePlace, MessageRequestCursor, MessageRequestPage,
-        MessageRequestPageSize, MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange,
-        OwnDeviceChangeId, PaperSeedCheck, PreviewLength, ToSendPage, ToSendRow, TypedSafetyNumber,
-        TypedSafetyNumberError, TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
+        ContactListCursor, ContactListPage, ContactListPageSize, ContactNames, ContactRow,
+        ContactTrustState, ConversationListCursor, ConversationListPageSize, ConversationPage,
+        ConversationRow, DeletedMessageRequests, GatePassword, HandleError, HistoryMessage,
+        HistoryPage, LinkingCodeText, LocalContactName, MessagePlace, MessageRequestCursor,
+        MessageRequestPage, MessageRequestPageSize, MessageRequestRow, NewPassword, OutgoingText,
+        OwnDeviceChange, OwnDeviceChangeId, PaperSeedCheck, PreviewLength, ToSendPage, ToSendRow,
+        TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
     profile::HistoryUsage,
@@ -205,6 +206,20 @@ fn a_contact_list_page_and_a_contact_row_are_not_debug_display_clone_or_serde() 
 }
 
 #[test]
+fn the_names_of_all_contacts_and_the_key_of_a_name_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(ContactNames: Debug));
+    assert!(!implements!(ContactNames: Display));
+    assert!(!implements!(ContactNames: Clone));
+    assert!(!implements!(ContactNames: Serialize));
+    assert!(!implements!(ContactNames: DeserializeOwned));
+    assert!(!implements!(NameKey: Debug));
+    assert!(!implements!(NameKey: Display));
+    assert!(!implements!(NameKey: Clone));
+    assert!(!implements!(NameKey: Serialize));
+    assert!(!implements!(NameKey: DeserializeOwned));
+}
+
+#[test]
 fn a_message_request_page_and_row_are_not_debug_display_clone_or_serde() {
     assert!(!implements!(MessageRequestPage: Debug));
     assert!(!implements!(MessageRequestPage: Display));
@@ -308,6 +323,17 @@ fn the_cursor_the_page_size_and_the_preview_length_of_the_conversations_are_publ
     assert!(!implements!(ConversationListPageSize: Serialize));
     assert!(implements!(PreviewLength: Debug));
     assert!(!implements!(PreviewLength: Serialize));
+}
+
+#[test]
+fn the_line_about_the_devices_of_a_contact_is_public_data_that_is_never_copied() {
+    assert!(implements!(ContactDeviceChange: Debug));
+    assert!(!implements!(ContactDeviceChange: Serialize));
+    assert!(!implements!(ContactDeviceChange: DeserializeOwned));
+    assert!(
+        !implements!(ContactDeviceChange: Clone),
+        "one list gives one acknowledgement"
+    );
 }
 
 #[test]

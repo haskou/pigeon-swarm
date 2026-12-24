@@ -77,7 +77,7 @@ async fn page_of(
         )
         .await
         .map_err(|error| list_fault(&error))?;
-    let next = page.next_cursor();
+    let (next, left_out) = (page.next_cursor(), page.left_out());
     let mut rows = Vec::new();
     for row in page.into_rows() {
         rows.push(row_of(shared, handle, row).await?);
@@ -85,6 +85,7 @@ async fn page_of(
     Ok(Pages {
         rows,
         unreadable: 0,
+        left_out,
         next,
     })
 }

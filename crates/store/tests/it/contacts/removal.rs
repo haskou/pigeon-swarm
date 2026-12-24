@@ -21,7 +21,7 @@ use pigeon_store::error::{ContactError, StoreError};
 use pigeon_store::outbox::{
     QueuedCopy, Route, delivery_state, drop_for_deleted_contact_in, enqueue_in, finish_in,
 };
-use pigeon_store::{correspondents, grant_fanout, history, public_profiles};
+use pigeon_store::{correspondents, grant_fanout, heard_from, history, public_profiles};
 
 use super::support::{
     ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name, revoked_key, signed,
@@ -32,12 +32,13 @@ use crate::shared::plant_contact_row;
 const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 13] = [
+const FAMILIES: [&str; 14] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
+    "heard-from.v1.",
     "trust.v1.",
     "kept-nodes.v1.",
     "grant.v1.",
@@ -79,8 +80,9 @@ struct Planted {
 }
 
 /// Plants a row of every family for the account of `seed`: the contact (with a revoked key),
-/// notices, a profile, a correspondent, a trust record, kept nodes, a grant, a fan-out record, a
-/// conversation and, per device, one queued control copy and one text a node took.
+/// notices, a profile, a correspondent, the mark that it wrote, a trust record, kept nodes, a
+/// grant, a fan-out record, a conversation and, per device, one queued control copy and one text
+/// a node took.
 fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
     let database = &profile.database;
     let settings = OutboxSettings::default();
@@ -130,6 +132,7 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         .unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
     correspondents::add_for_a_test(database, &account).unwrap();
+    heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
     database
         .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
         .unwrap();

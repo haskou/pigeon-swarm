@@ -95,6 +95,7 @@ fn an_eviction_removes_every_family_of_the_victim_and_the_seen_rows_its_list_nam
     let not_planted = [
         "session.v1.",
         "correspondent.v1.",
+        "heard-from.v1.",
         "outbox.s.v1.",
         "outbox.t.v1.",
     ];

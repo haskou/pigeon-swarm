@@ -18,11 +18,11 @@
 //! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits the transaction
 //! whole (the contact, the spent prekey, the base key and the session are stored) and is
 //! reported in [`Committed`]; nothing is shown or recorded for it. The one exception is the first
-//! sight of a message request: a text already shown, or whose time is refused, rolls the whole
-//! commit back and builds no request (`store/requests.rs`, ADR 0021 section 2.7). A new text of an
-//! account that is no correspondent is kept with its request here (`store/request_text.rs`). A
-//! stored record
-//! that does not read back rolls the transaction back. A message of a sibling records no id.
+//! sight of a message request: a text already shown, a text whose time is refused, or a message
+//! with no text, rolls the whole commit back and builds no request (`store/requests.rs`, ADR 0021
+//! section 2.7). A new text of an account that is no correspondent is kept with its request here
+//! (`store/request_text.rs`). A stored record that does not read back rolls the transaction back.
+//! A message of a sibling records no id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_core::time::seconds_of;
@@ -127,8 +127,8 @@ pub(super) struct Committed {
     /// What the seen ids of the sender say of the id and the sender time of its
     /// text.
     pub(super) verdict: SeenVerdict,
-    /// Whether the message made a message request or brought a new text to one: its text, if it
-    /// has one, was kept with the request or was over its bound, and is not handed out.
+    /// Whether the message brought a new text to a message request, which it may have made: the
+    /// text was kept with the request or was over its bound, and is not handed out.
     pub(super) request: bool,
 }
 
@@ -262,17 +262,14 @@ impl ProfileInbox<'_> {
                 _ => SeenVerdict::Unseen,
             };
             if let Some(standing) = standing {
-                refuse_replayed_request(standing, &verdict)?;
+                refuse_replayed_request(standing, outcome.message_id().is_some(), &verdict)?;
             }
             let request = match (scope.contact_sender(), standing, now_ms) {
                 (
                     Some(sender),
-                    Some(standing @ (RequestStanding::New | RequestStanding::Open)),
+                    Some(RequestStanding::New | RequestStanding::Open),
                     Some(now_ms),
-                ) => {
-                    let text = keep_request_text_in(writes, sender, &outcome, &verdict, now_ms)?;
-                    text || standing == RequestStanding::New
-                }
+                ) => keep_request_text_in(writes, sender, &outcome, &verdict, now_ms)?,
                 _ => false,
             };
             committed = Some(Committed {

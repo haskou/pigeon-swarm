@@ -43,8 +43,9 @@ use zeroize::Zeroizing;
 
 use crate::{
     args::{
-        AcceptInvitationArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs,
-        PublishDeviceListArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
+        AcceptInvitationArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, DevicesArgs,
+        ProfileArgs, PublishDeviceListArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs,
+        UnlockArgs,
     },
     input::Input,
     profile::Needs,
@@ -185,13 +186,10 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::HistoryRetention(args) => local_command(&args.profile, |profile| {
             commands::history_retention(args, profile, &mut std::io::stdout().lock())
         }),
-        Command::Devices(args) => {
-            let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
-            let (profile, mut notices) =
-                open_for_devices(&args.profile, &mut stdin, Needs::ProfileOnly)?;
-            notices.report();
-            Ok(commands::list_devices(&profile)?)
-        }
+        Command::Devices(args) => list_devices(args),
+        Command::ContactDevices(args) => local_command(&args.profile, |profile| {
+            commands::contact_devices(args, profile, &mut std::io::stdout().lock())
+        }),
         Command::RevokeDevice(args) => revoke_device(args),
         Command::PublishDeviceList(args) => publish_device_list(args),
         Command::LinkDevice(args) => Ok(commands::link_device(args)?),
@@ -251,6 +249,14 @@ fn open_for_devices(
     let profile = profile::unlock_profile(args, &mut input, needs)?;
     let notices = profile::notice_reporter(&profile)?;
     Ok((profile, notices))
+}
+
+/// `devices`: the profile opens with its password line, then the rows are printed.
+fn list_devices(args: &DevicesArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin, Needs::ProfileOnly)?;
+    notices.report();
+    Ok(commands::list_devices(&profile)?)
 }
 
 /// `revoke-device` (flow F07): the profile opens with its password line, then

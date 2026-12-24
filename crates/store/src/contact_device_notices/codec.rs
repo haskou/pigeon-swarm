@@ -139,6 +139,22 @@ impl RawNotices {
         Ok(Self { devices, aggregate })
     }
 
+    /// The keys of the notices that name a device, each with its time, and the aggregate, with no
+    /// key checked: for a read that gives no key to its caller.
+    pub(super) fn into_unchecked(
+        self,
+    ) -> (
+        Vec<([u8; DEVICE_AUTH_PUBLIC_KEY_BYTES], u64)>,
+        Option<Aggregate>,
+    ) {
+        let devices = self
+            .devices
+            .into_iter()
+            .map(|raw| (raw.key, raw.raised_at_unix_seconds))
+            .collect();
+        (devices, self.aggregate)
+    }
+
     /// The second step of a read: the notices, each key checked for canonical
     /// form once (the layout holds no key twice). The first that fails refuses
     /// the record.

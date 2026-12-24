@@ -732,6 +732,9 @@ allow = [
     # The password normalizer. Before this pin moves, read the residues again (ADR 0002 section 2.10, R1) and pass
     # the vectors of section 2.9.
     { name = "unicode-normalization", version = "=0.1.25" },
+    { name = "unicode-script", version = "=0.5.9" },
+    # The look-alike table of the shown names (`pigeon-sdk`, module `name_key`).
+    { name = "unicode-security", version = "=0.1.3" },
     { name = "unicode-segmentation", version = "=1.13.3" },
     { name = "unicode-xid", version = "=0.2.6" },
     { name = "universal-hash", version = "=0.6.1" },

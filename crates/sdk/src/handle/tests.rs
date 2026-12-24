@@ -6,10 +6,15 @@
 //! `Handle::send` with `Messenger::send` on the same state (`recheck.rs`).
 
 mod care;
+mod changed_lookup;
 mod changed_request;
 mod classes;
+mod closing;
 mod confirmed_start;
+mod contact_device_notices;
+mod contact_facts;
 mod contact_list;
+mod contact_names;
 mod contacts;
 mod conversations;
 mod deletion;

@@ -40,8 +40,9 @@ const NODE_ADDRESS: &str =
 /// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
 /// `node-id`, which takes one `name:port` and no flag, `accept-invitation`, whose invitation is
 /// a path or `-` and never text, and `resend-first-publication`, which takes the profile and at
-/// most another address of the node, and no seed, device or password argument.
-const COMMANDS: [&str; 17] = [
+/// most another address of the node, and no seed, device or password argument, and
+/// `contact-devices`, which takes an account, a kind and a number.
+const COMMANDS: [&str; 18] = [
     "send",
     "resend",
     "receive",
@@ -51,6 +52,7 @@ const COMMANDS: [&str; 17] = [
     "verify",
     "reconfirm",
     "devices",
+    "contact-devices",
     "revoke-device",
     "publish-device-list",
     "forget-key-store-attempts",
@@ -60,6 +62,9 @@ const COMMANDS: [&str; 17] = [
     "accept-invitation",
     "resend-first-publication",
 ];
+
+/// An account id, as `receive` prints it.
+const ACCOUNT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
 /// A safety number in the grouped form, as a user would paste it.
 const NUMBER: &str = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
@@ -482,6 +487,24 @@ fn history_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `contact-devices`: no account, an account of another length, a kind with no
+/// line, and one of `--got-it` and `--count` without the other.
+fn contact_devices_refusals() -> Vec<Vec<&'static str>> {
+    let with = |more: &[&'static str]| {
+        let mut args = vec!["contact-devices", "--profile", "p", "--account", ACCOUNT];
+        args.extend(more);
+        args
+    };
+    vec![
+        vec!["contact-devices", "--profile", "p"],
+        vec!["contact-devices", "--profile", "p", "--account", "a1a1"],
+        with(&["--got-it", "added", "--count", "1"]),
+        with(&["--got-it", "removed"]),
+        with(&["--count", "1"]),
+        with(&["--got-it", "removed", "--count", "one"]),
+    ]
+}
+
 /// The refusals of `node-id`: the grammar of the typed address, a second address and the flags
 /// that other commands take.
 fn node_id_refusals() -> Vec<Vec<&'static str>> {
@@ -549,6 +572,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(publish_device_list_refusals());
     cases.extend(forget_key_store_attempts_refusals());
     cases.extend(history_refusals());
+    cases.extend(contact_devices_refusals());
     cases.extend(node_id_refusals());
     cases.extend(resend_first_publication_refusals());
     cases

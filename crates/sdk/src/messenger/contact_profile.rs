@@ -197,13 +197,25 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let Some(held) = self.profile.held_contact_profile(account)? else {
             return Ok(None);
         };
-        let verified = verify_held_profile(held.bytes(), contact.identity_doc_crypto().keys())
-            .map_err(reading_error)?;
-        if verified.version() != held.version() {
-            return Err(StoreError::Contact(ContactError::ContactProfileMalformed).into());
-        }
-        Ok(Some(verified))
+        verified_again(&held, contact.identity_doc_crypto().keys()).map(Some)
     }
+}
+
+/// The profile `held` for a contact, verified again with the `keys` its contact record pins: the
+/// one body every read of a held profile goes through.
+///
+/// # Errors
+/// [`SdkError::PeerRecord`] when the held bytes no longer verify; [`SdkError::Store`] when the
+/// held row states another version than its record.
+pub(super) fn verified_again(
+    held: &SignedRecord,
+    keys: &AccountKeys,
+) -> Result<VerifiedProfile, SdkError> {
+    let verified = verify_held_profile(held.bytes(), keys).map_err(reading_error)?;
+    if verified.version() != held.version() {
+        return Err(StoreError::Contact(ContactError::ContactProfileMalformed).into());
+    }
+    Ok(verified)
 }
 
 #[cfg(test)]

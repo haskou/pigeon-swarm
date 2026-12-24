@@ -215,8 +215,12 @@ sha2 = { version = "0.11.1", features = ["zeroize"] }
 # ADR 0001 section 2.7 rules 4 and 9: `ConstantTimeEq` for the seed confirmation
 # (section 2.5), never `==` on secret bytes.
 subtle = "2.6.1"
-# ADR 0002 section 2.1: NFKC of the local password (Unicode 17.0.0), exact pin.
+# ADR 0002 section 2.1: NFKC of the local password (Unicode 17.0.0), exact pin. Also the first step
+# of the fold of a shown name (`pigeon-sdk`, module `name_key`).
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
+# The skeleton of Unicode UTS #39 (Unicode 18.0.0 tables), for the shown names that look equal
+# (`pigeon-sdk`, module `name_key`). Exact pin: another table gives other keys.
+unicode-security = { version = "=0.1.3", default-features = false }
 
 [workspace.lints.rust]
 # Only the unsafe leaves `pigeon-win32` and `pigeon-macos` lower it, each with a lints table of its

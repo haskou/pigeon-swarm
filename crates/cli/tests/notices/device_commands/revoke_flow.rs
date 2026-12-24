@@ -216,7 +216,10 @@ fn the_question_is_the_agreed_text_and_promises_nothing_a_revocation_cannot_keep
          holds the recovery seed can come back with a new key: then follow SE-01 (seed exposure: \
          make a new account).\n\
          Revoking does not stop that device at once: a contact that has not seen the new device \
-         list yet still accepts its messages, and messages accepted before stay.\n\
+         list yet still accepts its messages, and messages accepted before stay. \
+         The new device list goes only to the node of this command. Another node that served this \
+         account before can still show the device until nodes copy lists between each other; to \
+         update it now, run publish-device-list with the address of that node.\n\
          {QUESTION_START} {b_id}:"
     );
 

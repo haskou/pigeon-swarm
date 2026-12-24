@@ -5,7 +5,7 @@
 use multiaddr::Multiaddr;
 
 use super::*;
-use crate::test_network::fixed_peer_id;
+use crate::test_network::{fixed_peer_id, host_length_of_the_longest_address};
 
 mod text;
 
@@ -228,18 +228,15 @@ fn refusal_text_never_holds_the_input() {
     }
 }
 
-/// The largest card: four addresses of 255 bytes.
-fn largest_card() -> ContactCard {
+/// The card of four nodes whose addresses are 255 bytes each, the largest a card can be.
+fn card_of_the_longest_addresses() -> ContactCard {
     let mut addresses = Vec::new();
     for index in 0..4_u8 {
-        let tail = format!("/p2p/{}", fixed_peer_id(index));
-        // The dns name is the one free length: take the one that makes the
-        // binary address exactly 255 bytes (the length prefix of the name is a
-        // varint, so the binary size does not grow by one per character).
-        let text = (1_usize..250)
-            .map(|length| format!("/dns/{}{index}/tcp/4001{tail}", "a".repeat(length)))
-            .find(|text| binary(text).len() == MAX_ADDRESS_BYTES)
-            .expect("a name length that makes a 255-byte address");
+        let id = fixed_peer_id(index);
+        // The digit of the node is the last character of its host.
+        let filler = "a".repeat(host_length_of_the_longest_address(id) - 1);
+        let text = format!("/dns/{filler}{index}/tcp/4001/p2p/{id}");
+        assert_eq!(binary(&text).len(), MAX_ADDRESS_BYTES);
         addresses.push(text);
     }
     ContactCard::new_crypto(&account(), &addresses).unwrap()
@@ -247,7 +244,7 @@ fn largest_card() -> ContactCard {
 
 #[test]
 fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
-    let card = largest_card();
+    let card = card_of_the_longest_addresses();
     let encoded = card.encode();
     // The spec literal (ADR 0021 section 2.12.1): four addresses of 255 bytes, each
     // with its two-byte length, after the 34 fixed bytes.

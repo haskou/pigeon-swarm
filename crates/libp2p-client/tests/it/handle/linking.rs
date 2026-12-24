@@ -555,7 +555,9 @@ async fn no_line_of_the_whole_flow_prints_the_code_the_nonce_or_a_password() {
 
 /// The key derivation of the gate runs on the owner thread, so a close that arrives then returns
 /// after it. Where the close falls decides the answer, never a half: the send began and the
-/// account is at the node whole, or nothing was put and the answer is `Closed`.
+/// account is at the node whole, or nothing was put because the send did not begin (`Closed`). A
+/// close that ends the request of the put is a failure of the wire, which does not say whether the
+/// node took the account: the account is one blob, so it is there whole or not at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_close_during_the_gate_puts_the_account_whole_or_not_at_all() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
@@ -578,6 +580,12 @@ async fn a_close_during_the_gate_puts_the_account_whole_or_not_at_all() {
     match sent {
         Ok(_) => assert_eq!(arrived, Watch::Accepted, "the account is at the node"),
         Err(HandleError::Closed) => assert_eq!(arrived, Watch::Waiting, "nothing was put"),
+        Err(HandleError::Send(SendError::Linking(LinkingError::Transport(_)))) => {
+            assert!(
+                matches!(arrived, Watch::Waiting | Watch::Accepted),
+                "the node took the one blob or it did not: {arrived:?}"
+            );
+        }
         Err(other) => panic!("neither sent nor closed: {other:?}"),
     }
 }

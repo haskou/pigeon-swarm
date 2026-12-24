@@ -38,13 +38,16 @@ use crate::port::chat::{
 /// unreadable, and the retries read their list at the next tick.
 pub(super) const RESTARTS: usize = 3;
 
-/// Rows read, the count of unreadable entries of the list, and where the next
-/// page starts, as the cursor `C` of the page source says.
+/// Rows read, the counts of the entries with no row, and where the next page
+/// starts, as the cursor `C` of the page source says.
 pub(super) struct Pages<C, R = ContactLine> {
     /// The rows, in the order of the list.
     pub(super) rows: Vec<R>,
     /// How many entries of the whole list cannot be read.
     pub(super) unreadable: usize,
+    /// How many entries of the pages read have no row because their contact
+    /// cannot be read. They are not in `unreadable`.
+    pub(super) left_out: usize,
     /// Where the next page starts; `None` at the end of the list.
     pub(super) next: Option<C>,
 }
@@ -91,15 +94,18 @@ pub(super) async fn walk<C: Copy, R>(
     mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C, R>, ListFault>,
 ) -> Result<Pages<C, R>, ListFault> {
     let mut rows = Vec::new();
+    let mut left_out = 0;
     loop {
         let page = fetch(cursor).await?;
         rows.extend(page.rows);
+        left_out += page.left_out;
         match page.next {
             Some(next) if rows.len() < at_least => cursor = Some(next),
             next => {
                 return Ok(Pages {
                     rows,
                     unreadable: page.unreadable,
+                    left_out,
                     next,
                 });
             }
@@ -141,6 +147,7 @@ async fn page_of(
     Ok(Pages {
         rows,
         unreadable,
+        left_out: 0,
         next,
     })
 }
@@ -171,6 +178,7 @@ pub(super) async fn is_contact(
         Ok(Pages {
             rows: rows.iter().map(|row| key_of(&row.account_id())).collect(),
             unreadable,
+            left_out: 0,
             next,
         })
     })
@@ -184,17 +192,17 @@ fn may_hold<C>(all: &Pages<C, AccountKey>, key: AccountKey) -> bool {
     all.unreadable > 0 || all.rows.contains(&key)
 }
 
-/// The username the contact `account` was added by, as the library stores it:
-/// one read of that contact, however long the list is.
+/// The username the contact `account` was added by, as its row gives it: one
+/// read of that contact, however long the list is.
 pub(super) async fn stored_username(
     handle: &Handle,
     account: &AccountId,
 ) -> Result<Option<ContactName>, ListFault> {
-    let username = handle
-        .contact_username(account)
+    let row = handle
+        .contact_row(account)
         .await
         .map_err(|error| list_fault(&error))?;
-    Ok(username.map(|username| ContactName::chosen(username.as_str().to_owned())))
+    Ok(row.as_ref().and_then(username_of))
 }
 
 /// The username the contact `account` was added by: the one the session keeps

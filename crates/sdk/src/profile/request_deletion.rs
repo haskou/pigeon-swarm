@@ -16,7 +16,7 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     error::{MessageRequestError, StoreError},
-    message_requests::{self, DeletedRequests, RequestListing},
+    message_requests::{self, DeletedRequests, RequestPage},
 };
 
 use super::Profile;
@@ -60,14 +60,16 @@ impl Profile {
         Ok(MessageRequestTexts::of(texts))
     }
 
-    /// The open message requests, each with its account and the time it was first seen, read in
-    /// one transaction: an accepted account is no request and a head that does not read back is
-    /// counted (`pigeon_store::message_requests::listing_in`).
+    /// The order of the open message requests, newest first, and who the requests of the page that
+    /// starts at position `start` and holds at most `size` are, read in one transaction: an
+    /// accepted account is no request, and a record that does not read back is counted.
     ///
     /// # Errors
-    /// [`SdkError::Store`] for a failure of the database.
-    pub(crate) fn listed_requests(&self) -> Result<RequestListing, SdkError> {
-        Ok(self.transact_with::<_, StoreError>(message_requests::listing_in)?)
+    /// [`SdkError::Store`]: those of [`message_requests::page_in`].
+    pub(crate) fn request_page(&self, start: usize, size: usize) -> Result<RequestPage, SdkError> {
+        Ok(self.transact_with::<_, StoreError>(|transaction| {
+            message_requests::page_in(transaction, start, size)
+        })?)
     }
 
     /// Deletes the message request of `account` with everything the profile kept for it, in one
@@ -192,6 +194,30 @@ impl Profile {
         pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
     }
 
+    /// Changes one bit of the post-quantum signature of the stored identity document of `account`:
+    /// the contact of the request reads back and its document does not verify.
+    pub(crate) fn damage_request_doc_signature_for_a_test(&self, account: &AccountId) {
+        let held = pigeon_store::contacts::load(&self.database, account)
+            .unwrap()
+            .unwrap();
+        let document = held.identity_doc().bytes();
+        let forged = pigeon_crypto::mothers::flipped_identity_doc(
+            document,
+            pigeon_crypto::mothers::SignatureHalf::PostQuantum,
+        );
+        let name = format!(
+            "contact.v1.{}",
+            crate::text_display::lowercase_hex(account.as_bytes())
+        );
+        let mut record = self.database.get(&name).unwrap().unwrap().to_vec();
+        let start = record
+            .windows(document.len())
+            .position(|window| window == document)
+            .expect("the record holds the document");
+        record[start..start + document.len()].copy_from_slice(&forged);
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &record).unwrap();
+    }
+
     /// Overwrites the head of the request of `account` with bytes that are not a head.
     pub(crate) fn damage_request_head_for_a_test(&self, account: &AccountId) {
         let name = format!(
@@ -209,6 +235,18 @@ impl Profile {
             0
         );
         pigeon_store::sessions::plant_row_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
+    }
+
+    /// Every row of the profile file: its name and its value.
+    pub(crate) fn rows_for_a_test(&self) -> Vec<(String, Vec<u8>)> {
+        let names = self.database.names_with_prefix("").unwrap();
+        names
+            .into_iter()
+            .map(|name| {
+                let value = self.database.get(&name).unwrap().unwrap().to_vec();
+                (name, value)
+            })
+            .collect()
     }
 
     /// The names of the rows of the profile file that hold `digits`, whatever their family.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The port where the rotation queues its grant-only messages ([`GrantQueue`], with the
 //! [`RotationGrantMessage`], which names a device and carries no blob) and its product
-//! implementation. There is no outbox (spec section 3.11.4, R4), so the queue delivers each
+//! implementation. The messages do not go through the durable outbox (ADR 0021 section 2.6.2): the
+//! round itself stays pending until each one had its turn, so the queue delivers each
 //! grant-only message of a round at once, on the one per-device intro route of a send
 //! (`Messenger::deliver_grant_by_intro`, `send/routes.rs`): the intro queue of the device, on
 //! class N connections to the class N node of the roles, never the class U one (spec section
@@ -73,19 +74,16 @@ impl RotationGrantMessage {
     }
 }
 
-/// Where the grant-only messages of a round are queued. It stands for the outbox
-/// of spec section 4.5.7 ("The mark is cleared when the node accepted version +
-/// 1 and the grant-only messages are queued in the outbox"): milestone M1 has no
-/// outbox (spec section 3.11.4, R4), so the run hands each round's messages to
-/// this port and completes the round only when it accepted them. The product
-/// implementation is [`RotationGrantDelivery`].
+/// Where the grant-only messages of a round are handed on. The durable outbox does not carry them:
+/// the run hands them to this port and completes the round only when each one had its turn (ADR
+/// 0021 section 2.6.1). The product implementation is [`RotationGrantDelivery`].
 ///
 /// It is neither `Sync` nor `Send`-bound: the product queue delivers through
 /// the profile, whose database connection is not `Sync`, like the run itself.
 pub trait GrantQueue {
     /// Hands messages of one round on: all of them, or those collected before a
-    /// node stopped answering. `Ok` only when every message given was taken or
-    /// refused by a node: a caller that returned before that would lose the rest
+    /// node stopped answering. `Ok` only when every message given
+    /// had its turn: a caller that returned before that would lose the rest
     /// if the app closed after the round completed.
     ///
     /// # Errors

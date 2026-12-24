@@ -19,6 +19,15 @@ fn size(rows: usize) -> ConversationListPageSize {
     ConversationListPageSize::new(rows).unwrap()
 }
 
+/// The cursor of the page after the one that `cursor` and `size` name.
+fn next_cursor(
+    order: Vec<Order>,
+    (cursor, size): (Option<ConversationListCursor>, ConversationListPageSize),
+    revisions: &mut Revisions<Order>,
+) -> Result<Option<ConversationListCursor>, HandleError> {
+    cut_of(order, (cursor, size), revisions).map(|cut| cut.next.map(ConversationListCursor::of))
+}
+
 fn cut(text: &str, bytes: usize) -> Vec<u8> {
     cut_preview(text.as_bytes(), preview(bytes)).to_vec()
 }

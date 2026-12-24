@@ -10,7 +10,7 @@ use std::{cell::Cell, fmt::Write as _, rc::Rc};
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::{DeviceList, IdentityDoc, Signed};
 use pigeon_store::{
-    contacts,
+    contacts, correspondents,
     error::{ContactError, StoreError},
 };
 
@@ -24,7 +24,7 @@ use crate::{
     profile::Profile,
 };
 
-const MALFORMED_CORRESPONDENT: [u8; 2] = [1, 0];
+const MALFORMED_CORRESPONDENT: [u8; 3] = [2, 1, 0];
 
 /// The name the store keeps the correspondent record of `account` under.
 fn correspondent_record_name(account: &AccountId) -> String {
@@ -81,15 +81,14 @@ fn adding_a_new_contact_stores_it_and_makes_it_a_correspondent() {
             .is_correspondent_crypto(&alice.account_id())
             .unwrap()
     );
-    // Unverified at add: the one format the store writes (the verify command of flow F09 adds the
-    // verified and changed states under other format bytes).
+    // The record says that the account is accepted and how: neither a card nor a lookup here.
     let record = profile
         .database
         .get(&correspondent_record_name(&alice.account_id()))
         .unwrap();
     assert_eq!(
         record.as_deref().map(Vec::as_slice),
-        Some([1_u8].as_slice())
+        Some([2_u8, 4].as_slice())
     );
 }
 
@@ -177,10 +176,12 @@ fn a_failed_correspondent_write_leaves_the_new_contact_as_one_that_was_only_look
     let alice = alice();
     let (doc, list) = signed_records(&alice, 1, 1);
     let name = correspondent_record_name(&alice.account_id());
-    profile
-        .database
-        .put(&name, &MALFORMED_CORRESPONDENT)
-        .unwrap();
+    correspondents::plant_row_for_a_test(
+        &profile.database,
+        &alice.account_id(),
+        &MALFORMED_CORRESPONDENT,
+    )
+    .unwrap();
 
     let added = add(&profile, &alice, &doc, &list);
 

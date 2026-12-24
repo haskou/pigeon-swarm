@@ -16,16 +16,17 @@ use super::{
     deletion::{AllowedDeletion, Deletions},
     delivery::Returned,
     interrupts::{Interrupts, Recheck},
-    lifecycle::Shutdown,
     linking::offers::Offers,
     receivers::{ReceiverIds, Receivers},
 };
 use crate::{
+    closing::Closing,
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, username::UsernameConfig},
 };
 
+mod contact_device_ops;
 mod contact_list_ops;
 mod contact_ops;
 mod history_ops;
@@ -60,7 +61,7 @@ where
     /// from one whose position would skip a contact.
     contact_list: Revisions,
     /// The same for the list of message requests.
-    message_requests: Revisions,
+    message_requests: Revisions<Order>,
     /// The same for the list of contacts that have something to send.
     to_send: Revisions,
     /// The same for the list of conversations, whose order is the account bytes of the counters.
@@ -81,7 +82,7 @@ where
         messenger: &'messenger Messenger<'profile, C>,
         profile: &'profile Profile,
         connector: C,
-        shutdown: Shutdown,
+        shutdown: Closing,
         deletions: Deletions<'messenger>,
         usernames: UsernameConfig,
     ) -> Self {
@@ -181,6 +182,12 @@ where
                 answer,
                 reply,
             } => self.answer_own_device_change(change, answer, reply),
+            Command::ContactDeviceChanges { account, reply } => {
+                self.contact_device_changes(account, reply);
+            }
+            Command::AcknowledgeContactDeviceChange { change, reply } => {
+                self.acknowledge_contact_device_change(change, reply);
+            }
             Command::PublishOwnProfile { roles, edit, reply } => {
                 self.publish_own_profile(mode, roles, edit, reply).await;
             }
@@ -194,6 +201,7 @@ where
                 size,
                 reply,
             } => self.contact_list(cursor, size, reply),
+            Command::ContactNames { reply } => self.contact_names(reply),
             Command::Conversations {
                 cursor,
                 size,
@@ -215,6 +223,9 @@ where
             Command::RefusesStrangers { reply } => self.refuses_strangers(reply),
             Command::SetRefuseStrangers { refuse, reply } => {
                 self.set_refuse_strangers(refuse, reply);
+            }
+            Command::HeldAccountOfClaim { claim, reply } => {
+                self.held_account_of_claim(claim, reply);
             }
             Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
@@ -316,7 +327,7 @@ where
             Command::ContactLocalName { account, reply } => {
                 self.contact_local_name(account, reply);
             }
-            Command::ContactUsername { account, reply } => self.contact_username(account, reply),
+            Command::ContactRow { account, reply } => self.contact_row(account, reply),
             Command::MarkConversationRead {
                 account,
                 place,

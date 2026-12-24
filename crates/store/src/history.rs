@@ -57,7 +57,7 @@ use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, StoreError};
 use crate::message_requests::RequestText;
-use crate::outbox;
+use crate::{heard_from, outbox};
 
 /// The prefix of every history record name; the account in lower-case hex and
 /// the message or counter part follow. Every name that starts with `history.` is
@@ -399,7 +399,8 @@ fn sent_of(
 /// inserted at the index of the counter, the pointer of a sent row is written beside it and the
 /// counter and the total move up, all in the transaction (its write lock keeps any other writer
 /// out between the reads and the writes). A sent row counts its pointer too, at the size of its
-/// devices. Returns the index of the row.
+/// devices. A received row marks last that its account wrote (`heard_from.rs`), so the mark is
+/// stored with the first row of the account and with nothing else. Returns the index of the row.
 fn append(
     transaction: &Transaction<'_>,
     settings: &HistorySettings,
@@ -440,6 +441,9 @@ fn append(
     }
     counter::write(transaction, &conversation_after)?;
     total::write(transaction, profile_after)?;
+    if direction == Direction::Received {
+        heard_from::mark_in(transaction, account)?;
+    }
     Ok(index)
 }
 

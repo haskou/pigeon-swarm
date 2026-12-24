@@ -66,16 +66,7 @@ fn has_request_head(profile: &Profile, account: &AccountId) -> bool {
 /// Every row of the database, name and value: compared whole to prove that a refusal stored
 /// nothing (no row, no list change, no session, no history, no seen id, no acknowledgement).
 fn every_row(profile: &Profile) -> Vec<(String, Vec<u8>)> {
-    let database = &profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
+    profile.rows_for_a_test()
 }
 
 pub(super) fn is_refused_as_a_replay(opened: &Result<Read, ReceiveError>) -> bool {

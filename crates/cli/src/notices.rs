@@ -82,10 +82,13 @@ pub(crate) const REMOVED_NOTE: &str = "This device sends nothing for the account
 
 /// The sentence the question of `revoke-device` and the notice of a removed
 /// device share about what a revocation cannot promise (ADR 0021 section
-/// 2.6, residuals 2 and 3).
+/// 2.6, residuals 2 and 3): what a contact still accepts, and that only the
+/// node of the command gets the new list.
 pub(crate) const REVOKE_LATENCY_NOTE: &str = "Revoking does not stop that device at once: a contact \
      that has not seen the new device list yet still accepts its messages, and messages \
-     accepted before stay.";
+     accepted before stay. The new device list goes only to the node of this command. Another \
+     node that served this account before can still show the device until nodes copy lists \
+     between each other; to update it now, run publish-device-list with the address of that node.";
 
 /// What `answer-change --answer not-mine` adds for a notice that names a key no
 /// row of the device list holds, and for a notice that names no key

@@ -112,6 +112,10 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
         StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed).to_string(),
         "the setting that refuses strangers is malformed"
     );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::PageSizeOutOfRange).to_string(),
+        "the page size of the message requests is out of range"
+    );
 }
 
 #[test]

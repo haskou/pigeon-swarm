@@ -25,7 +25,7 @@ use crate::{
     profile::Profile,
 };
 
-use super::Accepted;
+use super::{Accepted, AcceptedFrom};
 
 // The first node of a card with two or more holds the mailbox and is no intro node, and a kept
 // address has the cap of a card address.
@@ -67,7 +67,7 @@ impl Profile {
             });
             Ok(())
         };
-        let accepted = self.add_contact_answered(account_id, answers, None, &keep)?;
+        let accepted = self.add_contact_answered(account_id, answers, AcceptedFrom::Card, &keep)?;
         Ok((accepted, written.get()))
     }
 

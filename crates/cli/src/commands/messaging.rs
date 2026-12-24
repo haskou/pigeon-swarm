@@ -19,7 +19,9 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, connector, messenger, network, read_card,
+    CommandError, POLL_INTERVAL, connector,
+    contact_devices::unseen_lines,
+    messenger, network, read_card,
     recheck::while_unlocked,
     request_texts::note_deleted_texts,
     sinks::{OutputKind, Sinks},
@@ -339,15 +341,33 @@ struct ShownSender {
     account: String,
     /// The device of that account.
     device: DeviceId,
+    /// What the user has not seen about the devices of that account, one line each.
+    device_changes: Vec<String>,
 }
 
 impl ShownSender {
-    /// The sender of an [`InboxOutcome::Message`].
-    fn of(sender: &MessageSender) -> Self {
+    /// The sender of an [`InboxOutcome::Message`], with the lines about its devices.
+    fn of(sender: &MessageSender, device_changes: Vec<String>) -> Self {
         Self {
             account: pigeon_sdk::lowercase_hex(sender.account_id().as_bytes()),
             device: sender.device_id(),
+            device_changes,
         }
+    }
+
+    /// Writes the line of the sender to `notes`, then the lines about its devices, and returns the
+    /// first.
+    fn write_to(&self, notes: &mut impl Write) -> Result<String, CommandError> {
+        let line = format!(
+            "sender: account {} device {}",
+            self.account,
+            self.device.get()
+        );
+        writeln!(notes, "{line}").map_err(CommandError::Output)?;
+        for change in &self.device_changes {
+            writeln!(notes, "{change}").map_err(CommandError::Output)?;
+        }
+        Ok(line)
     }
 }
 
@@ -415,7 +435,9 @@ impl ShownRequest {
 /// command keeps waiting until the timeout. The sender of a message is
 /// reported on standard error, never on standard output: one line
 /// `sender: account <hex> device <id>` when this run confirmed it, else the
-/// line [`UNCONFIRMED_SENDER`]. A message of an account the user did not accept is
+/// line [`UNCONFIRMED_SENDER`]. After the line of a confirmed sender comes what the user has not
+/// seen about the devices of that account; printing it ends nothing (`contact-devices` does). A
+/// message of an account the user did not accept is
 /// kept with its message request, so the command shows every text that waits with
 /// that request, oldest first, a line feed between two, and names the account
 /// ([`REQUEST_ACCOUNT`]); showing them accepts nothing and sends nothing. With
@@ -500,7 +522,12 @@ async fn receive_one(
     let shown = loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let outcome = receiver.receive(left, fallback_poll).await?;
-        if let Some(shown) = shown_of(outcome, |account| profile.message_request_texts(account))? {
+        let shown = shown_of(
+            outcome,
+            |account| profile.message_request_texts(account),
+            |account| unseen_lines(profile, account),
+        )?;
+        if let Some(shown) = shown {
             break shown;
         }
     };
@@ -540,7 +567,9 @@ async fn receive_one(
 /// What one outcome of the receiver is for `receive`: a message to show, with
 /// the standing of its sender, or `None` for a control message (a grant-only
 /// message, stored by the profile, nothing to show) and for a message request that
-/// holds no text. `texts_of` reads the texts of a request from the profile.
+/// holds no text. `texts_of` reads the texts of a request from the profile, and `changes_of` what
+/// the user has not seen about the devices of a confirmed sender: a message with no sender gets
+/// none, because the line would name an account that only the message claims.
 ///
 /// # Errors
 /// [`CommandError::UnexpectedLinkingBlob`]: this command links nothing. The error of
@@ -548,10 +577,15 @@ async fn receive_one(
 fn shown_of(
     outcome: InboxOutcome,
     texts_of: impl FnOnce(&AccountId) -> Result<MessageRequestTexts, SdkError>,
+    changes_of: impl FnOnce(&AccountId) -> Vec<String>,
 ) -> Result<Option<Shown>, CommandError> {
     match outcome {
         InboxOutcome::Message(plaintext, sender) => {
-            Ok(Some(Shown::Confirmed(plaintext, ShownSender::of(&sender))))
+            let changes = changes_of(&sender.account_id());
+            Ok(Some(Shown::Confirmed(
+                plaintext,
+                ShownSender::of(&sender, changes),
+            )))
         }
         InboxOutcome::UnconfirmedMessage(plaintext) => Ok(Some(Shown::Unconfirmed(plaintext))),
         InboxOutcome::MessageRequest { account } => {
@@ -598,6 +632,7 @@ pub(super) fn deliver(
     let sender = ShownSender {
         account: "00".repeat(32),
         device: DeviceId::new(1).expect("1 is a device id"),
+        device_changes: Vec::new(),
     };
     let shown = Shown::Confirmed(Zeroizing::new(plaintext.to_vec()), sender);
     let expected = Expected {
@@ -609,7 +644,8 @@ pub(super) fn deliver(
 
 /// The message part of [`show`]: the sender check of `--expect-sender`, which
 /// refuses before anything is written; then the sender on `sinks.notes` (the
-/// line `sender: ...`, or [`UNCONFIRMED_SENDER`], with the account when the texts
+/// line `sender: ...` and what the user has not seen about the devices of that account, or
+/// [`UNCONFIRMED_SENDER`], with the account when the texts
 /// are of a message request), and the payload on
 /// `sinks.output` as `kind` says (a terminal never receives a
 /// control character of a received text); `kind` is what `sinks.output` is, and at a
@@ -637,13 +673,7 @@ fn hand_over_shown(
     let (plaintext, sender_line) = match shown {
         Shown::Confirmed(plaintext, sender) => {
             tracing::info!(bytes = plaintext.len(), "message received and decrypted");
-            let line = format!(
-                "sender: account {} device {}",
-                sender.account,
-                sender.device.get()
-            );
-            writeln!(notes, "{line}").map_err(CommandError::Output)?;
-            (plaintext, line)
+            (plaintext, sender.write_to(notes)?)
         }
         Shown::Unconfirmed(plaintext) => {
             tracing::info!(
@@ -769,11 +799,17 @@ mod tests {
     const MALLORY: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
 
     fn confirmed(text: &[u8], account: &str, device: u8) -> Shown {
+        confirmed_with(text, account, device, &[])
+    }
+
+    /// [`confirmed`] with lines about the devices of the account.
+    fn confirmed_with(text: &[u8], account: &str, device: u8, changes: &[&str]) -> Shown {
         Shown::Confirmed(
             Zeroizing::new(text.to_vec()),
             ShownSender {
                 account: account.to_owned(),
                 device: DeviceId::new(device).unwrap(),
+                device_changes: changes.iter().map(ToString::to_string).collect(),
             },
         )
     }
@@ -1127,11 +1163,45 @@ mod tests {
 
         let unread = |_: &AccountId| panic!("no request is read for these outcomes");
 
-        let unconfirmed = shown_of(InboxOutcome::UnconfirmedMessage(text()), unread).unwrap();
-        let control = shown_of(InboxOutcome::Control, unread).unwrap();
+        let unnamed = |_: &AccountId| panic!("no sender is named for these outcomes");
+        let unconfirmed = InboxOutcome::UnconfirmedMessage(text());
+        let unconfirmed = shown_of(unconfirmed, unread, unnamed).unwrap();
+        let control = shown_of(InboxOutcome::Control, unread, unnamed).unwrap();
 
         assert!(matches!(unconfirmed, Some(Shown::Unconfirmed(_))));
         assert!(control.is_none(), "a control message is not shown");
+    }
+
+    /// A run that expects the message of `sender`, or of anybody.
+    fn from(sender: Option<&str>) -> Expected<'_> {
+        Expected {
+            payload: b"",
+            sender,
+        }
+    }
+
+    #[test]
+    fn the_lines_about_the_devices_of_the_sender_follow_its_line_and_never_reach_the_output() {
+        let shown = confirmed_with(b"hello", ALICE, 2, &["1 device removed", "another line"]);
+
+        let (result, notes, output) = handed_over_with(false, &from(None), &shown);
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            notes,
+            format!("sender: account {ALICE} device 2\n1 device removed\nanother line\n")
+        );
+        assert_eq!(output, b"hello");
+    }
+
+    #[test]
+    fn a_message_refused_for_its_sender_prints_no_line_about_the_devices() {
+        let shown = confirmed_with(b"hello", MALLORY, 2, &["1 device removed"]);
+
+        let (result, notes, output) = handed_over_with(false, &from(Some(ALICE)), &shown);
+
+        assert!(matches!(result, Err(CommandError::SenderMismatch)));
+        assert_eq!((notes.as_str(), output.as_slice()), ("", &b""[..]));
     }
 
     /// The request of `account` that holds `texts`, oldest first.

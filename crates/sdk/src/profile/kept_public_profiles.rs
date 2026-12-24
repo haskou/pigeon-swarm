@@ -100,6 +100,7 @@ impl Profile {
         new: &SignedRecord,
     ) -> Result<(), SdkError> {
         public_profiles::replace_contact(&self.database, account_id, expected, new)?;
+        self.name_changes.tell(account_id);
         Ok(())
     }
 }

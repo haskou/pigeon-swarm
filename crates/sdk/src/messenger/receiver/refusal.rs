@@ -83,7 +83,10 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         | ReceiveError::BaseKeysFull
         // The user refuses strangers. A kept blob would pin the read window: 64 of them hide
         // every message behind them (ADR 0021 section 2.7.1).
-        | ReceiveError::StrangerRefused => Refusal::Permanent,
+        | ReceiveError::StrangerRefused
+        // Decided by the blob, which carries no text and never will; a grant of an account that
+        // the user did not accept is not kept either (ADR 0021 section 2.7).
+        | ReceiveError::RequestWithoutText => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
         ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
         ReceiveError::Core(CoreCause(error)) => of_core_error(*error),

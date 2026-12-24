@@ -102,7 +102,7 @@ fn holds_grant_of(owner: &Party, sender: &Party) {
 }
 
 /// `party` seals and queues the acknowledgement `due` through `directory`.
-async fn queue_ack(
+pub(super) async fn queue_ack(
     party: &Party,
     directory: &mut DirectoryClient<MemoryDirectory>,
     due: AckDue,
@@ -117,7 +117,8 @@ async fn queue_ack(
 /// Alice sent Bob a first text a node took, Bob opened it, and now Bob made
 /// Alice an accepted correspondent, holds her grant and opened her second
 /// text: the parties, the acknowledgement it handed and the ids of both copies.
-async fn acknowledged_scene() -> (Party, Party, AckDue, [pigeon_core::outbox::MessageId; 2]) {
+pub(super) async fn acknowledged_scene()
+-> (Party, Party, AckDue, [pigeon_core::outbox::MessageId; 2]) {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     with_mailbox(&bob, b"public");

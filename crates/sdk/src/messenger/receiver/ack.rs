@@ -20,20 +20,35 @@ use crate::{
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// Queues the acknowledgements that are owed (`Profile::owed_acks`): those of `only` when
     /// given, else of every accepted correspondent that holds a contact, in the order of the
-    /// listing the grants use. An acknowledgement that cannot be queued now (no grant, a cap
-    /// full) stays owed for the next trigger.
+    /// listing the grants use, listed one account at a time. An acknowledgement that cannot be
+    /// queued now (no grant, a cap full) stays owed for the next trigger.
+    ///
+    /// A settle that does not end, because the handle closes or its poll is dropped between two
+    /// rows, leaves the rest owed and [`Receiver::owed_settled`] unset, so the next drain settles
+    /// it.
     pub(in crate::messenger) async fn settle_owed_acks(&mut self, only: Option<&AccountId>) {
-        for due in self.profile.owed_acks(only) {
-            // Boxed: the queue holds a seal of the send path, as for the first try.
-            Box::pin(self.queue_ack(due)).await;
+        let settled = std::mem::replace(&mut self.owed_settled, false);
+        let mut accounts = self.closing.rows();
+        for account in self.profile.accounts_for_owed_acks(only) {
+            if accounts.stops().await {
+                return;
+            }
+            let mut entries = self.closing.rows();
+            for due in self.profile.owed_acks_of(&account) {
+                if entries.stops().await {
+                    return;
+                }
+                // Boxed: the queue holds a seal of the send path, as for the first try.
+                Box::pin(self.queue_ack(due)).await;
+            }
         }
+        self.owed_settled = settled || only.is_none();
     }
 
     /// The settle of a drain of the outbox: at the first drain of this receiver and at each one
     /// that ended a queued copy, which also frees room in the outbox.
     pub(in crate::messenger) async fn settle_owed_after_drain(&mut self, ended_a_copy: bool) {
         if !self.owed_settled || ended_a_copy {
-            self.owed_settled = true;
             self.settle_owed_acks(None).await;
         }
     }

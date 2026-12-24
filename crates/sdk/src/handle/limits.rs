@@ -74,10 +74,11 @@ pub const MAX_PREVIEW_LENGTH: usize = 1024;
 /// The smallest page size a [`MessageRequestPageSize`] accepts: one request.
 pub const MIN_MESSAGE_REQUEST_PAGE_SIZE: usize = 1;
 
-/// The largest page size a [`MessageRequestPageSize`] accepts: 64 requests, the most a profile
-/// holds (`pigeon_core::message_requests::REQUEST_CAP`), so one page can hold the whole list. A
-/// row holds an account id, a time and a name of at most 128 bytes.
-pub const MAX_MESSAGE_REQUEST_PAGE_SIZE: usize = pigeon_core::message_requests::REQUEST_CAP;
+/// The largest page size a [`MessageRequestPageSize`] accepts: 16 requests, a quarter of what a
+/// profile holds at most (`pigeon_core::message_requests::REQUEST_CAP`), so that the largest page fits the
+/// time of the unlock (ADR 0028 section 2.10, "Cost of the request list"). A row holds an account
+/// id, a time and a name of at most 128 bytes.
+pub const MAX_MESSAGE_REQUEST_PAGE_SIZE: usize = pigeon_store::message_requests::REQUEST_PAGE_ROWS;
 
 /// Why a [`HandleLimits`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -306,7 +307,7 @@ impl Default for PreviewLength {
 pub enum MessageRequestPageSizeError {
     /// The page size is outside [`MIN_MESSAGE_REQUEST_PAGE_SIZE`] to
     /// [`MAX_MESSAGE_REQUEST_PAGE_SIZE`].
-    #[error("the message request page size is outside 1 to 64")]
+    #[error("the message request page size is outside 1 to 16")]
     OutOfRange,
 }
 
@@ -320,7 +321,7 @@ impl MessageRequestPageSize {
     /// A page of `rows` requests.
     ///
     /// # Errors
-    /// [`MessageRequestPageSizeError::OutOfRange`] outside `1..=64`.
+    /// [`MessageRequestPageSizeError::OutOfRange`] outside `1..=16`.
     pub const fn new(rows: usize) -> Result<Self, MessageRequestPageSizeError> {
         if rows < MIN_MESSAGE_REQUEST_PAGE_SIZE || rows > MAX_MESSAGE_REQUEST_PAGE_SIZE {
             return Err(MessageRequestPageSizeError::OutOfRange);

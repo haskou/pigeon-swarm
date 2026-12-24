@@ -9,7 +9,6 @@
 //! ([`OtherHandle`]); the gaps are the hook between seal and commit and a node
 //! that answers a bundle request only after the other handle has written.
 
-use crate::identifiers::DeviceId as SdkDeviceId;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -28,6 +27,7 @@ use super::{
 };
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::{
+    ContactDeviceChangeKind,
     error::RecordCause,
     faulty::{FaultPlan, Faulty, Op, Rule},
     profile::sessions::device_send::test_hook,
@@ -689,11 +689,13 @@ async fn a_learned_revocation_of_another_device_leaves_the_send_to_this_device_w
     learn(&alice, &bob, &list).unwrap();
     let second = send(&alice, &mut bob, b"second").await;
 
-    let notices = alice.profile.pending_contact_device_notices().unwrap();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].account_id().to_crypto(), bob.account_id());
-    assert_eq!(notices[0].device_id(), SdkDeviceId::from_crypto(removed_id));
-    assert_eq!(notices[0].key().serialize(), removed_key.serialize());
+    let changes = alice
+        .profile
+        .contact_device_changes(crate::identifiers::AccountId::from_crypto(bob.account_id()))
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].kind(), ContactDeviceChangeKind::Removed);
+    assert_eq!(changes[0].count(), 1);
     let second = second.unwrap();
     assert_eq!(open(&bob, &first).unwrap().as_slice(), b"first");
     assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");

@@ -6,7 +6,7 @@
 use std::{
     future::Future,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::ThreadId,
@@ -42,7 +42,7 @@ use crate::{
 pub(super) struct Gate(watch::Sender<bool>);
 
 impl Gate {
-    fn closed() -> Self {
+    pub(super) fn closed() -> Self {
         Self(watch::channel(false).0)
     }
 
@@ -51,10 +51,85 @@ impl Gate {
         self.0.send_replace(true);
     }
 
-    async fn pass(&self) {
+    pub(super) async fn pass(&self) {
         let _ = self.0.subscribe().wait_for(|open| *open).await;
     }
 }
+
+/// Opens a gate when it goes out of scope: a test that failed before the owner thread was let go
+/// ends with its message, not at the limit of the wait for that thread.
+pub(super) struct OpensAtTheEnd<'gate>(pub(super) &'gate Gate);
+
+impl Drop for OpensAtTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// What a dial does with the name lookup it starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LookupUse {
+    /// The dial waits for the lookup.
+    Awaited,
+    /// The dial fails at once and leaves the lookup behind.
+    LeftBehind,
+}
+
+/// A name lookup that blocks a thread of the blocking pool until the test ends it, as the resolver
+/// of the operating system does: nothing on the runtime can cancel it.
+pub(super) struct Lookup {
+    used: LookupUse,
+    open: Mutex<bool>,
+    opened: Condvar,
+    started: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl Lookup {
+    pub(super) fn new(used: LookupUse) -> Arc<Self> {
+        Arc::new(Self {
+            used,
+            open: Mutex::new(false),
+            opened: Condvar::new(),
+            started: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+        })
+    }
+
+    /// Lets the lookup end.
+    pub(super) fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    pub(super) fn has_started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    fn block(&self) {
+        self.started.store(true, Ordering::SeqCst);
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_while(open, |open| !*open).unwrap());
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// Runs the lookup of one dial.
+    async fn of_a_dial(self: Arc<Self>) -> Result<(), TransportError> {
+        let used = self.used;
+        let looking = tokio::task::spawn_blocking(move || self.block());
+        if used == LookupUse::LeftBehind {
+            return Err(TransportError::TimedOut);
+        }
+        looking.await.map_err(TransportError::connect)
+    }
+}
+
+/// Code of a test that the double runs once while it answers.
+type Hook = Box<dyn FnOnce() + Send>;
 
 /// What the connections do and what they were asked, shared by the test and the connector.
 pub(super) struct Script {
@@ -99,6 +174,10 @@ pub(super) struct Script {
     /// The username node of [`Script::serve_names`].
     pub(super) names: Arc<Names>,
     serves_names: AtomicBool,
+    /// The name lookup every directory dial starts, if any.
+    lookup: Mutex<Option<Arc<Lookup>>>,
+    /// Runs inside the next dial of the directory or of the own mailbox, which then answers at once.
+    at_the_next_dial: Mutex<Option<Hook>>,
 }
 
 impl Script {
@@ -128,7 +207,27 @@ impl Script {
             linking_node: Mutex::new(None),
             names: Arc::new(Names::default()),
             serves_names: AtomicBool::new(false),
+            lookup: Mutex::new(None),
+            at_the_next_dial: Mutex::new(None),
         })
+    }
+
+    /// Every directory dial starts `lookup` from now on.
+    pub(super) fn look_up_with(&self, lookup: &Arc<Lookup>) {
+        *self.lookup.lock().unwrap() = Some(Arc::clone(lookup));
+    }
+
+    /// The next dial of the directory or of the own mailbox runs `hook` and then answers at once,
+    /// so what the hook does comes between two requests of one poll of the owner thread.
+    pub(super) fn at_the_next_dial(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.at_the_next_dial.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    fn run_the_hook(&self) {
+        let hook = self.at_the_next_dial.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Every connect to the own mailbox waits at [`Script::connect_gate`].
@@ -345,6 +444,7 @@ impl NodeConnector for Net {
             !self.0.panics_on_connect.load(Ordering::SeqCst),
             "the connector panics on purpose"
         );
+        self.0.run_the_hook();
         Ok(Own(Arc::clone(&self.0), address.to_owned()))
     }
 
@@ -367,6 +467,11 @@ impl DirectoryConnector for Net {
         if self.0.holds_directory.load(Ordering::SeqCst) {
             self.0.directory_gate.pass().await;
         }
+        let lookup = self.0.lookup.lock().unwrap().clone();
+        if let Some(lookup) = lookup {
+            lookup.of_a_dial().await?;
+        }
+        self.0.run_the_hook();
         self.0.directory_passed.fetch_add(1, Ordering::SeqCst);
         if self.0.serves_names.load(Ordering::SeqCst) {
             return Ok(Directory::Names(Arc::clone(&self.0.names)));

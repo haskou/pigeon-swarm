@@ -41,7 +41,7 @@ fn a_card_round_trips_through_its_text_for_one_to_four_nodes() {
 
 #[test]
 fn the_largest_card_has_a_text_of_the_stated_length_and_round_trips() {
-    let card = largest_card();
+    let card = card_of_the_longest_addresses();
     let text = card.to_text();
     assert_eq!(text.len(), 1714);
     assert_eq!(text.len(), MAX_CARD_TEXT_BYTES);
@@ -51,10 +51,13 @@ fn the_largest_card_has_a_text_of_the_stated_length_and_round_trips() {
 #[test]
 fn the_raw_cap_is_the_longest_text_and_a_crlf() {
     assert_eq!(MAX_CARD_TEXT_INPUT_BYTES, 1716);
-    let text = largest_card().to_text();
+    let text = card_of_the_longest_addresses().to_text();
     let with_crlf = format!("{text}\r\n");
     assert_eq!(with_crlf.len(), MAX_CARD_TEXT_INPUT_BYTES);
-    assert_eq!(ContactCard::from_text(&with_crlf).unwrap(), largest_card());
+    assert_eq!(
+        ContactCard::from_text(&with_crlf).unwrap(),
+        card_of_the_longest_addresses()
+    );
 }
 
 #[test]
@@ -63,7 +66,7 @@ fn an_input_over_the_raw_cap_is_refused_before_the_prefix_is_read() {
     // does, so the order of the two checks is proved.
     assert_eq!(refusal(&"x".repeat(1716)), ContactCardError::WrongPrefix);
     assert_eq!(refusal(&"x".repeat(1717)), ContactCardError::TooLarge);
-    let long_but_right = format!("{}\r\n\n", largest_card().to_text());
+    let long_but_right = format!("{}\r\n\n", card_of_the_longest_addresses().to_text());
     assert_eq!(refusal(&long_but_right), ContactCardError::TooLarge);
 }
 

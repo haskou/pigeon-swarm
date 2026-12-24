@@ -229,7 +229,14 @@ impl Handle {
     /// # Errors
     /// [`HandleError::Sdk`] with the error of the messenger: `PeerRecord` for a record that does
     /// not name the account of the entry, `OwnListAsContactList` for the own account,
-    /// `OwnDeviceRemoved`, `Transport`. Nothing is stored on an error.
+    /// `OwnDeviceRemoved`, `Transport`, `ChangedIdentityNotAccepted` for an account that is marked
+    /// changed and was never accepted. These refusals accept nobody, but the contact can stay
+    /// stored with what its records taught. The safety number and the trust state are read after
+    /// the account was accepted: `Crypto`, for a number that cannot be derived, and `Store`, for a
+    /// trust record that cannot be read, can leave it accepted, so neither says that the contact
+    /// was not added. After `ChangedIdentityNotAccepted`,
+    /// [`Handle::held_account_of_claim`] with the account bytes of the entry gives the account
+    /// whose number the user compares; once it is reconfirmed the same add goes on.
     ///
     /// [`Messenger::add_contact_from_entry`]: crate::Messenger::add_contact_from_entry
     pub fn add_contact_from_entry(

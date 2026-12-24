@@ -49,9 +49,6 @@ pub(crate) const MIN_ADDRESS_BYTES: usize = 1;
 /// The longest node address the code can carry (a `u8` length, value LV6).
 pub(crate) const MAX_ADDRESS_BYTES: usize = 255;
 
-/// The symbols per group of the display form.
-const DISPLAY_GROUP_SYMBOLS: usize = 4;
-
 /// The bytes of the payload that do not depend on the address: the length
 /// byte, the temporary id, the fingerprint and the nonce.
 const FIXED_PAYLOAD_BYTES: usize =
@@ -169,11 +166,11 @@ impl LinkingCode {
     #[must_use]
     pub fn to_display_text(&self) -> Zeroizing<String> {
         let text = self.to_text();
-        let group_count = text.len().div_ceil(DISPLAY_GROUP_SYMBOLS);
+        let group_count = text.len().div_ceil(crockford::GROUP_SYMBOLS);
         let mut display = Zeroizing::new(String::with_capacity(
             text.len() + group_count.saturating_sub(1),
         ));
-        for (index, group) in text.as_bytes().chunks(DISPLAY_GROUP_SYMBOLS).enumerate() {
+        for (index, group) in text.as_bytes().chunks(crockford::GROUP_SYMBOLS).enumerate() {
             if index > 0 {
                 display.push(' ');
             }

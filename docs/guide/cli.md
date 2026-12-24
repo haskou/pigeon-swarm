@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-one
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-three
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -24,6 +24,8 @@ registration of your mailbox at a node that asks for one can carry it (see
 [`history-retention`](#history-retention)).
 `devices` lists the devices of your account and `revoke-device` revokes one of them
 (see [`devices`](#devices) and [`revoke-device`](#revoke-device)).
+`contact-devices` shows how many devices a contact removed since you last looked (see
+[`contact-devices`](#contact-devices)).
 `link-device` links a new device to your account and `approve-link` sends the
 account to it from a device you already have (see [`link-device`](#link-device)
 and [`approve-link`](#approve-link)).
@@ -580,7 +582,7 @@ $ pigeon-cli revoke-device --profile alice.db --node "$NODE" --device 2 --passwo
 Revoke this device of the account?
   device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  active
 Check this fingerprint on the Devices row of the device you mean (pigeon-cli devices). The key of a revoked device can never be used for this account again; a device that holds the recovery seed can come back with a new key: then follow SE-01 (seed exposure: make a new account).
-Revoking does not stop that device at once: a contact that has not seen the new device list yet still accepts its messages, and messages accepted before stay.
+Revoking does not stop that device at once: a contact that has not seen the new device list yet still accepts its messages, and messages accepted before stay. The new device list goes only to the node of this command. Another node that served this account before can still show the device until nodes copy lists between each other; to update it now, run publish-device-list with the address of that node.
 Type yes to revoke device 2:
 <you type yes>
 Password to confirm the revocation:
@@ -1293,6 +1295,15 @@ fetched in this run: a contact whose list cannot be fetched and a device that th
 fetched list does not name stay unconfirmed, and so does a message request,
 whatever this run fetched.
 
+When that account removed devices that you have not seen yet, one more line on
+standard error says how many, for example `contact-device notice: account <hex>: 2
+devices removed`, with the command that marks it as seen
+([`contact-devices`](#contact-devices)). Printing the line does not end it: it comes
+again with the next message of that account. If the stored changes cannot be read, a
+warning line says so and the message is still shown. A message whose sender is not
+confirmed gets no such line, because it would name an account that only the message
+claims.
+
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of
 the sender was fetched in this run` on standard error. After a restore the
@@ -1784,6 +1795,39 @@ the account, which rotates nothing.
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- devices --profile alice.db
 ```
 
+## `contact-devices`
+
+Shows how many devices a contact removed from its account since you last marked that
+line as seen, and marks it as seen. Messages of a removed device are no longer
+accepted from the moment the line exists. The command asks no node and sends nothing:
+the contact does not learn that you looked.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--account <hex>` | yes | none | The account id of the contact, 64 hexadecimal digits, as [`receive`](#receive) prints it. An account the profile holds no contact of is refused. |
+| `--got-it <kind>` | no | none | You saw the line of this kind: end it. The one kind today is `removed`. Needs `--count`. |
+| `--count <n>` | no | none | The number the line was printed with. Needs `--got-it`. |
+
+Without `--got-it`, standard output gets the line, or `no device change to see`:
+
+```text
+contact-device notice: account <hex>: 2 devices removed. To mark it as seen: pigeon-cli contact-devices --profile <PROFILE> --account <hex> --got-it removed --count 2
+```
+
+With `--got-it removed --count 2` the line ends, and standard output says `seen: 2
+devices removed`. The number must be the one the line has now. When another device was
+removed after you read the line, the command fails with exit code 1, says the number of
+now and changes nothing, so a removal that came after the line you read does not end
+with it. Give the number of the line you just read: after you end a line, a later one
+can have the same number. It fails in the same way when
+there is no line.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- contact-devices --profile bob.db --account "$ACCOUNT"
+```
+
 ## `revoke-device`
 
 Revokes one device of your account by its id (flow F07). It asks first, then for
@@ -1808,8 +1852,11 @@ nothing signed. Then standard error shows the question: the row (id, the full
 fingerprint, and `(this device)` on this device's own row) and any other key
 that would take the id. Check that fingerprint on the `devices` row of the device
 you mean. The question says what a revocation does not do: a contact that has not
-seen the new device list yet still accepts the messages of the revoked device. The
-answer must be exactly `yes` (at most 64 bytes); anything else, the end of input
+seen the new device list yet still accepts the messages of the revoked device, and
+the new device list goes only to the node of this command. Another node that served
+this account before can still show the device until nodes copy lists between each
+other; to update it now, run [`publish-device-list`](#publish-device-list) with the
+address of that node. The answer must be exactly `yes` (at most 64 bytes); anything else, the end of input
 included, stops with exit code 1, nothing signed and no password read. The
 password of the revocation is read after the answer and is never an argument or
 a variable of the environment; a wrong one signs nothing. A key store that cannot
@@ -1852,8 +1899,8 @@ so the commands that talk to a node (`send`, `resend`, `receive`, `add-contact`,
 `approve-link`, `revoke-device`, `publish-device-list`) refuse it before any
 connection, with exit code 1 and nothing sent. The commands that only read or
 change the profile (`unlock`, `change-password`, `devices`, `answer-change`,
-`delete-history`, `history-retention`, `verify`, `reconfirm`, `accept-invitation`)
-open it, and print one line on standard error that says the first records are not
+`delete-history`, `history-retention`, `verify`, `reconfirm`, `accept-invitation`,
+`contact-devices`) open it, and print one line on standard error that says the first records are not
 confirmed and names `resend-first-publication`. A profile that never kept its
 first records (`create-identity` stopped before that, for example because the
 node could not be reached, so, as far as this profile knows, no node holds this
@@ -1895,6 +1942,12 @@ and that no node confirmed it. It revokes no device that this device has not
 revoked already, except the key of an unfinished linking, so it asks no question;
 the password is the gate. When the node already serves the kept list, and no key
 of an unfinished linking waits for its revocation, it signs nothing.
+
+Use it also after a revocation that went well, for every other node that served your
+account before: `revoke-device` gives the new device list only to the node of its own
+command, and another node can still show the revoked device until nodes copy lists
+between each other. Run `publish-device-list` with the address of that node to update
+it now.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |

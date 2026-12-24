@@ -283,6 +283,46 @@ async fn a_cursor_of_an_order_that_changed_is_refused_and_the_first_page_reads_t
 }
 
 #[tokio::test]
+async fn a_conversation_whose_contact_does_not_read_back_has_no_row_and_is_counted_on_its_page() {
+    within(async {
+        let mut kept = None;
+        let home = home_with(|profile, clock| {
+            let oldest = chat(profile, clock, SEED_F, &["one"]);
+            let damaged = chat(profile, clock, SEED_G, &["two"]);
+            chat(profile, clock, SEED_H, &["three"]);
+            profile.damage_request_contact_for_a_test(&damaged.account_id());
+            kept = Some(of(&oldest));
+        });
+        let (handle, _script) = running(&home).await;
+        let page = async |cursor, rows| {
+            handle
+                .conversations(cursor, size(rows), PreviewLength::default())
+                .await
+                .unwrap()
+        };
+
+        let whole = page(None, 16).await;
+        assert_eq!(previews(&whole), ["three", "one"]);
+        assert_eq!((whole.left_out(), whole.next_cursor()), (1, None));
+
+        let first = page(None, 1).await;
+        let empty = page(first.next_cursor(), 1).await;
+        let last = page(empty.next_cursor(), 1).await;
+        assert_eq!(
+            [&first, &empty, &last].map(|page| (page.rows().len(), page.left_out())),
+            [(1, 0), (0, 1), (1, 0)]
+        );
+        assert!(
+            empty.next_cursor().is_some(),
+            "an empty page is not the end of the list"
+        );
+        assert_eq!(accounts(&last), [kept.unwrap()]);
+        assert_eq!(last.next_cursor(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_cursor_of_another_handle_is_refused() {
     within(async {
         let (one, other) = (

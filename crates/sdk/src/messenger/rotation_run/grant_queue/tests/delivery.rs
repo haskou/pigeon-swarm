@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The product queue of the rotation, `RotationGrantDelivery`, behind a
-//! whole run (spec section 4.5.7, "The mark is cleared when the node accepted
-//! version + 1 and the grant-only messages are queued"; rows W8 and W10; ADR
-//! 0021 sections 2.5, 2.7 and 2.16). Every message goes to the intro queue of
+//! whole run: the round completes when every message had its turn (rows W8 and
+//! W10; ADR 0021 sections 2.5, 2.6.1, 2.7 and 2.16). Every message goes to the intro queue of
 //! its device, also when this account holds a grant of it: the grant names no
 //! node, and no card the correspondent issued names the node of its mailbox, so
 //! no `Put` is made. A node that refuses one device on the intro route (one

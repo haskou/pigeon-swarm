@@ -11,13 +11,15 @@ use std::path::PathBuf;
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use pigeon_sdk::node_address::ThirdPartyAddresses;
 use pigeon_sdk::profile::FirstRunChoice;
-use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting};
+use pigeon_sdk::{
+    ContactDeviceChangeKind, MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting,
+};
 
 use super::{
-    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
-    Cli, Command, CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs,
-    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs,
-    SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
+    ChangePasswordArgs, Cli, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
+    HistoryRetentionArgs, LinkDeviceArgs, NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode,
+    ResendArgs, ResendFirstPublicationArgs, SeenChange, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -121,7 +123,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_twenty_two_commands() {
+fn the_program_has_exactly_the_twenty_three_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -136,6 +138,7 @@ fn the_program_has_exactly_the_twenty_two_commands() {
             "answer-change",
             "approve-link",
             "change-password",
+            "contact-devices",
             "create-identity",
             "delete-history",
             "devices",
@@ -662,6 +665,51 @@ fn verify_and_reconfirm_take_no_number_and_no_node() {
         }
         let error = refusal(&[command, "--profile", "p", "--card", "c", number]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{command}");
+    }
+}
+
+// ---- contact-devices ----------------------------------------------------------
+
+const ACCOUNT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+fn contact_devices(more: &[&str]) -> ContactDevicesArgs {
+    let mut arguments = vec!["contact-devices", "--profile", "p", "--account", ACCOUNT];
+    arguments.extend(more);
+    match parse(&arguments)
+        .expect("a valid `contact-devices`")
+        .command
+    {
+        Command::ContactDevices(args) => args,
+        other => panic!("not a `contact-devices`: {other:?}"),
+    }
+}
+
+#[test]
+fn contact_devices_reads_the_account_and_the_line_to_end() {
+    let shown = contact_devices(&[]);
+    assert_eq!(shown.account, AccountIdBytes([0xa1; 32]));
+    assert_eq!(shown.got_it, None);
+    assert_eq!(shown.profile.profile, PathBuf::from("p"));
+
+    let seen = contact_devices(&["--got-it", "removed", "--count", "3"]);
+    assert_eq!(
+        seen.got_it,
+        Some(SeenChange {
+            kind: ContactDeviceChangeKind::Removed,
+            count: 3
+        })
+    );
+}
+
+#[test]
+fn contact_devices_refuses_an_account_of_another_length_and_one_that_is_not_hexadecimal() {
+    for (account, reason) in [
+        ("a1a1", "an account id has 64 hexadecimal digits"),
+        ("zz", "expected hexadecimal digits only"),
+    ] {
+        let error = refusal(&["contact-devices", "--profile", "p", "--account", account]);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        assert!(error.to_string().contains(reason), "{error}");
     }
 }
 

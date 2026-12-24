@@ -4,10 +4,59 @@
 
 use std::future::Future;
 
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
+
 use super::{Handle, HandleError, TypedSafetyNumber, command::Command, wire::Slot};
 use crate::{ContactTrust, SafetyNumber, identifiers::AccountId};
 
+/// The account bytes that a card or an entry of a username lookup claims, on their way to the
+/// owner thread. Whoever wrote the card or the entry chose them, so they are not an account: only
+/// the lookup of a held contact makes an [`AccountId`] of them. They say whom the user is about to
+/// add, so they cross as a `wire_secret` type: no `Debug` and no `Display`.
+pub(super) struct ClaimedAccount([u8; ACCOUNT_ID_BYTES]);
+
+impl ClaimedAccount {
+    /// The bytes `claim`, as the card or the entry gives them.
+    pub(super) const fn new(claim: &[u8; ACCOUNT_ID_BYTES]) -> Self {
+        Self(*claim)
+    }
+
+    /// The claimed bytes.
+    pub(super) const fn as_bytes(&self) -> &[u8; ACCOUNT_ID_BYTES] {
+        &self.0
+    }
+}
+
 impl Handle {
+    /// The account of the contact this profile holds for the account bytes `claim`, or `None` when
+    /// it holds none. `claim` is what a card
+    /// ([`ContactCard::account_bytes`](crate::ContactCard::account_bytes)), an entry of a username
+    /// lookup or a withdrawn entry
+    /// ([`AccountHandle::account_id`](crate::profile::username::AccountHandle::account_id)) says.
+    ///
+    /// It is the way to the safety number after an add refused with `ChangedIdentityNotAccepted`:
+    /// such an account may be in no list of this handle. Show the number of the account given here
+    /// ([`Handle::contact_safety_number`]) and reconfirm it with the number the user typed
+    /// ([`Handle::reconfirm_contact`]); the same add then goes on.
+    ///
+    /// The account comes from the stored contact, never from the claim. A held account is not by
+    /// that accepted, verified or free of a mark: [`Handle::contact_trust`] and
+    /// [`Handle::contact_list`] say that. The call reads one record, asks no node and writes
+    /// nothing.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] with `Store` (`ContactMalformed`) for a stored contact
+    /// that does not give its own account: never `None`, and never the claim given back.
+    pub fn held_account_of_claim(
+        &self,
+        claim: &[u8; ACCOUNT_ID_BYTES],
+    ) -> impl Future<Output = Result<Option<AccountId>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HeldAccountOfClaim {
+            claim: Slot::new(ClaimedAccount::new(claim)),
+            reply,
+        })
+    }
+
     /// The trust state of the contact `account`: [`Profile::contact_trust`]. It computes no safety
     /// number.
     ///

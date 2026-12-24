@@ -37,12 +37,13 @@ use crate::{contacts, correspondents, grant_fanout, history, public_profiles, se
 pub(super) const NOW: u64 = 1_800_000_000;
 
 /// Every family of records that names an account, by the prefix of its record names.
-pub(super) const FAMILIES: [&str; 17] = [
+pub(super) const FAMILIES: [&str; 18] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
+    "heard-from.v1.",
     "trust.v1.",
     "kept-nodes.v1.",
     "grant.v1.",
@@ -153,7 +154,7 @@ pub(super) fn list_key(database: &Database, account: &AccountBytes, key: &BaseKe
 /// The contact of `stranger`, a head first seen at `first_seen` with `tombstone_removed`, and a
 /// list of `keys` whose seen-base-key rows are stored: a message request as a first message
 /// leaves it.
-pub(super) fn plant_request(
+pub(crate) fn plant_request(
     database: &Database,
     stranger: &Stranger,
     first_seen: u64,
@@ -258,7 +259,7 @@ pub(super) fn rows_of(database: &Database, stranger: &Stranger) -> Vec<(String, 
 }
 
 /// Keeps one text with the request of `stranger`.
-pub(super) fn plant_text(database: &Database, stranger: &Stranger) {
+pub(crate) fn plant_text(database: &Database, stranger: &Stranger) {
     let text = ArrivedText {
         time_ms: NOW * 1_000,
         device_key_hash: &[7; 32],
@@ -288,25 +289,36 @@ pub(super) fn revoked_key(id: u8) -> (DeviceId, DeviceAuthPublicKey) {
     (DeviceId::new(id).unwrap(), device_auth_public_key())
 }
 
-/// Puts one revoked device key that is not canonical into the stored contact of `stranger`: its bit
-/// 255 is set, so the layout of the record reads back and only a full read refuses it.
-pub(super) fn plant_bad_device_key(database: &Database, stranger: &Stranger) {
+/// Gives the stored contact of `stranger` the revoked keys `revoked`, which are in the order of
+/// their bytes.
+pub(super) fn plant_revoked_keys(
+    database: &Database,
+    stranger: &Stranger,
+    revoked: Vec<(DeviceId, DeviceAuthPublicKey)>,
+) {
     let held = contacts::load(database, &stranger.account)
         .unwrap()
         .expect("the contact of the request");
-    let (device_id, key) = revoked_key(9);
+    let added_at = revoked.iter().map(|(_, key)| (*key, 1)).collect();
     let state = StoredReloadState::from_store(
         &stranger.account,
-        vec![(device_id, key)],
+        revoked,
         None,
         0,
         0,
-        vec![(key, 1)],
+        added_at,
         &StoreCharter::mint(),
     )
     .unwrap();
     let revoking = held.clone().with_reload_state(state).unwrap();
     contacts::replace(database, &stranger.account, Some(&held), &revoking).unwrap();
+}
+
+/// Puts one revoked device key that is not canonical into the stored contact of `stranger`: its bit
+/// 255 is set, so the layout of the record reads back and only a full read refuses it.
+pub(super) fn plant_bad_device_key(database: &Database, stranger: &Stranger) {
+    let (device_id, key) = revoked_key(9);
+    plant_revoked_keys(database, stranger, vec![(device_id, key)]);
     let name = format!("contact.v1.{}", stranger.digits());
     let mut record = database.get(&name).unwrap().unwrap().to_vec();
     let bytes = key.serialize();

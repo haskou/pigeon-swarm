@@ -22,6 +22,7 @@ use pigeon_sdk::{
 
 mod gated;
 mod linking;
+mod lock_bound;
 mod strangers;
 
 use crate::support::username::roles_of;

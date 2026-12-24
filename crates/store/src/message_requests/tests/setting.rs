@@ -7,7 +7,7 @@ use super::fixtures::{Stranger, plant_request};
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
 use crate::message_requests::{
-    count_in, heads_in, listing_in, names, plant_stranger_setting_for_a_test,
+    REQUEST_PAGE_ROWS, count_in, heads_in, names, page_in, plant_stranger_setting_for_a_test,
     receive_refuses_strangers, receive_refuses_strangers_in, refuses_strangers,
     set_refuses_strangers_in,
 };
@@ -101,12 +101,12 @@ fn the_setting_is_no_request() {
         profile
             .database
             .transaction(|transaction| {
-                let listing = listing_in(transaction)?;
+                let page = page_in(transaction, 0, REQUEST_PAGE_ROWS)?;
                 Ok::<_, StoreError>((
                     count_in(transaction)?,
                     heads_in(transaction)?.len(),
-                    listing.requests().len(),
-                    listing.unreadable(),
+                    page.rows().len(),
+                    page.unreadable(),
                 ))
             })
             .unwrap()

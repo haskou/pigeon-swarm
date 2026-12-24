@@ -126,17 +126,22 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// [`SdkError::Transport`] when no intro node of the card answers;
     /// [`SdkError::PeerRecord`] and [`SdkError::PeerEquivocation`] when the served
     /// records do not verify, belong to another account or are older than the
-    /// held ones (nothing is stored, except what a refused record still taught a
-    /// held contact, which leaves no correspondent and no number);
+    /// held ones. Such an add accepts nobody and gives no number, but the contact can stay stored
+    /// with what was learned: a refused record can still teach a held contact, and of a card with
+    /// several nodes one answer can make a new contact that another answer then refuses;
     /// [`SdkError::ChangedIdentityNotAccepted`] for an account whose identity is marked changed
     /// and that is no accepted correspondent yet, also when another handle stored the mark while
-    /// the nodes were asked: the contact and its mark stay, and nothing else is stored;
+    /// the nodes were asked: the contact and its mark stay, and nothing else is stored. The
+    /// comparison of the number is the way on, and
+    /// [`Handle::held_account_of_claim`](crate::Handle::held_account_of_claim) gives the account
+    /// it is made for, from the bytes of the card;
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
     /// [`SdkError::HistoryWrite`] when the chat history has no room for the texts of the message
     /// request of the account (no node is asked, and the request is as it was);
-    /// [`SdkError::Store`] when the profile cannot write or its trust record of
-    /// the contact is malformed; [`SdkError::Crypto`]
-    /// when the number cannot be derived.
+    /// [`SdkError::Store`] when the profile cannot write, which accepts nobody, or when the trust
+    /// record of the contact cannot be read; [`SdkError::Crypto`] when the number cannot be
+    /// derived. The number and the trust state are read after the account was accepted, so either
+    /// of those two can leave it an accepted correspondent.
     pub async fn add_contact(&self, card: &ContactCard) -> Result<AddedContact, SdkError> {
         let addresses: Vec<&str> = card.node_addresses().collect();
         self.add_claimed(card.account_bytes(), &addresses, None)
@@ -147,10 +152,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// the account of a card: an entry of a username lookup is a claim too, so the `IdentityDoc`
     /// of the account is fetched at the directory node of `roles` (class N, ADR 0021 section
     /// 2.13) and its two keys must hash to the account of the entry before anything else of it is
-    /// used. Same results, same refusals, nothing stored on a refusal.
+    /// used. Same results and same refusals, which can leave a contact stored and not accepted in
+    /// the same cases.
     ///
     /// # Errors
-    /// The errors of [`add_contact`](Self::add_contact); a document whose keys do not name the
+    /// The errors of [`add_contact`](Self::add_contact), [`SdkError::ChangedIdentityNotAccepted`]
+    /// with its way on included; a document whose keys do not name the
     /// account of the entry is [`SdkError::PeerRecord`] with `WrongAccount`.
     pub async fn add_contact_from_entry(
         &self,

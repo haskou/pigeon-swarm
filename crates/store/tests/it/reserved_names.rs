@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The generic writers and deleters of `Database` and `Transaction` refuse the
 //! namespaces that only the module of a table writes and removes: the chat
-//! history, the outbox, the contact rows and tombstones, the seen message ids and the message requests
-//! (ADR 0028 section 2.1 rule 1 and section 2.10, ADR 0021 section 2.6.2, ADR 0011 section
-//! 2.6.7, ADR 0014 section 2.6.2). One table
+//! history, the outbox, the contact rows and tombstones, the seen message ids, the message
+//! requests, the accepted correspondents and the marks of the contacts that
+//! wrote (ADR 0028 section 2.1 rule 1 and section 2.10, ADR 0021 section
+//! 2.6.2, ADR 0011 section 2.6.7, ADR 0014 section 2.6.2). One table
 //! of the reserved names drives every case; a name that only looks like a
 //! namespace is written and deleted. The sessions
 //! namespace is in `transaction/sessions_table/reserved_names.rs`. Real
@@ -25,7 +26,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 6] = [
+const NAMESPACES: [Namespace; 8] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -104,6 +105,26 @@ const NAMESPACES: [Namespace; 6] = [
             "message_request.v1.a.x",
             "xmessage-request.v1.a.x",
         ],
+    },
+    Namespace {
+        label: "correspondent",
+        reserved: &[
+            "correspondent.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "correspondent.v1.",
+        ],
+        neighbours: &[
+            "correspondent.v1",
+            "correspondent.v2.x",
+            "Correspondent.v1.x",
+        ],
+    },
+    Namespace {
+        label: "mark that a contact wrote",
+        reserved: &[
+            "heard-from.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "heard-from.v1.",
+        ],
+        neighbours: &["heard-from.v1", "heard-from.v2.x", "Heard-from.v1.x"],
     },
 ];
 

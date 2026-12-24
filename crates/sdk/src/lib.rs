@@ -5,7 +5,7 @@
 //! account and device lists: [`identity`], [`recovery`], [`linking_code`], [`linking`],
 //! [`new_device_draft`], [`revocation`], [`own_devices`], `own_list`, [`own_recheck`],
 //! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
-//! [`messaging_target`] (ADR 0021 section 2.16),
+//! [`messaging_target`] (ADR 0021 section 2.16), the names that look equal: [`NameKey`],
 //! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
 //! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
 //! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
@@ -25,6 +25,7 @@
 #[cfg(test)]
 extern crate self as pigeon_sdk;
 
+mod closing;
 pub mod contact_card;
 pub mod contacts;
 mod device_account;
@@ -51,6 +52,7 @@ pub mod linking_code;
 pub(crate) mod mailbox_vault;
 pub mod messaging_target;
 pub mod messenger;
+mod name_key;
 pub mod new_device_draft;
 pub mod node_address;
 pub mod node_roles;
@@ -124,7 +126,8 @@ pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
 pub use handle::{
-    CheckCodeText, CheckCodeTextError, ContactListCursor, ContactListPage, ContactListPageSize,
+    CheckCodeText, CheckCodeTextError, ContactAddedBy, ContactHasWritten, ContactListCursor,
+    ContactListPage, ContactListPageSize, ContactNameChange, ContactNameChanges, ContactNames,
     ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword, GatePasswordError, Handle,
     HandleError, HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
     LinkingStatus, LocalContactName, LocalContactNameError, MessageRequestCursor,
@@ -152,6 +155,7 @@ pub use messenger::{
     MessageRequestText, MessageRequestTexts, Messenger, OutboxCap, QueuedCopyRef, Receiver,
     ResendReport, RowDelivery, ToSendKinds,
 };
+pub use name_key::NameKey;
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
@@ -162,7 +166,7 @@ pub use profile::{
     ProfileRemoved, RestoreStanding, RetentionError, RetentionSetting, RotationDelay,
     RotationDelayError, StoredNode, StoredProfile, UserAuthorization,
     contact_device_notices::{
-        ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
+        ContactDeviceChange, ContactDeviceChangeError, ContactDeviceChangeKind,
     },
     environment::UnlockBudget,
     own_exit::OwnExitError,

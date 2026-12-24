@@ -54,7 +54,7 @@ pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFa
     }
     Ok(RequestList {
         rows: read.rows.into_iter().map(|(_, line)| line).collect(),
-        unreadable: read.unreadable,
+        unreadable: read.unreadable + read.left_out,
     })
 }
 
@@ -90,11 +90,12 @@ async fn page_of(
         .message_requests(cursor, size)
         .await
         .map_err(|error| list_fault(&error))?;
-    let unreadable = page.unreadable();
+    let (unreadable, left_out) = (page.unreadable(), page.left_out());
     let next = page.next_cursor();
     Ok(Pages {
         rows: page.into_rows().iter().map(read_of).collect(),
         unreadable,
+        left_out,
         next,
     })
 }

@@ -24,8 +24,12 @@
 //!
 //! The trust state is read from the trust record of the account. A malformed one is never read
 //! as "not verified": that contact is left out and counted, as one whose contact record names no
-//! account or whose correspondent record is malformed. Only a failure of the database is an
-//! error, and it is the error of the whole list, never a shorter list. No node is asked.
+//! account, whose correspondent record is malformed or whose mark that it wrote is malformed.
+//! Only a failure of the database is an error, and it is the error of the whole list, never a
+//! shorter list. No node is asked.
+//!
+//! One contact is read by its account too ([`Messenger::listed_contact`]), through the function
+//! that reads each contact of the list. A contact the list leaves out and counts is an error there.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{error::StoreError, local_names::LocalName};
@@ -34,12 +38,13 @@ use super::Messenger;
 use crate::{
     error::{SdkError, StoreCause},
     port::{DirectoryConnector, NodeConnector},
-    profile::ContactTrust,
+    profile::{ContactTrust, directory::AcceptedContact},
 };
 
 /// One contact of the list: its account, the display name of its verified profile, the name the
-/// user gave it, the username it was added by and its trust state. It names a contact of the
-/// user, so it has no `Debug`, `Clone`, `Display` or `Serialize`.
+/// user gave it, the username it was added by, its trust state, how it was accepted and whether a
+/// text of it was stored here. It names a contact of the user, so it has no `Debug`, `Clone`,
+/// `Display` or `Serialize`.
 pub(crate) struct ListedContact {
     /// The account, as the stored contact names it.
     pub(crate) account_id: AccountId,
@@ -55,6 +60,8 @@ pub(crate) struct ListedContact {
     pub(crate) username: Option<String>,
     /// The trust state the profile stores for the contact.
     pub(crate) trust: ContactTrust,
+    /// How the contact was accepted and whether a text of it was stored here.
+    pub(crate) accepted: AcceptedContact,
 }
 
 /// The contacts of the list and how many could not be read. It holds the user's contact graph,
@@ -64,7 +71,7 @@ pub(crate) struct ContactListing {
     pub(crate) contacts: Vec<ListedContact>,
     /// The contacts left out, by the record that could not be read: a contact record that names
     /// no account or does not read back (of an accepted correspondent: the contact of a stranger
-    /// is never read), a malformed correspondent or trust record.
+    /// is never read), a malformed correspondent or trust record or mark that it wrote.
     pub(crate) unreadable: usize,
 }
 
@@ -90,45 +97,60 @@ const fn is_database_failure(error: &SdkError) -> bool {
     }
 }
 
-/// The listing of the accepted `accounts`, each with the trust state `trust_of` reads, the name
-/// `name_of` reads, the name of the user `local_name_of` reads and the username `username_of`
-/// reads; `skipped` contacts were left out before. The one place that says what the read of one
-/// contact does to the list: a trust state or a username that cannot be read leaves the contact
-/// out and counts it (the contact record it comes from does not read back), a name or a local
-/// name that cannot be read leaves the row without it, and a failure of the database in any read
-/// is the error of the whole listing.
+/// The contact `account_id` as the list shows it, with the trust state `trust_of` reads, the name
+/// `name_of` reads, the name of the user `local_name_of` reads, the username `username_of` reads
+/// and the acceptance `accepted_of` reads. The one place that says what each read does to a
+/// contact, for the list and for the read of one contact: a trust state, a username or an
+/// acceptance that cannot be read is the error, and a name or a local name that cannot be read
+/// leaves the contact without it. `None` for an account whose acceptance is gone.
 ///
 /// # Errors
-/// The first error of `trust_of`, `name_of`, `local_name_of` or `username_of` that is a failure
-/// of the database ([`is_database_failure`]).
+/// The error of a trust state, a username or an acceptance that cannot be read, and a failure of
+/// the database in any read ([`is_database_failure`]).
+fn contact_from(
+    account_id: AccountId,
+    trust_of: impl FnOnce(&AccountId) -> Result<ContactTrust, SdkError>,
+    name_of: impl FnOnce(&AccountId) -> Result<Option<String>, SdkError>,
+    local_name_of: impl FnOnce(&AccountId) -> Result<Option<String>, SdkError>,
+    username_of: impl FnOnce(&AccountId) -> Result<Option<String>, SdkError>,
+    accepted_of: impl FnOnce(&AccountId) -> Result<Option<AcceptedContact>, SdkError>,
+) -> Result<Option<ListedContact>, SdkError> {
+    let trust = trust_of(&account_id)?;
+    let username = username_of(&account_id)?;
+    let Some(accepted) = accepted_of(&account_id)? else {
+        return Ok(None);
+    };
+    let display_name = of_one_contact(name_of(&account_id))?.flatten();
+    let local_name = of_one_contact(local_name_of(&account_id))?.flatten();
+    Ok(Some(ListedContact {
+        account_id,
+        display_name,
+        local_name,
+        username,
+        trust,
+        accepted,
+    }))
+}
+
+/// The listing of the accepted `accounts`, each as `contact_of` reads it; `skipped` contacts were
+/// left out before. A contact that cannot be read is left out and counted, and a failure of the
+/// database is the error of the whole listing. A contact that is `None` was removed after
+/// `accounts` was read: that account has no row and is not counted.
+///
+/// # Errors
+/// The first error of a read that is a failure of the database ([`is_database_failure`]).
 fn listing_of(
     accounts: Vec<AccountId>,
     skipped: usize,
-    mut trust_of: impl FnMut(&AccountId) -> Result<ContactTrust, SdkError>,
-    mut name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
-    mut local_name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
-    mut username_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut contact_of: impl FnMut(AccountId) -> Result<Option<ListedContact>, SdkError>,
 ) -> Result<ContactListing, SdkError> {
     let mut unreadable = skipped;
     let mut contacts = Vec::with_capacity(accounts.len());
     for account_id in accounts {
-        let Some(trust) = of_one_contact(trust_of(&account_id))? else {
-            unreadable += 1;
-            continue;
-        };
-        let Some(username) = of_one_contact(username_of(&account_id))? else {
-            unreadable += 1;
-            continue;
-        };
-        let display_name = of_one_contact(name_of(&account_id))?.flatten();
-        let local_name = of_one_contact(local_name_of(&account_id))?.flatten();
-        contacts.push(ListedContact {
-            account_id,
-            display_name,
-            local_name,
-            username,
-            trust,
-        });
+        match of_one_contact(contact_of(account_id))? {
+            Some(contact) => contacts.extend(contact),
+            None => unreadable += 1,
+        }
     }
     Ok(ContactListing {
         contacts,
@@ -147,9 +169,40 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// [`SdkError::Store`] for a failure of the database.
     pub(crate) fn listed_contacts(&self) -> Result<ContactListing, SdkError> {
         let accepted = self.profile.grantees()?;
-        listing_of(
-            accepted.accounts,
-            accepted.skipped,
+        listing_of(accepted.accounts, accepted.skipped, |account_id| {
+            self.contact_of(account_id)
+        })
+    }
+
+    /// The contact `account_id` as [`Messenger::listed_contacts`] lists it, or `None` for an
+    /// account that the list neither holds nor counts: one the user did not accept, whose contact
+    /// record is not read then, one with no contact record, and the own account. It reads the
+    /// records of that account alone, with the checks its row costs in the list, and writes
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a contact that the list leaves out and counts, and for a failure
+    /// of the database.
+    pub(crate) fn listed_contact(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<Option<ListedContact>, SdkError> {
+        if account_id == self.profile.account_id()
+            || !self.profile.is_correspondent_crypto(account_id)?
+        {
+            return Ok(None);
+        }
+        let held = self
+            .profile
+            .held_account_of_claim_crypto(account_id.as_bytes())?;
+        held.map_or(Ok(None), |held| self.contact_of(held))
+    }
+
+    /// The accepted contact `account_id` with every read of its row: the one function behind the
+    /// list and the read of one contact. Errors: as [`contact_from`].
+    fn contact_of(&self, account_id: AccountId) -> Result<Option<ListedContact>, SdkError> {
+        contact_from(
+            account_id,
             |account_id| self.profile.contact_trust_crypto(account_id),
             |account_id| self.listed_name(account_id),
             |account_id| {
@@ -164,6 +217,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     .contact_username(account_id)?
                     .map(|name| name.as_str().to_owned()))
             },
+            |account_id| self.profile.accepted_contact(account_id),
         )
     }
 

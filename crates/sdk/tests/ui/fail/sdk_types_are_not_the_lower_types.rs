@@ -6,15 +6,7 @@
 //! state of `pigeon-store` is not here: the SDK does not export it
 //! (`device_state_is_not_exported_by_the_sdk`).
 
-fn _t1(
-    v: pigeon_sdk::ContactDeviceNotice,
-) -> pigeon_store::contact_device_notices::ContactDeviceNotice {
-    v
-}
-
-fn _t2(
-    v: pigeon_sdk::ContactDevicesRemoved,
-) -> pigeon_store::contact_device_notices::ContactDevicesRemoved {
+fn _t1(v: pigeon_sdk::ContactDeviceChange) -> pigeon_store::contact_device_notices::RemovedDevices {
     v
 }
 

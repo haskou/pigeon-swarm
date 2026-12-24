@@ -4,9 +4,9 @@
 
 use super::composer::{ada_row, answer, answered, composer, submit, text, ticket, with_ada};
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, refused, reload};
+use super::{enter, moved, refused, reload};
 use crate::model::shell::{
-    ComposerPhase, Link, Mark, Origin, PausedPlace, PortAnswer, Refusal, Shell, ShellEffect,
+    ComposerPhase, Link, Mark, Outgoing, PausedPlace, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
 use crate::port::chat::{
@@ -85,8 +85,8 @@ fn state_at(shell: &Shell, place: u64) -> Option<Delivery> {
 #[test]
 fn a_sent_answer_shows_the_page_and_the_state_of_the_message() {
     let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(sent_at(0, "hola")));
+    enter(&mut shell, submit("hola"));
+    let effect = answered(&mut shell, 1, Ok(sent_at(0, "hola")));
     // A state that is final is not read again; the chats of the column are.
     assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
     assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
@@ -98,7 +98,7 @@ fn a_sent_answer_shows_the_page_and_the_state_of_the_message() {
 fn a_finished_send_holds_no_text() {
     let mut shell = with_ada();
     let before = shell.clone();
-    moved(&mut shell, submit("a planted text"));
+    enter(&mut shell, submit("a planted text"));
     assert!(
         !shell.pending.is_empty(),
         "the control: it is held meanwhile"
@@ -108,7 +108,7 @@ fn a_finished_send_holds_no_text() {
         slice: slice(vec![]),
         ..sent_at(0, "a planted text")
     };
-    answered(&mut shell, 1, "a planted text", Origin::Typed, Ok(outcome));
+    answered(&mut shell, 1, Ok(outcome));
     assert!(shell.pending.is_empty());
     assert!(shell.local.is_empty());
     assert!(shell.sent_again.is_empty());
@@ -119,8 +119,8 @@ fn a_finished_send_holds_no_text() {
 #[test]
 fn a_send_refused_as_paused_reads_the_list_again() {
     let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Err(SendFault::Paused));
+    enter(&mut shell, submit("hola"));
+    let effect = answered(&mut shell, 1, Err(SendFault::Paused));
     assert_eq!(effect, reload(&shell));
     assert!(shell.contacts.loading);
 }
@@ -128,12 +128,12 @@ fn a_send_refused_as_paused_reads_the_list_again() {
 #[test]
 fn a_send_to_keys_that_changed_warns_and_stays_on() {
     let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
+    enter(&mut shell, submit("hola"));
     let outcome = SendOutcome {
         warned: true,
         ..sent_at(0, "hola")
     };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome));
+    answered(&mut shell, 1, Ok(outcome));
     assert!(conversation(&shell).warned);
     assert_eq!(composer(&shell).phase, ComposerPhase::Ready);
 }
@@ -141,13 +141,13 @@ fn a_send_to_keys_that_changed_warns_and_stays_on() {
 #[test]
 fn a_failed_page_after_a_send_leaves_the_state_of_the_older_message() {
     let mut shell = with_states(&[FAILED]);
-    moved(&mut shell, submit("dos"));
+    enter(&mut shell, submit("dos"));
     let outcome = SendOutcome {
         slice: slice(vec![]),
         ..sent_at(1, "dos")
     };
     // The page that came with the answer was not read: it is asked for again.
-    let effect = answered(&mut shell, 1, "dos", Origin::Typed, Ok(outcome));
+    let effect = answered(&mut shell, 1, Ok(outcome));
     assert_eq!(
         effect,
         ShellEffect::LoadPage {
@@ -234,6 +234,7 @@ fn a_reset_page_keeps_the_newer_state_of_a_message_it_still_holds() {
         lines: vec![Line { at: at(0), ..held }],
         reset: true,
         contact: None,
+        unsent: None,
     };
     moved(&mut shell, page(None, Ok(reset)));
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
@@ -254,7 +255,7 @@ fn a_change_of_a_message_of_another_chat_changes_nothing_here() {
 #[test]
 fn an_open_state_that_came_into_view_is_read_once_more() {
     let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
+    enter(&mut shell, submit("hola"));
     // The runtime says the message went out before its answer arrives: its
     // line is not here yet.
     let before = shell.clone();
@@ -262,7 +263,7 @@ fn an_open_state_that_came_into_view_is_read_once_more() {
     assert_eq!(shell, before);
     let mut outcome = sent_at(0, "hola");
     outcome.slice = slice(vec![own_line(0, "hola", open(4, Delivery::Waiting))]);
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(outcome.clone()));
+    let effect = answered(&mut shell, 1, Ok(outcome.clone()));
     assert_eq!(
         effect,
         ShellEffect::ReadDelivery {
@@ -300,8 +301,13 @@ fn the_first_page_reads_its_open_states_and_then_the_devices() {
         matches!(effect, ShellEffect::LoadDevices { .. }),
         "{effect:?}"
     );
-    // Once only: a later read of states asks for no devices.
-    assert_eq!(moved(&mut shell, read(Vec::new())), ShellEffect::None);
+    // Once only: a later read of states asks for no devices, and the changes of
+    // the devices of the contact are listed last.
+    let effect = moved(&mut shell, read(Vec::new()));
+    assert!(
+        matches!(effect, ShellEffect::ListContactDevices { .. }),
+        "{effect:?}"
+    );
 }
 
 #[test]
@@ -475,8 +481,7 @@ fn try_again_sends_the_text_it_is_drawn_under() {
         effect,
         ShellEffect::Send {
             to: key(1),
-            text: text("text 1"),
-            origin: Origin::Retry,
+            what: Outgoing::Again(text("text 1")),
             ticket: ticket(&shell, 1),
         }
     );
@@ -502,13 +507,7 @@ fn try_again_is_off_once_the_new_send_is_stored() {
     assert_eq!(refused(&mut shell, again(0)), Refusal::Busy);
     // The send was refused: its failed row offers the next try, the message it
     // came from does not.
-    answered(
-        &mut shell,
-        1,
-        "text 0",
-        Origin::Retry,
-        Err(SendFault::NotSent),
-    );
+    answered(&mut shell, 1, Err(SendFault::NotSent));
     assert_eq!(refused(&mut shell, again(0)), Refusal::Busy);
     let failed = shell.pending_of(key(1))[0].ticket;
     moved(
@@ -517,7 +516,7 @@ fn try_again_is_off_once_the_new_send_is_stored() {
     );
     let mut outcome = sent_at(2, "text 0");
     outcome.slice = slice(lines_of(&[FAILED, FAILED, Delivery::Sent]));
-    answered(&mut shell, 1, "text 0", Origin::Retry, Ok(outcome));
+    answered(&mut shell, 1, Ok(outcome));
     // It went: the old message keeps its state and offers nothing more, also
     // after the chat was left and opened again.
     assert_eq!(offers(&shell), [false, true, true]);
@@ -533,7 +532,7 @@ fn try_again_is_off_once_the_new_send_is_stored() {
 }
 
 #[test]
-fn a_message_a_device_may_have_is_never_sent_again() {
+fn only_a_message_no_device_is_known_to_have_is_sent_again() {
     for state in [
         Delivery::Waiting,
         Delivery::Sent,
@@ -542,7 +541,6 @@ fn a_message_a_device_may_have_is_never_sent_again() {
         Delivery::Partly(Rest::Paused),
         Delivery::Partly(Rest::NoAnswer),
         Delivery::Partly(Rest::Lost),
-        Delivery::NoAnswer,
         Delivery::NotKnown,
     ] {
         let mut shell = with_states(&[state]);
@@ -552,11 +550,13 @@ fn a_message_a_device_may_have_is_never_sent_again() {
             "{state:?}"
         );
     }
-    let mut shell = with_states(&[FAILED]);
-    assert_eq!(refused(&mut shell, again(7)), Refusal::Unexpected);
-    // The control: the one state that offers it.
-    let effect = moved(&mut shell, again(0));
-    assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
+    // The controls: the two states that offer it.
+    for state in [FAILED, Delivery::NoAnswer] {
+        let mut shell = with_states(&[state]);
+        assert_eq!(refused(&mut shell, again(7)), Refusal::Unexpected);
+        let effect = moved(&mut shell, again(0));
+        assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
+    }
 }
 
 #[test]
@@ -569,15 +569,19 @@ fn retry_on_a_paused_contact_asks_for_no_effect() {
 
 #[test]
 fn a_closed_account_during_a_send_offers_no_second_send() {
-    for (origin, first) in [(Origin::Typed, submit("hola")), (Origin::Retry, again(0))] {
+    for typed in [true, false] {
         for (fault, offered) in [
             (SendFault::Closed, false),
             // The control: a send that surely did not go out offers one.
             (SendFault::NotSent, true),
         ] {
             let mut shell = with_states(&[FAILED]);
-            moved(&mut shell, first.clone());
-            answered(&mut shell, 1, "hola", origin, Err(fault));
+            if typed {
+                enter(&mut shell, submit("hola"));
+            } else {
+                moved(&mut shell, again(0));
+            }
+            answered(&mut shell, 1, Err(fault));
             let failed = shell.pending_of(key(1))[0].clone();
             assert_eq!(failed.failed, Some(fault));
             let press = ShellEvent::User(UserEvent::RetryPendingPressed(failed.ticket));
@@ -586,7 +590,7 @@ fn a_closed_account_during_a_send_offers_no_second_send() {
             } else {
                 assert_eq!(refused(&mut shell, press), Refusal::Unexpected);
                 // Nor from the message a retry came from.
-                if origin == Origin::Retry {
+                if !typed {
                     assert_eq!(refused(&mut shell, again(0)), Refusal::Busy);
                 }
             }
@@ -597,15 +601,15 @@ fn a_closed_account_during_a_send_offers_no_second_send() {
 #[test]
 fn a_send_answer_after_the_chat_switched_leaves_the_open_chat_as_it_is() {
     let mut shell = with_ada();
-    moved(&mut shell, submit("hola"));
+    enter(&mut shell, submit("hola"));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
     let before_main = shell.main.clone();
-    let effect = answered(&mut shell, 1, "hola", Origin::Typed, Ok(sent_at(0, "hola")));
+    let effect = answered(&mut shell, 1, Ok(sent_at(0, "hola")));
     assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
     assert_eq!(shell.main, before_main);
     assert!(shell.pending.is_empty());
     // A refusal nobody waits for any more is refused.
-    let late = answer(&shell, 1, "x", Origin::Typed, Err(SendFault::NotSent));
+    let late = answer(&shell, 1, Err(SendFault::NotSent));
     assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
 }
 

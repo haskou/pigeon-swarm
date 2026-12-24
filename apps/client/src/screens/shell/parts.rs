@@ -28,6 +28,7 @@ use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
+use crate::model::shell::official::is_marked;
 use crate::model::shell::strings::trust::chip;
 use crate::model::shell::strings::{Line, NAME_NOTES, PersonNotice};
 use crate::model::shell::{NoteSays, ShortNumber, Subject};
@@ -35,7 +36,7 @@ use crate::port::chat::{ContactName, SafetyNumber, Trust};
 use crate::port::first_run::AccountNumber;
 use crate::text::look::ChipTone;
 use crate::text::requests::request;
-use crate::text::shell::{name as name_text, side};
+use crate::text::shell::{name as name_text, side, trust};
 use crate::text::spoken::SpokenWords;
 use crate::text::{Message, Named, UserText};
 
@@ -111,6 +112,20 @@ pub fn TrustChip(trust: Trust) -> Element {
     }
 }
 
+/// "Not official", at a name that an account chose
+/// ([`is_marked`]). It has the look of
+/// "Not verified".
+#[component]
+pub fn NotOfficialChip() -> Element {
+    rsx! {
+        Chip {
+            kind: ChipKind::Warn,
+            label: texts().plain(trust::CHIP_NOT_OFFICIAL),
+            icon: chip_icon(ChipTone::Warn),
+        }
+    }
+}
+
 /// An account number as it is drawn: whole, on a line of its own under the name.
 /// It is not read aloud: [`SpokenAccount`] says it.
 #[component]
@@ -175,9 +190,13 @@ pub fn beside_number(name: &ContactName) -> Option<UserText> {
 }
 
 /// A name with its account number, in a row of a list. `name` is `None` for a
-/// contact that nobody named ([`beside_number`]).
+/// contact that nobody named ([`beside_number`]). `sign` is a chip at the name.
 #[component]
-pub fn NameLines(name: Option<UserText>, number: AccountNumber) -> Element {
+pub fn NameLines(
+    name: Option<UserText>,
+    number: AccountNumber,
+    #[props(default)] sign: Option<Element>,
+) -> Element {
     rsx! {
         span { class: "found-words",
             SpokenAccount { number: number.clone() }
@@ -187,6 +206,9 @@ pub fn NameLines(name: Option<UserText>, number: AccountNumber) -> Element {
                 }
             }
             AccountLine { number }
+            if let Some(sign) = sign {
+                span { class: "name-sign", {sign} }
+            }
         }
     }
 }
@@ -249,6 +271,7 @@ pub fn Who(
 pub fn ContactWho(subject: Subject, trust: Option<Trust>) -> Element {
     let name = UserText::new(subject.name.text().to_owned());
     let beside = beside_number(&subject.name);
+    let marked = is_marked(trust, &subject.name);
     rsx! {
         Who {
             mark: rsx! {
@@ -265,6 +288,9 @@ pub fn ContactWho(subject: Subject, trust: Option<Trust>) -> Element {
             number: subject.number,
             if let Some(trust) = trust {
                 TrustChip { trust }
+            }
+            if marked {
+                NotOfficialChip {}
             }
         }
     }

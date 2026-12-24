@@ -198,7 +198,7 @@ pub const fn node_fault(fault: NodeFault) -> PersonNotice {
 #[must_use]
 pub const fn stopped(why: &Stopped) -> PersonNotice {
     match why {
-        Stopped::Node(fault) => node_fault(*fault),
+        Stopped::Node(fault) | Stopped::Earlier(fault) => node_fault(*fault),
         Stopped::NotTakenBack => NOT_TAKEN_BACK,
         Stopped::Halfway { .. } => HALFWAY,
     }

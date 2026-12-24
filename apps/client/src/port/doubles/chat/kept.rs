@@ -8,9 +8,10 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use super::{line, sent_at, slice};
+use super::{line, row, sent_at, slice};
 use crate::port::chat::{
-    AccountKey, Direction, HistorySlice, Line, MessageText, NotSavedWhy, SendFault, SendOutcome,
+    AccountKey, Direction, HistorySlice, Line, MessageText, NotSavedWhy, RowKey, SendFault,
+    SendOutcome,
 };
 use crate::port::space::{Fullness, Space};
 
@@ -57,6 +58,11 @@ impl KeptChats {
     /// How many messages `account` holds.
     pub(super) fn held(&self, account: AccountKey) -> usize {
         self.chats.borrow().get(&account).map_or(0, Vec::len)
+    }
+
+    /// The key of the next message to `account`.
+    pub(super) fn next_row(&self, account: AccountKey) -> RowKey {
+        row(u64::try_from(self.held(account)).unwrap_or(0))
     }
 
     /// Keeps `text` as the newest message to `account`, or refuses it when the

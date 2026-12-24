@@ -50,8 +50,6 @@ pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
 pub const STATUS_ID: &str = "unlock-status";
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "marker-unlock-link";
-/// The id of the marker of "Close Pigeon Swarm".
-const CLOSE_MARKER: &str = "marker-unlock-close";
 
 /// The unlock gate in the state `unlock`. `generation` is the key of the
 /// password form: a new value gives a new form with an empty field. `locked`
@@ -439,15 +437,12 @@ fn fault_controls(state: UnlockState) -> Element {
         UnlockState::KeyStoreAdapterFault => rsx! {
             GateText { text: words.plain(key::ADAPTER_SUPPORT), align: Align::Centre }
             div { class: "choices",
-                // Not built yet: close the app from this screen.
                 ActionButton {
                     form: Control::UnlockClose.form(),
                     kind: ButtonKind::Neutral,
                     label: words.plain(key::CLOSE_APP_LABEL),
                     wide: true,
-                    marker: CLOSE_MARKER,
                 }
-                Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
             }
         },
         // Another build has the key: a new try helps only when the store

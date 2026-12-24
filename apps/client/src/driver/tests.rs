@@ -15,6 +15,7 @@ use crate::model::first_run::{
     UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
+use crate::port::account_at::{AccountAt, Elsewhere};
 use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::doubles::pasteboard::PasteboardDouble;
@@ -171,6 +172,20 @@ fn save_node_saves_the_node_that_was_shown_and_hands_the_answer_to_its_step() {
         assert_eq!(backend.calls(), [Call::SaveNode(NODE.to_owned())]);
         assert_eq!(events, [expected]);
     }
+}
+
+#[test]
+fn a_node_is_asked_for_the_account_and_nothing_is_saved_by_the_ask() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let answer = AccountAt::NotHeld(Elsewhere::Serves);
+    backend.rewrite(|script| script.account_at = Some(answer));
+    let events = events_of(
+        &backend,
+        Effect::AskAccount(reached_node(NODE)),
+        Carried::Nothing,
+    );
+    assert_eq!(backend.calls(), [Call::AccountAt(NODE.to_owned())]);
+    assert_eq!(events, [Event::Node(NodeEvent::AccountAsked(answer))]);
 }
 
 #[test]

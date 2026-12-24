@@ -3,13 +3,17 @@
 //! the whole app, and a choice that could not be kept.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+use pigeon_platform::data_dir::private_tempdir;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::history::{loaded, settings_page, space};
 use super::{Run, held, open_with_two};
+use crate::backend::settings;
+use crate::model::settings::Language as Chosen;
 use crate::model::shell::{KeepPage, LanguageNote, Page, Shell};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
@@ -17,6 +21,7 @@ use crate::port::first_run::Tier;
 use crate::port::language::{LanguageStore, NotKept};
 use crate::screens::shell::handlers::ShellControl;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellView};
+use crate::startup::start_language;
 use crate::test_probes::Page as TestPage;
 use crate::text::Language;
 
@@ -45,6 +50,12 @@ fn language_page(note: LanguageNote) -> Shell {
 
 /// The shell at `start` in a page that keeps the choice in `store`.
 fn run_with(start: Shell, store: &Rc<Store>) -> Run {
+    let store: Rc<dyn LanguageStore> = store.clone();
+    run_over(start, &store)
+}
+
+/// As [`run_with`], over any place that keeps the choice.
+fn run_over(start: Shell, store: &Rc<dyn LanguageStore>) -> Run {
     let chat = Rc::new(ChatDouble::new(held()));
     let seen = Rc::new(std::cell::RefCell::new(start.clone()));
     let mut page = TestPage::open({
@@ -53,8 +64,7 @@ fn run_with(start: Shell, store: &Rc<Store>) -> Run {
             let port: Rc<dyn ChatBackend> = chat.clone();
             use_context_provider(|| ChatHandle(port));
             use_context_provider(|| OffsetHandle::fixed(UtcOffset::UTC));
-            let keeper: Rc<dyn LanguageStore> = store.clone();
-            use_context_provider(|| LanguageHandle(keeper));
+            use_context_provider(|| LanguageHandle(Rc::clone(&store)));
             let shell = use_signal(|| start.clone());
             seen.replace(shell.read().clone());
             rsx! {
@@ -187,15 +197,63 @@ fn a_read_of_the_chats_that_is_due_starts_with_the_choice_and_is_answered() {
 }
 
 #[test]
-fn the_language_in_use_asks_for_no_write() {
-    let kept = store(true);
-    let mut run = run_with(language_page(LanguageNote::None), &kept);
+fn a_press_on_the_language_in_use_is_saved_too() {
+    // Nothing was saved before, or the last write failed and says so.
+    for before in [LanguageNote::None, LanguageNote::NotChanged] {
+        let kept = store(true);
+        let mut run = run_with(language_page(before), &kept);
+        assert!(run.press(ShellControl::ChooseEnglish));
+        assert_eq!(kept.writes.get(), 1, "{before:?}");
+        assert_eq!(
+            run.model().settings.expect("open").language,
+            LanguageNote::Saved(Language::ENGLISH),
+            "{before:?}"
+        );
+        let html = run.html();
+        assert!(
+            html.contains("Language: English. Saved on this device."),
+            "{html}"
+        );
+        assert!(!html.contains("The language was not changed"), "{html}");
+        assert_eq!(checked(&html), [true, false], "{html}");
+    }
+}
+
+/// The settings file of a profile folder, as the place that keeps the choice.
+struct SettingsFile(PathBuf);
+
+impl LanguageStore for SettingsFile {
+    fn keep(&self, language: Language) -> Result<(), NotKept> {
+        let chosen = Chosen::ALL
+            .into_iter()
+            .find(|chosen| chosen.tag() == language.tag())
+            .ok_or(NotKept)?;
+        settings::save_language(&self.0, chosen).map_err(|_| NotKept)
+    }
+}
+
+/// The language that the settings file in `folder` names.
+fn saved_in(folder: &Path) -> Option<Language> {
+    let settings = settings::load(folder).expect("the file loads");
+    let chosen = settings.language()?;
+    Language::from_tag(chosen.tag())
+}
+
+#[test]
+fn the_language_in_use_stays_after_a_press_on_it_when_the_system_has_another_one() {
+    let guard = private_tempdir().expect("a private folder");
+    let folder = std::fs::canonicalize(guard.path()).expect("resolved");
+    assert_eq!(saved_in(&folder), None);
+    let place: Rc<dyn LanguageStore> = Rc::new(SettingsFile(folder.clone()));
+    let mut run = run_over(language_page(LanguageNote::None), &place);
     assert!(run.press(ShellControl::ChooseEnglish));
-    assert_eq!(kept.writes.get(), 0);
-    assert_eq!(
-        run.model().settings.expect("open").language,
-        LanguageNote::None
-    );
+
+    // With nothing saved, a system in Spanish would open the app in Spanish.
+    let system = Language::from_locales(["es_ES.UTF-8"]);
+    assert_eq!(system, Language::SPANISH);
+    let saved = saved_in(&folder);
+    assert_eq!(saved, Some(Language::ENGLISH));
+    assert_eq!(start_language(saved), Language::ENGLISH);
 }
 
 #[test]

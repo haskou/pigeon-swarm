@@ -60,9 +60,9 @@ def details_with_history():
     return panel
 
 
-def chat(name, *above, typed=None, panel=None, overlay=None, empty=False, header_open=False):
+def chat(name, *above, typed=None, panel=None, overlay=None, empty=False, header_open=False, lang=ENGLISH):
     """A chat of the Mac client with what sits between the messages and the composer."""
-    main = mac_messages(F("Start", intro_card(), w="fill", pad=(0, 20, 14, 20)), T(t("HIST_EMPTY"), "support", "text/3", w="fill", align="center")) if empty else mac_history()
+    main = mac_messages(F("Start", intro_card(), w="fill", pad=(0, 20, 14, 20)), T(t("HIST_EMPTY"), "support", "text/3", w="fill", align="center")) if empty else mac_history(lang)
     kids = [mac_header(panel_open=header_open), LINE(), main, *above, mac_composer(typed=typed)]
     return desktop(name, kids, 0, mac=True, chats="all", panel=panel, overlay=overlay)
 
@@ -189,7 +189,7 @@ def screens():
 def spanish_screens():
     """The two dialogs and the received message in Spanish. They are not on the page `Full history`: Spanish lives only in `msgreq_copy.py` (the
     language check of `just flows`), so `build.py --spanish <folder>` draws them into a folder of its own."""
-    base = chat("History / delete history, Spanish", typed=None, panel=details_with_history(), overlay=scrim(delete_dialog(SPANISH)), header_open=True)
+    base = chat("History / delete history, Spanish", typed=None, panel=details_with_history(), overlay=scrim(delete_dialog(SPANISH)), header_open=True, lang=SPANISH)
     keep = privacy("Settings / privacy, keep fewer messages, Spanish", keep=True, overlay=tall_scrim(keep_dialog(SPANISH)))
     kept = received(SPANISH)
     for frame in kept:

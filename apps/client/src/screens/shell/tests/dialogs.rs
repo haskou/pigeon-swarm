@@ -6,6 +6,7 @@
 use dioxus::html::input_data::keyboard_types::Key;
 
 use super::{Run, open_with_two};
+use crate::model::account_at::Without;
 use crate::model::shell::{
     AddPhase, AddStep, Choice, Outcome, OwnCard, PortAnswer, Read, Shell, ShellEvent, UserEvent,
     Way,
@@ -65,6 +66,14 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("retention", confirming()),
         ("use the new node", super::nodes::at_question()),
         ("remove a saved node", super::saved_nodes::at_question()),
+        (
+            "use a node without the account",
+            super::node_account::at_question(Without::NotWorking),
+        ),
+        (
+            "use the new node without the account",
+            super::node_account::at_question_after_the_new_id(),
+        ),
     ];
     dialogs.extend(super::username::dialogs());
     dialogs.extend(super::requests::each_question());
@@ -179,11 +188,6 @@ pub(super) fn each_step_inside() -> Vec<(&'static str, Shell, UserEvent)> {
             "save the alias",
             dialog("alias"),
             UserEvent::AliasSubmitted(LocalNameText::new("Ana".to_owned())),
-        ),
-        (
-            "use the new node",
-            dialog("use the new node"),
-            UserEvent::NodeNewConfirmed { ticked: true },
         ),
     ]
 }

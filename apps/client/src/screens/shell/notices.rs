@@ -15,22 +15,28 @@ use crate::components::dialog::inert;
 use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
+use crate::model::account_at::MISSING;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::nodes::BANNER;
 use crate::model::shell::strings::{PARTLY, UNNAMED, start_fault};
-use crate::model::shell::{Cuts, Link, LocalLine, MessageKey};
-use crate::port::chat::LinkState;
+use crate::model::shell::{Cuts, Link, LocalLine, MessageKey, Shell};
+use crate::port::chat::{LinkState, StartFault};
 use crate::text::UserText;
 use crate::text::common::words;
 use crate::text::history::settings::MENU_NODE;
 
 /// The notice of the link: an open that failed, with "Try again" where a new
 /// open can mend it, or a node that hands over only a part of the messages. That
-/// one has no button: the runtime keeps reading by itself.
+/// one has no button: the runtime keeps reading by itself. It is left out while
+/// the node says that it does not have the account (`lacks`), which says more.
+///
+/// A node that takes no new accounts can be mended by its owner, or by choosing
+/// another node: that notice has the way to the Nodes page too.
 #[component]
-pub fn LinkNotice(link: Link) -> Element {
+pub fn LinkNotice(link: Link, lacks: bool) -> Element {
     let fault = match link {
         Link::OpenFailed(fault) => fault,
+        Link::Open(LinkState::Partly) if lacks => return rsx! {},
         Link::Open(LinkState::Partly) => {
             return rsx! {
                 div { class: "shell-notice",
@@ -50,15 +56,34 @@ pub fn LinkNotice(link: Link) -> Element {
         div { class: "shell-notice",
             NoticeBox { notice: start_fault(fault) }
             if can_retry(fault) {
-                ActionButton {
-                    form: ShellControl::RetryStart.form().unwrap_or_default(),
-                    kind: ButtonKind::Neutral,
-                    label: texts().plain(words::TRY_AGAIN),
+                div { class: "actions",
+                    ActionButton {
+                        form: ShellControl::RetryStart.form().unwrap_or_default(),
+                        kind: ButtonKind::Neutral,
+                        label: texts().plain(words::TRY_AGAIN),
+                    }
+                    if fault == StartFault::RegistrationClosed {
+                        ActionButton {
+                            form: ShellControl::BannerNodes.form().unwrap_or_default(),
+                            kind: ButtonKind::Neutral,
+                            label: texts().plain(MENU_NODE),
+                        }
+                    }
                 }
                 Fixed { control: ShellControl::RetryStart }
             }
         }
     }
+}
+
+/// Whether a notice with the button to the Nodes page is drawn: one of the top
+/// row, or that of an open the node refused, which no page of the settings has.
+#[must_use]
+pub fn lead_to_nodes(shell: &Shell) -> bool {
+    let closed = shell.link == Link::OpenFailed(StartFault::RegistrationClosed);
+    shell.own_node.banner().is_some()
+        || shell.node_lacks_account()
+        || (closed && shell.settings.is_none())
 }
 
 /// The banner of every screen while another node answers at `name`, the name
@@ -71,14 +96,36 @@ pub fn OtherNodeBanner(name: UserText, way: bool, behind_dialog: bool) -> Elemen
         div { class: "tier-banner",
             PersonNote { notice: BANNER, name }
             if way {
-                div { class: "actions", "inert": inert(behind_dialog),
-                    ActionButton {
-                        form: ShellControl::BannerNodes.form().unwrap_or_default(),
-                        kind: ButtonKind::Neutral,
-                        label: texts().plain(MENU_NODE),
-                    }
-                    Fixed { control: ShellControl::BannerNodes }
-                }
+                ToNodes { behind_dialog }
+            }
+        }
+    }
+}
+
+/// The notice of every page while the own node says that it does not have the
+/// account. It has no close control. `way` as in [`OtherNodeBanner`].
+#[component]
+pub fn NodeAccountBanner(way: bool, behind_dialog: bool) -> Element {
+    rsx! {
+        div { class: "tier-banner",
+            NoticeBox { notice: MISSING }
+            if way {
+                ToNodes { behind_dialog }
+            }
+        }
+    }
+}
+
+/// The button of a notice in the top row that opens the Nodes page. The root of
+/// the shell draws its one form.
+#[component]
+fn ToNodes(behind_dialog: bool) -> Element {
+    rsx! {
+        div { class: "actions", "inert": inert(behind_dialog),
+            ActionButton {
+                form: ShellControl::BannerNodes.form().unwrap_or_default(),
+                kind: ButtonKind::Neutral,
+                label: texts().plain(MENU_NODE),
             }
         }
     }

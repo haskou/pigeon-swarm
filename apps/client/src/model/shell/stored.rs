@@ -94,7 +94,9 @@ impl Shell {
     /// Whether the rows shown are those of the pages `contacts` and `chats`.
     fn shows(&self, contacts: Option<&ContactPage>, chats: Option<&ChatPage>) -> bool {
         contacts.is_some_and(|page| page.rows == self.contacts.rows)
-            && chats.is_some_and(|page| page.rows == self.chats.rows)
+            && chats.is_some_and(|page| {
+                page.rows == self.chats.rows && page.unsent == self.chats.unsent
+            })
     }
 }
 

@@ -33,6 +33,7 @@ mod language;
 pub(crate) mod leftovers;
 pub mod look;
 pub mod names;
+pub mod node_account;
 pub mod notices;
 pub mod password;
 pub mod pieces;
@@ -77,6 +78,7 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .chain(security::GROUPS)
         .chain(password::GROUPS)
         .chain(signin_nodes::GROUPS)
+        .chain(node_account::GROUPS)
         .flat_map(|group| group.iter())
 }
 

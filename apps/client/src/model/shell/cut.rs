@@ -22,6 +22,8 @@ pub enum MessageKey {
     Session(u64),
     /// An own message whose send did not answer yet, or was refused.
     Pending(SendTicket),
+    /// An own message of an earlier run that was not sent.
+    Unsent(RowKey),
     /// A message of the request on the page, by its place among them: they are
     /// oldest first, and a later one never takes the place of another.
     Request(usize),
@@ -148,6 +150,7 @@ impl Shell {
         if let Some(chat) = self.chat_mut() {
             chat.cuts.quiet();
             chat.news.spoken.quiet();
+            chat.contact_devices.pressed();
         }
         if let Main::Contact(details) = &mut self.main {
             details.erased = false;
@@ -193,6 +196,7 @@ pub(super) fn more(shell: &Shell, message: MessageKey) -> Step {
             .iter()
             .find(|row| row.ticket == ticket)
             .map(|row| &row.text),
+        MessageKey::Unsent(row) => chat.unsent_text(row),
     }
     .ok_or(Refusal::Unexpected)?;
     if let Some(open) = next.chat_mut() {

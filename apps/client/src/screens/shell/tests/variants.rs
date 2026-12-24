@@ -7,7 +7,7 @@
 use crate::model::shell::Full;
 use crate::port::chat::{
     AddFault, CardFault, Delivery, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
-    NumberFault, PasteFault, Rest, SendFault, StartFault, Trust,
+    NumberFault, PasteFault, Rest, SendFault, StartFault, StoreFault, Trust,
 };
 use crate::port::devices::{DevicesFault, RemovalWait};
 pub(super) use crate::port::doubles::chat::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
@@ -20,6 +20,7 @@ every_variant!(pub(super) START_FAULTS: StartFault = [
     StartFault::NotOpen,
     StartFault::Unreachable,
     StartFault::Refused,
+    StartFault::RegistrationClosed,
     StartFault::DeviceRemoved,
     StartFault::Closed,
     StartFault::Unclassified,
@@ -60,12 +61,24 @@ every_variant!(pub(super) SEND_FAULTS: SendFault = [
     SendFault::ConversationFull,
     SendFault::HistoryFull,
     SendFault::NotSaved,
+    SendFault::NotThere,
     SendFault::TooLong,
     SendFault::Empty,
     SendFault::Busy,
     SendFault::Closed,
     SendFault::Unclassified,
 ]);
+
+/// One of each kind of [`StoreFault`]; the kinds of a refusal are [`SEND_FAULTS`].
+pub(super) const STORE_FAULTS: &[StoreFault] = &[
+    StoreFault::Full,
+    StoreFault::NotWritten,
+    StoreFault::NotThere,
+    StoreFault::Refused(SendFault::Busy),
+];
+const _: fn(StoreFault) = |fault| match fault {
+    StoreFault::Full | StoreFault::NotWritten | StoreFault::NotThere | StoreFault::Refused(_) => {}
+};
 
 every_variant!(pub(super) NOT_DELIVERED_REASONS: NotDeliveredWhy = [
     NotDeliveredWhy::Expired,
@@ -125,6 +138,7 @@ every_variant!(pub(super) ADD_FAULTS: AddFault = [
     AddFault::NotKnown,
     AddFault::RequestUnreadable,
     AddFault::KeysChanged,
+    AddFault::KeysToCompare,
     AddFault::HistoryFull,
     AddFault::Closed,
     AddFault::Unclassified,
@@ -232,6 +246,7 @@ fn every_list_has_each_variant_once() {
     distinct(LIST_FAULTS);
     distinct(HISTORY_FAULTS);
     distinct(SEND_FAULTS);
+    distinct(STORE_FAULTS);
     distinct(NOT_DELIVERED_REASONS);
     distinct(RESTS);
     distinct(DELIVERY_STATES);

@@ -10,6 +10,7 @@ mod alike;
 mod away;
 mod chat_controls;
 mod chats;
+mod contact_devices;
 mod conversation;
 mod delete;
 mod details;
@@ -24,8 +25,10 @@ mod local_name;
 mod lock;
 mod names;
 mod news;
+mod node_account;
 mod node_copy;
 mod nodes;
+mod official;
 mod own_node;
 mod password;
 mod payloads;
@@ -34,11 +37,13 @@ mod quit;
 mod render;
 mod requests;
 mod saved_nodes;
+mod second_send;
 mod security;
 mod strangers;
 mod stream;
 mod unreadable_chats;
 mod unsaved;
+mod unsent;
 mod username;
 mod variants;
 mod waits;
@@ -61,12 +66,13 @@ use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::Line;
 use crate::model::shell::{Link, Names, Outcome, Shell, ShellEvent, Stored};
 use crate::port::chat::{
-    ChatBackend, ChatPage, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
+    ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
 };
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, names_of, own_name};
 use crate::port::first_run::Tier;
 use crate::screens::notices::tests::UnderNews;
 use crate::test_probes::{Page, english, user, without_comments};
+use crate::text::first_run::start_line::StartLine;
 use crate::text::{Catalogue, Key, Language, NoArgs, Part};
 
 /// The time of the tests: 12 November 2026, 18:30 UTC.
@@ -178,7 +184,24 @@ impl Run {
         catalogue: Rc<Catalogue>,
         language: Language,
     ) -> Self {
-        Self::drawn(start, script, tier, offset, catalogue, language, false)
+        let words = (catalogue, language);
+        Self::drawn(
+            start,
+            script,
+            tier,
+            offset,
+            words,
+            false,
+            StartLine::Program,
+        )
+    }
+
+    /// The shell at `start` in `language`, on the system whose start line is
+    /// `line`.
+    fn on_system(start: Shell, language: Language, line: StartLine) -> Self {
+        let words = (crate::test_probes::catalogue().0, language);
+        let tier = Some(Tier::SystemLogin);
+        Self::drawn(start, held(), tier, UtcOffset::UTC, words, false, line)
     }
 
     /// The shell at `start` in `language`, in the window where a change of the
@@ -191,9 +214,9 @@ impl Run {
             held(),
             tier,
             UtcOffset::UTC,
-            catalogue,
-            language,
+            (catalogue, language),
             true,
+            StartLine::Program,
         )
     }
 
@@ -204,9 +227,9 @@ impl Run {
         script: ChatScript,
         tier: Option<Tier>,
         offset: UtcOffset,
-        catalogue: Rc<Catalogue>,
-        language: Language,
+        (catalogue, language): (Rc<Catalogue>, Language),
         under_news: bool,
+        line: StartLine,
     ) -> Self {
         let start = with_names(start);
         let chat = Rc::new(ChatDouble::new(script));
@@ -222,6 +245,7 @@ impl Run {
                 use_context_provider(|| OffsetHandle::fixed(offset));
                 use_context_provider(|| NowHandle(now));
                 use_context_provider(|| CopyKeys::Control);
+                use_context_provider(|| line);
                 let shell = use_signal(|| start.clone());
                 held.set(Some(shell));
                 seen.replace(shell.read().clone());
@@ -367,6 +391,6 @@ fn report(me: Me, rows: Vec<crate::port::chat::ContactLine>) -> StartReport {
             unreadable: 0,
             more: None,
         },
-        chats: Ok(ChatPage::default()),
+        chats: Ok(Box::default()),
     }
 }

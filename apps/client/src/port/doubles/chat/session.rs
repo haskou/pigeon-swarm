@@ -2,6 +2,7 @@
 //! What the double answers to the calls on the open account and its own person.
 
 use super::{ChatCall, ChatDouble, Waits};
+use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     CardFault, CardText, ChatEvent, PortFuture, SessionPort, StartFault, StartReport,
 };
@@ -56,6 +57,15 @@ impl SessionPort for ChatDouble {
         self.record(ChatCall::KeepNode(node.clone()));
         let answer = self.script.borrow().keep_node.clone();
         Box::pin(std::future::ready(answer))
+    }
+
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt> {
+        self.record(ChatCall::AccountAt(node.clone()));
+        let script = self.script.borrow();
+        if script.waits == Waits::Ask {
+            return self.asked.answer();
+        }
+        Box::pin(std::future::ready(script.account_at))
     }
 
     fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {

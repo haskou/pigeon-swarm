@@ -11,7 +11,7 @@ use crate::model::first_run::{
 use crate::port::chat::Findable;
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{DisplayName, NamesFault, OpenAppFault, Tier, UsernameText};
-use crate::port::username::{TypedName, UsernameFault};
+use crate::port::username::{NameRefused, NodeFault, TypedName, UsernameFault};
 
 /// What the person of these tests typed.
 fn entry() -> NamesEntry {
@@ -30,7 +30,10 @@ fn editing(
     published_name: Option<DisplayName>,
 ) -> Stage {
     Stage::Names(Names {
-        phase: NamesPhase::Editing { fault, last },
+        phase: NamesPhase::Editing {
+            fault: fault.map(Into::into),
+            last,
+        },
         published_name,
     })
 }
@@ -212,7 +215,7 @@ fn a_fault_of_the_username_brings_the_form_back_and_keeps_the_published_name() {
         );
         let effect = moved(
             &mut flow,
-            Event::Names(NamesEvent::UsernamePublished(Err(fault))),
+            Event::Names(NamesEvent::UsernamePublished(Err(fault.into()))),
         );
         assert_eq!(effect, Effect::None);
         assert_eq!(
@@ -220,6 +223,29 @@ fn a_fault_of_the_username_brings_the_form_back_and_keeps_the_published_name() {
             &editing(Some(fault), Some(entry()), Some(display_name()))
         );
     }
+}
+
+#[test]
+fn the_name_that_the_node_refused_is_kept_beside_the_one_that_was_typed() {
+    let refused = NameRefused {
+        fault: NamesFault::Username(UsernameFault::Node(NodeFault::KeyFull)),
+        name: Some(TypedName::new("the.name.before".to_owned())),
+    };
+    let mut flow = flow_with(publishing(NamesProgress::Username, None), full_session());
+    moved(
+        &mut flow,
+        Event::Names(NamesEvent::UsernamePublished(Err(refused.clone()))),
+    );
+    let Stage::Names(names) = flow.stage() else {
+        panic!("{:?}", flow.stage());
+    };
+    assert_eq!(
+        names.phase,
+        NamesPhase::Editing {
+            fault: Some(refused),
+            last: Some(entry()),
+        }
+    );
 }
 
 #[test]
@@ -292,7 +318,7 @@ fn a_call_takes_only_its_own_answer() {
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
             NamesEvent::UsernamePublished(Ok(())),
-            NamesEvent::UsernamePublished(Err(NamesFault::Username(UsernameFault::Busy))),
+            NamesEvent::UsernamePublished(Err(NamesFault::Username(UsernameFault::Busy).into())),
         ]
     };
     let own = |progress, event: &NamesEvent| {

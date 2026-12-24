@@ -18,6 +18,7 @@ use super::handlers::{ShellControl, erase_chat_form};
 use super::parts::{
     ContactWho, LockWhile, NameLines, NameNoteBox, WHO_ID, beside_number, late_name,
 };
+use super::side::sign_of;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -174,7 +175,7 @@ fn ChatName(row: ContactLine) -> Element {
             size: AvatarSize::Px40,
             colour: UserColour::of(row.account.bytes()),
         }
-        NameLines { name: beside_number(&row.name), number: row.number }
+        NameLines { name: beside_number(&row.name), number: row.number.clone(), sign: sign_of(&row) }
     }
 }
 

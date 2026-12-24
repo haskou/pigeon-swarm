@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep, timeout};
 use super::{
     Confirm, Contact, NewTries, fetch_once, known_by, names_of, record_confirm, shown_name,
 };
-use crate::backend::chat::account::recording::account;
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::removal::tests::{Idle, hold};
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of, number_of};
 use crate::backend::chat::tick::{PERIOD, every};
@@ -23,6 +23,11 @@ fn username() -> ContactName {
     ContactName::chosen("ada".to_owned())
 }
 
+/// A name the contact chose.
+fn theirs(name: &str) -> ContactName {
+    ContactName::of_another(name.to_owned(), false)
+}
+
 fn number() -> AccountNumber {
     account_number(1)
 }
@@ -30,7 +35,7 @@ fn number() -> AccountNumber {
 #[test]
 fn the_name_a_contact_signed_comes_first() {
     assert_eq!(
-        shown_name(Some("Ada Lovelace"), Some(&username()), &number()),
+        shown_name(Some("Ada Lovelace"), theirs, Some(&username()), &number()),
         ContactName::chosen("Ada Lovelace".to_owned())
     );
 }
@@ -39,9 +44,12 @@ fn the_name_a_contact_signed_comes_first() {
 fn a_contact_found_by_name_that_signed_none_shows_its_username() {
     // It has no signed name on this device: the username of the search
     // stands in.
-    assert_eq!(shown_name(None, Some(&username()), &number()), username());
     assert_eq!(
-        shown_name(Some(""), Some(&username()), &number()),
+        shown_name(None, theirs, Some(&username()), &number()),
+        username()
+    );
+    assert_eq!(
+        shown_name(Some(""), theirs, Some(&username()), &number()),
         username()
     );
 }
@@ -49,11 +57,11 @@ fn a_contact_found_by_name_that_signed_none_shows_its_username() {
 #[test]
 fn with_no_name_at_all_the_account_number_stands_in() {
     assert_eq!(
-        shown_name(None, None, &number()),
+        shown_name(None, theirs, None, &number()),
         ContactName::unnamed(&number())
     );
     assert_eq!(
-        shown_name(Some(""), None, &number()),
+        shown_name(Some(""), theirs, None, &number()),
         ContactName::unnamed(&number())
     );
 }
@@ -68,14 +76,15 @@ fn number_as_username() -> ContactName {
 
 #[test]
 fn a_contact_never_shows_a_username_in_the_form_of_an_account_number() {
-    let row = shown_name(None, Some(&number_as_username()), &number());
+    let row = shown_name(None, theirs, Some(&number_as_username()), &number());
     assert_eq!(row, ContactName::unnamed(&number()));
     on_a_paused_clock(async {
         let person = account(1);
-        let chat = known_by(None, &person, async || Some(number_as_username())).await;
+        let names = own(9).reserved;
+        let chat = known_by(None, &names, &person, async || Some(number_as_username())).await;
         assert_eq!(chat, ContactName::unnamed(&number_of(&person)));
         // The control.
-        let chat = known_by(None, &person, async || Some(username())).await;
+        let chat = known_by(None, &names, &person, async || Some(username())).await;
         assert_eq!(chat, username());
     });
 }
@@ -83,7 +92,7 @@ fn a_contact_never_shows_a_username_in_the_form_of_an_account_number() {
 #[test]
 fn a_row_never_shows_a_signed_account_number_as_the_name() {
     let known = username();
-    let row = |username| shown_name(Some(OTHER_NUMBER), username, &number());
+    let row = |username| shown_name(Some(OTHER_NUMBER), theirs, username, &number());
     assert_eq!(row(Some(&known)), known);
     assert_eq!(row(None), ContactName::unnamed(&number()));
 }
@@ -92,8 +101,9 @@ fn a_row_never_shows_a_signed_account_number_as_the_name() {
 fn the_answer_of_an_add_and_a_chat_never_show_a_signed_account_number_as_the_name() {
     on_a_paused_clock(async {
         let person = account(1);
+        let reserved = own(9).reserved;
         let named = async |signed, username: Option<ContactName>| {
-            known_by(signed, &person, async || username).await
+            known_by(signed, &reserved, &person, async || username).await
         };
         let unnamed = ContactName::unnamed(&number_of(&person));
         assert_eq!(named(Some(OTHER_NUMBER), None).await, unnamed);
@@ -104,6 +114,19 @@ fn the_answer_of_an_add_and_a_chat_never_show_a_signed_account_number_as_the_nam
         // The control.
         let ada = ContactName::chosen("Ada".to_owned());
         assert_eq!(named(Some("Ada"), Some(username())).await, ada);
+    });
+}
+
+#[test]
+fn a_name_like_the_app_is_marked_when_the_contact_chose_it_and_not_as_an_alias() {
+    on_a_paused_clock(async {
+        let (person, names) = (account(1), own(9).reserved);
+        let app = "Pigeon Swarm";
+        let known = known_by(Some(app), &names, &person, async || None).await;
+        assert!(known.is_named() && known.imitates());
+        let (name, chosen) = names_of(Some(app), known);
+        assert!(!name.imitates());
+        assert!(chosen.is_some_and(|chosen| chosen.imitates()));
     });
 }
 
@@ -132,7 +155,7 @@ const BLANK: [&str; 8] = [
 fn a_signed_name_with_nothing_to_see_shows_the_username() {
     for blank in BLANK {
         assert_eq!(
-            shown_name(Some(blank), Some(&username()), &number()),
+            shown_name(Some(blank), theirs, Some(&username()), &number()),
             username(),
             "{blank:?}"
         );
@@ -143,7 +166,7 @@ fn a_signed_name_with_nothing_to_see_shows_the_username() {
 fn a_signed_name_with_nothing_to_see_and_no_username_shows_the_account_number() {
     for blank in BLANK {
         assert_eq!(
-            shown_name(Some(blank), None, &number()),
+            shown_name(Some(blank), theirs, None, &number()),
             ContactName::unnamed(&number()),
             "{blank:?}"
         );
@@ -153,7 +176,7 @@ fn a_signed_name_with_nothing_to_see_and_no_username_shows_the_account_number() 
 #[test]
 fn a_signed_name_with_a_direction_control_and_a_letter_stays_the_signed_name() {
     assert_eq!(
-        shown_name(Some("a\u{2067}"), Some(&username()), &number()),
+        shown_name(Some("a\u{2067}"), theirs, Some(&username()), &number()),
         ContactName::chosen("a\u{2067}".to_owned())
     );
 }
@@ -200,7 +223,7 @@ fn holding(contacts: u8) -> SharedState<Idle> {
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let (sender, _events) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::<Idle>::new(sender, library);
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), own(9));
     for contact in 1..=contacts {
         hold(&mut session, contact);
     }

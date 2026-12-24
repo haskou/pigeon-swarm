@@ -320,7 +320,6 @@ fn a_dialog_that_cannot_be_closed_has_a_way_to_lock_and_no_other_dialog_has() {
             "delete the contact",
             "erase the chat",
             "save the alias",
-            "use the new node",
         ]
     );
 }

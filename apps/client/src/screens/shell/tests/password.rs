@@ -19,10 +19,11 @@ use crate::port::first_run::{MemorySize, ProtectRefusal, Tier, UnlockFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
 use crate::screens::first_run::forms::{CURRENT_PASSWORD, PASSWORD, PASSWORD_REPEAT};
 use crate::screens::notices::NoticeControl;
-use crate::screens::notices::guide::PARTS_IN_ORDER;
+use crate::screens::notices::guide::assert_guide;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::{catalogue, escaped, regions_of, texts_in};
 use crate::text::common::words as common;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::first_run::{names, protect as protect_key, unlock as unlock_key};
 use crate::text::password::{busy, compromised, end, form as key};
 use crate::text::{Key, Language, NoArgs, Texts};
@@ -807,14 +808,23 @@ fn the_card_leads_to_the_compromised_page_at_every_level_and_during_a_change() {
 }
 
 #[test]
-fn the_compromised_page_says_when_a_new_password_helps_and_how_to_make_an_account() {
+fn the_compromised_page_has_the_line_of_linux() {
+    compromised_page_on(StartLine::of_system("linux"));
+}
+
+#[test]
+fn the_compromised_page_has_the_line_of_macos() {
+    compromised_page_on(StartLine::of_system("macos"));
+}
+
+/// Checks the page on the system of `start`: when a new password helps, and how
+/// to make a new account.
+#[track_caller]
+fn compromised_page_on(start: StartLine) {
     for language in [Language::ENGLISH, Language::SPANISH] {
         for opener in [Opener::Overview, Opener::Password] {
-            let html = drawn(
-                with(SecurityPage::Compromised(opener), form(None)),
-                None,
-                language,
-            );
+            let open = with(SecurityPage::Compromised(opener), form(None));
+            let html = Run::on_system(open, language, start).html();
             let (_, main) = html.split_once("<main").expect("the page");
             let mut last = 0;
             let head = [
@@ -823,10 +833,11 @@ fn the_compromised_page_says_when_a_new_password_helps_and_how_to_make_an_accoun
                 compromised::KEYS,
                 compromised::SEEN,
             ];
-            for text in head.into_iter().chain(PARTS_IN_ORDER) {
+            for text in head {
                 let place = main[last..].find(&words(text, language));
                 last += place.unwrap_or_else(|| panic!("{text:?} in {main}"));
             }
+            assert_guide(&main[last..], start, language);
             // It takes nothing, promises nothing and offers only the way back.
             for absent in ["<input", "todo-"] {
                 assert!(!main.contains(absent), "{absent}: {main}");

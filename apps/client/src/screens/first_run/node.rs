@@ -23,6 +23,7 @@ use super::handlers::Control;
 use super::{Act, Flow, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
+use crate::components::dialog::Opener;
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::{MarkerKind, Unbuilt};
@@ -34,6 +35,7 @@ use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
 use crate::model::node_copy::NodeCopy;
 use crate::model::shell::strings::nodes::UNREADABLE;
 use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode};
+use crate::screens::account_question::{AccountQuestion, AskingText};
 use crate::screens::reached_node::{ReachedFacts, SeenByNode};
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, not_publishable, restore, steps};
@@ -154,11 +156,15 @@ pub(crate) fn NodeFormBody(
                 {children}
             }
         },
-        NodePhase::Reached(node) => rsx! {
-            ReachedView { node, controls, copy, saving: false }
+        // The question over the step is drawn beside the card.
+        NodePhase::Reached(node) | NodePhase::Deciding(node, _) => rsx! {
+            ReachedView { node, controls, copy, asking: false, saving: false }
+        },
+        NodePhase::Asking(node) => rsx! {
+            ReachedView { node, controls, copy, asking: true, saving: false }
         },
         NodePhase::Saving(node) => rsx! {
-            ReachedView { node, controls, copy, saving: true }
+            ReachedView { node, controls, copy, asking: false, saving: true }
         },
     }
 }
@@ -167,7 +173,13 @@ pub(crate) fn NodeFormBody(
 /// of the head over it.
 #[must_use]
 pub(crate) const fn shows_a_node(form: &NodeForm) -> bool {
-    matches!(form.phase, NodePhase::Reached(_) | NodePhase::Saving(_))
+    matches!(
+        form.phase,
+        NodePhase::Reached(_)
+            | NodePhase::Asking(_)
+            | NodePhase::Deciding(..)
+            | NodePhase::Saving(_)
+    )
 }
 
 /// The open form: the notice of a refusal, the field and the buttons.
@@ -240,12 +252,14 @@ fn TypingForm(
 }
 
 /// The node that was reached: its name and port, its id, what the id means
-/// and the one choice to use it.
+/// and the one choice to use it. While the node is asked for the account
+/// (`asking`) "Back" goes on working.
 #[component]
 fn ReachedView(
     node: ReachedNode,
     controls: NodeControls,
     copy: Option<NodeCopy>,
+    asking: bool,
     saving: bool,
 ) -> Element {
     let words = texts();
@@ -265,6 +279,9 @@ fn ReachedView(
             Act { control: Control::NodeIdCopy }
         }
         SeenByNode { node }
+        if asking {
+            AskingText { takes_focus: true }
+        }
         Footer {
             start: controls.back.map(|back| rsx! {
                 ActionButton {
@@ -274,11 +291,11 @@ fn ReachedView(
                 }
             }),
             end: rsx! {
-                ActionButton {
+                Opener {
                     form: controls.use_node.form(),
                     kind: ButtonKind::Primary,
-                    label: words.plain(key::USE_THIS),
-                    busy: saving,
+                    label: words.plain(if asking { key::CHECKING_BUTTON } else { key::USE_THIS }),
+                    busy: asking || saving,
                 }
             },
         }
@@ -298,8 +315,13 @@ pub fn NodeView(state: NodeStep, #[props(default)] copy: Option<NodeCopy>) -> El
         NodeFor::StoppedRestore => restore::STOPPED_NODE,
     };
     let reached = shows_a_node(&state.form);
+    let without = state
+        .form
+        .without()
+        .map(|(node, why)| (UserText::new(node.name_and_port().to_owned()), why));
+    let flow = use_context::<Flow>();
     rsx! {
-        GateCard { width: GateWidth::Regular,
+        GateCard { width: GateWidth::Regular, inert: without.is_some(),
             if state.purpose == NodeFor::NewAccount {
                 StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Node)) }
             }
@@ -322,6 +344,18 @@ pub fn NodeView(state: NodeStep, #[props(default)] copy: Option<NodeCopy>) -> El
         }
         if let Some(back) = STEP_CONTROLS.back {
             Act { control: back }
+        }
+        if let Some((name, why)) = without {
+            AccountQuestion {
+                name,
+                why,
+                cancel: Control::NodeWithoutCancel.form(),
+                on_cancel: move |()| flow.press(Control::NodeWithoutCancel),
+                form: Control::NodeWithoutUse.form(),
+                field: forms::UNDERSTOOD,
+                on_use: move |event: FormEvent| flow.submit(Control::NodeWithoutUse, &event),
+            }
+            Act { control: Control::NodeWithoutCancel }
         }
     }
 }

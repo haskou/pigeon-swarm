@@ -128,6 +128,12 @@ pub(crate) fn QuestionDialog(
     children: Element,
 ) -> Element {
     let refused = question.refused.map(said::refused);
+    // The box that scrolls snaps to a reason that comes with a new question.
+    let below = if refused.is_some() {
+        "below-form stack asked-again"
+    } else {
+        "below-form stack"
+    };
     let keep = rsx! {
         Button {
             kind: ButtonKind::Primary,
@@ -156,7 +162,7 @@ pub(crate) fn QuestionDialog(
             if let Some(keep) = in_the_body {
                 Footer { start: keep }
             }
-            div { class: "below-form stack",
+            div { class: below,
                 if let Some(refused) = refused {
                     div { id: REFUSED_ID, class: "stack", Refused { said: refused } }
                 }

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::{DeletionEvent, Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
-use crate::model::shell::{Conversation, Drawn, Mark, MessageKey, Refusal, Shell};
+use crate::model::shell::{Beside, Conversation, Drawn, Mark, MessageKey, Refusal, Shell};
 use crate::port::chat::{
     ChatPage, ContactPage, ContactsCursor, Delivery, Direction, HistoryFault, ListFault,
     NotDeliveredWhy, Rest, StoredRequests,
@@ -345,6 +345,7 @@ fn chats(bytes: &[u8], more: Option<ContactsCursor>) -> ChatPage {
         rows: bytes.iter().map(row).collect(),
         unreadable: 0,
         more,
+        unsent: Vec::new(),
     }
 }
 
@@ -397,6 +398,17 @@ fn more_reads_the_chats_to_their_end_and_then_the_contacts() {
         moved(&mut app, RemovedEvent::MorePressed),
         RemovedEffect::LoadMore(cursor)
     );
+}
+
+#[test]
+fn a_chat_with_only_a_message_that_was_not_sent_has_a_row_and_opens() {
+    let mut page = chats(&[2], None);
+    page.unsent = vec![contact(1, "Ada"), contact(2, "Bruno")];
+    let mut app = reading_with(Ok(page), Ok(two(None)));
+    assert_eq!(column(&app), [(key(1), false), (key(2), true)]);
+    assert!(app.column().rows.iter().all(|row| row.unsent));
+    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    assert!(matches!(app.pane(), Pane::Chat(_, row) if row.account == key(1)));
 }
 
 #[test]
@@ -460,5 +472,25 @@ fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
             Some(Mark::Under(stored)),
             "{stored:?}"
         );
+    }
+}
+
+#[test]
+fn a_removed_device_says_that_a_text_is_below_and_offers_no_second_send() {
+    for lost in [Delivery::NotDelivered(None), Delivery::NoAnswer] {
+        let mut app = reading_with(Ok(chats(&[1], None)), Ok(two(None)));
+        let mut chat = Conversation::new(key(1));
+        for line in [
+            own_line(0, "hola", told(1, lost)),
+            own_line(1, "hola", told(1, lost)),
+            own_line(2, "adiós", told(1, Delivery::Waiting)),
+        ] {
+            chat.lines.insert(line.at, line);
+        }
+        app.chat = Some(chat);
+        let said: Vec<_> = app.drawn().iter().map(|one| one.beside).collect();
+        let expected = [Beside::SameTextBelow, Beside::Nothing, Beside::Nothing];
+        assert_eq!(said, expected, "{lost:?}");
+        assert!(app.drawn().iter().all(|one| one.retrying), "{lost:?}");
     }
 }

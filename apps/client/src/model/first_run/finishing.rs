@@ -37,7 +37,6 @@
 //! words about worthless notes.
 
 use super::node::{FormWork, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep};
-use super::strings;
 use super::unlock::after_fault;
 use super::{
     Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, Unlock, UnlockState,
@@ -266,7 +265,7 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
             Some(form) => on_other_address(*fault, node, form, session, event),
             None => on_not_confirmed(*fault, node, session, &event),
         },
-        Finishing::Unsendable { .. } => Err(closes_only(&event)),
+        Finishing::Unsendable { .. } => closes_only(state.clone(), session, &event),
         Finishing::NeverSigned => on_never_signed(session, &event),
         Finishing::AskingToRemove { waiting } => on_asking_to_remove(*waiting, session, &event),
         Finishing::Removing => {
@@ -496,8 +495,15 @@ fn on_not_confirmed(
             },
             session,
         )),
-        // Not built yet: close the app from this screen.
-        FinishingEvent::ClosePressed => Err(Refusal::NotBuilt(strings::finishing::CLOSE_APP)),
+        FinishingEvent::ClosePressed => {
+            let node = node.clone();
+            let form = None;
+            closes_only(
+                Finishing::NotConfirmed { fault, node, form },
+                session,
+                event,
+            )
+        }
         FinishingEvent::NewSeedPressed
         | FinishingEvent::RetryPressed
         | FinishingEvent::LowerTierAsked
@@ -541,8 +547,10 @@ fn on_other_address(
     };
     if event == FinishingEvent::AddressBackPressed {
         return match form.phase {
-            NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
-            NodePhase::Typing { .. } | NodePhase::Reached(_) => Ok(shown(None)),
+            NodePhase::Checking | NodePhase::Asking(_) | NodePhase::Saving(_) => Err(Refusal::Busy),
+            NodePhase::Typing { .. } | NodePhase::Reached(_) | NodePhase::Deciding(..) => {
+                Ok(shown(None))
+            }
         };
     }
     let FinishingEvent::Node(event) = event else {
@@ -669,7 +677,7 @@ fn on_never_signed(session: &Session, event: &FinishingEvent) -> Step {
             session,
         ))
     } else {
-        Err(closes_only(event))
+        closes_only(Finishing::NeverSigned, session, event)
     }
 }
 
@@ -727,7 +735,7 @@ pub const fn way_on(left: Leftover) -> WayOn {
 
 fn on_not_all_removed(left: Leftover, session: &Session, event: &FinishingEvent) -> Step {
     match way_on(left) {
-        WayOn::Nowhere => Err(closes_only(event)),
+        WayOn::Nowhere => closes_only(Finishing::NotAllRemoved(left), session, event),
         WayOn::Unlock | WayOn::NewAccount if *event != FinishingEvent::ContinuePressed => {
             Err(Refusal::Unexpected)
         }
@@ -736,32 +744,14 @@ fn on_not_all_removed(left: Leftover, session: &Session, event: &FinishingEvent)
     }
 }
 
-/// Why a screen refuses `event` whose one control, or the only other one, is
-/// "Close Pigeon Swarm", which is not built yet.
-const fn closes_only(event: &FinishingEvent) -> Refusal {
-    match event {
-        // Not built yet: close the app from this screen.
-        FinishingEvent::ClosePressed => Refusal::NotBuilt(strings::finishing::CLOSE_APP),
-        FinishingEvent::NewSeedPressed
-        | FinishingEvent::RetryPressed
-        | FinishingEvent::LowerTierAsked
-        | FinishingEvent::LowerTierConfirmed
-        | FinishingEvent::LowerTierCancelled
-        | FinishingEvent::BackToStartPressed
-        | FinishingEvent::SendAgainPressed
-        | FinishingEvent::OtherAddressPressed
-        | FinishingEvent::AddressBackPressed
-        | FinishingEvent::NewAccountPressed
-        | FinishingEvent::KeepPressed
-        | FinishingEvent::RemovePressed
-        | FinishingEvent::QuestionStood
-        | FinishingEvent::ContinuePressed
-        | FinishingEvent::Node(_)
-        | FinishingEvent::ProfileCreated(_)
-        | FinishingEvent::Published(_)
-        | FinishingEvent::SentAgain(_)
-        | FinishingEvent::Removed(_)
-        | FinishingEvent::SessionOpened(_) => Refusal::Unexpected,
+/// The step of a page on which "Close Pigeon Swarm" is the one control, or the
+/// only other one. The press ends the app and changes nothing: the next start
+/// finds the account in the folder as it is.
+fn closes_only(state: Finishing, session: &Session, event: &FinishingEvent) -> Step {
+    if *event == FinishingEvent::ClosePressed {
+        Ok(finishing(state, session).then(Effect::CloseApp))
+    } else {
+        Err(Refusal::Unexpected)
     }
 }
 

@@ -56,14 +56,14 @@ fn opened(name: &str) -> Shell {
 }
 
 /// The details of the contact `row`, of the account 1.
-fn details_of(row: &ContactLine) -> Shell {
+pub(super) fn details_of(row: &ContactLine) -> Shell {
     let mut shell = open_with(me("Sam", "sam"), vec![row.clone()], 0);
     shell.main = Main::Contact(Details::of(key(1)));
     shell
 }
 
 /// The question about a contact over its details, before and while it runs.
-fn questions(row: &ContactLine) -> Vec<(&'static str, Shell)> {
+pub(super) fn questions(row: &ContactLine) -> Vec<(&'static str, Shell)> {
     let with = || Subject::of(row);
     let op = Op::new(0);
     let chat = chatting(row.clone(), read(Vec::new()));
@@ -123,7 +123,7 @@ fn questions(row: &ContactLine) -> Vec<(&'static str, Shell)> {
 }
 
 /// The page of the requests with the request `line` chosen and `ask` over it.
-fn asked(line: RequestLine, ask: RequestAsk) -> Shell {
+pub(super) fn asked(line: RequestLine, ask: RequestAsk) -> Shell {
     let account = line.account;
     let mut shell = open_with_two();
     shell.requests.list = Some(request_list(vec![line]));
@@ -218,7 +218,7 @@ fn dialogs(name: &str) -> Vec<About> {
 
 /// The part of `html` from `from` to the first `to` after it.
 #[track_caller]
-fn part<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
+pub(super) fn part<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     let start = html.find(from).unwrap_or_else(|| panic!("no {from}"));
     let length = html[start..]
         .find(to)
@@ -400,7 +400,7 @@ fn a_contact_that_nobody_named_has_its_number_once_in_every_box_and_row() {
 fn the_question_that_accepts_a_request_never_shows_a_signed_account_number_as_the_name() {
     let signed = account_number(12).text().to_owned();
     let line = RequestLine {
-        name: signed_name(&signed),
+        name: signed_name(&signed, |name| ContactName::chosen(name.to_owned())),
         ..request(11, None, 0)
     };
     let fault = None;

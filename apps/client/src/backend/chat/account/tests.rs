@@ -3,18 +3,20 @@
 //! open, the tries of an open whose node is away (`reopen`), the receive loop
 //! and what a command of the person does to it (`person`), a node that hands over
 //! only a part of the messages (`partly`), the rotation tick, the daily renewal of the own
-//! username (`renewal`) and the quit, each as the calls
+//! username (`renewal`), a message that was not sent (`unsent`) and the quit, each as the calls
 //! the account sees. The library cannot run these without a node; the same
 //! run on a real node is in `tests/chat_backend.rs`.
 //!
 //! The tests run on a paused clock: time moves only when every task waits, so
 //! each instant is exact and no load of the host changes a result.
 
+mod account_at;
 mod own_node;
 mod partly;
 mod person;
 mod renewal;
 mod reopen;
+mod unsent;
 
 use std::future::Future;
 use std::time::Duration;
@@ -86,7 +88,7 @@ impl Rig {
         shared.borrow_mut().session = Some(ChatSession::new(
             double.clone(),
             NODE.to_owned(),
-            super::recording::account(9),
+            super::recording::own(9),
         ));
         Self {
             double,

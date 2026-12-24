@@ -34,6 +34,8 @@ pub const PASSWORD_REPEAT: &str = "password-repeat";
 pub const CURRENT_PASSWORD: &str = "password-current";
 /// The name of the tick "I have written down all 16 groups".
 pub const WRITTEN_DOWN: &str = "written-down";
+/// The name of the tick that says what using a node without the account means.
+pub const UNDERSTOOD: &str = "understood";
 /// The name of the field that takes the seed group back.
 pub const GROUP_ANSWER: &str = "group-answer";
 /// The name of the field that takes a whole recovery seed.
@@ -174,6 +176,13 @@ pub fn node_entry(form: &FormData) -> NodeEntry {
 #[must_use]
 pub fn written_down(form: &FormData) -> bool {
     Texts::of(form).take(WRITTEN_DOWN) == TICKED
+}
+
+/// `true` when the submit carries the tick of the question about a node that does
+/// not have the account.
+#[must_use]
+pub fn understood(form: &FormData) -> bool {
+    Texts::of(form).take(UNDERSTOOD) == TICKED
 }
 
 /// What the person typed and chose on the names form, or `None` when the submit

@@ -3,7 +3,7 @@
 //! and that nothing else is touched.
 
 use super::conversation::{chatting, conversation, holding, listed};
-use super::{moved, refused};
+use super::{enter, moved, refused};
 use crate::model::shell::{
     LOCAL_KEPT, MessageKey, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent,
     UNNAMED_KEPT, UserEvent,
@@ -110,7 +110,7 @@ fn a_dialog_over_the_chat_takes_the_press_away_and_ends_what_was_said() {
 fn any_other_press_ends_what_was_said_and_keeps_the_pieces() {
     let mut shell = with_a_long_message();
     moved(&mut shell, more(stored(0)));
-    moved(
+    enter(
         &mut shell,
         ShellEvent::User(UserEvent::SendSubmitted {
             to: key(1),
@@ -161,7 +161,7 @@ fn a_message_kept_for_the_session_and_an_own_one_not_stored_yet_grow_too() {
             text: text.clone(),
         }),
     );
-    moved(
+    enter(
         &mut shell,
         ShellEvent::User(UserEvent::SendSubmitted { to: key(1), text }),
     );

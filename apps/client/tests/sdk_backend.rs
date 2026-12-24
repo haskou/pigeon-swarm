@@ -635,7 +635,7 @@ fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess
             &UsernameText::typed("sam".to_owned()),
             Findable::FullUsernameOnly
         )),
-        Err(NamesFault::Unclassified)
+        Err(NamesFault::Unclassified.into())
     );
     block_on(backend.close_session());
     backend.shut_down();

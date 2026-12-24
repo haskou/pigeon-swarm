@@ -144,7 +144,9 @@ fn word_of(node: &SavedNode, outcome: Result<ReachedNode, NodeRefusal>) -> NodeA
             | NodeRefusal::Refused
             | NodeRefusal::Unreachable
             | NodeRefusal::ListFull
-            | NodeRefusal::NotSaved,
+            | NodeRefusal::NotSaved
+            | NodeRefusal::AccountElsewhere
+            | NodeRefusal::AccountNotChecked,
         ) => NodeAnswer::Down,
     }
 }

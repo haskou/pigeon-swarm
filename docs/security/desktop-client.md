@@ -402,7 +402,9 @@ handle, the title and description of a link preview, and a pasted contact card.
 
     **Why:** it proves rules 10 to 12 for each source, and fails when a new screen renders a source another way.
 
-    **Held by:** the render test itself, one case for each source and each screen that shows it.
+    **Held by:** the render test itself, one case for each source and each screen that shows it. The text of a message
+    that was not sent is read from the profile again at each open: `an_unsent_message_shows_a_payload_as_text` and
+    `an_unsent_text_of_a_removed_device_shows_a_payload_as_text`.
 
 ### 2.3 Secrets in the state of the UI
 
@@ -701,6 +703,44 @@ folder without one.
     typed that id in a long address, never as the saved one. R4: ids are compared as peer id values, never as the short text a person reads. The page draws the whole id
     (groups of four, monospace) wherever two ids are compared and the last five characters in the list.
 
+    **A node that does not hold the account (rule R5).** An account cannot be published on a second node yet, so with a
+    node that does not hold it new people cannot find the user and the answers of contacts go to another node. Before a
+    node is written as the entry node of an account that is on a node already, it is asked for the identity document of
+    that account: in the form of the Nodes page, in the question "Use the new node?" and in the node step after an
+    unlock. "Check the node" asks nothing about the account. The first run and a restore do not ask: the publication
+    puts the account on the node, and the restore finds it there. A node with the id of the node the account keeps is
+    not asked. The answers and what follows them:
+
+    - The node serves a document that verifies: it is saved.
+    - It says that it holds none. Only then the node of the open session is asked, and the node the account keeps when
+      it is another address. A record of the kept node that cannot be read names no node: the node of the session still
+      counts. The session node counts as serving when its inbox was read last time, unless it says itself that it does
+      not hold the account; so a slow answer opens no way past the refusal. The other node counts as serving only on its
+      own word. While one of them serves, the save is refused, nothing is written and the page says why. While the
+      session is still opening, nothing is saved either. When none serves, the user decides in a question whose Cancel
+      button holds the focus, where Escape and closing mean Cancel, and whose "Use this node anyway" button is refused,
+      by the form and again by the model, unless its box is ticked.
+    - There is no usable answer (silence, any refusal, a document that does not verify): nothing is saved, and one text
+      for every cause says that the account could not be checked, never that the node does not hold it.
+
+    The first ask has one limit of 30 seconds, with the read of the node the account keeps in it, and what follows it
+    has another, so nothing takes longer than a minute; a read or an ask that is cut is no usable answer. Each ask goes
+    over a connection of its own, beside the open account, so the chats go on; Back and Cancel work meanwhile, and an
+    answer that comes later is dropped. **What the ask tells:** the node learns that this account was asked for, from
+    this internet address and at this time, also when the node is then not used; the Nodes page says so in "Switching
+    nodes today", and every one of the three ways says so while it asks. **What it does not prove:** the records of an
+    account are public, so a node can say that it holds an account it does not serve; the ask catches an honest node and
+    no liar.
+
+    After an open that worked, or that failed while the node answered, the node of the session is asked the same: once
+    after the first open that failed, once when the inbox opens, and again at most once an hour after no usable answer
+    or when it begins to refuse the first messages of new people. Its word that it does not hold the account shows a
+    notice on every screen, with a button to the Nodes page and no close button, until it says otherwise or another node
+    is saved; the same node at a new address keeps it. One case shows another notice: when the open ended because the
+    node takes no new accounts, the notice about that stands alone, on the main page and not in the settings. The
+    refusal of the first messages alone never shows it, and a report of a node that is not the one saved last is
+    refused.
+
     **The removal of a saved node.** A saved node that is not the node of the account can be removed on the Nodes
     page, after a question; the next start does not check it. The node of the account is read from the profile at the
     moment of the removal, and while it is not known nothing can be removed. The file keeps at least one address: when
@@ -737,7 +777,17 @@ folder without one.
     `escape_closes_each_dialog_and_no_other_key_does` (the question is one of its dialogs)
     (`apps/client/src/screens/shell/tests/nodes.rs`, `apps/client/src/screens/shell/tests/dialogs.rs`), and
     `nothing_is_sent_retried_or_opened_behind_an_open_dialog`
-    (`apps/client/src/model/shell/tests/dialog.rs`); for the pin, `the_node_that_is_saved_is_the_one_that_was_shown_in_the_question`,
+    (`apps/client/src/model/shell/tests/dialog.rs`); for a node that does not hold the account, the tests of
+    `apps/client/src/backend/account_at/tests.rs`, `apps/client/src/backend/chat/account_at/tests.rs`,
+    `apps/client/src/backend/chat/account/tests/account_at.rs`, `apps/client/src/model/account_at/tests.rs` and
+    `apps/client/src/model/shell/tests/node_account.rs`, of them
+    `no_error_says_that_the_node_does_not_have_the_account`,
+    `a_slow_answer_of_a_node_whose_inbox_is_read_refuses`,
+    `a_node_without_the_account_is_not_saved_while_another_serves_or_nothing_is_known` and
+    `a_refused_queue_for_first_messages_alone_shows_no_notice`, and with two real nodes
+    `a_node_without_the_account_is_not_saved_and_a_chat_on_the_first_node_goes_on`
+    (`apps/client/tests/chat_backend/node_account.rs`); for the pin,
+    `the_node_that_is_saved_is_the_one_that_was_shown_in_the_question`,
     `the_new_node_is_not_used_unless_the_box_was_ticked` and `keeping_the_saved_id_closes_the_question_and_changes_nothing`
     (`apps/client/src/model/shell/tests/nodes.rs`), `the_node_that_answered_with_another_id_is_the_one_to_save_and_names_that_id`,
     `the_saved_node_at_the_same_name_and_port_must_prove_its_saved_id`, `a_refused_id_is_never_stored` and
@@ -1452,26 +1502,34 @@ and in `apps/client/tests/sdk_backend.rs`
     every contact, message, draft, card and name, and shows only that the app is locking (and the notice of a
     development build), with nothing to press; an answer or a message that comes later is not shown and not kept by
     the window. Until the account is closed this page never says that the app is locked. The unlock screen then says
-    when a message that was put back in the box or refused was dropped, and when it is not known whether a message was
-    sent. A text that was only typed in the box goes with the page, and nothing says so. The gate of a device whose
-    state cannot be read (rule 23b) asks for the password again at the press: no request to a node runs there.
+    when a text was dropped that the app could not store, or that had gone back into the box and whose chat history was
+    deleted since, and when it is not known whether a message was sent. A text that was only typed in the box goes with
+    the page, and nothing says so. The gate of a device whose state cannot be read (rule 23b) asks for the password
+    again at the press: no request to a node runs there.
 
-    **A message that still waits in the app.** A quit does not keep a message that still waits in the app. It waits
-    there while a read of the inbox, the confirm of another contact or another send runs, and a node that does not
-    answer makes that longer. The chat shows such a message as being sent. When the app closes then, the message is in
-    no history, and the next start does not say so. After a lock the unlock screen says that a message may not have been
-    sent.
+    **A message that is not stored in the history yet.** At the press of Send the account library writes the text to
+    the encrypted profile, before the app waits for anything, and only then does the field empty and the chat say that
+    the message is being sent. Until then the text stays in the field. The transaction that writes the message to the
+    history removes that text. So after a lock, a quit, a kill or a crash a message stands in the history with its
+    state, or at the end of its chat as not sent, with a button that sends it and one that deletes it. The list of
+    chats says it too. The app never sends such a message by itself, because a warning about changed keys must be seen
+    when the message goes. Nothing outside the encrypted profile tells that a message was written or to whom, and
+    after a quit the unlock screen says nothing about it. A quit adds at most one local write before the keys leave
+    memory, and no node is asked for it. A text that was only typed, one that the app said it could not store, and one
+    that went back into the field and whose chat history was deleted since, are lost. A deletion of a chat, of a
+    contact or of message requests that still waited is not done: what it was to remove is still there after the
+    unlock, and it can be deleted again.
 
     **What a lock and a quit wait for.** Lock and quit wait for no node. The screen of the account goes when Lock is
-    pressed. The keys leave memory when the account is closed, at most 5 seconds later; until then the window says that
-    it is locking. A contact that was being added is not added, unless one of its nodes had answered by then. A message
-    that the account library already took for a contact is kept and goes after the next unlock, unless every node it can
-    go to had refused it for good. A message still waiting its turn in the window is not kept: after a lock the app says
-    that it may not have been sent, after a quit nothing can say it. A username that was being changed may be withdrawn
-    with no new one published; the username page shows it, and the person publishes the new name. The bound of 5 seconds
-    is the one of the account library. It is measured and no timer: work on this device that has started is not cut at 5
-    seconds, and [ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread),
-    "The lock bound, measured", gives the figures and what they leave out.
+    pressed. The keys leave memory when the account is closed, at most 5 seconds later; until then the window says
+    that it is locking. A contact that was being added is not added, unless one of its nodes had answered by then. A
+    message that the account library already took for a contact is kept and goes after the next unlock, unless every
+    node it can go to had refused it for good. A message still waiting its turn is kept as not sent: after a lock the
+    app also says that it may not have been sent. A username that was being changed may be withdrawn with no new one
+    published; the username page shows it, and the person publishes the new name. The bound of 5 seconds is the one of
+    the account library. It is measured and no timer: work on this device that has started is not cut at 5 seconds,
+    and [ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread), "The
+    lock bound, measured", gives the figures and what they leave out.
 
     The account worker of the first run does not wait for the answer of a node. When the app quits, it drops the node
     call that runs and starts no queued one, then closes the account. An account whose publication was cut is found by
@@ -1586,6 +1644,22 @@ and in `apps/client/tests/sdk_backend.rs`
     `a_way_back_from_an_unlocked_account_ends_the_node_checks_before_it_and_no_later_one`,
     `the_password_form_after_a_lock_does_not_wait_for_a_node_check`,
     `a_new_start_and_a_way_back_do_not_cut_a_publication` and `a_command_that_still_waits_at_a_quit_does_not_run`.
+
+    For a message that is not stored in the history yet: `a_text_is_stored_before_its_send_waits_for_anything`,
+    `a_send_a_second_before_a_quit_reached_the_library` and
+    `a_quit_given_while_a_store_has_no_answer_is_served_at_once` of the chat runtime;
+    `the_field_keeps_the_text_until_it_is_stored`,
+    `a_text_that_could_not_be_stored_stays_in_the_field_and_nothing_is_sent`,
+    `a_text_put_back_after_a_full_history_replaces_its_unsent_text`,
+    `a_send_with_no_known_end_is_shown_from_what_the_profile_holds`,
+    `a_deleted_history_leaves_no_row_that_was_not_sent`, `a_refused_message_that_is_stored_is_no_draft` and
+    `only_a_text_with_no_copy_in_the_profile_is_a_draft_that_the_lock_drops` of the shell model;
+    `an_unsent_message_is_never_sent_without_a_press` of the chat runtime over seven days and of the shell model;
+    `the_accounts_with_unsent_texts_are_read_before_any_node_is_asked`; and, on a real node,
+    `a_message_behind_a_read_of_the_inbox_is_not_lost_by_a_quit`,
+    `a_message_behind_the_confirm_of_another_contact_is_not_lost_by_a_quit` and
+    `a_message_behind_another_send_is_not_lost_by_a_quit` (each also from a copy of the profile as a crash leaves it),
+    `a_quit_while_a_chat_waits_to_be_deleted_sends_nothing` and `an_unsent_text_leaves_no_trace_outside_the_profile`.
 
 31. **Closing the window quits the app, on every system.** The client has one window (rule 1). Closing it drops the
     page and ends the event loop, which is a quit under rule 30: both backends close the account they hold, and then the
@@ -1742,11 +1816,12 @@ and in `apps/client/tests/sdk_backend.rs`
     **Why:** a node that is down must not hide a removal, a removed device may be in other hands, and an answer is
     final, so it must belong to the change the person read.
 
-    **Residual:** a system whose double-click time is set above 0.7 seconds can let the second press through. A lock by a
-    removal drops what is only typed: a text in a message field is lost, and the unlock does not say so. A message whose
-    send the lock cut leaves the window with its chat. The unlock screen says that it may not have been sent (rule 30),
-    and the stored chats show the state of the profile: "Not delivered", with the words that the contact may not have
-    it, for a text that was never sealed, and "It is not known whether it arrived." for a copy that was queued.
+    **Residual:** a system whose double-click time is set above 0.7 seconds can let the second press through. A lock
+    by a removal drops what is only typed: a text in a message field is lost, and the unlock does not say so. A
+    message whose send the lock cut leaves the window with its chat. The unlock screen says that it may not have been
+    sent (rule 30). The stored chats then show it as not sent when nothing of it went out, and otherwise with the
+    state of the profile and the words that the contact may not have it. On a removed device neither can be sent
+    again.
 
     **Held by:** the tests of `apps/client/src/model/first_run/tests/notices.rs`,
     `apps/client/src/backend/notices/tests.rs` (a real profile, on the in-memory network of the SDK) and
@@ -1896,6 +1971,43 @@ and in `apps/client/tests/sdk_backend.rs`
     **Held by:** the tests of `apps/client/src/backend/chat/account/tests/partly.rs`, one for each way a read ends, and
     `the_words_of_a_node_that_hands_over_only_a_part_give_no_reason_in_both_languages`
     (`apps/client/src/text/tests/spanish.rs`).
+
+35e. **An own message can be sent again only when no device of the contact is known to have it.** "Try again" stands under
+    a message that was not delivered, and under one that nobody confirmed after both of its rounds. The second one keeps
+    its own line, "No confirmation so far. This person may have it.", never shows as not delivered, and says that it may
+    arrive twice. No other state has the button: not one that waits, is paused, was sent, went out in part or is not known.
+    A device that was removed from its account offers none (rule 23b).
+
+    A second send is a new message for the library, so both stand in the chat. When a later own message of the chat, or
+    one below it that was not sent, has the same text, the older one says that the same text is in a message below, and
+    has no button. The client reads that from the messages themselves and stores nothing for it, so it is the same after a
+    restart. A message that was not sent may have gone out after all when its deletion finds it gone, when the text that
+    takes its place from the message box finds it gone, or when its send ended with no answer that says whether it went
+    out. Then no message of the chat offers a second send until the newest page was read again.
+
+    While no message of the contact was stored since it was added, the newest message that waits also says that only a few
+    messages can go out until this person answers. That is the rule for every message that waits and not the cause of this
+    one, which the client does not know: a node that is away and a queue with no room look the same.
+
+    **Why:** the sender sees the same for a message that was deleted, refused, never read or lost, and a text that named
+    one of them would be a guess, or would tell what the other person did.
+
+    **Residual:** a second send can reach a person who has the first one already, and then the text stands twice there.
+    A second send can itself end with no answer that says whether it went out. While the app runs, its row stays below and
+    the older message has no button. When that copy was not stored, a restart takes the row away, and the older message
+    offers "Try again" once more although the copy may have gone out: the person can get the text twice.
+    When the person deleted the chat or the request, the new message arrives only after the wait of a new seal (ADR 0021
+    section 2.6.2).
+
+    **Held by:** the tests of `apps/client/src/model/shell/tests/second_send.rs`, one for each row of the rule,
+    `only_a_message_no_device_is_known_to_have_is_sent_again` (`apps/client/src/model/shell/tests/delivery.rs`),
+    `a_message_sent_again_offers_no_button_after_a_restart_either` (`apps/client/src/model/shell/tests/unsent.rs`),
+    `a_removed_device_says_that_a_text_is_below_and_offers_no_second_send` (`apps/client/src/model/removed/tests.rs`),
+    `the_line_of_an_answer_that_did_not_come_blames_nobody` and
+    `a_message_nobody_confirmed_may_arrive_twice_only_where_it_can_be_sent_again`
+    (`apps/client/src/text/tests/delivery.rs`), the tests of `apps/client/src/screens/shell/tests/second_send.rs`, and on a
+    real node `a_message_nobody_answered_twice_reaches_the_person_after_try_again`
+    (`apps/client/tests/chat_backend/unanswered.rs`).
 
 ### 2.12 No switch weakens protection
 
@@ -2054,7 +2166,9 @@ Every screen of the client meets all of these:
     does not rest on the engine, because WebKitGTK obeys `autofocus` once in the life of a page. The step sends nothing
     to the process and reads no value of a field. It does not take the focus from a field in use, except when a dialog
     opens over it. A control that destroys something never has `autofocus`. Seen on WebKitGTK 2.54.4 and 2.50.6; not yet
-    seen on WKWebView. The shell model refuses a message, a retry and a change of chat while a dialog is open, so the
+    seen on WKWebView. When no element asks, and the control that had the focus left the page with that batch, the
+    script gives the focus to the element that this control names, unless it is inert; only "Got it" of rule 11 names
+    one. The shell model refuses a message, a retry and a change of chat while a dialog is open, so the
     rule does not rest on the page alone (SEC-31). A dialog that waits for a call it cannot take back, such as an add or
     the accept of a request, cannot be closed. It then has "Lock Pigeon Swarm" as the first control of its foot, for the
     user menu behind it is inert
@@ -2110,6 +2224,13 @@ Every screen of the client meets all of these:
     reader says of a description. One that reads none says the label of an empty field, which is never the answer of a
     match.
 
+    The ask to a node whether it has the account has no region (`apps/client/src/screens/account_question.rs`). The
+    button that was pressed goes off, so the text that says what is asked takes the focus. In the question about a new
+    node ID that text is the description of "Keep the saved ID", which has the focus. It is a constant message of the
+    client, and only a press of the person starts it. What follows is read where the focus lands: the title of the page
+    after a save, the notice of a refusal, or "Cancel" in the question. The notice that the node says it does not have
+    the account stands over every page and is no region, so nothing that a node sends is read aloud by it.
+
     The change of the password has no region of its own (`apps/client/src/screens/shell/password.rs`). After a submit
     that changed nothing, the field with the fault takes the focus, or the first one under a notice; it is empty and
     masked, and what the page says is its description, with the line that the fields are empty again. While the change
@@ -2119,6 +2240,28 @@ Every screen of the client meets all of these:
     While the page of the change is not open, the region of the window, below, says the title of that notice. Any other
     end that comes while that page is not open is said only by the card of the Security and recovery page, and nothing
     reads it aloud.
+
+    The lines about the devices of a contact have no region (`role="status"`) and are not read aloud when they come or
+    change, because a contact can cause them. After a press on "Got it" the focus goes to a sentence and never to such a
+    button: to the sentence that says that it was not saved, or that the changes could not be read, or to the first
+    sentence of the line that is left; with no line left it goes to the message box. The sentence is a new element.
+    Enter does nothing on it, and Space only scrolls the chat. It does not take the focus from a field in use. "Got it"
+    ends the only sign of a change, so a key that was meant for something else must not press it.
+
+    A press on "Got it" counts only 0.7 seconds after the line was drawn, after its number changed and after the last
+    change that the app drew around it: a message, also one that was not sent, a line under a message, a notice, a note
+    at the message box or a bar that comes or goes, or a dialog, the settings or a notice about the own devices that
+    closes. Until then the button belongs to no form.
+    When the button is drawn anew while it has the focus, the page script gives the focus to the first sentence of its
+    line, and the next Tab is the button. On the sentence Enter does nothing and Space only scrolls the chat: neither
+    ends a line. A message of the contact can cause this move, and a screen reader then reads the sentence; it happens
+    only while the focus is on that button.
+
+    **Residual:** the app does not see every move. When the person scrolls, or when the window or its text gets another
+    size or the window another place, no wait begins, here and at the other buttons that wait 0.7 seconds: the client
+    does not listen for these (rule 5). A press that lands on "Got it" by such a move ends that one line, with the
+    devices it counts and no other. A later change has a line of its own, and the trust in the contact and the sending
+    do not change.
 
     The window has one region of its own, before every page and outside it (`apps/client/src/screens/notices.rs`), so it
     can be in the page beside one of the regions above. It is empty, or holds one or more of three constant messages:
@@ -2300,6 +2443,31 @@ Every screen of the client meets all of these:
       letters of their own account number behind the name of a contact; and a contact with an alias, whose own chosen
       name counts only beside a request, an account that a search found and the contact just added. A person who does
       not read a mark can still write to the wrong account.
+    - **An account that is not verified and calls itself like the app or like a reserved name has the mark "Not
+      official"** (`src/model/shell/official.rs`). It counts what the account chose, the display name or the username:
+      the chip stands at that name in the list and the head of its chat, in the list of chats whose history can be
+      deleted, in the details, in a search result, in a message request, in the contact just added and in the questions
+      about the account. An alias that the user typed never has it. The own account has it in one place only: a search
+      finds it like any other account. A verified contact is free of it. A search result carries it also when the
+      account is a verified contact, because a search reads no trust. So does the question that adds it, also after an
+      add that was refused for changed keys, until the number was compared and matched. The name over a
+      message and the name in the card of an empty chat do not carry it: the head of the chat stays in view over them,
+      shows the same name and carries the chip. This holds for a chat with one other person; a chat with more people has
+      no such head and needs its own rule.
+    - **The answer is a part of the name.** The backend asks for it when it makes the name (`src/backend/chat/reserved.rs`),
+      with the number of that one account, so no row, no question and no "Accept" or "Add" is drawn before it, also
+      while the names of the contacts are not read. The reserved names are those of the username configuration. It is
+      made once, before the session starts, and the account library runs with the same one; when it is not valid, no
+      session starts. Which names look like a reserved one is the rule of the library that compares names (ADR 0028
+      section 2.9).
+    - **It is a hint.** No mark never means that an account is official, and the app calls no account official. It does
+      not find "Pigeon Support", "Support Team", a reserved word in another language such as "Soporte", a badge or a
+      sign written into a name, and the letters of the number of another account behind a reserved name.
+    - **An add that is refused because the keys of the account changed leads to the comparison of the number.** The
+      account library names the account that the profile holds for the card or the search entry; with no answer from it
+      there is no comparison, and no button deletes the record as a way out. Until the add went through the screen says
+      that the person is not added, and it says "Number compared" and never "Verified". A match adds nobody: the person
+      presses "Add this contact" again, and that press makes one add.
     **Held by:** `a_dialog_about_an_account_is_described_by_the_box_with_its_number_name_and_chip`,
     `a_contact_that_nobody_named_has_its_number_once_in_every_box_and_row`,
     `the_question_that_accepts_a_request_never_shows_a_signed_account_number_as_the_name`,
@@ -2322,6 +2490,21 @@ Every screen of the client meets all of these:
     `all_contacts_are_read_again_only_while_one_is_missing_and_once_a_minute`,
     `only_a_failed_read_of_all_contacts_is_tried_again_with_no_change`,
     `the_wait_for_a_change_ends_when_the_next_try_is_due`,
+    `a_look_alike_of_the_app_or_of_a_reserved_name_imitates_it`,
+    `a_name_that_is_only_similar_imitates_nobody`,
+    `the_library_and_the_mark_have_one_list`,
+    `only_a_verified_account_is_free_of_the_mark`,
+    `a_contact_with_a_reserved_name_has_the_chip_in_every_place_until_it_is_verified`,
+    `a_request_with_a_reserved_name_has_the_chip_in_every_place_until_it_is_compared`,
+    `a_search_result_has_the_chip_beside_not_verified_and_so_has_its_question`,
+    `an_add_refused_for_changed_keys_keeps_the_chip_until_its_number_matched`,
+    `a_row_with_a_message_that_was_not_sent_keeps_the_chip`,
+    `an_alias_has_no_chip_and_the_name_under_it_has_one`,
+    `the_chip_is_there_before_the_names_of_the_contacts_are_read`,
+    `the_head_alone_has_the_chip_over_the_messages_and_over_an_empty_chat`,
+    `a_removed_device_has_the_chip_in_the_head_and_not_over_the_messages`,
+    `two_contacts_with_a_reserved_name_keep_the_mark_and_the_warning`,
+    `another_answer_on_what_a_name_imitates_takes_no_warning_and_no_held_press_away`,
     `a_name_that_comes_while_another_contact_cannot_be_read_holds_one_press`,
     `texts_made_with_other_numbers_are_not_compared_and_the_note_stays`,
     `a_contact_on_a_page_that_is_not_read_marks_the_one_on_the_screen`,
@@ -2332,7 +2515,12 @@ Every screen of the client meets all of these:
     `a_removed_device_marks_the_rows_and_the_head_of_a_chat_with_one_name` and, with a real node,
     `the_compared_names_are_those_of_the_rows_and_every_change_is_told`; and, in the account library,
     `a_card_and_the_account_it_names_have_one_account_number` and
-    `a_found_username_and_the_account_that_holds_it_have_one_account_number`.
+    `a_found_username_and_the_account_that_holds_it_have_one_account_number`. The add that is refused for changed keys is
+    held by the tests of `src/model/shell/tests/add_keys.rs`,
+    `nothing_before_the_add_calls_the_account_a_contact_verified_or_safe`,
+    `the_card_says_that_the_keys_changed_until_the_number_matched` and, with a real node,
+    `a_card_whose_keys_changed_is_added_after_its_number_was_compared` and
+    `a_username_whose_keys_changed_is_added_after_its_number_was_compared`.
 14. The privacy page has a switch that refuses the first messages of people the person has not added (SEC-55), off by
     default. The account library holds the value and applies it; the client only shows it (`strangers.rs` in
     `src/model/shell/`).

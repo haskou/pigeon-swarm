@@ -60,13 +60,13 @@ impl KeepPage {
     }
 
     /// `true` while a dialog is open over the settings: the confirmation of a
-    /// retention, the question about a new node on the Nodes page, or a dialog
+    /// retention, a question of the Nodes page, or a dialog
     /// of the page of the own username. The one list of the dialogs of the
     /// settings, for the shell and for the page.
     #[must_use]
-    pub const fn dialog_open(&self, nodes: &NodesPage, username: &UsernamePage) -> bool {
+    pub fn dialog_open(&self, nodes: &NodesPage, username: &UsernamePage) -> bool {
         matches!(self.save, Save::Confirming(_))
-            || (matches!(self.page, Page::Nodes) && nodes.dialog.is_some())
+            || (matches!(self.page, Page::Nodes) && nodes.question_open())
             || (matches!(self.page, Page::Account) && username.dialog_open())
     }
 }

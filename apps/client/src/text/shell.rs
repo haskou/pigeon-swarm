@@ -172,6 +172,12 @@ pub mod add {
         ADD_UNCLASSIFIED_TITLE = "shell-add-unclassified-title";
         ADD_KEYS_COMPARE_TEXT = "shell-add-keys-compare-text";
         ADD_KEYS_TEXT = "shell-add-keys-text";
+        ADD_KEYS_FIRST_TEXT = "shell-add-keys-first-text";
+        COMPARE_INTRO = "shell-add-compare-intro";
+        COMPARE_MISMATCH_TEXT = "shell-add-compare-mismatch-text";
+        COMPARE_MATCHED = "shell-add-compare-matched";
+        COMPARE_CHANGED_TITLE = "shell-add-compare-changed-title";
+        COMPARE_CHANGED_TEXT = "shell-add-compare-changed-text";
         ADD_ADDRESS_TEXT = "shell-add-address-text";
         YOUR_CARD = "shell-add-your-card";
         CARD_LOADING = "shell-add-card-loading";
@@ -185,6 +191,22 @@ pub mod add {
         CARD_REFUSED_TITLE = "shell-add-card-refused-title";
         CARD_KEYS_TITLE = "shell-add-card-keys-title";
         CARD_UNCLASSIFIED_TITLE = "shell-add-card-unclassified-title";
+    }
+}
+
+/// The lines of a conversation about the devices of its contact.
+pub mod contact_devices {
+    use crate::text::key::group;
+
+    group! {
+        REMOVED(Counted) = "shell-chat-device-removed";
+        REMOVED_TEXT(Counted) = "shell-chat-device-removed-text";
+        REMOVED_SEEN(Counted) = "shell-chat-device-removed-seen";
+        ADDED(Counted) = "shell-chat-device-added";
+        ADDED_SEEN(Counted) = "shell-chat-device-added-seen";
+        CLOSE = "shell-chat-device-close";
+        CLOSE_FAILED = "shell-chat-device-close-failed";
+        UNREAD = "shell-chat-device-unread";
     }
 }
 
@@ -216,6 +238,8 @@ pub mod chat {
         OTHER_DEVICES = "shell-chat-other-devices";
         WAITING = "shell-chat-waiting";
         WAITING_SHORT = "shell-chats-waiting";
+        WAITING_ANSWER = "shell-chat-waiting-answer";
+        SAME_TEXT_BELOW = "shell-chat-same-text-below";
         PAUSED = "shell-chat-paused";
         PAUSED_SHORT = "shell-chats-paused";
         PARTLY_PAUSED = "shell-chat-partly-paused";
@@ -226,6 +250,7 @@ pub mod chat {
         NO_ANSWER_SHORT = "shell-chats-no-answer";
         NOT_KNOWN_SHORT = "shell-chats-not-known";
         NOT_DELIVERED_SHORT = "shell-chats-not-delivered";
+        UNSENT_SHORT = "shell-chats-unsent";
         PARTLY_WAITING = "shell-chat-partly-waiting";
         PARTLY_NO_ANSWER = "shell-chat-partly-no-answer";
         PARTLY_LOST = "shell-chat-partly-lost";
@@ -250,6 +275,10 @@ pub mod chat {
         HELD_PRIVATE = "shell-chat-held-private";
         HELD_EMPTY = "shell-chat-held-empty";
         SEND_NOT_SENT_TITLE = "shell-chat-send-not-sent-title";
+        UNSENT_TEXT = "shell-chat-unsent-text";
+        UNSENT_DELETE = "shell-chat-unsent-delete";
+        UNSENT_FULL_TEXT = "shell-chat-unsent-full-text";
+        UNSENT_UNREADABLE(Counted) = "shell-chat-unsent-unreadable";
         SEND_NOT_SENT_TEXT = "shell-chat-send-not-sent-text";
         SEND_NOT_SAVED_TITLE = "shell-chat-send-not-saved-title";
         SEND_NOT_SAVED_TEXT = "shell-chat-send-not-saved-text";
@@ -267,6 +296,7 @@ pub mod chat {
         SEND_PAUSED_TEXT = "shell-chat-send-paused-text";
         SEND_TOO_LONG_TITLE = "shell-chat-send-too-long-title";
         SEND_TOO_LONG_TEXT = "shell-chat-send-too-long-text";
+        SEND_TOO_LONG_BY(Counted) = "shell-chat-send-too-long-by";
         SEND_EMPTY_TITLE = "shell-chat-send-empty-title";
         SEND_EMPTY_TEXT = "shell-chat-send-empty-text";
         SEND_BUSY_TITLE = "shell-chat-send-busy-title";
@@ -302,6 +332,7 @@ pub mod trust {
         CHIP_VERIFIED = "shell-trust-chip-verified";
         CHIP_NOT_VERIFIED = "shell-trust-chip-not-verified";
         CHIP_KEYS_CHANGED = "shell-trust-chip-keys-changed";
+        CHIP_NOT_OFFICIAL = "shell-trust-chip-not-official";
         VERDICT_VERIFIED = "shell-trust-verdict-verified";
         VERDICT_NOT_VERIFIED = "shell-trust-verdict-not-verified";
         KEYS_CHANGED_TITLE = "shell-trust-keys-changed-title";
@@ -543,6 +574,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     notice::ALL,
     not_built::ALL,
     add::ALL,
+    contact_devices::ALL,
     chat::ALL,
     name::ALL,
     trust::ALL,

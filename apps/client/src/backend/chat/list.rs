@@ -25,11 +25,12 @@
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
 use pigeon_sdk::{
     AccountId, ContactAddedBy, ContactHasWritten, ContactListCursor, ContactListPageSize,
-    ContactRow, Handle, lowercase_hex,
+    ContactRow, Handle, HandleError, lowercase_hex,
 };
 
-use super::calls::{names_of, stored};
+use super::calls::{names_of, reserved, stored};
 use super::mapping::{list_fault, listed_trust, trust};
+use super::reserved::Reserved;
 use super::session::{SharedState, key_of, number_of};
 use crate::port::chat::{
     AccountHex, AccountKey, AddedBy, ChatContact, ContactFacts, ContactLine, ContactName,
@@ -188,10 +189,20 @@ impl<R> Listed<R> {
     }
 }
 
+/// The account that the store holds for the bytes `claim` of a card, of an entry
+/// or of a key: a contact, the sender of a message request, or a person who is
+/// neither. No node is asked.
+pub(super) async fn held_account(
+    handle: &Handle,
+    claim: &[u8; 32],
+) -> Result<Option<AccountId>, HandleError> {
+    handle.held_account_of_claim(claim).await
+}
+
 /// The stored row of the account `key`, never what the session holds. No node is
 /// asked.
 async fn row_of_key(handle: &Handle, key: AccountKey) -> Listed<ContactRow> {
-    let held = handle.held_account_of_claim(key.bytes()).await;
+    let held = held_account(handle, key.bytes()).await;
     row_of_held(held, async |account| contact_row(handle, &account).await).await
 }
 
@@ -285,13 +296,14 @@ const fn facts_of(added_by: ContactAddedBy, has_written: ContactHasWritten) -> C
 /// read of that contact, however long the list is.
 pub(super) async fn stored_username(
     handle: &Handle,
+    reserved: &Reserved,
     account: &AccountId,
 ) -> Result<Option<ContactName>, ListFault> {
     let row = handle
         .contact_row(account)
         .await
         .map_err(|error| list_fault(&error))?;
-    Ok(row.as_ref().and_then(username_of))
+    Ok(row.as_ref().and_then(|row| username_of(row, reserved)))
 }
 
 /// The username the contact `account` was added by: the one the session keeps
@@ -312,7 +324,9 @@ pub(super) async fn known_username(
     if let Some(known) = known {
         return known;
     }
-    let read = stored_username(handle, account).await.ok()?;
+    let read = stored_username(handle, &reserved(shared)?, account)
+        .await
+        .ok()?;
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.usernames.insert(key, read.clone());
     }
@@ -320,17 +334,22 @@ pub(super) async fn known_username(
 }
 
 /// The username the contact of `row` was added by.
-fn username_of(row: &ContactRow) -> Option<ContactName> {
+fn username_of(row: &ContactRow, reserved: &Reserved) -> Option<ContactName> {
     row.username()
-        .map(|username| ContactName::chosen(username.to_owned()))
+        .map(|username| reserved.chosen(username, &row.account_number()))
 }
 
 /// The name that `row` shows, and the one the contact chose when that is its
 /// alias.
-pub(super) fn names_shown(row: &ContactRow) -> (ContactName, Option<ContactName>) {
+pub(super) fn names_shown(
+    row: &ContactRow,
+    reserved: &Reserved,
+) -> (ContactName, Option<ContactName>) {
     let signed = row.has_display_name().then(|| row.name());
-    let number = number_of(&row.account_id());
-    let known = shown_name(signed, username_of(row).as_ref(), &number);
+    let account = row.account_id();
+    let make = |text: &str| reserved.chosen(text, &row.account_number());
+    let username = username_of(row, reserved);
+    let known = shown_name(signed, make, username.as_ref(), &number_of(&account));
     names_of(row.local_name(), known)
 }
 
@@ -357,7 +376,8 @@ async fn line_of(
         Some(trust) => trust,
         None => read_trust(handle, &account).await?,
     };
-    let username = username_of(row);
+    let reserved = reserved(shared).ok_or(ListFault::Unclassified)?;
+    let username = username_of(row, &reserved);
     {
         let mut state = shared.borrow_mut();
         let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
@@ -365,7 +385,7 @@ async fn line_of(
         session.usernames.insert(key, username);
         session.trusts.insert(key, shown);
     }
-    let (name, chosen) = names_shown(row);
+    let (name, chosen) = names_shown(row, &reserved);
     Ok(ContactLine {
         account: key,
         name,

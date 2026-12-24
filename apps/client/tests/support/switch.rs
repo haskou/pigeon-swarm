@@ -17,6 +17,11 @@ struct Line {
     /// The connections it took and says nothing on; `None` while it is not
     /// silent.
     silent: Option<Vec<TcpStream>>,
+    /// How many new connections it still carries before it says nothing on the
+    /// later ones; `None` while it has no such limit.
+    carries: Option<usize>,
+    /// The connections it said nothing on because of that limit.
+    held: Vec<TcpStream>,
     /// The switch is dropped: its thread ends.
     over: bool,
 }
@@ -38,6 +43,8 @@ impl Switch {
         let line = Arc::new(Mutex::new(Line {
             carried: Some(Vec::new()),
             silent: None,
+            carries: None,
+            held: Vec::new(),
             over: false,
         }));
         let held = Arc::clone(&line);
@@ -46,6 +53,14 @@ impl Switch {
                 let mut line = held.lock().unwrap_or_else(PoisonError::into_inner);
                 if line.over {
                     return;
+                }
+                match line.carries {
+                    Some(0) => {
+                        line.held.push(connection);
+                        continue;
+                    }
+                    Some(more) => line.carries = Some(more - 1),
+                    None => {}
                 }
                 let carried = line.carried.as_mut().is_some_and(|carried| {
                     carry(&connection, target).is_ok_and(|onward| {
@@ -86,6 +101,33 @@ impl Switch {
     pub fn silence(&self) {
         self.end_all();
         self.line().silent = Some(Vec::new());
+    }
+
+    /// Every connection it carries goes on. It carries `more` new ones, and
+    /// takes each later one and says nothing on it.
+    pub fn silence_after(&self, more: usize) {
+        self.line().carries = Some(more);
+    }
+
+    /// Each new connection is carried again. One that was taken without an
+    /// answer stays without one.
+    pub fn answer_new(&self) {
+        self.line().carries = None;
+    }
+
+    /// Ends every connection that it carries; new ones are taken as before.
+    pub fn hang_up(&self) {
+        let mut line = self.line();
+        line.carried
+            .iter_mut()
+            .flat_map(std::mem::take)
+            .for_each(|connection| close(&connection));
+    }
+
+    /// How many connections it took without an answer because of
+    /// [`Switch::silence_after`].
+    pub fn held(&self) -> usize {
+        self.line().held.len()
     }
 
     /// The node answers here again.

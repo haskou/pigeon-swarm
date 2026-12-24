@@ -7,9 +7,9 @@ use crate::model::shell::{
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddAnswer, AddFault, Added, AddedBy, CardFault, CardText, ChatEvent, ContactLine, ContactPage,
-    FindFault, HasWritten, MessageText, NodesChange, PasteFault, PastedCard, SearchText, Trust,
-    shown_name,
+    AddAnswer, AddFault, Added, AddedBy, CardFault, CardText, ChatEvent, ContactLine, ContactName,
+    ContactPage, FindFault, HasWritten, MessageText, NodesChange, PasteFault, PastedCard,
+    SearchText, Trust,
 };
 use crate::port::doubles::chat::{
     account_number, added, card_found, contact, found, key, known_as,
@@ -32,7 +32,11 @@ fn open() -> Shell {
 /// The add flow, open on the way `way` at `phase`.
 fn at(way: Way, phase: AddPhase) -> Shell {
     let mut shell = open();
-    shell.add = Some(AddFlow { way, phase });
+    shell.add = Some(AddFlow {
+        way,
+        phase,
+        compared: false,
+    });
     shell.card = OwnCard::Loading;
     shell
 }
@@ -76,7 +80,8 @@ fn add_opens_the_flow_by_username_and_makes_the_own_card() {
         shell.add,
         Some(AddFlow {
             way: Way::Username,
-            phase: AddPhase::Idle
+            phase: AddPhase::Idle,
+            compared: false,
         })
     );
     assert_eq!(shell.card, OwnCard::Loading);
@@ -132,7 +137,8 @@ fn a_segment_turns_the_way_and_empties_the_form() {
         shell.add,
         Some(AddFlow {
             way: Way::Card,
-            phase: AddPhase::Idle
+            phase: AddPhase::Idle,
+            compared: false,
         })
     );
 }
@@ -577,7 +583,7 @@ fn a_store_error_with_a_list_that_cannot_be_read_does_not_say_that_nothing_was_a
 #[track_caller]
 fn step_of(shell: &Shell) -> AddStep {
     match shell.add.as_ref().map(|flow| &flow.phase) {
-        Some(AddPhase::Chosen { step, .. } | AddPhase::CardRead { step, .. }) => *step,
+        Some(AddPhase::Chosen { step, .. } | AddPhase::CardRead { step, .. }) => step.clone(),
         other => panic!("no add is asked: {other:?}"),
     }
 }
@@ -942,7 +948,7 @@ fn a_card_that_changed_the_nodes_of_a_contact_is_kept_with_the_answer_of_the_add
 /// its profile was not asked for yet.
 fn unnamed_ana() -> Added {
     let mut told = added(6, "Ana");
-    told.contact.name = shown_name(None, None, &account_number(6));
+    told.contact.name = ContactName::unnamed(&account_number(6));
     told
 }
 

@@ -870,6 +870,72 @@ input {
   flex: none;
 }
 
+/* In a very low window a body between a fixed head and foot has no room, so the
+   whole dialog scrolls, from its title. */
+@media (max-height: 400px) {
+  .dialog.scrolls {
+    flex: none;
+    max-height: none;
+  }
+
+  .dialog.scrolls .dialog-body {
+    overflow: visible;
+  }
+}
+
+/* What using a node without the account means: the reason first. */
+.node-account-about {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.node-account-why {
+  color: var(--text-1);
+}
+
+.node-asking {
+  font: var(--type-body);
+  color: var(--text-2);
+}
+
+/* It holds the focus and answers no press: no ring. */
+.node-asking:focus {
+  outline: none;
+}
+
+/* Something new stands low in a box that scrolls. While a node is asked, the text
+   comes in above the buttons and moves them down, out of a low window. A question
+   that opens again after a refusal says why under its long text. So the box that
+   scrolls snaps to the end of the buttons, or of the reason with its form: that
+   part is in sight. It asks for it for a moment only, and after it the person
+   scrolls as before. */
+.window:has(.node-asking),
+.settings-main:has(.node-asking),
+.dialog-layer:has(.node-asking, .asked-again),
+.dialog.scrolls .dialog-body:has(.asked-again) {
+  scroll-padding-bottom: 8px;
+  scroll-snap-type: y mandatory;
+}
+
+.node-asking + .actions,
+.dialog:has(.node-asking) .dialog-foot,
+.asked-again {
+  animation: way-back-in-sight 0.4s;
+}
+
+/* A clipped dialog that is no scroll box: the snap reaches the layer. */
+.dialog:has(.node-asking, .asked-again) {
+  overflow: clip;
+}
+
+@keyframes way-back-in-sight {
+  from,
+  to {
+    scroll-snap-align: end;
+  }
+}
+
 /* The way to lock stands apart from the answers of the dialog. */
 .dialog-lock {
   margin-right: auto;
@@ -960,6 +1026,11 @@ input {
 .tier-banner {
   flex: 1 1 360px;
   min-width: 0;
+}
+
+/* The button of a notice at the top stands apart from it. */
+.tier-banner > .actions {
+  margin-top: 8px;
 }
 
 .todo-marker,
@@ -1281,6 +1352,13 @@ input {
   min-height: 0;
 }
 
+/* Behind a dialog nothing scrolls: the engine would draw the scroll bar of a box
+   that lies behind over the dialog. Each box keeps its place. */
+.shell-columns[inert]
+  :is(.side, .side-list, .shell-main, .chat-stream, .requests-page, .request-panel, .request-texts-box, .field-input.multi) {
+  overflow-y: hidden;
+}
+
 /* The left bar: the Home button only. */
 .rail {
   display: flex;
@@ -1346,7 +1424,10 @@ input {
   color: var(--text-3);
 }
 
+/* Positioned, so the words that are only read aloud scroll with their rows and
+   make no page behind the list. */
 .side-list {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1354,6 +1435,24 @@ input {
   min-height: 0;
   padding: 0 8px;
   overflow-y: auto;
+}
+
+/* In a very low window the list has no room between the notices over it and the
+   own account under it, so the whole column scrolls. */
+@media (max-height: 400px) {
+  .side {
+    overflow-y: auto;
+  }
+
+  /* The scroll bar of the column takes no press of the button at the end. */
+  .side-head {
+    padding-right: 32px;
+  }
+
+  .side-list {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 .side-empty,
@@ -1910,6 +2009,22 @@ input {
   white-space: nowrap;
 }
 
+/* A chip at a name, on a line of its own under the name and the number. */
+.name-sign {
+  display: flex;
+  min-width: 0;
+  margin-top: 3px;
+}
+
+/* The chips of a result stand one under the other, so the number keeps its line. */
+.found-chips {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
 /* The number inside words that are only read aloud: a name after it cannot turn
    its characters around. */
 .account-said {
@@ -2198,6 +2313,11 @@ input {
   border-bottom: 1px solid var(--border-soft);
 }
 
+/* The chips keep their words: the name is cut. */
+.chat-head > .chip {
+  flex: none;
+}
+
 /* The name over the start of the account number. */
 .chat-who {
   flex: 1;
@@ -2439,6 +2559,97 @@ input {
   margin: 0;
   font: var(--type-label);
   color: var(--text-3);
+}
+
+/* A line about the devices of the contact: a block in the middle of the chat. */
+.chat-device {
+  display: flex;
+  justify-content: center;
+  padding: 6px 20px;
+}
+
+.chat-device-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 600px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+}
+
+/* A line with no button. */
+.chat-device-block.alone {
+  align-items: flex-start;
+  max-width: 520px;
+}
+
+.chat-device-block .icon {
+  flex: none;
+  color: var(--text-2);
+}
+
+.chat-device-block .button {
+  flex: none;
+}
+
+.chat-device-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-device-title,
+.chat-device-text,
+.chat-device-trouble {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.chat-device-text {
+  font: var(--type-support);
+}
+
+/* The ring of the focus stands clear of the words, and moves none of them. */
+.chat-device-title,
+.chat-device-trouble {
+  margin: 0 -4px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  font: var(--type-support-strong);
+}
+
+.chat-device-trouble {
+  color: var(--text-1);
+}
+
+/* A sentence takes the focus from a script only. */
+.chat-device-title:focus,
+.chat-device-trouble:focus {
+  outline: none;
+}
+
+.chat-device-title:focus-visible,
+.chat-device-trouble:focus-visible {
+  outline: var(--focus-ring);
+}
+
+/* The button over the end of the chat, 40px high and 20px above it, would lie on
+   the words of a line that the keyboard went to. So the box snaps that line clear
+   of it. The line asks for it for a moment only, and after it the person scrolls
+   as before. It is one place for the whole line: a Tab from its sentence to its
+   button moves nothing, so it begins no new wait of the button. */
+.chat-stream:has(.chat-device :focus-visible) {
+  scroll-snap-type: y mandatory;
+}
+
+.chat-device:has(:focus-visible) {
+  scroll-margin-bottom: 66px;
+  animation: way-back-in-sight 0.4s;
 }
 
 /* The line over the first new message. */
@@ -2726,7 +2937,8 @@ input {
   color: var(--text-2);
 }
 
-.found-row .icon {
+/* The chevron at the end of the row, not the icon inside a chip. */
+.found-row > .icon {
   margin-inline-start: auto;
   color: var(--text-3);
 }
@@ -3299,6 +3511,18 @@ input {
 .read-end-title {
   font: var(--type-support-strong);
   color: var(--text-1);
+}
+
+/* In a very low window the line about the removal scrolls away with the notices
+   over it, and the chats have the height of the window. */
+@media (max-height: 400px) {
+  .shell:has(> .removed-bar-area) {
+    overflow-y: auto;
+  }
+
+  .shell:has(> .removed-bar-area) > .shell-body {
+    flex: 0 0 100%;
+  }
 }
 
 /* The mark of the app: it is no button here. */

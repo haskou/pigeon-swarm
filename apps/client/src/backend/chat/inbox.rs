@@ -88,6 +88,9 @@ impl Link {
     fn set<A: Account>(&mut self, shared: &SharedState<A>, state: LinkState) {
         if self.told != state {
             self.told = state;
+            if let Some(session) = shared.borrow_mut().session.as_mut() {
+                session.link_is(state);
+            }
             shared.borrow().emit(ChatEvent::Link(state));
         }
     }

@@ -222,6 +222,7 @@ const fn dialog_open(stage: &Stage) -> bool {
         | Stage::Finishing(Finishing::AskingToRemove { .. })
         | Stage::Restore(Restore::GiveUp(GivingUp::Asking { .. })) => true,
         Stage::CheckNotes(notes) => notes.asked,
+        Stage::Node(step) => step.form.without().is_some(),
         Stage::Unlock(unlock) => unlock.asks_about_the_old_store(),
         Stage::Protect(Protect::Editing(form)) => form.dialog,
         Stage::Finishing(Finishing::CreateFailed { dialog, .. }) => *dialog,
@@ -245,7 +246,6 @@ const fn dialog_open(stage: &Stage) -> bool {
         )
         | Stage::Welcome(_)
         | Stage::ExistingAccount(_)
-        | Stage::Node(_)
         | Stage::Names(_)
         | Stage::Ready(_)
         | Stage::Restore(_) => false,

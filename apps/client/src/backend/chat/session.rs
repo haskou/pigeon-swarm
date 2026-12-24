@@ -15,23 +15,27 @@ use pigeon_sdk::handle::{ConversationListCursor, MessagePlace};
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::profile::username::AccountHandle;
 use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle};
-use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
+use tokio::sync::{Mutex, Notify};
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;
 
 use super::super::settings::LibrarySettings;
 use super::account::Account;
+use super::account_at::Asked;
 use super::alike::Names;
 use super::calls::Confirm;
 use super::commands::Commands;
+use super::contact_devices::Listed;
 use super::delivery::Follow;
 use super::mapping::no_inbox_fault;
+use super::reserved::{Own, Reserved};
 use super::retry::Due;
 use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
+use crate::port::account_at::OwnNodeSays;
 use crate::port::chat::{
-    AccountKey, ChatEvent, ContactName, ContactsCursor, HistoryPosition, RowKey, SendFault,
-    StartFault, Trust,
+    AccountKey, ChatEvent, ContactName, ContactsCursor, DeviceLineId, HistoryPosition, LinkState,
+    RowKey, SendFault, StartFault, Trust,
 };
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::AccountNumber;
@@ -68,6 +72,9 @@ pub(super) struct Shared<H: Account = Handle> {
     /// whole run, over every account that is opened, so a later state always
     /// has a higher number.
     pub(super) told_count: u64,
+    /// The number of the change of a contact's devices given out last. It counts
+    /// for the whole run too, so a number of one account ends nothing of another.
+    device_line_count: u64,
 }
 
 impl<H: Account> Shared<H> {
@@ -85,6 +92,7 @@ impl<H: Account> Shared<H> {
             pasted_seed: None,
             next_read: None,
             told_count: 0,
+            device_line_count: 0,
         }))
     }
 
@@ -92,6 +100,12 @@ impl<H: Account> Shared<H> {
     pub(super) fn track(&mut self, task: JoinHandle<()>) {
         self.tasks.retain(|running| !running.is_finished());
         self.tasks.push(task);
+    }
+
+    /// The number of one more change of a contact's devices.
+    pub(super) const fn next_device_line(&mut self) -> DeviceLineId {
+        self.device_line_count = self.device_line_count.saturating_add(1);
+        DeviceLineId::new(self.device_line_count)
     }
 
     /// Keeps what the last open of the account came to: its fault, or none while
@@ -138,10 +152,24 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) node: Option<String>,
     /// The own account.
     pub(super) own: AccountId,
+    /// The reserved names the session runs with: every name another account
+    /// chose is made with them.
+    pub(super) reserved: Reserved,
     /// The inbox, once it is open.
     pub(super) rid: Option<H::Inbox>,
     /// Why the last open gave no inbox ([`Shared::open_came_to`]).
     pub(super) open_fault: Option<StartFault>,
+    /// The link the UI was told last; `None` until the inbox is read.
+    pub(super) link: Option<LinkState>,
+    /// Comes when the node begins to hand over only a part of the messages.
+    pub(super) partly_began: Rc<Notify>,
+    /// What the node said last about the account, when it was asked after an
+    /// open. In memory only.
+    pub(super) node_says: Option<OwnNodeSays>,
+    /// After which open the node was asked that last.
+    pub(super) asked_node: Asked,
+    /// The task that asks the node that.
+    pub(super) asking: Option<AbortHandle>,
     /// The re-check of the own device list runs.
     pub(super) recheck_started: bool,
     /// Held while the inbox opens: one open at a time.
@@ -178,6 +206,11 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_search: Vec<AccountHandle>,
     /// The card the person pasted last, read and not added yet.
     pub(super) last_card: Option<ContactCard>,
+    /// The account of the last add, when the library refused it because its keys
+    /// changed and holds the account: only its number is asked for. It is in no
+    /// list of this session, for the person is neither a contact nor the sender of
+    /// a request.
+    pub(super) refused_add: Option<AccountId>,
     /// The contacts whose profile was asked for since the account was opened, or
     /// since they were added or accepted.
     pub(super) fetched: HashSet<AccountKey>,
@@ -204,6 +237,9 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_renewal: LastRenewal,
     /// Why the removal of a device is not finished, as the UI was told last.
     pub(super) removal_told: Vec<RemovalWait>,
+    /// The changes of a contact's devices as they were listed last. Held by each
+    /// list and each ending of one.
+    pub(super) device_changes: Listed,
 }
 
 /// The send that the library runs now.
@@ -229,13 +265,19 @@ pub(super) enum LastRenewal {
 impl<H: Account> ChatSession<H> {
     /// The session of the account `own`, open as `handle` and published on
     /// `node`; without a node it is read only.
-    pub(super) fn new(handle: H, node: impl Into<Option<String>>, own: AccountId) -> Self {
+    pub(super) fn new(handle: H, node: impl Into<Option<String>>, own: Own) -> Self {
         Self {
             handle,
             node: node.into(),
-            own,
+            own: own.id,
+            reserved: own.reserved,
             rid: None,
             open_fault: None,
+            link: None,
+            partly_began: Rc::default(),
+            node_says: None,
+            asked_node: Asked::Never,
+            asking: None,
             recheck_started: false,
             opening: Rc::new(Mutex::new(())),
             trying: Trying::No,
@@ -250,6 +292,7 @@ impl<H: Account> ChatSession<H> {
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
+            refused_add: None,
             fetched: HashSet::new(),
             places: BTreeMap::new(),
             send_lock: Rc::new(Mutex::new(())),
@@ -260,6 +303,15 @@ impl<H: Account> ChatSession<H> {
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
             removal_told: Vec::new(),
+            device_changes: Listed::default(),
+        }
+    }
+
+    /// The link is `state` now, as the UI is told.
+    pub(super) fn link_is(&mut self, state: LinkState) {
+        self.link = Some(state);
+        if state == LinkState::Partly {
+            self.partly_began.notify_one();
         }
     }
 
@@ -446,7 +498,7 @@ impl<A: Copy> Held<A> {
 }
 
 /// The key of the account `account`.
-pub(super) fn key_of(account: &AccountId) -> AccountKey {
+pub(in crate::backend) fn key_of(account: &AccountId) -> AccountKey {
     AccountKey::new(*account.as_bytes())
 }
 

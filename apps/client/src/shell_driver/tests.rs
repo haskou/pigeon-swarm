@@ -7,19 +7,22 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::{copy_node_id, end_the_hold, end_the_wait, pump, run};
+use super::{copy_node_id, end_the_hold, end_the_settling, end_the_wait, pump, run};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    HELD_FOR, Op, Outcome, Page, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEffect, ShellEvent,
-    UserEvent,
+    HELD_FOR, Op, Outcome, Page, PortAnswer, Refusal, SETTLED_AFTER, SPOKEN_EVERY, Shell,
+    ShellEffect, ShellEvent, UserEvent,
 };
+use crate::port::account_at::{AccountAt, Elsewhere};
 use crate::port::chat::{
-    CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
-    MessageText, PastedCard, SearchText, ShownFault, StartFault, Trust, TypedNumber,
+    CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, DeviceLineId, DeviceLineKind,
+    DeviceLinesFault, LinkState, ListFault, MessageText, NotEnded, PastedCard, SearchText,
+    ShownFault, StartFault, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number, row,
+    ChatCall, ChatDouble, ChatScript, added, card_found, contact, device_line, found, key, number,
+    row,
 };
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
@@ -148,6 +151,59 @@ fn the_wait_after_a_held_press_ends_after_its_time() {
     let held_over = ShellEvent::Port(PortAnswer::HeldOver { op });
     assert_eq!(seen.into_inner(), [held_over]);
     assert_eq!(HELD_FOR, Duration::from_secs(1));
+}
+
+#[test]
+fn the_buttons_of_the_lines_about_devices_wait_for_their_time_once() {
+    let double = Rc::new(ChatDouble::opened());
+    double.end_the_pause();
+    let seen = RefCell::new(Vec::new());
+    let op = Op::new(3);
+    block_on(end_the_settling(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        op,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Pause(SETTLED_AFTER)]);
+    let settled = ShellEvent::Port(PortAnswer::DevicesSettled { op });
+    assert_eq!(seen.into_inner(), [settled]);
+}
+
+#[test]
+fn the_calls_on_the_devices_of_a_contact_hand_over_their_answers_as_they_came() {
+    let op = Op::new(5);
+    let line = DeviceLineId::new(8);
+    let removal = device_line(8, DeviceLineKind::Removed, 2, None);
+    for (listed, ended) in [
+        (Ok(vec![removal]), Ok(())),
+        (Err(DeviceLinesFault::NotRead), Err(NotEnded)),
+    ] {
+        let double = Rc::new(ChatDouble::opened());
+        double.rewrite(|script| {
+            script.contact_devices = listed.clone();
+            script.devices_ended = ended;
+        });
+        let seen = RefCell::new(Vec::new());
+        for effect in [
+            ShellEffect::ListContactDevices { op, with: key(1) },
+            ShellEffect::EndContactDevices { op, line },
+        ] {
+            block_on(run(scripted(&seen, vec![]), port(&double), nodes(), effect));
+        }
+        assert_eq!(
+            double.calls(),
+            [
+                ChatCall::ContactDevices(key(1)),
+                ChatCall::EndContactDevices(line)
+            ]
+        );
+        let answers = [
+            PortAnswer::ContactDevicesListed { op, answer: listed },
+            PortAnswer::ContactDevicesEnded { op, answer: ended },
+        ];
+        assert_eq!(seen.into_inner(), answers.map(ShellEvent::Port));
+    }
 }
 
 #[test]
@@ -558,10 +614,10 @@ fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
 }
 
 #[test]
-fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() {
-    use crate::model::shell::{Origin, SendTicket};
+fn a_send_of_a_stored_text_calls_the_port_once_and_hands_back_its_ticket() {
+    use crate::model::shell::{Outgoing, SendTicket};
     use crate::port::chat::SendFault;
-    use crate::port::doubles::chat::sent_at;
+    use crate::port::doubles::chat::{row, sent_at};
     let double = Rc::new(ChatDouble::opened());
     let seen = RefCell::new(Vec::new());
     let text = MessageText::new("hola".to_owned());
@@ -571,18 +627,15 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
         nodes(),
         ShellEffect::Send {
             to: key(2),
-            text: text.clone(),
-            origin: Origin::Retry,
+            what: Outgoing::Again(text.clone()),
             ticket: SendTicket::new(4),
         },
     ));
-    assert_eq!(double.calls(), [ChatCall::Send(key(2), text.clone())]);
+    assert_eq!(double.calls(), [ChatCall::SendAgain(key(2), text)]);
     assert_eq!(
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::Sent {
             to: key(2),
-            text: text.clone(),
-            origin: Origin::Retry,
             ticket: SendTicket::new(4),
             answer: Ok(sent_at(0, "hola")),
         })]
@@ -595,8 +648,7 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
         nodes(),
         ShellEffect::Send {
             to: key(2),
-            text: text.clone(),
-            origin: Origin::Typed,
+            what: Outgoing::Unsent(row(9)),
             ticket: SendTicket::new(5),
         },
     ));
@@ -604,12 +656,120 @@ fn send_calls_the_port_once_and_hands_back_the_text_its_origin_and_its_ticket() 
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::Sent {
             to: key(2),
-            text,
-            origin: Origin::Typed,
             ticket: SendTicket::new(5),
             answer: Err(SendFault::Refused),
         })]
     );
+}
+
+#[test]
+fn a_typed_text_is_told_as_stored_before_its_send_is_waited_for() {
+    use crate::model::shell::{Outgoing, SendTicket};
+    use crate::port::doubles::chat::{Waits, sent_at};
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.waits = Waits::Sent);
+    let seen = RefCell::new(Vec::new());
+    let (to, ticket) = (key(2), SendTicket::new(4));
+    let text = MessageText::new("hola".to_owned());
+    let what = Outgoing::Typed {
+        text: text.clone(),
+        replaces: Some(row(3)),
+    };
+    // What the model asks after the store is done before the send is waited for.
+    let after = vec![Outcome::Moved(ShellEffect::LoadChats { keep: 0 })];
+    let driven = run(
+        scripted(&seen, after),
+        port(&double),
+        nodes(),
+        ShellEffect::Send { to, what, ticket },
+    );
+    let mut driven = std::pin::pin!(driven);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(driven.as_mut().poll(&mut context).is_pending());
+    let calls = [
+        ChatCall::Send(to, text, Some(row(3))),
+        ChatCall::Chats(None, 0),
+    ];
+    assert_eq!(double.calls(), calls);
+    let stored = ShellEvent::Port(PortAnswer::TextStored {
+        to,
+        ticket,
+        answer: Ok(row(0)),
+    });
+    assert_eq!(seen.borrow().first(), Some(&stored));
+    assert_eq!(seen.borrow().len(), 2);
+    double.end_the_send(Ok(sent_at(0, "hola")));
+    assert!(driven.as_mut().poll(&mut context).is_ready());
+    let answer = Ok(sent_at(0, "hola"));
+    let sent = ShellEvent::Port(PortAnswer::Sent { to, ticket, answer });
+    assert_eq!(seen.borrow().last(), Some(&sent));
+    assert_eq!(double.calls(), calls, "the text is sent once");
+}
+
+#[test]
+fn a_text_that_was_not_stored_is_told_once_and_nothing_is_sent() {
+    use crate::model::shell::{Outgoing, SendTicket};
+    use crate::port::chat::StoreFault;
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.stored = Err(StoreFault::Full));
+    let seen = RefCell::new(Vec::new());
+    let (to, ticket) = (key(2), SendTicket::new(4));
+    let what = Outgoing::Typed {
+        text: MessageText::new("hola".to_owned()),
+        replaces: None,
+    };
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        ShellEffect::Send { to, what, ticket },
+    ));
+    let answer = Err(StoreFault::Full);
+    assert_eq!(
+        seen.into_inner(),
+        [ShellEvent::Port(PortAnswer::TextStored {
+            to,
+            ticket,
+            answer
+        })]
+    );
+}
+
+#[test]
+fn a_deletion_of_an_unsent_text_calls_the_port_once() {
+    use crate::port::chat::DeleteUnsentFault;
+    let double = Rc::new(ChatDouble::opened());
+    double.rewrite(|script| script.delete_unsent = Err(DeleteUnsentFault::Failed));
+    let seen = RefCell::new(Vec::new());
+    let (with, row) = (key(2), row(3));
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        ShellEffect::DeleteUnsent { with, row },
+    ));
+    assert_eq!(double.calls(), [ChatCall::DeleteUnsent(row)]);
+    let answer = Err(DeleteUnsentFault::Failed);
+    let told = PortAnswer::UnsentDeleted { with, row, answer };
+    assert_eq!(seen.into_inner(), [ShellEvent::Port(told)]);
+}
+
+#[test]
+fn the_accounts_with_unsent_texts_are_read_before_any_node_is_asked() {
+    // The first call of the window on an account that was handed over is the
+    // read of the chats, which brings them; the open is asked for after it.
+    let double = Rc::new(ChatDouble::opened());
+    let shell = RefCell::new(Shell::new());
+    block_on(run(
+        |event| shell.borrow_mut().apply(event),
+        port(&double),
+        nodes(),
+        Shell::first_effect(),
+    ));
+    let calls = double.calls();
+    assert_eq!(calls.first(), Some(&ChatCall::Chats(None, 0)), "{calls:?}");
+    let start = calls.iter().position(|call| *call == ChatCall::Start);
+    assert!(start.is_some_and(|place| place > 0), "{calls:?}");
 }
 
 #[test]
@@ -751,6 +911,23 @@ fn a_node_is_saved_in_the_settings_file_first_and_then_in_the_account() {
             "the account is written only after the file"
         );
     }
+}
+
+#[test]
+fn a_node_is_asked_for_the_account_and_nothing_is_saved_by_the_ask() {
+    let node = reached_node("other.example.org:2049");
+    let (op, said) = (Op::new(6), AccountAt::NotHeld(Elsewhere::Serves));
+    let chat = Rc::new(ChatDouble::opened());
+    chat.rewrite(|script| script.account_at = said);
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let ask = ShellEffect::AskAccount {
+        op,
+        node: node.clone(),
+    };
+    let answer = answer_of(&chat, &backend, ask);
+    assert_eq!(answer, PortAnswer::AccountAsked { op, answer: said });
+    assert_eq!(chat.calls(), [ChatCall::AccountAt(node)]);
+    assert_eq!(backend.calls(), []);
 }
 
 #[test]

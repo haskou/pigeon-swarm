@@ -612,7 +612,7 @@ fn no_card_is_made_of_a_contact_and_every_contact_is_written_to_at_its_target() 
                 && squeezed(&source.code).contains(".accept(")),
         ".accept( is not in {REQUEST_ACCEPTER}"
     );
-    for call in ["handle.send(", ".resend_queued("] {
+    for call in ["handle.send(", "handle.send_unsent(", ".resend_queued("] {
         let found = offenders(&sources, |source| {
             squeezed(&source.code).contains(call) && source.path != talk
         });
@@ -691,8 +691,8 @@ fn a_request_accepted_in_a_second_file_is_found_and_the_one_home_is_not() {
 #[test]
 fn each_call_of_the_add_flow_has_one_home_in_the_backend() {
     // A pasted card text is read by the library in one place, the own card is made in one, the
-    // confirm and the fetch of a profile take a target in one, and a typed number
-    // reaches the library in one.
+    // confirm and the fetch of a profile take a target in one, the account held for the bytes of a
+    // card or of an entry is asked for in one, and a typed number reaches the library in one.
     let sources = sources();
     for (call, home) in [
         ("ContactCard::from_text(", "backend/chat/adding.rs"),
@@ -700,6 +700,7 @@ fn each_call_of_the_add_flow_has_one_home_in_the_backend() {
         (".search_usernames(", "backend/chat/adding.rs"),
         (".add_contact(", "backend/chat/adding.rs"),
         (".add_contact_from_entry(", "backend/chat/adding.rs"),
+        (".held_account_of_claim(", "backend/chat/list.rs"),
         (".confirm_senders(", "backend/chat/calls.rs"),
         (".fetch_contact_profile(", "backend/chat/calls.rs"),
         (".verify_contact(", "backend/chat/trust.rs"),

@@ -6,7 +6,10 @@
 //! head of the chat says who the contact is.
 
 use crate::model::first_run::strings::Notice;
-use crate::port::chat::{AddedBy, Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault};
+use crate::model::shell::Beside;
+use crate::port::chat::{
+    AddedBy, Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault, StoreFault,
+};
 use crate::text::history::full;
 use crate::text::shell::{chat, notice};
 use crate::text::{Key, NoArgs};
@@ -55,6 +58,27 @@ impl DeliveryWords {
         } else {
             Self::quiet(line)
         }
+    }
+}
+
+/// The second line under an own message in `state`, whose words are `words`:
+/// `beside` is what the chat says of its place, and `again` whether "Try again"
+/// stands under it. A second send of a message that nobody confirmed can arrive
+/// twice, which is said only where it can be made.
+#[must_use]
+pub const fn second_line(
+    state: Delivery,
+    words: DeliveryWords,
+    beside: Beside,
+    again: bool,
+) -> Option<Key<NoArgs>> {
+    match beside {
+        Beside::SameTextBelow => Some(chat::SAME_TEXT_BELOW),
+        Beside::UntilAnswer => Some(chat::WAITING_ANSWER),
+        Beside::Nothing if again && matches!(state, Delivery::NoAnswer) => {
+            Some(chat::PARTLY_LOST_MORE)
+        }
+        Beside::Nothing => words.more,
     }
 }
 
@@ -159,6 +183,25 @@ pub const fn readers_of(added_by: AddedBy) -> Option<Key<NoArgs>> {
 /// a message of the contact is stored: the messages arrive as a request.
 pub const HELD_NOTE: Notice = Notice::info(chat::HELD_NOTE_TITLE, chat::HELD_NOTE_TEXT);
 
+/// A message of an earlier run that was not sent. Nobody has it, and it goes out
+/// or away by a press only.
+pub const UNSENT: Notice = Notice::warn(chat::SEND_NOT_SENT_TITLE, chat::UNSENT_TEXT);
+
+/// Why a text was not stored at the press of Send. It is still in the box and
+/// nothing was sent.
+#[must_use]
+pub const fn store_fault(fault: StoreFault) -> Notice {
+    match fault {
+        StoreFault::Full => Notice::warn(chat::SEND_OUTBOX_FULL_TITLE, chat::UNSENT_FULL_TEXT),
+        StoreFault::NotWritten => {
+            Notice::danger(chat::SEND_NOT_SAVED_TITLE, chat::NOTHING_WAS_SENT)
+        }
+        // The model says nothing of it: the chat is read again.
+        StoreFault::NotThere => send_fault(SendFault::NotThere),
+        StoreFault::Refused(fault) => send_fault(fault),
+    }
+}
+
 /// Why a send did not go: each refusal with its own words, and the send whose
 /// answer never came. Not in the design, which draws no send refusal.
 #[must_use]
@@ -172,6 +215,8 @@ pub const fn send_fault(fault: SendFault) -> Notice {
         SendFault::NotSaved => {
             Notice::danger(chat::SEND_NOT_SAVED_TITLE, chat::SEND_NOT_SAVED_TEXT)
         }
+        // The model says nothing of it: the chat is read again.
+        SendFault::NotThere => Notice::warn(chat::SEND_NOT_KNOWN_TITLE, chat::SEND_NOT_SAVED_TEXT),
         SendFault::Unreachable => {
             Notice::warn(chat::SEND_NOT_SENT_TITLE, chat::SEND_UNREACHABLE_TEXT)
         }

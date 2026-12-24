@@ -53,8 +53,8 @@ use std::sync::mpsc::Receiver;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    AccountId, ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile,
-    ProfileEdit, RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
+    ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
+    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
     linking_code::CheckCode,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
@@ -64,8 +64,10 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Sender;
 
-use super::chat::ChatInbox;
-use super::chat::username::{change_fault, now_s};
+use super::account_at::{self, NodeSays};
+use super::chat::reserved::Own;
+use super::chat::username::{change_refused, now_s};
+use super::chat::{ChatInbox, key_of};
 use super::connector::Connector;
 use super::node_calls::End;
 use super::notices::OwnNotices;
@@ -73,6 +75,7 @@ use super::opening::{self, Found, NextCall, NotOpened, NotStarted, Sent, Started
 use super::sdk_first_run::{PROFILE_DATABASE_FILE, node};
 use super::standing::{self, Standing};
 use super::{connector, mapping};
+use crate::port::account_at::{AccountAt, Elsewhere};
 use crate::port::chat::Findable;
 use crate::port::deletion::RemainsFault;
 use crate::port::first_run;
@@ -85,6 +88,7 @@ use crate::port::first_run::{
 };
 use crate::port::notices::{NotRead, OwnChange, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::PastedSeed;
+use crate::port::username::NameRefused;
 use crate::secret::SecretText;
 
 mod restore;
@@ -127,6 +131,15 @@ pub(super) enum Command {
         end: End,
         /// Where the answer goes.
         reply: Sender<Result<ReachedNode, NodeRefusal>>,
+    },
+    /// Ask a node whether it has the account the unlock opened.
+    AccountAt {
+        /// The node that was reached.
+        node: ReachedNode,
+        /// What ends the question before the node answers.
+        end: End,
+        /// Where the answer goes.
+        reply: Sender<AccountAt>,
     },
     /// Save a node a handshake proved in the settings file, and in the account
     /// the unlock opened.
@@ -177,7 +190,7 @@ pub(super) enum Command {
         /// The state to publish it in.
         findable: Findable,
         /// Where the answer goes.
-        reply: Sender<Result<(), NamesFault>>,
+        reply: Sender<Result<(), NameRefused<NamesFault>>>,
     },
     /// Close the open account.
     CloseSession(Sender<()>),
@@ -293,7 +306,7 @@ struct Custody {
     /// The open account, for the last step.
     session: Option<Handle>,
     /// The open account, which goes over with its handle.
-    own: Option<AccountId>,
+    own: Option<Own>,
     /// The choice of "Try anyway" that the last refusal for memory gave, until
     /// the next attempt takes it or drops it. It opens once and is kept
     /// nowhere else.
@@ -310,7 +323,7 @@ struct Unlocked {
     /// The open account. It holds the lock of the profile.
     handle: Handle,
     /// The open account, which goes over with its handle.
-    own: AccountId,
+    own: Own,
     /// What the screens show of it.
     shown: HeldAccount,
     /// What the profile says about the own devices. Only a device of the
@@ -525,6 +538,9 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
                 end,
                 reply,
             } => answer_if_ended(reply, self.reach_node(&entry, kept.as_ref(), &end)),
+            Command::AccountAt { node, end, reply } => {
+                answer_if_ended(reply, self.account_at(&node, &end));
+            }
             Command::SaveNode { node, reply } => answer(reply, self.save_node(&node)),
             Command::SaveNodeOfARestore { node, reply } => {
                 answer(reply, self.save_node_of_a_restore(&node));
@@ -598,6 +614,23 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         let probe = connector::probe();
         let check = node::reach(&probe, &self.profile_dir, kept, entry);
         self.runtime.block_on(end.or(check))
+    }
+
+    /// Whether `node` has the account the unlock opened, asked until `end` comes.
+    /// The unlock found no node of this account that it could read, so there is
+    /// no other one to ask. Nothing is written, and no node is typed for later
+    /// dials.
+    fn account_at(&self, node: &ReachedNode, end: &End) -> Option<AccountAt> {
+        let Some(unlocked) = &self.unlocked else {
+            return Some(AccountAt::NotChecked);
+        };
+        let asked = account_at::ask(node.address().text(), key_of(&unlocked.own.id));
+        let says = self.runtime.block_on(end.or(asked))?;
+        Some(match says {
+            NodeSays::Held => AccountAt::Held,
+            NodeSays::NotHeld => AccountAt::NotHeld(Elsewhere::NoneKnown),
+            NodeSays::NoAnswer => AccountAt::NotChecked,
+        })
     }
 
     /// Saves `node` in the settings file, then in the account the unlock
@@ -917,13 +950,17 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         )
     }
 
-    fn publish_username(&self, name: &str, findable: Findable) -> Option<Result<(), NamesFault>> {
+    fn publish_username(
+        &self,
+        name: &str,
+        findable: Findable,
+    ) -> Option<Result<(), NameRefused<NamesFault>>> {
         let (Some(handle), Some(roles), Some(network)) = (
             self.custody.session.as_ref(),
             self.roles(),
             connector::public_network(),
         ) else {
-            return Some(Err(NamesFault::Unclassified));
+            return Some(Err(NamesFault::Unclassified.into()));
         };
         let state = mapping::publication_state(findable);
         let published = handle.publish_username(&network, &roles, name, state);
@@ -931,7 +968,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         Some(
             answer
                 .map(drop)
-                .map_err(|error| NamesFault::Username(change_fault(&error, now_s()))),
+                .map_err(|error| change_refused(&error, now_s()).map(NamesFault::Username)),
         )
     }
 
@@ -943,7 +980,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         if self.outlets.chat.is_none() {
             return Err(OpenAppFault::Unclassified);
         }
-        let (Some(node), Some(own)) = (self.custody.node.clone(), self.custody.own) else {
+        let (Some(node), Some(own)) = (self.custody.node.clone(), self.custody.own.clone()) else {
             return Err(OpenAppFault::NotOpen);
         };
         let Some(handle) = self.custody.session.take() else {
@@ -965,7 +1002,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         &self,
         handle: Handle,
         node: Option<String>,
-        own: AccountId,
+        own: Own,
     ) -> Result<(), Option<Handle>> {
         let Some(chat) = self.outlets.chat.as_ref() else {
             return Err(Some(handle));
@@ -1113,6 +1150,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         else {
             return Err(OpenAppFault::NotOpen);
         };
+        let goes_along = own.clone();
         let kept = |handle| Unlocked {
             handle,
             own,
@@ -1124,10 +1162,11 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         if let Some(node) = &node {
             self.reach.connector.type_node(node);
         }
-        self.give_to_the_app(handle, node, own).map_err(|back| {
-            self.unlocked = back.map(kept);
-            OpenAppFault::Unclassified
-        })
+        self.give_to_the_app(handle, node, goes_along)
+            .map_err(|back| {
+                self.unlocked = back.map(kept);
+                OpenAppFault::Unclassified
+            })
     }
 
     /// Reads a typed recovery seed: no node is asked and no file is touched. An

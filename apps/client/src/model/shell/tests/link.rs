@@ -9,10 +9,11 @@ use crate::model::shell::{
 use crate::port::chat::{ChatEvent, LinkState, StartFault};
 
 /// Every fault of the open that stays on screen: a removal locks the app.
-const FAULTS: [StartFault; 5] = [
+const FAULTS: [StartFault; 6] = [
     StartFault::NotOpen,
     StartFault::Unreachable,
     StartFault::Refused,
+    StartFault::RegistrationClosed,
     StartFault::Closed,
     StartFault::Unclassified,
 ];
@@ -89,6 +90,7 @@ fn only_a_fault_of_the_node_or_of_an_unknown_kind_can_be_tried_again() {
         [
             StartFault::Unreachable,
             StartFault::Refused,
+            StartFault::RegistrationClosed,
             StartFault::Unclassified
         ]
     );

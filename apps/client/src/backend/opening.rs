@@ -17,12 +17,13 @@ use std::path::Path;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    AccountId, ConfirmedProfile, Handle, HandleLimits, OpenedAccount, ProfileError, ResendOutcome,
+    AccountId, ConfirmedProfile, Handle, OpenedAccount, ProfileError, ResendOutcome,
     UnfinishedProfile, UnfinishedState, linking_code::CheckCode,
     new_device_draft::ProfileEnvironment, port::DirectoryConnector, profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
 
+use super::chat::reserved::{Own, Reserved};
 use super::connector::{self, Connector};
 use super::mapping;
 use super::sdk_first_run::node::stored_node;
@@ -142,7 +143,7 @@ pub(super) struct Started {
     /// The account number, as the library writes it.
     pub number: AccountNumber,
     /// The account.
-    pub own: AccountId,
+    pub own: Own,
     /// The protection the account names.
     pub tier: Tier,
 }
@@ -152,17 +153,19 @@ pub(super) struct Started {
 pub(super) struct NotStarted;
 
 /// Starts the session of a confirmed account. An account whose number cannot
-/// be read starts none: no number is made up.
+/// be read starts none: no number is made up. Neither does a client whose list of
+/// reserved names is not valid.
 pub(super) fn start(
     runtime: &Runtime,
     connector: &Connector,
     profile: ConfirmedProfile,
 ) -> Result<Started, NotStarted> {
-    let (number, own) = account_read(&profile).ok_or(NotStarted)?;
+    let (number, id) = account_read(&profile).ok_or(NotStarted)?;
+    let reserved = Reserved::standard().map_err(|_| NotStarted)?;
     let tier = tier_of(&profile);
     // The open is over, so no failure here is one the person can act on.
     let Ok(handle) = runtime.block_on(Handle::spawn_confirmed(
-        HandleLimits::default(),
+        reserved.limits(),
         connector::clock(),
         connector.clone(),
         profile,
@@ -172,7 +175,7 @@ pub(super) fn start(
     Ok(Started {
         handle,
         number,
-        own,
+        own: Own { id, reserved },
         tier,
     })
 }

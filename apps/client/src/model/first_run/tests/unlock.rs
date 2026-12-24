@@ -760,25 +760,26 @@ fn only_a_wrong_password_after_try_anyway_gets_the_one_attempt_wording() {
 }
 
 #[test]
-fn the_ways_that_are_not_built_are_refused_with_their_part() {
-    let cases = [
-        (
-            UnlockState::KeyLost,
-            UnlockEvent::LinkPressed,
-            strings::LINK_DEVICE,
-        ),
-        (
-            UnlockState::KeyStoreAdapterFault,
-            UnlockEvent::ClosePressed,
-            strings::unlock::CLOSE_APP,
-        ),
-    ];
-    for (state, event, part) in cases {
+fn the_link_with_another_device_is_refused_as_not_built() {
+    let mut flow = flow(gate(UnlockState::KeyLost));
+    assert_eq!(
+        refused(&mut flow, Event::Unlock(UnlockEvent::LinkPressed)),
+        Refusal::NotBuilt(strings::LINK_DEVICE)
+    );
+}
+
+#[test]
+fn close_ends_the_app_after_an_unexpected_answer_of_the_key_store_and_nowhere_else() {
+    for state in unlock_states() {
         let mut flow = flow(gate(state));
-        assert_eq!(
-            refused(&mut flow, Event::Unlock(event)),
-            Refusal::NotBuilt(part)
-        );
+        let expected = if state == UnlockState::KeyStoreAdapterFault {
+            Outcome::Moved(Effect::CloseApp)
+        } else {
+            Outcome::Refused(Refusal::Unexpected)
+        };
+        let close = Event::Unlock(UnlockEvent::ClosePressed);
+        assert_eq!(flow.apply(close), expected, "{state:?}");
+        assert_eq!(state_of(&flow), state);
     }
 }
 

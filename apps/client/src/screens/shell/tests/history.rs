@@ -45,6 +45,7 @@ fn full_chat(phase: ComposerPhase, refill: Option<&str>) -> Shell {
             phase,
             form: 2,
             refill: refill.map(|text| MessageText::new(text.to_owned())),
+            unsent: None,
         },
     );
     shell

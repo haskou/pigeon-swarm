@@ -14,7 +14,7 @@ use crate::model::shell::{
     AddPhase, AddStep, Check, ComposerPhase, Conversation, Details, Main, Number, Op, Removal,
     Shell, Subject, Way,
 };
-use crate::port::chat::{ContactName, Delivery, Found, SendFault, Trust};
+use crate::port::chat::{ContactName, Delivery, Found, SendFault, StoreFault, Trust};
 use crate::port::doubles::chat::{added, by_username, contact, found, key, me, number};
 
 /// The names that hold a mark of an isolate or of an override.
@@ -211,7 +211,7 @@ fn no_sentence_about_a_contact_holds_its_name() {
             "a contact added by username, a text refused".to_owned(),
             composing(
                 chatting(by_username(1, NAME), read(Vec::new())),
-                ComposerPhase::Refused(SendFault::TooLong),
+                ComposerPhase::NotStored(StoreFault::Refused(SendFault::TooLong)),
             ),
         ),
     ];

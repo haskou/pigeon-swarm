@@ -228,17 +228,17 @@ fn a_change_the_library_was_too_busy_for_changed_nothing_and_a_busy_read_never_s
         for write in [publish, UsernameWrite::Withdraw] {
             // It was not taken: nothing was changed, whatever the read after it says.
             let refused = changed(&write, Some(HandleError::Busy), Leaves::Same).await;
-            assert_eq!(refused.outcome, Err(UsernameFault::Busy));
+            assert_eq!(refused.outcome, Err(UsernameFault::Busy.into()));
             assert_eq!(
                 refused.held,
                 HeldNow::Read(Some(sam(Findable::ByName, None)))
             );
             let refused = changed(&write, Some(HandleError::Busy), Leaves::Unreadable).await;
-            assert_eq!(refused.outcome, Err(UsernameFault::Busy));
+            assert_eq!(refused.outcome, Err(UsernameFault::Busy.into()));
             // It was taken, and the read after it was busy: not known, and never
             // that nothing was changed.
             let taken = changed(&write, None, Leaves::Unreadable).await;
-            assert_eq!(taken.outcome, Err(UsernameFault::Unclassified));
+            assert_eq!(taken.outcome, Err(UsernameFault::Unclassified.into()));
             assert_eq!(taken.held, HeldNow::NotRead);
             // The control: both went well.
             let max = own_name("max", Findable::ByName);

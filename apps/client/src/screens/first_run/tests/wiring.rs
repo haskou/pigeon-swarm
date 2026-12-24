@@ -260,11 +260,17 @@ fn a_full_list_has_its_own_text_wherever_a_node_is_saved_and_a_failed_write_name
                 script(|script| script.node_save = Some(refusal.clone())),
             );
             assert!(run.press(uses), "{place}");
-            let mut calls = vec![Call::SaveNode(NODE.to_owned())];
-            if place == "restore" {
-                // It looks at the folder again first.
-                calls.insert(0, Call::ProfileStart);
-            }
+            // Only the node of an opened account is asked first, and only the
+            // folder of a new restore is looked at again.
+            let first = match place {
+                "after an unlock" | "node not readable" => Some(Call::AccountAt(NODE.to_owned())),
+                "restore" => Some(Call::ProfileStart),
+                _ => None,
+            };
+            let calls: Vec<Call> = first
+                .into_iter()
+                .chain([Call::SaveNode(NODE.to_owned())])
+                .collect();
             assert_eq!(run.backend.calls(), calls, "{place}");
             let html = run.html();
             assert!(html.contains(says), "{place} {refusal:?}: {html}");
@@ -918,16 +924,26 @@ fn a_publication_that_fails_before_signing_asks_the_backend_for_nothing_more() {
 }
 
 #[test]
-fn close_on_an_account_that_is_not_finished_does_nothing() {
+fn close_on_an_account_that_is_not_finished_closes_the_window_and_changes_nothing() {
     let stages = PUBLISH_FAULTS
         .map(|fault| not_confirmed(Some(fault)))
         .into_iter()
         .chain(UNSENDABLE.map(unsendable))
-        .chain([Stage::Finishing(Finishing::NeverSigned)]);
+        .chain([Finishing::NeverSigned].map(Stage::Finishing))
+        .chain(
+            [
+                Leftover::KeyFile,
+                Leftover::DamagedKeyStoreNote,
+                Leftover::NotRead,
+            ]
+            .map(|left| Stage::Finishing(Finishing::NotAllRemoved(left))),
+        );
     for stage in stages {
         let mut run = Run::at(stage.clone(), created(Tier::SystemLogin));
-        // Not built yet: the control is marked and its form does nothing.
+        let html = run.html();
+        assert!(!html.contains("todo-"), "{stage:?}: {html}");
         assert_does_nothing(&mut run, Control::FinishingClose);
+        assert_eq!(run.closed.get(), 1, "{stage:?}");
         assert_eq!(run.backend.calls(), [], "{stage:?}");
     }
 }
@@ -1183,7 +1199,7 @@ fn done_comes_back_to_the_form_with_the_fault_and_what_was_typed() {
         run.stage(),
         Stage::Names(Names {
             phase: NamesPhase::Editing {
-                fault: Some(TAKEN),
+                fault: Some(TAKEN.into()),
                 last: Some(entry("Ada", "ada", Findable::FullUsernameOnly)),
             },
             published_name: Some(DisplayName::typed("Ada".to_owned())),

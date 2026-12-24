@@ -13,7 +13,6 @@ use dioxus::prelude::*;
 
 use super::forms;
 use super::handlers::Control;
-use super::restore::new_folder::StartLine;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
     CameFrom, CheckNotes, Existing, Finishing, FirstRun, FolderPage, GivingUp, MismatchStep, Names,
@@ -36,6 +35,7 @@ use crate::port::first_run::{
 use crate::port::username::{NodeFault, UsernameFault};
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{Page, english};
+use crate::text::first_run::start_line::StartLine;
 use crate::text::{Catalogue, Key, Language, NoArgs};
 
 mod device_state;
@@ -45,6 +45,7 @@ mod give_up;
 mod language;
 mod listeners;
 mod new_folder;
+mod node_account;
 mod node_copy;
 mod payloads;
 mod render;
@@ -782,7 +783,10 @@ fn entry(display_name: &str, username: &str, findable: Findable) -> NamesEntry {
 /// The names step: the form, with what the last submit left.
 fn names(fault: Option<NamesFault>, last: Option<NamesEntry>) -> Stage {
     Stage::Names(Names {
-        phase: NamesPhase::Editing { fault, last },
+        phase: NamesPhase::Editing {
+            fault: fault.map(Into::into),
+            last,
+        },
         published_name: None,
     })
 }
@@ -1043,6 +1047,7 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
     }
     states.extend(unfinished_states());
     states.extend(node_form_states());
+    states.extend(node_account::states());
     for fault in SESSION_FAULTS {
         states.push((
             format!("open {fault:?}"),

@@ -5,9 +5,20 @@ use std::time::Duration;
 
 use super::{ChatCall, ChatDouble, Waits};
 use crate::port::chat::{
-    AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
-    SendFault, SendOutcome, ShownFault, TalkPort, Told,
+    AccountKey, DeleteUnsentFault, HistoryFault, HistoryPosition, HistorySlice, MessageText,
+    PortFuture, RowKey, SendFault, SendOutcome, ShownFault, StoreFault, StoredText, TalkPort, Told,
 };
+
+impl ChatDouble {
+    /// The answer of a send.
+    fn send_answer(&self) -> PortFuture<Result<SendOutcome, SendFault>> {
+        let script = self.script.borrow();
+        if script.waits == Waits::Sent {
+            return self.sent.answer();
+        }
+        Box::pin(std::future::ready(script.send.clone()))
+    }
+}
 
 impl TalkPort for ChatDouble {
     fn page(
@@ -31,12 +42,43 @@ impl TalkPort for ChatDouble {
         &self,
         account: AccountKey,
         text: MessageText,
-    ) -> PortFuture<Result<SendOutcome, SendFault>> {
-        self.record(ChatCall::Send(account, text.clone()));
+        replaces: Option<RowKey>,
+    ) -> PortFuture<Result<StoredText, StoreFault>> {
+        self.record(ChatCall::Send(account, text.clone(), replaces));
         if let Some(kept) = &self.kept {
-            return Box::pin(std::future::ready(kept.send(account, &text)));
+            let row = kept.next_row(account);
+            let sent = Box::pin(std::future::ready(kept.send(account, &text)));
+            return Box::pin(std::future::ready(Ok(StoredText { row, sent })));
         }
-        let answer = self.script.borrow().send.clone();
+        let stored = match self.script.borrow().waits {
+            Waits::Storing => self.stored.answer(),
+            _ => Box::pin(std::future::ready(self.script.borrow().stored)),
+        };
+        let sent = self.send_answer();
+        Box::pin(async move { stored.await.map(|row| StoredText { row, sent }) })
+    }
+
+    fn send_unsent(
+        &self,
+        account: AccountKey,
+        row: RowKey,
+    ) -> PortFuture<Result<SendOutcome, SendFault>> {
+        self.record(ChatCall::SendUnsent(account, row));
+        self.send_answer()
+    }
+
+    fn send_again(
+        &self,
+        account: AccountKey,
+        text: MessageText,
+    ) -> PortFuture<Result<SendOutcome, SendFault>> {
+        self.record(ChatCall::SendAgain(account, text));
+        self.send_answer()
+    }
+
+    fn delete_unsent(&self, row: RowKey) -> PortFuture<Result<(), DeleteUnsentFault>> {
+        self.record(ChatCall::DeleteUnsent(row));
+        let answer = self.script.borrow().delete_unsent;
         Box::pin(std::future::ready(answer))
     }
 

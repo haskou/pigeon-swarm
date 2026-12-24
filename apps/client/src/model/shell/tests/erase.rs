@@ -307,6 +307,7 @@ fn a_deletion_that_worked_makes_room_so_every_notice_of_a_full_history_goes() {
             phase: ComposerPhase::Full(Full::Chat),
             form: 3,
             refill: Some(crate::port::chat::MessageText::new("kept".to_owned())),
+            unsent: None,
         },
     );
     shell.composers.insert(
@@ -315,6 +316,7 @@ fn a_deletion_that_worked_makes_room_so_every_notice_of_a_full_history_goes() {
             phase: ComposerPhase::Full(Full::Device),
             form: 1,
             refill: None,
+            unsent: None,
         },
     );
     moved(&mut shell, deleted(op, 1, Ok(())));
@@ -339,9 +341,16 @@ fn a_deletion_forgets_the_marks_and_the_lines_of_that_chat_and_keeps_what_was_ty
     moved(&mut shell, deleted(op, 1, Ok(())));
     assert!(!shell.sent_again.contains_key(&key(1)));
     assert!(!shell.local.contains_key(&key(1)));
-    // The text in the box and the text of the failed row are not history.
-    assert_eq!(shell.composers, before.composers);
-    assert_eq!(shell.pending, before.pending);
+    // The text in the box is not history. Its copy in the profile went with the
+    // chat, and so did the message that was not sent.
+    let kept = Composer {
+        unsent: None,
+        ..before.composer(key(1))
+    };
+    assert_eq!(shell.composer(key(1)), kept);
+    assert_eq!(shell.composer(key(2)), before.composer(key(2)));
+    assert_eq!(shell.pending.get(&key(1)), None);
+    assert_eq!(shell.pending.get(&key(2)), before.pending.get(&key(2)));
     // Nothing of the chat with Bruno goes.
     assert_eq!(
         shell.sent_again.get(&key(2)),
@@ -412,6 +421,7 @@ fn the_text_of_a_refused_send_is_still_in_the_box_after_a_deletion() {
             phase: ComposerPhase::Full(Full::Chat),
             form: 2,
             refill: Some(crate::port::chat::MessageText::new("hola".to_owned())),
+            unsent: None,
         },
     );
     moved(&mut shell, user(UserEvent::EraseThisPressed));

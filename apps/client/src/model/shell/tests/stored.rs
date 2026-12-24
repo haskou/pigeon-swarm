@@ -327,7 +327,7 @@ fn a_late_report_brings_no_deleted_contact_and_no_old_alias_back() {
     let late = || {
         started(Ok(StartReport {
             contacts: page(&rows),
-            chats: Ok(chats(&rows)),
+            chats: Ok(Box::new(chats(&rows))),
             ..report()
         }))
     };

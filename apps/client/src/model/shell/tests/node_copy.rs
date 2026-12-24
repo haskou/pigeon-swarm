@@ -2,7 +2,7 @@
 //! The Copy buttons of the Nodes page and of its question: what each copies,
 //! and when an answer is still said.
 
-use super::nodes::{another_node, op_of, probed, question, submit};
+use super::nodes::{another_node, op_of, probed, question, submit, used};
 use super::{moved, port, refused, user};
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{Op, Page, PortAnswer, Refusal, Shell, ShellEffect, UserEvent};
@@ -183,7 +183,7 @@ fn an_answer_after_the_page_was_left_says_nothing() {
 #[test]
 fn an_answer_of_a_port_that_takes_the_box_away_drops_the_press() {
     let mut shell = reached();
-    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let save = used(&mut shell, UserEvent::NodeUsePressed);
     let (op, _) = press(&mut shell, NodeBox::Reached);
     assert!(shell.node_copy.is_some());
     // No press of the person comes between: the save ends and closes the form.

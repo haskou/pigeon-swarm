@@ -54,6 +54,11 @@ impl ContactsPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
+    fn leave_add(&self) -> PortFuture<()> {
+        self.record(ChatCall::LeaveAdd);
+        Box::pin(std::future::ready(()))
+    }
+
     fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>> {
         self.record(ChatCall::SafetyNumber(account));
         let answer = self.script.borrow().number.clone();

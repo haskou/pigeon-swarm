@@ -19,8 +19,9 @@ use pigeon_sdk::{
 
 use super::super::mapping::{Reach, reach};
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NodesChange, NotSavedWhy,
-    NumberFault, PasteFault, SendFault, ShownFault, StartFault, Trust,
+    AddFault, CardFault, DeleteUnsentFault, FindFault, Findable, HistoryFault, ListFault,
+    NodesChange, NotSavedWhy, NumberFault, PasteFault, SendFault, ShownFault, StartFault,
+    StoreFault, Trust,
 };
 
 /// Why the inbox did not open.
@@ -29,6 +30,7 @@ pub(super) const fn start_fault(error: &HandleError) -> StartFault {
         HandleError::Closed | HandleError::ActorPanicked => StartFault::Closed,
         HandleError::Sdk(SdkError::Transport(transport)) => start_reach(transport),
         HandleError::Sdk(SdkError::RegistrationRefused) => StartFault::Refused,
+        HandleError::Sdk(SdkError::RegistrationClosed) => StartFault::RegistrationClosed,
         HandleError::Sdk(SdkError::OwnDeviceRemoved) => StartFault::DeviceRemoved,
         _ => StartFault::Unclassified,
     }
@@ -49,7 +51,7 @@ pub(super) const fn start_reach(transport: &TransportError) -> StartFault {
 pub(super) const fn no_inbox_fault(open: Option<StartFault>) -> SendFault {
     match open {
         None | Some(StartFault::Unreachable) => SendFault::Unreachable,
-        Some(StartFault::Refused) => SendFault::Refused,
+        Some(StartFault::Refused | StartFault::RegistrationClosed) => SendFault::Refused,
         Some(StartFault::DeviceRemoved) => SendFault::DeviceRemoved,
         Some(StartFault::NotOpen | StartFault::Closed) => SendFault::Closed,
         Some(StartFault::Unclassified) => SendFault::Unclassified,
@@ -332,7 +334,27 @@ const fn unsent_fault(error: &SdkError) -> SendFault {
         // Any other write failure may come after an earlier copy of the
         // same send was committed.
         SdkError::HistoryWrite(_) => SendFault::NotSaved,
+        SdkError::UnsentRefused(_) => SendFault::NotThere,
         _ => SendFault::Unclassified,
+    }
+}
+
+/// Why a text was not written to the profile at the press of Send. Nothing was
+/// sent: a cause that a send has too is told as the one of the send.
+pub(super) const fn store_fault(error: &HandleError) -> StoreFault {
+    match error {
+        HandleError::Sdk(SdkError::OutboxFull(_)) => StoreFault::Full,
+        HandleError::Sdk(SdkError::Store(_)) => StoreFault::NotWritten,
+        HandleError::Sdk(SdkError::UnsentRefused(_)) => StoreFault::NotThere,
+        _ => StoreFault::Refused(send_fault(error)),
+    }
+}
+
+/// Why a message that was not sent was not deleted.
+pub(super) const fn delete_unsent_fault(error: &HandleError) -> DeleteUnsentFault {
+    match error {
+        HandleError::Sdk(SdkError::UnsentRefused(_)) => DeleteUnsentFault::NotThere,
+        _ => DeleteUnsentFault::Failed,
     }
 }
 

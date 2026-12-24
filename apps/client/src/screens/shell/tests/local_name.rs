@@ -124,6 +124,7 @@ fn the_card_of_a_contact_just_added_names_it_the_same_way() {
                 added: one,
                 check: Check::Idle,
             },
+            compared: false,
         });
         let html = Run::at(shell).html();
         assert!(

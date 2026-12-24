@@ -23,7 +23,7 @@ use crate::components::button::ButtonKind;
 use crate::components::dialog::{Covered, inert};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
-use crate::model::first_run::notices::{ANSWER_WAIT, GuideFrom, View};
+use crate::model::first_run::notices::{ANSWER_WAIT, GuideFrom, OverPage, View};
 use crate::model::first_run::strings::protection_banner;
 use crate::model::first_run::{Event, FirstRun, Notices, NoticesEvent};
 use crate::port::notices::{OwnAnswer, Unread};
@@ -139,6 +139,10 @@ impl PasswordNews {
     }
 }
 
+/// What the notices draw over the page and above it, for the page under them.
+#[derive(Clone, Copy)]
+pub(crate) struct OverThisPage(pub(crate) ReadSignal<OverPage>);
+
 /// The empty form of `control`, for the answers drawn as `round`. Its button
 /// names this form.
 #[component]
@@ -178,6 +182,14 @@ pub fn NoticesHost(model: Signal<FirstRun>, children: Element) -> Element {
     use_context_provider(|| Covered(covered.into()));
     if *covered.peek() != covers {
         covered.set(covers);
+    }
+    // Told in the same way: the draw that changes it is the one in which a button
+    // of the page can be off.
+    let over_page = notices.over_page();
+    let mut told = use_signal(|| over_page);
+    use_context_provider(|| OverThisPage(told.into()));
+    if *told.peek() != over_page {
+        told.set(over_page);
     }
     rsx! {
         div { class: "app",

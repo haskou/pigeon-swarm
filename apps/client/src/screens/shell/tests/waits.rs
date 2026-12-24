@@ -9,12 +9,12 @@ use super::conversation::{ada, chatting, pending, read};
 use super::stream::{region, regions};
 use super::{Run, requests, say, username};
 use crate::model::shell::{
-    AddPhase, AddStep, Alias, ChangeState, Conversation, Erase, Main, Op, Origin, PortAnswer,
-    SecurityPage, SendTicket, Shell, ShellEvent, Subject, Way,
+    AddPhase, AddStep, Alias, ChangeState, Conversation, Erase, Main, Op, PortAnswer, SecurityPage,
+    SendTicket, Shell, ShellEvent, Subject, Way,
 };
 use crate::port::chat::{
     AcceptFault, Accepted, AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, HistorySlice,
-    MessageText, SendOutcome, Trust,
+    SendOutcome, Trust,
 };
 use crate::port::doubles::chat::{card_found, contact, found, key, own_line, row, slice, told};
 use crate::port::space::ClearFault;
@@ -95,8 +95,6 @@ fn a_chat_whose_first_message_was_stored_and_is_not_drawn_yet_is_read_and_not_em
         // The message is stored, and the page read after it failed.
         run.apply(ShellEvent::Port(PortAnswer::Sent {
             to: key(1),
-            text: MessageText::new("first of all".to_owned()),
-            origin: Origin::Typed,
             ticket: SendTicket::new(0),
             answer: Ok(SendOutcome {
                 row: row(0),
@@ -545,7 +543,7 @@ fn the_words_of_a_username_go_with_its_answer() {
         run.apply(ShellEvent::Port(PortAnswer::UsernameWritten {
             op: Op::new(9),
             answer: Written {
-                outcome,
+                outcome: outcome.map_err(Into::into),
                 held: HeldNow::Read(None),
             },
         }));

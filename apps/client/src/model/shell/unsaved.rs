@@ -115,8 +115,10 @@ impl Shell {
             return said.notice;
         }
         match self.composer(chat.with).phase {
-            ComposerPhase::Ready => said.notice,
-            ComposerPhase::Refused(_) | ComposerPhase::Full(_) => None,
+            ComposerPhase::Ready | ComposerPhase::Storing(_) => said.notice,
+            ComposerPhase::NotStored(_) | ComposerPhase::TooLong(_) | ComposerPhase::Full(_) => {
+                None
+            }
         }
     }
 }

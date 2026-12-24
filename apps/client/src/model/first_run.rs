@@ -209,6 +209,9 @@ pub enum Effect {
     /// Look at the folder once more and, when it still takes a restore, save the
     /// node that was reached.
     SaveNodeOfARestore(ReachedNode),
+    /// Ask the node that was reached whether it has the account the unlock
+    /// opened, before it is saved.
+    AskAccount(ReachedNode),
     /// Ask what protection a new profile gets on this device.
     ReadOffer,
     /// Hand the typed password to the backend for the check of a new profile.

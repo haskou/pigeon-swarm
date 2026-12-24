@@ -297,7 +297,7 @@ decoder refuses any other shape.
 - The seal check of step 8 (an account with a seal holds no handle entries) comes with the account seal.
 - Replication and bridges: a client is the only writer of a handle store.
 - Per-network quotas: until they exist, the share of a network is taken of `--max-total-bytes`.
-- The mark "Not official" on an account with a reserved name, and a command of the command line.
+- A command of the command line.
 
 ## Consequences
 

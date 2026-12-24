@@ -10,7 +10,7 @@ use std::time::Duration;
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation};
 use dioxus::prelude::*;
 
-use super::guide::PARTS_IN_ORDER;
+use super::guide::assert_guide;
 use super::{NOTICES_ROOT, NoticeControl, NoticesHost, PasswordNews};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::dialog::{Backdrop, Dialog};
@@ -32,6 +32,7 @@ use crate::test_probes::{
     classes_of, english, escaped, has_rule_for, key_press, msg, regions_of, texts_in,
     without_comments,
 };
+use crate::text::first_run::start_line::StartLine;
 use crate::text::notices::{answer, bar, change as change_text, guide, kind, seed, unreadable};
 use crate::text::password::end;
 use crate::text::removed::state;
@@ -66,6 +67,11 @@ impl Run {
     }
 
     fn in_language(start: &FirstRun, script: Script, language: Language) -> Self {
+        Self::on_system(start, script, language, StartLine::Program)
+    }
+
+    /// As [`Run::in_language`], on the system whose start line is `line`.
+    fn on_system(start: &FirstRun, script: Script, language: Language, line: StartLine) -> Self {
         let backend = Rc::new(ScriptedBackend::new(script));
         let news = HeldNews::default();
         let page = Page::open_in(catalogue().0, language, {
@@ -76,6 +82,7 @@ impl Run {
                 use_context_provider(|| BackendHandle(handle));
                 use_context_provider(OffsetHandle::utc);
                 use_context_provider(|| news.clone());
+                use_context_provider(|| line);
                 let model = use_signal(|| start.clone());
                 rsx! {
                     NoticesHost { model,
@@ -161,6 +168,19 @@ pub(crate) fn UnderNews(children: Element) -> Element {
     }
 }
 
+/// The window over the page `children`, with the notices of `model`. The answers
+/// of a notice can be pressed at once.
+#[component]
+pub(crate) fn UnderNotices(model: Signal<FirstRun>, children: Element) -> Element {
+    use_context_provider(|| {
+        let handle: Rc<dyn FirstRunBackend> = Rc::new(ScriptedBackend::all_good());
+        BackendHandle(handle)
+    });
+    rsx! {
+        NoticesHost { model, {children} }
+    }
+}
+
 /// A window with an open account, on a stage that has no part in these tests.
 fn open() -> FirstRun {
     let stage = Stage::Unlock(Unlock {
@@ -175,20 +195,20 @@ fn open() -> FirstRun {
 }
 
 /// As [`open`], with `read` as the last read of the changes.
-fn open_with(read: OwnChanges) -> FirstRun {
+pub(crate) fn open_with(read: OwnChanges) -> FirstRun {
     let mut model = open();
     let _ = model.apply(Event::Notices(NoticesEvent::Listed(read)));
     model
 }
 
 /// As [`open`], with the first of `changes` on screen.
-fn open_on(changes: Vec<OwnChange>) -> FirstRun {
+pub(crate) fn open_on(changes: Vec<OwnChange>) -> FirstRun {
     let mut model = open_with(in_account(changes));
     let _ = model.apply(Event::Notices(NoticesEvent::ViewPressed));
     model
 }
 
-fn added(number: u64) -> OwnChange {
+pub(crate) fn added(number: u64) -> OwnChange {
     own_change(number, &[Kind::DeviceAdded])
 }
 
@@ -367,12 +387,9 @@ fn an_answer_goes_to_the_backend_and_not_mine_leads_to_the_guide() {
     let given = [Call::AnswerChange(change, OwnAnswer::NotMine)];
     assert_eq!(not_mine.answers(), given);
     let html = not_mine.html();
-    let head = [guide::SAVED, guide::TITLE];
-    let mut last = 0;
-    for words in head.into_iter().chain(PARTS_IN_ORDER) {
-        let place = html[last..].find(&escaped(&say(words)));
-        last += place.unwrap_or_else(|| panic!("{words:?} in {html}"));
-    }
+    let [saved, title] = [guide::SAVED, guide::TITLE].map(|key| html.find(&escaped(&say(key))));
+    assert!(saved.is_some() && saved < title, "{html}");
+    assert_guide(&html, StartLine::Program, Language::DEFAULT);
     // The whole guide is there, and it takes nothing: no field for a seed.
     for absent in ["<input", "<textarea", "todo-"] {
         assert!(!html.contains(absent), "{absent}: {html}");
@@ -382,6 +399,27 @@ fn an_answer_goes_to_the_backend_and_not_mine_leads_to_the_guide() {
     assert_eq!(html.matches("type=\"submit\"").count(), 1, "{html}");
     not_mine.press(NoticeControl::LeaveGuide);
     assert!(!not_mine.covers());
+}
+
+/// The guide after "This was not me" on the system of `start`, in both
+/// languages.
+fn guide_after_an_answer(start: StartLine) {
+    for &language in Language::ALL {
+        let asked = open_on(vec![added(7)]);
+        let mut run = Run::on_system(&asked, Script::all_good(), language, start);
+        run.press(NoticeControl::NotMine);
+        assert_guide(&run.html(), start, language);
+    }
+}
+
+#[test]
+fn the_guide_after_an_answer_has_the_line_of_linux() {
+    guide_after_an_answer(StartLine::of_system("linux"));
+}
+
+#[test]
+fn the_guide_after_an_answer_has_the_line_of_macos() {
+    guide_after_an_answer(StartLine::of_system("macos"));
 }
 
 #[test]

@@ -182,7 +182,6 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
 /// The parts the markers of the gate name in `state`.
 pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
     match state {
-        UnlockState::KeyStoreAdapterFault => BTreeSet::from([say(strings::unlock::CLOSE_APP.what)]),
         UnlockState::Unclassified => BTreeSet::from([say(strings::unlock::WHY_NOT_OPENED.what)]),
         UnlockState::HandOverFailed => BTreeSet::from([say(strings::unlock::WHY_NOT_HANDED.what)]),
         UnlockState::KeyLost => BTreeSet::from([say(strings::LINK_DEVICE.what)]),
@@ -201,6 +200,7 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::Opening
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
+        | UnlockState::KeyStoreAdapterFault
         | UnlockState::AnotherKeyStore { .. }
         | UnlockState::AskingOldStoreGone
         | UnlockState::KeyOfAnotherBuild
@@ -1155,7 +1155,7 @@ fn no_state_shows_a_count_of_attempts_or_a_wait() {
 // ---- wiring and secrets ------------------------------------------------------
 
 /// The flow on the empty form of the gate, over `script`.
-fn on_the_form(script: Script) -> Run {
+pub(super) fn on_the_form(script: Script) -> Run {
     Run::with(
         gate(None, UnlockState::Form { problem: None }),
         Session::new(),
@@ -1327,6 +1327,7 @@ fn the_node_of_the_opened_account_hands_it_to_the_app() {
         [
             Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked),
             Call::ReachNode(NODE.to_owned()),
+            Call::AccountAt(NODE.to_owned()),
             Call::SaveNode(NODE.to_owned()),
             Call::OpenUnlocked(NODE.to_owned()),
         ]
@@ -1617,17 +1618,25 @@ fn retry_leads_back_to_the_form_without_the_backend() {
 }
 
 #[test]
-fn the_controls_that_are_not_built_do_nothing() {
-    let cases = [
-        (UnlockState::KeyLost, Control::UnlockLink),
-        (UnlockState::KeyStoreAdapterFault, Control::UnlockClose),
-    ];
-    for (state, control) in cases {
-        let mut run = Run::at(gate(None, state), Session::new());
-        assert!(run.press(control));
-        assert_eq!(run.stage(), gate(None, state), "{control:?}");
-        assert_eq!(run.backend.calls(), [], "{control:?}");
-    }
+fn the_link_with_another_device_does_nothing_yet() {
+    let gate = gate(None, UnlockState::KeyLost);
+    let mut run = Run::at(gate.clone(), Session::new());
+    assert!(run.press(Control::UnlockLink));
+    assert_eq!(run.stage(), gate);
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn close_after_an_unexpected_answer_of_the_key_store_closes_the_window() {
+    let gate = gate(None, UnlockState::KeyStoreAdapterFault);
+    let mut run = Run::at(gate.clone(), Session::new());
+    let html = run.html();
+    assert!(!html.contains("todo-"), "{html}");
+    assert!(!html.contains("aria-disabled"), "{html}");
+    assert!(run.press(Control::UnlockClose));
+    assert_eq!(run.closed.get(), 1);
+    assert_eq!(run.stage(), gate);
+    assert_eq!(run.backend.calls(), []);
 }
 
 #[test]
@@ -1729,6 +1738,34 @@ fn an_unlock_that_finds_an_unfinished_account_leads_to_its_screen_and_opens_noth
         );
         assert_eq!(run.session().account_number(), None);
         assert!(!run.html().contains(PLANTED));
+    }
+}
+
+#[test]
+fn an_unfinished_account_that_was_closed_is_at_the_same_step_at_the_next_start() {
+    let not_confirmed = Unfinished::NotConfirmed {
+        node: super::node_address(NODE),
+    };
+    for found in [not_confirmed, Unfinished::NeverSigned] {
+        let start = || {
+            let mut script = Script::all_good();
+            script.unlock = Ok(UnlockAnswer::Unfinished {
+                found: found.clone(),
+                tier: Tier::PasswordOnly,
+            });
+            let mut run = on_the_form(script);
+            assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+            run
+        };
+        let mut run = start();
+        let (stage, html, calls) = (run.stage(), run.html(), run.backend.calls());
+        assert!(run.press(Control::FinishingClose));
+        assert_eq!(run.closed.get(), 1, "{found:?}");
+        // The close asks nothing of the backend, so nothing of the account goes.
+        assert_eq!(run.backend.calls(), calls, "{found:?}");
+
+        let again = start();
+        assert_eq!((again.stage(), again.html()), (stage, html), "{found:?}");
     }
 }
 

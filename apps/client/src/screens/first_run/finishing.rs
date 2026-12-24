@@ -33,7 +33,6 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::components::marker::Unbuilt;
 use crate::components::note::{Note, NoteKind, NoteLine, NoticeBox};
 use crate::components::seed_line::SeedLine;
 use crate::components::texts::texts;
@@ -147,9 +146,6 @@ fn NodeFault(fault: PublishFault, form: NodeForm, copy: Option<NodeCopy>) -> Ele
     }
 }
 
-/// The id of the marker of "Close Pigeon Swarm".
-const CLOSE_MARKER: &str = "marker-finishing-close";
-
 /// The node the kept records are signed for, as a row of facts. The address is
 /// a value and never part of a sentence.
 #[component]
@@ -165,7 +161,7 @@ fn SignedFor(node: NodeAddress) -> Element {
     }
 }
 
-/// "Close Pigeon Swarm", with the marker that says it is not built yet.
+/// "Close Pigeon Swarm", and its form.
 #[component]
 fn CloseApp(kind: ButtonKind) -> Element {
     let words = texts();
@@ -174,10 +170,7 @@ fn CloseApp(kind: ButtonKind) -> Element {
             form: Control::FinishingClose.form(),
             kind,
             label: words.plain(unlock::CLOSE_APP_LABEL),
-            marker: CLOSE_MARKER,
         }
-        // Not built yet: close the app from this screen.
-        Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
         Act { control: Control::FinishingClose }
     }
 }
@@ -297,7 +290,7 @@ fn NeverSigned(asking: bool, waiting: bool) -> Element {
             GateText { text: words.plain(not_finished::BACKUP_TEXT) }
             Footer {
                 // The way on comes first, also for the Tab key: the other
-                // control does nothing yet.
+                // control ends the app.
                 start: rsx! {
                     Opener {
                         form: Control::FinishingNewAccount.form(),
@@ -306,8 +299,8 @@ fn NeverSigned(asking: bool, waiting: bool) -> Element {
                     }
                 },
             }
-            // A row of its own: its mark stands beside it, and not under the
-            // way on.
+            // A row of its own: the control that ends the app does not stand
+            // beside the way on.
             Footer {
                 start: rsx! {
                     CloseApp { kind: ButtonKind::Ghost }

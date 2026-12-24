@@ -85,7 +85,7 @@ async fn compared<A: Account>(
 mod tests {
     use super::{answer_of, compared, groups_of};
     use crate::backend::chat;
-    use crate::backend::chat::account::recording::account;
+    use crate::backend::chat::account::recording::own;
     use crate::backend::chat::removal::tests::Idle;
     use crate::backend::chat::session::{ChatSession, Shared, SharedState};
     use crate::backend::chat::thread::{shut_down, spawn};
@@ -117,7 +117,7 @@ mod tests {
         let shared = Shared::<Idle>::new(events, library);
         {
             let mut state = shared.borrow_mut();
-            state.session = Some(ChatSession::new(Idle, None, account(9)));
+            state.session = Some(ChatSession::new(Idle, None, own(9)));
             state.pasted_seed = pasted_seed;
         }
         LocalSet::new().block_on(&runtime, test(shared));

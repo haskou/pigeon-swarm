@@ -22,11 +22,12 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use super::account_at::AccountAt;
 use super::chat::Findable;
 use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
 use super::pasted_seed::PastedCopy;
-use super::username::UsernameFault;
+use super::username::{NameRefused, UsernameFault};
 use crate::secret::SecretText;
 
 pub mod node;
@@ -700,7 +701,7 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NamesFault>>;
+    ) -> PortFuture<Result<(), NameRefused<NamesFault>>>;
 
     /// Closes the account that [`FirstRunBackend::open_session`] opened.
     fn close_session(&self) -> PortFuture<()>;
@@ -741,6 +742,13 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// [`OpenAppFault::NotOpen`]. On `Err` the backend still holds the account,
     /// until it ends or [`FirstRunBackend::close_unlocked`] closes it.
     fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>>;
+
+    /// Whether `node`, which a handshake proved, has the account that
+    /// [`FirstRunBackend::unlock`] opened: asked in the node step after an
+    /// unlock, before anything is written. No other node of the account is known
+    /// there. A later [`FirstRunBackend::profile_start`] or
+    /// [`FirstRunBackend::close_unlocked`] ends the question.
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt>;
 
     /// Reads again what an unlock left as [`UnlockAnswer::NotRead`]: whether
     /// this device belongs to the account, and the changes that wait. It reads

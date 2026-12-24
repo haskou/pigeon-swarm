@@ -7,13 +7,13 @@ use std::sync::Arc;
 use super::{moved, refused, report, user};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Composer, EndPlace, Kept, Op, Origin, OwnCard, Page, Pending,
-    PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, Unsaved,
-    UserEvent, Way,
+    AddFlow, AddPhase, AddStep, Composer, ComposerPhase, EndPlace, Kept, Op, OwnCard, Page,
+    Pending, PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, TextOf,
+    Unsaved, UserEvent, Way,
 };
 use crate::port::chat::{
     CardText, ChatEvent, ChatPage, ContactPage, Findable, HistoryFault, LinkState, ListFault,
-    MessageText, NotSavedWhy, RowKey, SearchText, SendFault, StartFault,
+    MessageText, NotSavedWhy, RowKey, SearchText, SendFault, StartFault, StoreFault,
 };
 use crate::port::doubles::chat::{account_number, at, contact, found, key, request, row};
 use crate::port::username::TypedName;
@@ -122,8 +122,6 @@ fn a_late_answer_or_event_changes_nothing_while_the_account_closes() {
         ShellEvent::Port(PortAnswer::CardLoaded(Ok(CardText::new("02ab".to_owned())))),
         ShellEvent::Port(PortAnswer::Sent {
             to: key(1),
-            text: text(),
-            origin: Origin::Typed,
             ticket: SendTicket::new(0),
             answer: Err(SendFault::Closed),
         }),
@@ -188,8 +186,6 @@ fn told_after_a_lock(mut shell: Shell) -> ShellEffect {
     moved(&mut shell, user(UserEvent::LockPressed));
     let late = PortAnswer::Sent {
         to: key(1),
-        text: MessageText::new("hello".to_owned()),
-        origin: Origin::Typed,
         ticket: SendTicket::new(1),
         answer: Err(SendFault::Closed),
     };
@@ -209,23 +205,20 @@ fn with_sends(sends: &[Option<SendFault>]) -> Shell {
 /// An own message to Ada, or "Try again" of the stored message `source`: why it
 /// was not sent, or `None` while its answer has not come.
 fn pending(failed: Option<SendFault>, source: Option<RowKey>) -> Pending {
-    let origin = if source.is_some() {
-        Origin::Retry
-    } else {
-        Origin::Typed
-    };
+    let of = source.map_or(TextOf::Unsent(row(9)), TextOf::Message);
     Pending {
         ticket: SendTicket::new(1),
-        origin,
+        of,
         text: MessageText::new("hello".to_owned()),
         after: None,
         known: false,
-        source,
         failed,
+        doubt: false,
     }
 }
 
-/// A shell with a text put back in the composer of Ada after a full history.
+/// A shell with a text put back in the composer of Ada after a full history, whose
+/// copy in the profile was deleted since.
 fn with_a_refilled_composer() -> Shell {
     let mut shell = unlocked();
     shell.composers.insert(
@@ -236,6 +229,51 @@ fn with_a_refilled_composer() -> Shell {
         },
     );
     shell
+}
+
+/// A shell with a text in the composer of Ada that could not be stored.
+fn not_stored() -> Shell {
+    let mut shell = with_a_refilled_composer();
+    for composer in shell.composers.values_mut() {
+        composer.phase = ComposerPhase::NotStored(StoreFault::Full);
+    }
+    shell
+}
+
+#[test]
+fn only_a_text_with_no_copy_in_the_profile_is_a_draft_that_the_lock_drops() {
+    let mut stored = with_a_refilled_composer();
+    for composer in stored.composers.values_mut() {
+        composer.unsent = Some(row(3));
+    }
+    for (shell, draft_dropped) in [(not_stored(), true), (stored, false)] {
+        assert_eq!(
+            told_after_a_lock(shell),
+            ShellEffect::ReturnToUnlock {
+                draft_dropped,
+                send_unanswered: false,
+                removed: false,
+                password: PasswordDoubt::Settled,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_text_that_is_being_stored_at_the_press_is_a_send_without_an_answer() {
+    let mut shell = with_a_refilled_composer();
+    for composer in shell.composers.values_mut() {
+        composer.phase = ComposerPhase::Storing(SendTicket::new(1));
+    }
+    assert_eq!(
+        told_after_a_lock(shell),
+        ShellEffect::ReturnToUnlock {
+            draft_dropped: false,
+            send_unanswered: true,
+            removed: false,
+            password: PasswordDoubt::Settled,
+        }
+    );
 }
 
 #[test]
@@ -252,11 +290,11 @@ fn a_text_put_back_in_a_composer_is_a_draft_that_the_lock_drops() {
 }
 
 #[test]
-fn a_message_that_was_refused_before_the_press_is_a_draft_that_the_lock_drops() {
+fn a_refused_message_that_is_stored_is_no_draft() {
     assert_eq!(
         told_after_a_lock(with_sends(&[Some(SendFault::OutboxFull)])),
         ShellEffect::ReturnToUnlock {
-            draft_dropped: true,
+            draft_dropped: false,
             send_unanswered: false,
             removed: false,
             password: PasswordDoubt::Settled,
@@ -310,9 +348,11 @@ fn a_refused_try_again_of_a_stored_message_drops_nothing() {
 }
 
 #[test]
-fn a_refused_message_and_a_send_without_an_answer_are_both_told() {
+fn a_text_that_was_not_stored_and_a_send_without_an_answer_are_both_told() {
+    let mut shell = with_sends(&[Some(SendFault::OutboxFull), None]);
+    shell.composers = not_stored().composers;
     assert_eq!(
-        told_after_a_lock(with_sends(&[Some(SendFault::OutboxFull), None])),
+        told_after_a_lock(shell),
         ShellEffect::ReturnToUnlock {
             draft_dropped: true,
             send_unanswered: true,
@@ -405,8 +445,6 @@ fn a_removal_while_open_locks_at_once_over_a_dialog_and_a_running_send() {
     assert_eq!(refused(&mut shell, user(more)), Refusal::Busy);
     let cut = PortAnswer::Sent {
         to: key(1),
-        text: MessageText::new("hello".to_owned()),
-        origin: Origin::Typed,
         ticket: SendTicket::new(1),
         answer: Err(SendFault::Closed),
     };
@@ -508,6 +546,7 @@ fn adding() -> Shell {
             chosen: found(6, "ana"),
             step: AddStep::Adding(Op::new(1)),
         },
+        compared: false,
     });
     shell
 }

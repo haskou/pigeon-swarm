@@ -56,12 +56,20 @@ pub trait ContactsPort {
     /// Adds the account `account` of the last card read as a contact.
     fn add_card(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>>;
 
-    /// The safety number of the own account and the contact `account`.
+    /// The add flow ends, or goes back to its form: the account of an add that was
+    /// refused with [`AddFault::KeysToCompare`] is kept no longer.
+    fn leave_add(&self) -> PortFuture<()>;
+
+    /// The safety number of the own account and the contact `account`, the sender
+    /// `account` of a message request, or the account of the last add, when it was
+    /// refused with [`AddFault::KeysToCompare`].
     fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>>;
 
     /// Compares `typed` with the safety number of the contact `account` and,
     /// when it is that number, records the contact as verified. The answer
-    /// is the trust the account library stores after the call, read back.
+    /// is the trust the account library stores after the call, read back. It
+    /// takes the same accounts as [`ContactsPort::safety_number`], and adds none
+    /// of them.
     fn verify(
         &self,
         account: AccountKey,

@@ -65,8 +65,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 7] = [
-    strings::unlock::CLOSE_APP,
+const NOT_BUILT: [NotBuilt; 6] = [
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
     strings::unlock::OPEN_ON_THIS_SYSTEM,

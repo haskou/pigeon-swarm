@@ -336,6 +336,7 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             Call::ProfileStart
             | Call::ReachNode(_)
             | Call::ReachNodeKeeping(..)
+            | Call::AccountAt(_)
             | Call::SaveNode(_)
             | Call::RemoveNode(..)
             | Call::ProtectionOffer

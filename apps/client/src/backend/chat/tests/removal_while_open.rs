@@ -13,7 +13,7 @@ use pigeon_sdk::{Handle, OwnDeviceNoticeKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::task::LocalSet;
 
-use crate::backend::chat::account::recording::account;
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once, start_at};
 use crate::backend::chat::reopen::Place;
@@ -57,11 +57,7 @@ async fn running(handle: &Handle) -> (SharedState, UnboundedReceiver<ChatEvent>)
         events_out,
         LibrarySettings::defaults().expect("the defaults are taken"),
     );
-    shared.borrow_mut().session = Some(ChatSession::new(
-        handle.clone(),
-        NODE.to_owned(),
-        account(9),
-    ));
+    shared.borrow_mut().session = Some(ChatSession::new(handle.clone(), NODE.to_owned(), own(9)));
     let place = place();
     let inbox = begin(&shared, handle, &place)
         .await

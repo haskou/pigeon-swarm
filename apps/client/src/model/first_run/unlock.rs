@@ -542,10 +542,8 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::LinkPressed if unlock.state == UnlockState::KeyLost => {
             Err(Refusal::NotBuilt(strings::LINK_DEVICE))
         }
-        // Not built yet: close the app from the screen of an unexpected
-        // answer of the key store.
         UnlockEvent::ClosePressed if unlock.state == UnlockState::KeyStoreAdapterFault => {
-            Err(Refusal::NotBuilt(strings::unlock::CLOSE_APP))
+            Ok(to(unlock.state).then(Effect::CloseApp))
         }
         UnlockEvent::RevealToggled
         | UnlockEvent::RetryPressed

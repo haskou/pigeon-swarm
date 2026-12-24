@@ -454,16 +454,18 @@ export class NativeInterpreter extends JSChannel_ {
   rafEdits(bytes: ArrayBuffer) {
     // In headless mode, the requestAnimationFrame callback is never called, so we need to run the bytes directly
     if (this.headless) {
+      const focused = document.activeElement;
       // @ts-ignore
       this.run_from_bytes(bytes);
       this.markEditsFinished();
-      this.giveFocus();
+      this.giveFocus(focused);
     } else {
       this.enqueueBytes(bytes);
       requestAnimationFrame(() => {
+        const focused = document.activeElement;
         this.flushQueuedBytes();
         this.markEditsFinished();
-        this.giveFocus();
+        this.giveFocus(focused);
       });
     }
   }
@@ -473,8 +475,9 @@ export class NativeInterpreter extends JSChannel_ {
   // obey that attribute once in the life of a page (WebKitGTK does), and this
   // page lives as long as the window. It runs after the batch
   // was reported, so nothing here can stop the next one. It sends nothing,
-  // hears nothing and reads no value of a field.
-  giveFocus(): void {
+  // hears nothing and reads no value of a field. `focused` had the focus before
+  // the batch.
+  giveFocus(focused: Element | null): void {
     const asking = Array.from(document.querySelectorAll("[autofocus]"));
     const seen = this.askedFocus;
     // Only the elements of the last batch are kept: a redraw or a move never
@@ -485,6 +488,7 @@ export class NativeInterpreter extends JSChannel_ {
     const fresh = asking.filter((element) => !seen.has(element) && !element.closest("[inert]"));
     const next = fresh.find(dialogOf) ?? fresh[0];
     if (!(next instanceof HTMLElement)) {
+      this.focusAfter(focused);
       return;
     }
     // A field in use keeps the focus, so no typed character goes on in another
@@ -500,6 +504,21 @@ export class NativeInterpreter extends JSChannel_ {
     // The view stays: a new piece of a long message opens under the text that
     // is being read.
     next.focus({ preventScroll: true });
+  }
+
+  // Pigeon Swarm: a control that had the focus left the page with the batch, and
+  // nothing has the focus now: the element that the control names with
+  // `data-focus-after` gets it.
+  focusAfter(left: Element | null): void {
+    const active = document.activeElement;
+    if (!left || left.isConnected || (active && active !== document.body)) {
+      return;
+    }
+    const named = left.getAttribute("data-focus-after");
+    const after = named === null ? null : document.getElementById(named);
+    if (after && !after.closest("[inert]")) {
+      after.focus({ preventScroll: true });
+    }
   }
 
   waitForRequest(editsPath: string, required_server_key: string) {

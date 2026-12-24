@@ -37,7 +37,6 @@ pub mod not_built {
         LINK_DEVICE = "first-run-not-built-link-device";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
         FULL_USERNAME = "first-run-not-built-full-username";
-        UNLOCK_CLOSE_APP = "first-run-not-built-unlock-close-app";
         UNLOCK_WHY_NOT_OPENED = "first-run-not-built-unlock-why-not-opened";
         UNLOCK_WHY_NOT_HANDED = "first-run-not-built-unlock-why-not-handed";
         UNLOCK_OPEN_ON_THIS_SYSTEM = "first-run-not-built-unlock-open-on-this-system";
@@ -562,6 +561,8 @@ pub mod restore_folder {
         KEEP = "first-run-restore-folder-keep";
     }
 }
+
+pub mod start_line;
 
 /// How to use a new profile folder for any account. The line and the notes on
 /// it are those of [`restore_folder`].

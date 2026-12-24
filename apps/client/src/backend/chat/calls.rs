@@ -19,10 +19,12 @@
 use std::time::Duration;
 
 use pigeon_sdk::error::SdkError;
+use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::{AccountId, Handle, HandleError, NodeRoles, PublicProfile};
 use tokio::time::Instant;
 
 use super::account::Account;
+use super::reserved::Reserved;
 use super::session::{SharedState, key_of, number_of};
 use super::talk::target_for;
 use super::timing::rest_after;
@@ -49,28 +51,38 @@ pub(super) fn roles_of(node: &str) -> Option<NodeRoles> {
     NodeRoles::choose(&[node.to_owned()]).ok()
 }
 
+/// The reserved names of the open account, or `None` before the first run handed
+/// it over.
+pub(super) fn reserved(shared: &SharedState) -> Option<Reserved> {
+    let state = shared.borrow();
+    Some(state.session.as_ref()?.reserved.clone())
+}
+
 /// The name the row of the contact `account` shows: see [`shown_name`].
 /// `username` gives the username it was added by. It is asked only when no
 /// signed name shows, since it is one more read of the store.
 pub(super) async fn name_of(
     handle: &Handle,
+    reserved: &Reserved,
     account: &AccountId,
     username: impl AsyncFnOnce() -> Option<ContactName>,
 ) -> ContactName {
     let profile = handle.contact_profile(account).await.ok().flatten();
     let signed = profile.as_ref().map(PublicProfile::display_name);
-    known_by(signed, account, username).await
+    known_by(signed, reserved, account, username).await
 }
 
 /// [`name_of`] the contact whose profile gives the display name `signed`.
 async fn known_by(
     signed: Option<&str>,
+    reserved: &Reserved,
     account: &AccountId,
     username: impl AsyncFnOnce() -> Option<ContactName>,
 ) -> ContactName {
-    match signed.and_then(signed_name) {
+    let make = |text: &str| reserved.chosen(text, &CheckCode::of(account));
+    match signed.and_then(|text| signed_name(text, make)) {
         Some(name) => name,
-        None => shown_name(None, username().await.as_ref(), &number_of(account)),
+        None => shown_name(None, make, username().await.as_ref(), &number_of(account)),
     }
 }
 

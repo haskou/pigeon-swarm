@@ -4,27 +4,58 @@
 use std::time::Duration;
 
 use super::{
-    AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
-    SendFault, SendOutcome, ShownFault, Told,
+    AccountKey, DeleteUnsentFault, HistoryFault, HistoryPosition, HistorySlice, MessageText,
+    PortFuture, RowKey, SendFault, SendOutcome, ShownFault, StoreFault, StoredText, Told,
 };
 
 /// What the shell asks of a conversation: its messages, a send, where an own
 /// message is, and up to where it was shown.
 pub trait TalkPort {
     /// One page of the conversation with the contact `account`: the newest
-    /// when `older` is `None`, else the messages before `older`.
+    /// when `older` is `None`, with the messages that were not sent, else the
+    /// messages before `older`.
     fn page(
         &self,
         account: AccountKey,
         older: Option<HistoryPosition>,
     ) -> PortFuture<Result<HistorySlice, HistoryFault>>;
 
-    /// Sends `text` to the contact `account`.
+    /// Writes `text`, which the person sends to the contact `account`, to the
+    /// profile, and sends it after that. The answer comes once the text is there
+    /// and waits for no node. The text of `replaces`, a message that was not sent,
+    /// goes in the same step.
+    ///
+    /// # Errors
+    /// [`StoreFault`]: the text is not in the profile and nothing is sent.
     fn send(
         &self,
         account: AccountKey,
         text: MessageText,
+        replaces: Option<RowKey>,
+    ) -> PortFuture<Result<StoredText, StoreFault>>;
+
+    /// Sends the text of `row`, a message to the contact `account` that was not
+    /// sent.
+    fn send_unsent(
+        &self,
+        account: AccountKey,
+        row: RowKey,
     ) -> PortFuture<Result<SendOutcome, SendFault>>;
+
+    /// Sends `text`, the one of a message of the history that no device is known
+    /// to have, to the contact `account` as a new message. The text is in the
+    /// history already, so nothing is written before the send.
+    fn send_again(
+        &self,
+        account: AccountKey,
+        text: MessageText,
+    ) -> PortFuture<Result<SendOutcome, SendFault>>;
+
+    /// Deletes the text of `row`, a message that was not sent. No node is asked.
+    ///
+    /// # Errors
+    /// [`DeleteUnsentFault`], which says whether the text is still there.
+    fn delete_unsent(&self, row: RowKey) -> PortFuture<Result<(), DeleteUnsentFault>>;
 
     /// Where the own messages `rows` to the contact `account` are now: what
     /// the runtime holds of each it follows, and a new read of the profile for

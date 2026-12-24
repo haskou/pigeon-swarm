@@ -359,8 +359,8 @@ def phone_states():
                 note("Your data is not lost. It opens with your old password or your new one, depending on how far this got. If one does not work, try the other. "
                      "If your old password works, this change did not finish: start it again.", "If the device loses power or the app closes"))], 0, "bg/rail")
     exposed = P("Phone / if your seed may be exposed", NOTICES["notices-help-title"][0], *seed_guide())
-    exposed["h"] = 1360   # the whole page, which scrolls on a phone
-    exposed["kids"][-1]["at"] = (130, 1347)
+    exposed["h"] = 1840   # the whole page, which scrolls on a phone
+    exposed["kids"][-1]["at"] = (130, 1827)
     account = P("Phone / my account", "My account", F("Who", big_avatar(ME, 84, "bg/rail"), F("Words", T("Sam Rivera", "heading"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/3"), d="v", w="fill"), w="fill", gap=14, cross="center"),
                 body("Coffee, long walks, slow replies."), code_box("Account number", ACCOUNT), btn("Edit profile", "neutral", w="fill"),
                 menu(("device", "Devices", "3 devices", True, False), ("shield", "Security and recovery", None, True, False), ("globe", "My networks", "3 networks", True, False)))

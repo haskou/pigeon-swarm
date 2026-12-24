@@ -30,6 +30,7 @@ impl Language {
             include_str!("../../messages/en/security.ftl"),
             include_str!("../../messages/en/password.ftl"),
             include_str!("../../messages/en/signin-nodes.ftl"),
+            include_str!("../../messages/en/node-account.ftl"),
         ],
     );
 
@@ -50,6 +51,7 @@ impl Language {
             include_str!("../../messages/es/security.ftl"),
             include_str!("../../messages/es/password.ftl"),
             include_str!("../../messages/es/signin-nodes.ftl"),
+            include_str!("../../messages/es/node-account.ftl"),
         ],
     );
 

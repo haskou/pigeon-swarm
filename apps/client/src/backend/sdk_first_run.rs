@@ -46,6 +46,7 @@ use super::pasted_seed;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
 use super::worker::{Command, Outlets, Reach, Worker};
 use crate::model::settings::Settings;
+use crate::port::account_at::AccountAt;
 use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::first_run::{
@@ -58,6 +59,7 @@ use crate::port::first_run::{
 };
 use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
 use crate::port::pasted_seed::PastedCopy;
+use crate::port::username::NameRefused;
 use crate::secret::SecretText;
 
 /// The name of the database file inside the profile folder. The profile of an
@@ -576,7 +578,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NamesFault>> {
+    ) -> PortFuture<Result<(), NameRefused<NamesFault>>> {
         let name = name.text().to_owned();
         self.ask(
             |reply| Command::PublishUsername {
@@ -584,7 +586,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
                 findable,
                 reply,
             },
-            Err(NamesFault::Unclassified),
+            Err(NamesFault::Unclassified.into()),
         )
     }
 
@@ -646,6 +648,15 @@ impl FirstRunBackend for SdkFirstRunBackend {
 
     fn open_to_read(&self) -> PortFuture<Result<(), OpenAppFault>> {
         self.ask(Command::OpenToRead, Err(OpenAppFault::Unclassified))
+    }
+
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt> {
+        let node = node.clone();
+        let end = self.checks.borrow().end();
+        self.ask(
+            |reply| Command::AccountAt { node, end, reply },
+            AccountAt::NotChecked,
+        )
     }
 
     fn close_unlocked(&self) -> PortFuture<()> {

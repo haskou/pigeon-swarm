@@ -2,6 +2,7 @@
 //! The way out of a restore that can never be finished: what offers it, what the
 //! question says, one wiring test for each control, and what no text claims.
 
+use dioxus::core::{AttributeValue, Mutation};
 use dioxus::html::input_data::keyboard_types::Key as KeyCode;
 
 use super::{NODE, NUMBER, Run, attempt_states, finishing_a_restore, removed_form, say};
@@ -221,10 +222,14 @@ fn a_wrong_password_asks_again_with_an_empty_field_and_the_same_words() {
         asking(why(GiveUpCause::DeviceRemoved, 1)),
         Err(GiveUpFault::Refused(UnlockFault::WrongPasswordOrFactor)),
     );
+    assert!(!run.html().contains("asked-again"), "{}", run.html());
     press_delete(&mut run);
     let html = run.html();
+    // The reason stands in the part that comes into sight.
+    let again = html.split_once("class=\"below-form stack asked-again\"");
+    let part = again.expect("the part with the reason").1;
     for text in [delete::REFUSED_TITLE, delete::WRONG_PASSWORD] {
-        assert_says(&html, &say(text));
+        assert_says(part, &say(text));
     }
     assert_says(&html, "It holds 1 contact.");
     assert!(!html.contains(PLANTED), "{html}");
@@ -232,6 +237,35 @@ fn a_wrong_password_asks_again_with_an_empty_field_and_the_same_words() {
     assert!(run.submit(Control::RestoreGiveUpConfirm, &[("password", "")]));
     assert_eq!(run.backend.calls(), [Call::GiveUp(PLANTED.to_owned())]);
     assert!(!format!("{:?}", run.model()).contains(PLANTED));
+}
+
+#[test]
+fn a_try_that_is_answered_at_once_gives_a_new_empty_form_and_the_focus_to_keep() {
+    let refused = GiveUpFault::Refused(UnlockFault::KeyStoreTemporary);
+    let mut run = run_with(asking(why(GiveUpCause::Stuck, 0)), Err(refused));
+    // The first refusal, and one right after another.
+    for _ in 0..2 {
+        assert!(run.page.submit(
+            Control::RestoreGiveUpConfirm.form(),
+            &[("password", PLANTED)]
+        ));
+        // The page made the form, its field, "Keep it" and the part that comes
+        // into sight again: an element that stays keeps its typed text, takes no
+        // focus and moves nothing into sight.
+        let made = |name: &str, text: &str| {
+            run.page.last_changes().iter().any(|change| {
+                matches!(
+                    change,
+                    Mutation::SetAttribute { name: set, value: AttributeValue::Text(to), .. }
+                        if *set == name && to == text
+                )
+            })
+        };
+        assert!(made("id", Control::RestoreGiveUpConfirm.form()));
+        assert!(made("id", "field-password"));
+        assert!(made("aria-describedby", "removed-delete-refused"));
+        assert!(made("class", "below-form stack asked-again"));
+    }
 }
 
 #[test]

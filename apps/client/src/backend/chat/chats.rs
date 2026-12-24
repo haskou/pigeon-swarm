@@ -14,14 +14,16 @@
 //!   while that state can still change, so the list hears of the change.
 //! - A chat whose contact cannot be read has no row, and the page counts it.
 //! - Cursors, restarts and the rows of a refresh are as in the contact list.
+//! - The contacts with a message that was not sent are read before the first
+//!   page, with no text: they are on any page of the list, or on none.
 
 use pigeon_sdk::handle::{
     ConversationListCursor, ConversationListPageSize, ConversationRow, HistoryDirection,
     PreviewLength,
 };
-use pigeon_sdk::{Handle, LocalContactName, lowercase_hex};
+use pigeon_sdk::{AccountId, Handle, LocalContactName, lowercase_hex};
 
-use super::calls::{name_of, names_of, stored};
+use super::calls::{name_of, names_of, reserved, stored};
 use super::delivery::newest_state;
 use super::list::{Pages, known_username, read_trust, walk, walk_from_start};
 use super::mapping::list_fault;
@@ -51,6 +53,10 @@ pub(super) async fn read_chats(
     after: Option<ContactsCursor>,
     at_least: usize,
 ) -> Result<ChatPage, ListFault> {
+    let unsent = match after {
+        None => with_unsent(shared, handle).await?,
+        Some(_) => Vec::new(),
+    };
     let mut fetch = async |cursor| page_of(shared, handle, cursor).await;
     let read = match after {
         Some(ticket) => {
@@ -59,13 +65,15 @@ pub(super) async fn read_chats(
         }
         None => walk_from_start(at_least, &mut fetch).await?,
     };
-    Ok(answer_of(read, |next| keep_cursor(shared, next)))
+    Ok(answer_of(read, unsent, |next| keep_cursor(shared, next)))
 }
 
-/// What the port answers for the pages `read`: the rows, and how many chats
-/// have none. `keep` gives the cursor of the port for the next page.
+/// What the port answers for the pages `read`: the rows, how many chats have
+/// none, and the contacts `unsent` with a message that was not sent. `keep` gives
+/// the cursor of the port for the next page.
 fn answer_of<C>(
     read: Pages<C, ChatRowLine>,
+    unsent: Vec<ContactLine>,
     keep: impl FnOnce(Option<C>) -> Option<ContactsCursor>,
 ) -> ChatPage {
     // Named one by one: a new count of `Pages` cannot be left behind here.
@@ -79,7 +87,22 @@ fn answer_of<C>(
         rows,
         unreadable: unreadable + left_out,
         more: keep(next),
+        unsent,
     }
+}
+
+/// The contacts with a message that was not sent. An account whose contact does
+/// not read back is no row: the contact list counts it.
+async fn with_unsent(shared: &SharedState, handle: &Handle) -> Result<Vec<ContactLine>, ListFault> {
+    let read = handle
+        .accounts_with_unsent()
+        .await
+        .map_err(|error| list_fault(&error))?;
+    let mut contacts = Vec::new();
+    for account in read.accounts() {
+        contacts.push(contact_of(shared, handle, account).await?);
+    }
+    Ok(contacts)
 }
 
 /// The page of the library at `cursor`, as rows.
@@ -115,7 +138,7 @@ async fn row_of(
     handle: &Handle,
     row: ConversationRow,
 ) -> Result<ChatRowLine, ListFault> {
-    let contact = contact_of(shared, handle, &row).await?;
+    let contact = contact_of(shared, handle, &row.account_id()).await?;
     let direction = match row.direction() {
         HistoryDirection::Sent => Direction::Sent,
         HistoryDirection::Received => Direction::Received,
@@ -148,26 +171,26 @@ async fn row_of(
     })
 }
 
-/// The contact of the conversation `row`, named as the contact list names it.
+/// The contact `account`, named as the contact list names it.
 /// The account is held under its key, so the calls that take the key find it.
 /// A name that cannot be read is none. The library says how a contact was added
 /// in its contact list only.
 async fn contact_of(
     shared: &SharedState,
     handle: &Handle,
-    row: &ConversationRow,
+    account: &AccountId,
 ) -> Result<ContactLine, ListFault> {
-    let account = row.account_id();
-    let key = key_of(&account);
+    let key = key_of(account);
     let hex = lowercase_hex(account.as_bytes());
-    let trust = read_trust(handle, &account).await?;
-    let local = handle.contact_local_name(&account).await.ok().flatten();
-    let username = async || known_username(shared, handle, &account).await;
-    let known = name_of(handle, &account, username).await;
+    let trust = read_trust(handle, account).await?;
+    let local = handle.contact_local_name(account).await.ok().flatten();
+    let reserved = reserved(shared).ok_or(ListFault::Unclassified)?;
+    let username = async || known_username(shared, handle, account).await;
+    let known = name_of(handle, &reserved, account, username).await;
     {
         let mut state = shared.borrow_mut();
         let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
-        session.accounts.hold(key, account);
+        session.accounts.hold(key, *account);
         session.trusts.insert(key, trust);
     }
     let (name, chosen) = names_of(local.as_ref().map(LocalContactName::as_str), known);
@@ -175,7 +198,7 @@ async fn contact_of(
         account: key,
         name,
         hex: AccountHex::new(hex),
-        number: number_of(&account),
+        number: number_of(account),
         trust,
         facts: ContactFacts::NOT_KNOWN,
         chosen,

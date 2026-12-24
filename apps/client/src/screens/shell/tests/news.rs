@@ -9,7 +9,9 @@ use super::conversation::{ada, chatting, read};
 use super::stream::region;
 use super::{Run, held, say, sheet};
 use crate::components::icon::IconName;
-use crate::model::shell::{Main, PortAnswer, SPOKEN_EVERY, Shell, ShellEvent, UserEvent};
+use crate::model::shell::{
+    Main, PortAnswer, SPOKEN_EVERY, SendTicket, Shell, ShellEvent, UserEvent,
+};
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactLine, ContactName, Direction, HistoryFault, Line,
     MessageText, NotSavedWhy, ShownFault, Trust,
@@ -373,6 +375,12 @@ fn a_send_from_the_middle_of_the_chat_draws_a_new_list_and_a_message_that_comes_
     let edits = run.apply(ShellEvent::User(UserEvent::SendSubmitted {
         to: key(1),
         text: MessageText::new("hola".to_owned()),
+    }));
+    assert_eq!(boxes(&edits), 0, "{edits:?}");
+    let edits = run.apply(ShellEvent::Port(PortAnswer::TextStored {
+        to: key(1),
+        ticket: SendTicket::new(0),
+        answer: Ok(row(700)),
     }));
     assert_eq!(boxes(&edits), 1, "{edits:?}");
     assert!(run.html().contains("m4.") && run.html().contains("hola"));

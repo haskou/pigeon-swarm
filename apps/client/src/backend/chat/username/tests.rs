@@ -203,19 +203,29 @@ fn a_refusal_that_names_no_key_is_not_understood() {
     // Only the library makes the answer for one key, so the two errors reach
     // their arm here with none; the reasons are in the tests of `first_fault`.
     let held = PublicationState::NotPublished.keys();
-    for error in [
-        UsernameError::NodeRefused {
-            name: HandleName::normalize("alice").unwrap(),
-            held,
-            refused: Vec::new(),
-        },
-        UsernameError::RenameIncomplete {
-            held,
-            refused: Vec::new(),
-        },
+    for (error, named) in [
+        (
+            UsernameError::NodeRefused {
+                name: HandleName::normalize("alice").unwrap(),
+                held,
+                refused: Vec::new(),
+            },
+            Some("alice"),
+        ),
+        (
+            UsernameError::RenameIncomplete {
+                held,
+                refused: Vec::new(),
+            },
+            None,
+        ),
     ] {
         let error = HandleError::Username(error);
         assert_eq!(username_fault(&error, NOW), UsernameFault::Unclassified);
+        // The name of the refused step goes along, and into no debug text.
+        let refused = change_refused(&error, NOW);
+        assert_eq!(refused.name.as_ref().map(TypedName::text), named);
+        assert!(!format!("{refused:?}").contains("alice"), "{refused:?}");
     }
 }
 

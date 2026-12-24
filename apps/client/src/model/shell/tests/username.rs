@@ -18,8 +18,8 @@ use crate::model::shell::{
 use crate::port::chat::{ChatEvent, Findable};
 use crate::port::doubles::chat::own_name;
 use crate::port::username::{
-    HeldNow, KeptStep, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite,
-    Written,
+    HeldNow, KeptStep, NameRefused, NodeFault, OwnName, Standing, TypedName, UsernameFault,
+    UsernameWrite, Written,
 };
 use crate::text::shell::account::HANDLE_WITHDRAWN;
 
@@ -111,7 +111,7 @@ fn answered(
     held: Option<OwnName>,
 ) -> Shell {
     let answer = Written {
-        outcome,
+        outcome: outcome.map_err(NameRefused::from),
         held: HeldNow::Read(held),
     };
     moved(&mut shell, port(PortAnswer::UsernameWritten { op, answer }));
@@ -547,7 +547,7 @@ fn a_change_whose_result_was_not_read_keeps_what_is_shown_and_says_why() {
         port(PortAnswer::UsernameWritten {
             op,
             answer: Written {
-                outcome: Err(UsernameFault::Store),
+                outcome: Err(UsernameFault::Store.into()),
                 held: HeldNow::NotRead,
             },
         }),

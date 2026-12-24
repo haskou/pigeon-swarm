@@ -671,6 +671,7 @@ fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
                 crate::port::first_run::UnlockPolicy::Checked
             ),
             Call::ReachNode(UNLOCK_NODE.to_owned()),
+            Call::AccountAt(UNLOCK_NODE.to_owned()),
             Call::SaveNode(UNLOCK_NODE.to_owned()),
             Call::OpenUnlocked(UNLOCK_NODE.to_owned()),
         ]
@@ -854,10 +855,10 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
     assert_eq!(
         chat.calls(),
         [
+            ChatCall::Chats(None, 0),
             ChatCall::OwnPerson,
             ChatCall::KnownNames,
             ChatCall::StoredRequests,
-            ChatCall::Chats(None, 0),
             ChatCall::Contacts(None, 0),
         ]
     );

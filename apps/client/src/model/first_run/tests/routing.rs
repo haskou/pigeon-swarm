@@ -665,7 +665,7 @@ fn late_events() -> Vec<Event> {
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
             NamesEvent::UsernamePublished(Ok(())),
-            NamesEvent::UsernamePublished(Err(NamesFault::Unclassified)),
+            NamesEvent::UsernamePublished(Err(NamesFault::Unclassified.into())),
         ]
         .map(Event::Names),
     );

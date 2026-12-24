@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use super::add::AddPhase;
+use super::contact_devices::ContactDevices;
 use super::contacts::heard_from;
 use super::cut::Cuts;
 use super::delivery::read_of;
@@ -23,7 +24,7 @@ use super::{
 };
 use crate::port::chat::{
     AccountKey, ChatContact, ContactLine, Direction, HasWritten, HistoryFault, HistoryPosition,
-    HistorySlice, Line, MessageText, NotSavedWhy, RowKey, Told, Trust,
+    HistorySlice, Line, MessageText, NotSavedWhy, RowKey, Told, Trust, UnsentTexts,
 };
 
 /// One conversation.
@@ -62,6 +63,25 @@ pub struct Conversation {
     pub filled: Option<u32>,
     /// What was read of the contact with its newest page.
     pub contact: ContactRead,
+    /// The lines about the devices of the contact. In a box, as the news are.
+    pub contact_devices: Box<ContactDevices>,
+    /// The messages of the chat that were not sent, as its newest page brought
+    /// them.
+    pub unsent: UnsentTexts,
+    /// Whether the end of each of them is known.
+    pub ends: Ends,
+}
+
+/// Whether the end of each message that was not sent is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    /// It is.
+    Known,
+    /// One is not there any more, or its send ended in a way that does not say
+    /// whether it went out: it can be in the history. No message of the chat offers
+    /// "Try again" until the newest page was read again, for its text could be the
+    /// one of that message.
+    AfterThePage,
 }
 
 /// What was read of the contact of an open chat, with the newest page of it.
@@ -169,6 +189,9 @@ impl Conversation {
             news: Box::default(),
             filled: None,
             contact: ContactRead::default(),
+            contact_devices: Box::default(),
+            unsent: UnsentTexts::default(),
+            ends: Ends::Known,
         }
     }
 
@@ -271,6 +294,9 @@ impl Conversation {
         }
         let open = match answer {
             Ok(slice) => {
+                if older.is_none() {
+                    next.ends = Ends::Known;
+                }
                 next.fault = None;
                 next.read = Stored::Read;
                 next.contact.take(slice.contact);
@@ -303,10 +329,14 @@ impl Conversation {
             .values()
             .filter_map(|line| Some((line.row, line.delivery?)))
             .collect();
+        if let Some(unsent) = slice.unsent {
+            self.unsent = unsent;
+        }
         if slice.reset {
             self.lines.clear();
             self.loading_older = false;
             self.news.fresh = None;
+            self.contact_devices.unplaced();
             self.forget_end();
         }
         let before = self.newest();
@@ -327,7 +357,10 @@ impl Conversation {
             let lines = &self.lines;
             self.cuts.keep(|one| match one {
                 MessageKey::Stored(row) => lines.values().any(|line| line.row == row),
-                MessageKey::Session(_) | MessageKey::Pending(_) | MessageKey::Request(_) => true,
+                MessageKey::Session(_)
+                | MessageKey::Pending(_)
+                | MessageKey::Unsent(_)
+                | MessageKey::Request(_) => true,
             });
         }
         if let Some(before) = before {
@@ -394,16 +427,19 @@ impl Shell {
     }
 
     /// Forgets what the shell kept of the chat with `with`: the one place that
-    /// says what goes with a deletion. The marks of the messages sent again and
-    /// the lines of this session go with either. The typed text, in the box or
-    /// on a pending row, goes with the contact only: it is not a part of the
-    /// history. A deleted history leaves this chat marked as the one just
+    /// says what goes with a deletion. The marks of the messages sent again, the
+    /// lines of this session and the messages that were not sent go with either:
+    /// the account library deleted their texts too. The text in the box goes with
+    /// the contact only: it is not a part of the history, and after the history is
+    /// gone it has no text in the profile behind it. The send of a message that was
+    /// in the history goes on. A deleted history leaves this chat marked as the one just
     /// deleted; a deleted contact clears that mark when it names this chat.
     pub(super) fn forget_chat(&mut self, with: AccountKey, scope: Forget) {
         self.sent_again.remove(&with);
         self.local.remove(&with);
         self.marks.forget(with);
         self.unsaved.deleted(with);
+        self.chats.unsent.retain(|row| row.account != with);
         match scope {
             Forget::Contact => {
                 self.composers.remove(&with);
@@ -412,7 +448,18 @@ impl Shell {
                     self.deleted = None;
                 }
             }
-            Forget::History => self.deleted = Some(with),
+            Forget::History => {
+                self.deleted = Some(with);
+                if let Some(composer) = self.composers.get_mut(&with) {
+                    composer.unsent = None;
+                }
+                if let Some(rows) = self.pending.get_mut(&with) {
+                    rows.retain(|row| row.runs() && row.unsent().is_none());
+                    if rows.is_empty() {
+                        self.pending.remove(&with);
+                    }
+                }
+            }
         }
     }
 
@@ -421,9 +468,9 @@ impl Shell {
     /// deletion of a history or of a contact, the accept or the deletion of a
     /// message request, the alias of a contact, or a dialog of the settings
     /// ([`super::KeepPage::dialog_open`]): the confirmation of the retention,
-    /// the question about a new node or a dialog of the own username.
+    /// a question of the Nodes page or a dialog of the own username.
     #[must_use]
-    pub const fn dialog_open(&self) -> bool {
+    pub fn dialog_open(&self) -> bool {
         let in_settings = match &self.settings {
             Some(settings) => settings.dialog_open(&self.nodes, &self.username),
             None => false,
@@ -438,7 +485,7 @@ impl Shell {
 
     /// Whether no dialog and no page lies over the shell: the one rule that
     /// every press which opens a dialog or a page asks.
-    pub(super) const fn uncovered(&self) -> bool {
+    pub(super) fn uncovered(&self) -> bool {
         self.settings.is_none() && !self.dialog_open()
     }
 
@@ -515,6 +562,7 @@ impl Shell {
         let mut next = self.with_chat(Conversation {
             opening,
             filled,
+            contact_devices: Box::new(ContactDevices::of_an_opening()),
             ..Conversation::new(with)
         });
         next.openings = opening;
@@ -600,16 +648,23 @@ pub(super) fn page_loaded(
         .ok_or(Refusal::Unexpected)?;
     let first = older.is_none() && !chat.read_newest();
     let (mut next, open) = chat.answered(older, answer)?;
+    let shell = &match older {
+        None if next.fault.is_none() => shell.clone().with_ends_known(with, &next.unsent.texts),
+        None | Some(_) => shell.clone(),
+    };
     if first {
         next.news.fresh = shell.fresh_of(&next);
     }
     if first && open.is_empty() {
-        return Ok(devices::ask(shell.with_chat(next)));
+        return Ok(devices::ask(
+            shell.with_chat(next).without_shown_copies(with),
+        ));
     }
     if first {
         next.owed = Owed::Devices;
     }
-    Ok((shell.with_chat(next), read_of(with, open)))
+    let shell = shell.with_chat(next).without_shown_copies(with);
+    Ok((shell, read_of(with, open)))
 }
 
 /// A message of `from` was stored: the open conversation of `from` reads

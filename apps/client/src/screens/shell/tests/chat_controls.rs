@@ -5,25 +5,30 @@
 use std::collections::BTreeSet;
 
 use super::conversation::{every_state, pending, talking};
+use super::unsent::left_with;
 use super::{Run, say};
 use crate::model::shell::{Main, Shell};
+use crate::port::chat::DeviceLineKind;
 use crate::port::doubles::chat::key;
-use crate::screens::shell::handlers::{FieldForm, ShellControl};
+use crate::screens::shell::handlers::{FieldForm, ShellControl, device_line_form};
 use crate::test_probes::english;
 use crate::text::arguments::Counted;
 use crate::text::common::words as common;
 use crate::text::cut::LINES_PER_PIECE;
 use crate::text::history::full;
-use crate::text::shell::chat;
+use crate::text::shell::{chat, contact_devices};
 
-/// Every state of the shell that shows a conversation in the main pane, and a
-/// long own message whose send runs.
+/// Every state of the shell that shows a conversation in the main pane, a long
+/// own message whose send runs, and one of an earlier run that was not sent.
 fn conversations() -> Vec<(String, Shell)> {
     let long = "a line\n".repeat(LINES_PER_PIECE + 1);
     let sending = pending(talking(), 0, &long, None);
     every_state()
         .into_iter()
-        .chain([("sending a long message".to_owned(), sending)])
+        .chain([
+            ("sending a long message".to_owned(), sending),
+            ("a long message not sent".to_owned(), left_with(&[&long])),
+        ])
         .filter(|(_, shell)| matches!(shell.main, Main::Conversation(_)))
         .collect()
 }
@@ -138,6 +143,7 @@ fn designed() -> Vec<Designed> {
         // "NW-05 cut", for a stored message and for one whose send runs.
         named("shell-more-", vec![say(chat::CUT_MORE)]),
         named("shell-more-pending-", vec![say(chat::CUT_MORE)]),
+        named("shell-more-unsent-", vec![say(chat::CUT_MORE)]),
         // "Chat / keys changed", and the warning of "Chat / keys changed, not
         // verified".
         fixed(ShellControl::Compare, vec![say(chat::COMPARE_NUMBER)]),
@@ -145,6 +151,21 @@ fn designed() -> Vec<Designed> {
         // and under one that was not sent.
         named("shell-retry-", vec![say(common::TRY_AGAIN)]),
         named("shell-retry-pending-", vec![say(common::TRY_AGAIN)]),
+        // "CD-01" to "CD-04c": on the line about a device of the contact that
+        // was removed, and on the one about a device that was added.
+        named(
+            device_line_form(DeviceLineKind::Removed),
+            vec![say(contact_devices::CLOSE)],
+        ),
+        named(
+            device_line_form(DeviceLineKind::Added),
+            vec![say(contact_devices::CLOSE)],
+        ),
+        named("shell-retry-unsent-", vec![say(common::TRY_AGAIN)]),
+        // In the same row: a message that was not sent goes at one press
+        // (`docs/security/desktop-client.md`, rule 30).
+        named("shell-delete-pending-", vec![say(chat::UNSENT_DELETE)]),
+        named("shell-delete-unsent-", vec![say(chat::UNSENT_DELETE)]),
         // "History / send refused, chat full" and "History / send refused,
         // history of the device full".
         fixed(ShellControl::EraseThis, vec![say(full::ACTION_DELETE_THIS)]),

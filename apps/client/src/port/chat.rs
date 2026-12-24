@@ -2,10 +2,10 @@
 //! What the app shell needs from the chat runtime of the account backend.
 //!
 //! [`ChatBackend`] is the port: the sum of [`SessionPort`], [`ContactsPort`],
-//! [`RequestsPort`], [`TalkPort`], [`HistoryPort`] and [`StoredPort`]. Its value
-//! types and its typed outcomes are plain Rust of the client: no type of the
-//! account library, of the transport, of the async runtime or of the UI runtime
-//! is named here.
+//! [`ContactDevicesPort`], [`RequestsPort`], [`TalkPort`], [`HistoryPort`] and
+//! [`StoredPort`]. Its value types and its typed outcomes are plain Rust of the
+//! client: no type of the account library, of the transport, of the async
+//! runtime or of the UI runtime is named here.
 //!
 //! The runtime runs on a thread of the backend. After the first run handed it
 //! the open account, [`SessionPort::start`] opens the inbox and starts the
@@ -18,6 +18,7 @@
 //!
 //! The real backend never has a placeholder path.
 
+mod contact_devices;
 mod contacts;
 mod delivery;
 mod history;
@@ -26,16 +27,21 @@ mod requests;
 mod session;
 mod stored;
 mod talk;
+mod unsent;
 
 use std::fmt;
 use std::sync::Arc;
 
+use crate::port::account_at::OwnNodeSays;
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{AccountNumber, NodeAddress};
 use crate::port::length_only::{length_only, typed_text};
 use crate::port::username::OwnName;
 use crate::text::names::{first_visible, reads_as_account_number};
 
+pub use contact_devices::{
+    ContactDevicesPort, DeviceLine, DeviceLineId, DeviceLineKind, DeviceLinesFault, NotEnded,
+};
 pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
@@ -47,6 +53,7 @@ pub use requests::{
 pub use session::SessionPort;
 pub use stored::{StoredChats, StoredPort, StoredRequests};
 pub use talk::TalkPort;
+pub use unsent::{DeleteUnsentFault, StoreFault, StoredText, UnsentText, UnsentTexts};
 
 pub use crate::port::first_run::PortFuture;
 
@@ -85,13 +92,28 @@ pub struct ContactName {
     /// `true` for a name the person chose; `false` when the text is the
     /// account number.
     named: bool,
+    /// `true` for a name another person chose that reads like the app or like a
+    /// reserved name.
+    imitates: bool,
 }
 
 impl ContactName {
-    /// A name the person chose.
+    /// A name that the user of this device gave or has: it imitates nobody.
     #[must_use]
     pub const fn chosen(text: String) -> Self {
-        Self { text, named: true }
+        Self::of_another(text, false)
+    }
+
+    /// A name that another person chose. `imitates` says whether it reads like
+    /// the app or like a reserved name: no name of another person is made
+    /// without that answer.
+    #[must_use]
+    pub const fn of_another(text: String, imitates: bool) -> Self {
+        Self {
+            text,
+            named: true,
+            imitates,
+        }
     }
 
     /// The account number `number`, in the place of a name nobody chose: the
@@ -101,6 +123,7 @@ impl ContactName {
         Self {
             text: number.text().to_owned(),
             named: false,
+            imitates: false,
         }
     }
 
@@ -115,6 +138,20 @@ impl ContactName {
     pub const fn is_named(&self) -> bool {
         self.named
     }
+
+    /// `true` for a name of another person that reads like the app or like a
+    /// reserved name.
+    #[must_use]
+    pub const fn imitates(&self) -> bool {
+        self.imitates
+    }
+
+    /// Whether `other` is this name. What it imitates is left out: a name is
+    /// found by what it reads as.
+    #[must_use]
+    pub fn is_the_name(&self, other: &Self) -> bool {
+        self.named == other.named && self.text == other.text
+    }
 }
 
 impl fmt::Debug for ContactName {
@@ -123,6 +160,7 @@ impl fmt::Debug for ContactName {
             .debug_struct("ContactName")
             .field("bytes", &self.text.len())
             .field("named", &self.named)
+            .field("imitates", &self.imitates)
             .finish()
     }
 }
@@ -163,21 +201,29 @@ pub(crate) fn drawn_name(text: &str) -> Option<ContactName> {
     first_visible(text).map(|_| ContactName::chosen(text.to_owned()))
 }
 
-/// The display name `text` that another person signed, or `None` for one that
-/// is not shown as a name: one that draws nothing ([`drawn_name`]), and one in
+/// The display name `text` that another person signed, made a name by `make`, or
+/// `None` for one that is not shown as a name: one that draws nothing, and one in
 /// the form of an account number ([`reads_as_account_number`]), which would
 /// stand where the client writes the number of an unnamed account. Every display
 /// name that another person signed is read here.
-pub(crate) fn signed_name(text: &str) -> Option<ContactName> {
-    drawn_name(text).filter(|_| !reads_as_account_number(text))
+pub(crate) fn signed_name(
+    text: &str,
+    make: impl FnOnce(&str) -> ContactName,
+) -> Option<ContactName> {
+    let is_drawn = first_visible(text).is_some() && !reads_as_account_number(text);
+    is_drawn.then(|| make(text))
 }
 
 /// The name of a person with no alias: the display name they signed
-/// ([`signed_name`]), else the username `username` they are known by, unless it
+/// ([`signed_name`], by `make`), else the username `username` they are known by, unless it
 /// has the form of an account number too: it stands alone, with no number beside
 /// it.
-fn chosen_name(signed: Option<&str>, username: Option<&ContactName>) -> Option<ContactName> {
-    signed.and_then(signed_name).or_else(|| {
+fn chosen_name(
+    signed: Option<&str>,
+    make: impl FnOnce(&str) -> ContactName,
+    username: Option<&ContactName>,
+) -> Option<ContactName> {
+    signed.and_then(|text| signed_name(text, make)).or_else(|| {
         username
             .filter(|username| !reads_as_account_number(username.text()))
             .cloned()
@@ -188,10 +234,11 @@ fn chosen_name(signed: Option<&str>, username: Option<&ContactName>) -> Option<C
 /// ([`chosen_name`]), else their account `number`.
 pub(crate) fn shown_name(
     signed: Option<&str>,
+    make: impl FnOnce(&str) -> ContactName,
     username: Option<&ContactName>,
     number: &AccountNumber,
 ) -> ContactName {
-    chosen_name(signed, username).unwrap_or_else(|| ContactName::unnamed(number))
+    chosen_name(signed, make, username).unwrap_or_else(|| ContactName::unnamed(number))
 }
 
 length_only!(AccountHex);
@@ -250,6 +297,7 @@ impl Me {
             .map(|held| ContactName::chosen(held.name.clone()));
         chosen_name(
             self.name.as_ref().map(ContactName::text),
+            |own| ContactName::chosen(own.to_owned()),
             published.as_ref(),
         )
     }
@@ -439,6 +487,9 @@ pub struct ChatPage {
     pub unreadable: usize,
     /// Where the next page starts; `None` when the list ends with this page.
     pub more: Option<ContactsCursor>,
+    /// The contacts with a message that was not sent, on any page of the list or
+    /// on none. Read with the first page only: a later one has none here.
+    pub unsent: Vec<ContactLine>,
 }
 
 /// What the runtime answers once the inbox is open.
@@ -450,7 +501,7 @@ pub struct StartReport {
     pub contacts: ContactPage,
     /// The first page of the chats, or why it was not read: a history that
     /// cannot be read does not keep the account from opening.
-    pub chats: Result<ChatPage, ListFault>,
+    pub chats: Result<Box<ChatPage>, ListFault>,
 }
 
 /// The state of the link to the node.
@@ -534,6 +585,10 @@ pub enum ChatEvent {
     /// that a card is not of its contact: the row of a contact may have changed,
     /// so the list is read again. It names no account and gives no notification.
     ContactsChanged,
+    /// The changes of the devices of some contact may be others now: the ones of
+    /// the open chat are listed again. It names no account and gives no
+    /// notification.
+    ContactDevicesChanged,
     /// A name this device compares changed, or an account with one came or
     /// went: every name as it is now. It gives no notification.
     NamesChanged(Arc<KnownNames>),
@@ -551,6 +606,15 @@ pub enum ChatEvent {
         name_and_port: String,
         /// Which node answered.
         answer: NodeAnswer,
+    },
+    /// The own node was asked after an open whether it has the account, and
+    /// gave a usable answer. The refusal of its queue for first messages is
+    /// never reported here.
+    AccountAtOwnNode {
+        /// The own node, as it was saved: its address holds its id.
+        node: NodeAddress,
+        /// What it said.
+        says: OwnNodeSays,
     },
     /// The daily renewal of the own username had something to send: what this
     /// device holds of the username may have changed.
@@ -631,6 +695,9 @@ pub struct HistorySlice {
     /// The contact, read with the newest page of its chat and no other: its row
     /// of the contact list may be on a page that nobody read.
     pub contact: Option<ChatContact>,
+    /// The messages of the conversation that were not sent; `None` when they
+    /// were not read, as for a page of older messages.
+    pub unsent: Option<UnsentTexts>,
 }
 
 /// What a send came to: the message is in the history of this device, and
@@ -669,7 +736,8 @@ pub enum ShownFault {
 }
 
 /// Why a send did not come to a [`SendOutcome`]. Nothing went out, except for
-/// [`SendFault::NotSaved`] and [`SendFault::Closed`], which do not say.
+/// [`SendFault::NotSaved`], [`SendFault::NotThere`] and [`SendFault::Closed`],
+/// which do not say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendFault {
     /// A verified contact whose keys changed: sending is paused.
@@ -702,6 +770,9 @@ pub enum SendFault {
     /// not say whether a copy went out before the write failed, so the text
     /// is not offered again.
     NotSaved,
+    /// The text to send is not among the messages that were not sent any more: it
+    /// is a message of the history, or it was deleted. The profile says which.
+    NotThere,
     /// Longer than [`MAX_MESSAGE_BYTES`].
     TooLong,
     /// Nothing to send.
@@ -720,7 +791,7 @@ impl SendFault {
     /// `true` when it is known that nothing went out.
     #[must_use]
     pub const fn nothing_went_out(self) -> bool {
-        !matches!(self, Self::NotSaved | Self::Closed)
+        !matches!(self, Self::NotSaved | Self::NotThere | Self::Closed)
     }
 
     /// `true` when the same text may be sent again at once: nothing went out,
@@ -740,6 +811,9 @@ pub enum StartFault {
     Unreachable,
     /// The node answered and refused.
     Refused,
+    /// The node takes no new accounts: its owner turned them off, and it has not
+    /// taken the inbox of this device before.
+    RegistrationClosed,
     /// The account removed this device.
     DeviceRemoved,
     /// The account is closed, or the runtime ended.
@@ -974,8 +1048,12 @@ pub enum AddFault {
     /// stored the contact and nothing more could be read: it may be stored.
     NotKnown,
     /// The keys of this person are marked as changed and the person was never
-    /// accepted: the number is compared first.
+    /// accepted, and the account library names no account whose number could be
+    /// compared here.
     KeysChanged,
+    /// As [`AddFault::KeysChanged`], and the number can be compared here: the same
+    /// add goes through after it.
+    KeysToCompare,
     /// This person has a message request that this device cannot read.
     RequestUnreadable,
     /// The message history has no room for the messages of the request of
@@ -1037,17 +1115,23 @@ pub enum AliasFault {
     Unclassified,
 }
 
-/// What the app shell asks of the chat runtime: the six ports in one.
+/// What the app shell asks of the chat runtime: the seven ports in one.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
 /// a [`PortFuture`] has started its work when it returns.
 pub trait ChatBackend:
-    SessionPort + ContactsPort + RequestsPort + TalkPort + HistoryPort + StoredPort
+    SessionPort + ContactsPort + ContactDevicesPort + RequestsPort + TalkPort + HistoryPort + StoredPort
 {
 }
 
-impl<T: SessionPort + ContactsPort + RequestsPort + TalkPort + HistoryPort + StoredPort> ChatBackend
-    for T
+impl<T> ChatBackend for T where
+    T: SessionPort
+        + ContactsPort
+        + ContactDevicesPort
+        + RequestsPort
+        + TalkPort
+        + HistoryPort
+        + StoredPort
 {
 }
 

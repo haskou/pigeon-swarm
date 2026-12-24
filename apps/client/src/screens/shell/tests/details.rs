@@ -129,7 +129,8 @@ fn send_a_message_opens_the_conversation_and_reads_its_newest_page() {
         [
             ChatCall::NextEvent,
             ChatCall::Page(key(1), None),
-            ChatCall::OwnDevices
+            ChatCall::OwnDevices,
+            ChatCall::ContactDevices(key(1))
         ]
     );
 }

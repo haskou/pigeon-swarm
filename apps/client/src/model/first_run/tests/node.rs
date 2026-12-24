@@ -2,10 +2,12 @@
 //! Choose a node: the node is typed, reached, shown and used.
 
 use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, moved, refused, with_node};
+use crate::model::account_at::WithoutPress;
 use crate::model::first_run::{
     Effect, Event, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep,
     Protect, Refusal, Session, Stage, Unlock, UnlockState, Welcome,
 };
+use crate::port::account_at::{AccountAt, Elsewhere};
 use crate::port::doubles::{
     PLANTED_NODE_ID, account_number, different_node, node_address, reached_node,
 };
@@ -276,6 +278,94 @@ fn for_an_opened_account_a_refused_node_stays_in_the_field_with_its_problem() {
         )
     );
     assert_eq!(flow.session().node(), None);
+}
+
+/// The opened account whose node was chosen and is asked for it.
+fn opened_asking() -> crate::model::first_run::FirstRun {
+    let mut flow = flow_with(
+        opened_step(NODE, NodePhase::Reached(reached_node(NODE))),
+        opened_session(Tier::PasswordOnly),
+    );
+    let effect = moved(&mut flow, form_event(NodeFormEvent::UsePressed));
+    assert_eq!(effect, Effect::AskAccount(reached_node(NODE)));
+    assert_eq!(
+        flow.stage(),
+        &opened_step(NODE, NodePhase::Asking(reached_node(NODE)))
+    );
+    flow
+}
+
+/// The answer whether the node has the account.
+const fn asked(answer: AccountAt) -> Event {
+    Event::Node(NodeEvent::AccountAsked(answer))
+}
+
+#[test]
+fn for_an_opened_account_the_node_is_asked_for_it_and_only_then_saved() {
+    let mut flow = opened_asking();
+    let effect = moved(&mut flow, asked(AccountAt::Held));
+    assert_eq!(effect, Effect::SaveNode(NodeSite::Step, reached_node(NODE)));
+}
+
+#[test]
+fn for_an_opened_account_a_node_without_it_is_refused_or_asked_about() {
+    for (answer, why) in [
+        (
+            AccountAt::NotHeld(Elsewhere::Serves),
+            NodeRefusal::AccountElsewhere,
+        ),
+        (AccountAt::NotChecked, NodeRefusal::AccountNotChecked),
+    ] {
+        let mut flow = opened_asking();
+        assert_eq!(moved(&mut flow, asked(answer)), Effect::None);
+        let problem = Some(why);
+        assert_eq!(
+            flow.stage(),
+            &opened_step(NODE, NodePhase::Typing { problem })
+        );
+        assert_eq!(flow.session().node(), None);
+    }
+    let press = |press| Event::Node(NodeEvent::Without(press));
+    let mut flow = opened_asking();
+    let answer = AccountAt::NotHeld(Elsewhere::NoneKnown);
+    assert_eq!(moved(&mut flow, asked(answer)), Effect::None);
+    // The question is answered first, and without the tick nothing is saved.
+    refused(&mut flow, Event::Node(NodeEvent::BackPressed));
+    refused(&mut flow, press(WithoutPress::Used { ticked: false }));
+    let effect = moved(&mut flow, press(WithoutPress::Used { ticked: true }));
+    assert_eq!(effect, Effect::SaveNode(NodeSite::Step, reached_node(NODE)));
+}
+
+#[test]
+fn for_an_opened_account_back_during_the_ask_closes_it_and_the_late_answer_is_dropped() {
+    let mut flow = opened_asking();
+    let effect = moved(&mut flow, Event::Node(NodeEvent::BackPressed));
+    assert_eq!(effect, Effect::CloseUnlocked);
+    for answer in [AccountAt::Held, AccountAt::NotHeld(Elsewhere::NoneKnown)] {
+        assert_eq!(refused(&mut flow, asked(answer)), Refusal::WrongStage);
+    }
+}
+
+#[test]
+fn a_node_for_every_other_account_is_saved_without_the_ask() {
+    let number = account_number(NUMBER);
+    let save = Effect::SaveNode(NodeSite::Step, reached_node(NODE));
+    // A new restore looks at the folder once more, and asks no node either.
+    let look = Effect::SaveNodeOfARestore(reached_node(NODE));
+    for (purpose, saves) in [
+        (NodeFor::NewAccount, &save),
+        (NodeFor::Restore, &look),
+        (NodeFor::RestoreElsewhere { number }, &save),
+        (NodeFor::StoppedRestore, &save),
+    ] {
+        let shown = format!("{purpose:?}");
+        let mut flow = flow(Stage::Node(NodeStep {
+            form: form_in(NODE, NodePhase::Reached(reached_node(NODE))),
+            purpose,
+        }));
+        let effect = moved(&mut flow, form_event(NodeFormEvent::UsePressed));
+        assert_eq!(&effect, saves, "{shown}");
+    }
 }
 
 #[test]

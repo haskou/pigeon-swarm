@@ -9,7 +9,7 @@ use crate::model::shell::{
     Choice, Composer, ComposerPhase, Full, PortAnswer, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
-    AccountKey, ChatEvent, Direction, MessageText, NotSavedWhy, SendFault, Trust,
+    AccountKey, ChatEvent, Direction, MessageText, NotSavedWhy, StoreFault, Trust,
 };
 use crate::port::doubles::chat::{chat_row, contact, key, slice};
 use crate::port::space::KeepNewest;
@@ -142,13 +142,14 @@ fn a_refused_send_takes_the_place_of_the_notice_while_it_is_shown() {
     unsaved(&mut shell, key(1), NotSavedWhy::ChatFull);
     for (phase, shown) in [
         (ComposerPhase::Full(Full::Device), None),
-        (ComposerPhase::Refused(SendFault::TooLong), None),
+        (ComposerPhase::NotStored(StoreFault::NotWritten), None),
         (ComposerPhase::Ready, Some(Full::Chat)),
     ] {
         let composer = Composer {
             phase,
             form: 1,
             refill: None,
+            unsent: None,
         };
         shell.composers.insert(key(1), composer);
         assert_eq!(notice(&shell), shown, "{phase:?}");
@@ -163,6 +164,7 @@ fn a_chat_that_takes_no_message_shows_it_whatever_was_refused_before() {
         phase: ComposerPhase::Full(Full::Device),
         form: 1,
         refill: None,
+        unsent: None,
     };
     shell.composers.insert(key(1), refused);
     assert_eq!(notice(&shell), None);

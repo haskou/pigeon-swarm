@@ -35,6 +35,16 @@ impl NodeAddress {
             .rsplit_once("/p2p/")
             .is_some_and(|(_, named)| named == id.text())
     }
+
+    /// `true` when both are addresses of one node: the ids are equal.
+    #[must_use]
+    pub fn same_node(&self, other: &Self) -> bool {
+        let id = |address: &Self| {
+            let (_, id) = address.0.rsplit_once("/p2p/")?;
+            Some(NodeId::new(id.to_owned()))
+        };
+        id(self).is_some_and(|id| other.is_of(&id))
+    }
 }
 
 /// A node as the person typed it, not checked: `name:port`, or the long address
@@ -450,6 +460,12 @@ pub enum NodeRefusal {
     /// The node was reached and could not be saved, in the settings file or in
     /// the profile.
     NotSaved,
+    /// The node was reached and does not have the account, and another node
+    /// that has it still serves it. Nothing was written.
+    AccountElsewhere,
+    /// The node was reached, and whether it has the account could not be
+    /// checked. Nothing was written.
+    AccountNotChecked,
 }
 
 impl NodeRefusal {
@@ -458,6 +474,9 @@ impl NodeRefusal {
     /// gone, and nothing is wrong with the typed address.
     #[must_use]
     pub const fn is_of_the_save(&self) -> bool {
-        matches!(self, Self::ListFull | Self::NotSaved)
+        matches!(
+            self,
+            Self::ListFull | Self::NotSaved | Self::AccountElsewhere | Self::AccountNotChecked
+        )
     }
 }

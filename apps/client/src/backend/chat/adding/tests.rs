@@ -12,6 +12,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use pigeon_sdk::HandleError;
 use pigeon_sdk::contact_card::{CARD_TEXT_PREFIX, MAX_CARD_TEXT_BYTES, MAX_CARD_TEXT_INPUT_BYTES};
 use pigeon_sdk::profile::username::HandleLookup;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -19,12 +20,12 @@ use tokio::sync::oneshot;
 use tokio::task::{LocalSet, yield_now};
 use tokio::time::Instant;
 
-use super::{AddCalls, AddFailed, Asked, asked_of, card_of_text, holders, run};
-use crate::backend::chat::account::recording::account;
+use super::{AddCalls, AddFailed, Asked, asked_of, card_of_text, holders, leave, run, to_compare};
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::calls::{Confirm, confirm_in_turn};
 use crate::backend::chat::list::Listed;
 use crate::backend::chat::removal::tests::{Idle, hold};
-use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::thread::{shut_down, spawn_answering};
 use crate::backend::chat::timing::CONFIRM_WAIT_START;
 use crate::backend::settings::LibrarySettings;
@@ -176,7 +177,7 @@ fn on_runtime(test: impl AsyncFnOnce(SharedState<Idle>, UnboundedReceiver<ChatEv
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let (sender, events) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::<Idle>::new(sender, library);
-    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
+    let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), own(9));
     hold(&mut session, 1);
     shared.borrow_mut().session = Some(session);
     LocalSet::new().block_on(&runtime, test(shared, events));
@@ -352,4 +353,32 @@ fn a_later_confirm_that_proves_another_account_is_told_too() {
             assert_eq!(events.try_recv().ok(), told, "{outcome:?}");
         });
     }
+}
+
+#[test]
+fn only_the_account_that_was_asked_for_is_compared_after_a_refused_add() {
+    let asked = key_of(&account(1));
+    let named = |held: Result<_, HandleError>| to_compare(asked, held);
+    assert_eq!(named(Ok(Some(account(1)))), Some(account(1)));
+    assert_eq!(named(Ok(Some(account(2)))), None);
+    assert_eq!(named(Ok(None)), None);
+    assert_eq!(named(Err(HandleError::Closed)), None);
+}
+
+#[test]
+fn the_flow_that_moves_on_keeps_no_account_of_a_refused_add() {
+    on_runtime(async |shared, _events| {
+        let kept = || shared.borrow().session.as_ref().expect("held").refused_add;
+        let keep = || {
+            let mut state = shared.borrow_mut();
+            state.session.as_mut().expect("held").refused_add = Some(account(2));
+        };
+        keep();
+        leave(&shared);
+        assert_eq!(kept(), None);
+        // The lock drops the session, and with it everything.
+        keep();
+        shut_down(&shared).await;
+        assert!(shared.borrow().session.is_none());
+    });
 }

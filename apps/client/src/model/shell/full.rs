@@ -3,11 +3,12 @@
 //! the way out the person is given.
 //!
 //! A bound of the history never deletes anything to make room, so the refused
-//! text is not lost: it goes back into the composer of its chat and stays there
-//! until it is sent, and the composer shows a notice with the two ways to free
-//! space (delete the history of a chat, or choose how many messages each chat
-//! keeps). A refused text that does not go back into the box stays as a failed
-//! row with its own "Try again", as every other refusal does:
+//! text is not lost: it is in the profile, it goes back into the composer of its
+//! chat and stays there until it is sent, in the place of the one in the
+//! profile, and the composer shows a notice with the two ways to free space
+//! (delete the history of a chat, or choose how many messages each chat keeps).
+//! A refused text that does not go back into the box stays as a failed row with
+//! its own "Try again", as every other refusal does:
 //!
 //! - while another send of the chat still runs;
 //! - while the box holds a text, put back or typed: neither is wiped;
@@ -54,6 +55,7 @@ impl Full {
             | SendFault::DeviceRemoved
             | SendFault::NotSent
             | SendFault::NotSaved
+            | SendFault::NotThere
             | SendFault::TooLong
             | SendFault::Empty
             | SendFault::Busy
@@ -77,8 +79,9 @@ impl Shell {
     /// This shell after the send of `ticket` to `to` was refused with `fault`
     /// and its pending row was marked failed: a refusal for want of room puts
     /// the text back in the composer of `to`, with the notice, and drops the
-    /// row. Anything else, or a text that does not go back, leaves the failed
-    /// row as it is, and no notice: its words say that the text is in the box.
+    /// row; the composer keeps the key its text has in the profile. Anything
+    /// else, or a text that does not go back, leaves the failed row as it is, and
+    /// no notice: its words say that the text is in the box.
     pub(super) fn keeping_the_text(
         mut self,
         to: AccountKey,
@@ -101,11 +104,12 @@ impl Shell {
         };
         let Some(place) = rows
             .iter()
-            .position(|row| row.ticket == ticket && row.source.is_none())
+            .position(|row| row.ticket == ticket && row.unsent().is_some())
         else {
             return self;
         };
         let row = rows.remove(place);
+        let unsent = row.unsent();
         if rows.is_empty() {
             self.pending.remove(&to);
         }
@@ -118,6 +122,7 @@ impl Shell {
                 phase: ComposerPhase::Full(full),
                 form: composer.form.wrapping_add(1),
                 refill: Some(row.text),
+                unsent,
             },
         );
         self

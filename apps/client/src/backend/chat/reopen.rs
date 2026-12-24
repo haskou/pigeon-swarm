@@ -16,6 +16,7 @@ use std::rc::Rc;
 use pigeon_sdk::{NetworkId, NodeRoles};
 
 use super::account::Account;
+use super::account_at;
 use super::open::begin;
 use super::session::{SharedState, Trying};
 use super::timing::{BACKOFF_START, next_backoff};
@@ -45,6 +46,7 @@ pub(super) async fn press<A: Account, T>(
     let answer = start.await;
     let fault = answer.as_ref().err().copied();
     shared.borrow_mut().open_came_to(fault);
+    account_at::watch(shared, account, fault);
     match answer {
         Ok(_) => {}
         Err(StartFault::Unreachable) => keep_trying(shared, account, place, opened),
@@ -88,10 +90,12 @@ fn keep_trying<A: Account>(
             Some(Ok(rid)) => {
                 state.borrow().emit(ChatEvent::Opened(Ok(())));
                 opened(rid);
+                account_at::watch(&state, &account, None);
             }
             Some(Err(fault)) => {
                 state.borrow_mut().open_came_to(Some(fault));
                 state.borrow().emit(ChatEvent::Opened(Err(fault)));
+                account_at::watch(&state, &account, Some(fault));
             }
             None => {}
         }

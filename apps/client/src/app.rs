@@ -29,7 +29,6 @@ use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{Event, FirstRun, LockNote, NoticesEvent};
 use crate::screens::first_run::node_list::{SavedNodesHandle, use_node_list};
-use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::notices::NoticesHost;
@@ -40,6 +39,7 @@ use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScree
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
 use crate::text::common::window as window_key;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::{Catalogue, Language, Texts};
 
 /// The size the window opens with, in logical pixels: the frame of the design.

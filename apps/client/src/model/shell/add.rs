@@ -6,12 +6,17 @@
 //! choosing a result or reading a card shows who it is. "Add" is the one
 //! press that stores a contact; its answer brings the safety number, which
 //! the same card shows next ("Who is this, with the number").
+//!
+//! An add that is refused because the keys of the account changed leads to the
+//! comparison of its number, on the same card when nothing else on this device
+//! shows the person. A match adds nobody: "Add" is there again, and one press of
+//! it makes one add.
 
 use super::verify::Check;
-use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step, requests};
+use super::{Number, Op, OwnCard, Refusal, Shell, ShellEffect, Step, requests};
 use crate::port::chat::{
-    AccountKey, AddAnswer, AddFault, Added, CardFound, ContactLine, FindFault, Found, PasteFault,
-    PastedCard, SearchText, Trust,
+    AccountKey, AddAnswer, AddFault, Added, CardFound, ContactLine, FindFault, Found, NumberFault,
+    PasteFault, PastedCard, SafetyNumber, SearchText, Trust,
 };
 
 /// The way the add flow takes.
@@ -30,6 +35,56 @@ pub struct AddFlow {
     pub way: Way,
     /// Where the flow is.
     pub phase: AddPhase,
+    /// `true` when the number of the account on the card was compared after a
+    /// refused add, and it matched. Nobody is added by that.
+    pub compared: bool,
+}
+
+impl AddFlow {
+    /// The flow of `way` in `phase`, with no number compared.
+    #[must_use]
+    pub const fn at(way: Way, phase: AddPhase) -> Self {
+        Self {
+            way,
+            phase,
+            compared: false,
+        }
+    }
+
+    /// Why the add was refused, and with it whether its number was compared
+    /// since, as the chip of the account shows it: `None` when its keys are not
+    /// known to have changed.
+    #[must_use]
+    pub const fn keys(&self) -> Option<AddKeys> {
+        if self.compared {
+            return Some(AddKeys::Compared);
+        }
+        match self.phase.step() {
+            Some(
+                AddStep::Refused(AddFault::KeysChanged | AddFault::KeysToCompare)
+                | AddStep::Comparing { .. },
+            ) => Some(AddKeys::Changed),
+            Some(AddStep::Preview | AddStep::Adding(_) | AddStep::Refused(_)) | None => None,
+        }
+    }
+
+    /// The effect of a press that leaves the account on the card: the runtime
+    /// keeps the account of a refused add no longer.
+    const fn left(&self) -> ShellEffect {
+        match self.keys() {
+            Some(_) => ShellEffect::LeaveAdd,
+            None => ShellEffect::None,
+        }
+    }
+}
+
+/// What the flow knows of the keys of the account on its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddKeys {
+    /// An add was refused because they changed.
+    Changed,
+    /// The number was compared since, and it matched.
+    Compared,
 }
 
 /// Where the add flow is.
@@ -87,14 +142,37 @@ pub enum AddPhase {
 }
 
 /// Where the add of a chosen account is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddStep {
     /// Shown, not added.
     Preview,
     /// The add of the operation `op` runs.
     Adding(Op),
-    /// The add was refused; "Add" can be pressed again.
+    /// The add was refused; "Add" can be pressed again, but not for changed keys.
     Refused(AddFault),
+    /// The add was refused with [`AddFault::KeysToCompare`], and the comparison of
+    /// the number is open.
+    Comparing {
+        /// The number, computed when the comparison opened.
+        number: Number,
+        /// The comparison. It is never `Idle` or `Done`: those are other steps.
+        check: Check,
+    },
+}
+
+impl AddStep {
+    /// `true` when "Add" can be pressed: not while the add runs, and not after a
+    /// refusal for changed keys, for the same add would be refused again.
+    #[must_use]
+    pub const fn offers_add(&self) -> bool {
+        match self {
+            Self::Preview => true,
+            Self::Refused(fault) => {
+                !matches!(fault, AddFault::KeysChanged | AddFault::KeysToCompare)
+            }
+            Self::Adding(_) | Self::Comparing { .. } => false,
+        }
+    }
 }
 
 impl AddPhase {
@@ -108,7 +186,14 @@ impl AddPhase {
                 check: Check::Checking(_),
                 ..
             } => true,
-            Self::Chosen { .. } | Self::CardRead { .. } => self.is_adding(),
+            Self::Chosen { step, .. } | Self::CardRead { step, .. } => matches!(
+                step,
+                AddStep::Adding(_)
+                    | AddStep::Comparing {
+                        check: Check::Checking(_),
+                        ..
+                    }
+            ),
             Self::Idle
             | Self::Results { .. }
             | Self::NotFound(_)
@@ -118,20 +203,42 @@ impl AddPhase {
         }
     }
 
+    /// Where the add of the account on the card is; `None` with no such card.
+    #[must_use]
+    pub const fn step(&self) -> Option<&AddStep> {
+        match self {
+            Self::Chosen { step, .. } | Self::CardRead { step, .. } => Some(step),
+            Self::Idle
+            | Self::Searching(..)
+            | Self::Results { .. }
+            | Self::NotFound(_)
+            | Self::FindRefused { .. }
+            | Self::Reading(_)
+            | Self::PasteRefused(_)
+            | Self::Added { .. } => None,
+        }
+    }
+
+    /// As [`AddPhase::step`], to change it.
+    const fn step_mut(&mut self) -> Option<&mut AddStep> {
+        match self {
+            Self::Chosen { step, .. } | Self::CardRead { step, .. } => Some(step),
+            Self::Idle
+            | Self::Searching(..)
+            | Self::Results { .. }
+            | Self::NotFound(_)
+            | Self::FindRefused { .. }
+            | Self::Reading(_)
+            | Self::PasteRefused(_)
+            | Self::Added { .. } => None,
+        }
+    }
+
     /// `true` while the contact is being added, found by username or read from
     /// a card.
     #[must_use]
     pub const fn is_adding(&self) -> bool {
-        matches!(
-            self,
-            Self::Chosen {
-                step: AddStep::Adding(_),
-                ..
-            } | Self::CardRead {
-                step: AddStep::Adding(_),
-                ..
-            }
-        )
+        matches!(self.step(), Some(AddStep::Adding(_)))
     }
 }
 
@@ -154,13 +261,7 @@ pub(super) fn open(shell: &Shell) -> Step {
     if !shell.uncovered() {
         return Err(Refusal::Unexpected);
     }
-    let mut next = with_flow(
-        shell,
-        AddFlow {
-            way: Way::Username,
-            phase: AddPhase::Idle,
-        },
-    );
+    let mut next = with_flow(shell, AddFlow::at(Way::Username, AddPhase::Idle));
     let effect = match shell.card {
         OwnCard::Idle | OwnCard::Failed(_) => {
             next.card = OwnCard::Loading;
@@ -180,14 +281,8 @@ pub(super) fn way(shell: &Shell, way: Way) -> Step {
     if matches!(flow.phase, AddPhase::Added { .. }) {
         return Err(Refusal::Unexpected);
     }
-    let next = with_flow(
-        shell,
-        AddFlow {
-            way,
-            phase: AddPhase::Idle,
-        },
-    );
-    Ok((next, ShellEffect::None))
+    let left = flow.left();
+    Ok((with_flow(shell, AddFlow::at(way, AddPhase::Idle)), left))
 }
 
 /// The search form.
@@ -216,10 +311,7 @@ pub(super) fn search(shell: &Shell, typed: &SearchText) -> Step {
     let op = next.take_op();
     let next = with_flow(
         &next,
-        AddFlow {
-            way: Way::Username,
-            phase: AddPhase::Searching(typed.clone(), op),
-        },
+        AddFlow::at(Way::Username, AddPhase::Searching(typed.clone(), op)),
     );
     Ok((next, ShellEffect::Search { op, typed }))
 }
@@ -313,23 +405,18 @@ pub(super) fn back(shell: &Shell) -> Step {
         | AddPhase::Reading(_)
         | AddPhase::PasteRefused(_) => return Err(Refusal::Unexpected),
     };
-    Ok((
-        with_flow(
-            shell,
-            AddFlow {
-                phase,
-                ..flow.clone()
-            },
-        ),
-        ShellEffect::None,
-    ))
+    Ok((with_flow(shell, AddFlow::at(flow.way, phase)), flow.left()))
 }
 
-/// "Add …": the one press that stores the contact.
+/// "Add …": the one press that stores the contact. After a refusal for changed
+/// keys it is not taken before the number was compared.
 pub(super) fn confirm(shell: &Shell) -> Step {
     let flow = open_flow(shell)?;
     if flow.phase.is_busy() {
         return Err(Refusal::Busy);
+    }
+    if !flow.phase.step().is_some_and(AddStep::offers_add) {
+        return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
     let op = next.take_op();
@@ -338,7 +425,7 @@ pub(super) fn confirm(shell: &Shell) -> Step {
             typed,
             found,
             chosen,
-            step: AddStep::Preview | AddStep::Refused(_),
+            ..
         } => (
             AddPhase::Chosen {
                 typed: typed.clone(),
@@ -351,10 +438,7 @@ pub(super) fn confirm(shell: &Shell) -> Step {
                 account: chosen.account,
             },
         ),
-        AddPhase::CardRead {
-            card,
-            step: AddStep::Preview | AddStep::Refused(_),
-        } => (
+        AddPhase::CardRead { card, .. } => (
             AddPhase::CardRead {
                 card: card.clone(),
                 step: AddStep::Adding(op),
@@ -369,10 +453,8 @@ pub(super) fn confirm(shell: &Shell) -> Step {
         | AddPhase::Results { .. }
         | AddPhase::NotFound(_)
         | AddPhase::FindRefused { .. }
-        | AddPhase::Chosen { .. }
         | AddPhase::Reading(_)
         | AddPhase::PasteRefused(_)
-        | AddPhase::CardRead { .. }
         | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
     };
     Ok((
@@ -412,13 +494,7 @@ pub(super) fn paste(shell: &Shell, pasted: &PastedCard) -> Step {
     let pasted = PastedCard::new(pasted.as_text().to_owned());
     let mut next = shell.clone();
     let op = next.take_op();
-    let next = with_flow(
-        &next,
-        AddFlow {
-            way: Way::Card,
-            phase: AddPhase::Reading(op),
-        },
-    );
+    let next = with_flow(&next, AddFlow::at(Way::Card, AddPhase::Reading(op)));
     Ok((next, ShellEffect::ReadCard { op, pasted }))
 }
 
@@ -476,51 +552,26 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<AddAnswer, AddFault>) 
         Ok(AddAnswer::Added(added)) => {
             let next = with_flow(
                 &shell.clone().without_request(added.contact.account),
-                AddFlow {
-                    phase: AddPhase::Added {
+                AddFlow::at(
+                    flow.way,
+                    AddPhase::Added {
                         added,
                         check: Check::Idle,
                     },
-                    ..flow.clone()
-                },
+                ),
             );
             Ok(next.reloading())
         }
         Err(fault) => {
-            let refused = asked_for(&flow.phase).filter(|_| fault == AddFault::KeysChanged);
-            let phase = match &flow.phase {
-                AddPhase::Chosen {
-                    typed,
-                    found,
-                    chosen,
-                    ..
-                } => AddPhase::Chosen {
-                    typed: typed.clone(),
-                    found: found.clone(),
-                    chosen: chosen.clone(),
-                    step: AddStep::Refused(fault),
-                },
-                AddPhase::CardRead { card, .. } => AddPhase::CardRead {
-                    card: card.clone(),
-                    step: AddStep::Refused(fault),
-                },
-                AddPhase::Idle
-                | AddPhase::Searching(..)
-                | AddPhase::Results { .. }
-                | AddPhase::NotFound(_)
-                | AddPhase::FindRefused { .. }
-                | AddPhase::Reading(_)
-                | AddPhase::PasteRefused(_)
-                | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
-            };
-            let next = with_flow(
-                shell,
-                AddFlow {
-                    phase,
-                    ..flow.clone()
-                },
-            );
-            Ok(match refused {
+            let for_keys = matches!(fault, AddFault::KeysChanged | AddFault::KeysToCompare);
+            let mut refused = flow.clone();
+            // The keys changed once more: another number is to be compared.
+            refused.compared &= !for_keys;
+            let step = refused.phase.step_mut().ok_or(Refusal::Unexpected)?;
+            *step = AddStep::Refused(fault);
+            let account = asked_for(&flow.phase).filter(|_| for_keys);
+            let next = with_flow(shell, refused);
+            Ok(match account {
                 // The library says that the keys changed: the request of this
                 // person, if one waits, says so too.
                 Some(account) => requests::with_trust(next, account, Trust::KeysChangedNotVerified)
@@ -573,22 +624,116 @@ const fn asked_for(phase: &AddPhase) -> Option<AccountKey> {
 impl Shell {
     /// The account whose number is compared before it can be added: its add was
     /// refused for changed keys, and its message request waits. The number is
-    /// compared there, for the runtime knows a person who is no contact by
-    /// their request.
+    /// compared there. With no request it is compared on the card of the flow,
+    /// when it can be.
     #[must_use]
     pub fn add_compares(&self) -> Option<AccountKey> {
         let phase = &self.add.as_ref()?.phase;
         let refused = matches!(
-            phase,
-            AddPhase::Chosen {
-                step: AddStep::Refused(AddFault::KeysChanged),
-                ..
-            } | AddPhase::CardRead {
-                step: AddStep::Refused(AddFault::KeysChanged),
-                ..
-            }
+            phase.step(),
+            Some(AddStep::Refused(
+                AddFault::KeysChanged | AddFault::KeysToCompare
+            ))
         );
         asked_for(phase).filter(|account| refused && self.requests.row(*account).is_some())
+    }
+}
+
+/// The account on the card whose number can be compared there, how far that is,
+/// and its number: its add was refused with [`AddFault::KeysToCompare`].
+pub(super) fn to_compare(shell: &Shell) -> Option<(AccountKey, Check, &Number)> {
+    let phase = &shell.add.as_ref()?.phase;
+    let (check, number) = match phase.step()? {
+        AddStep::Refused(AddFault::KeysToCompare) => (Check::Idle, &Number::Hidden),
+        AddStep::Comparing { number, check } => (*check, number),
+        AddStep::Preview | AddStep::Adding(_) | AddStep::Refused(_) => return None,
+    };
+    Some((asked_for(phase)?, check, number))
+}
+
+/// The comparison on the card is at `check`, with `number` when that is another
+/// one now. A match shows the card as before the add, with "Add" on it.
+pub(super) fn comparing(shell: &mut Shell, check: Check, number: Option<Number>) {
+    let Some(flow) = shell.add.as_mut() else {
+        return;
+    };
+    let Some(step) = flow.phase.step_mut() else {
+        return;
+    };
+    *step = match check {
+        Check::Idle => AddStep::Refused(AddFault::KeysToCompare),
+        Check::Done => {
+            flow.compared = true;
+            AddStep::Preview
+        }
+        Check::Typing | Check::Checking(_) | Check::Refused(_) => {
+            let held = match step {
+                AddStep::Comparing { number, .. } => number.clone(),
+                AddStep::Preview | AddStep::Adding(_) | AddStep::Refused(_) => Number::Hidden,
+            };
+            AddStep::Comparing {
+                number: number.unwrap_or(held),
+                check,
+            }
+        }
+    };
+}
+
+/// The library knows no such account any more: nothing can be compared on the
+/// card, and the add would be refused again.
+fn not_to_compare(shell: &Shell) -> (Shell, ShellEffect) {
+    let mut next = shell.clone();
+    if let Some(step) = next.add.as_mut().and_then(|flow| flow.phase.step_mut()) {
+        *step = AddStep::Refused(AddFault::KeysChanged);
+    }
+    (next, ShellEffect::None)
+}
+
+/// The answer of `safety_number` for the comparison on the card, or `None` when
+/// the card does not wait for the operation `op`.
+pub(super) fn number_loaded(
+    shell: &Shell,
+    op: Op,
+    account: AccountKey,
+    answer: &Result<SafetyNumber, NumberFault>,
+) -> Option<(Shell, ShellEffect)> {
+    let (compared, check, number) = to_compare(shell)?;
+    if compared != account || *number != Number::Loading(op) {
+        return None;
+    }
+    let number = match answer {
+        Ok(number) => Number::Shown(number.clone()),
+        Err(NumberFault::NotAContact) => return Some(not_to_compare(shell)),
+        Err(fault) => Number::Failed(*fault),
+    };
+    let mut next = shell.clone();
+    comparing(&mut next, check, Some(number));
+    Some((next, ShellEffect::None))
+}
+
+/// The number of the account `account` on the card was refused, or could not be
+/// compared. An account that changed meanwhile has another number: it is computed
+/// again.
+pub(super) fn compare_refused(
+    shell: &Shell,
+    account: AccountKey,
+    fault: NumberFault,
+) -> (Shell, ShellEffect) {
+    let mut next = shell.clone();
+    match fault {
+        NumberFault::NotAContact => not_to_compare(shell),
+        NumberFault::Retry => {
+            let op = next.take_op();
+            comparing(&mut next, Check::Refused(fault), Some(Number::Loading(op)));
+            (next, ShellEffect::LoadNumber { op, account })
+        }
+        NumberFault::Mismatch
+        | NumberFault::NotChanged
+        | NumberFault::Closed
+        | NumberFault::Unclassified => {
+            comparing(&mut next, Check::Refused(fault), None);
+            (next, ShellEffect::None)
+        }
     }
 }
 
@@ -617,11 +762,12 @@ pub(super) fn close(shell: &Shell) -> Step {
     if flow.phase.is_adding() {
         return Err(Refusal::Busy);
     }
+    let left = flow.left();
     Ok((
         Shell {
             add: None,
             ..shell.clone()
         },
-        ShellEffect::None,
+        left,
     ))
 }

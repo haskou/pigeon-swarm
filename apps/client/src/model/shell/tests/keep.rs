@@ -298,6 +298,7 @@ fn a_saved_retention_reads_the_space_again_and_makes_room() {
             phase: ComposerPhase::Full(Full::Chat),
             form: 1,
             refill: None,
+            unsent: None,
         },
     );
     let effect = moved(&mut shell, saved(op, keep, Ok(())));
@@ -513,6 +514,7 @@ fn full(full: Full) -> Composer {
         phase: ComposerPhase::Full(full),
         form: 1,
         refill: None,
+        unsent: None,
     }
 }
 

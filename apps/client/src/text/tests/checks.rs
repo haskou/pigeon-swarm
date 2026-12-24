@@ -153,7 +153,6 @@ fn not_published_ids() -> Vec<&'static str> {
         first_run::node::ADDRESS_LABEL.id(),
         first_run::node::ADDRESS_HELP.id(),
         first_run::node::CONNECT.id(),
-        strings::finishing::CLOSE_APP.what.id(),
     ];
     ids.extend(ids_of(strings::finishing::KEEP_THE_SEED));
     ids.extend(ids_of(strings::finishing::KEEP_OPEN));

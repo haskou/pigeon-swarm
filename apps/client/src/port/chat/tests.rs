@@ -168,11 +168,27 @@ const LIKE_A_NUMBER: [&str; 20] = [
     "JV6E HKKS AQK6 QR9HZZZZ",
 ];
 
+/// A name of another account that imitates nobody.
+fn theirs(name: &str) -> ContactName {
+    ContactName::of_another(name.to_owned(), false)
+}
+
+#[test]
+fn a_name_is_found_by_what_it_reads_as_and_not_by_what_it_imitates() {
+    let name = |imitates| ContactName::of_another("Support".to_owned(), imitates);
+    assert!(name(true).is_the_name(&name(false)));
+    assert_ne!(name(true), name(false));
+    assert!(!name(true).is_the_name(&theirs("Supporter")));
+    let number = account_number("0A1B");
+    let written = ContactName::chosen(number.text().to_owned());
+    assert!(!written.is_the_name(&ContactName::unnamed(&number)));
+}
+
 #[test]
 fn a_signed_name_in_the_form_of_an_account_number_is_no_name() {
     let shown: Vec<&str> = LIKE_A_NUMBER
         .into_iter()
-        .filter(|name| signed_name(name).is_some())
+        .filter(|name| signed_name(name, theirs).is_some())
         .collect();
     assert_eq!(shown, Vec::<&str>::new());
     // The controls: groups with no digit, or with one only where a cut hides
@@ -190,9 +206,9 @@ fn a_signed_name_in_the_form_of_an_account_number_is_no_name() {
         "Jose\u{a0}Juan\u{a0}Diaz\u{a0}Ruiz",
     ] {
         let chosen = ContactName::chosen(name.to_owned());
-        assert_eq!(signed_name(name), Some(chosen), "{name:?}");
+        assert_eq!(signed_name(name, theirs), Some(chosen), "{name:?}");
     }
-    assert_eq!(signed_name("\u{200b}"), None);
+    assert_eq!(signed_name("\u{200b}", theirs), None);
 }
 
 /// The blanks of the names below that may part two groups.

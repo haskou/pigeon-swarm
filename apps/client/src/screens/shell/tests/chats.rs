@@ -10,12 +10,12 @@ use super::{
     CLOCK_MS, NOW_MS, Run, held, open, open_with, open_with_two, said_clock, said_day, say,
 };
 use crate::components::icon::IconName;
-use crate::model::shell::{Main, Origin, Pending, SendTicket, Shell};
+use crate::model::shell::{Main, Pending, SendTicket, Shell, TextOf};
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactsCursor, Delivery, Direction, ListFault, MessageText,
     NotDeliveredWhy, Rest,
 };
-use crate::port::doubles::chat::{ChatCall, ChatScript, chat_row, contact, key, me};
+use crate::port::doubles::chat::{ChatCall, ChatScript, chat_row, contact, key, me, row};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{ShellControl, row_form};
 use crate::test_probes::{assert_name_shows_text, catalogue, declarations, escaped, rule_body};
@@ -261,12 +261,12 @@ fn a_row_says_that_its_message_waits_while_a_send_of_unknown_place_runs() {
         let mut shell = with_chats(vec![wrote(failed)]);
         shell.pending.entry(key(2)).or_default().push(Pending {
             ticket: SendTicket::new(0),
-            origin: Origin::Typed,
+            of: TextOf::Unsent(row(700)),
             text: MessageText::new("See you".to_owned()),
             after: None,
             known,
-            source: None,
             failed: None,
+            doubt: false,
         });
         row_at(&Run::at(shell).html(), 0)
     };
@@ -468,6 +468,9 @@ fn a_state_with_long_words_leaves_room_for_the_message() {
     };
     held(".side", "flex: none");
     held(".side", "width: 304px");
+    // In a very low window it scrolls as a whole, and the list keeps its rows.
+    held(".side-list", "flex: none");
+    held(".side-list", "overflow: visible");
     held(".chat-row-last", "flex-wrap: wrap");
     held(".chat-row-preview", "flex: 1 1 96px");
 }

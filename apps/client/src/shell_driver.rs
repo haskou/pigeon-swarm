@@ -10,12 +10,15 @@
 //! A typed secret comes beside its effect, in [`Asked`], and only with the first
 //! one: an effect that follows an answer carries none.
 
+use std::collections::VecDeque;
+use std::pin::Pin;
 use std::rc::Rc;
 
 use crate::model::shell::{
-    HELD_FOR, Kept, Op, Outcome, PortAnswer, SPOKEN_EVERY, ShellEffect, ShellEvent,
+    HELD_FOR, Kept, Op, Outcome, Outgoing, PortAnswer, SETTLED_AFTER, SPOKEN_EVERY, SendTicket,
+    ShellEffect, ShellEvent,
 };
-use crate::port::chat::ChatBackend;
+use crate::port::chat::{AccountKey, ChatBackend};
 use crate::port::first_run::{
     NodeBackend, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
@@ -50,8 +53,14 @@ where
     })
 }
 
+/// The answers of the sends whose text is stored, in the order of the sends. Each
+/// send goes on whether or not its answer is waited for.
+type Sends = VecDeque<Pin<Box<dyn Future<Output = PortAnswer>>>>;
+
 /// Performs `first` and every effect that follows it, until the model has
-/// nothing more to do or refuses an answer.
+/// nothing more to do or refuses an answer. A typed text has two answers: the
+/// first, that it is stored, and what follows from it are told before the one of
+/// its send is waited for.
 ///
 /// The effect and its secret are taken as a pair. A check without its seed asks
 /// no port and is told as one that did not run, so the page never waits for it,
@@ -64,48 +73,102 @@ pub async fn run(
     nodes: Rc<dyn NodeBackend>,
     first: impl Into<Asked>,
 ) {
-    let mut asked: Asked = first.into();
-    loop {
-        let answer = match (asked.effect, asked.carried) {
-            (ShellEffect::CheckPaperCopy { op }, ShellCarried::Seed(seed)) => {
-                PortAnswer::PaperChecked {
-                    op,
-                    answer: backend.check_paper_copy(seed).await,
-                }
-            }
-            (ShellEffect::CheckPaperCopy { op }, ShellCarried::Nothing) => {
-                PortAnswer::PaperChecked {
-                    op,
-                    answer: Err(PaperFault::NotChecked),
-                }
-            }
-            (ShellEffect::ChangePassword { op }, ShellCarried::Passwords(entry)) => {
-                PortAnswer::PasswordAnswered {
-                    op,
-                    answer: backend.change_password(entry).await,
-                }
-            }
-            (ShellEffect::ChangePassword { op }, ShellCarried::Nothing) => {
-                PortAnswer::PasswordAnswered {
-                    op,
-                    answer: Ok(PasswordChanged::NotConfirmed),
-                }
-            }
-            (_, ShellCarried::Seed(_) | ShellCarried::Passwords(_) | ShellCarried::Deletion(_)) => {
-                return;
-            }
-            (effect, ShellCarried::Nothing) => {
-                let Some(answer) = plain_answer(&*backend, &*nodes, effect).await else {
-                    return;
-                };
-                answer
-            }
-        };
+    let mut sends = Sends::new();
+    follow(&mut apply, &*backend, &*nodes, first.into(), &mut sends).await;
+    while let Some(send) = sends.pop_front() {
+        let answer = send.await;
+        if let Outcome::Moved(next) = apply(ShellEvent::Port(answer)) {
+            follow(&mut apply, &*backend, &*nodes, next.into(), &mut sends).await;
+        }
+    }
+}
+
+/// Performs `asked` and every effect that follows it. A send whose text was stored
+/// on the way is put last in `sends`.
+async fn follow(
+    apply: &mut impl FnMut(ShellEvent) -> Outcome,
+    backend: &dyn ChatBackend,
+    nodes: &dyn NodeBackend,
+    mut asked: Asked,
+    sends: &mut Sends,
+) {
+    while let Some(answer) = answer_to(backend, nodes, asked, sends).await {
         match apply(ShellEvent::Port(answer)) {
             Outcome::Moved(next) => asked = next.into(),
             Outcome::Refused(_) => return,
         }
     }
+}
+
+/// The answer to `asked`, or `None` when there is nothing to perform here.
+async fn answer_to(
+    backend: &dyn ChatBackend,
+    nodes: &dyn NodeBackend,
+    asked: Asked,
+    sends: &mut Sends,
+) -> Option<PortAnswer> {
+    let answer = match (asked.effect, asked.carried) {
+        (ShellEffect::CheckPaperCopy { op }, ShellCarried::Seed(seed)) => {
+            PortAnswer::PaperChecked {
+                op,
+                answer: backend.check_paper_copy(seed).await,
+            }
+        }
+        (ShellEffect::CheckPaperCopy { op }, ShellCarried::Nothing) => PortAnswer::PaperChecked {
+            op,
+            answer: Err(PaperFault::NotChecked),
+        },
+        (ShellEffect::ChangePassword { op }, ShellCarried::Passwords(entry)) => {
+            PortAnswer::PasswordAnswered {
+                op,
+                answer: backend.change_password(entry).await,
+            }
+        }
+        (ShellEffect::ChangePassword { op }, ShellCarried::Nothing) => {
+            PortAnswer::PasswordAnswered {
+                op,
+                answer: Ok(PasswordChanged::NotConfirmed),
+            }
+        }
+        (_, ShellCarried::Seed(_) | ShellCarried::Passwords(_) | ShellCarried::Deletion(_)) => {
+            return None;
+        }
+        (ShellEffect::Send { to, what, ticket }, ShellCarried::Nothing) => {
+            send_answer(backend, to, what, ticket, sends).await
+        }
+        (effect, ShellCarried::Nothing) => return plain_answer(backend, nodes, effect).await,
+    };
+    Some(answer)
+}
+
+/// The first answer to the send of `what` to `to`. For a typed text that is the
+/// one of the store, and the send of a stored one is put last in `sends`.
+async fn send_answer(
+    backend: &dyn ChatBackend,
+    to: AccountKey,
+    what: Outgoing,
+    ticket: SendTicket,
+    sends: &mut Sends,
+) -> PortAnswer {
+    let answer = match what {
+        Outgoing::Typed { text, replaces } => {
+            let answer = backend.send(to, text, replaces).await.map(|stored| {
+                let sent = stored.sent;
+                sends.push_back(Box::pin(async move {
+                    PortAnswer::Sent {
+                        to,
+                        ticket,
+                        answer: sent.await,
+                    }
+                }));
+                stored.row
+            });
+            return PortAnswer::TextStored { to, ticket, answer };
+        }
+        Outgoing::Unsent(row) => backend.send_unsent(to, row).await,
+        Outgoing::Again(text) => backend.send_again(to, text).await,
+    };
+    PortAnswer::Sent { to, ticket, answer }
 }
 
 /// The answer to `effect`, which needs no secret, or `None` for one that the
@@ -134,6 +197,10 @@ async fn plain_answer(
         ShellEffect::ReachNode { op, entry, kept } => PortAnswer::NodeReached {
             op,
             answer: nodes.reach_node(&entry, kept.as_ref()).await,
+        },
+        ShellEffect::AskAccount { op, node } => PortAnswer::AccountAsked {
+            op,
+            answer: backend.account_at(&node).await,
         },
         ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
             op,
@@ -220,8 +287,8 @@ async fn settings_answer(
     }
 }
 
-/// The answer of the calls that name, compare or delete one contact, or the
-/// effect itself when it is none of them.
+/// The answer of the calls that name, compare or delete one contact, or that are
+/// about its devices, or the effect itself when it is none of them.
 async fn contact_answer(
     backend: &dyn ChatBackend,
     effect: ShellEffect,
@@ -251,6 +318,14 @@ async fn contact_answer(
             op,
             account,
             answer: backend.verify(account, &typed).await,
+        }),
+        ShellEffect::ListContactDevices { op, with } => Ok(PortAnswer::ContactDevicesListed {
+            op,
+            answer: backend.contact_devices(with).await,
+        }),
+        ShellEffect::EndContactDevices { op, line } => Ok(PortAnswer::ContactDevicesEnded {
+            op,
+            answer: backend.end_contact_devices(line).await,
         }),
         other => Err(other),
     }
@@ -304,14 +379,19 @@ async fn list_answer(
     effect: ShellEffect,
 ) -> Result<PortAnswer, ShellEffect> {
     match effect {
-        ShellEffect::ReadStored => Ok(PortAnswer::StoredRead(Box::new(Kept {
-            me: backend.own_person().await,
-            // Before the lists, so that no row waits for them.
-            names: backend.known_names().await,
-            contacts: backend.contacts(None, 0).await,
-            chats: backend.chats(None, 0).await,
-            requests: backend.requests().await,
-        }))),
+        ShellEffect::ReadStored => {
+            // First, so nothing the person can wait for stands before the mark of
+            // a message that was not sent. The names come in the same answer, so no
+            // row is drawn without them.
+            let chats = backend.chats(None, 0).await;
+            Ok(PortAnswer::StoredRead(Box::new(Kept {
+                me: backend.own_person().await,
+                names: backend.known_names().await,
+                contacts: backend.contacts(None, 0).await,
+                chats,
+                requests: backend.requests().await,
+            })))
+        }
         ShellEffect::LoadContacts { keep } => Ok(PortAnswer::ContactsLoaded(
             backend.contacts(None, keep).await,
         )),
@@ -384,17 +464,10 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             older,
             answer: backend.page(with, older).await,
         },
-        ShellEffect::Send {
-            to,
-            text,
-            origin,
-            ticket,
-        } => PortAnswer::Sent {
-            to,
-            answer: backend.send(to, text.clone()).await,
-            text,
-            origin,
-            ticket,
+        ShellEffect::DeleteUnsent { with, row } => PortAnswer::UnsentDeleted {
+            with,
+            row,
+            answer: backend.delete_unsent(row).await,
         },
         ShellEffect::ReadDelivery { with, rows } => PortAnswer::DeliveryRead {
             with,
@@ -410,6 +483,10 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             with,
             answer: backend.delete_history(with).await,
         },
+        ShellEffect::LeaveAdd => {
+            backend.leave_add().await;
+            return None;
+        }
         ShellEffect::Lock => {
             backend.lock().await;
             PortAnswer::Locked
@@ -425,6 +502,8 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::ClearAlias { .. }
         | ShellEffect::LoadNumber { .. }
         | ShellEffect::Verify { .. }
+        | ShellEffect::ListContactDevices { .. }
+        | ShellEffect::EndContactDevices { .. }
         | ShellEffect::LoadSpace { .. }
         | ShellEffect::SetKeep { .. }
         | ShellEffect::LoadDevices { .. }
@@ -441,11 +520,14 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::LoadRequestTexts { .. }
         | ShellEffect::ReadStrangers { .. }
         | ShellEffect::SetStrangers { .. }
+        // Answered by `send_answer`.
+        | ShellEffect::Send { .. }
         | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }
         | ShellEffect::ReadNode { .. }
         | ShellEffect::ProbeNode { .. }
         | ShellEffect::ReachNode { .. }
+        | ShellEffect::AskAccount { .. }
         | ShellEffect::SaveNode { .. }
         | ShellEffect::RemoveNode { .. }
         | ShellEffect::CheckPaperCopy { .. }
@@ -494,6 +576,20 @@ pub async fn end_the_hold(
 ) {
     backend.pause(HELD_FOR).await;
     if let Outcome::Moved(effect) = apply(ShellEvent::Port(PortAnswer::HeldOver { op })) {
+        run(apply, backend, nodes, effect).await;
+    }
+}
+
+/// Ends the wait `op` of the lines about the devices of a contact,
+/// [`SETTLED_AFTER`] after it began, and performs what the model asks then.
+pub async fn end_the_settling(
+    mut apply: impl FnMut(ShellEvent) -> Outcome,
+    backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
+    op: Op,
+) {
+    backend.pause(SETTLED_AFTER).await;
+    if let Outcome::Moved(effect) = apply(ShellEvent::Port(PortAnswer::DevicesSettled { op })) {
         run(apply, backend, nodes, effect).await;
     }
 }

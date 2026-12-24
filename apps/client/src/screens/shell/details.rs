@@ -16,7 +16,7 @@ use dioxus::prelude::*;
 use super::Fixed;
 use super::compare::Compare;
 use super::handlers::ShellControl;
-use super::parts::{AccountLine, LabelledName, SpokenAccount, chip_icon};
+use super::parts::{AccountLine, LabelledName, NotOfficialChip, SpokenAccount, chip_icon};
 use super::requests::DoneLine;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::{Chip, ChipKind};
@@ -27,6 +27,7 @@ use crate::components::texts::texts;
 use crate::components::untrusted::{Untrusted, Written};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
+use crate::model::shell::official::is_marked;
 use crate::model::shell::strings::alias::remove_fault;
 use crate::model::shell::strings::profile::read_fault;
 use crate::model::shell::strings::trust::{
@@ -62,6 +63,10 @@ pub fn DetailsView(
     let name = UserText::new(row.name.text().to_owned());
     let head = whole_name(&row.name, &row.hex);
     let known = row.chosen.as_ref().map(|known| whole_name(known, &row.hex));
+    let chosen_marked = row
+        .chosen
+        .as_ref()
+        .is_some_and(|known| is_marked(Some(row.trust), known));
     let refused = match unalias {
         Unalias::Refused { with, fault } if with == row.account => Some(remove_fault(fault)),
         Unalias::Idle | Unalias::Running { .. } | Unalias::Refused { .. } => None,
@@ -89,11 +94,17 @@ pub fn DetailsView(
                     Untrusted { text: head }
                 }
                 Chip { kind: ChipKind::of(tone), label: words.plain(label), icon: chip_icon(tone) }
+                if is_marked(Some(row.trust), &row.name) {
+                    NotOfficialChip {}
+                }
             }
             if !covered {
                 AccountLine { number: row.number.clone() }
                 if let Some(known) = known {
                     LabelledName { label: words.plain(alias::CHOSEN_LINE), name: known }
+                    if chosen_marked {
+                        NotOfficialChip {}
+                    }
                 }
                 if shared {
                     NoticeBox { notice: SHARED_NAME }

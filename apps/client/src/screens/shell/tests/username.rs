@@ -411,7 +411,7 @@ fn a_rule_of_the_name_is_said_under_the_field_and_the_typed_name_stays() {
     let mut run = Run::at(showing(None));
     run.chat.rewrite(|script| {
         script.written = Written {
-            outcome: Err(UsernameFault::TooShort),
+            outcome: Err(UsernameFault::TooShort.into()),
             held: HeldNow::Read(None),
         };
     });
@@ -427,7 +427,7 @@ fn a_name_with_no_room_leaves_the_full_username_and_choosing_it_sends_nothing() 
     let mut run = Run::at(showing(None));
     run.chat.rewrite(|script| {
         script.written = Written {
-            outcome: Err(UsernameFault::Node(NodeFault::KeyFull)),
+            outcome: Err(UsernameFault::Node(NodeFault::KeyFull).into()),
             held: HeldNow::Read(Some(own_name("sam", Findable::FullUsernameOnly))),
         };
     });

@@ -16,13 +16,14 @@ use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
-    Check, Composer, ComposerPhase, Conversation, Link, LocalLine, Main, Mark, MessageKey, Number,
-    Origin, Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent, Stored,
-    UserEvent,
+    Check, Composer, ComposerPhase, Conversation, Excess, LeftUnsent, Link, LocalLine, Main, Mark,
+    MessageKey, Number, Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
+    Stored, TextOf, UserEvent,
 };
 use crate::port::chat::{
     AddedBy, ContactLine, ContactName, Delivery, Direction, HasWritten, HistoryFault, Line,
-    LinkState, MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault, Trust,
+    LinkState, MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault,
+    StoreFault, Trust,
 };
 use crate::port::devices::DeviceState;
 use crate::port::doubles::chat::{
@@ -152,12 +153,12 @@ pub(super) fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
 fn pending_row(number: u64, text: &str, failed: Option<SendFault>) -> Pending {
     Pending {
         ticket: SendTicket::new(number),
-        origin: Origin::Typed,
+        of: TextOf::Unsent(row(700)),
         text: MessageText::new(text.to_owned()),
         after: None,
         known: true,
-        source: None,
         failed,
+        doubt: false,
     }
 }
 
@@ -208,7 +209,10 @@ fn states_of_every_variant() -> Vec<(String, Shell)> {
     for &fault in SEND_FAULTS {
         states.push((
             format!("refused {fault:?}"),
-            composing(talking(), ComposerPhase::Refused(fault)),
+            composing(
+                talking(),
+                ComposerPhase::NotStored(StoreFault::Refused(fault)),
+            ),
         ));
         states.push((
             format!("not sent {fault:?}"),
@@ -238,6 +242,7 @@ fn states_of_every_variant() -> Vec<(String, Shell)> {
     for &trust in TRUSTS {
         states.push((format!("{trust:?}"), chatting(ada(trust), read(Vec::new()))));
     }
+    states.extend(super::unsent::states());
     states
 }
 
@@ -304,6 +309,7 @@ fn parts() -> [Vec<(String, Shell)>; 7] {
     let mut chats = chat_states();
     chats.extend(states_of_every_variant());
     chats.extend(super::news::states());
+    chats.extend(super::contact_devices::states());
     let [privacy, nodes, account, password, profile, username] = super::history::parts();
     [chats, privacy, nodes, account, password, profile, username]
 }
@@ -726,7 +732,7 @@ fn try_again_sends_the_text_of_that_message_again() {
         run.chat.calls(),
         [
             ChatCall::NextEvent,
-            ChatCall::Send(key(1), MessageText::new("second".to_owned())),
+            ChatCall::SendAgain(key(1), MessageText::new("second".to_owned())),
             ChatCall::Chats(None, 0)
         ]
     );
@@ -736,7 +742,7 @@ fn try_again_sends_the_text_of_that_message_again() {
 fn try_again_is_not_offered_under_a_message_whose_retry_is_pending() {
     let mut shell = pending(three_sends(), 0, "second", None);
     for sent_again in shell.pending.values_mut().flatten() {
-        sent_again.source = Some(row(1));
+        sent_again.of = TextOf::Message(row(1));
     }
     let run = Run::at(shell);
     let html = run.html();
@@ -771,7 +777,7 @@ fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
         run.chat.calls(),
         [
             ChatCall::NextEvent,
-            ChatCall::Send(key(1), MessageText::new("hola".to_owned())),
+            ChatCall::Send(key(1), MessageText::new("hola".to_owned()), None),
             ChatCall::Chats(None, 0)
         ]
     );
@@ -824,7 +830,7 @@ fn a_refused_send_says_why_on_its_row_keeps_its_text_and_offers_try_again() {
     assert!(run.page.submit(&retry, &[]));
     assert!(
         run.chat.calls().ends_with(&[
-            ChatCall::Send(key(1), MessageText::new("hola".to_owned())),
+            ChatCall::SendUnsent(key(1), row(0)),
             ChatCall::Chats(None, 0)
         ]),
         "{:?}",
@@ -846,6 +852,49 @@ fn an_empty_or_too_long_message_asks_the_port_for_nothing() {
         "{}",
         run.html()
     );
+}
+
+#[test]
+fn a_message_that_is_too_long_says_how_many_characters_do_not_fit() {
+    let over = |count| {
+        let excess = Excess::of(&MessageText::new("a".repeat(MAX_MESSAGE_BYTES + count)));
+        let phase = ComposerPhase::TooLong(excess.expect("too long"));
+        composing(talking(), phase)
+    };
+    for (language, count, title, said) in [
+        (
+            Language::ENGLISH,
+            1,
+            "This message is too long.",
+            "The last character does not fit. Shorten the message, then send.",
+        ),
+        (
+            Language::ENGLISH,
+            37,
+            "This message is too long.",
+            "The last 37 characters do not fit. Shorten the message, then send.",
+        ),
+        (
+            Language::SPANISH,
+            1,
+            "Este mensaje es demasiado largo.",
+            "El último carácter no cabe. Acorta el mensaje y envíalo.",
+        ),
+        (
+            Language::SPANISH,
+            37,
+            "Este mensaje es demasiado largo.",
+            "Los últimos 37 caracteres no caben. Acorta el mensaje y envíalo.",
+        ),
+    ] {
+        let html = drawn_in(over(count), language);
+        assert!(html.contains(title), "{html}");
+        assert!(html.contains(said), "{said}: {html}");
+    }
+    // The control: a refusal of the account library has no number, and its words.
+    let refused = StoreFault::Refused(SendFault::TooLong);
+    let html = Run::at(composing(talking(), ComposerPhase::NotStored(refused))).html();
+    assert!(html.contains("Shorten it, then send."), "{html}");
 }
 
 #[test]
@@ -1076,7 +1125,7 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
     assert!(html.contains(NO_MESSAGE_YET), "{html}");
     let refused = composing(
         chatting(by_username(1, "Ada"), read(Vec::new())),
-        ComposerPhase::Refused(SendFault::Refused),
+        ComposerPhase::NotStored(StoreFault::Refused(SendFault::Refused)),
     );
     let html = Run::at(refused).html();
     assert!(
@@ -1239,7 +1288,11 @@ fn a_message_this_device_could_not_store_says_so() {
 #[test]
 fn every_refusal_of_a_send_shows_its_own_words() {
     for &fault in SEND_FAULTS {
-        let html = Run::at(composing(talking(), ComposerPhase::Refused(fault))).html();
+        let html = Run::at(composing(
+            talking(),
+            ComposerPhase::NotStored(StoreFault::Refused(fault)),
+        ))
+        .html();
         let notice = chat_strings::send_fault(fault);
         assert!(
             html.contains(&crate::test_probes::escaped(&say(notice.text))),
@@ -1527,7 +1580,11 @@ fn a_message_as_the_view_draws_it_prints_no_text() {
     let planted = pending_row(0, "pending secret", None);
     let shell = Shell::new();
     let stored = shell.drawn(&chat);
-    let printed = format!("{:?}", shown_of(&stored, &utc(), &local, &[planted], &chat));
+    let none = LeftUnsent::default();
+    let printed = format!(
+        "{:?}",
+        shown_of(&stored, &utc(), &local, &none, &[planted], &chat)
+    );
     assert!(!printed.contains("secret"), "{printed}");
 }
 
@@ -1537,7 +1594,8 @@ fn a_refused_own_message_never_takes_sent_from_a_stored_one_after_it() {
     let chat = read(vec![line(1, Direction::Sent, "b", NOV_12_0905)]);
     let refused = pending_row(0, "a", Some(SendFault::Unreachable));
     let shell = Shell::new();
-    let shown = shown_of(&shell.drawn(&chat), &utc(), &[], &[refused], &chat);
+    let none = LeftUnsent::default();
+    let shown = shown_of(&shell.drawn(&chat), &utc(), &[], &none, &[refused], &chat);
     let lines: Vec<(Option<Mark>, bool)> = shown
         .iter()
         .map(|one| (one.mark, one.pending.is_some()))
@@ -1759,7 +1817,8 @@ fn each_message_takes_the_offset_of_its_own_instant() {
         change_ms: NOV_12_0905 + 3_600_000,
     };
     let shell = Shell::new();
-    let shown = shown_of(&shell.drawn(&chat), &source, &[], &[], &chat);
+    let none = LeftUnsent::default();
+    let shown = shown_of(&shell.drawn(&chat), &source, &[], &none, &[], &chat);
     let seen: Vec<(String, UtcOffset)> = shown
         .iter()
         .map(|one| {

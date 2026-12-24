@@ -20,8 +20,8 @@ pub struct OwnNode {
     /// Nodes page, or the person saved it there. Until then it is the node the
     /// runtime reports.
     saved: Option<NodeAddress>,
-    /// The saved node another node answers for.
-    replaced: Option<Replaced>,
+    /// The saved node another node answers for. In a box: there seldom is one.
+    replaced: Option<Box<Replaced>>,
 }
 
 /// A saved node whose address another node answers at.
@@ -49,6 +49,14 @@ impl OwnNode {
         self.replaced
             .as_ref()
             .map(|replaced| replaced.name_and_port.as_str())
+    }
+
+    /// Whether `node` can be the saved node: it has the id of the saved one, or
+    /// the shell does not know which one is saved.
+    pub(super) fn may_be(&self, node: &NodeAddress) -> bool {
+        self.saved
+            .as_ref()
+            .is_none_or(|saved| saved.same_node(node))
     }
 
     /// The node `node` answered and proved its saved id.
@@ -108,10 +116,10 @@ pub(super) fn reported(
     match answer {
         NodeAnswer::Itself => next.own_node.answered(&node),
         NodeAnswer::Another => {
-            next.own_node.replaced = Some(Replaced {
+            next.own_node.replaced = Some(Box::new(Replaced {
                 node,
                 name_and_port,
-            });
+            }));
         }
     }
     Ok((next, ShellEffect::None))

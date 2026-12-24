@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use crate::port::account_at::AccountAt;
 use crate::port::chat::Findable;
 use crate::port::deletion::RemainsFault;
 use crate::port::devices::DeviceFingerprintText;
@@ -31,6 +32,7 @@ use crate::port::notices::{
     OwnChanges, ThisDevice,
 };
 use crate::port::pasted_seed::PastedCopy;
+use crate::port::username::NameRefused;
 use crate::secret::SecretText;
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
@@ -206,6 +208,8 @@ pub(crate) struct Script {
     pub(crate) node: Option<NodeRefusal>,
     /// The refusal of `save_node`, or `None` to save the node.
     pub(crate) node_save: Option<NodeRefusal>,
+    /// The answer of `account_at`; none while the node is still asked.
+    pub(crate) account_at: Option<AccountAt>,
     /// The nodes the settings file lists; a removal that is made takes one off.
     pub(crate) listed: Option<Vec<SavedNode>>,
     /// The answer of `remove_node`.
@@ -279,6 +283,7 @@ impl Script {
             start: ProfileStart::Fresh,
             node: None,
             node_save: None,
+            account_at: Some(AccountAt::Held),
             listed: None,
             node_removal: Ok(()),
             offer: Ok(Tier::PasswordOnly),
@@ -339,6 +344,8 @@ pub(crate) enum Call {
     ReachNodeKeeping(String, String),
     /// `save_node` with the stored address of the node.
     SaveNode(String),
+    /// `account_at` with the node address.
+    AccountAt(String),
     /// `remove_node` with the stored address of the node and the one of the
     /// account.
     RemoveNode(String, String),
@@ -564,6 +571,11 @@ impl NoticesBackend for ScriptedBackend {
 }
 
 impl FirstRunBackend for ScriptedBackend {
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt> {
+        self.record(Call::AccountAt(node.address().text().to_owned()));
+        self.once(|script| script.account_at)
+    }
+
     fn profile_start(&self) -> PortFuture<ProfileStart> {
         self.record(Call::ProfileStart);
         let first = self.script.borrow_mut().first_starts.pop_front();
@@ -644,9 +656,9 @@ impl FirstRunBackend for ScriptedBackend {
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NamesFault>> {
+    ) -> PortFuture<Result<(), NameRefused<NamesFault>>> {
         self.record(Call::PublishUsername(name.text().to_owned(), findable));
-        self.answer(|script| script.username)
+        self.answer(|script| script.username.map_err(NameRefused::from))
     }
 
     fn close_session(&self) -> PortFuture<()> {

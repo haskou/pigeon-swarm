@@ -102,6 +102,7 @@ fn every_fault_of_the_open_has_its_notice() {
         StartFault::NotOpen,
         StartFault::Unreachable,
         StartFault::Refused,
+        StartFault::RegistrationClosed,
         StartFault::DeviceRemoved,
         StartFault::Closed,
         StartFault::Unclassified,
@@ -111,6 +112,12 @@ fn every_fault_of_the_open_has_its_notice() {
         assert_ne!(title, "");
         assert!(!title.ends_with('.'), "{title}");
         assert!(text.ends_with('.'), "{text}");
+        if fault == StartFault::RegistrationClosed {
+            // Another node can help as well, so the text names both ways.
+            assert_eq!(notice, crate::model::account_at::CLOSED);
+            assert!(can_retry(fault));
+            continue;
+        }
         // A notice offers a new try only where one can help.
         assert_eq!(
             text.contains("try again") || text == "Try again.",

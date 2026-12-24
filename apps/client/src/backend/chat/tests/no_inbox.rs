@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::{LocalSet, spawn_local};
 
 use super::library;
-use crate::backend::chat::account::recording::account;
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::begin;
 use crate::backend::chat::reopen::{Place, press};
@@ -33,7 +33,7 @@ const NODE: &str =
     "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// Every fault of an open, with what a send and an accept say after it.
-const ROWS: [(StartFault, SendFault, AcceptFault); 6] = [
+const ROWS: [(StartFault, SendFault, AcceptFault); 7] = [
     (
         StartFault::Unreachable,
         SendFault::Unreachable,
@@ -41,6 +41,11 @@ const ROWS: [(StartFault, SendFault, AcceptFault); 6] = [
     ),
     (
         StartFault::Refused,
+        SendFault::Refused,
+        AcceptFault::Refused,
+    ),
+    (
+        StartFault::RegistrationClosed,
         SendFault::Refused,
         AcceptFault::Refused,
     ),
@@ -70,7 +75,7 @@ impl Rig {
     fn holding(handle: &Handle, node: Option<&str>) -> Self {
         let (events, events_in) = mpsc::unbounded_channel();
         let shared = Shared::new(events, library());
-        let mut session = ChatSession::new(handle.clone(), node.map(str::to_owned), account(9));
+        let mut session = ChatSession::new(handle.clone(), node.map(str::to_owned), own(9));
         session.accounts.hold(key(1), account(1));
         session.requests.insert(key(2), account(2));
         shared.borrow_mut().session = Some(session);
@@ -95,7 +100,9 @@ impl Rig {
 
     /// What a send to the contact and an accept of the request say.
     async fn say(&self) -> (Option<SendFault>, Option<AcceptFault>) {
-        let sent = self.port.send(key(1), MessageText::new("hi".to_owned()));
+        let sent = self
+            .port
+            .send_again(key(1), MessageText::new("hi".to_owned()));
         let accepted = self.port.accept_request(RequestKey {
             account: key(2),
             first_seen_ms: 0,

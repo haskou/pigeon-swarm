@@ -10,26 +10,32 @@ use std::time::Duration;
 
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{
-    AccountId, HandleError, IdentityPqPublicKey, IdentityPublicKey, InboxOutcome, NetworkId,
-    NetworkNodes, NodeRoles, RecheckSettings,
+    AccountId, HandleError, HistoryRowId, IdentityPqPublicKey, IdentityPublicKey, InboxOutcome,
+    NetworkId, NetworkNodes, NodeRoles, OutgoingText, RecheckSettings,
 };
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::Account;
+use crate::backend::account_at::{ANSWER_LIMIT, NodeSays};
 use crate::backend::chat::calls::Contact;
 use crate::backend::chat::own_node::NotItself;
+use crate::backend::chat::reserved::{Own, Reserved};
 use crate::backend::chat::retry::{Outbox, Page, Resent};
 use crate::backend::chat::session::{LastRenewal, key_of};
 use crate::backend::chat::space::History;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::{AccountKey, ListFault, Trust};
 use crate::port::devices::RemovalWait;
+use crate::port::first_run::{NodeRefusal, SavedNode};
 use crate::port::space::{Fullness, KeepNewest};
 use crate::port::username::{OwnName, UsernameWrite};
 
 /// The inbox the double opens.
 pub(in crate::backend::chat) const INBOX: u8 = 7;
+
+/// The row of every text the double stores.
+pub(in crate::backend::chat) const STORED: HistoryRowId = HistoryRowId::from_bytes([3; 16]);
 
 /// One call of the lifecycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +59,9 @@ pub(in crate::backend::chat) enum Call {
     },
     /// The delivery of `inbox` was confirmed.
     ConfirmDelivered(u8),
+    /// A text to this contact was given to be written to the profile, in the place
+    /// of that one.
+    StoreUnsent(AccountKey, Option<HistoryRowId>),
     /// A page of the contacts with something to send was read.
     ToSend,
     /// The inbox was read once.
@@ -130,12 +139,25 @@ struct State {
     owner: Mutex<()>,
     /// A read after the last scripted one ends with nothing after its window.
     quiet: Cell<bool>,
+    /// No text that is given to be stored has an answer.
+    store_silent: Cell<bool>,
+    /// The error of the next text that is given to be stored, once.
+    next_store: RefCell<Option<HandleError>>,
     /// Runs in the middle of the next resend.
     during_resend: RefCell<Option<Box<dyn FnOnce()>>>,
     /// The trust in every contact; none is one that was never compared.
     trust: Cell<Option<Trust>>,
     /// The account of the next read of how full the history is, and its answer.
     history: RefCell<Option<(AccountId, Result<Fullness, HandleError>)>>,
+    /// The node the account keeps, or that its record cannot be read.
+    kept: RefCell<Option<Result<SavedNode, NodeRefusal>>>,
+    /// How long the read of that record waits.
+    kept_after: Cell<Duration>,
+    /// What each node says about the account, by its address, after how long. A
+    /// node with no answer here is silent for the longest wait.
+    words: RefCell<BTreeMap<String, (NodeSays, Duration)>>,
+    /// Which nodes were asked about the account, and when.
+    asked_account: RefCell<Vec<(String, Instant)>>,
 }
 
 /// The recording double. Clones share what it saw.
@@ -240,6 +262,16 @@ impl Recording {
         *self.0.next_publish.borrow_mut() = Some(error);
     }
 
+    /// From now on a text that is given to be stored has no answer.
+    pub(in crate::backend::chat) fn never_answer_a_store(&self) {
+        self.0.store_silent.set(true);
+    }
+
+    /// The next text that is given to be stored fails with `error`.
+    pub(in crate::backend::chat) fn fail_next_store(&self, error: HandleError) {
+        *self.0.next_store.borrow_mut() = Some(error);
+    }
+
     /// The library lists `accounts` as the contacts with something to send.
     pub(in crate::backend::chat) fn has_to_send(&self, accounts: &[AccountId]) {
         *self.0.to_send.borrow_mut() = accounts.to_vec();
@@ -309,6 +341,38 @@ impl Recording {
         answer: Result<Fullness, HandleError>,
     ) {
         *self.0.history.borrow_mut() = Some((own, answer));
+    }
+
+    /// From now on the account keeps `node`.
+    pub(in crate::backend::chat) fn keeps(&self, node: SavedNode) {
+        *self.0.kept.borrow_mut() = Some(Ok(node));
+    }
+
+    /// From now on the record of the kept node cannot be read.
+    pub(in crate::backend::chat) fn keeps_an_unreadable_node(&self) {
+        *self.0.kept.borrow_mut() = Some(Err(NodeRefusal::Malformed));
+    }
+
+    /// From now on the read of the kept node takes `wait`.
+    pub(in crate::backend::chat) fn kept_node_after(&self, wait: Duration) {
+        self.0.kept_after.set(wait);
+    }
+
+    /// From now on the node at `address` answers `says` after `wait` when it is
+    /// asked about the account.
+    pub(in crate::backend::chat) fn node_says(
+        &self,
+        address: &str,
+        says: NodeSays,
+        wait: Duration,
+    ) {
+        let answer = (says, wait);
+        self.0.words.borrow_mut().insert(address.to_owned(), answer);
+    }
+
+    /// Which nodes were asked about the account, in order, and when.
+    pub(in crate::backend::chat) fn asked_account(&self) -> Vec<(String, Instant)> {
+        self.0.asked_account.borrow().clone()
     }
 
     /// `step` runs in the middle of the next resend.
@@ -437,6 +501,24 @@ impl Account for Recording {
         async move { away.map_or(Ok(()), Err) }
     }
 
+    fn kept_node(&self) -> impl Future<Output = Result<Option<SavedNode>, NodeRefusal>> {
+        let kept = self.0.kept.borrow().clone().transpose();
+        let wait = self.0.kept_after.get();
+        async move {
+            tokio::time::sleep(wait).await;
+            kept
+        }
+    }
+
+    async fn says_of_account(&self, node: &str, _own: AccountKey) -> NodeSays {
+        let asked = (node.to_owned(), Instant::now());
+        self.0.asked_account.borrow_mut().push(asked);
+        let answer = self.0.words.borrow().get(node).copied();
+        let (says, wait) = answer.unwrap_or((NodeSays::NoAnswer, ANSWER_LIMIT));
+        tokio::time::sleep(wait).await;
+        says
+    }
+
     fn publish_inbox(
         &self,
         _network: &NetworkId,
@@ -482,6 +564,27 @@ impl Account for Recording {
     fn confirm_delivered(&self, inbox: u8) -> impl Future<Output = Result<(), HandleError>> {
         self.record(Call::ConfirmDelivered(inbox));
         async { Ok(()) }
+    }
+
+    /// It takes no turn of the thread of the library: the profile is written also
+    /// while a call waits for a node.
+    fn store_unsent(
+        &self,
+        account: &AccountId,
+        _network: &NetworkId,
+        _text: OutgoingText,
+        replaces: Option<HistoryRowId>,
+    ) -> impl Future<Output = Result<HistoryRowId, HandleError>> + 'static + use<> {
+        self.record(Call::StoreUnsent(key_of(account), replaces));
+        let silent = self.0.store_silent.get();
+        let failure = self.0.next_store.borrow_mut().take();
+        async move {
+            tokio::task::yield_now().await;
+            if silent {
+                std::future::pending::<()>().await;
+            }
+            failure.map_or(Ok(STORED), Err)
+        }
     }
 
     async fn close(&self) -> Result<(), HandleError> {
@@ -566,6 +669,15 @@ impl History for Recording {
     async fn retention(&self) -> Result<Option<KeepNewest>, HandleError> {
         tokio::task::yield_now().await;
         Ok(None)
+    }
+}
+
+/// [`account`] as the own account of a session, with the reserved names of the
+/// client.
+pub(in crate::backend::chat) fn own(byte: u8) -> Own {
+    Own {
+        id: account(byte),
+        reserved: Reserved::standard().expect("the list of the library is valid"),
     }
 }
 

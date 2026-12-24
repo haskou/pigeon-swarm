@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat runtime's life on the open account: the re-check of
 //! the own device list, the rotation rounds, the change and the renewal of the
-//! username, the inbox, the receive loop and the close.
+//! username, the inbox, the receive loop, the text of a message that the person
+//! sends, and the close.
 //!
 //! [`Account`] is the one door of these calls. The library handle serves it in
 //! the app; a recording double serves it in the tests of the open, the loop, the
@@ -11,15 +12,19 @@ use std::future::Future;
 use std::time::Duration;
 
 use pigeon_sdk::{
-    Handle, HandleError, InboxOutcome, NetworkId, NetworkNodes, NodeRoles, ReceiverId,
-    RecheckSettings,
+    AccountId, Handle, HandleError, HistoryRowId, InboxOutcome, NetworkId, NetworkNodes, NodeRoles,
+    OutgoingText, ReceiverId, RecheckSettings,
 };
 
 use super::own_node::{self, NotItself};
 use super::session::LastRenewal;
 use super::username::{self, Renewal, renew_if_due};
+use crate::backend::account_at::NodeSays;
 use crate::backend::mapping::removal_wait;
+use crate::backend::sdk_first_run::node::kept;
+use crate::port::chat::AccountKey;
 use crate::port::devices::RemovalWait;
+use crate::port::first_run::{NodeRefusal, SavedNode};
 use crate::port::username::{OwnName, UsernameWrite};
 
 /// The calls the runtime makes on its account from the open to the quit.
@@ -72,6 +77,13 @@ pub(super) trait Account: Clone + 'static {
     /// runs beside its one thread.
     fn node_answers(&self, node: &str) -> impl Future<Output = Result<(), NotItself>>;
 
+    /// The node the account keeps, from its encrypted profile. No node is asked.
+    fn kept_node(&self) -> impl Future<Output = Result<Option<SavedNode>, NodeRefusal>>;
+
+    /// What the node `node` says about the account `own`. This is no call of the
+    /// library's one thread: it runs beside it.
+    fn says_of_account(&self, node: &str, own: AccountKey) -> impl Future<Output = NodeSays>;
+
     /// Opens the inbox of `network`.
     fn publish_inbox(
         &self,
@@ -92,6 +104,17 @@ pub(super) trait Account: Clone + 'static {
         &self,
         inbox: Self::Inbox,
     ) -> impl Future<Output = Result<(), HandleError>>;
+
+    /// Writes `text`, which the person sends to `account` in `network`, to the
+    /// profile, in the place of the text `replaces`. The request is made by this
+    /// call and not by the first poll, and it waits for no call that asks a node.
+    fn store_unsent(
+        &self,
+        account: &AccountId,
+        network: &NetworkId,
+        text: OutgoingText,
+        replaces: Option<HistoryRowId>,
+    ) -> impl Future<Output = Result<HistoryRowId, HandleError>> + 'static + use<Self>;
 
     /// Closes the account: its key is wiped and the lock of the profile is
     /// free once the future is ready.
@@ -158,6 +181,14 @@ impl Account for Handle {
         own_node::ask(node)
     }
 
+    async fn kept_node(&self) -> Result<Option<SavedNode>, NodeRefusal> {
+        kept(self.stored_node().await)
+    }
+
+    fn says_of_account(&self, node: &str, own: AccountKey) -> impl Future<Output = NodeSays> {
+        crate::backend::account_at::ask(node, own)
+    }
+
     fn publish_inbox(
         &self,
         network: &NetworkId,
@@ -180,6 +211,17 @@ impl Account for Handle {
         inbox: ReceiverId,
     ) -> impl Future<Output = Result<(), HandleError>> {
         Self::confirm_delivered(self, inbox)
+    }
+
+    fn store_unsent(
+        &self,
+        account: &AccountId,
+        network: &NetworkId,
+        text: OutgoingText,
+        replaces: Option<HistoryRowId>,
+    ) -> impl Future<Output = Result<HistoryRowId, HandleError>> + 'static + use<> {
+        let stored = Self::store_unsent(self, account, network, text, replaces);
+        async move { stored.await.map(|text| text.history_row()) }
     }
 
     fn close(&self) -> impl Future<Output = Result<(), HandleError>> {

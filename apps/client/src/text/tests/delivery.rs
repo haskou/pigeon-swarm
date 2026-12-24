@@ -4,7 +4,8 @@
 
 use std::rc::Rc;
 
-use crate::model::shell::strings::chat::{Loudness, delivery_words, short_words};
+use crate::model::shell::Beside;
+use crate::model::shell::strings::chat::{Loudness, delivery_words, second_line, short_words};
 use crate::port::chat::{Delivery, Rest};
 use crate::text::catalogue::Catalogue;
 use crate::text::shell::chat;
@@ -91,6 +92,66 @@ fn a_waiting_message_the_app_does_not_send_again_never_says_that_it_does() {
             assert!(line.contains(says), "{line}");
         }
     }
+}
+
+#[test]
+fn the_line_of_an_answer_that_did_not_come_blames_nobody() {
+    // What nobody knows, or nobody may be told: the number of messages, whether the
+    // contact is there, and what it did with the request.
+    let never = [
+        ["five", "offline", "ignored", "blocked", "deleted", "read"].as_slice(),
+        [
+            "cinco",
+            "sin conexión",
+            "ignorado",
+            "bloqueado",
+            "eliminado",
+            "leído",
+        ]
+        .as_slice(),
+    ];
+    let said = [
+        [
+            "Until this person answers you, only a few messages can go out. The others wait.",
+            "The same text is in a message below.",
+        ],
+        [
+            "Hasta que esta persona te responda, solo pueden salir unos pocos mensajes. Los demás \
+             esperan.",
+            "El mismo texto está en un mensaje más abajo.",
+        ],
+    ];
+    for ((texts, never), said) in both().iter().zip(never).zip(said) {
+        for (beside, said) in [Beside::UntilAnswer, Beside::SameTextBelow]
+            .into_iter()
+            .zip(said)
+        {
+            let words = delivery_words(Delivery::Waiting, true, false);
+            let line = second_line(Delivery::Waiting, words, beside, false).expect("a line");
+            let line = texts.plain(line).to_string();
+            assert_eq!(line, said);
+            let line = line.to_lowercase();
+            assert!(!tells_of_devices(&line), "{line}");
+            for word in never {
+                assert!(!line.contains(word), "{word}: {line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_message_nobody_confirmed_may_arrive_twice_only_where_it_can_be_sent_again() {
+    let line = |state, again| {
+        let words = delivery_words(state, true, false);
+        second_line(state, words, Beside::Nothing, again)
+    };
+    assert_eq!(line(Delivery::NoAnswer, true), Some(chat::PARTLY_LOST_MORE));
+    assert_eq!(line(Delivery::NoAnswer, false), None);
+    // The line stays quiet, and no other state takes the words from its button.
+    let words = delivery_words(Delivery::NoAnswer, true, false);
+    assert_eq!(words.loudness, Loudness::Quiet);
+    let failed = Delivery::NotDelivered(None);
+    assert_eq!(line(failed, true), line(failed, false));
 }
 
 #[test]

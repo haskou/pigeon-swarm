@@ -153,6 +153,9 @@ pub(super) fn number_loaded(
     account: AccountKey,
     answer: Result<SafetyNumber, NumberFault>,
 ) -> Step {
+    if let Some(step) = super::add::number_loaded(shell, op, account, &answer) {
+        return Ok(step);
+    }
     let Main::Contact(details) = &shell.main else {
         return super::requests::number_loaded(shell, op, account, answer);
     };

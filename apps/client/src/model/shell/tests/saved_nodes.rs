@@ -3,7 +3,7 @@
 //! question before a removal, and what its answer does to the page.
 
 use super::conversation::listed;
-use super::nodes::{op_of, saved};
+use super::nodes::{op_of, saved, used};
 use super::{moved, refused, user};
 use crate::model::shell::{
     NodeEntryState, NodePlace, NodeQuestion, NodesNews, Page, PortAnswer, Refusal, RemovalPress,
@@ -251,7 +251,7 @@ fn after_a_switch_the_node_that_was_left_is_a_row_that_can_be_removed() {
             answer: Ok(new.clone()),
         }),
     );
-    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let save = used(&mut shell, UserEvent::NodeUsePressed);
     let now = SavedNode::new(
         new.address().clone(),
         new.name_and_port().to_owned(),

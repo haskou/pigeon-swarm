@@ -12,10 +12,10 @@ use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::doubles::{Call, Script};
 use crate::port::first_run::ProfileStart;
 use crate::screens::first_run::handlers::Control;
-use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{catalogue, escaped};
 use crate::text::common::words as common;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::first_run::{
     existing, new_folder, no_key, notice, restore_folder, unlock, welcome,
 };

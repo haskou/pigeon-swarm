@@ -105,6 +105,10 @@ pub mod guide {
         NEW_TEXT = "notices-help-new-text";
         HOW_TITLE = "notices-help-how-title";
         HOW_TEXT = "notices-help-how-text";
+        HOW_PATH = "notices-help-how-path";
+        HOW_NEW = "notices-help-how-new";
+        HOW_WRONG = "notices-help-how-wrong";
+        HOW_AGAIN = "notices-help-how-again";
         OLD_TITLE = "notices-help-old-title";
         OLD_TEXT = "notices-help-old-text";
         LOSE_TITLE = "notices-help-lose-title";

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::model::shell::delivery::drawn_of;
 use crate::model::shell::{
-    Chats, Column, Contacts, Conversation, Drawn, Mark, MessageKey, Names, Refusal,
+    Chats, Column, Contacts, Conversation, Drawn, LeftUnsent, Mark, MessageKey, Names, Refusal,
 };
 use crate::port::chat::{
     AccountKey, ChatPage, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault,
@@ -266,7 +266,8 @@ impl Removed {
     #[must_use]
     pub fn column(&self) -> Column {
         let known = self.listed && !self.has_a_fault();
-        let mut column = Column::of(&self.chats, &self.contacts, known, &self.names);
+        let unsent = self.chats.unsent.iter().map(|row| row.account).collect();
+        let mut column = Column::of(&self.chats, &self.contacts, known, &unsent, &self.names);
         for row in &mut column.rows {
             if let Some(last) = &mut row.last {
                 last.delivery = last.delivery.map(never_sent);
@@ -288,7 +289,8 @@ impl Removed {
         {
             return Pane::Chat(chat, row);
         }
-        if !self.contacts.rows.is_empty() || !self.chats.rows.is_empty() {
+        let lists = [&self.contacts.rows, &self.chats.unsent];
+        if !self.chats.rows.is_empty() || lists.iter().any(|rows| !rows.is_empty()) {
             return Pane::Pick;
         }
         let whole = self.contacts.unreadable == 0 && self.column().has_no_chat();
@@ -296,20 +298,36 @@ impl Removed {
     }
 
     /// The stored messages of the open chat, oldest first, each own one with
-    /// where it is. Nothing is sent from here: none was sent again, and none
-    /// waits.
+    /// where it is. Nothing is sent from here: none waits, and none offers a second
+    /// send. One whose text stands below says so, as before the removal.
     #[must_use]
     pub fn drawn(&self) -> Vec<Drawn<'_>> {
         let Some(chat) = &self.chat else {
             return Vec::new();
         };
-        let mut drawn = drawn_of(chat.lines.values().collect(), |_| false);
+        let lines = chat.lines.values().collect();
+        let below = chat.left_unsent().map(|unsent| &unsent.text);
+        let mut drawn = drawn_of(lines, below, false, |_| true);
         for one in &mut drawn {
             if let Some(Mark::Under(state)) = one.mark {
                 one.mark = Some(Mark::Under(never_sent(state)));
             }
         }
         drawn
+    }
+
+    /// The messages of the open chat that were not sent. Nothing sends them from
+    /// here, and nothing deletes one.
+    #[must_use]
+    pub fn left_unsent(&self) -> LeftUnsent<'_> {
+        LeftUnsent {
+            texts: self
+                .chat
+                .iter()
+                .flat_map(Conversation::left_unsent)
+                .collect(),
+            ..LeftUnsent::default()
+        }
     }
 
     /// The row of `account`: of its chat, else of the contacts.
@@ -319,6 +337,7 @@ impl Removed {
             .iter()
             .map(|row| &row.contact)
             .chain(&self.contacts.rows)
+            .chain(&self.chats.unsent)
             .find(|row| row.account == account)
     }
 
@@ -361,10 +380,14 @@ impl Removed {
             }
             RemovedEvent::MoreTextPressed(message) => {
                 let mut chat = self.chat.clone().ok_or(Refusal::Unexpected)?;
-                let MessageKey::Stored(row) = message else {
-                    return Err(Refusal::Unexpected);
+                let text = match message {
+                    MessageKey::Stored(row) => chat.line(row).map(|line| &line.text),
+                    MessageKey::Unsent(row) => chat.unsent_text(row),
+                    MessageKey::Session(_) | MessageKey::Pending(_) | MessageKey::Request(_) => {
+                        None
+                    }
                 };
-                let text = chat.line(row).ok_or(Refusal::Unexpected)?.text.clone();
+                let text = text.ok_or(Refusal::Unexpected)?.clone();
                 chat.cuts.more(message, text.as_text())?;
                 Ok((self.with_chat(chat), RemovedEffect::None))
             }

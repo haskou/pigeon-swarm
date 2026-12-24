@@ -3,7 +3,7 @@
 //! often, and what says nothing.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, port, refused, user};
+use super::{enter, moved, port, refused, user};
 use crate::model::shell::{Op, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{ChatEvent, Delivery, Direction, HistorySlice, MessageText, NotSavedWhy};
 use crate::port::doubles::chat::{at, key, line, row, sent_at, slice, told};
@@ -152,7 +152,7 @@ fn an_older_page_says_nothing() {
 #[test]
 fn an_own_message_and_its_delivery_say_nothing() {
     let mut shell = open();
-    moved(
+    enter(
         &mut shell,
         user(UserEvent::SendSubmitted {
             to: key(1),
@@ -164,8 +164,6 @@ fn an_own_message_and_its_delivery_say_nothing() {
         &mut shell,
         port(PortAnswer::Sent {
             to: key(1),
-            text: MessageText::new("hola".to_owned()),
-            origin: crate::model::shell::Origin::Typed,
             ticket,
             answer: Ok(sent_at(8, "hola")),
         }),

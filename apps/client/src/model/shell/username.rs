@@ -17,8 +17,8 @@
 use super::{EditState, KeepPage, Op, Page, Refusal, Shell, ShellEffect, Step, profile};
 use crate::port::chat::Findable;
 use crate::port::username::{
-    HeldNow, KeptStep, NodeFault, OwnName, Standing, TypedName, UsernameFault, UsernameWrite,
-    Written,
+    HeldNow, KeptStep, NameRefused, NodeFault, OwnName, Standing, TypedName, UsernameFault,
+    UsernameWrite, Written,
 };
 
 /// What the page knows of the own username.
@@ -71,6 +71,9 @@ pub enum Ended {
 pub enum Stopped {
     /// It refused a part of it.
     Node(NodeFault),
+    /// It refused a step that an earlier change left behind, which goes first
+    /// and is about another name than the one of the form.
+    Earlier(NodeFault),
     /// It does not allow the published name now, and did not take it back
     /// either: people may still find it.
     NotTakenBack,
@@ -86,13 +89,21 @@ pub enum Stopped {
 impl Stopped {
     /// Whether the dialog of this refusal offers `way`. The same change is sent
     /// again at once only when that can help: a full name stays full, and an
-    /// account with no room gets it only after weeks.
+    /// account with no room gets it only after weeks. A way that treats the name
+    /// of the form as the refused one is offered only when it is.
     #[must_use]
     pub const fn offers(&self, way: WayOn) -> bool {
         match way {
             WayOn::Again => matches!(
                 self,
                 Self::Node(
+                    NodeFault::NewerHeld
+                        | NodeFault::TimeRefused
+                        | NodeFault::NotAdmitted
+                        | NodeFault::NotAccepted
+                        | NodeFault::NodeLimit
+                        | NodeFault::NetworkFull
+                ) | Self::Earlier(
                     NodeFault::NewerHeld
                         | NodeFault::TimeRefused
                         | NodeFault::NotAdmitted
@@ -514,7 +525,9 @@ pub(super) fn way_on(shell: &Shell, way: WayOn) -> Step {
         )),
         WayOn::TakeBack => match why {
             Stopped::Halfway { old, .. } => Ok(send(shell, old.clone())),
-            Stopped::Node(_) | Stopped::NotTakenBack => Err(Refusal::Unexpected),
+            Stopped::Node(_) | Stopped::Earlier(_) | Stopped::NotTakenBack => {
+                Err(Refusal::Unexpected)
+            }
         },
     }
 }
@@ -564,8 +577,8 @@ pub(super) fn written(shell: &Shell, op: Op, answer: Written) -> Step {
     }
     next.username.edit = if !next.username.open {
         NameEdit::EMPTY
-    } else if let Err(fault) = outcome {
-        after_fault(fault, *change, form, before.as_ref(), &held)
+    } else if let Err(refused) = outcome {
+        after_fault(refused, *change, form, before.as_ref(), &held)
     } else if let HeldNow::Read(now) = &held {
         ended(*change, form, before.as_ref(), now.as_ref()).map_or(NameEdit::EMPTY, NameEdit::Ended)
     } else {
@@ -614,23 +627,35 @@ fn not_taken_back(before: &OwnName, now: &HeldNow) -> bool {
     }
 }
 
-/// The form or the dialog after the change stopped with `fault`. `before` is
+/// Whether the name `named`, which a node refused, is the one of `form`. The
+/// account library says which typed texts name the username it holds, `now`; of
+/// any other username only the same text is known to name it.
+fn is_the_name_of(form: &NameForm, named: &str, now: &HeldNow) -> bool {
+    match now {
+        HeldNow::Read(Some(now)) if now.name == named => now.is_named_by(&form.typed),
+        HeldNow::Read(_) | HeldNow::NotRead => form.typed.text() == named,
+    }
+}
+
+/// The form or the dialog after the change was `refused`. `before` is
 /// what was held before it and `now` what is held after it.
 ///
 /// The library sends a change that an earlier call left behind first, so an
 /// answer that comes then can be about that one, and it never says that this
-/// change stopped halfway. The library then holds the name whose publication
-/// was refused; where the fault is not one of those, or what is held was not
-/// read, the answer names the name of before. A name that is published
-/// after another one was withdrawn is a rename for the library, but it takes no
-/// name away: its answer is told as the one of a publication.
+/// change stopped halfway. A refused step comes with its name. A rename that
+/// stopped has none: the library then holds the name whose publication was
+/// refused, and where what is held was not read, the answer names the name of
+/// before. A name that is published after another one was withdrawn is a rename
+/// for the library, but it takes no name away: its answer is told as the one of a
+/// publication.
 fn after_fault(
-    fault: UsernameFault,
+    refused: NameRefused<UsernameFault>,
     change: Change,
     form: &NameForm,
     before: Option<&OwnName>,
     now: &HeldNow,
 ) -> NameEdit {
+    let NameRefused { fault, name } = refused;
     let (UsernameFault::Node(refusal) | UsernameFault::RenameStopped(refusal)) = fault else {
         return NameEdit::Typing {
             form: Some(form.clone()),
@@ -641,14 +666,13 @@ fn after_fault(
     if let Some(old) = before.filter(|old| refused_name && not_taken_back(old, now)) {
         return NameEdit::Refused {
             form: form.clone(),
-            named: old.name.clone(),
+            named: name.map_or_else(|| old.name.clone(), |name| name.text().to_owned()),
             why: Stopped::NotTakenBack,
         };
     }
     let earlier = before.filter(|before| before.kept.is_some());
-    let halfway = matches!(fault, UsernameFault::RenameStopped(_))
-        && change == Change::Rename
-        && earlier.is_none();
+    let rename_stopped = matches!(fault, UsernameFault::RenameStopped(_));
+    let halfway = rename_stopped && change == Change::Rename && earlier.is_none();
     let why = before
         .filter(|_| halfway)
         .map_or(Stopped::Node(refusal), |old| Stopped::Halfway {
@@ -659,13 +683,20 @@ fn after_fault(
             take_back: matches!(now, HeldNow::Read(Some(now))
                 if now.name == old.name || now.rename_allowed),
         });
-    let of_a_publication = refused_name || matches!(fault, UsernameFault::RenameStopped(_));
-    let named = match now {
-        HeldNow::Read(Some(now)) if of_a_publication => now.name.clone(),
-        HeldNow::Read(_) | HeldNow::NotRead => earlier.map_or_else(
-            || form.typed.text().to_owned(),
-            |earlier| earlier.name.clone(),
-        ),
+    let named = match (name, now) {
+        (Some(name), _) => name.text().to_owned(),
+        (None, HeldNow::Read(Some(now))) if rename_stopped => now.name.clone(),
+        (None, HeldNow::Read(_) | HeldNow::NotRead) => {
+            earlier.filter(|_| rename_stopped).map_or_else(
+                || form.typed.text().to_owned(),
+                |earlier| earlier.name.clone(),
+            )
+        }
+    };
+    let why = if why == Stopped::Node(refusal) && !is_the_name_of(form, &named, now) {
+        Stopped::Earlier(refusal)
+    } else {
+        why
     };
     NameEdit::Refused {
         form: form.clone(),

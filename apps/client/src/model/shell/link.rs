@@ -29,6 +29,7 @@ impl Link {
             | Self::OpenFailed(
                 StartFault::NotOpen
                 | StartFault::Refused
+                | StartFault::RegistrationClosed
                 | StartFault::DeviceRemoved
                 | StartFault::Closed
                 | StartFault::Unclassified,
@@ -42,7 +43,10 @@ impl Link {
 #[must_use]
 pub const fn can_retry(fault: StartFault) -> bool {
     match fault {
-        StartFault::Unreachable | StartFault::Refused | StartFault::Unclassified => true,
+        StartFault::Unreachable
+        | StartFault::Refused
+        | StartFault::RegistrationClosed
+        | StartFault::Unclassified => true,
         StartFault::NotOpen | StartFault::DeviceRemoved | StartFault::Closed => false,
     }
 }
@@ -74,7 +78,9 @@ pub(super) fn started(shell: &Shell, answer: Result<StartReport, StartFault>) ->
             next.link = Link::Open(LinkState::Connected);
             next.me = Some(report.me);
             // The report holds no message requests.
-            requests::due_after(next.with_report(Ok(report.contacts), report.chats))
+            requests::due_after(
+                next.with_report(Ok(report.contacts), report.chats.map(|page| *page)),
+            )
         }
         Err(StartFault::DeviceRemoved) => lock::removed(shell),
         Err(fault) => {

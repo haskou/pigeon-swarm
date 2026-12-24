@@ -19,6 +19,12 @@
 //! the trust, so an add that failed there can have stored the contact. Then that
 //! one contact is read before anything is said.
 //!
+//! An add that the library refuses because the keys of the account changed can go
+//! on after its number was compared. The library says which account it holds for
+//! the bytes of the card or of the entry; that account is kept until the add flow
+//! moves on, and its number is asked for in [`super::trust`]. When the library
+//! names none there is nothing to compare here.
+//!
 //! The card is dropped with the add: the library keeps the nodes of it that
 //! answered, and makes the target of the confirm and of the fetch from the
 //! stored contact, however it was added. When a card changed the nodes of a
@@ -29,20 +35,23 @@ use std::rc::Rc;
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
-use pigeon_sdk::{ContactCard, Handle, HandleError, LocalContactName, NodeRoles, lowercase_hex};
+use pigeon_sdk::{
+    AccountId, ContactCard, Handle, HandleError, LocalContactName, NodeRoles, lowercase_hex,
+};
 
 use super::super::connector;
 use super::account::Account;
 use super::alike;
 use super::calls::{
     Confirm, base, confirm_held, confirm_senders, fetch_once, fetch_profile, name_of, names_of,
-    record_confirm, roles_of,
+    record_confirm, reserved, roles_of,
 };
-use super::list::{Listed, is_contact, stored_facts, stored_line, stored_username};
+use super::list::{Listed, held_account, is_contact, stored_facts, stored_line, stored_username};
 use super::mapping::{
     add_card_fault, add_fault, card_fault, find_fault, may_be_kept, nodes_changed, paste_fault,
     trust_read,
 };
+use super::reserved::Reserved;
 use super::session::{ChatSession, SharedState, key_of, number_of};
 use super::thread::Answer;
 use crate::port::chat::{
@@ -103,6 +112,7 @@ pub(super) async fn search(
     shared: &SharedState,
     typed: &SearchText,
 ) -> Result<Vec<Found>, FindFault> {
+    leave(shared);
     let (handle, node) = base(shared).ok_or(FindFault::Closed)?;
     let network = connector::public_network().ok_or(FindFault::Unclassified)?;
     let roles = roles_of(&node).ok_or(FindFault::Unclassified)?;
@@ -114,7 +124,11 @@ pub(super) async fn search(
         Asked::Name(name) => handle.search_usernames(&network, &roles, name).await,
     }
     .map_err(|error| find_fault(&error))?;
-    let found: Vec<Found> = entries.iter().map(found_of).collect();
+    let reserved = reserved(shared).ok_or(FindFault::Closed)?;
+    let found: Vec<Found> = entries
+        .iter()
+        .map(|entry| found_of(entry, &reserved))
+        .collect();
     let numbers = entries.iter().map(AccountHandle::account_number);
     let named = found.iter().zip(numbers);
     alike::found_are(
@@ -128,10 +142,10 @@ pub(super) async fn search(
 }
 
 /// The line of a search for `entry`.
-fn found_of(entry: &AccountHandle) -> Found {
+fn found_of(entry: &AccountHandle, reserved: &Reserved) -> Found {
     Found {
         account: AccountKey::new(entry.account_id),
-        username: ContactName::chosen(entry.name.as_str().to_owned()),
+        username: reserved.chosen(entry.name.as_str(), &entry.account_number()),
         number: AccountNumber::new(entry.account_number().to_display_text()),
     }
 }
@@ -149,6 +163,7 @@ pub(super) fn read_card(
     shared: &SharedState,
     pasted: &PastedCard,
 ) -> Result<CardFound, PasteFault> {
+    leave(shared);
     let card = card_of_text(pasted.as_text())?;
     let account = *card.account_bytes();
     let number = AccountNumber::new(card.account_number().to_display_text());
@@ -161,12 +176,30 @@ pub(super) fn read_card(
     })
 }
 
+/// The port call `leave_add`, and the start of every search, read of a card and
+/// add: the account of a refused add is kept no longer.
+pub(super) fn leave<A: Account>(shared: &SharedState<A>) {
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.refused_add = None;
+    }
+}
+
 /// Who an add takes: what the person chose, as the account library gave it.
 enum Source {
     /// An account of the last search, with the roles of the own node.
     Found(AccountHandle, NodeRoles),
     /// The card read last.
     Card(ContactCard),
+}
+
+impl Source {
+    /// The bytes of the account that the card or the entry gives.
+    const fn claim(&self) -> &[u8; 32] {
+        match self {
+            Self::Found(entry, _) => &entry.account_id,
+            Self::Card(card) => card.account_bytes(),
+        }
+    }
 }
 
 /// One add of the account `key`, with the calls of the library it makes.
@@ -184,6 +217,7 @@ fn add_of(
     key: AccountKey,
     pick: impl FnOnce(&ChatSession, NodeRoles) -> Option<Source>,
 ) -> Result<OneAdd, AddFault> {
+    leave(shared);
     let state = shared.borrow();
     let session = state.session.as_ref().ok_or(AddFault::Closed)?;
     let roles = session
@@ -338,11 +372,31 @@ struct StoredContact {
     nodes_changed: NodesChange,
 }
 
-impl AddCalls for OneAdd {
-    type Stored = StoredContact;
+/// The account to compare after an add of `key` was refused for changed keys:
+/// `held`, what the library says of the bytes of the card or of the entry. An
+/// error, no account and another account than the one asked for are all none.
+fn to_compare<E>(key: AccountKey, held: Result<Option<AccountId>, E>) -> Option<AccountId> {
+    held.ok().flatten().filter(|account| key_of(account) == key)
+}
 
-    /// The account the library proved must be the one asked for.
-    async fn store(&self) -> Result<StoredContact, AddFailed> {
+impl OneAdd {
+    /// Why this add was refused for changed keys: the number can be compared here
+    /// when the library names the account, which the session keeps for that.
+    async fn refused_for_keys(&self) -> AddFault {
+        let held = held_account(&self.handle, self.source.claim()).await;
+        let mut state = self.shared.borrow_mut();
+        let Some(session) = state.session.as_mut() else {
+            return AddFault::Closed;
+        };
+        session.refused_add = to_compare(self.key, held);
+        match session.refused_add {
+            Some(_) => AddFault::KeysToCompare,
+            None => AddFault::KeysChanged,
+        }
+    }
+
+    /// The add at the library. The account it proved must be the one asked for.
+    async fn add(&self) -> Result<StoredContact, AddFailed> {
         let (added, nodes_changed) = match &self.source {
             Source::Found(entry, roles) => {
                 let added = self.handle.add_contact_from_entry(entry, roles).await;
@@ -374,13 +428,29 @@ impl AddCalls for OneAdd {
             nodes_changed,
         })
     }
+}
+
+impl AddCalls for OneAdd {
+    type Stored = StoredContact;
+
+    async fn store(&self) -> Result<StoredContact, AddFailed> {
+        match self.add().await {
+            Err(AddFailed::NotStored(AddFault::KeysChanged)) => {
+                Err(AddFailed::NotStored(self.refused_for_keys().await))
+            }
+            done => done,
+        }
+    }
 
     async fn read(&self, stored: &StoredContact) -> Result<Added, AddFault> {
+        let reserved = reserved(&self.shared).ok_or(AddFault::Unclassified)?;
         let username = match &self.source {
-            Source::Found(entry, _) => Some(ContactName::chosen(entry.name.as_str().to_owned())),
+            Source::Found(entry, _) => {
+                Some(reserved.chosen(entry.name.as_str(), &entry.account_number()))
+            }
             Source::Card(_) => None,
         };
-        finish(&self.handle, self.key, stored, username).await
+        finish(&self.handle, &reserved, self.key, stored, username).await
     }
 
     async fn look(&self) -> Listed<ContactLine> {
@@ -409,6 +479,7 @@ impl AddCalls for OneAdd {
 /// changed of the nodes of the contact.
 async fn finish(
     handle: &Handle,
+    reserved: &Reserved,
     key: AccountKey,
     stored: &StoredContact,
     username: Option<ContactName>,
@@ -426,9 +497,12 @@ async fn finish(
     // add the stored one is read.
     let added_by = async || match &username {
         Some(username) => Some(username.clone()),
-        None => stored_username(handle, &account).await.ok().flatten(),
+        None => stored_username(handle, reserved, &account)
+            .await
+            .ok()
+            .flatten(),
     };
-    let known = name_of(handle, &account, added_by).await;
+    let known = name_of(handle, reserved, &account, added_by).await;
     // A contact held already may carry a name of the user's own: the card
     // shows the name the list shows.
     let local = handle.contact_local_name(&account).await.ok().flatten();

@@ -27,10 +27,11 @@ use crate::port::doubles::{
     reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, IdOrigin, LeftBehind, Leftover, LowerTierChoice, MemorySize, NamesFault, NodeId,
+    CreateFault, IdOrigin, LeftBehind, LowerTierChoice, MemorySize, NamesFault, NodeId,
     NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, RestoreFault, Tier,
     Unsendable,
 };
+use crate::port::username::{NameRefused, NodeFault, TypedName, UsernameFault};
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
     Region, assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
@@ -1716,7 +1717,7 @@ const PUBLISH_ACTIONS: [&str; 7] = [
 /// The close button of an account that is not finished, in the look `kind`.
 fn close_button(kind: &str) -> String {
     format!(
-        "<button type=\"submit\" class=\"button {kind}\" form=\"finishing-close\" aria-disabled=\"true\" aria-describedby=\"marker-finishing-close\">Close Pigeon Swarm</button>"
+        "<button type=\"submit\" class=\"button {kind}\" form=\"finishing-close\">Close Pigeon Swarm</button>"
     )
 }
 
@@ -1771,7 +1772,7 @@ fn an_account_the_node_did_not_confirm_names_the_node_and_offers_two_ways_to_sen
             ])
         );
         assert!(!html.contains("<input"), "{fault:?}: {html}");
-        assert_marker(&html, strings::finishing::CLOSE_APP);
+        assert_eq!(marked_parts(&html), BTreeSet::new(), "{fault:?}");
     }
 }
 
@@ -1941,7 +1942,7 @@ fn an_account_that_was_never_signed_says_so_and_offers_a_new_account_in_its_plac
     }
     assert_offers_no_way_to_send(&html);
     assert!(html.contains(&close_button("ghost")), "{html}");
-    assert_marker(&html, strings::finishing::CLOSE_APP);
+    assert_eq!(marked_parts(&html), BTreeSet::new());
     assert!(
         html.contains(&action(
             "primary",
@@ -1955,7 +1956,7 @@ fn an_account_that_was_never_signed_says_so_and_offers_a_new_account_in_its_plac
         forms_of(&[Control::FinishingClose, Control::FinishingNewAccount])
     );
     assert!(!html.contains("role=\"dialog\""), "{html}");
-    // The way on stands before the control that does nothing yet.
+    // The way on stands before the control that ends the app.
     let place = |control: Control| html.find(&format!("form=\"{}\"", control.form()));
     let new_account = place(Control::FinishingNewAccount);
     assert!(new_account.is_some(), "{html}");
@@ -2069,13 +2070,13 @@ fn assert_offers_no_way_to_send(html: &str) {
 }
 
 /// Checks that the page offers no way to send the account, and one control:
-/// the close, which is not built yet.
+/// the close, with no marker.
 #[track_caller]
 fn assert_only_the_close(html: &str) {
     assert_offers_no_way_to_send(html);
     assert!(html.contains(&close_button("neutral")), "{html}");
     assert_eq!(forms(html), forms_of(&[Control::FinishingClose]));
-    assert_marker(html, strings::finishing::CLOSE_APP);
+    assert_eq!(marked_parts(html), BTreeSet::new());
 }
 
 /// What no screen of an account its node did not confirm may say: nobody knows
@@ -2281,6 +2282,30 @@ fn names_asks_how_people_see_the_person() {
 }
 
 #[test]
+fn a_full_name_is_told_as_the_name_that_the_node_refused() {
+    let page = |name: Option<&str>| {
+        let fault = NameRefused {
+            fault: NamesFault::Username(UsernameFault::Node(NodeFault::KeyFull)),
+            name: name.map(|name| TypedName::new(name.to_owned())),
+        };
+        let stage = Stage::Names(Names {
+            phase: NamesPhase::Editing {
+                fault: Some(fault),
+                last: Some(entry("Ada", "ada", Findable::ByName)),
+            },
+            published_name: None,
+        });
+        draw(stage, opened(Tier::Unrecognised))
+    };
+    // A name typed before was kept and went first; the field keeps the last one.
+    let html = page(Some("bea"));
+    assert!(html.contains("bea</bdi>"), "{html}");
+    assert!(!html.contains("ada</bdi>"), "{html}");
+    assert!(html.contains("value=\"ada\""), "{html}");
+    assert!(page(None).contains("ada</bdi>"));
+}
+
+#[test]
 fn names_places_each_fault_where_it_belongs() {
     use strings::names::Placed;
     for fault in NAMES_FAULTS {
@@ -2327,7 +2352,7 @@ fn names_places_each_fault_where_it_belongs() {
                 );
                 assert!(!html.contains("class=\"field error\""), "{html}");
             }
-            // The name in it is the one that was typed.
+            // The library named no other one: the name in it is the one typed.
             Placed::Named(notice) => {
                 let Line::Plain(title) = notice.title else {
                     panic!("no title of a refusal has a name: {fault:?}");
@@ -2427,8 +2452,8 @@ fn the_names_say_once_that_they_are_being_saved_and_the_region_is_there_before()
             [(Region::Doing, region)] => region.to_owned(),
             ref others => panic!("{others:?} in {html}"),
         };
-        let editing = |fault| NamesPhase::Editing {
-            fault,
+        let editing = |fault: Option<NamesFault>| NamesPhase::Editing {
+            fault: fault.map(Into::into),
             last: Some(typed()),
         };
         assert_eq!(region(&page(editing(None))), "");
@@ -2947,7 +2972,10 @@ fn every_marker_of_a_state_names_its_part() {
             Stage::Node(step)
                 if matches!(
                     step.form.phase,
-                    NodePhase::Reached(_) | NodePhase::Saving(_)
+                    NodePhase::Reached(_)
+                        | NodePhase::Asking(_)
+                        | NodePhase::Deciding(..)
+                        | NodePhase::Saving(_)
                 ) =>
             {
                 BTreeSet::new()
@@ -2959,15 +2987,6 @@ fn every_marker_of_a_state_names_its_part() {
             {
                 BTreeSet::new()
             }
-            Stage::Finishing(
-                Finishing::NotConfirmed { form: None, .. }
-                | Finishing::Unsendable { .. }
-                | Finishing::NeverSigned
-                | Finishing::AskingToRemove { .. }
-                | Finishing::NotAllRemoved(
-                    Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead,
-                ),
-            ) => parts_of(&[strings::finishing::CLOSE_APP]),
             Stage::Names(_) => parts_of(&[strings::FULL_USERNAME]),
             Stage::Welcome(_)
             | Stage::Protect(_)

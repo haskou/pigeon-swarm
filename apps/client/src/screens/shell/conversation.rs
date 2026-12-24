@@ -15,8 +15,10 @@
 //!   half-typed text and text typed for one contact is never in the field of
 //!   another. Its submit names the contact it was drawn for. It takes the next
 //!   message while a send runs.
-//! - An own message shows at once on Enter, after the history, marked as
-//!   sending; a refused one stays there with why, and "Try again".
+//! - An own message shows after the history, marked as sending, once its text is
+//!   stored on this device; until then the text stays in the field. A refused one
+//!   stays there with why, "Try again" and "Delete message", and one of an
+//!   earlier run that was not sent stands there in the same way.
 //! - A message the client cannot draw at once is cut, with the box of the
 //!   client under it ([`MessageBody`]).
 //! - The messages stand in a box that starts at its end ([`ChatStream`]), with
@@ -32,11 +34,14 @@ use std::time::{Duration, SystemTime};
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
+use super::contact_devices::{
+    DeviceNote, DeviceViews, DevicesUnread, Row, UNREAD_KEY, in_order, line_key,
+};
 use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
 use super::handlers::{FieldForm, ShellControl, more_form};
 use super::history::{FullNotice, UnsavedNotice};
 use super::news::{NewLine, WayBack};
-use super::parts::{MarkLine, SpokenMark, TrustChip};
+use super::parts::{MarkLine, NotOfficialChip, SpokenMark, TrustChip};
 use super::requests::DoneLine;
 use super::stream::ChatStream;
 use super::{Desk, Fixed};
@@ -45,21 +50,24 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::end_mark::{EmptyMark, EndMark};
 use crate::components::hold::{Added, AddedSize};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{NoteKind, NoteLine, NoticeBox};
+use crate::components::note::{Note, NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, readers_of, send_fault};
+use crate::model::shell::official::is_marked;
+use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, readers_of, store_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
+use crate::model::shell::strings::unreadable;
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
-    Composer, ComposerPhase, Conversation, Drawn, EndPlace, FreshWords, Full, Gate, Growth,
-    LocalLine, Mark, MessageKey, PausedPlace, Pending, SendTicket, ShortNumber,
+    Beside, Composer, ComposerPhase, Conversation, Drawn, EndPlace, FreshWords, Full, Gate, Growth,
+    LeftUnsent, LocalLine, Mark, MessageKey, PausedPlace, Pending, SendTicket, ShortNumber,
 };
 use crate::port::chat::{
     AccountKey, AddedBy, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault,
     Trust,
 };
+use crate::text::arguments::Counted;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::name as name_text;
@@ -98,13 +106,16 @@ pub struct Shown {
     pub text: MessageText,
     /// What is said of it, for an own message.
     pub mark: Option<Mark>,
-    /// For an own message sent from this window and not stored yet: where
-    /// its send is.
+    /// For an own message that is not in the history: where its send is.
     pub pending: Option<PendingMark>,
+    /// For an own message that was not sent and can be deleted: its deletion.
+    pub delete: Option<UnsentDelete>,
     /// It offers no "Try again" of its own now.
     pub retrying: bool,
     /// Its place among the paused messages of the chat.
     pub paused: PausedPlace,
+    /// What else is said under it, for its place in the chat.
+    pub beside: Beside,
 }
 
 /// Where the send of a pending own message is.
@@ -114,11 +125,24 @@ pub enum PendingMark {
     Sending,
     /// It was refused, for this reason; its ticket sends it again.
     Failed(SendFault, SendTicket),
+    /// None runs: the message is of an earlier run and was not sent. It has this
+    /// place among them, and this key sends it.
+    Left(u64, RowKey),
+}
+
+/// The deletion of a message that was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsentDelete {
+    /// The message.
+    pub row: RowKey,
+    /// The last one did not work: the message is still there.
+    pub failed: bool,
 }
 
 /// The conversation `chat` with the contact `row`. `me` is the own name and
 /// `own` the own colour, once the own account is known; `shown` are its
-/// messages, oldest first, each with its delivery line; `composer` is the
+/// messages, oldest first, each with its delivery line, and `devices` the lines
+/// about the devices of the contact between them; `composer` is the
 /// composer the shell keeps for the contact; `added_by` says how the contact
 /// was added; `awaiting` says that no message of the contact is on this device
 /// yet; `app_retries` says that the app sends the messages that wait again by
@@ -138,6 +162,7 @@ pub fn ConversationView(
     me: UserText,
     #[props(default)] own: Option<UserColour>,
     shown: Vec<Shown>,
+    #[props(default)] devices: DeviceViews,
     composer: Composer,
     #[props(default)] unsaved: Option<Full>,
     #[props(default)] emptied: bool,
@@ -155,7 +180,8 @@ pub fn ConversationView(
     let colour = UserColour::of(row.account.bytes());
     let retry = gate == Gate::Open;
     let readers = readers_of(added_by).filter(|_| !chat.keys_marked(row.trust));
-    let empty = shown.is_empty() && chat.is_known();
+    let unreadable_count = chat.unsent.unreadable;
+    let empty = shown.is_empty() && unreadable_count == 0 && chat.is_known();
     let older = chat.older();
     let desk = use_context::<Desk>();
     let onmore = use_callback(move |message| desk.press(ShellControl::MoreText(message)));
@@ -195,7 +221,8 @@ pub fn ConversationView(
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
                 }
-                Messages { shown, me, own, name, colour, retry, app_retries, onmore }
+                Messages { shown, devices, me, own, name, colour, retry, app_retries, onmore }
+                UnreadableUnsent { count: unreadable_count }
                 for place in chat.end_place() {
                     EndOfChat { key: "{place.at.value()}-{place.press}-{place.release}", place }
                 }
@@ -212,6 +239,17 @@ pub fn ConversationView(
                 }
             }
             ComposerArea { chat, composer, row, gate, awaiting, shared, emptied: emptied && empty }
+        }
+    }
+}
+
+/// The line that says how many messages of the chat were not sent and cannot be
+/// read on this device; none when there is none.
+#[component]
+pub fn UnreadableUnsent(count: usize) -> Element {
+    rsx! {
+        if count > 0 {
+            p { class: "chat-empty", role: "note", "{texts().words(text::UNSENT_UNREADABLE, &unreadable(count))}" }
         }
     }
 }
@@ -252,19 +290,24 @@ pub fn ChatHead(row: ContactLine, mark: Option<ShortNumber>, children: Element) 
                 }
             }
             TrustChip { trust: row.trust }
+            if is_marked(Some(row.trust), &row.name) {
+                NotOfficialChip {}
+            }
             {children}
         }
     }
 }
 
 /// The messages `shown`, oldest first, between the person `me` of the colour
-/// `own` and the contact `name` of the colour `colour`. `retry` says whether an
+/// `own` and the contact `name` of the colour `colour`, with the lines `devices`
+/// about the devices of the contact between them. `retry` says whether an
 /// own message that failed may offer "Try again", `app_retries` whether the app
 /// sends the ones that wait again by itself, and `sends` whether this device
 /// can ever send one again. `onmore` takes the press on "Show more of it".
 #[component]
 pub fn Messages(
     shown: Vec<Shown>,
+    #[props(default)] devices: DeviceViews,
     me: UserText,
     #[props(default)] own: Option<UserColour>,
     name: UserText,
@@ -278,8 +321,10 @@ pub fn Messages(
     let places: Vec<Option<RunPlace>> = (0..shown.len())
         .map(|rank| run_place(&shown, rank))
         .collect();
-    rsx! {
-        for (one, place) in shown.into_iter().zip(places) {
+    let entries: Vec<(Shown, Option<RunPlace>)> = shown.into_iter().zip(places).collect();
+    let rows = in_order(entries, devices, |(one, _)| one);
+    let rows = rows.into_iter().map(|row| match row {
+        Row::Message((one, place)) => rsx! {
             Message {
                 key: "{message_key(one.key)}",
                 day: one
@@ -295,7 +340,16 @@ pub fn Messages(
                 sends,
                 onmore,
             }
-        }
+        },
+        Row::Line(view) => rsx! {
+            DeviceNote { key: "{line_key(&view)}", view }
+        },
+        Row::Unread => rsx! {
+            DevicesUnread { key: "{UNREAD_KEY}" }
+        },
+    });
+    rsx! {
+        {rows}
     }
 }
 
@@ -333,6 +387,7 @@ fn message_key(key: MessageKey) -> String {
         MessageKey::Stored(row) => format!("stored-{:?}", row.bytes()),
         MessageKey::Session(number) => format!("session-{number}"),
         MessageKey::Pending(ticket) => format!("pending-{}", ticket.value()),
+        MessageKey::Unsent(row) => format!("unsent-{:?}", row.bytes()),
         MessageKey::Request(place) => format!("request-{place}"),
     }
 }
@@ -376,8 +431,10 @@ fn IntroCard(
 
 /// The messages of a chat as the view draws them: `stored`, the messages of
 /// the history, oldest first, then `local`, the messages of the contact this
-/// session could not store, then `pending`, the own messages sent from this
-/// window and not answered yet, in the order they were sent. The clock and the
+/// session could not store, then `unsent`, the own messages of an earlier run that
+/// were not sent, then `pending`, the own messages sent from this window and not
+/// stored yet, both in the order they were sent. A message that was not sent has
+/// no time: the one of its press is older than messages over it. The clock and the
 /// day of each stored message are in the local time that `offsets` gives for
 /// its instant. `chat` says how much of each is drawn, and what was added while
 /// the view is held.
@@ -385,6 +442,7 @@ pub fn shown_of(
     stored: &[Drawn<'_>],
     offsets: &dyn LocalOffset,
     local: &[LocalLine],
+    unsent: &LeftUnsent<'_>,
     pending: &[Pending],
     chat: &Conversation,
 ) -> Vec<Shown> {
@@ -421,8 +479,10 @@ pub fn shown_of(
                 text: line.text.clone(),
                 mark: drawn.mark,
                 pending: None,
+                delete: None,
                 retrying: drawn.retrying,
                 paused: drawn.paused,
+                beside: drawn.beside,
             }
         })
         .collect();
@@ -440,22 +500,42 @@ pub fn shown_of(
         text: MessageText::new(String::new()),
         mark: None,
         pending: None,
+        delete: None,
         retrying: false,
         paused: PausedPlace::Other,
+        beside: Beside::Nothing,
     };
     shown.extend(local.iter().map(|local| Shown {
         text: local.text.clone(),
         ..of_message(MessageKey::Session(local.number))
     }));
-    shown.extend(pending.iter().map(|row| Shown {
+    let delete = |row| UnsentDelete {
+        row,
+        failed: unsent.not_deleted.contains(&row),
+    };
+    shown.extend((0..).zip(&unsent.texts).map(|(place, one)| Shown {
         direction: Direction::Sent,
-        text: row.text.clone(),
-        pending: Some(match row.failed {
-            Some(fault) => PendingMark::Failed(fault, row.ticket),
-            None => PendingMark::Sending,
-        }),
+        text: one.text.clone(),
+        pending: Some(PendingMark::Left(place, one.row)),
+        delete: Some(delete(one.row)),
         retrying: unplaced,
-        ..of_message(MessageKey::Pending(row.ticket))
+        ..of_message(MessageKey::Unsent(one.row))
+    }));
+    shown.extend(pending.iter().map(|row| {
+        Shown {
+            direction: Direction::Sent,
+            text: row.text.clone(),
+            delete: row
+                .unsent()
+                .filter(|_| row.failed.is_some_and(SendFault::nothing_went_out))
+                .map(delete),
+            pending: Some(match row.failed {
+                Some(fault) => PendingMark::Failed(fault, row.ticket),
+                None => PendingMark::Sending,
+            }),
+            retrying: unplaced,
+            ..of_message(MessageKey::Pending(row.ticket))
+        }
     }));
     shown
 }
@@ -529,17 +609,17 @@ fn Message(
                     pieces: one.pieces,
                     completed: one.completed,
                     before,
-                    form: more_form(one.key, one.stored.map(|(at, _)| at)),
+                    form: more_form(one.key, more_place(&one)),
                     onmore: move |()| onmore.call(one.key),
                 }
                 if one.stored.is_none() && one.pending.is_none() {
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
                 if let Some(Mark::Under(state)) = one.mark {
-                    DeliveryLine { state, app_retries, newest_paused: one.paused == PausedPlace::Newest, retry: again, sends }
+                    DeliveryLine { state, app_retries, newest_paused: one.paused == PausedPlace::Newest, beside: one.beside, retry: again, sends }
                 }
                 if let Some(mark) = one.pending {
-                    PendingLine { mark, retry: retry && !one.retrying }
+                    PendingLine { mark, retry: retry && !one.retrying, delete: one.delete, sends }
                 }
             }
         }
@@ -549,6 +629,16 @@ fn Message(
         for place in place.filter(|place| place.last) {
             AddedSize { added: place.run }
         }
+    }
+}
+
+/// The place of `one` that the form of "Show more of it" is named by, when its key
+/// must not be.
+const fn more_place(one: &Shown) -> Option<u64> {
+    match (one.stored, one.pending) {
+        (Some((at, _)), _) => Some(at.value()),
+        (None, Some(PendingMark::Left(place, _))) => Some(place),
+        (None, _) => None,
     }
 }
 
@@ -583,9 +673,10 @@ fn ComposerArea(
     shared: bool,
     emptied: bool,
 ) -> Element {
-    // After a press on the button over the end of the chat, the focus goes to
-    // the message box, or to what stands in its place.
-    let focus = chat.takes_focus();
+    // After a press on the button over the end of the chat, and on the last "Got
+    // it" of a chat, the focus goes to the message box, or to what stands in its
+    // place.
+    let focus = chat.takes_focus() || chat.contact_devices.focuses_the_message_box();
     match gate {
         Gate::Paused => rsx! {
             div { class: "composer-area",
@@ -634,13 +725,24 @@ fn ComposerArea(
                     }
                 }
                 match composer.phase {
-                    ComposerPhase::Refused(fault) => rsx! {
-                        NoticeBox { notice: send_fault(fault) }
-                    },
+                    ComposerPhase::TooLong(excess) => {
+                        let words = texts();
+                        let excess = Counted { count: excess.characters() };
+                        rsx! {
+                            Note {
+                                kind: NoteKind::Warn,
+                                title: words.plain(text::SEND_TOO_LONG_TITLE),
+                                text: words.words(text::SEND_TOO_LONG_BY, &excess),
+                            }
+                        }
+                    }
                     ComposerPhase::Full(kind) => rsx! {
                         FullNotice { kind, deletable: true }
                     },
-                    ComposerPhase::Ready => rsx! {},
+                    ComposerPhase::NotStored(fault) => rsx! {
+                        NoticeBox { notice: store_fault(fault) }
+                    },
+                    ComposerPhase::Ready | ComposerPhase::Storing(_) => rsx! {},
                 }
                 if emptied {
                     DoneLine { line: texts().plain(erase::DELETED) }
@@ -692,7 +794,8 @@ pub(super) const EMPTY_MARK: &str = "message-empty";
 /// round button with the send icon. The form is keyed on the contact and its
 /// generation, so a new one replaces it only when the contact changes or the
 /// model says so, and its submit names the contact it was drawn for. It takes
-/// the next message while a send runs. Its field is described by the name in the
+/// the next message while a send runs, and holds the text, read only, while it is
+/// being stored. Its field is described by the name in the
 /// head of the chat. `focus` gives the field the focus, and what is typed in it
 /// stays. The mark after the field says when it stops being empty and when it is
 /// empty again, and never what is typed.
@@ -718,6 +821,7 @@ fn ComposerForm(with: AccountKey, composer: Composer, focus: bool) -> Element {
                     "aria-label": placeholder.clone(),
                     "aria-describedby": CHAT_NAME_ID,
                     initial_value: composer.refill.as_ref().map(MessageText::as_text),
+                    readonly: matches!(composer.phase, ComposerPhase::Storing(_)),
                     autocomplete: "off",
                     required: true,
                     autofocus: focus,

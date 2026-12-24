@@ -10,8 +10,7 @@ use super::conversation::{ada, chatting, read};
 use super::{Run, held, say, sheet};
 use crate::components::hold::Added;
 use crate::model::shell::{
-    Conversation, LocalLine, Main, MessageKey, Origin, PortAnswer, SendTicket, Shell, ShellEvent,
-    UserEvent,
+    Conversation, LocalLine, Main, MessageKey, PortAnswer, SendTicket, Shell, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     ChatEvent, ContactLine, ContactName, Direction, HistoryPosition, Line, MAX_MESSAGE_BYTES,
@@ -59,7 +58,7 @@ fn long(pieces: usize) -> Shell {
 
 /// The form of "Show more of it" under the stored message at `place`.
 fn more_at(place: HistoryPosition) -> String {
-    more_form(MessageKey::Stored(row(place.value())), Some(place))
+    more_form(MessageKey::Stored(row(place.value())), Some(place.value()))
 }
 
 /// Presses "Show more of it" under the message at place 0.
@@ -773,8 +772,6 @@ fn an_own_message_shown_whole_takes_no_focus_again_when_its_send_is_answered() {
     assert!(lines_of(&run.html()).contains("autofocus"));
     run.apply(ShellEvent::Port(PortAnswer::Sent {
         to: key(1),
-        text: MessageText::new(tall.clone()),
-        origin: Origin::Typed,
         ticket,
         answer: Ok(sent_at(0, &tall)),
     }));
@@ -795,8 +792,6 @@ fn an_own_message_whose_text_goes_back_into_the_box_leaves_the_region_empty() {
     assert_eq!(region(&run.html()), spoken(&say(text::CUT_SPOKEN_ALL)));
     run.apply(ShellEvent::Port(PortAnswer::Sent {
         to: key(1),
-        text: MessageText::new(tall),
-        origin: Origin::Typed,
         ticket,
         answer: Err(SendFault::HistoryFull),
     }));

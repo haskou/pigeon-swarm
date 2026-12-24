@@ -8,7 +8,7 @@ import re
 
 from components import A, LOGO, todo
 from kit import F, IC, IMG, LINE, SP, T, X
-from msgreq_copy import NOTICES, SECURITY_REUSED, SEED_CHECK, SEED_CHECK_NOT_IN_APP, USERNAME
+from msgreq_copy import NOTICES, RESTORE_FOLDER, SECURITY_REUSED, SEED_CHECK, SEED_CHECK_NOT_IN_APP, USERNAME
 from screens import (DESK_H, DESK_W, SEED, SEED_CHECKS, big_avatar, btn, chip, field, foot, gate, modal, note, phone, place, qr,
                      settings_screens as networks_screen)
 
@@ -400,7 +400,8 @@ def seed_guide(lang=0):
     heading = lambda key: T(w(f"{key}-title"), "support/strong", w="fill")
     part = lambda key, *kids: F(w(f"{key}-title"), heading(key), *kids, d="v", w="fill", gap=8)
     loss = lambda key: F(w(f"{key}-title"), heading(key), body(w(f"{key}-text")), d="v", w="fill", gap=4, pad=(12, 14), r="radius/sm", fill="bg/field")
-    return [note(w("new-text"), w("new-title"), "danger"), note(w("old-text"), w("old-title"), "warn"), part("how", body(w("how-text"))),
+    line = F("Line", T(RESTORE_FOLDER["first-run-restore-folder-line-linux"][lang], "code/small", w="fill"), w="fill", pad=(12, 14), r="radius/sm", fill="bg/field", stroke="border/field")
+    return [note(w("new-text"), w("new-title"), "danger"), note(w("old-text"), w("old-title"), "warn"), part("how", body(w("how-text")), line, bullets(*[w(f"how-{point}") for point in ("path", "new", "wrong", "again")])),
             part("lose", loss("lose-contacts"), loss("lose-username"), loss("lose-history")), part("check", body(w("check-text")))]
 
 
@@ -479,7 +480,7 @@ def settings_screens():
                          "What this does not do"),
                     note("Replacing keys does not help. Only a new account with a new seed protects you. It does not stop someone who has the seed using the old one.",
                          "If someone may have seen your recovery seed", "warn"), foot(SP(), btn("Done")))
-    exposed = shell("Settings / if your seed may be exposed", "Security and recovery", T(NOTICES["notices-help-title"][0], "title", w="fill"), *seed_guide(), foot(btn("Back", "neutral"), SP()), height=1160)
+    exposed = shell("Settings / if your seed may be exposed", "Security and recovery", T(NOTICES["notices-help-title"][0], "title", w="fill"), *seed_guide(), foot(btn("Back", "neutral"), SP()), height=1500)
     networks = networks_screen()
     networks[0]["kids"][0] = nav("My networks")
     return place([devices, alert, remove, removed, gone, rotate, sure, working, changed, exposed] + networks)

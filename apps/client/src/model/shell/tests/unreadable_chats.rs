@@ -14,6 +14,7 @@ fn page(byte: u8, unreadable: usize, more: Option<u64>) -> ChatPage {
         rows: vec![row],
         unreadable,
         more: more.map(ContactsCursor::new),
+        ..ChatPage::default()
     }
 }
 

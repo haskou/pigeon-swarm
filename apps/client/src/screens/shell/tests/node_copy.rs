@@ -152,8 +152,10 @@ fn the_copy_control_is_drawn_only_beside_a_node_id() {
         drawn += here;
         other_codes += html.matches("class=\"code-box\"").count() - here;
     }
-    // The list and the question over it, and the form reached and saving.
-    assert_eq!(drawn, 8);
+    // The list and the question over it, the same while the node is asked, the
+    // list behind the question that follows, and the form reached, asked, under
+    // its three questions and saving.
+    assert_eq!(drawn, 18);
     // The account number is a code with no region under it.
     assert!(other_codes > 0);
 }

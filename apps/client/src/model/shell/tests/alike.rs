@@ -87,6 +87,24 @@ fn both_of_two_contacts_with_one_name_are_marked_and_no_other() {
 }
 
 #[test]
+fn two_contacts_with_a_reserved_name_keep_the_mark_and_the_warning() {
+    let support = |byte, imitates| ContactLine {
+        name: ContactName::of_another("Support".to_owned(), imitates),
+        ..contact(byte, "Support")
+    };
+    let read = [support(1, true), support(2, true)];
+    let both = names(&read);
+    // The answer on what a name imitates finds no name and hides none.
+    for rows in [&read, &[support(1, false), support(2, false)]] {
+        for (row, groups) in rows.iter().zip(["0101", "0202"]) {
+            assert_eq!(mark(&both, row), start(groups));
+            assert!(both.warns(Whose::Contact, row.account, &row.name));
+            assert!(both.warns(Whose::JustAdded, row.account, &row.name));
+        }
+    }
+}
+
+#[test]
 fn an_alias_like_the_name_of_another_contact_marks_both() {
     let rows = [aliased(1, "Ada", "Marta"), contact(2, "Ada")];
     let both = names(&rows);
@@ -247,6 +265,7 @@ fn a_contact_added_by_card_beside_a_name_under_an_alias_says_so() {
             added: card,
             check: Check::Idle,
         },
+        compared: false,
     });
     assert!(!shell.added_shares_a_name());
     let news = ChatEvent::NamesChanged(known(1, &rows).into());

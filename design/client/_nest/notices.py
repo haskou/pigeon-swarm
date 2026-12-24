@@ -143,7 +143,7 @@ def guide(name, lang=ENGLISH, saved=True):
     news = note(t("notices-help-saved", lang), glyph="check") if saved else None
     frame = gate(name, *[k for k in (news, heading(t("notices-help-title", lang), "danger", focus=saved), *seed_guide(lang),
                                      F("Actions", SP(), btn(t("common-continue" if saved else "common-back", lang), "primary" if saved else "neutral"), w="fill")) if k], w=CARD_W)
-    frame["h"] = 1300
+    frame["h"] = 1640
     return frame
 
 
@@ -162,8 +162,8 @@ def waiting(lang, count):
     return bar(t("notices-bar", lang, count), t("notices-bar-open", lang))
 
 
-def chat(typed=None):
-    return desktop("Window", [mac_header(), LINE(), mac_history(), mac_composer(typed=typed)], 0, mac=True, chats="all")
+def chat(typed=None, lang=ENGLISH):
+    return desktop("Window", [mac_header(), LINE(), mac_history(lang), mac_composer(typed=typed)], 0, mac=True, chats="all")
 
 
 def devices():
@@ -239,7 +239,7 @@ def reading(name, main, lang=ENGLISH, pending=0, **side):
 
 
 def read_chat(name, lang=ENGLISH, history=None, **kw):
-    return reading(name, [read_header(), LINE(), history or mac_history(), read_end(lang)], lang, **kw)
+    return reading(name, [read_header(), LINE(), history or mac_history(lang), read_end(lang)], lang, **kw)
 
 
 def never_sent(lang):
@@ -371,9 +371,9 @@ def lines(lang=ENGLISH):
                  single("DN-12 Device notices / the answer was not saved", "added", lang, news=not_saved),
                  single("DN-12b Device notices / not saved, the answers are not ready yet", "added", lang, news=not_saved, ready=False),
                  single("DN-13 Device notices / the list changed", "sibling", lang, news=note(t("notices-changed", lang)))]
-    around = [under_bar("DN-15 Device notices / bar over a chat", waiting(lang, 1), chat("Are you free on Thursday?")),
+    around = [under_bar("DN-15 Device notices / bar over a chat", waiting(lang, 1), chat("Are you free on Thursday?", lang)),
               under_bar("DN-15b Device notices / bar over the settings", waiting(lang, 3), devices()),
-              under_bar("DN-16 Device notices / bar, cannot be read", bar(t("notices-unreadable-title", lang), t("common-try-again", lang)), chat()),
+              under_bar("DN-16 Device notices / bar, cannot be read", bar(t("notices-unreadable-title", lang), t("common-try-again", lang)), chat(lang=lang)),
               unlock("DN-17 Device notices / unlock, this device was removed", lang), unlock("DN-17b Device notices / unlock, this device was removed, draft lost", lang, draft=True),
               removed("DN-18 Device notices / removed device", lang), removed("DN-18b Device notices / removed device, a notice waits", lang, pending=1),
               removed("DN-18c Device notices / removed device, the changes cannot be read", lang, unread=True),

@@ -257,6 +257,33 @@ pub enum UsernameFault {
     Unclassified,
 }
 
+/// Why a name was not published, and which one the answer is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameRefused<F> {
+    /// Why.
+    pub fault: F,
+    /// The username of the step that the node refused, as the account library
+    /// names it. It can be another one than the person typed: a step that was
+    /// kept goes first. `None` where the library names none.
+    pub name: Option<TypedName>,
+}
+
+impl<F> NameRefused<F> {
+    /// The same refusal with the fault that `told` makes of this one.
+    pub(crate) fn map<G>(self, told: impl FnOnce(F) -> G) -> NameRefused<G> {
+        NameRefused {
+            fault: told(self.fault),
+            name: self.name,
+        }
+    }
+}
+
+impl<F> From<F> for NameRefused<F> {
+    fn from(fault: F) -> Self {
+        Self { fault, name: None }
+    }
+}
+
 /// What the account library holds after a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldNow {
@@ -272,7 +299,7 @@ pub enum HeldNow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     /// Whether the change finished, or why not.
-    pub outcome: Result<(), UsernameFault>,
+    pub outcome: Result<(), NameRefused<UsernameFault>>,
     /// What is held now.
     pub held: HeldNow,
 }
@@ -280,7 +307,10 @@ pub struct Written {
 impl Written {
     /// The answer of a runtime that ended: nothing is known.
     pub const CLOSED: Self = Self {
-        outcome: Err(UsernameFault::Closed),
+        outcome: Err(NameRefused {
+            fault: UsernameFault::Closed,
+            name: None,
+        }),
         held: HeldNow::NotRead,
     };
 }

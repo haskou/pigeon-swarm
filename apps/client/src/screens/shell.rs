@@ -56,6 +56,7 @@ pub mod add_modal;
 pub mod alias_modal;
 pub mod card_column;
 pub mod compare;
+pub mod contact_devices;
 pub mod conversation;
 pub mod delete_modal;
 pub mod delivery;
@@ -337,6 +338,7 @@ pub fn ShellView(
             spawn(shell_driver::pump(applier(shell, locks), backend, nodes));
         }
     });
+    contact_devices::use_over_page(shell, locks, &backend, &nodes);
     let lock_now = use_callback({
         let backend = Rc::clone(&backend);
         let nodes = Rc::clone(&nodes);
@@ -357,9 +359,8 @@ pub fn ShellView(
         move |control: ShellControl| {
             focus.pressed(control.form());
             if let Some(language) = handlers::language_of(control) {
-                let current = texts().language();
                 let (kept, effect) =
-                    handlers::choose_language(language, current, &*languages, &mut shell.write());
+                    handlers::choose_language(language, &*languages, &mut shell.write());
                 if kept {
                     set_language(language);
                 }
@@ -455,6 +456,7 @@ pub fn ShellView(
             }
         }
     });
+    contact_devices::use_settling(shell, locks, &backend, &nodes);
 
     let state = shell.read().clone();
     password::use_password_news(state.unsure_unseen());
@@ -488,6 +490,7 @@ pub fn ShellView(
         })
         .map(UserText::new);
     let behind_dialog = state.dialog_open();
+    let lacks = state.node_lacks_account();
     // A dialog that says what it does has the status region of the page.
     let speaks = !state.dialog_speaks();
     let says = state.name_note_says();
@@ -516,7 +519,14 @@ pub fn ShellView(
                         behind_dialog,
                     }
                 }
+                if lacks {
+                    notices::NodeAccountBanner { way: !on_nodes, behind_dialog }
+                }
                 DevBuildNotice {}
+            }
+            // One form of the way to the Nodes page for every notice that has it.
+            if !on_nodes && notices::lead_to_nodes(&state) {
+                Fixed { control: ShellControl::BannerNodes }
             }
             // One form of the lock for each way to it: the user menu, the menu of
             // the settings and a dialog that waits. Outside every layer that is
@@ -563,7 +573,7 @@ pub fn ShellView(
                 // A conversation and the message requests run from edge to edge of
                 // the main pane.
                 main { class: if flush { "shell-main flush" } else { "shell-main" },
-                    notices::LinkNotice { link: state.link }
+                    notices::LinkNotice { link: state.link, lacks }
                     password::UnsureNotice { change: state.password.state.clone() }
                     notices::UnnamedNotice { messages: state.unnamed.clone(), cuts: state.cuts.clone() }
                     match (state.main.clone(), details_row) {
@@ -584,9 +594,11 @@ pub fn ShellView(
                                     &state.drawn(&chat),
                                     offsets.as_ref(),
                                     state.drawn_local(&chat),
+                                    &state.left_unsent(&chat),
                                     state.pending_of(chat.with),
                                     &chat,
                                 ),
+                                devices: contact_devices::views_of(&chat, offsets.as_ref()),
                                 me: side::name_or_you(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
@@ -628,6 +640,7 @@ pub fn ShellView(
                     add_modal::AddModal {
                         flow,
                         card: state.card.clone(),
+                        lacks,
                         own: own_for_contacts,
                         compares: state.add_compares().is_some(),
                         says,

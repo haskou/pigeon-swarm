@@ -141,6 +141,12 @@ shell-add-history-text = El historial de mensajes de este dispositivo está llen
 shell-add-unclassified-title = No se añadió el contacto.
 shell-add-keys-compare-text = La clave de esta cuenta puede haber sido robada o estar rota. Esta persona tiene una solicitud de mensaje en este dispositivo: compara primero el número allí y después vuelve a añadir a esta persona.
 shell-add-keys-text = La clave de esta cuenta puede haber sido robada o estar rota, y aquí no puedes comparar el número. Habla con esta persona fuera de Pigeon Swarm, por ejemplo en una llamada de confianza, antes de fiarte de esta cuenta.
+shell-add-keys-first-text = La clave de esta cuenta puede haber sido robada o estar rota. Habla con esta persona fuera de Pigeon Swarm, por ejemplo en una llamada de confianza, y compara el número con ella. Podrás añadirla cuando los números coincidan.
+shell-add-compare-intro = Pide a esta persona el número de seguridad que ve en su aplicación. Puede leértelo o enseñártelo en una llamada de confianza, no en un mensaje. Escríbelo aquí.
+shell-add-compare-mismatch-text = No se añadió a esta persona. Revisa cada grupo con ella y escríbelo de nuevo. Si sigue sin coincidir, no añadas esta cuenta.
+shell-add-compare-matched = Los números coinciden. Esta persona todavía no está añadida.
+shell-add-compare-changed-title = Esta cuenta cambió mientras comprobabas.
+shell-add-compare-changed-text = Compara el número una vez más.
 shell-add-address-text = El nodo de esta tarjeta está en una dirección que no es pública, así que Pigeon Swarm no se conectó a él. Pide a esta persona una tarjeta con una dirección pública.
 shell-add-your-card = Tu tarjeta de contacto
 shell-add-card-loading = Obteniendo tu tarjeta…
@@ -184,9 +190,39 @@ shell-chat-send = Enviar
 shell-chat-placeholder = Escribe un mensaje
 shell-chat-composer-off = El envío está desactivado en este chat
 shell-chat-compare-number = Comparar número
+shell-chat-device-removed =
+    { $count ->
+        [one] Se quitó un dispositivo de la cuenta de esta persona.
+       *[other] Se quitaron { $count } dispositivos de la cuenta de esta persona.
+    }
+shell-chat-device-removed-text =
+    { $count ->
+        [one] Aquí ya no se aceptan mensajes de ese dispositivo.
+       *[other] Aquí ya no se aceptan mensajes de esos dispositivos.
+    }
+shell-chat-device-removed-seen =
+    { $count ->
+        [one] Visto en este dispositivo el
+       *[other] La última retirada se vio en este dispositivo el
+    }
+shell-chat-device-added =
+    { $count ->
+        [one] Se añadió un dispositivo a la cuenta de esta persona.
+       *[other] Se añadieron { $count } dispositivos a la cuenta de esta persona.
+    }
+shell-chat-device-added-seen =
+    { $count ->
+        [one] Visto en este dispositivo el
+       *[other] La última incorporación se vio en este dispositivo el
+    }
+shell-chat-device-close = Entendido
+shell-chat-device-close-failed = No se ha guardado, así que la línea sigue aquí. Inténtalo de nuevo.
+shell-chat-device-unread = Pigeon Swarm no pudo leer los cambios en los dispositivos de la cuenta de esta persona. Puede que se haya quitado o añadido alguno.
 shell-chat-not-saved = No guardado en este dispositivo
 shell-chat-other-devices = Los mensajes que envías desde otro de tus dispositivos todavía no se muestran aquí. Tampoco los anteriores a que añadieras este dispositivo.
 shell-chat-waiting = Esperando para enviar. Pigeon Swarm sigue intentándolo mientras está abierto y desbloqueado.
+shell-chat-waiting-answer = Hasta que esta persona te responda, solo pueden salir unos pocos mensajes. Los demás esperan.
+shell-chat-same-text-below = El mismo texto está en un mensaje más abajo.
 shell-chats-waiting = Esperando para enviar
 shell-chat-paused = Este mensaje está en pausa.
 shell-chats-paused = En pausa
@@ -198,6 +234,7 @@ shell-chats-partly-lost = Puede que no llegara a todos los sitios
 shell-chats-no-answer = Sin confirmación por ahora
 shell-chats-not-known = No se sabe si llegó
 shell-chats-not-delivered = Puede que no llegara
+shell-chats-unsent = No enviado
 shell-chat-partly-waiting = No se ha enviado a todos los sitios donde esta persona usa Pigeon Swarm. La aplicación sigue intentándolo mientras está abierta y desbloqueada.
 shell-chat-partly-no-answer = Por ahora no hay confirmación de que haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.
 shell-chat-partly-lost = Puede que no haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.
@@ -222,6 +259,14 @@ shell-chat-held-note-text = Hasta que esta persona te acepte, tus mensajes llega
 shell-chat-held-private = Solo tú y la persona dueña de este nombre de usuario podéis leer lo que pasa aquí.
 shell-chat-held-empty = Saluda.
 shell-chat-send-not-sent-title = No enviado.
+shell-chat-unsent-text = Pigeon Swarm se bloqueó o se cerró antes de enviar este mensaje. Se queda en este dispositivo hasta que lo envíes o lo elimines.
+shell-chat-unsent-delete = Eliminar mensaje
+shell-chat-unsent-full-text = Envía o elimina los mensajes que no se enviaron, o espera a que salgan otros. Luego inténtalo de nuevo.
+shell-chat-unsent-unreadable =
+    { $count ->
+        [one] 1 mensaje que no se envió no se puede leer en este dispositivo
+       *[other] { $count } mensajes que no se enviaron no se pueden leer en este dispositivo
+    }
 shell-chat-send-not-sent-text = Ningún nodo aceptó tu mensaje. Inténtalo de nuevo.
 shell-chat-send-not-saved-title = No se pudo guardar el mensaje en este dispositivo.
 shell-chat-send-not-saved-text = Revisa la conversación antes de volver a enviarlo.
@@ -239,6 +284,11 @@ shell-chat-send-paused-title = El envío está en pausa.
 shell-chat-send-paused-text = Las claves de este contacto cambiaron. Compara primero el número.
 shell-chat-send-too-long-title = Este mensaje es demasiado largo.
 shell-chat-send-too-long-text = Acórtalo y envíalo.
+shell-chat-send-too-long-by =
+    { $count ->
+        [one] El último carácter no cabe. Acorta el mensaje y envíalo.
+       *[other] Los últimos { $count } caracteres no caben. Acorta el mensaje y envíalo.
+    }
 shell-chat-send-empty-title = No hay nada que enviar.
 shell-chat-send-empty-text = Escribe un mensaje y envíalo.
 shell-chat-send-busy-title = Aún no se ha enviado.
@@ -262,6 +312,7 @@ shell-trust-send-message = Enviar un mensaje
 shell-trust-chip-verified = Verificado
 shell-trust-chip-not-verified = Sin verificar
 shell-trust-chip-keys-changed = Claves cambiadas
+shell-trust-chip-not-official = No oficial
 shell-trust-verdict-verified = Verificado por ti
 shell-trust-verdict-not-verified = Aún sin verificar
 shell-trust-keys-changed-title = La clave de esta persona puede haber sido robada o estar rota
@@ -445,7 +496,7 @@ shell-nodes-others-title = Otros nodos de tu cuenta
 shell-nodes-others-none = Tu cuenta aún no está publicada en otros nodos. Usar más de un nodo, para que tu cuenta siga funcionando cuando uno caiga, llegará más adelante.
 shell-nodes-keep = Tu cuenta está en un solo nodo. Mientras ese nodo no funcione, la gente nueva no puede encontrar tu cuenta y tu semilla de recuperación no puede restaurarla. Los mensajes de este dispositivo siguen contigo.
 shell-nodes-switching-title = Cambiar de nodo hoy
-shell-nodes-switching-text = Tu cuenta todavía no se puede mover a otro nodo. Si cambias de nodo, los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo. Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de cambiar, puedes quitar el nodo anterior en esta página.
+shell-nodes-switching-text = Tu cuenta todavía no se puede mover a otro nodo. Antes de guardar un nodo, Pigeon Swarm le pregunta por tu cuenta, así que su propietario puede ver que alguien preguntó por ella y desde qué dirección de internet. Si cambias de nodo, los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. Cambiar de nodo no borra nada de este dispositivo. Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de cambiar, puedes quitar el nodo anterior en esta página.
 shell-nodes-saved-title = Guardado
 shell-nodes-saved-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. Los mensajes de tus contactos pueden seguir yendo a tu nodo anterior, que los guarda solo un tiempo limitado: vuelve a él para leerlos. No se borra nada de este dispositivo.
 shell-nodes-saved-same-text = Pigeon Swarm se conectará por este nodo la próxima vez que lo desbloquees. No se borra nada de este dispositivo.

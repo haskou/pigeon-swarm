@@ -41,7 +41,8 @@ const fn field_state(busy: bool, refused: bool) -> FieldState {
 }
 
 /// The notice over the fields that says why the last submit did not finish, when
-/// `fault` has its place there. `username` is the one that was typed.
+/// `fault` has its place there. `username` is the one that was refused, or else
+/// the one that was typed.
 #[component]
 fn FaultNote(fault: Option<Placed>, username: String) -> Element {
     let words = texts();
@@ -76,7 +77,9 @@ pub fn NamesView(state: Names) -> Element {
         NamesPhase::Editing { fault, last } => (fault, last, false),
         NamesPhase::Publishing { entry, .. } => (None, Some(entry), true),
     };
-    let fault = fault.map(notices::fault);
+    let (fault, refused) = fault.map_or((None, None), |refused| {
+        (Some(notices::fault(refused.fault)), refused.name)
+    });
     let (name_refused, username_refused) = match fault {
         Some(Placed::DisplayNameHelp(help)) => (Some(help), None),
         Some(Placed::UsernameHelp(help)) => (None, Some(help)),
@@ -96,7 +99,13 @@ pub fn NamesView(state: Names) -> Element {
                 GateTitle { text: words.plain(key::TITLE) }
                 GateText { text: words.plain(key::BODY) }
             }
-            FaultNote { fault, username: username.clone().unwrap_or_default() }
+            FaultNote {
+                fault,
+                username: refused
+                    .map(|name| name.text().to_owned())
+                    .or_else(|| username.clone())
+                    .unwrap_or_default(),
+            }
             form {
                 id: Control::NamesDone.form(),
                 class: "stack",

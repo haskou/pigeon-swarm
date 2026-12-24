@@ -3,10 +3,9 @@
 //! brings them, and which answers of the page are dropped.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, refused};
+use super::{enter, moved, refused};
 use crate::model::shell::{
-    EndPlace, Growth, MessageKey, Origin, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
-    UserEvent,
+    EndPlace, Growth, MessageKey, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{ChatEvent, Direction, HistorySlice, Line, MessageText, NotSavedWhy};
 use crate::port::doubles::chat::{at, key, line, own_line, row, sent_at, slice, told};
@@ -118,7 +117,7 @@ fn an_own_message_is_drawn_at_once_and_brings_the_ones_that_wait() {
 
 /// The person sends "hola" to the contact.
 fn sends(shell: &mut Shell) {
-    moved(
+    enter(
         shell,
         ShellEvent::User(UserEvent::SendSubmitted {
             to: key(1),
@@ -180,8 +179,6 @@ fn an_answered_send_does_not_draw_the_messages_that_wait() {
         &mut shell,
         ShellEvent::Port(PortAnswer::Sent {
             to: key(1),
-            text: MessageText::new("hola".to_owned()),
-            origin: Origin::Typed,
             ticket,
             answer: Ok(outcome),
         }),

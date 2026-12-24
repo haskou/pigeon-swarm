@@ -32,15 +32,19 @@ use crate::components::marker::Unbuilt;
 use crate::components::node_id::id_ends;
 use crate::components::note::{Note, NoteKind, NoticeBox};
 use crate::components::texts::texts;
+use crate::model::account_at::Without;
 use crate::model::first_run::NodePhase;
 use crate::model::first_run::strings::node as notices;
 use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::strings::nodes as words_of;
 use crate::model::shell::strings::{NODES_ADMIN, NODES_CLOSED, NODES_FILE};
-use crate::model::shell::{NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, UseNew};
+use crate::model::shell::{
+    NewStep, NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, UseNew,
+};
 use crate::port::first_run::{
     CONFIRM_ID_CHARACTERS, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
+use crate::screens::account_question::{ASKING_ID, AccountQuestion, AskingText};
 use crate::screens::node_copy::NodeIdBox;
 use crate::screens::reached_node::{ReachedFacts, SeenByNode};
 use crate::text::common::words as common;
@@ -239,7 +243,12 @@ fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
     let can_remove = page.can_remove();
     let switches = match page.change.as_ref().map(|form| &form.phase) {
-        Some(NodePhase::Reached(node) | NodePhase::Saving(node)) => page.switches_to(node),
+        Some(
+            NodePhase::Reached(node)
+            | NodePhase::Asking(node)
+            | NodePhase::Deciding(node, _)
+            | NodePhase::Saving(node),
+        ) => page.switches_to(node),
         Some(NodePhase::Typing { .. } | NodePhase::Checking) | None => false,
     };
     let Some(form) = page.change else {
@@ -259,11 +268,15 @@ fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
             NodePhase::Checking => rsx! {
                 TypingView { entry: form.entry, problem: None, can_remove, checking: true }
             },
-            NodePhase::Reached(node) => rsx! {
-                ReachedView { node, copy, switches, saving: false }
+            // The question over the page is drawn beside it.
+            NodePhase::Reached(node) | NodePhase::Deciding(node, _) => rsx! {
+                ReachedView { node, copy, switches, asking: false, saving: false }
+            },
+            NodePhase::Asking(node) => rsx! {
+                ReachedView { node, copy, switches, asking: true, saving: false }
             },
             NodePhase::Saving(node) => rsx! {
-                ReachedView { node, copy, switches, saving: true }
+                ReachedView { node, copy, switches, asking: false, saving: true }
             },
         }
         Fixed { control: ShellControl::NodeLeave }
@@ -281,6 +294,8 @@ fn TypingView(
 ) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
+    // The refusal says what to do about the current node.
+    let elsewhere = problem == Some(NodeRefusal::AccountElsewhere);
     // A refused save says nothing against the typed address.
     let not_saved = problem.as_ref().is_some_and(NodeRefusal::is_of_the_save);
     let state = if problem.is_some() && !not_saved {
@@ -336,7 +351,7 @@ fn TypingView(
         }
         if checking {
             NoticeBox { notice: words_of::CHECKING }
-        } else {
+        } else if !elsewhere {
             NoticeBox { notice: words_of::STAYING }
         }
     }
@@ -344,8 +359,16 @@ fn TypingView(
 
 /// The node that was reached: what the person is shown before saving it.
 /// `switches` is whether it is another node than the one the account keeps.
+/// While the node is asked for the account (`asking`) only the button that saves
+/// is off: "Back" and "Cancel" leave the page.
 #[component]
-fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, switches: bool, saving: bool) -> Element {
+fn ReachedView(
+    node: ReachedNode,
+    copy: Option<NodeCopy>,
+    switches: bool,
+    asking: bool,
+    saving: bool,
+) -> Element {
     let words = texts();
     let control = ShellControl::NodeIdCopy(NodeBox::Reached);
     rsx! {
@@ -360,17 +383,20 @@ fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, switches: bool, saving
                 copy,
                 Fixed { control }
             }
+            if asking {
+                AskingText { takes_focus: true }
+            }
             div { class: "actions",
                 ActionButton {
                     form: ShellControl::NodeLeave.form().unwrap_or_default(),
                     kind: ButtonKind::Ghost,
                     label: words.plain(key::CANCEL),
                 }
-                ActionButton {
+                Opener {
                     form: ShellControl::NodeUse.form().unwrap_or_default(),
                     kind: ButtonKind::Primary,
-                    label: words.plain(key::SAVE),
-                    busy: saving,
+                    label: words.plain(if asking { first::CHECKING_BUTTON } else { key::SAVE }),
+                    busy: asking || saving,
                 }
             }
         }
@@ -379,6 +405,26 @@ fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, switches: bool, saving
         }
         SeenByNode { node }
         Unbuilt { part: NODES_CLOSED }
+    }
+}
+
+/// The question about the node `node` that does not have the account, asked for
+/// `why`, over the form or in the place of the question about the new ID.
+#[component]
+pub fn WithoutDialog(node: ReachedNode, why: Without) -> Element {
+    let desk = use_context::<Desk>();
+    let cancel = ShellControl::NodeQuestion(QuestionPress::StopWithout);
+    rsx! {
+        AccountQuestion {
+            name: UserText::new(node.name_and_port().to_owned()),
+            why,
+            cancel: cancel.form().unwrap_or_default(),
+            on_cancel: move |()| desk.press(cancel),
+            form: FieldForm::UseWithout.form(),
+            field: FieldForm::UseWithout.field(),
+            on_use: move |event: FormEvent| desk.submit(FieldForm::UseWithout, &event),
+        }
+        Fixed { control: cancel }
     }
 }
 
@@ -402,8 +448,10 @@ pub fn QuestionDialog(
 
 /// "Use the new node?": the saved id and the id that answered, whole, and the
 /// box the person ticks when the owner told them the id changed. The safe
-/// answer, "Keep the saved ID", has the focus; Escape, the cross and the
-/// backdrop take it.
+/// answer, "Keep the saved ID", has the focus, or the notice when the node was
+/// not saved: the notice is read first then. Escape, the cross and the
+/// backdrop take it, also while the node is asked for the account: only a save
+/// that runs cannot be left.
 #[component]
 fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> Element {
     let desk = use_context::<Desk>();
@@ -411,7 +459,8 @@ fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> E
     let keep = ShellControl::NodeQuestion(QuestionPress::KeepSaved)
         .form()
         .unwrap_or_default();
-    let busy = question.saving.is_some();
+    let saving = matches!(question.step, NewStep::Saving(_));
+    let asking = matches!(question.step, NewStep::Asking(_));
     let answered = question.different.answered().clone();
     let last = UserText::new(answered.ending(CONFIRM_ID_CHARACTERS));
     rsx! {
@@ -420,20 +469,26 @@ fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> E
             backdrop: Backdrop::SeeThrough,
             dismiss: keep,
             on_escape: move |()| desk.press(ShellControl::NodeQuestion(QuestionPress::KeepSaved)),
-            step: u8::from(busy),
+            step: u8::from(saving),
             actions: rsx! {
-                LockWhile { waiting: busy }
-                ActionButton {
-                    form: keep,
-                    kind: ButtonKind::Neutral,
-                    label: words.plain(key::KEEP_SAVED),
-                    autofocus: true,
+                LockWhile { waiting: saving }
+                // The button that was pressed goes off while the node is asked, so
+                // this one is drawn again and takes the focus.
+                for drawn in [asking] {
+                    Button {
+                        key: "{drawn}",
+                        form: keep,
+                        kind: ButtonKind::Neutral,
+                        label: words.plain(key::KEEP_SAVED),
+                        autofocus: question.problem.is_none(),
+                        described: drawn.then(|| ASKING_ID.to_owned()),
+                    }
                 }
                 Button {
                     kind: ButtonKind::Danger,
                     label: words.plain(key::USE_NEW),
                     form: FieldForm::UseNew.form(),
-                    busy,
+                    busy: asking || saving,
                 }
             },
             p { "{words.plain(key::USE_NEW_TEXT)}" }
@@ -453,8 +508,13 @@ fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> E
                     required: true,
                 }
             }
+            if asking {
+                AskingText { takes_focus: false }
+            }
             if let Some(refusal) = question.problem {
-                RefusedBox { refusal, can_remove }
+                div { tabindex: "-1", autofocus: true,
+                    RefusedBox { refusal, can_remove }
+                }
             }
         }
         Fixed { control: ShellControl::NodeQuestion(QuestionPress::KeepSaved) }

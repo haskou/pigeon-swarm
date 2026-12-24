@@ -7,6 +7,7 @@
 //! of memory: numbers, never a name. A username of the user or the address of a node has a place in a message
 //! of its own ([`Line::Named`]) and the screen puts it there; the name of another person has none.
 
+use crate::model::account_at;
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
@@ -113,9 +114,12 @@ pub const fn status(link: Link) -> Key<NoArgs> {
         Link::OpenFailed(StartFault::Unreachable) => link_state(LinkState::Unreachable),
         Link::OpenFailed(StartFault::DeviceRemoved) => link_state(LinkState::DeviceRemoved),
         Link::OpenFailed(StartFault::Closed) => link_state(LinkState::Closed),
-        Link::OpenFailed(StartFault::NotOpen | StartFault::Refused | StartFault::Unclassified) => {
-            link::NOT_CONNECTED
-        }
+        Link::OpenFailed(
+            StartFault::NotOpen
+            | StartFault::Refused
+            | StartFault::RegistrationClosed
+            | StartFault::Unclassified,
+        ) => link::NOT_CONNECTED,
     }
 }
 
@@ -151,6 +155,7 @@ pub const fn start_fault(fault: StartFault) -> Notice {
         StartFault::Refused | StartFault::Unclassified => {
             Notice::danger(notice::OPEN_REFUSED_TITLE, notice::TRY_AGAIN_TEXT)
         }
+        StartFault::RegistrationClosed => account_at::CLOSED,
         StartFault::DeviceRemoved => Notice::danger(
             notice::OPEN_DEVICE_REMOVED_TITLE,
             notice::OPEN_DEVICE_REMOVED_TEXT,
@@ -159,10 +164,11 @@ pub const fn start_fault(fault: StartFault) -> Notice {
     }
 }
 
-/// The values of the lines under the chat rows for what this device cannot
-/// read: contacts ([`crate::text::shell::side::UNREADABLE`]) and chats
-/// ([`crate::text::shell::side::UNREADABLE_CHATS`]). `count` is the only value
-/// in them.
+/// The values of the lines for what this device cannot read: under the chat rows
+/// the contacts ([`crate::text::shell::side::UNREADABLE`]) and the chats
+/// ([`crate::text::shell::side::UNREADABLE_CHATS`]), and in a chat the messages that
+/// were not sent ([`crate::text::shell::chat::UNSENT_UNREADABLE`]). `count` is the
+/// only value in them.
 #[must_use]
 pub fn unreadable(count: usize) -> Counted {
     Counted {

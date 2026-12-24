@@ -111,6 +111,11 @@ get the focus, and Escape was not heard. The page script gives the focus itself:
   `inert`. The first one in a dialog (`role="dialog"`) gets the focus, else the first one in the page:
   one element, one call of `focus`, no second try and no timer. An element that asked under `inert`
   does not ask again later.
+- When no element asks, a second method, `focusAfter`, looks at the element that had the focus before
+  the batch. When that element left the page and nothing has the focus now, the element whose id
+  stands in its attribute `data-focus-after` gets the focus, unless it is under `inert`. The client
+  sets that attribute on the "Got it" buttons of a chat only, with a constant id (`focus_after` in
+  `apps/client/src/components/button.rs`).
 - A focused `input` or `textarea` that is not under `inert` keeps the focus, unless the element that
   asks is in another dialog. So no typed character goes on in another control.
 - The step makes no request, evaluates no text, adds no listener and reads no value of a field. The

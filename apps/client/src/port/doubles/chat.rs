@@ -11,6 +11,7 @@
 //! A double made by [`ChatDouble::bounded`] also keeps the messages of each
 //! chat and refuses a send once a chat is full, as the account library does.
 
+mod contact_devices;
 mod contacts;
 mod history;
 mod kept;
@@ -20,6 +21,7 @@ mod session;
 mod stored;
 mod talk;
 
+pub(crate) use contact_devices::device_line;
 pub(crate) use names::{named, names_of};
 pub(crate) use requests::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS, STRANGERS_FAULTS, TEXTS_FAULTS};
 
@@ -29,9 +31,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::port::account_at::AccountAt;
 use crate::port::chat::{
-    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText,
-    RequestTexts, RequestTrust, StrangersFault, TextsFault,
+    AcceptFault, Accepted, DeviceLine, DeviceLineId, DeviceLinesFault, NotEnded,
+    RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText, RequestTexts,
+    RequestTrust, StrangersFault, TextsFault,
 };
 use crate::port::chat::{
     AccountHex, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, CardFault, CardFound,
@@ -41,8 +45,8 @@ use crate::port::chat::{
     SafetyNumber, SearchText, StartFault, StartReport, StoredRequests, Trust, TypedNumber,
 };
 use crate::port::chat::{
-    Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, RowKey,
-    SendFault, SendOutcome, ShownFault, Told,
+    DeleteUnsentFault, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
+    MessageText, RowKey, SendFault, SendOutcome, ShownFault, StoreFault, Told,
 };
 use crate::port::deletion::DeletionFault;
 use crate::port::devices::{
@@ -378,12 +382,21 @@ pub(crate) enum Waits {
     /// `change_password`: a change that is still running, until
     /// [`ChatDouble::end_the_change`].
     Change,
+    /// `account_at`: a node that is still asked, until
+    /// [`ChatDouble::end_the_ask`].
+    Ask,
     /// `mark_shown`: a mark that waits behind another call of the account
     /// library, until [`ChatDouble::end_the_mark`].
     Shown,
     /// `delete_profile`: a deletion that is still running, until
     /// [`ChatDouble::end_the_deletion`].
     Deletion,
+    /// `send`: a text that is still being stored, until
+    /// [`ChatDouble::end_the_store`].
+    Storing,
+    /// Every send: a stored text whose send still runs, until
+    /// [`ChatDouble::end_the_send`].
+    Sent,
 }
 
 /// What a [`ChatDouble`] answers.
@@ -417,8 +430,12 @@ pub(crate) struct ChatScript {
     pub(crate) verify: Result<Trust, NumberFault>,
     /// The answer of `page`.
     pub(crate) page: Result<HistorySlice, HistoryFault>,
-    /// The answer of `send`.
+    /// The first answer of `send`: the key of the stored text.
+    pub(crate) stored: Result<RowKey, StoreFault>,
+    /// The answer of every send of a stored text.
     pub(crate) send: Result<SendOutcome, SendFault>,
+    /// The answer of `delete_unsent`.
+    pub(crate) delete_unsent: Result<(), DeleteUnsentFault>,
     /// The answer of `delivery`.
     pub(crate) delivery: Vec<(RowKey, Told)>,
     /// The answer of `mark_shown`.
@@ -427,6 +444,10 @@ pub(crate) struct ChatScript {
     pub(crate) delete: Result<(), ClearFault>,
     /// The answer of `delete_contact`.
     pub(crate) delete_contact: Result<(), DeleteFault>,
+    /// The answer of `contact_devices`.
+    pub(crate) contact_devices: Result<Vec<DeviceLine>, DeviceLinesFault>,
+    /// The answer of `end_contact_devices`.
+    pub(crate) devices_ended: Result<(), NotEnded>,
     /// The answer of `requests`.
     pub(crate) requests: Result<RequestList, ListFault>,
     /// The answer of `accept_request`.
@@ -456,6 +477,8 @@ pub(crate) struct ChatScript {
     pub(crate) kept_node: Result<Option<SavedNode>, NodeRefusal>,
     /// The answer of `keep_node`.
     pub(crate) keep_node: Result<(), NodeRefusal>,
+    /// The answer of `account_at`.
+    pub(crate) account_at: AccountAt,
     /// The answer of `own_profile`.
     pub(crate) own_profile: Result<Option<ProfileView>, ProfileFault>,
     /// The answer of `publish_profile`.
@@ -490,7 +513,7 @@ impl ChatScript {
             start: Ok(StartReport {
                 me: me("Sam Rivera", "sam"),
                 contacts: ContactPage::default(),
-                chats: Ok(ChatPage::default()),
+                chats: Ok(Box::default()),
             }),
             contacts: Ok(ContactPage::default()),
             chats: Ok(ChatPage::default()),
@@ -504,11 +527,15 @@ impl ChatScript {
             number: Ok(number()),
             verify: Ok(Trust::Verified),
             page: Ok(HistorySlice::default()),
+            stored: Ok(row(0)),
             send: Ok(sent_at(0, "hola")),
+            delete_unsent: Ok(()),
             delivery: Vec::new(),
             shown: Ok(()),
             delete: Ok(()),
             delete_contact: Ok(()),
+            contact_devices: Ok(Vec::new()),
+            devices_ended: Ok(()),
             requests: Ok(RequestList::default()),
             accept: Ok(Accepted::default()),
             delete_request: Ok(()),
@@ -526,6 +553,7 @@ impl ChatScript {
             devices: Ok(own_devices(vec![device(1, DeviceState::Active, true)])),
             kept_node: Ok(None),
             keep_node: Ok(()),
+            account_at: AccountAt::Held,
             own_profile: Ok(Some(profile("Sam Rivera", "Coffee, long walks."))),
             published: Ok(profile("Sam Rivera", "Coffee, long walks.")),
             username: Ok(Some(own_name("sam", Findable::ByName))),
@@ -566,14 +594,22 @@ pub(crate) enum ChatCall {
     ReadCard(PastedCard),
     /// `add_card`, with the account.
     AddCard(AccountKey),
+    /// `leave_add`.
+    LeaveAdd,
     /// `safety_number`, with the account.
     SafetyNumber(AccountKey),
     /// `verify`, with the account and the typed number.
     Verify(AccountKey, TypedNumber),
     /// `page`.
     Page(AccountKey, Option<HistoryPosition>),
-    /// `send`.
-    Send(AccountKey, MessageText),
+    /// `send`, with the message that was not sent and that the text replaces.
+    Send(AccountKey, MessageText, Option<RowKey>),
+    /// `send_unsent`.
+    SendUnsent(AccountKey, RowKey),
+    /// `send_again`.
+    SendAgain(AccountKey, MessageText),
+    /// `delete_unsent`.
+    DeleteUnsent(RowKey),
     /// `delivery`, with the account and the messages.
     Delivery(AccountKey, Vec<RowKey>),
     /// `mark_shown`, with the account and the message.
@@ -584,6 +620,10 @@ pub(crate) enum ChatCall {
     DeleteHistory(AccountKey),
     /// `delete_contact`, with the account.
     DeleteContact(AccountKey),
+    /// `contact_devices`, with the account.
+    ContactDevices(AccountKey),
+    /// `end_contact_devices`, with the number of the change.
+    EndContactDevices(DeviceLineId),
     /// `requests`.
     Requests,
     /// `accept_request`, with the request.
@@ -612,6 +652,8 @@ pub(crate) enum ChatCall {
     KeptNode,
     /// `keep_node`, with the node.
     KeepNode(ReachedNode),
+    /// `account_at`, with the node.
+    AccountAt(ReachedNode),
     /// `own_profile`.
     OwnProfile,
     /// `publish_profile`, with what was typed.
@@ -665,6 +707,8 @@ pub(crate) struct ChatDouble {
     kept: Option<KeptChats>,
     /// The answer of a `lock` that waits.
     locked: Later<()>,
+    /// The answer of the question to a node that waits for it.
+    asked: Later<AccountAt>,
     /// The seeds `check_paper_copy` was handed, in order.
     typed: RefCell<Vec<SecretText>>,
     /// The answer of a `check_paper_copy` that waits.
@@ -681,9 +725,23 @@ pub(crate) struct ChatDouble {
     confirmed: RefCell<Vec<SecretText>>,
     /// The answer of a `delete_profile` that waits.
     deleted: Later<Result<(), DeletionFault>>,
+    /// The answer of a store that waits.
+    stored: Later<Result<RowKey, StoreFault>>,
+    /// The answer of a send that waits.
+    sent: Later<Result<SendOutcome, SendFault>>,
 }
 
 impl ChatDouble {
+    /// The store that waits ([`Waits::Storing`]) answers `answer` now.
+    pub(crate) fn end_the_store(&self, answer: Result<RowKey, StoreFault>) {
+        self.stored.give(answer);
+    }
+
+    /// The send that waits ([`Waits::Sent`]) answers `answer` now.
+    pub(crate) fn end_the_send(&self, answer: Result<SendOutcome, SendFault>) {
+        self.sent.give(answer);
+    }
+
     /// The mark that waits ([`Waits::Shown`]) answers `answer` now.
     pub(crate) fn end_the_mark(&self, answer: Result<(), ShownFault>) {
         self.marked.give(answer);
@@ -697,6 +755,11 @@ impl ChatDouble {
     /// The account whose `lock` waits ([`Waits::Lock`]) is closed now.
     pub(crate) fn end_the_lock(&self) {
         self.locked.give(());
+    }
+
+    /// The node that is still asked ([`Waits::Ask`]) answers `answer` now.
+    pub(crate) fn end_the_ask(&self, answer: AccountAt) {
+        self.asked.give(answer);
     }
 
     /// The check that waits ([`Waits::Paper`]) answers `answer` now.
@@ -750,6 +813,7 @@ impl ChatDouble {
             record: Rc::new(DropRecord::default()),
             kept: None,
             locked: Later::default(),
+            asked: Later::default(),
             typed: RefCell::new(Vec::new()),
             checked: Later::default(),
             entries: RefCell::new(Vec::new()),
@@ -758,6 +822,8 @@ impl ChatDouble {
             paused: Later::default(),
             confirmed: RefCell::new(Vec::new()),
             deleted: Later::default(),
+            stored: Later::default(),
+            sent: Later::default(),
         }
     }
 

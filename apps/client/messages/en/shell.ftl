@@ -141,6 +141,12 @@ shell-add-history-text = The message history of this device is full, and this pe
 shell-add-unclassified-title = The contact was not added.
 shell-add-keys-compare-text = The key of this account may have been stolen or broken. This person has a message request on this device: compare the number there first, then add them again.
 shell-add-keys-text = The key of this account may have been stolen or broken, and you cannot compare the number here. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you rely on this account.
+shell-add-keys-first-text = The key of this account may have been stolen or broken. Talk to this person outside Pigeon Swarm, for example on a call you trust, and compare the number with them. You can add them once the numbers match.
+shell-add-compare-intro = Ask this person for the safety number in their app. They can read it to you or show it on a call you trust, not in a message. Type it here.
+shell-add-compare-mismatch-text = This person was not added. Check each group with them and type it again. If it still does not match, do not add this account.
+shell-add-compare-matched = The numbers match. This person is not added yet.
+shell-add-compare-changed-title = This account changed while you were checking.
+shell-add-compare-changed-text = Compare the number once more.
 shell-add-address-text = The node in this card is at an address that is not public, so Pigeon Swarm did not connect to it. Ask this person for a card with a public address.
 shell-add-your-card = Your contact card
 shell-add-card-loading = Getting your card…
@@ -184,9 +190,39 @@ shell-chat-send = Send
 shell-chat-placeholder = Write a message
 shell-chat-composer-off = Sending is off for this chat
 shell-chat-compare-number = Compare number
+shell-chat-device-removed =
+    { $count ->
+        [one] A device was removed from this person’s account.
+       *[other] { $count } devices were removed from this person’s account.
+    }
+shell-chat-device-removed-text =
+    { $count ->
+        [one] Messages from that device are no longer accepted here.
+       *[other] Messages from those devices are no longer accepted here.
+    }
+shell-chat-device-removed-seen =
+    { $count ->
+        [one] Seen on this device on
+       *[other] The last removal was seen on this device on
+    }
+shell-chat-device-added =
+    { $count ->
+        [one] A device was added to this person’s account.
+       *[other] { $count } devices were added to this person’s account.
+    }
+shell-chat-device-added-seen =
+    { $count ->
+        [one] Seen on this device on
+       *[other] The last addition was seen on this device on
+    }
+shell-chat-device-close = Got it
+shell-chat-device-close-failed = This was not saved, so the line stays. Try again.
+shell-chat-device-unread = Pigeon Swarm could not read the changes to the devices of this person’s account. A device may have been removed or added.
 shell-chat-not-saved = Not saved on this device
 shell-chat-other-devices = Messages that you send from another of your devices are not shown here yet. Messages from before this device was added are not shown either.
 shell-chat-waiting = Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked.
+shell-chat-waiting-answer = Until this person answers you, only a few messages can go out. The others wait.
+shell-chat-same-text-below = The same text is in a message below.
 shell-chats-waiting = Waiting to send
 shell-chat-paused = This message is paused.
 shell-chats-paused = Paused
@@ -198,6 +234,7 @@ shell-chats-partly-lost = May not have arrived everywhere
 shell-chats-no-answer = No confirmation so far
 shell-chats-not-known = Not known whether it arrived
 shell-chats-not-delivered = May not have arrived
+shell-chats-unsent = Not sent
 shell-chat-partly-waiting = Not sent to every place where this person uses Pigeon Swarm. The app keeps trying while it is open and unlocked.
 shell-chat-partly-no-answer = No confirmation so far that it arrived in every place where this person uses Pigeon Swarm.
 shell-chat-partly-lost = It may not have arrived in every place where this person uses Pigeon Swarm.
@@ -222,6 +259,14 @@ shell-chat-held-note-text = Until this person accepts you, your messages arrive 
 shell-chat-held-private = Only you and the owner of this username can read what happens here.
 shell-chat-held-empty = Say hello.
 shell-chat-send-not-sent-title = Not sent.
+shell-chat-unsent-text = Pigeon Swarm was locked or closed before this message was sent. It stays on this device until you send it or delete it.
+shell-chat-unsent-delete = Delete message
+shell-chat-unsent-full-text = Send or delete messages that were not sent, or wait until others go out. Then try again.
+shell-chat-unsent-unreadable =
+    { $count ->
+        [one] 1 message that was not sent cannot be read on this device
+       *[other] { $count } messages that were not sent cannot be read on this device
+    }
 shell-chat-send-not-sent-text = No node took your message. Try again.
 shell-chat-send-not-saved-title = The message could not be saved on this device.
 shell-chat-send-not-saved-text = Check the conversation before you send it again.
@@ -239,6 +284,11 @@ shell-chat-send-paused-title = Sending is paused.
 shell-chat-send-paused-text = The keys of this contact changed. Compare the number first.
 shell-chat-send-too-long-title = This message is too long.
 shell-chat-send-too-long-text = Shorten it, then send.
+shell-chat-send-too-long-by =
+    { $count ->
+        [one] The last character does not fit. Shorten the message, then send.
+       *[other] The last { $count } characters do not fit. Shorten the message, then send.
+    }
 shell-chat-send-empty-title = There is nothing to send.
 shell-chat-send-empty-text = Type a message, then send.
 shell-chat-send-busy-title = Not sent yet.
@@ -262,6 +312,7 @@ shell-trust-send-message = Send a message
 shell-trust-chip-verified = Verified
 shell-trust-chip-not-verified = Not verified
 shell-trust-chip-keys-changed = Keys changed
+shell-trust-chip-not-official = Not official
 shell-trust-verdict-verified = Verified by you
 shell-trust-verdict-not-verified = Not verified yet
 shell-trust-keys-changed-title = This person’s key may have been stolen or broken
@@ -448,7 +499,7 @@ shell-nodes-others-title = Other nodes of your account
 shell-nodes-others-none = Your account is not published on other nodes yet. Using more than one node, so that your account keeps working when one is down, comes later.
 shell-nodes-keep = Your account is on one node only. While that node is down, new people cannot find your account and your recovery seed cannot restore it. The messages on this device stay with you.
 shell-nodes-switching-title = Switching nodes today
-shell-nodes-switching-text = Your account cannot move to another node yet. If you do change node, messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page.
+shell-nodes-switching-text = Your account cannot move to another node yet. Before Pigeon Swarm saves a node, it asks that node for your account, so its owner can see that someone asked for it and from which internet address. If you do change node, messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Switching deletes nothing on this device. Pigeon Swarm still checks your old node once at each start, so its owner can see when and from which internet address you start it. After you switch, you can remove the old node on this page.
 shell-nodes-saved-title = Saved
 shell-nodes-saved-text = Pigeon Swarm connects through this node the next time you unlock it. Messages from your contacts can keep going to your old node, which keeps them only for a limited time: switch back to read them. Nothing on this device is deleted.
 shell-nodes-saved-same-text = Pigeon Swarm connects through this node the next time you unlock it. Nothing on this device is deleted.

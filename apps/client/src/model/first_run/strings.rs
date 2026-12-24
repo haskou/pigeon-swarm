@@ -241,10 +241,6 @@ pub mod unlock {
     /// Not in the design. The notice of a profile another process has open.
     pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
 
-    /// "Close Pigeon Swarm" from the screen of an unexpected answer.
-    pub const CLOSE_APP: NotBuilt = NotBuilt {
-        what: keys::not_built::UNLOCK_CLOSE_APP,
-    };
     /// Why an account did not open, told apart.
     pub const WHY_NOT_OPENED: NotBuilt = NotBuilt {
         what: keys::not_built::UNLOCK_WHY_NOT_OPENED,
@@ -273,6 +269,7 @@ pub mod unlock {
 /// Choose a node.
 pub mod node {
     use super::{IdOrigin, Key, NoArgs, NodeRefusal, Notice, keys};
+    use crate::model::account_at;
     use crate::text::shell::nodes::FULL_LOCKED;
 
     /// What the screen says after a refusal of the typed node.
@@ -333,6 +330,8 @@ pub mod node {
                 keys::node::ERROR_NOT_SAVED_TITLE,
                 keys::node::ERROR_NOT_SAVED_TEXT,
             )),
+            NodeRefusal::AccountElsewhere => Feedback::Notice(account_at::REFUSED),
+            NodeRefusal::AccountNotChecked => Feedback::Notice(account_at::UNCHECKED),
         }
     }
 
@@ -514,9 +513,9 @@ pub mod check {
 /// it shares with other screens, the other texts of this stage are not in it.
 pub mod finishing {
     use super::{
-        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, Leftover, NO_KEY_STORE_NOW, NodeRefusal,
-        NotBuilt, Notice, OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault,
-        TARGET_REFUSED, Unsendable, keys, node,
+        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, Leftover, NO_KEY_STORE_NOW, NodeRefusal, Notice,
+        OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED,
+        Unsendable, keys, node,
     };
 
     /// What every failed creation says beside its cause: the confirmed seed
@@ -550,10 +549,6 @@ pub mod finishing {
             ),
         }
     }
-
-    /// The one unbuilt control of the screens of an account that is not
-    /// finished: the same close as the unlock gate has.
-    pub const CLOSE_APP: NotBuilt = super::unlock::CLOSE_APP;
 
     /// Beside the address form of an account that no node has: the account
     /// cannot be finished once the app is closed.
@@ -663,7 +658,9 @@ pub mod finishing {
             | NodeRefusal::ConnectionRefused
             | NodeRefusal::Unreachable
             | NodeRefusal::ListFull
-            | NodeRefusal::NotSaved => node::feedback(refusal),
+            | NodeRefusal::NotSaved
+            | NodeRefusal::AccountElsewhere
+            | NodeRefusal::AccountNotChecked => node::feedback(refusal),
         }
     }
 
@@ -771,7 +768,7 @@ pub mod names {
         /// hours to wait.
         TooSoon(Counted),
         /// A notice box above the fields, with the place of the username that
-        /// was typed.
+        /// was refused.
         Named(PersonNotice),
     }
 
@@ -779,9 +776,10 @@ pub mod names {
     /// username. Two of its sentences ask the person to open that page again,
     /// which the first run cannot do, so they say to try again here.
     ///
-    /// The name the node answered about is the one that was typed. The first run
-    /// takes no name away on purpose, so a rename that stopped is told as the
-    /// refusal of the new name.
+    /// The refusal of a node comes with the name it is about, which can be one
+    /// that was typed before. The first run takes no name away on purpose, so a
+    /// rename that stopped is told as the refusal of the new name, the one that was
+    /// typed.
     const fn username_fault(fault: UsernameFault) -> Placed {
         match fault {
             UsernameFault::Store => Placed::Note(Notice::danger(

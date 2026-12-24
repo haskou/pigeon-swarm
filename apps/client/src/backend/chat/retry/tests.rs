@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::{Due, Resent, is_over, resend_waiting, wait_until};
-use crate::backend::chat::account::recording::{Call, INBOX, Recording, account};
+use crate::backend::chat::account::recording::{Call, INBOX, Recording, account, own};
 use crate::backend::chat::inbox::deliver;
 use crate::backend::chat::removal::forget;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
@@ -52,8 +52,8 @@ impl Rig {
         let library = LibrarySettings::defaults().expect("the defaults are taken");
         let (events, told) = mpsc::unbounded_channel();
         let shared = Shared::<Recording>::new(events, library);
-        let own = account(9);
-        let mut session = ChatSession::new(double.clone(), "/ip4/127.0.0.1/tcp/1".to_owned(), own);
+        let mut session =
+            ChatSession::new(double.clone(), "/ip4/127.0.0.1/tcp/1".to_owned(), own(9));
         session.rid = Some(INBOX);
         shared.borrow_mut().session = Some(session);
         Self {

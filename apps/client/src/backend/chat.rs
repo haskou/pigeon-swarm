@@ -15,11 +15,13 @@
 //! drops the page, and with it this backend, when it closes.
 
 mod account;
+mod account_at;
 mod adding;
 mod alike;
 mod calls;
 mod chats;
 mod commands;
+mod contact_devices;
 mod deletion;
 mod delivery;
 mod devices;
@@ -35,6 +37,7 @@ mod profile;
 mod removal;
 mod reopen;
 mod requests;
+pub(super) mod reserved;
 mod retry;
 mod session;
 mod space;
@@ -51,20 +54,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pigeon_sdk::{AccountId, Handle};
+use pigeon_sdk::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
+use self::reserved::Own;
 use super::sdk_first_run::{BackendStartError, Joined};
 use super::settings::LibrarySettings;
+use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
-    CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault,
-    FindFault, Found, HistoryFault, HistoryPort, HistoryPosition, HistorySlice, KnownNames,
-    ListFault, LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
-    RequestDeleteFault, RequestKey, RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber,
-    SearchText, SendFault, SendOutcome, SessionPort, ShownFault, StartFault, StartReport,
-    StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
+    CardText, ChatEvent, ChatPage, ContactDevicesPort, ContactPage, ContactsCursor, ContactsPort,
+    DeleteFault, DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Found,
+    HistoryFault, HistoryPort, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText,
+    Me, MessageText, NotEnded, NumberFault, PasteFault, PastedCard, PortFuture, RequestDeleteFault,
+    RequestKey, RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber, SearchText,
+    SendFault, SendOutcome, SessionPort, ShownFault, StartFault, StartReport, StoreFault,
+    StoredPort, StoredRequests, StoredText, StrangersFault, TalkPort, TextsFault, Told, Trust,
+    TypedNumber,
 };
 use crate::port::deletion::{DeletionEnd, DeletionFault};
 use crate::port::devices::{DevicesFault, OwnDevices};
@@ -76,9 +83,10 @@ use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 use crate::secret::{ChangeEntry, SecretText};
-use thread::{ChatCommand, OwnCommand, RequestsCommand};
+use thread::{ChatCommand, ContactDevicesCommand, OwnCommand, RequestsCommand, TalkCommand};
 
 pub(super) use commands::Commands;
+pub(super) use session::key_of;
 pub(super) use timing::BUSY_PAUSE;
 
 /// The name of the chat runtime thread.
@@ -117,7 +125,7 @@ impl ChatInbox {
         &self,
         handle: Handle,
         node: Option<String>,
-        own: AccountId,
+        own: Own,
     ) -> Result<oneshot::Receiver<Result<(), Handle>>, Option<Handle>> {
         let (done, answer) = oneshot::channel();
         self.commands
@@ -289,6 +297,14 @@ impl SessionPort for SdkChatBackend {
         )
     }
 
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt> {
+        let node = node.clone();
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::AccountAt(node, reply)),
+            AccountAt::NotChecked,
+        )
+    }
+
     fn own_profile(&self) -> PortFuture<Result<Option<ProfileView>, ProfileFault>> {
         self.ask(
             |reply| ChatCommand::Own(OwnCommand::OwnProfile(reply)),
@@ -407,6 +423,10 @@ impl ContactsPort for SdkChatBackend {
         )
     }
 
+    fn leave_add(&self) -> PortFuture<()> {
+        self.ask(ChatCommand::LeaveAdd, ())
+    }
+
     fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>> {
         self.ask(
             |reply| ChatCommand::SafetyNumber(account, reply),
@@ -459,6 +479,25 @@ impl ContactsPort for SdkChatBackend {
         self.ask(
             |reply| ChatCommand::ContactProfile(account, reply),
             Err(ProfileFault::Closed),
+        )
+    }
+}
+
+impl ContactDevicesPort for SdkChatBackend {
+    fn contact_devices(
+        &self,
+        account: AccountKey,
+    ) -> PortFuture<Result<Vec<DeviceLine>, DeviceLinesFault>> {
+        self.ask(
+            |reply| ChatCommand::ContactDevices(ContactDevicesCommand::List(account, reply)),
+            Err(DeviceLinesFault::Closed),
+        )
+    }
+
+    fn end_contact_devices(&self, line: DeviceLineId) -> PortFuture<Result<(), NotEnded>> {
+        self.ask(
+            |reply| ChatCommand::ContactDevices(ContactDevicesCommand::End(line, reply)),
+            Err(NotEnded),
         )
     }
 }
@@ -521,7 +560,7 @@ impl TalkPort for SdkChatBackend {
         older: Option<HistoryPosition>,
     ) -> PortFuture<Result<HistorySlice, HistoryFault>> {
         self.ask(
-            |reply| ChatCommand::Page(account, older, reply),
+            |reply| ChatCommand::Talk(TalkCommand::Page(account, older, reply)),
             Err(HistoryFault::Closed),
         )
     }
@@ -530,23 +569,66 @@ impl TalkPort for SdkChatBackend {
         &self,
         account: AccountKey,
         text: MessageText,
+        replaces: Option<RowKey>,
+    ) -> PortFuture<Result<StoredText, StoreFault>> {
+        let typed = talk::Typed {
+            key: account,
+            text,
+            replaces,
+        };
+        let stored = self.ask(
+            |reply| ChatCommand::Talk(TalkCommand::Send(typed, reply)),
+            Err(StoreFault::Refused(SendFault::Closed)),
+        );
+        Box::pin(async move {
+            let talk::Stored { row, sent } = stored.await?;
+            let sent = async move { sent.await.unwrap_or(Err(SendFault::Closed)) };
+            Ok(StoredText {
+                row,
+                sent: Box::pin(sent),
+            })
+        })
+    }
+
+    fn send_unsent(
+        &self,
+        account: AccountKey,
+        row: RowKey,
     ) -> PortFuture<Result<SendOutcome, SendFault>> {
         self.ask(
-            |reply| ChatCommand::Send(account, text, reply),
+            |reply| ChatCommand::Talk(TalkCommand::SendUnsent(account, row, reply)),
             Err(SendFault::Closed),
+        )
+    }
+
+    fn send_again(
+        &self,
+        account: AccountKey,
+        text: MessageText,
+    ) -> PortFuture<Result<SendOutcome, SendFault>> {
+        self.ask(
+            |reply| ChatCommand::Talk(TalkCommand::SendAgain(account, text, reply)),
+            Err(SendFault::Closed),
+        )
+    }
+
+    fn delete_unsent(&self, row: RowKey) -> PortFuture<Result<(), DeleteUnsentFault>> {
+        self.ask(
+            |reply| ChatCommand::Talk(TalkCommand::DeleteUnsent(row, reply)),
+            Err(DeleteUnsentFault::Failed),
         )
     }
 
     fn delivery(&self, account: AccountKey, rows: Vec<RowKey>) -> PortFuture<Vec<(RowKey, Told)>> {
         self.ask(
-            |reply| ChatCommand::Delivery(account, rows, reply),
+            |reply| ChatCommand::Talk(TalkCommand::Delivery(account, rows, reply)),
             Vec::new(),
         )
     }
 
     fn mark_shown(&self, account: AccountKey, row: RowKey) -> PortFuture<Result<(), ShownFault>> {
         self.ask(
-            |reply| ChatCommand::MarkShown(account, row, reply),
+            |reply| ChatCommand::Talk(TalkCommand::MarkShown(account, row, reply)),
             Err(ShownFault::Unclassified),
         )
     }

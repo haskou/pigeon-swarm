@@ -8,16 +8,19 @@ use std::rc::Rc;
 use dioxus::html::SerializedClipboardData;
 use dioxus::prelude::*;
 
+use super::variants::NUMBER_FAULTS;
 use super::{Run, notice_said, open, open_with_two, say, sheet};
 use crate::components::icon::IconName;
 use crate::components::qr::path_data;
 use crate::model::shell::strings::{self, add as text_strings};
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, UserEvent, Way,
+    AddFlow, AddPhase, AddStep, Check, Number, Op, OwnCard, PortAnswer, Qr, Shell, ShellEvent,
+    UserEvent, Way,
 };
 use crate::port::chat::{
     AddAnswer, AddFault, Added, CardFault, CardText, ChatBackend, ContactName, FindFault,
-    NodesChange, PasteFault, PastedCard, RequestLine, RequestTrust, SearchText, Trust, TypedNumber,
+    NodesChange, NumberFault, PasteFault, PastedCard, RequestLine, RequestTrust, SearchText, Trust,
+    TypedNumber,
 };
 use crate::port::doubles::chat::{
     ChatCall, ChatDouble, ChatScript, added, by_username, card_found, found, key, number, request,
@@ -29,12 +32,12 @@ use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellView};
 use crate::test_probes::{
     Page, assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, english,
-    escaped, has_rule_for, marked_parts,
+    escaped, has_rule_for, marked_parts, spanish,
 };
-use crate::text::Language;
 use crate::text::arguments::Counted;
 use crate::text::requests::accept;
 use crate::text::shell::{add as text, trust};
+use crate::text::{Key, Language, NoArgs};
 
 /// A warn chip with the alert icon of the design and `label`.
 fn warn_chip(label: &str) -> String {
@@ -54,7 +57,7 @@ fn number_line(number: &str) -> String {
 /// The open shell with the add flow at `phase` on `way`, and the card shown.
 pub(super) fn flow(way: Way, phase: AddPhase) -> Shell {
     Shell {
-        add: Some(AddFlow { way, phase }),
+        add: Some(AddFlow::at(way, phase)),
         card: OwnCard::Shown {
             text: CardText::new("02ab".to_owned()),
             qr: Qr::of("02ab"),
@@ -105,6 +108,57 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
         marked.iter().all(|part| !part.contains("username")),
         "{marked:?}"
     );
+}
+
+/// The question before the add, by a search and by a card.
+fn questions() -> [Shell; 2] {
+    let chosen = AddPhase::Chosen {
+        typed: typed("ana"),
+        found: vec![found(5, "ana")],
+        chosen: found(5, "ana"),
+        step: AddStep::Preview,
+    };
+    let read = AddPhase::CardRead {
+        card: card_found(7),
+        step: AddStep::Preview,
+    };
+    [flow(Way::Username, chosen), flow(Way::Card, read)]
+}
+
+#[test]
+fn the_own_card_is_beside_the_search_and_not_beside_the_question() {
+    let html = |shell| Run::at(shell).html();
+    let results = AddPhase::Results {
+        typed: typed("ana"),
+        found: vec![found(5, "ana")],
+    };
+    for (way, phase) in [
+        (Way::Username, AddPhase::Idle),
+        (Way::Username, results),
+        (Way::Card, AddPhase::Idle),
+    ] {
+        let html = html(flow(way, phase));
+        assert!(html.contains("class=\"card-column\""), "{html}");
+    }
+    for shell in questions() {
+        let html = html(shell);
+        assert!(html.contains(&say(text::ADD_CARD)), "{html}");
+        assert!(!html.contains("card-column"), "{html}");
+        assert!(!html.contains(CARD_TEXT), "{html}");
+    }
+}
+
+/// The title takes the focus when a control went away, and nothing did.
+#[test]
+fn a_card_that_fails_behind_the_question_takes_no_focus() {
+    for mut shell in questions() {
+        shell.card = OwnCard::Loading;
+        let mut run = Run::at(shell);
+        let before = run.html();
+        let failed = PortAnswer::CardLoaded(Err(CardFault::Refused));
+        run.apply(ShellEvent::Port(failed));
+        assert_eq!(run.html(), before);
+    }
 }
 
 /// The page of the add flow in `language` on a system with the copy keys `keys`.
@@ -487,6 +541,7 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered_while_it_can_work()
         AddFault::NotKnown,
         AddFault::RequestUnreadable,
         AddFault::KeysChanged,
+        AddFault::KeysToCompare,
         AddFault::HistoryFull,
         AddFault::Closed,
         AddFault::Unclassified,
@@ -508,7 +563,7 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered_while_it_can_work()
         // The same add of a person whose keys changed would be refused again.
         assert_eq!(
             html.contains(">Add this contact</button>"),
-            fault != AddFault::KeysChanged,
+            !matches!(fault, AddFault::KeysChanged | AddFault::KeysToCompare),
             "{fault:?}"
         );
     }
@@ -734,7 +789,7 @@ fn a_comparison_the_library_did_not_record_shows_no_verified() {
 fn a_number_that_does_not_match_says_so() {
     let phase = AddPhase::Added {
         added: added(5, "Ana"),
-        check: Check::Refused(crate::port::chat::NumberFault::Mismatch),
+        check: Check::Refused(NumberFault::Mismatch),
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
@@ -793,6 +848,49 @@ fn every_account_the_flow_shows_has_the_colour_of_that_account() {
     );
 }
 
+/// The card of an account whose add was refused for changed keys, in each state
+/// until the add goes through, on both ways, with its name.
+fn comparing_states() -> Vec<(String, Shell)> {
+    let numbers = [
+        Number::Loading(Op::new(0)),
+        Number::Shown(number()),
+        Number::Failed(NumberFault::Unclassified),
+    ];
+    let mut checks = vec![Check::Typing, Check::Checking(Op::new(0))];
+    checks.extend(NUMBER_FAULTS.iter().map(|&fault| Check::Refused(fault)));
+    let mut steps = vec![
+        (AddStep::Refused(AddFault::KeysChanged), false),
+        (AddStep::Refused(AddFault::KeysToCompare), false),
+        (AddStep::Preview, true),
+        (AddStep::Adding(Op::new(0)), true),
+        (AddStep::Refused(AddFault::Unreachable), true),
+    ];
+    for check in checks {
+        for number in numbers.clone() {
+            steps.push((AddStep::Comparing { number, check }, false));
+        }
+    }
+    let mut states = Vec::new();
+    for (step, compared) in steps {
+        let by_name = AddPhase::Chosen {
+            typed: typed("zorro"),
+            found: vec![found(7, "zorro")],
+            chosen: found(7, "zorro"),
+            step: step.clone(),
+        };
+        let by_card = AddPhase::CardRead {
+            card: card_found(7),
+            step: step.clone(),
+        };
+        for (way, phase) in [(Way::Username, by_name), (Way::Card, by_card)] {
+            let mut shell = flow(way, phase);
+            shell.add = shell.add.map(|flow| AddFlow { compared, ..flow });
+            states.push((format!("{way:?} {step:?} {compared}"), shell));
+        }
+    }
+    states
+}
+
 /// Every state of the add flow, for the checks of the whole page.
 fn every_flow_state() -> Vec<Shell> {
     let results = AddPhase::Results {
@@ -818,7 +916,7 @@ fn every_flow_state() -> Vec<Shell> {
         Check::Typing,
         Check::Checking(Op::new(0)),
         Check::Done,
-        Check::Refused(crate::port::chat::NumberFault::Retry),
+        Check::Refused(NumberFault::Retry),
     ] {
         states.push(flow(
             Way::Username,
@@ -828,6 +926,7 @@ fn every_flow_state() -> Vec<Shell> {
             },
         ));
     }
+    states.extend(comparing_states().into_iter().map(|(_, shell)| shell));
     let mut loading = flow(Way::Username, AddPhase::Idle);
     loading.card = OwnCard::Failed(CardFault::Refused);
     states.push(loading);
@@ -835,6 +934,7 @@ fn every_flow_state() -> Vec<Shell> {
     over_details.add = Some(AddFlow {
         way: Way::Username,
         phase: AddPhase::Idle,
+        compared: false,
     });
     over_details.main =
         crate::model::shell::Main::Contact(crate::model::shell::Details::of(key(1)));
@@ -980,11 +1080,11 @@ fn an_add_refused_for_changed_keys_leads_to_the_comparison_when_a_request_waits(
         typed: typed("ana"),
         found: vec![found(7, "ana")],
         chosen: found(7, "ana"),
-        step,
+        step: step.clone(),
     };
     let by_card = || AddPhase::CardRead {
         card: card_found(7),
-        step,
+        step: step.clone(),
     };
     let compare = ShellControl::Compare.form().expect("a fixed form");
     for (way, phase) in [(Way::Username, by_name()), (Way::Card, by_card())] {
@@ -1015,4 +1115,184 @@ fn an_add_refused_for_changed_keys_leads_to_the_comparison_when_a_request_waits(
             assert!(html.contains(&not_here) && !html.contains(&there), "{html}");
         }
     }
+}
+
+/// The text of `html`, with no tag in it.
+fn without_markup(html: &str) -> String {
+    let mut parts = html.split('<');
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |text, part| {
+        let shown = part.split_once('>').map_or("", |(_, shown)| shown);
+        text + " " + shown
+    })
+}
+
+/// The part of `html` with the words of the card, without the title of the dialog
+/// and the button of the add.
+fn words_of_the_card(html: &str) -> &str {
+    let start = html.find("class=\"add-main\"").expect("the card");
+    let end = html[start..].find("<footer").expect("the buttons");
+    &html[start..start + end]
+}
+
+#[test]
+fn nothing_before_the_add_calls_the_account_a_contact_verified_or_safe() {
+    // The title of a refusal says that the contact was not added, and the note on
+    // where the number is speaks of the card of the user.
+    let allowed = [text::ADD_UNCLASSIFIED_TITLE, trust::WHERE_TEXT];
+    for (language, texts, words) in [
+        (
+            Language::ENGLISH,
+            english(),
+            &["contact", "contacts", "verified", "safe"][..],
+        ),
+        (
+            Language::SPANISH,
+            spanish(),
+            &["contacto", "contactos", "verificada", "segura", "salvo"][..],
+        ),
+    ] {
+        // While the add runs the page says that it adds a contact, as always.
+        let before = comparing_states().into_iter().filter(|(_, shell)| {
+            let flow = shell.add.as_ref().expect("the flow");
+            !flow.phase.is_adding()
+        });
+        for (state, shell) in before {
+            let html = Run::speaking(shell, language).html();
+            let mut card = words_of_the_card(&html).to_owned();
+            for key in allowed {
+                card = card.replace(&escaped(&texts.plain(key).to_string()), "");
+            }
+            let card = without_markup(&card).to_lowercase();
+            let said: BTreeSet<&str> = card.split(|c: char| !c.is_alphabetic()).collect();
+            for word in words {
+                assert!(!said.contains(word), "{state}: {word}: {card}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_card_says_that_the_keys_changed_until_the_number_matched() {
+    let chip = warn_chip(&say(trust::CHIP_KEYS_CHANGED));
+    let compared = format!(
+        "<span class=\"chip ok\">{}</span>",
+        say(crate::text::requests::request::COMPARED)
+    );
+    let matched = escaped(&say(text::COMPARE_MATCHED));
+    for (state, shell) in comparing_states() {
+        let flow = shell.add.clone().expect("the flow");
+        let html = Run::at(shell).html();
+        assert_eq!(html.contains(&chip), !flow.compared, "{state}: {html}");
+        assert_eq!(html.contains(&compared), flow.compared, "{state}: {html}");
+        assert!(!html.contains(&warn_chip(&say(trust::CHIP_NOT_VERIFIED))));
+        let step = flow.phase.step().expect("an account").clone();
+        // The numbers match: said until the add ends, and not beside a refusal.
+        let says = flow.compared && !matches!(step, AddStep::Refused(_));
+        assert_eq!(html.contains(&matched), says, "{state}: {html}");
+        assert_eq!(
+            html.contains(">Add this contact</button>"),
+            flow.compared,
+            "{state}: {html}"
+        );
+    }
+}
+
+/// Whether the page of `run` says `key`.
+fn says(run: &Run, key: Key<NoArgs>) -> bool {
+    run.html().contains(&escaped(&say(key)))
+}
+
+/// How many calls of `run` are of the kind that `is` picks.
+fn calls_of(run: &Run, is: impl Fn(&ChatCall) -> bool) -> usize {
+    run.chat.calls().iter().filter(|call| is(call)).count()
+}
+
+/// How often the number of the account was computed.
+fn numbers(run: &Run) -> usize {
+    calls_of(run, |call| matches!(call, ChatCall::SafetyNumber(_)))
+}
+
+/// How many adds were asked for.
+fn adds(run: &Run) -> usize {
+    calls_of(run, |call| {
+        matches!(call, ChatCall::AddFound(_) | ChatCall::AddCard(_))
+    })
+}
+
+/// The flow after an add by `way` that was refused until the number of the account
+/// is compared.
+fn refused_until_compared(way: Way) -> Run {
+    let mut run = opened_flow();
+    run.chat.rewrite(|script| {
+        script.add = Err(AddFault::KeysToCompare);
+        script.verify = Err(NumberFault::Mismatch);
+    });
+    if way == Way::Username {
+        assert!(send(&mut run, FieldForm::Search, "ana"));
+        // Under the results a note speaks of the time after the add.
+        assert!(says(&run, text::NOT_UNIQUE));
+        assert!(run.page.submit(&found_form(0), &[]));
+    } else {
+        assert!(run.press(ShellControl::WayCard));
+        assert!(send(&mut run, FieldForm::Paste, "02ab"));
+    }
+    assert!(run.press(ShellControl::AddConfirm));
+    run
+}
+
+#[test]
+fn an_add_refused_for_changed_keys_goes_on_after_the_comparison_on_the_card() {
+    let compare = ShellControl::Compare.form().expect("a fixed form");
+    for way in [Way::Username, Way::Card] {
+        let mut run = refused_until_compared(way);
+        assert!(says(&run, text::ADD_KEYS_FIRST_TEXT), "{}", run.html());
+        // It is a question still: the own card does not come back beside it.
+        assert!(!run.html().contains("card-column"), "{}", run.html());
+        // The note on the name says nothing of the time after the add any more.
+        assert!(!says(&run, text::NOT_UNIQUE), "{}", run.html());
+        assert!(!run.html().contains(">Add this contact</button>"));
+        // The number is computed at the press, and only then.
+        assert_eq!(numbers(&run), 0);
+        assert!(run.press(ShellControl::Compare));
+        assert_eq!(numbers(&run), 1);
+        assert!(says(&run, text::COMPARE_INTRO), "{}", run.html());
+        assert!(!says(&run, trust::COMPARE_INTRO), "{}", run.html());
+        assert!(!run.html().contains("card-column"), "{}", run.html());
+        assert!(says(&run, trust::YOUR_SCREEN), "{}", run.html());
+        assert!(!run.page.shows_id(compare), "{}", run.html());
+        // A wrong number.
+        assert!(send(&mut run, FieldForm::Number, "00000"));
+        assert!(says(&run, text::COMPARE_MISMATCH_TEXT), "{}", run.html());
+        assert!(!says(&run, trust::MISMATCH_TEXT), "{}", run.html());
+        // The right one.
+        run.chat
+            .rewrite(|script| script.verify = Ok(Trust::Verified));
+        assert!(send(&mut run, FieldForm::Number, "11111"));
+        assert!(says(&run, text::COMPARE_MATCHED), "{}", run.html());
+        assert_eq!(adds(&run), 1, "a match adds nobody");
+        let account = if way == Way::Username { 5 } else { 7 };
+        run.chat
+            .rewrite(|script| script.add = Ok(added(account, "Ana").into()));
+        assert!(run.press(ShellControl::AddConfirm));
+        assert_eq!(adds(&run), 2, "one press, one add");
+        assert!(says(&run, trust::SEND_MESSAGE), "{}", run.html());
+    }
+}
+
+#[test]
+fn an_account_that_changed_while_its_number_was_compared_is_told_in_its_own_words() {
+    let step = AddStep::Comparing {
+        number: Number::Shown(number()),
+        check: Check::Refused(NumberFault::Retry),
+    };
+    let phase = AddPhase::CardRead {
+        card: card_found(7),
+        step,
+    };
+    let html = Run::at(flow(Way::Card, phase)).html();
+    for key in [text::COMPARE_CHANGED_TITLE, text::COMPARE_CHANGED_TEXT] {
+        assert!(html.contains(&escaped(&say(key))), "{html}");
+    }
+    assert!(!html.contains(&say(trust::RETRY_TITLE)), "{html}");
 }

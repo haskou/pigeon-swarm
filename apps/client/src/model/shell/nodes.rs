@@ -23,13 +23,16 @@
 //! [`ReachedNode`] of the backend names. What the page learns of the saved node
 //! also goes to the banner that says another node answered ([`super::OwnNode`]).
 
+mod account;
 mod removal;
 
+pub(super) use account::{asked as account_asked, press as press_without, use_node};
 pub use removal::{RemovalPress, RemoveNode};
 pub(super) use removal::{press as press_removal, removed};
 
 use super::settings::require_page;
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
+use crate::model::account_at::Without;
 use crate::model::first_run::node::FormWork;
 use crate::model::first_run::{self, NodeForm, NodeFormEvent, NodePhase};
 use crate::model::node_copy::NodeBox;
@@ -139,10 +142,24 @@ pub enum Check {
 pub struct UseNew {
     /// The node that answered, with the saved id it answered against.
     pub different: DifferentNode,
-    /// The node is being saved, for the operation `op`.
-    pub saving: Option<Op>,
+    /// How far the question is.
+    pub step: NewStep,
     /// Why the node was not saved.
     pub problem: Option<NodeRefusal>,
+}
+
+/// How far the question about the new node is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewStep {
+    /// The person reads the two IDs.
+    Open,
+    /// The node is asked for the account, for the operation `op`.
+    Asking(Op),
+    /// The node does not have the account: that question takes the place of
+    /// this one.
+    Without(Without),
+    /// The node is being saved, for the operation `op`.
+    Saving(Op),
 }
 
 impl NodesPage {
@@ -203,6 +220,12 @@ impl NodesPage {
         }
     }
 
+    /// The two nodes of the question about the new one, while it draws their IDs.
+    fn ids_in_question(&self) -> Option<&DifferentNode> {
+        let open = self.use_new()?;
+        self.without().is_none().then_some(&open.different)
+    }
+
     /// The whole ID the box `place` shows now, or `None` when the page does not
     /// draw that box. The form hides the list; the question lies over it.
     pub(super) fn id_in(&self, place: NodeBox) -> Option<&NodeId> {
@@ -210,8 +233,8 @@ impl NodesPage {
             NodeBox::Reached => self.change.as_ref().and_then(NodeForm::id_to_compare),
             NodeBox::Saved => self.two_ids().map(|(saved, _)| saved),
             NodeBox::Answered => self.two_ids().map(|(_, answered)| answered),
-            NodeBox::QuestionSaved => self.use_new().map(|open| open.different.named()),
-            NodeBox::QuestionNew => self.use_new().map(|open| open.different.answered()),
+            NodeBox::QuestionSaved => self.ids_in_question().map(DifferentNode::named),
+            NodeBox::QuestionNew => self.ids_in_question().map(DifferentNode::answered),
         }
     }
 
@@ -332,7 +355,8 @@ pub(super) fn change(shell: &Shell) -> Step {
 }
 
 /// "Back" or "Cancel" on the form: the list is shown again. Refused while the
-/// backend works on the form.
+/// backend checks or saves the node. While the node is only asked for the
+/// account nothing was written, so it is no reason to wait.
 pub(super) fn leave(shell: &Shell) -> Step {
     require_page(shell, Page::Nodes)?;
     let Some(form) = &shell.nodes.change else {
@@ -340,6 +364,9 @@ pub(super) fn leave(shell: &Shell) -> Step {
     };
     if matches!(form.phase, NodePhase::Checking | NodePhase::Saving(_)) {
         return Err(Refusal::Busy);
+    }
+    if form.without().is_some() {
+        return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
     next.nodes.change = None;
@@ -350,11 +377,6 @@ pub(super) fn leave(shell: &Shell) -> Step {
 /// The form is submitted with the typed node.
 pub(super) fn submit(shell: &Shell, entry: NodeEntry) -> Step {
     on_form(shell, NodeFormEvent::Submitted(entry))
-}
-
-/// "Save and use this node" on the node that was reached.
-pub(super) fn use_node(shell: &Shell) -> Step {
-    on_form(shell, NodeFormEvent::UsePressed)
 }
 
 /// The answer of `reach_node` of the operation `op` for the form.
@@ -385,13 +407,23 @@ pub(super) fn saved(
 fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
     require_page(shell, Page::Nodes)?;
     let form = shell.nodes.change.as_ref().ok_or(Refusal::Unexpected)?;
-    let (form, work) = form.on(event).map_err(|refusal| match refusal {
+    let (form, work) = form.on(event).map_err(form_refusal)?;
+    Ok(worked(shell, form, work))
+}
+
+/// Why the form took no event, as the shell says it.
+const fn form_refusal(refusal: first_run::Refusal) -> Refusal {
+    match refusal {
         first_run::Refusal::Busy => Refusal::Busy,
         first_run::Refusal::WrongStage
         | first_run::Refusal::Unexpected
         | first_run::Refusal::NotAcknowledged
         | first_run::Refusal::NotBuilt(_) => Refusal::Unexpected,
-    })?;
+    }
+}
+
+/// The page after its form came to `form` and asks for `work`.
+fn worked(shell: &Shell, form: NodeForm, work: FormWork) -> (Shell, ShellEffect) {
     let mut next = shell.clone();
     let effect = match work {
         FormWork::Nothing => {
@@ -421,7 +453,7 @@ fn on_form(shell: &Shell, event: NodeFormEvent) -> Step {
             ShellEffect::None
         }
     };
-    Ok((next, effect))
+    (next, effect)
 }
 
 /// "Use the new node" on the node that answered with another id: the question
@@ -441,7 +473,7 @@ pub(super) fn ask_new(shell: &Shell) -> Step {
     let mut next = shell.clone();
     next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
         different: different.clone(),
-        saving: None,
+        step: NewStep::Open,
         problem: None,
     })));
     next.nodes.news = News::None;
@@ -449,10 +481,11 @@ pub(super) fn ask_new(shell: &Shell) -> Step {
 }
 
 /// "Keep the saved ID", the cross, the backdrop or Escape: the question closes
-/// and nothing changes. Refused while the node is being saved.
+/// and nothing changes, also while the node is asked for the account. Refused
+/// while the node is being saved.
 pub(super) fn keep_saved(shell: &Shell) -> Step {
     let dialog = open_dialog(shell)?;
-    if dialog.saving.is_some() {
+    if matches!(dialog.step, NewStep::Saving(_)) {
         return Err(Refusal::Busy);
     }
     let mut next = shell.clone();
@@ -462,30 +495,21 @@ pub(super) fn keep_saved(shell: &Shell) -> Step {
 
 /// "Use the new node" in the question. `ticked` says whether the person ticked
 /// the box that says the owner told them the new id: without it nothing is
-/// saved. The node that was shown is the one that is saved.
+/// saved. The node that was shown is asked for the account, and it is the one
+/// that is saved.
 pub(super) fn confirm_new(shell: &Shell, ticked: bool) -> Step {
     let dialog = open_dialog(shell)?;
-    if dialog.saving.is_some() {
-        return Err(Refusal::Busy);
+    match dialog.step {
+        NewStep::Asking(_) | NewStep::Saving(_) => Err(Refusal::Busy),
+        NewStep::Open if ticked => Ok(account::ask_the_new_one(shell, dialog)),
+        NewStep::Open | NewStep::Without(_) => Err(Refusal::Unexpected),
     }
-    if !ticked {
-        return Err(Refusal::Unexpected);
-    }
-    let node = dialog.different.answered_node().clone();
-    let mut next = shell.clone();
-    let op = next.take_op();
-    next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
-        saving: Some(op),
-        problem: None,
-        ..dialog.clone()
-    })));
-    Ok((next, ShellEffect::SaveNode { op, node }))
 }
 
 /// The answer of `save_node` for the question.
 fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step {
     let dialog = open_dialog(shell)?;
-    if dialog.saving != Some(op) {
+    if dialog.step != NewStep::Saving(op) {
         return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
@@ -495,11 +519,7 @@ fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step 
             next.now_saved(dialog.different.answered_node());
         }
         Err(refusal) => {
-            next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
-                saving: None,
-                problem: Some(refusal),
-                ..dialog.clone()
-            })));
+            next = account::at(shell, dialog, NewStep::Open, Some(refusal));
         }
     }
     Ok((next, ShellEffect::None))

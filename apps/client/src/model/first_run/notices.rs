@@ -32,6 +32,30 @@ use crate::port::notices::{
 /// computer set to a slower double click can still pass it.
 pub const ANSWER_WAIT: Duration = Duration::from_millis(700);
 
+/// What the notices draw over the page and above it: whether, how many and which,
+/// and nothing of a change. Two equal ones leave the page at one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverPage {
+    /// Something covers the page.
+    pub covered: bool,
+    /// How many changes wait, as the bar says it.
+    pub waiting: usize,
+    /// What the bar says that could not be read.
+    pub unread: Option<Unread>,
+    /// The person asked for a new read, and it runs.
+    pub reading: bool,
+}
+
+impl OverPage {
+    /// Nothing is drawn there.
+    pub const NOTHING: Self = Self {
+        covered: false,
+        waiting: 0,
+        unread: None,
+        reading: false,
+    };
+}
+
 /// The notices of the open account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notices {
@@ -288,6 +312,17 @@ impl Notices {
         match self.view {
             View::Away => false,
             View::Change(_) | View::Guide(_) => true,
+        }
+    }
+
+    /// What is drawn over the page and above it.
+    #[must_use]
+    pub const fn over_page(&self) -> OverPage {
+        OverPage {
+            covered: self.covers(),
+            waiting: self.waiting(),
+            unread: self.unread,
+            reading: self.reading,
         }
     }
 

@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat port that talk: a page of the history, up to where a
-//! chat was shown, a send, and the calls the retries make on the library.
+//! chat was shown, a send, the messages that were not sent, and the calls the
+//! retries make on the library.
 //!
 //! Every contact is written to at the target the library makes of it at that
 //! call (`target_of_contact`): the library knows which nodes lead to the
 //! contact, also after a restart, and the client neither keeps a target nor
 //! has a rule on nodes. The client builds no card itself.
 //!
-//! This file is the only one that calls `send` and `resend_queued`, and each
-//! takes a [`MessagingTarget`] made by [`target_for`].
+//! This file is the only one that calls `send`, `send_unsent` and
+//! `resend_queued`, and each takes a [`MessagingTarget`] made by [`target_for`].
 //!
 //! - The newest page of a chat comes with what the library says of its contact:
 //!   the row of a contact can be on a page of the list that nobody read.
 //! - The history is the one source of stored text. A row sits at the place
 //!   the library gives it: the returned cursor of its page, plus its rank.
+//! - The text of a message is in the profile before its send waits for
+//!   anything ([`send`]): the library is asked to write it before the task of the
+//!   send begins, and that write waits for no call that asks a node. So a quit, a
+//!   lock or a crash loses no message that the person sent. Such a text is sent by
+//!   a press only, never by the runtime.
 //! - A send holds the gate of the inbox loop from the send to the page read
 //!   after it: the owner thread of the library runs one command at a time,
 //!   so a read of the inbox queued in between would hold the send's answer
@@ -31,6 +37,7 @@
 //! - Text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once. Nothing is logged.
 
+use std::future::Future;
 use std::time::SystemTime;
 
 use pigeon_sdk::error::SdkError;
@@ -38,25 +45,30 @@ use pigeon_sdk::handle::{
     HistoryCursor, HistoryDirection, HistoryPage, HistoryPageSize, MAX_CONTACT_LIST_PAGE_SIZE,
     ToSendCursor, ToSendRow,
 };
+use pigeon_sdk::messenger::SendReport;
 use pigeon_sdk::{
     AccountId, ContactListPageSize, Handle, HandleError, HistoryRowId, InboxOutcome,
-    MessagingTarget, NetworkId, NodeRoles, OutgoingText, ReceiverId, ResendReport,
+    MessagingTarget, NodeRoles, OutgoingText, ReceiverId, ResendReport,
 };
+use tokio::sync::oneshot;
 
 use super::super::connector;
 use super::account::Account;
-use super::calls::{Contact, roles_of};
+use super::calls::{Contact, roles_of, stored};
 use super::delivery::states_of;
 use super::list::{chat_contact, read_trust};
 use super::mapping::{
-    InboxError, history_fault, inbox_error, outgoing_fault, send_fault, shown_fault,
+    InboxError, delete_unsent_fault, history_fault, inbox_error, outgoing_fault, send_fault,
+    shown_fault, store_fault,
 };
 use super::retry::{Outbox, Page, Resent};
 use super::session::{Sending, SharedState};
+use super::thread::{Reply, spawn_answering};
 use super::trust::trust_now;
 use crate::port::chat::{
-    AccountKey, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, ListFault,
-    MessageText, RowKey, SendFault, SendOutcome, ShownFault, Trust,
+    AccountKey, DeleteUnsentFault, Delivery, Direction, HistoryFault, HistoryPosition,
+    HistorySlice, Line, ListFault, MessageText, RowKey, SendFault, SendOutcome, ShownFault,
+    StoreFault, Trust, UnsentText, UnsentTexts,
 };
 
 /// The page size of the history: the one of the settings file, checked by the
@@ -107,12 +119,42 @@ pub(super) async fn page(
     };
     let size = page_size(shared);
     let cursor = older.map(|place| HistoryCursor::new(place.value()));
+    // Before the history: a message sent between the two reads is in both, under
+    // one key, and never in none.
+    let unsent = match older {
+        None => Some(unsent_of(&handle, &account).await?),
+        Some(_) => None,
+    };
     let mut slice = read_page(shared, &handle, &account, cursor, size).await?;
+    slice.unsent = unsent;
     tell_states(shared, &handle, key, &mut slice).await;
     if older.is_none() {
         slice.contact = Some(chat_contact(&handle, &account).await);
     }
     Ok(slice)
+}
+
+/// The messages to `account` that were not sent, from the profile. The library
+/// gives strict UTF-8, so no text is lost here.
+async fn unsent_of(handle: &Handle, account: &AccountId) -> Result<UnsentTexts, HistoryFault> {
+    let read = handle
+        .unsent_texts(account)
+        .await
+        .map_err(|error| history_fault(&error))?;
+    let unreadable = read.unreadable();
+    let texts = read
+        .into_texts()
+        .into_iter()
+        .map(|unsent| {
+            let row = key_of_row(unsent.history_row());
+            let text = String::from_utf8_lossy(unsent.text()).into_owned();
+            UnsentText {
+                row,
+                text: MessageText::new(text),
+            }
+        })
+        .collect();
+    Ok(UnsentTexts { texts, unreadable })
 }
 
 /// Follows the newest message of the chat with `key`, an own one of the list
@@ -200,6 +242,11 @@ const fn key_of_row(id: HistoryRowId) -> RowKey {
     RowKey::new(*id.as_bytes())
 }
 
+/// The history row that the UI was given `row` for.
+const fn id_of_row(row: RowKey) -> HistoryRowId {
+    HistoryRowId::from_bytes(*row.bytes())
+}
+
 /// The lines of `page`, oldest first, each at its place, with no delivery
 /// state yet. A row whose text is not UTF-8 (the envelope rule of the library
 /// makes that impossible) keeps its place and shows nothing.
@@ -243,6 +290,7 @@ fn slice_of(shared: &SharedState, page: HistoryPage, reset: bool) -> HistorySlic
         lines,
         reset,
         contact: None,
+        unsent: None,
     }
 }
 
@@ -328,32 +376,146 @@ pub(super) async fn one_send<T>(
     step.await
 }
 
-/// The port call `send`.
-pub(super) async fn send(
+/// A text that the person sends.
+pub(super) struct Typed {
+    /// The contact it goes to.
+    pub(super) key: AccountKey,
+    /// The text.
+    pub(super) text: MessageText,
+    /// The message that was not sent and that this text replaces.
+    pub(super) replaces: Option<RowKey>,
+}
+
+/// A text that is in the profile, and where the answer of its send comes.
+pub(super) struct Stored {
+    /// Its key.
+    pub(super) row: RowKey,
+    /// The answer of the send.
+    pub(super) sent: oneshot::Receiver<Result<SendOutcome, SendFault>>,
+}
+
+/// The port call `send`: the library is asked to write the text now, and a task
+/// of its own waits for that and answers `reply`, and only then runs `then`, the
+/// send of the text with the key it is given. What waits for a turn or for a node
+/// comes after the text is in the profile.
+pub(super) fn send<A: Account, F>(
+    shared: &SharedState<A>,
+    typed: Typed,
+    reply: Reply<Result<Stored, StoreFault>>,
+    then: impl FnOnce(SharedState<A>, RowKey) -> F + 'static,
+) where
+    F: Future<Output = Result<SendOutcome, SendFault>> + 'static,
+{
+    let storing = store(shared, typed);
+    let (sent_to, sent) = oneshot::channel();
+    spawn_answering(shared, sent_to, |state, answer| async move {
+        let row = match storing.await {
+            Ok(row) => row,
+            Err(fault) => {
+                let _ = reply.send(Err(fault));
+                return;
+            }
+        };
+        let _ = reply.send(Ok(Stored { row, sent }));
+        answer.send(then(state, row).await);
+    });
+}
+
+/// Asks the library to write `typed` to the profile; the future waits for the
+/// answer.
+fn store<A: Account>(
+    shared: &SharedState<A>,
+    typed: Typed,
+) -> impl Future<Output = Result<RowKey, StoreFault>> + 'static + use<A> {
+    let asked = ask_to_store(shared, typed);
+    async move {
+        let stored = asked?.await;
+        stored.map(key_of_row).map_err(|error| store_fault(&error))
+    }
+}
+
+/// The call of the library that writes `typed`, made already.
+fn ask_to_store<A: Account>(
+    shared: &SharedState<A>,
+    typed: Typed,
+) -> Result<impl Future<Output = Result<HistoryRowId, HandleError>> + 'static + use<A>, StoreFault>
+{
+    let refused = StoreFault::Refused;
+    let Typed {
+        key,
+        text,
+        replaces,
+    } = typed;
+    let network = connector::public_network().ok_or(refused(SendFault::Unclassified))?;
+    let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec())
+        .map_err(|error| refused(outgoing_fault(error)))?;
+    drop(text);
+    let state = shared.borrow();
+    let session = state.session.as_ref().ok_or(refused(SendFault::Closed))?;
+    let account = session
+        .accounts
+        .get(&key)
+        .ok_or(refused(SendFault::Unclassified))?;
+    let replaces = replaces.map(id_of_row);
+    Ok(session
+        .handle
+        .store_unsent(account, &network, outgoing, replaces))
+}
+
+/// The port call `send_unsent`, and the send of a text that [`send`] stored.
+pub(super) async fn send_unsent(
+    shared: &SharedState,
+    key: AccountKey,
+    row: RowKey,
+) -> Result<SendOutcome, SendFault> {
+    send_in_turn(shared, key, async |talk| {
+        send_held(shared, key, talk, async |talk, target| {
+            let send = talk.handle.send_unsent(talk.rid, target, id_of_row(row));
+            send.await
+        })
+        .await
+    })
+    .await
+}
+
+/// The port call `send_again`.
+pub(super) async fn send_again(
     shared: &SharedState,
     key: AccountKey,
     text: MessageText,
 ) -> Result<SendOutcome, SendFault> {
     let network = connector::public_network().ok_or(SendFault::Unclassified)?;
-    let size = page_size(shared);
     let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
     drop(text);
     send_in_turn(shared, key, async |talk| {
-        send_held(shared, key, talk, &network, size, outgoing).await
+        send_held(shared, key, talk, async |talk, target| {
+            let send = talk.handle.send(talk.rid, target, &network, outgoing);
+            send.await
+        })
+        .await
     })
     .await
 }
 
-/// The calls of the send of `outgoing` to `key`, under the send lock and the
-/// gate of the inbox loop.
+/// The port call `delete_unsent`.
+pub(super) async fn delete_unsent(
+    shared: &SharedState,
+    row: RowKey,
+) -> Result<(), DeleteUnsentFault> {
+    let handle = stored(shared).ok_or(DeleteUnsentFault::Failed)?;
+    let deleted = handle.delete_unsent(id_of_row(row)).await;
+    deleted.map_err(|error| delete_unsent_fault(&error))
+}
+
+/// The calls of a send to `key`, under the send lock and the gate of the inbox
+/// loop: `call` is the send itself, to the target it is given.
 async fn send_held(
     shared: &SharedState,
     key: AccountKey,
     talk: Talk<Handle>,
-    network: &NetworkId,
-    size: HistoryPageSize,
-    outgoing: OutgoingText,
+    call: impl AsyncFnOnce(&Talk<Handle>, &MessagingTarget) -> Result<SendReport, HandleError>,
 ) -> Result<SendOutcome, SendFault> {
+    let size = page_size(shared);
     let roles = roles_of(&talk.node).ok_or(SendFault::Unclassified)?;
     let target = target_for(&talk.handle, &talk.account, &roles)
         .await
@@ -363,7 +525,7 @@ async fn send_held(
     }
     let sending = place_of_send(shared, key, &talk).await;
     set_sending(shared, sending);
-    let sent = talk.handle.send(talk.rid, &target, network, outgoing).await;
+    let sent = call(&talk, &target).await;
     // It ended, whatever it came to: no message is being sent now.
     set_sending(shared, None);
     let report = sent.map_err(|error| send_fault(&error))?;

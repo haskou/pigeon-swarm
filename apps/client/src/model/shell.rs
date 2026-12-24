@@ -26,20 +26,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::account_at::WithoutPress;
 use super::first_run::PasswordDoubt;
+use super::first_run::notices::OverPage;
 use super::node_copy::{NodeBox, NodeCopy};
+use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault,
-    FindFault, Findable, Found, HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault,
-    LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault,
-    RequestKey, RequestList, RequestTexts, RowKey, SafetyNumber, SearchText, SendFault,
-    SendOutcome, ShownFault, StartFault, StartReport, StrangersFault, TextsFault, Told, Trust,
+    DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Findable, Found,
+    HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
+    MessageText, NotEnded, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey,
+    RequestList, RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
+    ShownFault, StartFault, StartReport, StoreFault, StrangersFault, TextsFault, Told, Trust,
     TypedNumber,
 };
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{
-    AccountNumber, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
+    AccountNumber, NodeAddress, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -56,6 +60,7 @@ pub mod alias;
 pub mod alike;
 pub mod card;
 pub mod chats;
+pub mod contact_devices;
 pub mod contacts;
 pub mod conversation;
 pub mod cut;
@@ -71,8 +76,10 @@ pub mod language;
 pub mod link;
 pub mod lock;
 pub mod name_note;
+mod node_account;
 pub mod node_copy;
 pub mod nodes;
+pub mod official;
 pub mod op;
 pub mod own_node;
 pub mod password;
@@ -91,21 +98,23 @@ pub mod strings;
 pub mod subject;
 pub mod time;
 pub mod unsaved;
+pub mod unsent;
 pub mod username;
 pub mod verify;
 
 #[cfg(test)]
 mod tests;
 
-pub use add::{AddFlow, AddPhase, AddStep, Way};
+pub use add::{AddFlow, AddKeys, AddPhase, AddStep, Way};
 pub use alias::{Alias, Unalias};
 pub use alike::{Names, ShortNumber, Whose};
 pub use card::OwnCard;
 pub use chats::{Chats, Column, ColumnRow};
+pub use contact_devices::{ContactDevices, DrawnLine, SETTLED_AFTER};
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{ContactRead, Conversation, Gate, LocalLine, News, Owed};
+pub use conversation::{ContactRead, Conversation, Ends, Gate, LocalLine, News, Owed};
 pub use cut::{Cuts, MessageKey, Opened};
-pub use delivery::{Drawn, Mark, PausedPlace};
+pub use delivery::{Beside, Drawn, Mark, PausedPlace, offers_again};
 pub use details::{ContactProfile, Details, Number};
 pub use devices::{ActiveDevices, DevicesPage};
 pub use end::{End, EndPlace, Growth, Hold};
@@ -118,13 +127,13 @@ pub use link::Link;
 pub use lock::Dropped;
 pub use name_note::{HELD_FOR, NameNote, NoteSays};
 pub use nodes::{
-    Check as NodeCheck, Entry as NodeEntryState, News as NodesNews, NodePlace, NodesPage,
+    Check as NodeCheck, Entry as NodeEntryState, NewStep, News as NodesNews, NodePlace, NodesPage,
     Question as NodeQuestion, RemovalPress, RemoveNode, UseNew,
 };
 pub use op::Op;
 pub use own_node::OwnNode;
 pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
-pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
+pub use pending::{Composer, ComposerPhase, Excess, Outgoing, Pending, SendTicket, TextOf};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
@@ -137,6 +146,7 @@ pub use stored::{Kept, Stored};
 pub use strangers::{Setting, Strangers};
 pub use subject::Subject;
 pub use unsaved::Unsaved;
+pub use unsent::{LeftUnsent, UnsentDeletion};
 pub use username::{NameEdit, NameRead, UsernamePage, WayOn};
 pub use verify::Check;
 
@@ -182,7 +192,7 @@ pub struct Shell {
     /// How much of each of them is drawn.
     pub cuts: Cuts,
     /// The own messages "Try again" stored a new message for in this run, by
-    /// contact: they offer it no more.
+    /// contact, until a page shows the new one: they offer it no more.
     pub sent_again: BTreeMap<AccountKey, BTreeSet<RowKey>>,
     /// The composer of each contact, kept across a switch of the
     /// conversation, with why the last text was refused before it was sent.
@@ -191,6 +201,8 @@ pub struct Shell {
     /// that were refused, by contact, in the order of the sends; kept across
     /// a switch of the conversation.
     pub pending: BTreeMap<AccountKey, Vec<Pending>>,
+    /// The messages that were not sent whose deletion runs or failed.
+    pub not_deleted: BTreeMap<RowKey, UnsentDeletion>,
     /// Messages received in this session that this device could not store, by
     /// contact, oldest first, at most [`LOCAL_KEPT`] each. They are
     /// kept whatever conversation is open.
@@ -239,9 +251,13 @@ pub struct Shell {
     pub security: SecurityPage,
     /// The change of the password: it goes on while its page is not open.
     pub password: PasswordPage,
+    /// What the notices about the own devices draw over the shell and above it.
+    pub over_page: OverPage,
     /// Whether another node answers at the address of the own saved node: the
     /// banner of every screen.
     pub own_node: OwnNode,
+    /// The own node, once it said that it does not have the account.
+    pub(crate) without_account: Option<NodeAddress>,
     /// Whether the account has two or more active devices, for the
     /// conversations.
     pub active_devices: ActiveDevices,
@@ -300,6 +316,8 @@ pub enum ShellEvent {
         /// It is empty.
         empty: bool,
     },
+    /// What the notices about the own devices draw over the shell and above it.
+    OverPage(OverPage),
 }
 
 /// What the person can do in the shell.
@@ -324,6 +342,9 @@ pub enum UserEvent {
     MorePressed(MessageKey),
     /// The button over the end of the open chat: its newest message.
     NewestPressed,
+    /// "Got it" on the line drawn with this number: a device of the contact was
+    /// removed or added, and the person saw it.
+    DeviceLineSeen(DeviceLineId),
     /// "Show more contacts" under the rows of the side column.
     MoreContactsPressed,
     /// The composer form of the conversation with `to`, with the text as
@@ -338,6 +359,10 @@ pub enum UserEvent {
     RetryPressed(RowKey),
     /// "Try again" under the own message of this send that was not sent.
     RetryPendingPressed(SendTicket),
+    /// "Try again" under this message of an earlier run that was not sent.
+    RetryUnsentPressed(RowKey),
+    /// "Delete message" under this message that was not sent.
+    DeleteUnsentPressed(RowKey),
     /// "Add a contact" or "New message": the add flow opens.
     AddPressed,
     /// A segment of the add flow: by username or by contact card.
@@ -454,6 +479,8 @@ pub enum UserEvent {
         /// The box was ticked.
         ticked: bool,
     },
+    /// A press in the question about a node that does not have the account.
+    NodeWithout(WithoutPress),
     /// A press about the removal of a saved node.
     NodeRemoval(RemovalPress),
     /// "Copy" beside the whole node ID in this box.
@@ -594,18 +621,33 @@ pub enum PortAnswer {
         /// The page, or why not.
         answer: Result<HistorySlice, HistoryFault>,
     },
-    /// The answer of `send` of `text` to the contact `to`.
+    /// The answer of the store of a typed text to the contact `to`: the first one
+    /// of its `send`.
+    TextStored {
+        /// The contact.
+        to: AccountKey,
+        /// The ticket of the send.
+        ticket: SendTicket,
+        /// The key of the text in the profile, or why it is not there.
+        answer: Result<RowKey, StoreFault>,
+    },
+    /// The answer of a send to the contact `to`.
     Sent {
         /// The contact.
         to: AccountKey,
-        /// The text sent.
-        text: MessageText,
-        /// What started the send.
-        origin: Origin,
         /// The ticket of the send: its pending row takes its answer.
         ticket: SendTicket,
         /// What the send came to, or why not.
         answer: Result<SendOutcome, SendFault>,
+    },
+    /// The answer of `delete_unsent` for a message to the contact `with`.
+    UnsentDeleted {
+        /// The contact.
+        with: AccountKey,
+        /// The message.
+        row: RowKey,
+        /// Whether its text is gone.
+        answer: Result<(), DeleteUnsentFault>,
     },
     /// The answer of `delivery` for own messages to the contact `with`.
     DeliveryRead {
@@ -630,6 +672,26 @@ pub enum PortAnswer {
     },
     /// The wait `op` after a held press ([`Shell::held_wait`]) is over.
     HeldOver {
+        /// The wait.
+        op: Op,
+    },
+    /// The answer of `contact_devices` of the operation `op`.
+    ContactDevicesListed {
+        /// The operation that asked.
+        op: Op,
+        /// The changes, or why not.
+        answer: Result<Vec<DeviceLine>, DeviceLinesFault>,
+    },
+    /// The answer of `end_contact_devices` of the operation `op`.
+    ContactDevicesEnded {
+        /// The operation that asked.
+        op: Op,
+        /// Done, or not saved.
+        answer: Result<(), NotEnded>,
+    },
+    /// The wait `op` of the lines about devices ([`Shell::devices_wait`]) is
+    /// over.
+    DevicesSettled {
         /// The wait.
         op: Op,
     },
@@ -817,6 +879,13 @@ pub enum PortAnswer {
         /// The profile the library holds, none, or why not.
         answer: Result<Option<ProfileView>, ProfileFault>,
     },
+    /// The answer of `account_at` of the operation `op`.
+    AccountAsked {
+        /// The operation that asked.
+        op: Op,
+        /// Whether the node has the account.
+        answer: AccountAt,
+    },
     /// The answer of `save_node` of the operation `op`.
     NodeSaved {
         /// The operation that asked.
@@ -915,6 +984,9 @@ pub enum ShellEffect {
         /// The account the card names.
         account: AccountKey,
     },
+    /// The add flow leaves an add that was refused for changed keys: the port call
+    /// `leave_add`. No answer comes back.
+    LeaveAdd,
     /// Compute the safety number: the port call `safety_number`. The answer
     /// comes back with `op`.
     LoadNumber {
@@ -940,16 +1012,22 @@ pub enum ShellEffect {
         /// The place the page ends before; `None` for the newest.
         older: Option<HistoryPosition>,
     },
-    /// Send the text: the port call `send`.
+    /// Send a text: the port call `send`, `send_unsent` or `send_again`. The first
+    /// answers twice, once the text is stored and once it was sent.
     Send {
         /// The contact.
         to: AccountKey,
         /// The text.
-        text: MessageText,
-        /// What started the send.
-        origin: Origin,
+        what: Outgoing,
         /// The ticket of the send, handed back with its answer.
         ticket: SendTicket,
+    },
+    /// Delete a message that was not sent: the port call `delete_unsent`.
+    DeleteUnsent {
+        /// The contact it is for.
+        with: AccountKey,
+        /// The message.
+        row: RowKey,
     },
     /// Read where own messages that just came into view are: the port call
     /// `delivery`. A delivery event of the runtime may come before the line
@@ -966,6 +1044,22 @@ pub enum ShellEffect {
         with: AccountKey,
         /// The newest message that was shown.
         row: RowKey,
+    },
+    /// List the changes of the devices of a contact: the port call
+    /// `contact_devices`. The answer comes back with `op`.
+    ListContactDevices {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+    },
+    /// End a change of the devices of a contact, which the person saw: the port
+    /// call `end_contact_devices`. The answer comes back with `op`.
+    EndContactDevices {
+        /// The operation.
+        op: Op,
+        /// The number the line was drawn with.
+        line: DeviceLineId,
     },
     /// Delete the history of a chat: the port call `delete_history`. The
     /// answer comes back with `op`.
@@ -1092,6 +1186,14 @@ pub enum ShellEffect {
     /// Save the node that was reached: the port calls `save_node` and
     /// `keep_node`. The answer comes back with `op`.
     SaveNode {
+        /// The operation.
+        op: Op,
+        /// The node the person was shown.
+        node: ReachedNode,
+    },
+    /// Ask the node that was reached whether it has the account, before it is
+    /// saved: the port call `account_at`. The answer comes back with `op`.
+    AskAccount {
         /// The operation.
         op: Op,
         /// The node the person was shown.
@@ -1236,6 +1338,7 @@ impl Shell {
             sent_again: BTreeMap::new(),
             composers: BTreeMap::new(),
             pending: BTreeMap::new(),
+            not_deleted: BTreeMap::new(),
             local: BTreeMap::new(),
             unsaved: Unsaved::none(),
             next_local: 0,
@@ -1253,10 +1356,12 @@ impl Shell {
             strangers: Strangers::unread(),
             nodes: NodesPage::closed(),
             node_copy: None,
+            over_page: OverPage::NOTHING,
             devices: DevicesPage::Closed,
             security: SecurityPage::Overview,
             password: PasswordPage::new(),
             own_node: OwnNode::new(),
+            without_account: None,
             active_devices: ActiveDevices::new(),
             profile: ProfilePage::closed(),
             username: UsernamePage::closed(),
@@ -1302,11 +1407,15 @@ impl Shell {
     pub fn apply(&mut self, event: ShellEvent) -> Outcome {
         match self.step(event) {
             Ok((next, effect)) => {
-                let next = next.with_news_spoken(self).with_name_note();
+                let next = next
+                    .with_news_spoken(self)
+                    .with_name_note()
+                    .with_devices_settled(self);
                 let (next, effect) = next.with_due_mark(effect);
                 let (next, effect) = next.with_due_read(effect);
                 let (next, effect) = next.with_due_strangers(effect);
-                let (mut next, effect) = next.with_due_texts(effect);
+                let (next, effect) = next.with_due_texts(effect);
+                let (mut next, effect) = next.with_due_devices(effect);
                 next.drop_stale_node_copy();
                 *self = next;
                 Outcome::Moved(effect)
@@ -1330,6 +1439,15 @@ impl Shell {
             ShellEvent::Runtime(event) => self.on_runtime(event),
             ShellEvent::End { place, in_view } => end::seen(self, place, in_view),
             ShellEvent::Field { with, form, empty } => pending::field(self, with, form, empty),
+            ShellEvent::OverPage(over_page) => Ok((self.under(over_page), ShellEffect::None)),
+        }
+    }
+
+    /// This shell under what the notices draw as `over_page`.
+    fn under(&self, over_page: OverPage) -> Self {
+        Self {
+            over_page,
+            ..self.clone()
         }
     }
 
@@ -1343,13 +1461,7 @@ impl Shell {
     fn on_press(&self, event: UserEvent) -> Step {
         match event {
             UserEvent::RetryStartPressed => link::retry(self),
-            UserEvent::HomePressed => Ok((
-                Self {
-                    main: Main::Home,
-                    ..self.clone()
-                },
-                ShellEffect::None,
-            )),
+            UserEvent::HomePressed => Ok((self.at_home(), ShellEffect::None)),
             UserEvent::ContactPressed(account) => details::open(self, account),
             UserEvent::MoreContactsPressed => contacts::more(self),
             UserEvent::ChatPressed(account) => conversation::open(self, account),
@@ -1358,9 +1470,12 @@ impl Shell {
             UserEvent::OlderPressed => conversation::older(self),
             UserEvent::MorePressed(message) => cut::more(self, message),
             UserEvent::NewestPressed => end::newest(self),
+            UserEvent::DeviceLineSeen(line) => contact_devices::got_it(self, line),
             UserEvent::SendSubmitted { to, text } => pending::submit(self, to, &text),
             UserEvent::RetryPressed(row) => delivery::retry(self, row),
             UserEvent::RetryPendingPressed(ticket) => pending::retry_pending(self, ticket),
+            UserEvent::RetryUnsentPressed(row) => unsent::retry(self, row),
+            UserEvent::DeleteUnsentPressed(row) => unsent::delete(self, row),
             UserEvent::AddPressed => add::open(self),
             UserEvent::WayPressed(way) => add::way(self, way),
             UserEvent::SearchSubmitted(typed) => add::search(self, &typed),
@@ -1412,6 +1527,7 @@ impl Shell {
             UserEvent::NodeNewPressed => nodes::ask_new(self),
             UserEvent::NodeKeepPressed => nodes::keep_saved(self),
             UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
+            UserEvent::NodeWithout(press) => nodes::press_without(self, press),
             UserEvent::NodeRemoval(press) => nodes::press_removal(self, press),
             UserEvent::NodeCopyPressed(place) => node_copy::press(self, place),
             UserEvent::DevicesRetryPressed => devices::retry(self),
@@ -1440,6 +1556,14 @@ impl Shell {
             UserEvent::UsernameDismissed => username::dismiss(self),
             UserEvent::UsernameWayPressed(way) => username::way_on(self, way),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
+        }
+    }
+
+    /// This shell on its first pane.
+    fn at_home(&self) -> Self {
+        Self {
+            main: Main::Home,
+            ..self.clone()
         }
     }
 
@@ -1473,15 +1597,26 @@ impl Shell {
                 older,
                 answer,
             } => conversation::page_loaded(self, with, older, answer),
-            PortAnswer::Sent {
-                to, ticket, answer, ..
-            } => delivery::sent(self, to, ticket, answer),
+            PortAnswer::TextStored { to, ticket, answer } => {
+                pending::text_stored(self, to, ticket, answer)
+            }
+            PortAnswer::Sent { to, ticket, answer } => delivery::sent(self, to, ticket, answer),
+            PortAnswer::UnsentDeleted { with, row, answer } => {
+                unsent::deleted(self, with, row, answer)
+            }
             PortAnswer::DeliveryRead { with, rows } => Ok(delivery::read(self, with, &rows)),
             PortAnswer::MarkedShown { with, row, answer } => {
                 shown::answered(self, with, row, answer)
             }
             PortAnswer::Waited { op } => spoken::waited(self, op),
             PortAnswer::HeldOver { op } => name_note::waited(self, op),
+            PortAnswer::ContactDevicesListed { op, answer } => {
+                contact_devices::listed(self, op, answer)
+            }
+            PortAnswer::ContactDevicesEnded { op, answer } => {
+                contact_devices::ended(self, op, answer)
+            }
+            PortAnswer::DevicesSettled { op } => contact_devices::settled(self, op),
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
             }
@@ -1522,6 +1657,7 @@ impl Shell {
                 account,
                 answer,
             } => details::profile_loaded(self, op, account, answer),
+            PortAnswer::AccountAsked { op, answer } => nodes::account_asked(self, op, answer),
             PortAnswer::NodeSaved { op, answer, listed } => nodes::saved(self, op, answer, listed),
             PortAnswer::NodeRemoved { op, answer, listed } => {
                 nodes::removed(self, op, answer, listed)
@@ -1546,10 +1682,14 @@ impl Shell {
                 name_and_port,
                 answer,
             } => own_node::reported(self, node, name_and_port, answer),
+            ChatEvent::AccountAtOwnNode { node, says } => node_account::reported(self, node, says),
             ChatEvent::UsernameChanged => Ok(username::changed(self)),
             ChatEvent::RemovalWaits(waits) => Ok(devices::waits_changed(self, &waits)),
             ChatEvent::RequestsChanged { from } => requests::changed(self, from),
             ChatEvent::ContactsChanged => Ok(self.clone().reloading()),
+            ChatEvent::ContactDevicesChanged => {
+                Ok((contact_devices::woken(self), ShellEffect::None))
+            }
             ChatEvent::NamesChanged(known) => Ok((self.with_names(known), ShellEffect::None)),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }

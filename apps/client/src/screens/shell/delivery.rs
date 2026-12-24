@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The line under an own message: where the message is, or where its send is,
-//! and "Try again".
+//! "Try again", and "Delete message" for one that was not sent.
 //!
 //! - The words carry the whole meaning; the icon and the colour only repeat
 //!   it. Nothing here announces itself: no line is a live region.
@@ -10,15 +10,22 @@
 use dioxus::prelude::*;
 
 use super::Desk;
-use super::conversation::PendingMark;
-use super::handlers::{ShellControl, retry_form, retry_pending_form};
+use super::conversation::{PendingMark, UnsentDelete};
+use super::handlers::{
+    ShellControl, UnsentPress, delete_pending_form, delete_unsent_form, retry_form,
+    retry_pending_form, retry_unsent_form,
+};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
-use crate::model::shell::strings::chat::{Loudness, delivery_words, send_fault};
+use crate::model::shell::strings::chat::{
+    Loudness, UNSENT, delivery_words, second_line, send_fault,
+};
+use crate::model::shell::{Beside, offers_again};
 use crate::port::chat::{Delivery, HistoryPosition, Rest, RowKey};
 use crate::text::common::words as common;
+use crate::text::history::erase;
 use crate::text::shell::chat as text;
 
 /// The icon beside the words of `state`.
@@ -33,21 +40,22 @@ pub(super) const fn icon_of(state: Delivery, loudness: Loudness) -> IconName {
 
 /// The delivery line under an own message in `state`, whose waiting copies the
 /// app sends again by itself when `app_retries`; `newest_paused` says that it is
-/// the newest message of the chat that is paused. `retry` is the message and its
-/// place when "Try again" may send it again; only a message that no device is
-/// known to have shows it. A device that never `sends` shows no words about a
-/// second send.
+/// the newest message of the chat that is paused, and `beside` what else the chat
+/// says of its place. `retry` is the message and its place when "Try again" may
+/// send it again; only one in a state of [`offers_again`] shows it. A device that
+/// never `sends` shows no words about a second send.
 #[component]
 pub fn DeliveryLine(
     state: Delivery,
     app_retries: bool,
     newest_paused: bool,
+    beside: Beside,
     retry: Option<(HistoryPosition, RowKey)>,
     sends: bool,
 ) -> Element {
     let words = delivery_words(state, app_retries, newest_paused);
-    let more = words
-        .more
+    let retry = retry.filter(|_| offers_again(state));
+    let more = second_line(state, words, beside, retry.is_some())
         .filter(|_| sends || state != Delivery::Partly(Rest::Lost));
     let icon = icon_of(state, words.loudness);
     let class = match words.loudness {
@@ -55,7 +63,6 @@ pub fn DeliveryLine(
         Loudness::Warn => "delivery warn",
         Loudness::Danger => "delivery failed",
     };
-    let retry = retry.filter(|_| matches!(state, Delivery::NotDelivered(_)));
     rsx! {
         div { class,
             Icon { name: icon, size: if words.loudness == Loudness::Quiet { IconSize::Px13 } else { IconSize::Px14 } }
@@ -106,12 +113,64 @@ fn RetryForm(id: String, control: ShellControl) -> Element {
     }
 }
 
-/// The line under an own message whose send did not answer yet: "Sending…"
-/// while it runs; why it did not go, and "Try again" when `retry`, once it
-/// failed and nothing went out.
+/// The "Delete message" form of an own message that was not sent, as
+/// [`RetryForm`]. `failed` says that a deletion of it did not work.
 #[component]
-pub fn PendingLine(mark: PendingMark, retry: bool) -> Element {
+fn DeleteForm(id: String, row: RowKey, failed: bool) -> Element {
+    let desk = use_context::<Desk>();
+    rsx! {
+        form {
+            id,
+            class: "action-form",
+            onsubmit: move |event: FormEvent| {
+                event.prevent_default();
+                desk.press(ShellControl::Unsent(UnsentPress::Delete(row)));
+            },
+            Button {
+                kind: ButtonKind::Neutral,
+                label: texts().plain(text::UNSENT_DELETE),
+                small: true,
+            }
+        }
+        if failed {
+            p { class: "delivery-why", "{texts().plain(erase::FAILED_TEXT)}" }
+        }
+    }
+}
+
+/// The line under an own message that is not stored in the history: "Sending…"
+/// while its send runs; why it did not go, and "Try again" when `retry`, once it
+/// failed and nothing went out; or that it was not sent, for one of an earlier
+/// run. `delete` is the message when its text is on this device only: it can be
+/// deleted. A device that never `sends` says that it was not sent, and offers
+/// nothing.
+#[component]
+pub fn PendingLine(
+    mark: PendingMark,
+    retry: bool,
+    #[props(default)] delete: Option<UnsentDelete>,
+    #[props(default = true)] sends: bool,
+) -> Element {
     match mark {
+        PendingMark::Left(..) if !sends => rsx! {
+            div { class: "delivery failed",
+                Icon { name: IconName::Alert, size: IconSize::Px14 }
+                div { class: "delivery-words",
+                    p { class: "delivery-line", "{texts().plain(text::SEND_NOT_SENT_TITLE)}" }
+                }
+            }
+        },
+        PendingMark::Left(place, row) => rsx! {
+            div { class: "delivery failed",
+                NoticeBox { notice: UNSENT }
+                if retry {
+                    RetryForm { id: retry_unsent_form(place), control: ShellControl::Unsent(UnsentPress::Retry(row)) }
+                }
+                if let Some(delete) = delete {
+                    DeleteForm { id: delete_unsent_form(place), row: delete.row, failed: delete.failed }
+                }
+            }
+        },
         PendingMark::Sending => rsx! {
             p { class: "delivery",
                 Icon { name: IconName::Clock, size: IconSize::Px13 }
@@ -124,8 +183,11 @@ pub fn PendingLine(mark: PendingMark, retry: bool) -> Element {
                 if retry && fault.retryable() {
                     RetryForm {
                         id: retry_pending_form(ticket),
-                        control: ShellControl::RetryPending(ticket),
+                        control: ShellControl::Unsent(UnsentPress::RetryPending(ticket)),
                     }
+                }
+                if let Some(delete) = delete {
+                    DeleteForm { id: delete_pending_form(ticket), row: delete.row, failed: delete.failed }
                 }
             }
         },

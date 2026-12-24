@@ -3,7 +3,7 @@
 """Main components of the Nest design file. Each is a component or a component set with properties."""
 
 from kit import F, IC, LINE, SP, T, X
-from msgreq_copy import CONTACT, PAUSED
+from msgreq_copy import CONTACT, CONTACT_DEVICES, PAUSED
 
 LOGO = "../docs/assets/logo.png"  # relative to design/, where the CLI runs
 A = "client/nest/assets/"
@@ -160,8 +160,8 @@ def define(d):
     d.component("Quote", [(None, F("", F("Bar", d=None, w=3, h=18, r=2, fill="border/strong"), IC("reply", 14, "text/3"), T("Sam", "support/strong", "text/2", name="Who"),
                                    T("This one? cocina.example/lemon-pasta", "support", "text/3", name="Text", w="fill", lines=1), w=420, gap=8, cross="center"))],
                 [("Who", "text", "Sam", "Who"), ("Text", "text", "This one?", "Text")], 40, y)
-    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T("A device was added to Alice’s account", "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
-                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", "A device was added to Alice’s account", "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
+    d.component("System line", [(None, F("", IC("shield", 13, "teal"), T(CONTACT_DEVICES["shell-chat-device-added"][0][0], "label", "text/2", name="Text"), h=28, pad=(0, 14), gap=8, cross="center",
+                                         r="radius/pill", fill="bg/hover"))], [("Text", "text", CONTACT_DEVICES["shell-chat-device-added"][0][0], "Text"), ("Glyph", "instanceSwap", None, "Icon")], 460, y)
     y += 110
     d.component("Link card", [(None, F("", F("Thumb", d=None, w=76, h=76, r="radius/sm", fill="bg/raised", clip=True),
                                        F("Words", T("cocina.example", "time", "text/3", name="Site"), T("Lemon pasta in 20 minutes", "body/strong", "text/brand", name="Title", w="fill"),

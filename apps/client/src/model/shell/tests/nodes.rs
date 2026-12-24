@@ -8,9 +8,10 @@ use super::{moved, refused, user};
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::strings::nodes::{SAVED, SWITCHED, chip};
 use crate::model::shell::{
-    NodeCheck, NodeEntryState, NodeQuestion, NodesNews, Op, Page, PortAnswer, Refusal, Shell,
-    ShellEffect, ShellEvent, UserEvent,
+    NewStep, NodeCheck, NodeEntryState, NodeQuestion, NodesNews, Op, Page, PortAnswer, Refusal,
+    Shell, ShellEffect, ShellEvent, UserEvent,
 };
+use crate::port::account_at::AccountAt;
 use crate::port::doubles::{PLANTED_NODE_ID, different_node, node_address, reached_node};
 use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode};
 use crate::test_probes::{english, spanish};
@@ -46,6 +47,7 @@ pub(super) fn op_of(effect: &ShellEffect) -> Op {
     let (ShellEffect::ReadNode { op }
     | ShellEffect::ProbeNode { op, .. }
     | ShellEffect::ReachNode { op, .. }
+    | ShellEffect::AskAccount { op, .. }
     | ShellEffect::SaveNode { op, .. }
     | ShellEffect::RemoveNode { op, .. }) = effect
     else {
@@ -123,6 +125,24 @@ pub(super) fn submit(shell: &mut Shell, typed: &str) -> ShellEffect {
     )
 }
 
+/// The press `press`, which uses a node: the effect that asks the node for the
+/// account, and nothing else.
+#[track_caller]
+pub(super) fn ask(shell: &mut Shell, press: UserEvent) -> ShellEffect {
+    let ask = moved(shell, user(press));
+    assert!(matches!(ask, ShellEffect::AskAccount { .. }), "{ask:?}");
+    ask
+}
+
+/// The press `press`, which uses a node, and the node has the account: the
+/// effect that saves it.
+#[track_caller]
+pub(super) fn used(shell: &mut Shell, press: UserEvent) -> ShellEffect {
+    let op = op_of(&ask(shell, press));
+    let answer = AccountAt::Held;
+    moved(shell, port(PortAnswer::AccountAsked { op, answer }))
+}
+
 /// The Nodes page of `shell`, with no form open: the node `typed` is typed,
 /// reached, used and saved.
 pub(super) fn use_typed(shell: &mut Shell, typed: &str) {
@@ -135,7 +155,7 @@ pub(super) fn use_typed(shell: &mut Shell, typed: &str) {
             answer: Ok(reached_node(typed)),
         }),
     );
-    let save = moved(shell, user(UserEvent::NodeUsePressed));
+    let save = used(shell, UserEvent::NodeUsePressed);
     moved(
         shell,
         port(PortAnswer::NodeSaved {
@@ -332,7 +352,7 @@ fn a_typed_node_is_reached_shown_and_saved_only_when_the_person_uses_it() {
         &shell.nodes.entry,
         NodeEntryState::Saved { node, .. } if node.name_and_port() == NAME
     ));
-    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let save = used(&mut shell, UserEvent::NodeUsePressed);
     let ShellEffect::SaveNode { op, node } = &save else {
         panic!("{save:?}");
     };
@@ -368,7 +388,7 @@ fn news_after(mut shell: Shell, node: &ReachedNode) -> (NodesNews, String) {
             answer: Ok(node.clone()),
         }),
     );
-    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let save = used(&mut shell, UserEvent::NodeUsePressed);
     moved(
         &mut shell,
         port(PortAnswer::NodeSaved {
@@ -462,7 +482,7 @@ fn a_node_that_cannot_be_written_stays_on_the_form_and_the_entry_node_is_unchang
             answer: Ok(reached_node("other.example.org:2049")),
         }),
     );
-    let save = moved(&mut shell, user(UserEvent::NodeUsePressed));
+    let save = used(&mut shell, UserEvent::NodeUsePressed);
     moved(
         &mut shell,
         port(PortAnswer::NodeSaved {
@@ -590,10 +610,7 @@ fn keeping_the_saved_id_closes_the_question_and_changes_nothing() {
 #[test]
 fn the_node_that_is_saved_is_the_one_that_was_shown_in_the_question() {
     let (mut shell, different) = question();
-    let save = moved(
-        &mut shell,
-        user(UserEvent::NodeNewConfirmed { ticked: true }),
-    );
+    let save = used(&mut shell, UserEvent::NodeNewConfirmed { ticked: true });
     let ShellEffect::SaveNode { op, node } = &save else {
         panic!("{save:?}");
     };
@@ -620,10 +637,7 @@ fn the_node_that_is_saved_is_the_one_that_was_shown_in_the_question() {
 #[test]
 fn a_new_node_that_cannot_be_written_leaves_the_question_open_with_the_reason() {
     let (mut shell, different) = question();
-    let save = moved(
-        &mut shell,
-        user(UserEvent::NodeNewConfirmed { ticked: true }),
-    );
+    let save = used(&mut shell, UserEvent::NodeNewConfirmed { ticked: true });
     moved(
         &mut shell,
         port(PortAnswer::NodeSaved {
@@ -636,17 +650,14 @@ fn a_new_node_that_cannot_be_written_leaves_the_question_open_with_the_reason() 
         panic!("the question stays: {:?}", shell.nodes.dialog);
     };
     assert_eq!(open.problem, Some(NodeRefusal::NotSaved));
-    assert_eq!(open.saving, None);
+    assert_eq!(open.step, NewStep::Open);
     assert_eq!(check_of(&shell), NodeCheck::Different(different));
 }
 
 #[test]
 fn the_question_is_busy_while_the_node_is_saved() {
     let (mut shell, _) = question();
-    moved(
-        &mut shell,
-        user(UserEvent::NodeNewConfirmed { ticked: true }),
-    );
+    used(&mut shell, UserEvent::NodeNewConfirmed { ticked: true });
     for event in [
         UserEvent::NodeKeepPressed,
         UserEvent::NodeNewConfirmed { ticked: true },

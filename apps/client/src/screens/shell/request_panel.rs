@@ -18,9 +18,9 @@ use dioxus::prelude::*;
 use super::compare::WhereNote;
 use super::handlers::{FieldForm, ShellControl};
 use super::history::FullNotice;
-use super::parts::SafetyBlock;
+use super::parts::{NotOfficialChip, SafetyBlock};
 use super::request_texts::TextsPart;
-use super::requests::{Mark, ReceivedLine, RequestChip, SenderName};
+use super::requests::{Mark, ReceivedLine, RequestChip, SenderName, is_marked};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::AvatarSize;
@@ -74,6 +74,9 @@ pub fn Panel(
             Who { line: line.clone(), today }
             div { class: "request-state",
                 RequestChip { trust: line.trust }
+                if is_marked(&line) {
+                    NotOfficialChip {}
+                }
                 // The status region of the page, unless a dialog has it.
                 if speaks {
                     Doing { now: matched.then_some(Work::NumbersMatched) }

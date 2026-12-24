@@ -31,7 +31,12 @@ use crate::text::removed::delete;
 pub(super) fn GiveUpView(state: GivingUp) -> Element {
     match state {
         GivingUp::Checking => rsx! { Checking {} },
-        GivingUp::Asking { why, question } => rsx! { Asking { why, question } },
+        // A new dialog at each try: see `Question::attempt`.
+        GivingUp::Asking { why, question } => rsx! {
+            for question in [question] {
+                Asking { key: "{question.attempt}", why, question }
+            }
+        },
         GivingUp::Running { .. } => rsx! { DeletingCard { title: key::GIVE_UP_BUSY_TITLE } },
         GivingUp::Ended(end) => rsx! { Ended { end } },
     }

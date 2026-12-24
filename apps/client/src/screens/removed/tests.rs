@@ -15,10 +15,11 @@ use crate::model::first_run::strings::{PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_
 use crate::model::shell::MessageKey;
 use crate::port::chat::{
     ChatBackend, ChatPage, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery,
-    Direction, HistoryFault, HistorySlice, ListFault, NotDeliveredWhy, Rest, StoredRequests, Trust,
+    Direction, HistoryFault, HistorySlice, ListFault, MessageText, NotDeliveredWhy, Rest,
+    StoredRequests, Trust, UnsentText, UnsentTexts,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, Waits, at, chat_row, contact, key, line, me, own_line, row,
+    ChatCall, ChatDouble, ChatScript, Waits, chat_row, contact, key, line, me, own_line, row,
     slice, told,
 };
 use crate::port::doubles::{Script, ScriptedBackend};
@@ -259,7 +260,7 @@ fn with_a_long_message() -> ChatScript {
 
 /// The form of "Show more of it" under that message.
 fn long_form() -> String {
-    more_form(MessageKey::Stored(row(0)), Some(at(0)))
+    more_form(MessageKey::Stored(row(0)), Some(0))
 }
 
 /// Every delivery state, and its line in English and Spanish as the page has it.
@@ -693,6 +694,76 @@ fn the_screens_speak_the_language_of_the_page() {
             "{html}"
         );
     }
+}
+
+/// A profile whose chat with Alice holds the message `text`, which was not sent,
+/// and `unreadable` more that cannot be read.
+fn with_unsent(text: &str, unreadable: usize) -> ChatScript {
+    let mut page = slice(vec![line(0, Direction::Received, "hola", 1_000)]);
+    page.unsent = Some(UnsentTexts {
+        texts: vec![UnsentText {
+            row: row(9),
+            text: MessageText::new(text.to_owned()),
+        }],
+        unreadable,
+    });
+    let alice = contact(1, "Alice Martin");
+    ChatScript {
+        chats: Ok(ChatPage {
+            rows: vec![chat_row(alice.clone(), Direction::Received, "hola", 1_000)],
+            unsent: vec![alice.clone()],
+            ..ChatPage::default()
+        }),
+        ..stored(vec![alice], page)
+    }
+}
+
+#[test]
+fn a_removed_device_shows_an_unsent_text_with_nothing_to_press() {
+    for (language, title, short, unreadable) in [
+        (
+            Language::ENGLISH,
+            "Not sent.",
+            "Not sent",
+            "2 messages that were not sent cannot be read on this device",
+        ),
+        (
+            Language::SPANISH,
+            "No enviado.",
+            "No enviado",
+            "2 mensajes que no se enviaron no se pueden leer en este dispositivo",
+        ),
+    ] {
+        let run = Run::in_chat_in(with_unsent("se queda aqui", 2), 0, language);
+        let html = run.html();
+        for part in [title, "se queda aqui", &format!(">{short}<")] {
+            assert_eq!(html.matches(part).count(), 1, "{part}: {html}");
+        }
+        let plain = html.replace(['\u{2068}', '\u{2069}'], "");
+        assert!(plain.contains(unreadable), "{html}");
+        // The control: the same chat with no such message has the same buttons.
+        let mut without = with_unsent("", 0);
+        if let Ok(page) = &mut without.page {
+            page.unsent = None;
+        }
+        let other = Run::in_chat_in(without, 0, language).html();
+        assert!(!other.contains(title), "{other}");
+        for control in ["<button", "<form", "<input", "<a "] {
+            let count = |html: &str| html.matches(control).count();
+            assert_eq!(count(&html), count(&other), "{control}: {html}");
+        }
+        // Nothing says that it can be sent or deleted here.
+        for words in [chat_text::UNSENT_TEXT, chat_text::UNSENT_DELETE] {
+            let texts = crate::text::Texts::new(catalogue().0, language);
+            let said = escaped(&texts.plain(words).to_string());
+            assert!(!html.contains(&said), "{html}");
+        }
+    }
+}
+
+#[test]
+fn an_unsent_text_of_a_removed_device_shows_a_payload_as_text() {
+    assert_slot_shows_text(|text| Run::in_chat(with_unsent(text, 0), 0).html());
 }
 
 #[test]

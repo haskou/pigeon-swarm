@@ -14,16 +14,24 @@ use crate::components::icon::{Icon, IconSize};
 use crate::components::note::{NoteKind, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::shell::Check;
+use crate::model::shell::strings::add::number_fault as before_add_fault;
 use crate::model::shell::strings::trust::number_fault;
 use crate::port::chat::{NumberFault, SafetyNumber};
 use crate::text::UserText;
-use crate::text::shell::trust as key;
+use crate::text::shell::{add, trust as key};
 
 /// The comparison with a contact, who sees the user as `own`. `number` is the
 /// own number when this view shows it; `check` is where the comparison is. It
-/// names nobody: the page around it says who the contact is.
+/// names nobody: the page around it says who the contact is. `before_add` when it
+/// stands on the card of an account that is not added: its words call nobody a
+/// contact, and there is no chat to speak of.
 #[component]
-pub fn Compare(own: Option<UserText>, number: Option<SafetyNumber>, check: Check) -> Element {
+pub fn Compare(
+    own: Option<UserText>,
+    number: Option<SafetyNumber>,
+    check: Check,
+    #[props(default)] before_add: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let busy = matches!(check, Check::Checking(_));
@@ -36,10 +44,22 @@ pub fn Compare(own: Option<UserText>, number: Option<SafetyNumber>, check: Check
     } else {
         FieldState::Ready
     };
+    let intro = if before_add {
+        add::COMPARE_INTRO
+    } else {
+        key::COMPARE_INTRO
+    };
+    let refused = refused.map(|fault| {
+        if before_add {
+            before_add_fault(fault)
+        } else {
+            number_fault(fault)
+        }
+    });
     rsx! {
         section { class: "compare",
             h3 { class: "compare-title", "{words.plain(key::COMPARE_TITLE)}" }
-            p { class: "compare-intro", "{words.plain(key::COMPARE_INTRO)}" }
+            p { class: "compare-intro", "{words.plain(intro)}" }
             if let Some(number) = number {
                 p { class: "compare-label", "{words.plain(key::YOUR_SCREEN)}" }
                 SafetyBlock { number }
@@ -55,8 +75,8 @@ pub fn Compare(own: Option<UserText>, number: Option<SafetyNumber>, check: Check
                     help: words.plain(key::NUMBER_HELP),
                     state,
                 }
-                if let Some(fault) = refused {
-                    NoticeBox { notice: number_fault(fault) }
+                if let Some(notice) = refused {
+                    NoticeBox { notice }
                 }
                 div { class: "compare-actions",
                     Button { kind: ButtonKind::Primary, label: words.plain(key::COMPARE), busy }

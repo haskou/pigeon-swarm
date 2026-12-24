@@ -32,7 +32,7 @@ impl StoredPort for ChatDouble {
             ];
             let chats = [
                 script.chats.as_ref().ok(),
-                started.and_then(|report| report.chats.as_ref().ok()),
+                started.and_then(|report| report.chats.as_deref().ok()),
             ];
             let contacts = contacts.into_iter().flatten().flat_map(|page| &page.rows);
             let chats = chats.into_iter().flatten().flat_map(|page| &page.rows);

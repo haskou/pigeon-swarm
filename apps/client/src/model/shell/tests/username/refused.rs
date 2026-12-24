@@ -220,25 +220,88 @@ fn the_answer_to_an_earlier_change_is_not_told_as_one_of_this_change() {
         };
         for (fault, why) in [
             (
-                UsernameFault::RenameStopped(NodeFault::AccountCap),
+                NameRefused::from(UsernameFault::RenameStopped(NodeFault::AccountCap)),
                 NodeFault::AccountCap,
             ),
-            (UsernameFault::Node(NodeFault::KeyFull), NodeFault::KeyFull),
+            (of(NodeFault::KeyFull, "sam"), NodeFault::KeyFull),
         ] {
             let start = page(Some(kept.clone()));
             let (shell, op, _) = sent(start, "ana", Findable::ByName);
-            let shell = answered(shell, op, Err(fault), Some(kept.clone()));
+            let shell = answered_with(shell, op, fault, HeldNow::Read(Some(kept.clone())));
             assert_eq!(
                 shell.username.edit,
                 NameEdit::Refused {
                     form: form("ana", Findable::ByName),
                     named: "sam".to_owned(),
-                    why: Stopped::Node(why),
+                    why: Stopped::Earlier(why),
                 },
                 "{standing:?}"
             );
         }
     }
+}
+
+/// The refusal `fault` of the step of the username `name`.
+fn of(fault: NodeFault, name: &str) -> NameRefused<UsernameFault> {
+    NameRefused {
+        fault: UsernameFault::Node(fault),
+        name: Some(typed(name)),
+    }
+}
+
+/// `shell` after the change `op` was refused as `refused` says, with `held` after
+/// it.
+fn answered_with(
+    mut shell: Shell,
+    op: Op,
+    refused: NameRefused<UsernameFault>,
+    held: HeldNow,
+) -> Shell {
+    let answer = Written {
+        outcome: Err(refused),
+        held,
+    };
+    moved(&mut shell, port(PortAnswer::UsernameWritten { op, answer }));
+    shell
+}
+
+#[test]
+fn a_name_with_no_room_is_the_one_of_the_refused_step_and_never_the_one_read_before() {
+    // A change of "sam" is kept and goes first; the form asks for "ana".
+    let before = || sam_with(Findable::ByName, Some(KeptStep::Change));
+    let ana = own_name("ana", Findable::FullUsernameOnly);
+    let new = Stopped::Node(NodeFault::KeyFull);
+    let old = Stopped::Earlier(NodeFault::KeyFull);
+    let own_ways = vec![WayOn::FullOnly, WayOn::OtherName];
+    for (name, held, why, ways) in [
+        // The kept step passed, and the node has no room for the new name.
+        ("ana", HeldNow::Read(Some(ana)), &new, &own_ways),
+        ("ana", HeldNow::NotRead, &new, &own_ways),
+        // The kept step itself is refused: no way takes "ana" for the full name.
+        ("sam", HeldNow::Read(Some(before())), &old, &vec![]),
+        ("sam", HeldNow::NotRead, &old, &vec![]),
+    ] {
+        let (shell, op, _) = sent(page(Some(before())), "ana", Findable::ByName);
+        let shown = format!("{name} {held:?}");
+        let shell = answered_with(shell, op, of(NodeFault::KeyFull, name), held);
+        assert_eq!(
+            shell.username.edit,
+            NameEdit::Refused {
+                form: form("ana", Findable::ByName),
+                named: name.to_owned(),
+                why: why.clone(),
+            },
+            "{shown}"
+        );
+        assert_eq!(&taken(&shell), ways, "{shown}");
+    }
+}
+
+#[test]
+fn a_refused_name_is_in_no_debug_text() {
+    let shown = format!("{:?}", of(NodeFault::KeyFull, "ana.lovelace"));
+    assert!(shown.contains("KeyFull"), "{shown}");
+    assert!(!shown.contains("ana.lovelace"), "{shown}");
 }
 
 #[test]
@@ -300,7 +363,7 @@ fn a_name_refused_after_another_was_withdrawn_says_the_reason_of_the_node() {
 fn name_refused(before: OwnName, text: &str, findable: Findable, held: HeldNow) -> Shell {
     let (mut shell, op, _) = sent(page(Some(before)), text, findable);
     let answer = Written {
-        outcome: Err(UsernameFault::Node(NodeFault::NameKept)),
+        outcome: Err(UsernameFault::Node(NodeFault::NameKept).into()),
         held,
     };
     moved(&mut shell, port(PortAnswer::UsernameWritten { op, answer }));

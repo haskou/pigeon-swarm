@@ -6,9 +6,9 @@
 use super::conversation::{chatting, listed};
 use super::link::started;
 use super::nodes::{
-    NAME, STORED, another_node, nodes_page_over, probed_over, question_over, saved, use_typed,
+    NAME, STORED, another_node, nodes_page_over, probed_over, question_over, saved, use_typed, used,
 };
-use super::{moved, port, refused, user};
+use super::{enter, moved, port, refused, user};
 use crate::model::shell::{
     NodeEntryState, Page, PortAnswer, Read, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -136,10 +136,7 @@ fn using_the_node_that_answered_ends_the_banner_and_a_late_report_changes_nothin
     // The same name and port: only the id tells the two nodes apart.
     let mut shell = question_over(replaced(listed()), &another_node());
     assert_eq!(shell.own_node.banner(), Some(NAME));
-    let save = moved(
-        &mut shell,
-        user(UserEvent::NodeNewConfirmed { ticked: true }),
-    );
+    let save = used(&mut shell, UserEvent::NodeNewConfirmed { ticked: true });
     let ShellEffect::SaveNode { op, node } = save else {
         panic!("{save:?}");
     };
@@ -164,10 +161,7 @@ fn using_the_node_that_answered_ends_the_banner_and_a_late_report_changes_nothin
 #[test]
 fn a_node_that_could_not_be_saved_leaves_the_banner() {
     let mut shell = question_over(replaced(listed()), &another_node());
-    let save = moved(
-        &mut shell,
-        user(UserEvent::NodeNewConfirmed { ticked: true }),
-    );
+    let save = used(&mut shell, UserEvent::NodeNewConfirmed { ticked: true });
     let ShellEffect::SaveNode { op, .. } = save else {
         panic!("{save:?}");
     };
@@ -217,28 +211,20 @@ fn a_send_to_a_contact_whose_node_was_not_reached_shows_no_banner() {
     ];
     for fault in faults {
         let mut shell = chatting(listed(), 1, slice(vec![]));
-        let send = moved(
+        let send = enter(
             &mut shell,
             user(UserEvent::SendSubmitted {
                 to: key(1),
                 text: MessageText::new("hola".to_owned()),
             }),
         );
-        let ShellEffect::Send {
-            to,
-            text,
-            origin,
-            ticket,
-        } = send
-        else {
+        let ShellEffect::Send { to, ticket, .. } = send else {
             panic!("{send:?}");
         };
         moved(
             &mut shell,
             port(PortAnswer::Sent {
                 to,
-                text,
-                origin,
                 ticket,
                 answer: Err(fault),
             }),

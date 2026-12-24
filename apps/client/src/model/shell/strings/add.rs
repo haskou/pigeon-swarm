@@ -4,8 +4,8 @@
 
 use super::{CLOSED, TRANSPORT};
 use crate::model::first_run::strings::Notice;
-use crate::port::chat::{AddFault, CardFault, FindFault, NodesChange, PasteFault};
-use crate::text::shell::{add, notice};
+use crate::port::chat::{AddFault, CardFault, FindFault, NodesChange, NumberFault, PasteFault};
+use crate::text::shell::{add, notice, trust};
 use crate::text::{Key, NoArgs};
 
 /// The note under the results of a search: anyone can take a username.
@@ -88,12 +88,29 @@ pub const fn add_fault(fault: AddFault) -> Notice {
         AddFault::Store => Notice::danger(add::ADD_STORE_TITLE, add::ADD_STORE_TEXT),
         AddFault::NotKnown => Notice::warn(add::ADD_NOT_KNOWN_TITLE, add::ADD_NOT_KNOWN_TEXT),
         AddFault::KeysChanged => Notice::danger(add::ADD_UNCLASSIFIED_TITLE, add::ADD_KEYS_TEXT),
+        AddFault::KeysToCompare => {
+            Notice::danger(add::ADD_UNCLASSIFIED_TITLE, add::ADD_KEYS_FIRST_TEXT)
+        }
         AddFault::RequestUnreadable => {
             Notice::danger(add::ADD_REQUEST_TITLE, add::ADD_REQUEST_TEXT)
         }
         AddFault::HistoryFull => Notice::danger(add::ADD_HISTORY_TITLE, add::ADD_HISTORY_TEXT),
         AddFault::Closed => CLOSED,
         AddFault::Unclassified => Notice::warn(add::ADD_UNCLASSIFIED_TITLE, notice::TRY_AGAIN_TEXT),
+    }
+}
+
+/// The words of a comparison before an add that was refused, or of a number that
+/// could not be computed there. The person is not added and is called no contact.
+#[must_use]
+pub const fn number_fault(fault: NumberFault) -> Notice {
+    match fault {
+        NumberFault::Mismatch => Notice::danger(trust::MISMATCH_TITLE, add::COMPARE_MISMATCH_TEXT),
+        NumberFault::Retry => Notice::warn(add::COMPARE_CHANGED_TITLE, add::COMPARE_CHANGED_TEXT),
+        NumberFault::NotAContact => add_fault(AddFault::KeysChanged),
+        NumberFault::NotChanged | NumberFault::Closed | NumberFault::Unclassified => {
+            super::trust::number_fault(fault)
+        }
     }
 }
 

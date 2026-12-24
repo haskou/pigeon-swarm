@@ -11,6 +11,7 @@ use super::{
     Effect, Event, FirstRun, NamesEntry, NodeEvent, NodeForm, NodeFormEvent, NodePhase, Outcome,
     ProtectForm, ProtectNotice, Refusal, Reveal, Session, Stage,
 };
+use crate::port::account_at::AccountAt;
 use crate::port::chat::Findable;
 use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, reached_node};
 use crate::port::first_run::{
@@ -178,7 +179,11 @@ fn take_node(flow: &mut FirstRun, text: &str) -> Effect {
         node(NodeFormEvent::Submitted(NodeEntry::typed(text.to_owned()))),
     );
     moved(flow, node(NodeFormEvent::Reached(Ok(reached_node(text)))));
-    moved(flow, node(NodeFormEvent::UsePressed));
+    // The account of an unlock asks the node first; the others save it.
+    if let Effect::AskAccount(_) = moved(flow, node(NodeFormEvent::UsePressed)) {
+        let held = Event::Node(NodeEvent::AccountAsked(AccountAt::Held));
+        assert!(matches!(moved(flow, held), Effect::SaveNode(..)));
+    }
     moved(flow, node(NodeFormEvent::Saved(Ok(()))))
 }
 

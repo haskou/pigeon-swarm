@@ -392,12 +392,14 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
                 ChatEvent::Link(_)
                 | ChatEvent::Opened(_)
                 | ChatEvent::OwnNode { .. }
+                | ChatEvent::AccountAtOwnNode { .. }
                 | ChatEvent::UsernameChanged
                 | ChatEvent::RemovalWaits(_)
                 | ChatEvent::Delivery { .. }
                 | ChatEvent::Received { .. }
                 | ChatEvent::RequestsChanged { .. }
                 | ChatEvent::ContactsChanged
+                | ChatEvent::ContactDevicesChanged
                 | ChatEvent::NamesChanged(_),
             )) => {}
             Some(Some(

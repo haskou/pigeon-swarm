@@ -35,7 +35,8 @@ use super::session::{LastRenewal, SharedState, key_of};
 use super::timing::RENEWAL_CHECK;
 use super::{inbox, own_node, tick, username};
 use crate::port::chat::{
-    AccountHex, AccountKey, ListFault, Me, NodeAnswer, StartFault, StartReport, drawn_name,
+    AccountHex, AccountKey, LinkState, ListFault, Me, NodeAnswer, StartFault, StartReport,
+    drawn_name,
 };
 use crate::port::username::OwnName;
 
@@ -80,7 +81,7 @@ pub(super) async fn start_at(
     let contacts = read_contacts(shared, handle, None, 0)
         .await
         .map_err(start_fault_of_list)?;
-    let chats = read_chats(shared, handle, None, 0).await;
+    let chats = read_chats(shared, handle, None, 0).await.map(Box::new);
     go_on(shared, handle, place, rid);
     // The answer itself says the link is up; the loop reports each change.
     Ok(StartReport {
@@ -245,6 +246,8 @@ pub(super) fn spawn_once<A: Outbox>(
             return false;
         }
         session.loop_running = true;
+        // The answer of the open tells the UI the same.
+        session.link_is(LinkState::Connected);
         std::rc::Rc::clone(&session.loop_gate)
     };
     let reading = inbox::Reading {

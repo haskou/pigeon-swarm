@@ -15,8 +15,8 @@ use super::{Run, held};
 use crate::components::checkbox::TICKED;
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::{
-    KeepPage, NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, Op, Page, Shell,
-    UseNew,
+    KeepPage, NewStep, NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, Op, Page,
+    Shell, UseNew,
 };
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
@@ -121,7 +121,7 @@ pub(super) fn question() -> NodesPage {
     NodesPage {
         dialog: Some(Box::new(NodeQuestion::UseNew(UseNew {
             different: different.clone(),
-            saving: None,
+            step: NewStep::Open,
             problem: None,
         }))),
         ..listed(NodeCheck::Different(different))
@@ -213,6 +213,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         ),
     ];
     states.extend(super::saved_nodes::states());
+    states.extend(super::node_account::states());
     for refusal in REFUSALS {
         states.push((
             format!("nodes form {refusal:?}"),

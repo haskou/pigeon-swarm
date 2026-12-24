@@ -7,7 +7,7 @@ use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{HandleError, MAX_RETENTION_ROWS, MIN_RETENTION_ROWS};
 
 use super::{clear_fault, history_space, keep_fault, setting_of, space_fault};
-use crate::backend::chat::account::recording::{Recording, account};
+use crate::backend::chat::account::recording::{Recording, account, own};
 use crate::backend::chat::session::{ChatSession, Shared};
 use crate::backend::settings::LibrarySettings;
 use crate::port::space::{
@@ -22,7 +22,7 @@ fn space_with_no_contact(answer: Result<Fullness, HandleError>) -> Result<Space,
     let library = LibrarySettings::defaults().expect("the defaults are taken");
     let (events, _kept) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::<Recording>::new(events, library);
-    let session = ChatSession::new(double, None, account(9));
+    let session = ChatSession::new(double, None, own(9));
     assert_eq!(session.accounts.listed(), []);
     shared.borrow_mut().session = Some(session);
     tokio::runtime::Builder::new_current_thread()

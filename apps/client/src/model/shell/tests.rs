@@ -3,11 +3,13 @@
 
 mod account;
 mod add;
+mod add_keys;
 mod alias;
 mod alike;
 mod card;
 mod chats;
 mod composer;
+mod contact_devices;
 mod contacts;
 mod conversation;
 mod cut;
@@ -23,8 +25,10 @@ mod language;
 mod link;
 mod lock;
 mod name_note;
+mod node_account;
 mod node_copy;
 mod nodes;
+mod official;
 mod own_node;
 mod password;
 mod pending;
@@ -34,6 +38,7 @@ mod removal;
 mod request_texts;
 mod requests;
 mod saved_nodes;
+mod second_send;
 mod security;
 mod shown;
 mod spoken;
@@ -43,12 +48,15 @@ mod texts;
 mod time;
 mod unreadable_chats;
 mod unsaved;
+mod unsent;
 mod username;
 mod verify;
 
-use super::{Op, Outcome, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent};
-use crate::port::chat::{ChatPage, ContactPage, StartReport};
-use crate::port::doubles::chat::{contact, me, request_texts};
+use super::{
+    Op, Outcome, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
+};
+use crate::port::chat::{ContactPage, RowKey, StartReport};
+use crate::port::doubles::chat::{contact, me, request_texts, row};
 
 /// What the account opens with: the own person and one contact.
 fn report() -> StartReport {
@@ -59,7 +67,7 @@ fn report() -> StartReport {
             unreadable: 0,
             more: None,
         },
-        chats: Ok(ChatPage::default()),
+        chats: Ok(Box::default()),
     }
 }
 
@@ -94,6 +102,24 @@ fn moved(shell: &mut Shell, event: ShellEvent) -> ShellEffect {
         Outcome::Moved(effect) => effect,
         Outcome::Refused(refusal) => panic!("refused: {refusal:?}"),
     }
+}
+
+/// The key of the text that the send of `ticket` stored in these tests.
+fn unsent(ticket: SendTicket) -> RowKey {
+    row(700 + ticket.value())
+}
+
+/// Applies the submit `event`, and then the answer that its text is stored, which
+/// must both be taken; gives the send that the submit asked for.
+#[track_caller]
+fn enter(shell: &mut Shell, event: ShellEvent) -> ShellEffect {
+    let effect = moved(shell, event);
+    let ShellEffect::Send { to, ticket, .. } = effect else {
+        panic!("no send: {effect:?}");
+    };
+    let answer = Ok(unsent(ticket));
+    moved(shell, port(PortAnswer::TextStored { to, ticket, answer }));
+    effect
 }
 
 /// Applies `event`, which must be refused, checks that nothing changed, and

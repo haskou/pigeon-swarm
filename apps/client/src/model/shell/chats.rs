@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The chats of the side column, and the column itself: the chats, the one
-//! with the newest message first, then the contacts with no message.
+//! The chats of the side column, and the column itself: the contacts with a
+//! message that was not sent and no chat read, then the chats, the one with the
+//! newest message first, then the contacts with no message.
 //!
 //! - A step that changes a chat (a message received or sent, a new delivery
 //!   state, a deletion, another name) only marks the list as due. One step asks
@@ -10,6 +11,8 @@
 //!   read again. A fault keeps the rows.
 //! - The contacts with no message show once the chats are read to their end:
 //!   until then a contact could have a chat on a later page.
+
+use std::collections::BTreeSet;
 
 use super::{
     Contacts, Main, Names, Refusal, Removal, Shell, ShellEffect, ShortNumber, Step, alias::Alias,
@@ -38,6 +41,9 @@ pub struct Chats {
     pub due: bool,
     /// Why the last read failed; the rows of the read before stay.
     pub fault: Option<ListFault>,
+    /// The contacts with a message that was not sent, whatever page their chat is
+    /// on.
+    pub unsent: Vec<ContactLine>,
 }
 
 impl Chats {
@@ -52,6 +58,7 @@ impl Chats {
             paging: false,
             due: false,
             fault: None,
+            unsent: Vec::new(),
         }
     }
 
@@ -62,6 +69,7 @@ impl Chats {
                 rows: page.rows,
                 unreadable: page.unreadable,
                 more: page.more,
+                unsent: page.unsent,
                 ..Self::empty()
             },
             Err(fault) => Self {
@@ -140,6 +148,9 @@ pub struct ColumnRow {
     /// A message of the contact found no room in the history, and the chat was
     /// not opened since.
     pub unsaved: bool,
+    /// A message to the contact was not sent: the row says so in the place of the
+    /// newest message.
+    pub unsent: bool,
 }
 
 /// What the side column shows.
@@ -167,33 +178,41 @@ pub struct Column {
 impl Column {
     /// The column of `chats` and `contacts`, with no mark of new or
     /// unsaved messages: the lists do not say whether a row has one. `known`
-    /// says whether both lists were read, and `names` which names look equal.
+    /// says whether both lists were read, `names` which names look equal, and
+    /// `unsent` which contacts have a message that was not sent. One of them with
+    /// no chat on the pages read is over the chats, until its page is read.
     pub(in crate::model) fn of(
         chats: &Chats,
         contacts: &Contacts,
         known: bool,
+        unsent: &BTreeSet<AccountKey>,
         names: &Names,
     ) -> Self {
-        let mut rows: Vec<ColumnRow> = chats
-            .rows
-            .iter()
-            .map(|row| ColumnRow {
-                contact: row.contact.clone(),
-                mark: names.mark(&row.contact),
-                last: Some(row.last.clone()),
-                unread: 0,
-                unsaved: false,
-            })
+        let row_of = |contact: &ContactLine, last: Option<&LastMessage>| ColumnRow {
+            contact: contact.clone(),
+            mark: names.mark(contact),
+            last: last.cloned(),
+            unread: 0,
+            unsaved: false,
+            unsent: unsent.contains(&contact.account),
+        };
+        let mut rows: Vec<ColumnRow> = with_no_chat(chats, contacts)
+            .filter(|contact| unsent.contains(&contact.account))
+            .map(|contact| row_of(contact, None))
             .collect();
+        rows.extend(
+            chats
+                .rows
+                .iter()
+                .map(|row| row_of(&row.contact, Some(&row.last))),
+        );
         let whole = chats.more.is_none();
         if whole {
-            rows.extend(with_no_chat(chats, contacts).map(|contact| ColumnRow {
-                contact: contact.clone(),
-                mark: names.mark(contact),
-                last: None,
-                unread: 0,
-                unsaved: false,
-            }));
+            rows.extend(
+                with_no_chat(chats, contacts)
+                    .filter(|contact| !unsent.contains(&contact.account))
+                    .map(|contact| row_of(contact, None)),
+            );
         }
         Self {
             rows,
@@ -219,15 +238,17 @@ impl Column {
     }
 }
 
-/// The contacts read that no chat read is with, in the order of the contact
-/// list.
+/// The contacts read that no chat read is with, each once: the ones with a
+/// message that was not sent, then the others in the order of the contact list.
 fn with_no_chat<'a>(
     chats: &'a Chats,
     contacts: &'a Contacts,
 ) -> impl Iterator<Item = &'a ContactLine> {
-    contacts
-        .rows
+    let named = |account| chats.unsent.iter().any(|row| row.account == account);
+    chats
+        .unsent
         .iter()
+        .chain(contacts.rows.iter().filter(move |row| !named(row.account)))
         .filter(|row| chats.last(row.account).is_none())
 }
 
@@ -236,7 +257,13 @@ impl Shell {
     /// newest one of the chat, no row says that it was not delivered: it waits.
     #[must_use]
     pub fn column(&self) -> Column {
-        let mut column = Column::of(&self.chats, &self.contacts, self.lists_known(), &self.names);
+        let mut column = Column::of(
+            &self.chats,
+            &self.contacts,
+            self.lists_known(),
+            &self.with_unsent(),
+            &self.names,
+        );
         for row in &mut column.rows {
             row.unread = self.unread(row.contact.account);
             row.unsaved = self.unsaved.on_row(row.contact.account);
@@ -271,6 +298,7 @@ impl Shell {
             .iter()
             .map(|row| &row.contact)
             .chain(&self.contacts.rows)
+            .chain(&self.chats.unsent)
             .find(|row| row.account == account)
     }
 
@@ -328,6 +356,7 @@ impl Shell {
             .iter_mut()
             .map(|row| &mut row.contact)
             .chain(&mut self.contacts.rows)
+            .chain(&mut self.chats.unsent)
             .filter(move |row| row.account == account)
     }
 
@@ -339,6 +368,11 @@ impl Shell {
             for row in &mut self.chats.rows {
                 if row.contact.account == line.account {
                     row.contact = line.clone();
+                }
+            }
+            for row in &mut self.chats.unsent {
+                if row.account == line.account {
+                    *row = line.clone();
                 }
             }
         }
@@ -418,6 +452,7 @@ pub(super) fn loaded(shell: &Shell, answer: Result<ChatPage, ListFault>) -> Shel
             next.chats.rows = page.rows;
             next.chats.unreadable = page.unreadable;
             next.chats.more = page.more;
+            next.chats.unsent = page.unsent;
             next.chats.fault = None;
             next.marks.settled();
             next.after_a_read(shell)

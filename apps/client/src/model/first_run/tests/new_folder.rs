@@ -291,8 +291,8 @@ fn only_the_node_of_a_restore_with_no_profile_yet_is_saved_after_a_look() {
     let looks = Effect::SaveNodeOfARestore(reached_node(NODE));
     assert_eq!(used_for(NodeFor::Restore, Setup::Restore), looks);
     assert_eq!(used_for(elsewhere(), Setup::Restore), looks);
-    // The profile in the folder is the one of the restore that stopped, or the
-    // account that is open.
+    // The profile in the folder is the one of the restore that stopped, or none
+    // was asked for.
     let saves = Effect::SaveNode(NodeSite::Step, reached_node(NODE));
     let stuck = Setup::GivingUp(GiveUpCause::Stuck);
     for (purpose, setup) in [
@@ -300,13 +300,13 @@ fn only_the_node_of_a_restore_with_no_profile_yet_is_saved_after_a_look() {
         (NodeFor::StoppedRestore, Setup::StoppedRestore),
         (elsewhere(), Setup::StoppedRestore),
         (elsewhere(), stuck),
-        (
-            NodeFor::OpenedAccount { unreadable: false },
-            Setup::NewAccount,
-        ),
     ] {
         assert_eq!(used_for(purpose, setup), saves);
     }
+    // The node of the account that is open is asked for it first.
+    let opened = NodeFor::OpenedAccount { unreadable: false };
+    let asks = Effect::AskAccount(reached_node(NODE));
+    assert_eq!(used_for(opened, Setup::NewAccount), asks);
 }
 
 #[test]

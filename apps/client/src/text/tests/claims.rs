@@ -253,7 +253,7 @@ fn no_text_of_a_notice_makes_a_forbidden_claim() {
         .iter()
         .flat_map(|group| group.iter())
         .collect();
-    assert_eq!(own.len(), 54);
+    assert_eq!(own.len(), 58);
     // Its words are that the old account is NOT stopped.
     let allowed = notices::guide::OLD_TITLE.id();
     for &language in Language::ALL {
@@ -346,9 +346,13 @@ fn the_guide_names_the_way_to_a_new_account_and_what_the_seed_still_allows() {
         (
             Language::ENGLISH,
             [
-                "Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new \
-                 folder, choose “Create a new account” and write down the new seed. Do not \
-                 restore or link your old account: that would use the same seed again.",
+                "Close Pigeon Swarm and run the line. In the window that opens, choose “Create \
+                 a new account” and write down the new seed. Do not restore or link your old \
+                 account: that would use the same seed again.",
+                "Keep the line with your path, and start Pigeon Swarm with it every time. \
+                 Without it, also with a double click, Pigeon Swarm opens its usual folder, \
+                 which can hold your old account. If you see “Create a new account” again, the \
+                 path is not the same: close the window and check it.",
                 "Whoever has the seed can still use your old account and message your contacts as \
                  you.",
                 "Tell your contacts outside Pigeon Swarm, give them your new contact card and \
@@ -358,9 +362,13 @@ fn the_guide_names_the_way_to_a_new_account_and_what_the_seed_still_allows() {
         (
             Language::SPANISH,
             [
-                "Cierra Pigeon Swarm. Ábrelo de nuevo con --profile-dir y la ruta completa de una \
-                 carpeta nueva, elige «Crear una cuenta nueva» y apunta la semilla nueva. No \
-                 restaures ni vincules tu cuenta anterior: usarías otra vez la misma semilla.",
+                "Cierra Pigeon Swarm y ejecuta la línea. En la ventana que se abre, elige \
+                 «Crear una cuenta nueva» y apunta la semilla nueva. No restaures ni vincules \
+                 tu cuenta anterior: usarías otra vez la misma semilla.",
+                "Guarda la línea con tu ruta y abre Pigeon Swarm siempre con ella. Sin ella, \
+                 también con un doble clic, Pigeon Swarm abre su carpeta habitual, donde puede \
+                 estar tu cuenta anterior. Si vuelves a ver «Crear una cuenta nueva», la ruta \
+                 no es la misma: cierra la ventana y compruébala.",
                 "Quien tenga la semilla todavía puede usar tu cuenta anterior y escribir a tus \
                  contactos en tu nombre.",
                 "Avisa a tus contactos fuera de Pigeon Swarm, dales tu nueva tarjeta de contacto y \
@@ -370,14 +378,16 @@ fn the_guide_names_the_way_to_a_new_account_and_what_the_seed_still_allows() {
     ];
     for (language, sentences) in guide {
         let texts = english().in_language(language);
-        let keys = [
-            notices::guide::HOW_TEXT,
-            notices::guide::OLD_TEXT,
-            notices::guide::CHECK_TEXT,
-        ];
-        for (key, sentence) in keys.into_iter().zip(sentences) {
-            let text = texts.plain(key).to_string();
-            assert!(text.starts_with(sentence), "{text}");
+        let [new, again, old, check] = sentences;
+        let said = |key| texts.plain(key).to_string();
+        // The two that send the person out of the app and back are pinned whole.
+        assert_eq!(said(notices::guide::HOW_NEW), new);
+        assert_eq!(said(notices::guide::HOW_AGAIN), again);
+        for (key, start) in [
+            (notices::guide::OLD_TEXT, old),
+            (notices::guide::CHECK_TEXT, check),
+        ] {
+            assert!(said(key).starts_with(start), "{}", said(key));
         }
     }
 }

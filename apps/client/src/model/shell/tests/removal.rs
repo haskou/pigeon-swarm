@@ -220,6 +220,7 @@ fn a_deletion_drops_everything_the_shell_kept_of_that_contact_and_nothing_of_the
                 phase: ComposerPhase::Full(Full::Chat),
                 form: 1,
                 refill: None,
+                unsent: None,
             },
         );
         shell.pending.insert(key(byte), Vec::new());

@@ -21,9 +21,9 @@ use crate::port::saved_nodes::doubles::HeldNodes;
 use crate::port::saved_nodes::{NodeAnswer, SavedNodes};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::first_run::node_list::{SavedNodesHandle, use_node_list};
-use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::test_probes::Page;
+use crate::text::first_run::start_line::StartLine;
 
 const FIRST: &str = "mynode.example.org:2049";
 const SECOND: &str = "node-b.example.net:2049";

@@ -28,6 +28,8 @@ use super::{
     Effect, Existing, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState,
     Welcome, restore, welcome,
 };
+use crate::model::account_at::{Without, WithoutPress};
+use crate::port::account_at::AccountAt;
 use crate::port::first_run::{
     AccountNumber, NodeEntry, NodeId, NodeRefusal, ProfileStart, ReachedNode, SavedNode,
 };
@@ -65,6 +67,12 @@ pub enum NodePhase {
     Checking,
     /// The node answered. The person sees its id and may use it.
     Reached(ReachedNode),
+    /// The person chose the node, and it is asked whether it has the account
+    /// that is open.
+    Asking(ReachedNode),
+    /// The node does not have the account, and the person is asked whether to use
+    /// it anyway.
+    Deciding(ReachedNode, Without),
     /// The backend saves the node the person chose.
     Saving(ReachedNode),
 }
@@ -137,8 +145,10 @@ impl NodeForm {
                     },
                     FormWork::Check(entry),
                 )),
-                NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
-                NodePhase::Reached(_) => Err(Refusal::Unexpected),
+                NodePhase::Checking | NodePhase::Asking(_) | NodePhase::Saving(_) => {
+                    Err(Refusal::Busy)
+                }
+                NodePhase::Reached(_) | NodePhase::Deciding(..) => Err(Refusal::Unexpected),
             },
             NodeFormEvent::Reached(result) => match (&self.phase, result) {
                 (NodePhase::Checking, Ok(node)) => Ok((
@@ -153,9 +163,14 @@ impl NodeForm {
                 (NodePhase::Checking, Err(refusal)) => {
                     Ok((self.refused(refusal), FormWork::Nothing))
                 }
-                (NodePhase::Typing { .. } | NodePhase::Reached(_) | NodePhase::Saving(_), _) => {
-                    Err(Refusal::Unexpected)
-                }
+                (
+                    NodePhase::Typing { .. }
+                    | NodePhase::Reached(_)
+                    | NodePhase::Asking(_)
+                    | NodePhase::Deciding(..)
+                    | NodePhase::Saving(_),
+                    _,
+                ) => Err(Refusal::Unexpected),
             },
             NodeFormEvent::UsePressed => match &self.phase {
                 NodePhase::Reached(node) => Ok((
@@ -165,8 +180,10 @@ impl NodeForm {
                     },
                     FormWork::Save(node.clone()),
                 )),
-                NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
-                NodePhase::Typing { .. } => Err(Refusal::Unexpected),
+                NodePhase::Checking | NodePhase::Asking(_) | NodePhase::Saving(_) => {
+                    Err(Refusal::Busy)
+                }
+                NodePhase::Typing { .. } | NodePhase::Deciding(..) => Err(Refusal::Unexpected),
             },
             NodeFormEvent::Saved(result) => match (&self.phase, result) {
                 (NodePhase::Saving(node), Ok(())) => {
@@ -175,9 +192,14 @@ impl NodeForm {
                 (NodePhase::Saving(_), Err(refusal)) => {
                     Ok((self.refused(refusal), FormWork::Nothing))
                 }
-                (NodePhase::Typing { .. } | NodePhase::Checking | NodePhase::Reached(_), _) => {
-                    Err(Refusal::Unexpected)
-                }
+                (
+                    NodePhase::Typing { .. }
+                    | NodePhase::Checking
+                    | NodePhase::Reached(_)
+                    | NodePhase::Asking(_)
+                    | NodePhase::Deciding(..),
+                    _,
+                ) => Err(Refusal::Unexpected),
             },
         }
     }
@@ -187,12 +209,19 @@ impl NodeForm {
     #[must_use]
     pub const fn id_to_compare(&self) -> Option<&NodeId> {
         match &self.phase {
-            NodePhase::Reached(node) | NodePhase::Saving(node) if node.is_to_compare() => {
+            NodePhase::Reached(node)
+            | NodePhase::Asking(node)
+            | NodePhase::Deciding(node, _)
+            | NodePhase::Saving(node)
+                if node.is_to_compare() =>
+            {
                 Some(node.id())
             }
             NodePhase::Typing { .. }
             | NodePhase::Checking
             | NodePhase::Reached(_)
+            | NodePhase::Asking(_)
+            | NodePhase::Deciding(..)
             | NodePhase::Saving(_) => None,
         }
     }
@@ -240,6 +269,21 @@ pub enum NodeFor {
     /// The account whose restore stopped half way in this folder. Its password
     /// is known, so the seed comes next.
     StoppedRestore,
+}
+
+impl NodeFor {
+    /// Whether the account is open, so it is on a node already: the node of the
+    /// step is asked for it before it is saved. Every other account is not
+    /// published yet, or is looked for on the node next.
+    const fn is_opened(&self) -> bool {
+        match self {
+            Self::OpenedAccount { .. } => true,
+            Self::NewAccount
+            | Self::Restore
+            | Self::RestoreElsewhere { .. }
+            | Self::StoppedRestore => false,
+        }
+    }
 }
 
 impl NodeStep {
@@ -314,6 +358,11 @@ pub enum NodeEvent {
     /// The node of a restore was not saved: the folder takes no restore any more,
     /// and holds this.
     FolderTaken(ProfileStart),
+    /// The answer whether the node that was reached has the account the unlock
+    /// opened.
+    AccountAsked(AccountAt),
+    /// A press in the question about a node that does not have it.
+    Without(WithoutPress),
 }
 
 /// The node events, on the stage the flow is at.
@@ -337,23 +386,21 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NodeEvent) -> Step 
 
 fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Step {
     match event {
+        // The question lies over the step: "Cancel" answers it first.
+        NodeEvent::BackPressed if state.form.without().is_some() => Err(Refusal::Unexpected),
         NodeEvent::BackPressed => Ok(back(state, session)),
-        NodeEvent::Form(event) => {
-            let (form, work) = state.form.on(event)?;
-            let step = NodeStep {
-                form,
-                purpose: state.purpose.clone(),
-            };
-            let stay = Next::to(Stage::Node(step), session);
-            Ok(match work {
-                FormWork::Nothing => stay,
-                FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Step, entry)),
-                FormWork::Save(node) if is_for_a_new_restore(&state.purpose, session) => {
-                    stay.then(Effect::SaveNodeOfARestore(node))
-                }
-                FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Step, node)),
-                FormWork::Accepted(node) => accepted(&state.purpose, session, &node),
-            })
+        NodeEvent::Form(NodeFormEvent::UsePressed) if state.purpose.is_opened() => {
+            let (form, node) = state.form.ask()?;
+            Ok(stay(state, session, form).then(Effect::AskAccount(node)))
+        }
+        NodeEvent::Form(event) => state.form.on(event).map(|done| after(state, session, done)),
+        NodeEvent::AccountAsked(answer) => {
+            let done = state.form.answered(answer)?;
+            Ok(after(state, session, done))
+        }
+        NodeEvent::Without(press) => {
+            let done = state.form.decided(press)?;
+            Ok(after(state, session, done))
         }
         NodeEvent::FolderTaken(start) => match &state.form.phase {
             NodePhase::Saving(_) if is_for_a_new_restore(&state.purpose, session) => {
@@ -363,8 +410,33 @@ fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Step {
             NodePhase::Typing { .. }
             | NodePhase::Checking
             | NodePhase::Reached(_)
+            | NodePhase::Asking(_)
+            | NodePhase::Deciding(..)
             | NodePhase::Saving(_) => Err(Refusal::Unexpected),
         },
+    }
+}
+
+/// The step `state` with `form` in it.
+fn stay(state: &NodeStep, session: &Session, form: NodeForm) -> Next {
+    let step = NodeStep {
+        form,
+        purpose: state.purpose.clone(),
+    };
+    Next::to(Stage::Node(step), session)
+}
+
+/// The flow after the form came to `form` and asks for `work`.
+fn after(state: &NodeStep, session: &Session, (form, work): (NodeForm, FormWork)) -> Next {
+    let stay = stay(state, session, form);
+    match work {
+        FormWork::Nothing => stay,
+        FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Step, entry)),
+        FormWork::Save(node) if is_for_a_new_restore(&state.purpose, session) => {
+            stay.then(Effect::SaveNodeOfARestore(node))
+        }
+        FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Step, node)),
+        FormWork::Accepted(node) => accepted(&state.purpose, session, &node),
     }
 }
 

@@ -17,14 +17,14 @@ use pigeon_sdk::{
 
 use super::{
     InboxError, add_card_fault, add_fault, card_fault, find_fault, findable, inbox_error,
-    list_fault, listed_trust, may_be_kept, nodes_changed, not_saved_why, number_fault, paste_fault,
-    start_fault, trust, trust_read, typed_number_fault,
+    list_fault, listed_trust, may_be_kept, no_inbox_fault, nodes_changed, not_saved_why,
+    number_fault, paste_fault, start_fault, trust, trust_read, typed_number_fault,
 };
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::add::add_fault as add_words;
 use crate::port::chat::{
     AddFault, CardFault, FindFault, Findable, ListFault, NodesChange, NotSavedWhy, NumberFault,
-    PasteFault, StartFault, Trust,
+    PasteFault, SendFault, StartFault, Trust,
 };
 use crate::test_probes::english;
 use crate::text::Language;
@@ -87,6 +87,20 @@ fn a_node_that_refuses_the_open_is_refused() {
         start_fault(&HandleError::Sdk(SdkError::RegistrationRefused)),
         StartFault::Refused
     );
+}
+
+#[test]
+fn a_node_that_takes_no_new_accounts_is_named_at_the_open() {
+    let closed = HandleError::Sdk(SdkError::RegistrationClosed);
+    assert_eq!(start_fault(&closed), StartFault::RegistrationClosed);
+    assert_eq!(
+        no_inbox_fault(Some(start_fault(&closed))),
+        SendFault::Refused
+    );
+    // The control: only the library says that it was the first inbox there. The
+    // same answer of the node to a later one is a refusal with no cause.
+    let later = TransportError::Rejected(pigeon_proto::mailbox_v1::ErrorCode::RegistrationClosed);
+    assert_eq!(start_fault(&transport(later)), StartFault::Refused);
 }
 
 #[test]
@@ -453,10 +467,47 @@ mod talk {
     use pigeon_sdk::profile::HistoryWriteError;
     use pigeon_sdk::{HandleError, OutboxCap};
 
-    use super::super::{history_fault, outgoing_fault, send_fault};
+    use super::super::{
+        delete_unsent_fault, history_fault, outgoing_fault, send_fault, store_fault,
+    };
     use super::{cause, transport, words};
     use crate::model::shell::strings::chat::send_fault as send_words;
-    use crate::port::chat::{HistoryFault, SendFault};
+    use crate::port::chat::{DeleteUnsentFault, HistoryFault, SendFault, StoreFault};
+
+    #[test]
+    fn a_text_that_was_not_stored_or_not_deleted_says_why() {
+        use pigeon_sdk::error::{NotKept, UnsentRefused};
+        let full = HandleError::Sdk(SdkError::OutboxFull(OutboxCap::Account));
+        assert_eq!(store_fault(&full), StoreFault::Full);
+        assert_eq!(delete_unsent_fault(&full), DeleteUnsentFault::Failed);
+        for why in [
+            UnsentRefused::NotThere,
+            UnsentRefused::OtherAccount,
+            UnsentRefused::AlreadyStored,
+        ] {
+            let error = HandleError::Sdk(why.into());
+            assert_eq!(store_fault(&error), StoreFault::NotThere, "{why:?}");
+            assert_eq!(send_fault(&error), SendFault::NotThere, "{why:?}");
+            let deleted = delete_unsent_fault(&error);
+            assert_eq!(deleted, DeleteUnsentFault::NotThere, "{why:?}");
+        }
+        for (error, fault) in [
+            (HandleError::Busy, SendFault::Busy),
+            (HandleError::Closed, SendFault::Closed),
+            (
+                HandleError::Sdk(SdkError::OwnDeviceRemoved),
+                SendFault::DeviceRemoved,
+            ),
+            (
+                HandleError::Sdk(NotKept::NotAccepted.into()),
+                SendFault::Unclassified,
+            ),
+        ] {
+            assert_eq!(store_fault(&error), StoreFault::Refused(fault), "{error:?}");
+            let deleted = delete_unsent_fault(&error);
+            assert_eq!(deleted, DeleteUnsentFault::Failed, "{error:?}");
+        }
+    }
 
     #[test]
     fn a_send_a_node_failed_never_says_whose_node_it_is() {

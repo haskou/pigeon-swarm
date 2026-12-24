@@ -60,13 +60,19 @@ async fn plain_answer(chats: &StoredChats, effect: RemovedEffect) -> Option<Remo
         | RemovedEffect::ReturnToStart
         | RemovedEffect::ReadFolderAgain
         | RemovedEffect::CloseApp => return None,
-        RemovedEffect::Open => RemovedEvent::Opened {
-            me: chats.own_person().await,
-            names: chats.known_names().await,
-            requests: chats.stored_requests().await,
-            chats: chats.chats(None, 0).await,
-            contacts: chats.contacts(None, 0).await,
-        },
+        RemovedEffect::Open => {
+            // First, so nothing the person can wait for stands before the mark of
+            // a message that was not sent. The names come in the same answer, so no
+            // row is drawn without them.
+            let list = chats.chats(None, 0).await;
+            RemovedEvent::Opened {
+                me: chats.own_person().await,
+                names: chats.known_names().await,
+                requests: chats.stored_requests().await,
+                chats: list,
+                contacts: chats.contacts(None, 0).await,
+            }
+        }
         RemovedEffect::LoadChats { keep } => {
             RemovedEvent::ChatsLoaded(chats.chats(None, keep).await)
         }

@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use super::composer::{answered, submit};
-use super::{moved, refused, reload};
+use super::{enter, moved, refused, reload, unsent};
 use crate::model::shell::{
-    AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactProfile, Conversation, Details,
-    LocalLine, Main, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell, ShellEffect,
-    ShellEvent, UserEvent, Way,
+    AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactDevices, ContactProfile,
+    Conversation, Details, LocalLine, Main, Pending, PortAnswer, Refusal, SendTicket, Shell,
+    ShellEffect, ShellEvent, TextOf, UserEvent, Way,
 };
 use crate::port::chat::{
     AddedBy, ChatContact, ChatEvent, ContactFacts, ContactLine, ContactPage, ContactsCursor,
@@ -30,7 +30,8 @@ pub(super) fn listed() -> Shell {
 }
 
 /// `shell` with the conversation of `byte` open and its newest page read
-/// with `lines`.
+/// with `lines`. The devices of the contact did not change, and nothing asks for
+/// them again.
 pub(super) fn chatting(mut shell: Shell, byte: u8, lines: HistorySlice) -> Shell {
     moved(
         &mut shell,
@@ -44,6 +45,9 @@ pub(super) fn chatting(mut shell: Shell, byte: u8, lines: HistorySlice) -> Shell
             answer: Ok(lines),
         }),
     );
+    if let Main::Conversation(chat) = &mut shell.main {
+        *chat.contact_devices = ContactDevices::new();
+    }
     shell
 }
 
@@ -75,12 +79,12 @@ pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
         key(byte),
         vec![Pending {
             ticket: SendTicket::new(u64::from(byte)),
-            origin: Origin::Typed,
+            of: TextOf::Unsent(unsent(SendTicket::new(u64::from(byte)))),
             text: text("not sent"),
             after: Some(at(0)),
             known: true,
-            source: None,
             failed: Some(SendFault::NotSent),
+            doubt: false,
         }],
     );
     shell.composers.insert(
@@ -89,6 +93,7 @@ pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
             phase: ComposerPhase::Ready,
             form: 4,
             refill: Some(text("typed")),
+            unsent: Some(row(60)),
         },
     );
     shell
@@ -116,6 +121,7 @@ fn a_chat_row_opens_its_conversation_and_reads_the_newest_page() {
     );
     let first = Conversation {
         opening: 1,
+        contact_devices: Box::new(ContactDevices::of_an_opening()),
         ..Conversation::new(key(1))
     };
     assert_eq!(conversation(&shell), &first);
@@ -174,6 +180,7 @@ fn send_a_message_on_the_card_just_added_closes_the_flow_and_opens_the_chat() {
             added: ana.clone(),
             check: Check::Idle,
         },
+        compared: false,
     });
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::SendMessagePressed));
     assert_eq!(
@@ -271,6 +278,7 @@ fn a_reset_slice_replaces_the_lines() {
         lines: vec![line(0, Direction::Received, "nuevo", 30)],
         reset: true,
         contact: None,
+        unsent: None,
     };
     moved(&mut shell, page(1, None, reset));
     let places: Vec<u64> = conversation(&shell)
@@ -348,14 +356,14 @@ fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
 fn a_message_sent_before_the_first_page_came_ends_the_reading_with_its_line() {
     let mut shell = listed();
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    moved(&mut shell, submit("hola"));
+    enter(&mut shell, submit("hola"));
     assert!(conversation(&shell).is_reading());
     let stored = SendOutcome {
         row: row(0),
         warned: false,
         slice: slice(vec![line(0, Direction::Sent, "hola", 1)]),
     };
-    answered(&mut shell, 1, "hola", Origin::Typed, Ok(stored));
+    answered(&mut shell, 1, Ok(stored));
     let chat = conversation(&shell);
     assert!(!chat.is_reading());
     assert_eq!(chat.lines.len(), 1);
@@ -589,7 +597,7 @@ fn home_leaves_the_chat() {
 
 /// An open shell whose conversation with Ada (1), added as `added_by` and
 /// `has_written`, has read `lines`.
-fn known_chat(added_by: AddedBy, has_written: HasWritten, lines: Vec<Line>) -> Shell {
+pub(super) fn known_chat(added_by: AddedBy, has_written: HasWritten, lines: Vec<Line>) -> Shell {
     let mut shell = listed();
     shell.contacts.rows[0] = known_as(1, "Ada", added_by, has_written);
     chatting(shell, 1, slice(lines))

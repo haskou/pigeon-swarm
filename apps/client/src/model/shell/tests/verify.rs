@@ -59,6 +59,7 @@ fn added_card(check: Check) -> Shell {
                 added: added(1, "Ada"),
                 check,
             },
+            compared: false,
         }),
         ..open()
     }
@@ -352,6 +353,7 @@ fn dialog_over_checking_details(phase: AddPhase) -> Shell {
         add: Some(AddFlow {
             way: Way::Username,
             phase,
+            compared: false,
         }),
         ..details(Number::Shown(number()), Check::Checking(op(0)))
     }

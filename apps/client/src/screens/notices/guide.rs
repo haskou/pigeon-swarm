@@ -9,37 +9,84 @@ use dioxus::prelude::*;
 
 use super::{NoticeControl, NoticesDoor};
 use crate::components::action::ActionButton;
+use crate::components::bullets::Bullets;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::EscapeScope;
 use crate::components::gate::{Footer, GateAlert, GateCard, GateText, GateWidth};
 use crate::components::icon::IconName;
 use crate::components::note::{Note, NoteKind, NoteLine};
 use crate::components::texts::texts;
+#[cfg(test)]
+use crate::test_probes::{english, escaped};
 use crate::text::Message;
 use crate::text::common::words as common;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::notices::guide as key;
 #[cfg(test)]
-use crate::text::{Key, NoArgs};
+use crate::text::{Key, Language, NoArgs};
 
-/// Every text of `GuideParts`, in the order of the page.
+/// Every text of `GuideParts` on the system of `start`, in the order of the
+/// page.
 #[cfg(test)]
-pub(crate) const PARTS_IN_ORDER: [Key<NoArgs>; 15] = [
-    key::NEW_TITLE,
-    key::NEW_TEXT,
-    key::OLD_TITLE,
-    key::OLD_TEXT,
-    key::HOW_TITLE,
-    key::HOW_TEXT,
-    key::LOSE_TITLE,
-    key::LOSE_CONTACTS_TITLE,
-    key::LOSE_CONTACTS_TEXT,
-    key::LOSE_USERNAME_TITLE,
-    key::LOSE_USERNAME_TEXT,
-    key::LOSE_HISTORY_TITLE,
-    key::LOSE_HISTORY_TEXT,
-    key::CHECK_TITLE,
-    key::CHECK_TEXT,
-];
+pub(crate) const fn parts_in_order(start: StartLine) -> [Key<NoArgs>; 20] {
+    [
+        key::NEW_TITLE,
+        key::NEW_TEXT,
+        key::OLD_TITLE,
+        key::OLD_TEXT,
+        key::HOW_TITLE,
+        key::HOW_TEXT,
+        start.line(),
+        key::HOW_PATH,
+        key::HOW_NEW,
+        key::HOW_WRONG,
+        key::HOW_AGAIN,
+        key::LOSE_TITLE,
+        key::LOSE_CONTACTS_TITLE,
+        key::LOSE_CONTACTS_TEXT,
+        key::LOSE_USERNAME_TITLE,
+        key::LOSE_USERNAME_TEXT,
+        key::LOSE_HISTORY_TITLE,
+        key::LOSE_HISTORY_TEXT,
+        key::CHECK_TITLE,
+        key::CHECK_TEXT,
+    ]
+}
+
+/// Checks the guide in `html`, drawn in `language` on the system of `start`:
+/// every text is there in its order, the line of the other system is not, and
+/// nothing before the points sends the person out of the app.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn assert_guide(html: &str, start: StartLine, language: Language) {
+    let texts = english().in_language(language);
+    let words = |key| escaped(texts.plain(key).as_str());
+    let mut last = 0;
+    for text in parts_in_order(start) {
+        let place = html[last..].find(&words(text));
+        last += place.unwrap_or_else(|| panic!("{text:?} in {html}"));
+    }
+    for other in [StartLine::Program, StartLine::Bundle] {
+        let line = format!(
+            "<div class=\"card-text\" tabindex=\"0\">{}</div>",
+            words(other.line())
+        );
+        assert_eq!(html.contains(&line), other == start, "{line} in {html}");
+        assert_eq!(html.contains(&words(other.line())), other == start);
+    }
+    let first = html.find(&words(key::HOW_PATH)).expect("the first point");
+    let (before, points) = html.split_at(html[..first].rfind("<ul").expect("the list"));
+    for leaving in ["Close Pigeon Swarm", "Cierra Pigeon Swarm"] {
+        assert!(!before.contains(leaving), "{leaving} in {html}");
+    }
+    let points = points.split("</ul>").next().expect("its end");
+    assert_eq!(points.matches("<li").count(), 4, "{points}");
+    let kept = [
+        "Do not restore or link your old account",
+        "No restaures ni vincules tu cuenta anterior",
+    ];
+    assert!(kept.iter().any(|said| points.contains(said)), "{points}");
+}
 
 /// The guide. `answered` says that it follows the stored answer "not me";
 /// otherwise a link led here, and Escape leads back.
@@ -65,6 +112,9 @@ pub fn SeedGuide(answered: bool) -> Element {
 #[component]
 pub(crate) fn GuideParts() -> Element {
     let words = texts();
+    let start = use_context::<StartLine>();
+    // The app is closed in the second point only: the page goes with it.
+    let points = [key::HOW_PATH, key::HOW_NEW, key::HOW_WRONG, key::HOW_AGAIN];
     rsx! {
         Note {
             kind: NoteKind::Danger,
@@ -78,6 +128,8 @@ pub(crate) fn GuideParts() -> Element {
         }
         Part { title: words.plain(key::HOW_TITLE),
             GateText { text: words.plain(key::HOW_TEXT) }
+            div { class: "card-text", tabindex: "0", "{words.plain(start.line())}" }
+            Bullets { items: points.map(|point| words.plain(point)).to_vec() }
         }
         Part { title: words.plain(key::LOSE_TITLE),
             Loss {

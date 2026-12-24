@@ -86,6 +86,7 @@ fn before(asks: Asks, others: &[(u8, &str)]) -> (Shell, UserEvent) {
                     typed: SearchText::new("ana".to_owned()),
                     found: vec![found(5, "ana"), found(6, "ana")],
                 },
+                compared: false,
             });
             (shell, UserEvent::ResultPressed(key(6)))
         }
@@ -254,6 +255,26 @@ fn a_name_that_comes_while_another_contact_cannot_be_read_holds_one_press() {
         let op = held(&mut shell, asks);
         moved(&mut shell, over(op));
         acts(&mut shell, asks);
+    }
+}
+
+/// `known`, with every name said to imitate a reserved one.
+fn all_imitate(mut known: KnownNames) -> KnownNames {
+    let other = [&mut known.requests, &mut known.found];
+    for one in other.into_iter().flatten().chain(&mut known.contacts) {
+        one.shown = ContactName::of_another(one.shown.text().to_owned(), true);
+    }
+    known
+}
+
+#[test]
+fn another_answer_on_what_a_name_imitates_takes_no_warning_and_no_held_press_away() {
+    for asks in EVERY {
+        let (_, name) = about(asks);
+        let mut shell = open(asks, &[]);
+        now_known(&mut shell, all_imitate(every(2, &[(40, name)])));
+        assert_eq!(shell.name_note_says(), NoteSays::Shared, "{asks:?}");
+        held(&mut shell, asks);
     }
 }
 

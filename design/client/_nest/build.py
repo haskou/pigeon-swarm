@@ -25,10 +25,13 @@ import flows  # noqa: E402
 import history  # noqa: E402
 import new_messages  # noqa: E402
 import msgreq  # noqa: E402
+import node_account  # noqa: E402
+import not_official  # noqa: E402
 import notices  # noqa: E402
 import nodes_pages  # noqa: E402
 import password_pages  # noqa: E402
 import paused  # noqa: E402
+import real_cause  # noqa: E402
 import restore_pages  # noqa: E402
 import security_pages  # noqa: E402
 import username_pages  # noqa: E402
@@ -40,8 +43,8 @@ from tokens import COLORS, CONTRAST, RADIUS, SPACE, TEXT, check_contrast, flat_h
 
 PAGES = [("First run", lambda: flows.ids(flows.first_run())), ("Unlock and restore", lambda: flows.ids(flows.unlock_screens())), ("Link a device", lambda: flows.ids(flows.link_screens())),
          ("First run states", lambda: flows.ids(states.first_run_states())), ("Unlock states", lambda: flows.ids(states.unlock_states())), ("Link states", lambda: flows.ids(states.link_states())),
-         ("Contacts", screens.contact_screens), ("Chat", lambda: screens.below(screens.below(screens.chat_screens(), *delete_waiting.frames()), *paused.frames())), ("Message requests", msgreq.all_screens), ("Full history", history.all_screens), ("Device notices", notices.all_screens), ("Contact devices", contact_devices.all_screens), ("New messages", new_messages.all_screens), ("Security", screens.security_screens), ("Security and recovery", security_pages.all_screens), ("Change password", password_pages.all_screens), ("Account and username", username_pages.all_screens), ("Nodes", nodes_pages.all_screens), ("Restore in a new folder", restore_pages.all_screens), ("Calls", calls.all_screens),
-         ("Settings", lambda: flows.ids(flows.settings_screens())), ("Phone", lambda: screens.place(screens.mobile_screens() + calls.phone_screens())),
+         ("Contacts", lambda: screens.below(screens.contact_screens(), *real_cause.add_frames())), ("Chat", lambda: screens.below(screens.below(screens.below(screens.chat_screens(), *delete_waiting.frames()), *paused.frames()), *real_cause.chat_frames())), ("Message requests", msgreq.all_screens), ("Full history", history.all_screens), ("Device notices", notices.all_screens), ("Contact devices", contact_devices.all_screens), ("New messages", new_messages.all_screens), ("Not official", not_official.all_screens), ("Security", screens.security_screens), ("Security and recovery", security_pages.all_screens), ("Change password", password_pages.all_screens), ("Account and username", username_pages.all_screens), ("Nodes", nodes_pages.all_screens), ("A node without the account", node_account.all_screens), ("A node without the account, large text", lambda: screens.rows_of(node_account.large_text())), ("Restore in a new folder", restore_pages.all_screens), ("Calls", lambda: screens.not_built_calls(calls.all_screens())),
+         ("Settings", lambda: flows.ids(flows.settings_screens())), ("Phone", lambda: screens.not_built_calls(screens.place(screens.mobile_screens() + calls.phone_screens()))),
          ("Phone flows", lambda: flows.ids(flows.phone_screens())), ("Settings states", lambda: flows.ids(states.settings_states())), ("Profile", lambda: flows.ids(states.profile_screens())),
          ("Phone states", lambda: flows.ids(states.phone_states()))]
 DESIGN = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -151,7 +154,7 @@ def main():
     for page in ["Tokens", "People colours", "Icons", "Components"] + [p for p, _ in PAGES]:
         cli("render", f"{OUT}/nest.figcraft", "-o", f"{OUT}/renders/_page-{page.lower().replace(' ', '-')}.png", "--page", page)
     for page, _ in PAGES:
-        cli("export", f"{OUT}/nest.figcraft", "-o", f"{OUT}/renders", "--page", page, "--scale", "2" if page.startswith("Phone") else "1")
+        cli("export", f"{OUT}/nest.figcraft", "-o", f"{OUT}/renders", "--page", page, "--scale", "2" if page.startswith("Phone") or page.endswith("large text") else "1")
     # The one render kept in the repository: the picture the project README shows.
     os.makedirs(os.path.join(DESIGN, OUT, "preview"), exist_ok=True)
     shutil.copyfile(os.path.join(DESIGN, OUT, "renders", "Chat _ conversation.png"), os.path.join(DESIGN, OUT, "preview", "chat.png"))
@@ -160,7 +163,7 @@ def main():
 
 
 def spanish(folder):
-    """The two Spanish dialogs of the full-history screens and the Spanish device notices, contact device lines, new messages, the deleted waiting message, the paused messages and pages "Security and recovery", "Change password", "Nodes", the restore in a new folder and the own username, drawn into `folder` (script, file and PNGs). They are not kept in the
+    """The two Spanish dialogs of the full-history screens and the Spanish device notices, contact device lines, new messages, the deleted waiting message, the paused messages, the messages and adds that say their real cause, and pages "Security and recovery", "Change password", "Nodes", a node without the account, the restore in a new folder the own username and the chip "Not official", drawn into `folder` (script, file and PNGs). They are not kept in the
     Nest file: Spanish lives only in `msgreq_copy.py`."""
     folder = os.path.abspath(folder)
     os.makedirs(folder, exist_ok=True)
@@ -171,8 +174,8 @@ def spanish(folder):
     d.define_icons(40, 40)
     d.page("Components")
     components.define(d)
-    for page, make in (("Spanish", history.spanish_screens), ("Spanish device notices", notices.spanish_screens), ("Spanish contact devices", contact_devices.spanish_screens), ("Spanish new messages", new_messages.spanish_screens), ("Spanish waiting message", delete_waiting.spanish_screens), ("Spanish paused messages", paused.spanish_screens),
-                       ("Spanish security", security_pages.spanish_screens), ("Spanish password", password_pages.spanish_screens), ("Spanish nodes", nodes_pages.spanish_screens), ("Spanish restore", restore_pages.spanish_screens), ("Spanish username", username_pages.spanish_screens)):
+    for page, make in (("Spanish", history.spanish_screens), ("Spanish device notices", notices.spanish_screens), ("Spanish contact devices", contact_devices.spanish_screens), ("Spanish new messages", new_messages.spanish_screens), ("Spanish waiting message", delete_waiting.spanish_screens), ("Spanish paused messages", paused.spanish_screens), ("Spanish real cause", real_cause.spanish_screens),
+                       ("Spanish security", security_pages.spanish_screens), ("Spanish password", password_pages.spanish_screens), ("Spanish nodes", nodes_pages.spanish_screens), ("Spanish node without the account", node_account.spanish_screens), ("Spanish restore", restore_pages.spanish_screens), ("Spanish username", username_pages.spanish_screens), ("Spanish not official", not_official.spanish_screens)):
         d.page(page)
         for screen in make():
             d.emit(screen)
@@ -180,7 +183,7 @@ def spanish(folder):
     d.save(os.path.join(folder, "spanish.script.json"))
     cli("run", os.path.join(folder, "spanish.script.json"), "--out", os.path.join(folder, "spanish.figcraft"), "--automation-write-root", folder,
         "--automation-read-root", os.path.join(DESIGN, "client", "nest", "assets"), "--automation-read-root", os.path.abspath(os.path.join(DESIGN, "..", "docs", "assets")))
-    for page in ("Spanish", "Spanish device notices", "Spanish contact devices", "Spanish new messages", "Spanish waiting message", "Spanish paused messages", "Spanish security", "Spanish password", "Spanish nodes", "Spanish restore", "Spanish username"):
+    for page in ("Spanish", "Spanish device notices", "Spanish contact devices", "Spanish new messages", "Spanish waiting message", "Spanish paused messages", "Spanish real cause", "Spanish security", "Spanish password", "Spanish nodes", "Spanish node without the account", "Spanish restore", "Spanish username", "Spanish not official"):
         cli("export", os.path.join(folder, "spanish.figcraft"), "-o", folder, "--page", page, "--scale", "1")
 
 

@@ -350,8 +350,9 @@ fn adding() -> [(Shell, Op); 2] {
             typed: crate::port::chat::SearchText::new("marta".to_owned()),
             found: vec![found(11, "marta")],
             chosen: found(11, "marta"),
-            step,
+            step: step.clone(),
         },
+        compared: false,
     };
     let by_card = AddFlow {
         way: Way::Card,
@@ -359,6 +360,7 @@ fn adding() -> [(Shell, Op); 2] {
             card: card_found(11),
             step,
         },
+        compared: false,
     };
     [by_name, by_card].map(|flow| {
         let mut shell = super::requests::holding(vec![marta(), nobody()]);
@@ -375,8 +377,17 @@ fn not_added(op: Op, fault: AddFault) -> ShellEvent {
 
 #[test]
 fn an_add_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on() {
+    // The request of the person is the first place to compare, also when the number
+    // could be compared on the card of the add.
+    for fault in [AddFault::KeysChanged, AddFault::KeysToCompare] {
+        an_add_goes_on_after_the_comparison_of_the_request(fault);
+    }
+}
+
+#[track_caller]
+fn an_add_goes_on_after_the_comparison_of_the_request(fault: AddFault) {
     for (mut shell, op) in adding() {
-        let effect = moved(&mut shell, not_added(op, AddFault::KeysChanged));
+        let effect = moved(&mut shell, not_added(op, fault));
         assert!(matches!(effect, ShellEffect::LoadRequests { .. }));
         let list = vec![trusted(marta(), RequestTrust::KeysChanged), nobody()];
         answered(&mut shell, Ok(request_list(list)));

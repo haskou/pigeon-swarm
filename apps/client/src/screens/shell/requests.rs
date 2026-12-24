@@ -17,7 +17,7 @@ use dioxus::prelude::*;
 
 use super::conversation::offset_at;
 use super::handlers::{ShellControl, StrangersPress, request_form};
-use super::parts::{AccountLine, SpokenAccount, Who};
+use super::parts::{AccountLine, NotOfficialChip, SpokenAccount, Who};
 use super::request_panel::Panel;
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::action::ActionButton;
@@ -30,6 +30,7 @@ use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
+use crate::model::shell::official::is_sender_marked;
 use crate::model::shell::strings::requests::{GONE, accepted, chip, counted, intro, list_fault};
 use crate::model::shell::time::{Received, received};
 use crate::model::shell::{Requests, RequestsPane, Said, Setting, Strangers};
@@ -336,6 +337,7 @@ pub(super) fn SenderWho(line: RequestLine) -> Element {
             span { class: "no-name", "{words.plain(request::NO_NAME)}" }
         },
     };
+    let marked = is_marked(&line);
     rsx! {
         Who {
             mark: rsx! {
@@ -345,8 +347,17 @@ pub(super) fn SenderWho(line: RequestLine) -> Element {
             name,
             number: line.number,
             RequestChip { trust: line.trust }
+            if marked {
+                NotOfficialChip {}
+            }
         }
     }
+}
+
+/// Whether "Not official" stands at the name of the sender of `line`.
+pub(super) fn is_marked(line: &RequestLine) -> bool {
+    let name = line.name.as_ref();
+    name.is_some_and(|name| is_sender_marked(line.trust, name))
 }
 
 /// The chip of a request: "Not confirmed", or "Number compared".
@@ -395,6 +406,7 @@ fn Row(
 ) -> Element {
     let desk = use_context::<Desk>();
     let account = line.account;
+    let marked = is_marked(&line);
     let state = if open { " open" } else { "" };
     let room = if first.is_some() { " with-text" } else { "" };
     rsx! {
@@ -412,6 +424,9 @@ fn Row(
                         SpokenAccount { number: line.number.clone() }
                         SenderName { name: line.name.clone() }
                         AccountLine { number: line.number }
+                        if marked {
+                            span { class: "name-sign", NotOfficialChip {} }
+                        }
                     }
                     span { class: "request-meta",
                         RequestChip { trust: line.trust }

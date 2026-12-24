@@ -30,7 +30,7 @@ fn read(at_least: usize, pages: Vec<Pages<u64, ChatRowLine>>) -> ChatPage {
     let read = block_on(walk(None, at_least, async |_| {
         Ok(pages.next().expect("a page was scripted"))
     }));
-    answer_of(read.expect("the pages"), |next| {
+    answer_of(read.expect("the pages"), Vec::new(), |next| {
         next.map(ContactsCursor::new)
     })
 }

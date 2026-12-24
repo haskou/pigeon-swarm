@@ -119,6 +119,8 @@ fn the_question_says_what_goes_with_keep_first_and_in_focus() {
     let run = asked(with_chats());
     let html = run.html();
     let html = dialog(&html);
+    // The first question opens at its title.
+    assert!(!html.contains("asked-again"), "{html}");
     let order: Vec<_> = [
         delete::TITLE,
         delete::BODY,
@@ -323,6 +325,9 @@ fn a_try_that_is_answered_at_once_gives_a_new_empty_form_and_the_focus_to_keep()
 fn assert_refused(run: &Run, cause: Key<NoArgs>) {
     let html = run.html();
     let html = dialog(&html);
+    // The reason stands in the part that comes into sight.
+    let part = &html[place(html, "class=\"below-form stack asked-again\"")..];
+    assert!(part.contains(&say(delete::REFUSED_TITLE)), "{html}");
     assert_eq!(
         html.matches(&say(delete::REFUSED_TITLE)).count(),
         1,

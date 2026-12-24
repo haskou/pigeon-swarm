@@ -5,7 +5,6 @@ use super::{
     CREATE_FAULTS, MEMORY_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow,
     flow_with, moved, node_form, refused, with_node,
 };
-use crate::model::first_run::strings;
 use crate::model::first_run::{
     Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeFor, NodeForm, NodeFormEvent,
     NodePhase, NodeSite, NodeStep, Outcome, Protect, ProtectForm, Refusal, Reveal, SeedGate,
@@ -406,16 +405,17 @@ fn the_kept_records_go_out_on_the_press_only() {
         let mut flow = flow_with(not_confirmed(None, None), with_node());
         match flow.apply(Event::Finishing(event.clone())) {
             crate::model::first_run::Outcome::Moved(effect) => {
+                if event == FinishingEvent::ClosePressed {
+                    assert_eq!(effect, Effect::CloseApp);
+                    assert_eq!(flow.stage(), &not_confirmed(None, None));
+                    continue;
+                }
                 assert_eq!(event, FinishingEvent::OtherAddressPressed);
                 assert_eq!(effect, Effect::None);
             }
             crate::model::first_run::Outcome::Refused(refusal) => {
-                let expected = if event == FinishingEvent::ClosePressed {
-                    Refusal::NotBuilt(strings::finishing::CLOSE_APP)
-                } else {
-                    Refusal::Unexpected
-                };
-                assert_eq!(refusal, expected, "{event:?}");
+                assert_ne!(event, FinishingEvent::ClosePressed);
+                assert_eq!(refusal, Refusal::Unexpected, "{event:?}");
             }
         }
     }
@@ -431,22 +431,23 @@ fn a_send_the_node_did_not_confirm_offers_both_ways_again_with_its_cause() {
     }
 }
 
-/// Checks that `stage` takes no press and no answer: nothing is sent, and the
-/// one control is the close, which is not built yet.
+/// Checks that `stage` takes no answer and one press: nothing is sent, and the
+/// close ends the app and leaves the stage as it is.
 #[track_caller]
 fn assert_offers_no_send(stage: &Stage) {
     for event in person_events().into_iter().chain(answers()) {
         let mut flow = flow_with(stage.clone(), with_node());
         let expected = if event == FinishingEvent::ClosePressed {
-            Refusal::NotBuilt(strings::finishing::CLOSE_APP)
+            Outcome::Moved(Effect::CloseApp)
         } else {
-            Refusal::Unexpected
+            Outcome::Refused(Refusal::Unexpected)
         };
         assert_eq!(
-            refused(&mut flow, Event::Finishing(event.clone())),
+            flow.apply(Event::Finishing(event.clone())),
             expected,
             "{stage:?} {event:?}"
         );
+        assert_eq!(flow.stage(), stage, "{event:?}");
     }
 }
 
@@ -483,13 +484,13 @@ fn a_never_signed_account_offers_no_send() {
         Effect::None
     );
     assert_eq!(flow.stage(), &at(Finishing::NeverSigned));
-    // Its one press asks a question, and removes nothing.
+    // One press asks a question and removes nothing; the other one closes.
     for event in person_events().into_iter().chain(answers()) {
         let mut flow = flow_with(at(Finishing::NeverSigned), with_node());
         let expected = if event == FinishingEvent::NewAccountPressed {
             Outcome::Moved(Effect::None)
         } else if event == FinishingEvent::ClosePressed {
-            Outcome::Refused(Refusal::NotBuilt(strings::finishing::CLOSE_APP))
+            Outcome::Moved(Effect::CloseApp)
         } else {
             Outcome::Refused(Refusal::Unexpected)
         };
@@ -498,6 +499,9 @@ fn a_never_signed_account_offers_no_send() {
             expected,
             "{event:?}"
         );
+        if event == FinishingEvent::ClosePressed {
+            assert_eq!(flow.stage(), &at(Finishing::NeverSigned));
+        }
     }
 }
 
@@ -604,11 +608,8 @@ fn what_the_folder_still_holds_decides_the_way_on() {
             assert_eq!(flow.session().seed_history(), SeedHistory::First);
         } else {
             assert_eq!(refused(&mut flow, go_on), Refusal::Unexpected, "{left:?}");
-            assert_eq!(
-                refused(&mut flow, close),
-                Refusal::NotBuilt(strings::finishing::CLOSE_APP),
-                "{left:?}"
-            );
+            assert_eq!(moved(&mut flow, close), Effect::CloseApp, "{left:?}");
+            assert_eq!(flow.stage(), &at(Finishing::NotAllRemoved(left)));
         }
     }
 }

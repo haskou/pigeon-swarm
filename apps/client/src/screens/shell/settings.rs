@@ -20,7 +20,9 @@ use dioxus::prelude::*;
 use super::account::AccountView;
 use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
-use super::nodes::{NEWS_ID, NodesView, QuestionDialog, form_open, title_takes_focus};
+use super::nodes::{
+    NEWS_ID, NodesView, QuestionDialog, WithoutDialog, form_open, title_takes_focus,
+};
 use super::profile::form_open as profile_form_open;
 use super::security::{SecurityView, Title};
 use super::strangers::StrangersCard;
@@ -129,6 +131,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     let page = settings.page;
     let question = nodes.dialog.clone();
     let can_remove = nodes.can_remove();
+    let without = nodes.without().map(|(node, why)| (node.clone(), why));
     let takes_focus = page == Page::Nodes && title_takes_focus(&nodes);
     let title = match settings.page {
         Page::Account if username_page.open => Some(username_key::TITLE),
@@ -206,7 +209,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                 UsernameDialog { page: username_page }
             }
             if page == Page::Nodes {
-                if let Some(question) = question {
+                if let Some((node, why)) = without {
+                    WithoutDialog { node, why }
+                } else if let Some(question) = question {
                     QuestionDialog { question, can_remove, copy: node_copy }
                 }
             }

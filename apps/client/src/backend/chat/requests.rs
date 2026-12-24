@@ -23,6 +23,7 @@ use std::rc::Rc;
 
 use pigeon_sdk::error::{DeleteRequestError, SdkError, TrustError};
 use pigeon_sdk::handle::MAX_MESSAGE_REQUEST_PAGE_SIZE;
+use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::{
     AccountId, ContactTrustState, Handle, HandleError, MessageRequestCursor,
     MessageRequestPageSize, MessageRequestRow, MessageRequestText, NetworkId, NodeRoles,
@@ -32,10 +33,11 @@ use tokio::sync::Mutex;
 
 use super::super::connector;
 use super::alike;
-use super::calls::{fetch_once, fetch_profile, roles_of, stored};
+use super::calls::{fetch_once, fetch_profile, reserved, roles_of, stored};
 use super::inbox::text_of;
 use super::list::{Pages, walk_from_start};
 use super::mapping::{list_fault, send_fault, trust_read};
+use super::reserved::Reserved;
 use super::session::{SharedState, key_of, number_of};
 use super::talk::{one_send, target_for};
 use super::thread::Answer;
@@ -51,7 +53,8 @@ type Read = (AccountId, RequestLine);
 /// The port call `requests`: every page of the list.
 pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFault> {
     let handle = stored(shared).ok_or(ListFault::Closed)?;
-    let read = held(&handle).await?;
+    let reserved = reserved(shared).ok_or(ListFault::Closed)?;
+    let read = held(&handle, &reserved).await?;
     let accounts: HashMap<AccountKey, AccountId> = read
         .rows
         .iter()
@@ -72,18 +75,25 @@ pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFa
 }
 
 /// Every request the store holds.
-async fn held(handle: &Handle) -> Result<Pages<MessageRequestCursor, Read>, ListFault> {
+async fn held(
+    handle: &Handle,
+    reserved: &Reserved,
+) -> Result<Pages<MessageRequestCursor, Read>, ListFault> {
     let size = MessageRequestPageSize::new(MAX_MESSAGE_REQUEST_PAGE_SIZE)
         .map_err(|_| ListFault::Unclassified)?;
     walk_from_start(usize::MAX, async |cursor| {
-        page_of(handle, cursor, size).await
+        page_of(handle, reserved, cursor, size).await
     })
     .await
 }
 
 /// Whether the store holds a newer request of the account of `asked`.
-async fn replaced(handle: &Handle, asked: RequestKey) -> Result<bool, ListFault> {
-    let read = held(handle).await?;
+async fn replaced(
+    handle: &Handle,
+    reserved: &Reserved,
+    asked: RequestKey,
+) -> Result<bool, ListFault> {
+    let read = held(handle, reserved).await?;
     Ok(is_replaced(read.rows.iter().map(|(_, line)| line), asked))
 }
 
@@ -96,6 +106,7 @@ fn is_replaced<'a>(mut lines: impl Iterator<Item = &'a RequestLine>, asked: Requ
 /// The page of the library at `cursor`, as rows of the client.
 async fn page_of(
     handle: &Handle,
+    reserved: &Reserved,
     cursor: Option<MessageRequestCursor>,
     size: MessageRequestPageSize,
 ) -> Result<Pages<MessageRequestCursor, Read>, ListFault> {
@@ -106,7 +117,11 @@ async fn page_of(
     let (unreadable, left_out) = (page.unreadable(), page.left_out());
     let next = page.next_cursor();
     Ok(Pages {
-        rows: page.into_rows().iter().map(read_of).collect(),
+        rows: page
+            .into_rows()
+            .iter()
+            .map(|row| read_of(row, reserved))
+            .collect(),
         unreadable,
         left_out,
         next,
@@ -114,12 +129,12 @@ async fn page_of(
 }
 
 /// The row of the client for a request of the library.
-fn read_of(row: &MessageRequestRow) -> Read {
+fn read_of(row: &MessageRequestRow, reserved: &Reserved) -> Read {
     let account = row.account_id();
     let line = RequestLine {
         account: key_of(&account),
         number: number_of(&account),
-        name: name_of(row.display_name()),
+        name: name_of(row.display_name(), &account, reserved),
         first_seen_ms: milliseconds(row.first_seen()),
         trust: listed_trust(row.trust()),
     };
@@ -127,8 +142,8 @@ fn read_of(row: &MessageRequestRow) -> Read {
 }
 
 /// The name of a request, or `None` for one that is not shown ([`signed_name`]).
-fn name_of(name: Option<&str>) -> Option<ContactName> {
-    name.and_then(signed_name)
+fn name_of(name: Option<&str>, by: &AccountId, reserved: &Reserved) -> Option<ContactName> {
+    name.and_then(|name| signed_name(name, |text| reserved.chosen(text, &CheckCode::of(by))))
 }
 
 /// The instant `seconds` after 1970 in milliseconds.
@@ -210,6 +225,8 @@ pub(super) async fn set_refuse_strangers(
 struct Request {
     /// The open account.
     handle: Handle,
+    /// The reserved names of the open account.
+    reserved: Reserved,
     /// The account that wrote.
     account: AccountId,
     /// The node of the own account; `None` for an account that is read only.
@@ -237,6 +254,7 @@ fn request_of(shared: &SharedState, key: AccountKey) -> Result<Request, Missing>
     let account = *session.requests.get(&key).ok_or(Missing::Request)?;
     Ok(Request {
         handle: session.handle.clone(),
+        reserved: session.reserved.clone(),
         account,
         node: session.node.clone(),
         rid: session.inbox(),
@@ -314,12 +332,14 @@ async fn accept_held(
                 .map_err(|error| folded(send_fault(&error)))
         },
         async || {
-            replaced(handle, asked).await.map_err(|fault| match fault {
-                ListFault::Closed => AcceptFault::Closed,
-                ListFault::Changed | ListFault::Store | ListFault::Unclassified => {
-                    AcceptFault::Unclassified
-                }
-            })
+            replaced(handle, &request.reserved, asked)
+                .await
+                .map_err(|fault| match fault {
+                    ListFault::Closed => AcceptFault::Closed,
+                    ListFault::Changed | ListFault::Store | ListFault::Unclassified => {
+                        AcceptFault::Unclassified
+                    }
+                })
         },
         async || {
             handle
@@ -381,11 +401,15 @@ pub(super) async fn delete(
     let handle = &request.handle;
     let step = delete_checked(
         async || {
-            replaced(handle, asked).await.map_err(|fault| match fault {
-                ListFault::Closed => RequestDeleteFault::Closed,
-                ListFault::Store => RequestDeleteFault::Store,
-                ListFault::Changed | ListFault::Unclassified => RequestDeleteFault::Unclassified,
-            })
+            replaced(handle, &request.reserved, asked)
+                .await
+                .map_err(|fault| match fault {
+                    ListFault::Closed => RequestDeleteFault::Closed,
+                    ListFault::Store => RequestDeleteFault::Store,
+                    ListFault::Changed | ListFault::Unclassified => {
+                        RequestDeleteFault::Unclassified
+                    }
+                })
         },
         async || {
             handle
@@ -481,6 +505,7 @@ const fn folded(fault: SendFault) -> AcceptFault {
         | SendFault::TooManyUnconfirmed
         | SendFault::NotSent
         | SendFault::NotSaved
+        | SendFault::NotThere
         | SendFault::TooLong
         | SendFault::Empty
         | SendFault::Unclassified => AcceptFault::Unclassified,

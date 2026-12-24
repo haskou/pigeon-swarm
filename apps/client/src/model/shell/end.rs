@@ -71,7 +71,7 @@ impl Hold {
         let is_new = match message {
             MessageKey::Stored(_) => self.after.is_some_and(|after| at > Some(after)),
             MessageKey::Session(number) => self.session.is_some_and(|first| number >= first),
-            MessageKey::Pending(_) | MessageKey::Request(_) => false,
+            MessageKey::Pending(_) | MessageKey::Unsent(_) | MessageKey::Request(_) => false,
         };
         if is_new {
             return Growth::Whole;
@@ -174,14 +174,18 @@ impl Conversation {
         self.end.after.or_else(|| self.newest())
     }
 
+    /// Whether the page said that the end is out of view, or that is what counts
+    /// until the next mark answers.
+    pub(super) fn end_is_away(&self) -> bool {
+        self.newest_drawn()
+            .is_some_and(|at| self.end.seen == Some((at, false)))
+    }
+
     /// The page said that the end is out of view: the button that leads back to
     /// it is drawn. While it said nothing of the mark it shows, there is none.
     #[must_use]
     pub fn offers_the_end(&self) -> bool {
-        let out_of_view = self
-            .newest_drawn()
-            .is_some_and(|at| self.end.seen == Some((at, false)));
-        out_of_view && self.end.hold.is_none()
+        self.end_is_away() && self.end.hold.is_none()
     }
 
     /// How often the list was drawn anew from its end: a list with another
@@ -258,10 +262,7 @@ impl Conversation {
     /// The message of this session numbered `number` came: it waits while the
     /// end is out of view.
     pub(super) fn grown_by_session(&mut self, number: u64) {
-        let out_of_view = self
-            .newest_drawn()
-            .is_some_and(|at| self.end.seen == Some((at, false)));
-        if self.end.session.is_none() && out_of_view {
+        if self.end.session.is_none() && self.end_is_away() {
             self.end.session = Some(number);
         }
     }

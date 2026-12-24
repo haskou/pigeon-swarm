@@ -28,6 +28,7 @@
 //! account lives in one worker or runtime thread, and `main` passes both
 //! backends on by value.
 
+mod account_at;
 pub mod chat;
 mod connector;
 pub mod language;

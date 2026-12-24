@@ -5,8 +5,8 @@
 
 use super::conversation::{pending, read};
 use super::{Run, open_with_two, sheet};
-use crate::model::shell::{Main, Origin, PortAnswer, SendTicket, Shell, ShellEvent};
-use crate::port::chat::{MessageText, SendFault};
+use crate::model::shell::{Main, PortAnswer, SendTicket, Shell, ShellEvent};
+use crate::port::chat::SendFault;
 use crate::port::doubles::chat::key;
 use crate::screens::shell::conversation::EMPTY_MARK;
 use crate::screens::shell::handlers::{FieldForm, row_form};
@@ -139,8 +139,6 @@ fn a_refused_text_leaves_a_filled_field_as_it_is_and_goes_into_an_empty_one() {
         let before = run.page.element(message.form());
         run.apply(ShellEvent::Port(PortAnswer::Sent {
             to: key(1),
-            text: MessageText::new("hola".to_owned()),
-            origin: Origin::Typed,
             ticket: SendTicket::new(6),
             answer: Err(SendFault::ConversationFull),
         }));

@@ -46,7 +46,7 @@ def compromised(name, lang):
     """The first three texts say when a new password helps and when it does not. The rest is the guide for an exposed seed, from the same messages."""
     w = lambda key: t(key, lang)
     return shell(name, lang, T(w("password-compromised-title"), "title", w="fill"), *[body(w(f"password-compromised-{what}")) for what in ("copied", "keys", "seen")], LINE(),
-                 *seed_guide(lang), foot(btn(w("common-back"), "neutral"), SP()), height=1200)
+                 *seed_guide(lang), foot(btn(w("common-back"), "neutral"), SP()), height=1540)
 
 
 def over_the_chats(name, lang):

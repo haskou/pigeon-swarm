@@ -14,6 +14,7 @@ use crate::test_probes::implements;
 
 mod no_inbox;
 mod removal_while_open;
+mod unstored;
 
 /// The values of a profile with no settings file.
 fn library() -> LibrarySettings {

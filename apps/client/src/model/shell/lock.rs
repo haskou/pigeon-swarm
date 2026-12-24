@@ -8,8 +8,10 @@
 //! account. While that runs every press, every late answer and every event of
 //! the runtime is refused; the answer of the lock tells the window to go back
 //! to the unlock screen. The page keeps the text typed in a composer, so the
-//! model knows only the drafts it holds itself: a text put back after a full
-//! history, and one that was refused.
+//! model knows only the drafts it holds itself: a text that could not be stored,
+//! and one put back after a full history whose text in the profile is gone. A
+//! message that was refused is no draft: its text is in the profile, and the chat
+//! shows it after the unlock.
 //!
 //! One thing outlives the press: whether it is known which password opens the
 //! account. A lock can stop a change of the password before it started or wait
@@ -21,13 +23,13 @@
 //! removal that is found while the account closes changes nothing but what the
 //! unlock screen says.
 
-use super::{PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, Step};
-use crate::port::chat::{ChatEvent, LinkState, SendFault, StartFault};
+use super::{Composer, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, Step};
+use crate::port::chat::{ChatEvent, LinkState, StartFault};
 
 /// The messages the press of "Lock" dropped, for the unlock screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dropped {
-    /// A message the person had not sent.
+    /// A text the person had not sent, which this device holds nowhere else.
     pub draft: bool,
     /// A send without an answer, or with one that does not say whether it went
     /// out: the account library may have kept its message.
@@ -72,27 +74,24 @@ pub(super) fn removed(shell: &Shell) -> (Shell, ShellEffect) {
 }
 
 impl Shell {
-    /// `true` when the shell holds a message the person has not sent: a text
-    /// put back in a composer, or a refused message of which nothing went out.
-    /// A refused retry of a stored message is none: its text is in the chat.
+    /// `true` when a composer of the shell holds a text the person has not sent
+    /// and that is nowhere else on this device.
     #[must_use]
     pub fn holds_a_draft(&self) -> bool {
-        self.composers
-            .values()
-            .any(|composer| composer.refill.is_some())
-            || self.pending.values().flatten().any(|pending| {
-                pending.source.is_none() && pending.failed.is_some_and(SendFault::nothing_went_out)
-            })
+        self.composers.values().any(Composer::holds_a_draft)
     }
 
-    /// `true` when a send of an own message has no answer, or an answer that
-    /// does not say whether it went out.
+    /// `true` when nobody knows whether a text of the person was stored, or a send
+    /// of an own message has no answer, or one that does not say whether it went
+    /// out.
     #[must_use]
     pub fn waits_for_a_send(&self) -> bool {
-        self.pending
-            .values()
-            .flatten()
-            .any(|pending| pending.failed.is_none_or(|fault| !fault.nothing_went_out()))
+        self.composers.values().any(Composer::is_unanswered)
+            || self
+                .pending
+                .values()
+                .flatten()
+                .any(|pending| pending.failed.is_none_or(|fault| !fault.nothing_went_out()))
     }
 }
 
@@ -129,6 +128,7 @@ pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
         ShellEvent::Port(_)
         | ShellEvent::Runtime(_)
         | ShellEvent::End { .. }
-        | ShellEvent::Field { .. } => Err(Refusal::Unexpected),
+        | ShellEvent::Field { .. }
+        | ShellEvent::OverPage(_) => Err(Refusal::Unexpected),
     }
 }

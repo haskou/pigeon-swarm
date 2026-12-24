@@ -67,6 +67,8 @@ impl ButtonKind {
 /// - `waiting`: the button is drawn in its place and size and is not ready: it
 ///   belongs to no form, so no press does anything. It keeps its place in the
 ///   tab order and is announced as unavailable.
+/// - `focus_after`: the id of the element that the page script gives the focus to
+///   when the button leaves the page while it has the focus.
 #[component]
 pub fn Button(
     kind: ButtonKind,
@@ -81,6 +83,7 @@ pub fn Button(
     #[props(default)] small: bool,
     #[props(default)] spoken: Option<Message>,
     #[props(default)] waiting: bool,
+    #[props(default)] focus_after: Option<&'static str>,
 ) -> Element {
     let wide_class = if wide { " wide" } else { "" };
     let small_class = if small { " small" } else { "" };
@@ -98,6 +101,7 @@ pub fn Button(
             "aria-label": spoken,
             "aria-disabled": unavailable,
             "aria-describedby": described.or(marker),
+            "data-focus-after": focus_after,
             if let Some(name) = icon {
                 Icon { name, size: IconSize::Px17 }
             }

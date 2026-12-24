@@ -120,10 +120,10 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
     assert_eq!(
         run.chat.calls(),
         [
+            ChatCall::Chats(None, 0),
             ChatCall::OwnPerson,
             ChatCall::KnownNames,
             ChatCall::Contacts(None, 0),
-            ChatCall::Chats(None, 0),
             ChatCall::Requests,
             ChatCall::Start,
             ChatCall::NextEvent

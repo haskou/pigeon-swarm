@@ -2,6 +2,7 @@
 //! The calls on the open account and on its own person.
 
 use super::{CardFault, CardText, ChatEvent, PortFuture, StartFault, StartReport};
+use crate::port::account_at::AccountAt;
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
@@ -48,6 +49,14 @@ pub trait SessionPort {
     /// [`NodeRefusal::NotSaved`] when it was not written, and when no account
     /// is open. The node of the account is unchanged then.
     fn keep_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
+
+    /// Whether `node`, which a handshake proved, has the own account: asked
+    /// before it becomes the entry node, and before anything is written. The
+    /// node that the account keeps already is not asked, whatever its address.
+    /// When `node` does not have the account, the node of the session and the
+    /// one the account keeps are asked whether they still do. Each of the two
+    /// steps ends after a fixed time, and nothing is written.
+    fn account_at(&self, node: &ReachedNode) -> PortFuture<AccountAt>;
 
     /// The own profile this device signed last, or `None` before the first
     /// one. Reads the store only: no node is asked.

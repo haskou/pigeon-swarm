@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The composer, and the own message until the answer of its send.
 //!
-//! - The own message shows at once on Enter, as a [`Pending`] row, in the order
-//!   of the sends. The answer of its send drops it for the stored message, and
+//! - On Enter the text goes to the profile first. Until the account library says
+//!   that it is there it stays in the field, and the field takes no second press
+//!   ([`ComposerPhase::Storing`]). A text that could not be stored stays there,
+//!   and nothing is sent ([`ComposerPhase::NotStored`]).
+//! - The own message shows as a [`Pending`] row once its text is stored, in the
+//!   order of the sends. The answer of its send drops it for the stored message, and
 //!   until then the stored message is not drawn ([`Shell::drawn`]), so it never
 //!   shows twice. A refused send turns it into a failed row that keeps its text
-//!   and says why; nothing is dropped silently.
-//! - The composer form is rebuilt only after a submit the model took: a message
+//!   and says why; nothing is dropped silently. What becomes of such a text later
+//!   is of [`super::unsent`].
+//! - The composer form is rebuilt only once a text was stored: a message
 //!   that arrives, a page read again, a delivery that changes or a send that
 //!   fails never wipes half-typed text. A text that goes back into the field
 //!   (see [`super::full`]) needs a new form too, so it goes there only
@@ -21,7 +26,7 @@ use super::full::Full;
 use super::{Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, HistoryPosition, MAX_MESSAGE_BYTES, MessageText, RowKey, SendFault,
-    Trust,
+    StoreFault, Trust,
 };
 
 /// The composer of the conversation with one contact. It holds no text but
@@ -38,10 +43,42 @@ pub struct Composer {
     /// empty, or with `refill` in it. A send refused for any reason but a full
     /// history keeps its text on its pending row, never in the form.
     pub form: u32,
-    /// The text a send refused for want of room put back: the form starts
-    /// with it, so it stays in the box until it is sent, even when the person
-    /// leaves the chat and comes back.
+    /// The text the form starts with, so it stays in the box until it is sent,
+    /// even when the person leaves the chat and comes back: one that a send
+    /// refused for want of room put back, one that is being stored, or one that
+    /// could not be stored.
     pub refill: Option<MessageText>,
+    /// The key of the text in the profile that the text in the box stands for:
+    /// the one that was put back. The next text that is stored replaces it.
+    pub unsent: Option<RowKey>,
+}
+
+/// What stands on this device behind the row of an own message that has no
+/// answer or was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextOf {
+    /// Its text, in the profile, among the messages that were not sent.
+    Unsent(RowKey),
+    /// The message of the history that no device is known to have and that is
+    /// sent again: its text is in the chat already.
+    Message(RowKey),
+}
+
+/// What a send sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outgoing {
+    /// The text typed in the composer form. It is stored first, in the place of
+    /// the text `replaces`, and its answer is the one of the store.
+    Typed {
+        /// The text.
+        text: MessageText,
+        /// The text in the profile that it replaces.
+        replaces: Option<RowKey>,
+    },
+    /// The text of a message that was not sent.
+    Unsent(RowKey),
+    /// The text of a message of the history, once more.
+    Again(MessageText),
 }
 
 /// An own message sent from this window: shown at once, until the answer of
@@ -50,8 +87,8 @@ pub struct Composer {
 pub struct Pending {
     /// The ticket of its send.
     pub ticket: SendTicket,
-    /// What started it.
-    pub origin: Origin,
+    /// What stands behind it on this device.
+    pub of: TextOf,
     /// The text.
     pub text: MessageText,
     /// The newest place of the conversation when it was sent, or the place of
@@ -61,10 +98,12 @@ pub struct Pending {
     /// when it was sent. Else its stored message is the one the runtime marks,
     /// and no own message of the chat offers "Try again" until the answer.
     pub known: bool,
-    /// For a retry under a message that was not delivered: that message.
-    pub source: Option<RowKey>,
     /// Why it was not sent; `None` while it runs.
     pub failed: Option<SendFault>,
+    /// Its send ended in a way that did not say whether it went out. It stays so
+    /// when a page of the profile names its text: that page can have been read
+    /// before the send ended.
+    pub doubt: bool,
 }
 
 impl Pending {
@@ -72,6 +111,28 @@ impl Pending {
     #[must_use]
     pub const fn runs(&self) -> bool {
         self.failed.is_none()
+    }
+
+    /// Marks it as refused with `fault`.
+    pub(super) const fn refuse(&mut self, fault: SendFault) {
+        self.failed = Some(fault);
+        self.doubt = !fault.nothing_went_out();
+    }
+
+    /// Whether its text is in the profile and nothing of it went out.
+    #[must_use]
+    pub fn was_not_sent(&self) -> bool {
+        self.unsent().is_some() && self.failed.is_some_and(SendFault::nothing_went_out)
+    }
+
+    /// The key of its text in the profile, unless its text is the one of a stored
+    /// message.
+    #[must_use]
+    pub const fn unsent(&self) -> Option<RowKey> {
+        match self.of {
+            TextOf::Unsent(row) => Some(row),
+            TextOf::Message(_) => None,
+        }
     }
 
     /// Whether its send runs and nobody knows where its message is in the chat.
@@ -89,6 +150,32 @@ impl Composer {
             phase: ComposerPhase::Ready,
             form: 0,
             refill: None,
+            unsent: None,
+        }
+    }
+
+    /// Whether nobody knows if the text in its box is in the profile: it is being
+    /// stored, or the answer did not say it.
+    #[must_use]
+    pub const fn is_unanswered(&self) -> bool {
+        match self.phase {
+            ComposerPhase::Storing(_) => true,
+            ComposerPhase::NotStored(fault) => !fault.nothing_was_stored(),
+            ComposerPhase::Ready | ComposerPhase::TooLong(_) | ComposerPhase::Full(_) => false,
+        }
+    }
+
+    /// Whether its box holds a text that is nowhere else on this device: one that
+    /// could not be stored, or one put back whose text in the profile is gone.
+    #[must_use]
+    pub const fn holds_a_draft(&self) -> bool {
+        match self.phase {
+            // The account library has the text, and did not say what it did.
+            ComposerPhase::Storing(_) => false,
+            ComposerPhase::NotStored(fault) => fault.nothing_was_stored() && self.refill.is_some(),
+            ComposerPhase::Ready | ComposerPhase::TooLong(_) | ComposerPhase::Full(_) => {
+                self.refill.is_some() && self.unsent.is_none()
+            }
         }
     }
 }
@@ -118,26 +205,56 @@ impl SendTicket {
     }
 }
 
+/// How many characters at the end of a text do not fit into a message: one at
+/// least. It says something of a text that was not sent, so `Debug` prints no
+/// number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Excess(u64);
+
+impl Excess {
+    /// The Unicode characters of `text` after the longest start of it that ends
+    /// between two of them and has at most [`MAX_MESSAGE_BYTES`] bytes; `None` when
+    /// the whole text fits.
+    #[must_use]
+    pub fn of(text: &MessageText) -> Option<Self> {
+        let over = text
+            .as_text()
+            .char_indices()
+            .filter(|(start, one)| start + one.len_utf8() > MAX_MESSAGE_BYTES)
+            .count();
+        (over > 0).then(|| Self(u64::try_from(over).unwrap_or(u64::MAX)))
+    }
+
+    /// The number.
+    #[must_use]
+    pub const fn characters(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::fmt::Debug for Excess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Excess(..)")
+    }
+}
+
 /// Where the composer is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerPhase {
     /// It takes a message.
     Ready,
-    /// The last text was refused before it was sent (too long); it takes a
-    /// message again.
-    Refused(SendFault),
+    /// The text of the send with this ticket is being stored. It is in the box
+    /// still, and the form takes no press.
+    Storing(SendTicket),
+    /// The last text could not be stored. It is in the box, nothing was sent, and
+    /// it takes a message again.
+    NotStored(StoreFault),
+    /// The last text was too long, by so many characters. It is in the box, nothing
+    /// was asked of the account library, and it takes a message again.
+    TooLong(Excess),
     /// A send was refused because the history is full: the notice with the two
     /// ways out shows over the composer, which takes a message again.
     Full(Full),
-}
-
-/// What started a send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    /// The composer form.
-    Typed,
-    /// "Try again" under a message that was not delivered or not sent.
-    Retry,
 }
 
 impl Shell {
@@ -191,16 +308,22 @@ impl Shell {
         }
     }
 
-    /// This shell with a pending row of `text` to `to` kept last, sent again
-    /// from the message `source` if any; gives the ticket of its send.
-    pub(super) fn with_pending(
+    /// Keeps a pending row of `text`, the one of `of`, to `to` last, for a new
+    /// send; gives its ticket.
+    pub(super) fn send_pending(
         &mut self,
         to: AccountKey,
-        text: &MessageText,
-        origin: Origin,
-        source: Option<RowKey>,
+        text: MessageText,
+        of: TextOf,
     ) -> SendTicket {
         let ticket = self.take_ticket();
+        self.hold_pending(to, ticket, text, of);
+        ticket
+    }
+
+    /// Keeps a pending row of `text`, the one of `of`, to `to` last, for the send
+    /// of `ticket`.
+    fn hold_pending(&mut self, to: AccountKey, ticket: SendTicket, text: MessageText, of: TextOf) {
         let chat = self.chat().filter(|chat| chat.with == to);
         let after = chat.and_then(Conversation::newest);
         let known = chat.is_some_and(Conversation::read_newest);
@@ -209,14 +332,13 @@ impl Shell {
         }
         self.pending.entry(to).or_default().push(Pending {
             ticket,
-            origin,
-            text: text.clone(),
+            of,
+            text,
             after,
             known,
-            source,
             failed: None,
+            doubt: false,
         });
-        ticket
     }
 
     /// Whether the field of the composer of `with` holds something typed, as the
@@ -227,18 +349,18 @@ impl Shell {
     }
 
     /// Lets go of the pending row of `ticket` to `to`, whose message is stored
-    /// at `place`, or at a place no page could say; gives the message it was
-    /// sent again from. Sends are stored one after the other, so the stored
-    /// message of every row left comes after `place`.
+    /// at `place`, or at a place no page could say; gives what stood behind it.
+    /// Sends are stored one after the other, so the stored message of every row
+    /// left comes after `place`.
     pub(super) fn settle_pending(
         &mut self,
         to: AccountKey,
         ticket: SendTicket,
         place: Option<HistoryPosition>,
-    ) -> Option<RowKey> {
+    ) -> Option<TextOf> {
         let rows = self.pending.get_mut(&to)?;
         let rank = rows.iter().position(|row| row.ticket == ticket)?;
-        let source = rows.remove(rank).source;
+        let of = rows.remove(rank).of;
         for row in rows.iter_mut() {
             row.after = row.after.max(place);
             row.known = place.is_some();
@@ -246,7 +368,7 @@ impl Shell {
         if rows.is_empty() {
             self.pending.remove(&to);
         }
-        source
+        Some(of)
     }
 }
 
@@ -283,7 +405,10 @@ pub(super) fn field(shell: &Shell, with: AccountKey, form: u32, empty: bool) -> 
 /// submit for a contact whose conversation is not the open one is refused,
 /// whatever it carries: the text was typed for someone else. A text longer
 /// than the account library sends, counted in UTF-8 bytes, is refused in the
-/// composer and the typed text stays in the form.
+/// composer, which says how much of it does not fit, and the typed text stays in the
+/// form. Any other is handed to the
+/// port, which stores it first: until [`text_stored`] it stays in the box, and a
+/// second submit is refused.
 pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step {
     let (chat, composer) = writable(shell)?;
     if chat.with != to {
@@ -292,38 +417,82 @@ pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step 
     if text.as_text().trim().is_empty() {
         return Err(Refusal::Empty);
     }
+    if matches!(composer.phase, ComposerPhase::Storing(_)) {
+        return Err(Refusal::Busy);
+    }
     let mut next = shell.clone();
-    if text.as_text().len() > MAX_MESSAGE_BYTES {
+    if let Some(excess) = Excess::of(text) {
         next.composers.insert(
             to,
             Composer {
-                phase: ComposerPhase::Refused(SendFault::TooLong),
+                phase: ComposerPhase::TooLong(excess),
                 ..composer
             },
         );
         return Ok((next, ShellEffect::None));
     }
-    let ticket = next.with_pending(to, text, Origin::Typed, None);
+    let ticket = next.take_ticket();
+    let replaces = composer.unsent;
     next.composers.insert(
         to,
         Composer {
-            phase: ComposerPhase::Ready,
-            form: composer.form.wrapping_add(1),
-            refill: None,
+            phase: ComposerPhase::Storing(ticket),
+            refill: Some(text.clone()),
+            ..composer
         },
     );
     if next.deleted == Some(to) {
         next.deleted = None;
     }
-    Ok((
-        next,
-        ShellEffect::Send {
-            to,
-            text: text.clone(),
-            origin: Origin::Typed,
-            ticket,
+    let what = Outgoing::Typed {
+        text: text.clone(),
+        replaces,
+    };
+    Ok((next, ShellEffect::Send { to, what, ticket }))
+}
+
+/// The answer of the store of the text of `ticket` to `to`. A text that is in the
+/// profile leaves the box and is a pending row, whose send has begun. One that is
+/// not there stays in the box, with why; when the text it was to replace is a
+/// message already, the chat is read again and shows it. A contact deleted
+/// meanwhile has no composer: its answer is refused.
+pub(super) fn text_stored(
+    shell: &Shell,
+    to: AccountKey,
+    ticket: SendTicket,
+    answer: Result<RowKey, StoreFault>,
+) -> Step {
+    let composer = shell
+        .composers
+        .get(&to)
+        .filter(|composer| composer.phase == ComposerPhase::Storing(ticket))
+        .cloned()
+        .ok_or(Refusal::Unexpected)?;
+    let mut next = shell.clone();
+    let after = match answer {
+        Ok(row) => {
+            let text = composer.refill.ok_or(Refusal::Unexpected)?;
+            next.hold_pending(to, ticket, text, TextOf::Unsent(row));
+            Composer {
+                form: composer.form.wrapping_add(1),
+                ..Composer::new()
+            }
+        }
+        Err(StoreFault::NotThere) => Composer {
+            phase: ComposerPhase::Ready,
+            unsent: None,
+            ..composer
         },
-    ))
+        Err(fault) => Composer {
+            phase: ComposerPhase::NotStored(fault),
+            ..composer
+        },
+    };
+    next.composers.insert(to, after);
+    if answer == Err(StoreFault::NotThere) {
+        return Ok(next.reading_again(to));
+    }
+    Ok((next, ShellEffect::None))
 }
 
 /// "Try again" under the pending row of `ticket` that was refused: a new
@@ -339,7 +508,9 @@ pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
         .get(&to)
         .and_then(|rows| {
             rows.iter().position(|row| {
-                row.ticket == ticket && row.failed.is_some_and(SendFault::retryable)
+                row.ticket == ticket
+                    && row.failed.is_some_and(SendFault::retryable)
+                    && !row.unsent().is_some_and(|row| shell.deletes(row))
             })
         })
         .ok_or(Refusal::Unexpected)?;
@@ -348,14 +519,13 @@ pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
         return Err(Refusal::Unexpected);
     };
     let failed = rows.remove(place);
-    let ticket = next.with_pending(to, &failed.text, Origin::Retry, failed.source);
-    Ok((
-        next,
-        ShellEffect::Send {
-            to,
-            text: failed.text,
-            origin: Origin::Retry,
-            ticket,
-        },
-    ))
+    let what = match failed.of {
+        TextOf::Unsent(row) => {
+            next.not_deleted.remove(&row);
+            Outgoing::Unsent(row)
+        }
+        TextOf::Message(_) => Outgoing::Again(failed.text.clone()),
+    };
+    let ticket = next.send_pending(to, failed.text, failed.of);
+    Ok((next, ShellEffect::Send { to, what, ticket }))
 }

@@ -62,6 +62,7 @@ fn in_flow(phase: AddPhase) -> crate::model::shell::Shell {
         add: Some(AddFlow {
             way: Way::Username,
             phase,
+            compared: false,
         }),
         ..open()
     }

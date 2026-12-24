@@ -12,7 +12,7 @@ use super::conversation::offset_at;
 use super::delivery::icon_of;
 use super::handlers::{ShellControl, row_form};
 use super::news::row_new;
-use super::parts::{MarkLine, SpokenMark};
+use super::parts::{MarkLine, NotOfficialChip, SpokenMark};
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::{ChatRow, RowLast, RowMark, RowState, RowTime, RowTone};
@@ -22,11 +22,12 @@ use crate::components::marker::Unbuilt;
 use crate::components::texts::texts;
 use crate::components::user_bar::{LinkTone, MenuRow, UserBar};
 use crate::components::user_colour::UserColour;
+use crate::model::shell::official::is_marked;
 use crate::model::shell::strings::chat::{Loudness, short_words};
 use crate::model::shell::strings::{UNREADABLE_RESET, status, unreadable};
 use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
 use crate::model::shell::{Column, Link, ShortNumber};
-use crate::port::chat::{AccountKey, Delivery, LastMessage, LinkState, Me};
+use crate::port::chat::{AccountKey, ContactLine, Delivery, LastMessage, LinkState, Me};
 use crate::text::shell::{chat as chat_keys, side as key, time as time_keys};
 use crate::text::{Texts, UserText};
 
@@ -134,6 +135,25 @@ pub(crate) fn mark_of(mark: ShortNumber) -> RowMark {
     }
 }
 
+/// The chip of the row of `contact`, when "Not official" stands at its name.
+pub(crate) fn sign_of(contact: &ContactLine) -> Option<Element> {
+    is_marked(Some(contact.trust), &contact.name).then(|| {
+        rsx! {
+            NotOfficialChip {}
+        }
+    })
+}
+
+/// What a row says in the place of its newest message while an own message of the
+/// chat was not sent.
+pub(crate) fn not_sent(words: &Texts) -> RowState {
+    RowState {
+        icon: IconName::Alert,
+        words: words.plain(chat_keys::UNSENT_SHORT),
+        tone: RowTone::Danger,
+    }
+}
+
 /// The local day of `now`, counted as [`day_number`] counts; `None` for a
 /// clock set before 1970.
 pub(crate) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
@@ -168,7 +188,8 @@ pub fn Side(
                 .last
                 .as_ref()
                 .map(|last| last_of(last, &words, &*offsets, today));
-            let alert = row.unsaved.then(|| not_saved(&words));
+            let unsent = row.unsent.then(|| not_sent(&words));
+            let alert = row.unsaved.then(|| not_saved(&words)).or(unsent);
             let mark = row.mark.map(mark_of);
             (row.contact, mark, last, row_new(row.unread, &words), alert)
         })
@@ -211,6 +232,7 @@ pub fn Side(
                             new,
                             alert,
                             mark,
+                            sign: sign_of(&row),
                             onsubmit: move |()| desk.press(ShellControl::OpenChat(row.account)),
                         }
                     }

@@ -9,9 +9,9 @@ use crate::model::first_run::{CameFrom, Existing, Restore, Session, Stage, Unloc
 use crate::port::doubles::{Call, Script};
 use crate::port::first_run::{LeftBehind, ProfileStart, RestoreFault, Tier};
 use crate::screens::first_run::handlers::Control;
-use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::test_probes::{catalogue, escaped};
 use crate::text::first_run::restore_folder as key;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::{Key, Language, NoArgs, Texts};
 
 /// The systems with a line of their own, with that line and what a start

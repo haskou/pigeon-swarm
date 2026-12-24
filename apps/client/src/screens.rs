@@ -2,6 +2,7 @@
 //! The screens of the client. A screen only draws: it holds no logic of its
 //! own, and every control is a form whose handler is one call.
 
+mod account_question;
 pub mod first_run;
 pub mod locking;
 pub mod node_copy;

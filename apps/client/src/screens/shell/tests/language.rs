@@ -56,13 +56,14 @@ fn add_states() -> Vec<(String, Shell)> {
         states.push((format!("find {fault:?}"), flow(Way::Username, phase)));
     }
     for step in [AddStep::Preview, AddStep::Adding(Op::new(0))] {
+        let state = format!("chosen {step:?}");
         let phase = AddPhase::Chosen {
             typed: typed("ana"),
             found: results.clone(),
             chosen: found(1, "ana"),
             step,
         };
-        states.push((format!("chosen {step:?}"), flow(Way::Username, phase)));
+        states.push((state, flow(Way::Username, phase)));
     }
     for &fault in PASTE_FAULTS {
         let phase = AddPhase::PasteRefused(fault);

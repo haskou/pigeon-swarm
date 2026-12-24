@@ -166,7 +166,7 @@ impl Names {
         let whole = self.0.as_deref().filter(|held| held.known.whole);
         whole
             .and_then(|held| held.contact(row.account))
-            .is_some_and(|named| named.shown == row.name)
+            .is_some_and(|named| named.shown.is_the_name(&row.name))
     }
 
     /// Whether another contact has a name that looks equal to `name`, which
@@ -191,7 +191,7 @@ impl Names {
             Whose::Found => of_account(&held.known.found, account),
         };
         named
-            .filter(|named| named.shown == *name)
+            .filter(|named| named.shown.is_the_name(name))
             .map(|named| &named.texts)
     }
 

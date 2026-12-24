@@ -15,7 +15,7 @@ use crate::port::public_copy::NotCopied;
 /// question covers it.
 pub(super) fn press(shell: &Shell, place: NodeBox) -> Step {
     let covered = match place {
-        NodeBox::Reached | NodeBox::Saved | NodeBox::Answered => shell.nodes.dialog.is_some(),
+        NodeBox::Reached | NodeBox::Saved | NodeBox::Answered => shell.nodes.question_open(),
         NodeBox::QuestionSaved | NodeBox::QuestionNew => false,
     };
     if covered {

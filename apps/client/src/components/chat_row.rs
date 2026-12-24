@@ -92,7 +92,8 @@ pub struct RowMark {
 /// any. `alert` is what the client says of the chat in the place of the message
 /// and its time; the new messages stay. The words read in the order name, new
 /// messages, state, message, time. `mark` stands with the name while another
-/// account can be shown by a name like it.
+/// account can be shown by a name like it. `sign` is a chip of the client at the
+/// name, on a line of its own.
 #[component]
 pub fn ChatRow(
     form: String,
@@ -105,6 +106,7 @@ pub fn ChatRow(
     #[props(default)] new: Option<RowNew>,
     #[props(default)] alert: Option<RowState>,
     #[props(default)] mark: Option<RowMark>,
+    #[props(default)] sign: Option<Element>,
 ) -> Element {
     let state = if open { " open" } else { "" };
     let fresh = if new.is_some() { " new" } else { "" };
@@ -124,12 +126,12 @@ pub fn ChatRow(
                 "aria-describedby": marker,
                 Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
                 if let Some(state) = alert {
-                    AlertWords { name, mark, state, new }
+                    AlertWords { name, mark, sign, state, new }
                 } else if let Some(last) = last {
-                    Words { name, mark, last, new }
-                } else if mark.is_some() {
+                    Words { name, mark, sign, last, new }
+                } else if mark.is_some() || sign.is_some() {
                     span { class: "chat-row-words",
-                        Name { name, mark }
+                        Name { name, mark, sign }
                     }
                 } else {
                     span { class: "chat-row-name",
@@ -141,9 +143,9 @@ pub fn ChatRow(
     }
 }
 
-/// The name, with its mark when it has one.
+/// The name, with its mark and its chip when it has them.
 #[component]
-fn Name(name: UserText, mark: Option<RowMark>) -> Element {
+fn Name(name: UserText, mark: Option<RowMark>, sign: Option<Element>) -> Element {
     let (said, line) = mark.map(|mark| (mark.said, mark.line)).unzip();
     rsx! {
         if let Some(said) = said {
@@ -155,15 +157,24 @@ fn Name(name: UserText, mark: Option<RowMark>) -> Element {
         if let Some(line) = line {
             {line}
         }
+        if let Some(sign) = sign {
+            span { class: "name-sign", {sign} }
+        }
     }
 }
 
 /// The name over the newest message, and its time over the number of new ones.
 #[component]
-fn Words(name: UserText, mark: Option<RowMark>, last: RowLast, new: Option<RowNew>) -> Element {
+fn Words(
+    name: UserText,
+    mark: Option<RowMark>,
+    sign: Option<Element>,
+    last: RowLast,
+    new: Option<RowNew>,
+) -> Element {
     rsx! {
         span { class: "chat-row-words",
-            Name { name, mark }
+            Name { name, mark, sign }
             if let Some(new) = new.clone() {
                 NewSpoken { spoken: new.spoken }
             }
@@ -201,12 +212,13 @@ fn Words(name: UserText, mark: Option<RowMark>, last: RowLast, new: Option<RowNe
 fn AlertWords(
     name: UserText,
     mark: Option<RowMark>,
+    sign: Option<Element>,
     state: RowState,
     new: Option<RowNew>,
 ) -> Element {
     rsx! {
         span { class: "chat-row-words",
-            Name { name, mark }
+            Name { name, mark, sign }
             if let Some(new) = new.clone() {
                 NewSpoken { spoken: new.spoken }
             }

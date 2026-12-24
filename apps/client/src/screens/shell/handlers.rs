@@ -15,14 +15,15 @@ use dioxus::prelude::FormData;
 use super::forms;
 use super::profile::BIO;
 use crate::components::checkbox::TICKED;
+use crate::model::account_at::WithoutPress;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
     Choice, EndPlace, MessageKey, NodePlace, Outcome, Page, PasswordField, RemovalPress,
     SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
-    AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey, SearchText,
-    TypedNumber,
+    AccountKey, DeviceLineId, DeviceLineKind, HistoryPosition, LocalNameText, MessageText,
+    PastedCard, RowKey, SearchText, TypedNumber,
 };
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
@@ -49,7 +50,19 @@ pub enum StrangersPress {
     Off,
 }
 
-/// A control of the two questions of the Nodes page, or one that opens a
+/// A control of an own message that was not sent, by the key of its text or by
+/// the ticket of its send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsentPress {
+    /// "Try again" under one that this window tried to send.
+    RetryPending(SendTicket),
+    /// "Try again" under one of an earlier run.
+    Retry(RowKey),
+    /// "Delete message".
+    Delete(RowKey),
+}
+
+/// A control of the questions of the Nodes page, or one that opens a
 /// question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionPress {
@@ -58,6 +71,9 @@ pub enum QuestionPress {
     /// "Keep the saved ID", the cross and the backdrop of the question about
     /// the new node.
     KeepSaved,
+    /// "Cancel", the cross and the backdrop of the question about a node that
+    /// does not have the account.
+    StopWithout,
     /// A control of the removal of a saved node.
     Removal(RemovalPress),
 }
@@ -150,12 +166,14 @@ pub enum ShellControl {
     Newest,
     /// "Show more of it" under a message that is not drawn whole.
     MoreText(MessageKey),
+    /// "Got it" on the line about the devices of the contact with this number.
+    DeviceLineSeen(DeviceLineId),
     /// "Show more contacts" under the rows of the side column.
     MoreContacts,
     /// "Try again" under a stored own message.
     Retry(RowKey),
-    /// "Try again" under the own message of a send that was not sent.
-    RetryPending(SendTicket),
+    /// A press on an own message whose text waits on this device.
+    Unsent(UnsentPress),
     /// "Delete chat history" in the details, and "Delete the history of this
     /// chat" on the notice of a full chat.
     EraseThis,
@@ -272,7 +290,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 101] = [
+    pub const FIXED: [Self; 102] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -335,6 +353,7 @@ impl ShellControl {
         Self::NodeUse,
         Self::NodeQuestion(QuestionPress::New),
         Self::NodeQuestion(QuestionPress::KeepSaved),
+        Self::NodeQuestion(QuestionPress::StopWithout),
         Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::First))),
         Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::Second))),
         Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::Third))),
@@ -476,8 +495,9 @@ impl ShellControl {
             | Self::PaperReveal
             | Self::PasswordReveal(_)
             | Self::MoreText(_)
+            | Self::DeviceLineSeen(_)
             | Self::Retry(_)
-            | Self::RetryPending(_)
+            | Self::Unsent(_)
             | Self::EraseChat(_) => None,
         }
     }
@@ -498,6 +518,7 @@ const fn node_question_form(press: QuestionPress) -> &'static str {
     match press {
         QuestionPress::New => "shell-node-new",
         QuestionPress::KeepSaved => "shell-node-keep",
+        QuestionPress::StopWithout => "shell-node-without-cancel",
         QuestionPress::Removal(RemovalPress::Ask(place)) => match place {
             NodePlace::First => "shell-node-remove-1",
             NodePlace::Second => "shell-node-remove-2",
@@ -542,6 +563,8 @@ pub enum FieldForm {
     /// The box of the question about the new node: ticked when the owner told
     /// the person that the id changed.
     UseNew,
+    /// The box of the question about a node that does not have the account.
+    UseWithout,
     /// The form that edits the own profile: the display name and the bio.
     Profile,
     /// The own username: the name and who can find the person by it.
@@ -574,6 +597,7 @@ impl FieldForm {
             Self::Keep => "shell-keep",
             Self::Node => "shell-node",
             Self::UseNew => "shell-node-confirm",
+            Self::UseWithout => "shell-node-without-use",
             Self::Profile => "shell-profile",
             Self::Username => "shell-username",
             Self::PaperCopy => "shell-paper",
@@ -592,7 +616,7 @@ impl FieldForm {
             Self::Message(_) => "text",
             Self::Keep => "count",
             Self::Node => "node",
-            Self::UseNew => "ticked",
+            Self::UseNew | Self::UseWithout => "ticked",
             Self::Profile => DISPLAY_NAME,
             Self::Username => USERNAME,
             Self::PaperCopy => RECOVERY_SEED,
@@ -625,17 +649,27 @@ pub fn found_form(place: usize) -> String {
     format!("shell-found-{place}")
 }
 
-/// The id of the form of "Show more of it" under the message `key`, whose place
-/// in the history is `at` when it is stored: its key never reaches the page.
+/// The id of the form of "Show more of it" under the message `key`. `place` is its
+/// place in the history when it is stored, and among the messages that were not
+/// sent when it is one of an earlier run: their keys never reach the page.
 #[must_use]
-pub fn more_form(key: MessageKey, at: Option<HistoryPosition>) -> String {
+pub fn more_form(key: MessageKey, place: Option<u64>) -> String {
     match key {
-        MessageKey::Stored(_) => {
-            format!("shell-more-{}", at.map_or(0, HistoryPosition::value))
-        }
+        MessageKey::Stored(_) => format!("shell-more-{}", place.unwrap_or(0)),
+        MessageKey::Unsent(_) => format!("shell-more-unsent-{}", place.unwrap_or(0)),
         MessageKey::Session(number) => format!("shell-more-session-{number}"),
         MessageKey::Pending(ticket) => format!("shell-more-pending-{}", ticket.value()),
         MessageKey::Request(place) => format!("shell-more-request-{place}"),
+    }
+}
+
+/// The id of the form of "Got it" on the line of `kind` about the devices of a
+/// contact.
+#[must_use]
+pub const fn device_line_form(kind: DeviceLineKind) -> &'static str {
+    match kind {
+        DeviceLineKind::Removed => "shell-devices-removed-seen",
+        DeviceLineKind::Added => "shell-devices-added-seen",
     }
 }
 
@@ -650,6 +684,36 @@ pub fn retry_form(at: HistoryPosition) -> String {
 #[must_use]
 pub fn retry_pending_form(ticket: SendTicket) -> String {
     format!("shell-retry-pending-{}", ticket.value())
+}
+
+/// The id of the form of "Delete message" under the own message of the send of
+/// `ticket` that was not sent.
+#[must_use]
+pub fn delete_pending_form(ticket: SendTicket) -> String {
+    format!("shell-delete-pending-{}", ticket.value())
+}
+
+/// The id of the form of "Try again" under the message at `place` among the ones
+/// of an earlier run that were not sent.
+#[must_use]
+pub fn retry_unsent_form(place: u64) -> String {
+    format!("shell-retry-unsent-{place}")
+}
+
+/// The id of the form of "Delete message" under the message at `place` among the
+/// ones of an earlier run that were not sent.
+#[must_use]
+pub fn delete_unsent_form(place: u64) -> String {
+    format!("shell-delete-unsent-{place}")
+}
+
+/// The event of the model for `press`.
+const fn unsent_event(press: UnsentPress) -> UserEvent {
+    match press {
+        UnsentPress::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
+        UnsentPress::Retry(row) => UserEvent::RetryUnsentPressed(row),
+        UnsentPress::Delete(row) => UserEvent::DeleteUnsentPressed(row),
+    }
 }
 
 /// The event of the model for `press`. The setting is on the page that the
@@ -668,6 +732,7 @@ const fn node_question_event(press: QuestionPress) -> UserEvent {
     match press {
         QuestionPress::New => UserEvent::NodeNewPressed,
         QuestionPress::KeepSaved => UserEvent::NodeKeepPressed,
+        QuestionPress::StopWithout => UserEvent::NodeWithout(WithoutPress::Stopped),
         QuestionPress::Removal(press) => UserEvent::NodeRemoval(press),
     }
 }
@@ -708,9 +773,10 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::Older => UserEvent::OlderPressed,
         ShellControl::Newest => UserEvent::NewestPressed,
         ShellControl::MoreText(message) => UserEvent::MorePressed(message),
+        ShellControl::DeviceLineSeen(line) => UserEvent::DeviceLineSeen(line),
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(row) => UserEvent::RetryPressed(row),
-        ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
+        ShellControl::Unsent(press) => unsent_event(press),
         ShellControl::EraseThis => UserEvent::EraseThisPressed,
         ShellControl::ErasePick => UserEvent::ErasePickPressed,
         ShellControl::EraseChat(account) => UserEvent::EraseChatPicked(account),
@@ -798,21 +864,17 @@ pub fn language_of(control: ShellControl) -> Option<Language> {
     }
 }
 
-/// The choice of `language` while the window is in `current`: the place that
-/// keeps the choice writes it first, and the model is told how that went.
-/// Gives whether the window changes language now: only after a write that
-/// worked, so a failed write leaves the window as it is. The language already
-/// in use asks for no write. Gives also the effect the driver performs after
-/// it: a read of the chats that is due can start here.
+/// The choice of `language`: the place that keeps the choice writes it first,
+/// and the model is told how that went. The language in use is written like any
+/// other: it may be the one of the system, with nothing saved. Gives whether the
+/// window takes the language now: only after a write that worked, so a failed
+/// write leaves the window as it is. Gives also the effect the driver performs
+/// after it: a read of the chats that is due can start here.
 pub fn choose_language(
     language: Language,
-    current: Language,
     store: &dyn LanguageStore,
     shell: &mut Shell,
 ) -> (bool, ShellEffect) {
-    if language == current {
-        return (false, ShellEffect::None);
-    }
     let kept = store.keep(language).is_ok();
     let effect = apply(shell, UserEvent::LanguageKept { language, kept });
     (kept, effect)
@@ -845,6 +907,9 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> Asked {
         FieldForm::UseNew => UserEvent::NodeNewConfirmed {
             ticked: text() == TICKED,
         },
+        FieldForm::UseWithout => UserEvent::NodeWithout(WithoutPress::Used {
+            ticked: text() == TICKED,
+        }),
         FieldForm::Profile => UserEvent::ProfileSubmitted(ProfileEntry {
             name: DisplayName::typed(text()),
             bio: BioText::typed(forms::take(data, BIO)),

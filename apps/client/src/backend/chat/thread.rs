@@ -17,7 +17,7 @@
 //! lock, no quit and no other command comes between the password and its last
 //! file. The account is closed after it as after a lock, unless it was refused.
 
-use pigeon_sdk::{AccountId, Handle};
+use pigeon_sdk::Handle;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
@@ -29,18 +29,22 @@ use std::sync::Arc;
 use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::commands::{Commands, Running};
+use super::reserved::Own;
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
-    adding, alike, chats, deletion, delivery, devices, list, naming, open, own_node, paper,
-    password, profile, removal, requests, space, stored, talk, trust, username,
+    account_at, adding, alike, chats, contact_devices, deletion, delivery, devices, list, naming,
+    open, own_node, paper, password, profile, removal, requests, space, stored, talk, trust,
+    username,
 };
+use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
-    CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found,
-    HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
-    MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList,
-    RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault,
-    StartReport, StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
+    CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, DeleteUnsentFault,
+    DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Found, HistoryFault, HistoryPosition,
+    HistorySlice, KnownNames, ListFault, LocalNameText, Me, MessageText, NotEnded, NumberFault,
+    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts, RowKey,
+    SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
+    StoreFault, StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
 };
 use crate::port::deletion::DeletionFault;
 use crate::port::devices::{DevicesFault, OwnDevices};
@@ -54,7 +58,7 @@ use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 use crate::secret::{ChangeEntry, SecretText};
 
 /// Where the answer of a call goes.
-type Reply<T> = oneshot::Sender<T>;
+pub(super) type Reply<T> = oneshot::Sender<T>;
 
 /// One request to the runtime.
 pub(super) enum ChatCommand {
@@ -68,7 +72,7 @@ pub(super) enum ChatCommand {
         /// read only.
         node: Option<String>,
         /// The own account.
-        own: AccountId,
+        own: Own,
         /// Where the answer goes.
         done: oneshot::Sender<Result<(), Handle>>,
     },
@@ -96,30 +100,20 @@ pub(super) enum ChatCommand {
     ReadCard(PastedCard, Reply<Result<CardFound, PasteFault>>),
     /// The port call `add_card`.
     AddCard(AccountKey, Reply<Result<AddAnswer, AddFault>>),
+    /// The port call `leave_add`.
+    LeaveAdd(Reply<()>),
     /// The port call `safety_number`.
     SafetyNumber(AccountKey, Reply<Result<SafetyNumber, NumberFault>>),
     /// The port call `verify`.
     Verify(AccountKey, TypedNumber, Reply<Result<Trust, NumberFault>>),
-    /// The port call `page`.
-    Page(
-        AccountKey,
-        Option<HistoryPosition>,
-        Reply<Result<HistorySlice, HistoryFault>>,
-    ),
-    /// The port call `send`.
-    Send(
-        AccountKey,
-        MessageText,
-        Reply<Result<SendOutcome, SendFault>>,
-    ),
-    /// The port call `delivery`.
-    Delivery(AccountKey, Vec<RowKey>, Reply<Vec<(RowKey, Told)>>),
-    /// The port call `mark_shown`.
-    MarkShown(AccountKey, RowKey, Reply<Result<(), ShownFault>>),
+    /// A port call on a conversation.
+    Talk(TalkCommand),
     /// The port call `delete_history`.
     DeleteHistory(AccountKey, Reply<Result<(), ClearFault>>),
     /// The port call `delete_contact`.
     DeleteContact(AccountKey, Reply<Result<(), DeleteFault>>),
+    /// A port call on the devices of a contact.
+    ContactDevices(ContactDevicesCommand),
     /// The port call `set_alias`.
     SetAlias(AccountKey, LocalNameText, Reply<Result<(), AliasFault>>),
     /// The port call `clear_alias`.
@@ -149,6 +143,32 @@ pub(super) enum ChatCommand {
     Quit,
 }
 
+/// The port calls on a conversation: its messages and the sends.
+pub(super) enum TalkCommand {
+    /// The port call `page`.
+    Page(
+        AccountKey,
+        Option<HistoryPosition>,
+        Reply<Result<HistorySlice, HistoryFault>>,
+    ),
+    /// The port call `send`.
+    Send(talk::Typed, Reply<Result<talk::Stored, StoreFault>>),
+    /// The port call `send_unsent`.
+    SendUnsent(AccountKey, RowKey, Reply<Result<SendOutcome, SendFault>>),
+    /// The port call `send_again`.
+    SendAgain(
+        AccountKey,
+        MessageText,
+        Reply<Result<SendOutcome, SendFault>>,
+    ),
+    /// The port call `delete_unsent`.
+    DeleteUnsent(RowKey, Reply<Result<(), DeleteUnsentFault>>),
+    /// The port call `delivery`.
+    Delivery(AccountKey, Vec<RowKey>, Reply<Vec<(RowKey, Told)>>),
+    /// The port call `mark_shown`.
+    MarkShown(AccountKey, RowKey, Reply<Result<(), ShownFault>>),
+}
+
 /// One port call about the own account: its person, the node it keeps, its
 /// profile, its username, the paper copy of its seed and its password.
 pub(super) enum OwnCommand {
@@ -158,6 +178,8 @@ pub(super) enum OwnCommand {
     KeptNode(Reply<Result<Option<SavedNode>, NodeRefusal>>),
     /// The port call `keep_node`.
     KeepNode(ReachedNode, Reply<Result<(), NodeRefusal>>),
+    /// The port call `account_at`.
+    AccountAt(ReachedNode, Reply<AccountAt>),
     /// The port call `own_profile`.
     OwnProfile(Reply<Result<Option<ProfileView>, ProfileFault>>),
     /// The port call `publish_profile`.
@@ -170,6 +192,14 @@ pub(super) enum OwnCommand {
     CheckPaper(SecretText, Reply<Result<PaperCopy, PaperFault>>),
     /// The port call `change_password`.
     ChangePassword(ChangeEntry, Reply<Result<PasswordChanged, ChangeFault>>),
+}
+
+/// The port calls on the devices of a contact.
+pub(super) enum ContactDevicesCommand {
+    /// The port call `contact_devices`.
+    List(AccountKey, Reply<Result<Vec<DeviceLine>, DeviceLinesFault>>),
+    /// The port call `end_contact_devices`.
+    End(DeviceLineId, Reply<Result<(), NotEnded>>),
 }
 
 /// The port calls on the message requests.
@@ -203,14 +233,13 @@ impl ChatCommand {
             | Self::AddFound(..)
             | Self::ReadCard(..)
             | Self::AddCard(..)
+            | Self::LeaveAdd(_)
             | Self::SafetyNumber(..)
             | Self::Verify(..)
-            | Self::Page(..)
-            | Self::Send(..)
-            | Self::Delivery(..)
-            | Self::MarkShown(..)
+            | Self::Talk(_)
             | Self::DeleteHistory(..)
             | Self::DeleteContact(..)
+            | Self::ContactDevices(_)
             | Self::SetAlias(..)
             | Self::ClearAlias(..)
             | Self::HistorySpace(_)
@@ -320,30 +349,24 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
                 adding::add_card(&state, key, answer).await;
             });
         }
+        ChatCommand::LeaveAdd(reply) => {
+            adding::leave(shared);
+            let _ = reply.send(());
+        }
         ChatCommand::SafetyNumber(key, reply) => spawn(shared, reply, |state| async move {
             trust::safety_number(&state, key).await
         }),
         ChatCommand::Verify(key, typed, reply) => spawn(shared, reply, |state| async move {
             trust::verify(&state, key, &typed).await
         }),
-        ChatCommand::Page(key, older, reply) => spawn(shared, reply, |state| async move {
-            talk::page(&state, key, older).await
-        }),
-        ChatCommand::Send(key, text, reply) => spawn(shared, reply, |state| async move {
-            talk::send(&state, key, text).await
-        }),
-        ChatCommand::Delivery(key, rows, reply) => spawn(shared, reply, |state| async move {
-            delivery::delivery(&state, key, rows).await
-        }),
-        ChatCommand::MarkShown(key, row, reply) => spawn(shared, reply, |state| async move {
-            talk::mark_shown(&state, key, row).await
-        }),
+        ChatCommand::Talk(command) => serve_talk(shared, command),
         ChatCommand::DeleteHistory(key, reply) => spawn(shared, reply, |state| async move {
             space::delete_history(&state, key).await
         }),
         ChatCommand::DeleteContact(key, reply) => spawn(shared, reply, |state| async move {
             removal::delete_contact(&state, key).await
         }),
+        ChatCommand::ContactDevices(command) => serve_contact_devices(shared, command),
         ChatCommand::SetAlias(key, name, reply) => spawn(shared, reply, |state| async move {
             naming::set_alias(&state, key, &name).await
         }),
@@ -377,6 +400,37 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
     Served::Next
 }
 
+/// Serves `command`, a port call on a conversation, in a task of its own. The text
+/// of a send is given to the account library here, before its task begins.
+fn serve_talk(shared: &SharedState, command: TalkCommand) {
+    match command {
+        TalkCommand::Page(key, older, reply) => spawn(shared, reply, |state| async move {
+            talk::page(&state, key, older).await
+        }),
+        TalkCommand::Send(typed, reply) => {
+            let key = typed.key;
+            talk::send(shared, typed, reply, move |state, row| async move {
+                talk::send_unsent(&state, key, row).await
+            });
+        }
+        TalkCommand::SendUnsent(key, row, reply) => spawn(shared, reply, |state| async move {
+            talk::send_unsent(&state, key, row).await
+        }),
+        TalkCommand::SendAgain(key, text, reply) => spawn(shared, reply, |state| async move {
+            talk::send_again(&state, key, text).await
+        }),
+        TalkCommand::DeleteUnsent(row, reply) => spawn(shared, reply, |state| async move {
+            talk::delete_unsent(&state, row).await
+        }),
+        TalkCommand::Delivery(key, rows, reply) => spawn(shared, reply, |state| async move {
+            delivery::delivery(&state, key, rows).await
+        }),
+        TalkCommand::MarkShown(key, row, reply) => spawn(shared, reply, |state| async move {
+            talk::mark_shown(&state, key, row).await
+        }),
+    }
+}
+
 /// Serves `command`, a port call about the own account, in a task of its own.
 fn serve_own(shared: &SharedState, command: OwnCommand) {
     match command {
@@ -389,6 +443,11 @@ fn serve_own(shared: &SharedState, command: OwnCommand) {
         OwnCommand::KeepNode(node, reply) => spawn(shared, reply, |state| async move {
             own_node::keep_node(&state, &node).await
         }),
+        OwnCommand::AccountAt(node, reply) => {
+            spawn_beside(shared, reply, |state| async move {
+                account_at::account_at(&state, &node).await
+            });
+        }
         OwnCommand::OwnProfile(reply) => spawn(shared, reply, |state| async move {
             profile::own_profile(&state).await
         }),
@@ -410,6 +469,18 @@ fn serve_own(shared: &SharedState, command: OwnCommand) {
         }),
         OwnCommand::ChangePassword(entry, reply) => spawn(shared, reply, |state| async move {
             password::change_password(&state, entry).await
+        }),
+    }
+}
+
+/// Serves `command` in a task of its own.
+fn serve_contact_devices(shared: &SharedState, command: ContactDevicesCommand) {
+    match command {
+        ContactDevicesCommand::List(key, reply) => spawn(shared, reply, |state| async move {
+            contact_devices::contact_devices(&state, key).await
+        }),
+        ContactDevicesCommand::End(line, reply) => spawn(shared, reply, |state| async move {
+            contact_devices::end_contact_devices(&state, line).await
         }),
     }
 }
@@ -498,6 +569,29 @@ pub(super) fn spawn_answering<A, T, F>(
     shared.borrow_mut().track(task);
 }
 
+/// As [`spawn`], for work that waits for nodes beside the library: it is not
+/// counted, so the quiet reads of the inbox go on, and it ends when nobody waits
+/// for the answer any more.
+fn spawn_beside<A, T, F>(
+    shared: &SharedState<A>,
+    mut reply: Reply<T>,
+    work: impl FnOnce(SharedState<A>) -> F,
+) where
+    A: Account,
+    T: 'static,
+    F: Future<Output = T> + 'static,
+{
+    let work = work(std::rc::Rc::clone(shared));
+    let task = spawn_local(async move {
+        let answer = tokio::select! {
+            answer = work => answer,
+            () = reply.closed() => return,
+        };
+        let _ = reply.send(answer);
+    });
+    shared.borrow_mut().track(task);
+}
+
 /// Takes the account `own` that the first run hands over. A runtime
 /// that holds one already gives the new one back. An answer nobody waits for
 /// any more leaves no account behind: one given back is closed here.
@@ -505,7 +599,7 @@ async fn adopt(
     shared: &SharedState,
     handle: Handle,
     node: Option<String>,
-    own: AccountId,
+    own: Own,
     done: oneshot::Sender<Result<(), Handle>>,
 ) {
     let answer = {
@@ -513,9 +607,15 @@ async fn adopt(
         if state.session.is_some() {
             Err(handle)
         } else {
+            let wake = handle.contact_device_notice_wake();
+            let told = contact_devices::tell_changes(wake, state.events.clone());
+            let id = own.id;
             let mut session = ChatSession::new(handle, node, own);
-            session.names.own_account(&own);
+            session.names.own_account(&id);
             state.session = Some(session);
+            // From here and not from the start: an account with no node has
+            // such changes too.
+            state.track(spawn_local(told));
             Ok(())
         }
     };

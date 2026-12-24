@@ -13,7 +13,7 @@ use tokio::task::{LocalSet, spawn_local};
 
 use super::{is_of, not_resent, one_send, page_size, places, resent_of, send_in_turn, stored_as};
 use crate::backend::chat::account::Account;
-use crate::backend::chat::account::recording::account;
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::removal::forget;
 use crate::backend::chat::removal::tests::Idle;
 use crate::backend::chat::retry::Resent;
@@ -144,7 +144,7 @@ fn a_send_that_waited_behind_a_deletion_sends_nothing() {
         (key(2), Ok(())),
     ] {
         let shared: SharedState<Idle> = shared_with("");
-        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), account(9));
+        let mut session = ChatSession::new(Idle, "/ip4/127.0.0.1/tcp/4003".to_owned(), own(9));
         session.rid = Some(0);
         session.accounts.hold(key(1), account(1));
         session.accounts.hold(key(2), account(2));

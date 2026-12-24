@@ -17,9 +17,12 @@ use crate::components::marker::Unbuilt;
 use crate::components::note::NoticeBox;
 use crate::components::qr::QrTile;
 use crate::components::texts::texts;
+use crate::model::account_at::MISSING;
+use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::SCAN as SCAN_PART;
 use crate::model::shell::strings::add::card_fault;
 use crate::model::shell::{OwnCard, Qr};
+use crate::port::chat::CardFault;
 use crate::text::common::words as common;
 use crate::text::shell::add as key;
 use crate::text::{Key, NoArgs};
@@ -82,9 +85,19 @@ fn CardQr(qr: Qr) -> Element {
     }
 }
 
-/// The own card, as the model holds it.
+/// What a card that could not be made says.
+const fn fault_notice(fault: CardFault, lacks: bool) -> Notice {
+    match fault {
+        CardFault::Refused | CardFault::KeysNotConfirmed if lacks => MISSING,
+        other => card_fault(other),
+    }
+}
+
+/// The own card, as the model holds it. While the own node says that it does not
+/// have the account (`lacks`), a card that the node refused says that instead of
+/// "try again later": waiting mends nothing.
 #[component]
-pub fn CardColumn(card: OwnCard) -> Element {
+pub fn CardColumn(card: OwnCard, lacks: bool) -> Element {
     let desk = use_context::<Desk>();
     let keys = use_context::<CopyKeys>();
     let words = texts();
@@ -110,7 +123,7 @@ pub fn CardColumn(card: OwnCard) -> Element {
                     p { class: "card-hint", "{words.plain(under_card(copied, keys))}" }
                 },
                 OwnCard::Failed(fault) => rsx! {
-                    NoticeBox { notice: card_fault(fault) }
+                    NoticeBox { notice: fault_notice(fault, lacks) }
                     ActionButton {
                         form: ShellControl::RetryCard.form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,

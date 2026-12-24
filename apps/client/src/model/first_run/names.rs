@@ -8,7 +8,7 @@
 use super::{Effect, Next, Ready, ReadyFor, ReadyPhase, Refusal, Session, Stage, Step};
 use crate::port::chat::Findable;
 use crate::port::first_run::{DisplayName, NamesFault, Tier, UsernameText};
-use crate::port::username::TypedName;
+use crate::port::username::{NameRefused, TypedName};
 
 /// What the person typed and chose on the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,8 +49,9 @@ impl Names {
 pub enum NamesPhase {
     /// The person fills the form.
     Editing {
-        /// Why the last submit did not finish.
-        fault: Option<NamesFault>,
+        /// Why the last submit did not finish, and which username the node
+        /// refused.
+        fault: Option<NameRefused<NamesFault>>,
         /// What the last submit held: the form starts from it again.
         last: Option<NamesEntry>,
     },
@@ -81,7 +82,7 @@ pub enum NamesEvent {
     /// The backend published the display name, or could not.
     DisplayNamePublished(Result<(), NamesFault>),
     /// The backend published the username, or could not.
-    UsernamePublished(Result<(), NamesFault>),
+    UsernamePublished(Result<(), NameRefused<NamesFault>>),
 }
 
 /// The names events, on the stage the flow is at.
@@ -166,9 +167,11 @@ fn on_publishing(
         (NamesProgress::Username, NamesEvent::UsernamePublished(Ok(()))) => {
             ready(session, &entry.username)
         }
-        (NamesProgress::DisplayName, NamesEvent::DisplayNamePublished(Err(fault)))
-        | (NamesProgress::Username, NamesEvent::UsernamePublished(Err(fault))) => {
-            Ok(failed(published, fault, entry, session))
+        (NamesProgress::DisplayName, NamesEvent::DisplayNamePublished(Err(fault))) => {
+            Ok(failed(published, fault.into(), entry, session))
+        }
+        (NamesProgress::Username, NamesEvent::UsernamePublished(Err(refused))) => {
+            Ok(failed(published, refused, entry, session))
         }
         (NamesProgress::DisplayName | NamesProgress::Username, NamesEvent::Submitted(_)) => {
             Err(Refusal::Busy)
@@ -183,7 +186,7 @@ fn on_publishing(
 /// Back to the form, with the fault and what the person typed.
 fn failed(
     published_name: Option<DisplayName>,
-    fault: NamesFault,
+    fault: NameRefused<NamesFault>,
     entry: &NamesEntry,
     session: &Session,
 ) -> Next {

@@ -28,8 +28,9 @@ use tokio::time::error::Elapsed;
 use tokio::time::{Instant, timeout_at};
 
 use super::account::Account;
-use super::calls::stored;
+use super::calls::{reserved, stored};
 use super::list::{Listed, contact_row, names_shown};
+use super::reserved::Reserved;
 use super::session::{SharedState, key_of};
 use super::stored::own_person;
 use crate::port::chat::{
@@ -73,8 +74,8 @@ impl Entry {
     }
 
     /// The entry of the contact `row`, named as the contact list names it.
-    fn of_contact(row: &ContactRow) -> Self {
-        let (shown, chosen) = names_shown(row);
+    fn of_contact(row: &ContactRow, reserved: &Reserved) -> Self {
+        let (shown, chosen) = names_shown(row, reserved);
         Self {
             chosen,
             ..Self::new(key_of(&row.account_id()), row.account_number(), shown)
@@ -350,9 +351,16 @@ fn all_follow(shared: &SharedState) -> bool {
 
 /// Reads the names of all contacts.
 async fn read_every(shared: &SharedState, handle: &Handle) {
+    let Some(reserved) = reserved(shared) else {
+        return;
+    };
     match handle.contact_names().await {
         Ok(read) => {
-            let contacts = read.rows().iter().map(Entry::of_contact).collect();
+            let contacts = read
+                .rows()
+                .iter()
+                .map(|row| Entry::of_contact(row, &reserved))
+                .collect();
             let whole = read.unreadable() == 0;
             change(shared, |names| names.every_contact(contacts, whole));
         }
@@ -378,6 +386,9 @@ fn next_try(shared: &SharedState) -> Option<Instant> {
 /// Reads again what each of `changes` names, and all contacts when a read of
 /// them failed, until the account is closed.
 async fn follow(shared: SharedState, handle: Handle, mut changes: ContactNameChanges) {
+    let Some(reserved) = reserved(&shared) else {
+        return;
+    };
     loop {
         let Ok(told) = before(next_try(&shared), changes.next()).await else {
             read_every(&shared, &handle).await;
@@ -388,7 +399,7 @@ async fn follow(shared: SharedState, handle: Handle, mut changes: ContactNameCha
             Some(ContactNameChange::Of(account)) => {
                 let all = all_follow(&shared);
                 let read = match contact_row(&handle, &account).await {
-                    Listed::Row(row) => Listed::Row(Entry::of_contact(&row)),
+                    Listed::Row(row) => Listed::Row(Entry::of_contact(&row, &reserved)),
                     Listed::No => Listed::No,
                     Listed::NotKnown => Listed::NotKnown,
                 };

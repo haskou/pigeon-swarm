@@ -38,10 +38,10 @@ fn the_shell_opens_the_account_once_when_it_is_first_drawn() {
     assert_eq!(
         run.chat.calls(),
         [
+            ChatCall::Chats(None, 0),
             ChatCall::OwnPerson,
             ChatCall::KnownNames,
             ChatCall::Contacts(None, 0),
-            ChatCall::Chats(None, 0),
             ChatCall::Requests,
             ChatCall::Start,
             ChatCall::Requests,
@@ -153,8 +153,10 @@ fn a_chat_row_opens_the_conversation_of_its_contact_and_reads_its_newest_page() 
             ChatCall::NextEvent,
             ChatCall::Page(crate::port::doubles::chat::key(1), None),
             ChatCall::OwnDevices,
+            ChatCall::ContactDevices(crate::port::doubles::chat::key(1)),
             ChatCall::Page(crate::port::doubles::chat::key(2), None),
             ChatCall::OwnDevices,
+            ChatCall::ContactDevices(crate::port::doubles::chat::key(2)),
         ]
     );
     let html = run.html();

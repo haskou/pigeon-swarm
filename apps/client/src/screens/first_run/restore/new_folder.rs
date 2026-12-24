@@ -3,9 +3,8 @@
 //! the app with a new folder. The screen names no seed field and no node, and
 //! nothing on it writes or opens anything.
 //!
-//! The line to run is a constant of the messages with an example path. It never
-//! holds a path of this computer, so no name of a folder can become part of a
-//! command. It stands in an element that selects whole, as a contact card does.
+//! The line to run is a [`StartLine`]. It stands in an element that selects
+//! whole, as a contact card does.
 
 use dioxus::prelude::*;
 
@@ -19,46 +18,9 @@ use crate::components::note::{NoteKind, NoteLine};
 use crate::components::texts::texts;
 use crate::model::first_run::{CameFrom, FolderPage};
 use crate::text::common::words as common;
+use crate::text::first_run::start_line::StartLine;
 use crate::text::first_run::{new_folder as any_account, restore_folder as key};
 use crate::text::{Key, NoArgs};
-
-/// The line that starts the app with another profile folder on the system the
-/// app runs on, as a value of the root context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartLine {
-    /// The program by its name: every system but macOS.
-    Program,
-    /// `open`, which starts a second app beside the one that runs: macOS.
-    Bundle,
-}
-
-impl StartLine {
-    /// The line of the system `os`, a name of `std::env::consts::OS`.
-    #[must_use]
-    pub fn of_system(os: &str) -> Self {
-        if os == "macos" {
-            Self::Bundle
-        } else {
-            Self::Program
-        }
-    }
-
-    /// The line itself.
-    const fn line(self) -> Key<NoArgs> {
-        match self {
-            Self::Program => key::LINE_LINUX,
-            Self::Bundle => key::LINE_MACOS,
-        }
-    }
-
-    /// What a start without the line opens.
-    const fn without_it(self) -> Key<NoArgs> {
-        match self {
-            Self::Program => key::DOUBLE_CLICK_LINUX,
-            Self::Bundle => key::DOUBLE_CLICK_MACOS,
-        }
-    }
-}
 
 /// What the screen says of the reason for a new folder.
 #[derive(Clone, Copy)]

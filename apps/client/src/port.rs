@@ -7,6 +7,7 @@
 //! double behind it and the real backend can change without a change of a
 //! screen.
 
+pub mod account_at;
 pub mod chat;
 pub mod deletion;
 pub mod devices;

@@ -17,7 +17,8 @@
 //! in a new folder by the first run itself, and receives a message there. A
 //! message written with no node goes out after the next start, and one that
 //! arrived long ago is not told as lost. The number of new messages of a chat
-//! outlives a restart. The address of the node comes from the file named by
+//! outlives a restart. A message that waited in the app when it closed is in the
+//! profile and is sent by a press only. The address of the node comes from the file named by
 //! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
 //!
 //! The log tests at the end send real messages through the node and read what
@@ -46,13 +47,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use pigeon_client::backend::Backends;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, stored_node};
+use pigeon_client::port::account_at::OwnNodeSays;
 use pigeon_client::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, ChatEvent,
     ChatPage, ContactFacts, ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable,
     Found, HasWritten, HistoryPort, LinkState, ListFault, LocalNameText, MessageText, NodeAnswer,
     NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestTrust,
     RequestsPort, RowKey, SearchText, SendFault, SendOutcome, SessionPort, StartFault, StartReport,
-    StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
+    StoreFault, StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust,
+    TypedNumber,
 };
 use pigeon_client::port::devices::{DeviceState, OwnDevices};
 use pigeon_client::port::first_run::{
@@ -90,11 +93,17 @@ use pigeon_test_support::files;
 mod accounts;
 #[path = "chat_backend/away.rs"]
 mod away;
+#[path = "chat_backend/contact_devices.rs"]
+mod contact_devices;
 #[path = "support/directory.rs"]
 #[expect(dead_code, reason = "this program uses a part of the shared helpers")]
 mod directory;
+#[path = "chat_backend/keys_changed.rs"]
+mod keys_changed;
 #[path = "chat_backend/named.rs"]
 mod named;
+#[path = "chat_backend/node_account.rs"]
+mod node_account;
 #[path = "chat_backend/opened_chat.rs"]
 mod opened_chat;
 // The node helper of `pigeon-libp2p-client`, for a test that needs a node of its
@@ -107,6 +116,10 @@ use reached::names_until;
 #[path = "chat_backend/shown.rs"]
 mod shown;
 mod support;
+#[path = "chat_backend/unanswered.rs"]
+mod unanswered;
+#[path = "chat_backend/unstored.rs"]
+mod unstored;
 
 use accounts::Reached;
 use node_process::{MAILBOX_FLAGS, NodeProcess};
@@ -281,9 +294,9 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     );
 
     // The inbox loop runs: for several receive windows the runtime names the
-    // own node once, reports no outage and does not end. (A message received
-    // end to end is stage 3.)
-    let mut own_node = Vec::new();
+    // own node once, tells once that it has the account and once that the devices
+    // of the contacts are to be listed, reports no outage and does not end.
+    let (mut own_node, mut told, mut device_wakes) = (Vec::new(), Vec::new(), 0);
     let end = Instant::now() + Duration::from_secs(8);
     loop {
         let left = end.saturating_duration_since(Instant::now());
@@ -293,10 +306,14 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
             Some(Some(ChatEvent::OwnNode { node, answer, .. })) => {
                 own_node.push((node, answer));
             }
+            Some(Some(ChatEvent::AccountAtOwnNode { node, says })) => told.push((node, says)),
+            Some(Some(ChatEvent::ContactDevicesChanged)) => device_wakes += 1,
             Some(event) => panic!("the inbox loop reported {event:?}"),
         }
     }
-    assert_eq!(own_node, [(node, NodeAnswer::Itself)]);
+    assert_eq!(own_node, [(node.clone(), NodeAnswer::Itself)]);
+    assert_eq!(told, [(node, OwnNodeSays::Held)]);
+    assert_eq!(device_wakes, 1);
 
     // The quit: the drop stops the inbox loop and the tick and closes the
     // account, which ends the re-check, before it returns.
@@ -901,9 +918,23 @@ fn own_chat(account: AccountKey, name: &str, text: &str) -> Chat {
     )
 }
 
+/// `from` sends `text` to `to`: the text is stored, and then sent.
+fn send(from: &Backends, to: AccountKey, text: &str) -> Result<SendOutcome, SendFault> {
+    let typed = MessageText::new(text.to_owned());
+    match block_on(from.chat.send(to, typed, None)) {
+        Ok(stored) => {
+            let sent = block_on(stored.sent)?;
+            assert_eq!(sent.row, stored.row, "a message keeps the key of its text");
+            Ok(sent)
+        }
+        Err(StoreFault::Refused(fault)) => Err(fault),
+        Err(fault) => panic!("the text was not stored: {fault:?}"),
+    }
+}
+
 /// `backends` sends `text` to `with`.
 fn write(backends: &Backends, with: AccountKey, text: &str) {
-    if let Err(fault) = block_on(backends.chat.send(with, MessageText::new(text.to_owned()))) {
+    if let Err(fault) = send(backends, with, text) {
         panic!("the message was not sent: {fault:?}");
     }
 }
@@ -975,11 +1006,7 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     let ada_key = add_by_name(&bruno, &ada_name);
     names_until(&bruno, ada_key, "Ada Lovelace");
     assert_eq!(listed_facts(&bruno, ada_key), Some(BY_USERNAME));
-    let sent = match block_on(
-        bruno
-            .chat
-            .send(ada_key, MessageText::new("before the card".to_owned())),
-    ) {
+    let sent = match send(&bruno, ada_key, "before the card") {
         Ok(sent) => sent,
         Err(fault) => panic!("the message to a contact held by name was not sent: {fault:?}"),
     };
@@ -1070,18 +1097,12 @@ fn a_message_reaches_the_inbox_on_the_notice_sooner_than_the_fallback_poll_would
 
     // The first message opens the conversation and gives the inbox loop of
     // Bruno time to hold its notify stream.
-    let first = block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new("first".to_owned())),
-    );
+    let first = send(&ada, bruno_key, "first");
     assert!(first.is_ok(), "{first:?}");
     wait_for_message(&bruno, ada_key, Duration::from_secs(90));
     std::thread::sleep(LISTENS_AGAIN);
 
-    let second = block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new("second".to_owned())),
-    );
+    let second = send(&ada, bruno_key, "second");
     assert!(second.is_ok(), "{second:?}");
     let sent = Instant::now();
     wait_for_message(&bruno, ada_key, Duration::from_secs(90));
@@ -1124,10 +1145,7 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
 
     // Ada writes; the node takes it; Bruno's inbox loop stores it.
     let planted = "<b>hi</b> https://planted.example \u{202e}olleh";
-    let sent = match block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new(planted.to_owned())),
-    ) {
+    let sent = match send(&ada, bruno_key, planted) {
         Ok(sent) => sent,
         Err(fault) => panic!("Ada's message was not sent: {fault:?}"),
     };
@@ -1144,7 +1162,7 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
 
     // Bruno answers; Ada receives it.
     let reply = "Hola Ada";
-    let answered = block_on(bruno.chat.send(ada_key, MessageText::new(reply.to_owned())));
+    let answered = send(&bruno, ada_key, reply);
     assert!(answered.is_ok(), "{answered:?}");
     wait_for_message(&ada, bruno_key, Duration::from_secs(90));
     assert_eq!(
@@ -1223,10 +1241,7 @@ fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_
     let _ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
     let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
     let planted = "written before the quit";
-    let sent = match block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new(planted.to_owned())),
-    ) {
+    let sent = match send(&ada, bruno_key, planted) {
         Ok(sent) => sent,
         Err(fault) => panic!("the message was not sent: {fault:?}"),
     };
@@ -1279,7 +1294,7 @@ fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_
         .collect();
     assert_eq!(reopened, [(bruno_key, "Bruno Diaz".to_owned(), BY_CARD)]);
     assert_eq!(
-        report.chats.as_ref().map(chats_in),
+        report.chats.as_deref().map(chats_in),
         Ok(vec![own_chat(bruno_key, "Bruno Diaz", planted)])
     );
     assert_eq!(
@@ -1441,8 +1456,7 @@ fn a_removed_device_still_reads(
     );
     assert_eq!(told_of(&device, with, row).state, Delivery::Sent);
     // It writes to nobody.
-    let text = MessageText::new("after the removal".to_owned());
-    let refused = block_on(device.chat.send(with, text)).err();
+    let refused = send(&device, with, "after the removal").err();
     assert_eq!(refused, Some(SendFault::DeviceRemoved));
     drop(device);
     assert_lock_free(dir);
@@ -1543,7 +1557,7 @@ fn opened_again(dir: &Path, node: &str) -> Running {
 
 /// `from` sends `text` to `to`; the message and its first state.
 fn sends(from: &Backends, to: AccountKey, text: &str) -> (RowKey, Option<Delivery>) {
-    match block_on(from.chat.send(to, MessageText::new(text.to_owned()))) {
+    match send(from, to, text) {
         Ok(sent) => (sent.row, state_of(&sent)),
         Err(fault) => panic!("{text:?} was not sent: {fault:?}"),
     }
@@ -1713,10 +1727,9 @@ fn messages_that_come_while_commands_end_the_reads_are_each_stored_once_and_in_o
     let texts: Vec<String> = (0..10).map(|number| format!("message {number}")).collect();
     let writes = async {
         for text in &texts {
-            let sent = ada
-                .chat
-                .send(bruno_key, MessageText::new(text.clone()))
-                .await;
+            let typed = MessageText::new(text.clone());
+            let stored = ada.chat.send(bruno_key, typed, None).await;
+            let sent = stored.expect("the text is stored").sent.await;
             assert!(sent.is_ok(), "{text:?}: {sent:?}");
         }
     };
@@ -1832,10 +1845,7 @@ fn a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with
     let bruno_card = card_of(&bruno);
     let ada_key = add_by_card(&bruno, &card_of(&ada)).contact.account;
     let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
-    let before = block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new("before the lock".to_owned())),
-    );
+    let before = send(&ada, bruno_key, "before the lock");
     assert!(before.is_ok(), "{before:?}");
 
     // The lock: the account is closed, its profile lock is free, and the
@@ -1855,11 +1865,7 @@ fn a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with
     let report = opened_on(&ada, &node);
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Ada Lovelace"));
-    let after = block_on(
-        bruno
-            .chat
-            .send(ada_key, MessageText::new("after the unlock".to_owned())),
-    );
+    let after = send(&bruno, ada_key, "after the unlock");
     assert!(after.is_ok(), "{after:?}");
     // The new session confirms its held contacts, so the message comes named:
     // the inbox loop of the new session read it from the node and knows Bruno.
@@ -2011,6 +2017,14 @@ fn a_node_that_proves_another_id_is_not_used_and_changes_nothing_after_a_start_o
     for opened_after in ["a start", "a lock"] {
         unlocked_on(&backends, &kept);
         assert!(block_on(backends.chat.start()).is_err(), "{opened_after}");
+        // An account that opens says once that the devices of its contacts are
+        // to be listed.
+        let first = block_on_for(backends.chat.next_event(), Duration::from_secs(10));
+        assert_eq!(
+            first,
+            Some(Some(ChatEvent::ContactDevicesChanged)),
+            "{opened_after}"
+        );
         let told = block_on_for(backends.chat.next_event(), Duration::from_secs(10));
         assert!(
             matches!(
@@ -2054,14 +2068,17 @@ fn a_username_refused_by_a_node_closed_to_new_accounts_says_so_and_not_the_clock
     unlocked_on(&backends, &node);
     let opened = block_on(backends.chat.start());
     assert!(opened.is_ok(), "{opened:?}");
+    let username = fresh_username();
     let written = block_on(backends.chat.write_username(&UsernameWrite::Publish {
-        typed: TypedUsername::new(fresh_username()),
+        typed: TypedUsername::new(username.clone()),
         findable: Findable::ByName,
     }));
-    assert_eq!(
-        written.outcome,
-        Err(UsernameFault::Node(NodeFault::NotAdmitted))
-    );
+    let refused = written.outcome.expect_err("the node is closed");
+    assert_eq!(refused.fault, UsernameFault::Node(NodeFault::NotAdmitted));
+    // The answer names the name of the refused step, and no log does.
+    let named = refused.name.as_ref().map(TypedUsername::text);
+    assert_eq!(named, Some(username.as_str()));
+    assert!(!format!("{refused:?}").contains(&username));
     let HeldNow::Read(held) = written.held else {
         panic!("what is held was not read");
     };
@@ -2144,7 +2161,7 @@ fn write_by_name(backends: &Backends, name: &str, text: &str) -> AccountKey {
 
 /// `backends` sends `text` to `to`.
 fn write_to(backends: &Backends, to: AccountKey, text: &str) {
-    let sent = block_on(backends.chat.send(to, MessageText::new(text.to_owned())));
+    let sent = send(backends, to, text);
     assert!(sent.is_ok(), "{sent:?}");
 }
 
@@ -2209,7 +2226,7 @@ fn a_first_message_is_a_request_that_opens_nothing_until_it_is_accepted() {
     assert_eq!(listed(&ada), []);
     let page = block_on(ada.chat.page(bruno_key, None));
     assert!(page.is_err(), "{page:?}");
-    let sent = block_on(ada.chat.send(bruno_key, MessageText::new(REPLY.to_owned())));
+    let sent = send(&ada, bruno_key, REPLY);
     assert!(sent.is_err(), "{sent:?}");
     assert_eq!(
         block_on(ada.chat.delete_contact(bruno_key)),
@@ -2466,13 +2483,10 @@ fn two_people_write_and_the_log_holds_none_of_it(log: &Log) {
     let (ada_card, bruno_card) = (card_of(&ada), card_of(&bruno));
     let ada_key = add_by_card(&bruno, &ada_card).contact.account;
     let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
-    let sent = block_on(
-        ada.chat
-            .send(bruno_key, MessageText::new(MESSAGE.to_owned())),
-    );
+    let sent = send(&ada, bruno_key, MESSAGE);
     assert!(sent.is_ok(), "{sent:?}");
     wait_for_message(&bruno, ada_key, Duration::from_secs(90));
-    let answered = block_on(bruno.chat.send(ada_key, MessageText::new(REPLY.to_owned())));
+    let answered = send(&bruno, ada_key, REPLY);
     assert!(answered.is_ok(), "{answered:?}");
     wait_for_message(&ada, bruno_key, Duration::from_secs(90));
     drop(ada);

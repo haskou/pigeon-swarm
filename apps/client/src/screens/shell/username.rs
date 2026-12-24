@@ -468,7 +468,7 @@ fn RefusedDialog(named: String, why: Stopped) -> Element {
     let words = texts();
     let dismiss = ShellControl::UsernameDismiss.form().unwrap_or_default();
     let shown = match &why {
-        Stopped::Node(_) | Stopped::NotTakenBack => named,
+        Stopped::Node(_) | Stopped::Earlier(_) | Stopped::NotTakenBack => named,
         Stopped::Halfway { old, .. } => old.typed.text().to_owned(),
     };
     // Another name is the way on when the node has no room for this one, and

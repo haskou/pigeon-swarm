@@ -18,7 +18,7 @@
 //! The mapping of the refusals of a name, of a publication and of a node names
 //! every variant, so a new one does not compile until it has a fault. It is the
 //! only one: the first run, which publishes the first username on the thread of
-//! its worker, takes [`change_fault`] from here.
+//! its worker, takes [`change_refused`] from here.
 
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -39,8 +39,8 @@ use super::mapping::findable;
 use super::session::{LastRenewal, SharedState};
 use crate::port::chat::{ChatEvent, Findable};
 use crate::port::username::{
-    FullNameText, HeldNow, KeptStep, NameCheck, NodeFault, OwnName, Standing, UsernameFault,
-    UsernameWrite, Written,
+    FullNameText, HeldNow, KeptStep, NameCheck, NameRefused, NodeFault, OwnName, Standing,
+    TypedName, UsernameFault, UsernameWrite, Written,
 };
 
 /// The seconds of an hour.
@@ -142,10 +142,29 @@ const fn transport_fault(error: &TransportError) -> UsernameFault {
 /// Why a change of the username did not finish, at the time `now_s`. Only here is
 /// a library that was busy told as one: it did not take the change, so nothing
 /// was changed. A busy read says nothing of a change that was made before it.
-pub(in crate::backend) fn change_fault(error: &HandleError, now_s: u64) -> UsernameFault {
+fn change_fault(error: &HandleError, now_s: u64) -> UsernameFault {
     match error {
         HandleError::Busy => UsernameFault::Busy,
         other => username_fault(other, now_s),
+    }
+}
+
+/// [`change_fault`], with the name of the step that the node refused. No answer
+/// of a node is in that name: it is the one just typed, or the one of the own
+/// signed record.
+pub(in crate::backend) fn change_refused(
+    error: &HandleError,
+    now_s: u64,
+) -> NameRefused<UsernameFault> {
+    let name = match error {
+        HandleError::Username(UsernameError::NodeRefused { name, .. }) => {
+            Some(TypedName::new(name.as_str().to_owned()))
+        }
+        _ => None,
+    };
+    NameRefused {
+        fault: change_fault(error, now_s),
+        name,
     }
 }
 
@@ -275,7 +294,7 @@ pub(super) async fn write_username(shared: &SharedState, write: &UsernameWrite) 
         Ok(base) => base,
         Err(fault) => {
             return Written {
-                outcome: Err(fault),
+                outcome: Err(fault.into()),
                 held: HeldNow::NotRead,
             };
         }
@@ -298,7 +317,7 @@ pub(super) async fn write_on<A: Account>(
     let outcome = account
         .change_username(network, roles, write)
         .await
-        .map_err(|error| change_fault(&error, now_s()));
+        .map_err(|error| change_refused(&error, now_s()));
     if outcome.is_ok() {
         remember(shared, LastRenewal::KeysKept);
     }
@@ -308,7 +327,7 @@ pub(super) async fn write_on<A: Account>(
             held: HeldNow::Read(held),
         },
         Err(error) => Written {
-            outcome: outcome.and(Err(username_fault(&error, now_s()))),
+            outcome: outcome.and(Err(username_fault(&error, now_s()).into())),
             held: HeldNow::NotRead,
         },
     }

@@ -2,9 +2,9 @@
 //! The chats of the side column: their order, the contacts with no message
 //! after them, and what makes the shell read them again.
 
-use super::{moved, op, port, refused, report, user};
+use super::{enter, moved, op, port, refused, report, user};
 use crate::model::shell::{
-    Gate, Main, Origin, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    Gate, Main, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactPage, ContactsCursor, Delivery, Direction, ListFault,
@@ -52,7 +52,7 @@ fn opened(chats: Result<ChatPage, ListFault>) -> Shell {
     let mut shell = Shell::new();
     let report = StartReport {
         contacts: three(),
-        chats,
+        chats: chats.map(Box::new),
         ..report()
     };
     assert_eq!(
@@ -205,20 +205,14 @@ fn a_sent_message_reads_the_chats_again() {
             answer: Ok(slice(Vec::new())),
         }),
     );
-    let effect = moved(
+    let effect = enter(
         &mut shell,
         user(UserEvent::SendSubmitted {
             to: key(2),
             text: MessageText::new("hola".to_owned()),
         }),
     );
-    let ShellEffect::Send {
-        to,
-        text,
-        origin,
-        ticket,
-    } = effect
-    else {
+    let ShellEffect::Send { to, ticket, .. } = effect else {
         panic!("no send: {effect:?}");
     };
     assert_eq!(
@@ -226,8 +220,6 @@ fn a_sent_message_reads_the_chats_again() {
             &mut shell,
             port(PortAnswer::Sent {
                 to,
-                text,
-                origin,
                 ticket,
                 answer: Ok(sent_at(0, "hola")),
             })
@@ -263,6 +255,7 @@ fn with_more_chats() -> Shell {
         rows: vec![heard(3, "third"), heard(1, "second")],
         unreadable: 0,
         more: Some(ContactsCursor::new(7)),
+        unsent: Vec::new(),
     }));
     shell.contacts.more = Some(ContactsCursor::new(2));
     shell
@@ -600,7 +593,7 @@ fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_was_not_del
     assert_eq!(said(&shell), Some(failed));
     // The person sends before the first page of the chat came.
     moved(&mut shell, user(UserEvent::ChatPressed(key(1))));
-    let effect = moved(
+    let effect = enter(
         &mut shell,
         user(UserEvent::SendSubmitted {
             to: key(1),
@@ -617,8 +610,6 @@ fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_was_not_del
         &mut shell,
         port(PortAnswer::Sent {
             to: key(1),
-            text: MessageText::new("hola".to_owned()),
-            origin: Origin::Typed,
             ticket,
             answer: Ok(outcome),
         }),

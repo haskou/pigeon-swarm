@@ -38,6 +38,10 @@ pub(in crate::backend) const BUSY_PAUSE: Duration = Duration::from_millis(200);
 /// be renewed. The library decides when it is due.
 pub(super) const RENEWAL_CHECK: Duration = Duration::from_hours(24);
 
+/// The least time between two questions of the runtime to the own node whether
+/// it has the account. Each names the account to the node.
+pub(super) const ACCOUNT_ASK_AGAIN: Duration = Duration::from_hours(1);
+
 /// The longest a contact with something left to send waits for its next try:
 /// the longest delay of the outbox of the library (ADR 0021 section 2.6.2).
 pub(super) const LONGEST_WAIT: Duration = Duration::from_mins(16);

@@ -18,6 +18,7 @@ use super::{
     delete_fault, is_replaced, listed_trust, milliseconds, name_of, refuses_strangers, requests,
     set_refuse_strangers, strangers_fault, texts, texts_fault,
 };
+use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::session::{Shared, SharedState};
 use crate::backend::chat::thread::{RequestsCommand, serve_requests};
 use crate::backend::settings::LibrarySettings;
@@ -327,13 +328,25 @@ fn a_row_shows_the_trust_the_library_lists() {
     }
 }
 
+/// The name of a request of the account 1 that gives `name`.
+fn read_name(name: Option<&str>) -> Option<ContactName> {
+    name_of(name, &account(1), &own(9).reserved)
+}
+
+#[test]
+fn a_request_that_names_itself_like_the_app_is_marked_as_it_is_read() {
+    let name = read_name(Some("Pige0n Swarm")).expect("a name");
+    assert!(name.imitates());
+    assert!(!read_name(Some("Marta")).expect("a name").imitates());
+}
+
 #[test]
 fn a_name_that_draws_nothing_is_no_name() {
     for blank in [None, Some(""), Some(" \u{200b}"), Some("\u{202e}\u{2069}")] {
-        assert_eq!(name_of(blank), None, "{blank:?}");
+        assert_eq!(read_name(blank), None, "{blank:?}");
     }
     assert_eq!(
-        name_of(Some("Marta")),
+        read_name(Some("Marta")),
         Some(ContactName::chosen("Marta".to_owned()))
     );
 }
@@ -342,7 +355,7 @@ fn a_name_that_draws_nothing_is_no_name() {
 fn a_request_never_shows_a_signed_account_number_as_the_name() {
     // The second is drawn cut, as the number and an ellipsis.
     for name in ["JV6E HKKS AQK6 QR9H", "Account no: JV6E HKKS AQK6 QR9HZZ"] {
-        assert_eq!(name_of(Some(name)), None, "{name}");
+        assert_eq!(read_name(Some(name)), None, "{name}");
     }
 }
 

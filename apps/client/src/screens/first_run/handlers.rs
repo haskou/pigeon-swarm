@@ -25,6 +25,7 @@ use dioxus::prelude::FormData;
 use super::seed_slot::{SeedSlot, seed_grid};
 use super::{Job, forms};
 use crate::driver::{self, Carried};
+use crate::model::account_at::WithoutPress;
 use crate::model::first_run::{
     CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, FolderEvent, MismatchEvent,
     NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent,
@@ -70,6 +71,11 @@ pub enum Control {
     /// A node reached, on the node step and after a publication that failed:
     /// "Copy", beside its whole ID. The two are never on one screen.
     NodeIdCopy,
+    /// Choose a node, the question about a node without the account: "Cancel",
+    /// the close button, the backdrop.
+    NodeWithoutCancel,
+    /// Choose a node, the same question: "Use this node anyway", with the tick.
+    NodeWithoutUse,
     /// Protect this device: "Back".
     ProtectBack,
     /// Protect this device: "Continue", with the two password fields.
@@ -221,7 +227,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 83] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::FolderKeep,
@@ -237,6 +243,8 @@ impl Control {
         Self::NodeConnect,
         Self::NodeUse,
         Self::NodeIdCopy,
+        Self::NodeWithoutCancel,
+        Self::NodeWithoutUse,
         Self::ProtectBack,
         Self::ProtectContinue,
         Self::ProtectLowerAsk,
@@ -324,6 +332,8 @@ impl Control {
             Self::NodeConnect => "node-connect",
             Self::NodeUse => "node-use",
             Self::NodeIdCopy => "node-id-copy",
+            Self::NodeWithoutCancel => "node-without-cancel",
+            Self::NodeWithoutUse => "node-without-use",
             Self::ProtectBack => "protect-back",
             Self::ProtectContinue => "protect-continue",
             Self::ProtectLowerAsk => "protect-lower-ask",
@@ -467,6 +477,11 @@ fn names_done(model: &mut FirstRun, form: &FormData) -> Job {
     press(model, Event::Names(typed))
 }
 
+/// "Connect", with the node in the field of `form`.
+fn typed_node(form: &FormData) -> NodeFormEvent {
+    NodeFormEvent::Submitted(forms::node_entry(form))
+}
+
 /// Hands the model the event of `control` and gives what is left to do.
 fn dispatch(
     control: Control,
@@ -489,17 +504,16 @@ fn dispatch(
         Control::UnlockSubmit => unlock_submit(model, form),
         Control::RestoreContinue => restore_continue(model, form),
         Control::RestoreGiveUpConfirm => restore_give_up(model, form),
-        Control::NodeConnect => press(
-            model,
-            Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(
-                forms::node_entry(form),
-            ))),
-        ),
+        Control::NodeConnect => press(model, Event::Node(NodeEvent::Form(typed_node(form)))),
         Control::FinishingNodeConnect => press(
             model,
-            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Submitted(
-                forms::node_entry(form),
-            ))),
+            Event::Finishing(FinishingEvent::Node(typed_node(form))),
+        ),
+        Control::NodeWithoutUse => press(
+            model,
+            Event::Node(NodeEvent::Without(WithoutPress::Used {
+                ticked: forms::understood(form),
+            })),
         ),
         Control::NamesDone => names_done(model, form),
         Control::WelcomeCreate
@@ -516,6 +530,7 @@ fn dispatch(
         | Control::NodeBack
         | Control::NodeUse
         | Control::NodeIdCopy
+        | Control::NodeWithoutCancel
         | Control::ProtectBack
         | Control::ProtectLowerAsk
         | Control::ProtectLowerCancel
@@ -607,6 +622,7 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::NodeBack => Event::Node(NodeEvent::BackPressed),
         Control::NodeUse => Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
         Control::NodeIdCopy => Event::NodeCopy(NodeCopyEvent::Pressed),
+        Control::NodeWithoutCancel => Event::Node(NodeEvent::Without(WithoutPress::Stopped)),
         Control::ProtectBack => Event::Protect(ProtectEvent::BackPressed),
         Control::ProtectLowerAsk => Event::Protect(ProtectEvent::LowerTierAsked),
         Control::ProtectLowerCancel => Event::Protect(ProtectEvent::LowerTierCancelled),
@@ -634,7 +650,6 @@ const fn pressed(control: Control) -> Option<Event> {
             Event::Finishing(FinishingEvent::Node(NodeFormEvent::UsePressed))
         }
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
-        // Not built yet: close the app from this screen.
         Control::FinishingClose => Event::Finishing(FinishingEvent::ClosePressed),
         Control::FinishingSendAgain => Event::Finishing(FinishingEvent::SendAgainPressed),
         Control::FinishingOtherAddress => Event::Finishing(FinishingEvent::OtherAddressPressed),
@@ -648,11 +663,9 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::UnlockLock => Event::Unlock(UnlockEvent::LockPressed),
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
         Control::UnlockBack => Event::Unlock(UnlockEvent::BackPressed),
-        // Not built yet: restore the account next to the one in the folder.
         Control::UnlockRestore => Event::Unlock(UnlockEvent::RestorePressed),
         // Not built yet: link this device with another device of the account.
         Control::UnlockLink => Event::Unlock(UnlockEvent::LinkPressed),
-        // Not built yet: close the app from this screen.
         Control::UnlockClose => Event::Unlock(UnlockEvent::ClosePressed),
         Control::UnlockOldStoreGone => Event::Unlock(UnlockEvent::OldStoreGonePressed),
         Control::UnlockOldStoreCancel => Event::Unlock(UnlockEvent::OldStoreGoneCancelled),
@@ -671,6 +684,7 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::RestoreGiveUpAgain => on_the_way_out(DeletionEvent::AgainPressed),
         Control::RestoreGiveUpClose => on_the_way_out(DeletionEvent::ClosePressed),
         Control::NodeConnect
+        | Control::NodeWithoutUse
         | Control::ProtectContinue
         | Control::SeedShow
         | Control::SeedContinue

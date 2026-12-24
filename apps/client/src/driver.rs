@@ -126,6 +126,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::SaveNodeOfARestore(_)
+        | Effect::AskAccount(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -281,6 +282,7 @@ async fn perform_on_restore(
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::SaveNodeOfARestore(_)
+        | Effect::AskAccount(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -351,6 +353,7 @@ async fn perform_on_account(
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::SaveNodeOfARestore(_)
+        | Effect::AskAccount(_)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -401,6 +404,9 @@ async fn perform(
             NodeFormEvent::Saved(backend.save_node(&node).await),
         )),
         Effect::SaveNodeOfARestore(node) => save_node_of_a_restore(backend, node).await,
+        Effect::AskAccount(node) => Rest::Event(Event::Node(NodeEvent::AccountAsked(
+            backend.account_at(&node).await,
+        ))),
         Effect::ReadOffer => Rest::Event(Event::Protect(ProtectEvent::OfferRead(
             backend.protection_offer().await,
         ))),
